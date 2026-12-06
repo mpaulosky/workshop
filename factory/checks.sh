@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# The repository's checks: everything CI would reject, run locally first.
+#
+#   factory/checks.sh          fast tier: lint, restore, build, format, fast test projects
+#   factory/checks.sh --merge  adds the slow tier: the test projects that start the AppHost
+#
+# It never rewrites files: no --fix and no snapshot accept. Steps for things the repository
+# doesn't have yet (workflows, the solution, a test project) are skipped and say so.
+# See docs/plans/workshop.md, "Checks".
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+SOLUTION="Auth0Management.slnx"
+SLOW_TESTS=("AppHost.Tests.Integration" "UI.Tests.E2E")
+
+merge=false
+for arg in "$@"; do
+	case "$arg" in
+	--merge) merge=true ;;
+	*)
+		echo "checks.sh: unknown argument '$arg' (only --merge)" >&2
+		exit 2
+		;;
+	esac
+done
+
+step() { printf '\n==> %s\n' "$*"; }
+skip() { printf '\n--> skipped: %s\n' "$*"; }
+
+missing=()
+for tool in git pnpm dotnet yamllint actionlint zizmor shellcheck shfmt; do
+	command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+done
+if ((${#missing[@]} > 0)); then
+	echo "checks.sh: missing tools: ${missing[*]}" >&2
+	exit 1
+fi
+
+# Tracked and new (not ignored) files, so a check run before a commit sees new files too.
+list_files() { git ls-files --cached --others --exclude-standard -- "$@" 2>/dev/null; }
+
+step "pnpm install"
+pnpm install --frozen-lockfile
+
+step "Markdown"
+pnpm exec markdownlint-cli2 "**/*.md" "#node_modules"
+
+step "YAML"
+yamllint -c .yamllint.yml --strict .
+
+mapfile -t workflows < <(list_files '.github/workflows/*.yml' '.github/workflows/*.yaml')
+if ((${#workflows[@]} > 0)); then
+	step "Workflows"
+	actionlint "${workflows[@]}"
+	zizmor --offline --min-severity medium .github/
+else
+	skip "workflows (none in .github/workflows/)"
+fi
+
+# Shell scripts: *.sh files and the git hooks, which have no extension.
+mapfile -t shell_files < <(list_files '*.sh' '.github/hooks/*')
+if ((${#shell_files[@]} > 0)); then
+	step "Shell"
+	shellcheck "${shell_files[@]}"
+	shfmt -d "${shell_files[@]}"
+else
+	skip "shell scripts (none)"
+fi
+
+if [[ ! -f "$SOLUTION" ]]; then
+	skip ".NET restore, build, format and tests ($SOLUTION doesn't exist yet)"
+	printf '\nAll checks passed.\n'
+	exit 0
+fi
+
+step "dotnet restore"
+dotnet restore "$SOLUTION" --locked-mode
+
+step "dotnet build"
+dotnet build "$SOLUTION" -c Release --no-restore -warnaserror -p:UseSharedCompilation=false
+
+step "dotnet format"
+dotnet format "$SOLUTION" --verify-no-changes --no-restore
+
+is_slow() {
+	local name="$1" slow
+	for slow in "${SLOW_TESTS[@]}"; do
+		[[ "$name" == "$slow" ]] && return 0
+	done
+	return 1
+}
+
+# One project at a time: `dotnet test --solution` can report zero tests while the project runs pass.
+ran=0
+for project in tests/*/*.csproj; do
+	[[ -f "$project" ]] || continue
+	name="$(basename "$project" .csproj)"
+	if is_slow "$name" && [[ "$merge" != true ]]; then
+		skip "$name (slow tier, runs with --merge)"
+		continue
+	fi
+	step "dotnet test $name"
+	dotnet test --project "$project" -c Release --no-build --coverage
+	ran=$((ran + 1))
+done
+if ((ran == 0)); then
+	skip "tests (no test projects under tests/)"
+fi
+
+printf '\nAll checks passed.\n'
