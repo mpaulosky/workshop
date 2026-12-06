@@ -43,11 +43,15 @@ list_files() { git ls-files --cached --others --exclude-standard -- "$@" 2>/dev/
 step "pnpm install"
 pnpm install --frozen-lockfile
 
+# Lint the repository's own files only: a glob would also reach gitignored output, such as the
+# coverage report's Markdown in TestResults/.
+mapfile -t markdown_files < <(list_files '*.md')
 step "Markdown"
-pnpm exec markdownlint-cli2 "**/*.md" "#node_modules"
+pnpm exec markdownlint-cli2 "${markdown_files[@]}"
 
+mapfile -t yaml_files < <(list_files '*.yml' '*.yaml')
 step "YAML"
-yamllint -c .yamllint.yml --strict .
+yamllint -c .yamllint.yml --strict "${yaml_files[@]}"
 
 mapfile -t workflows < <(list_files '.github/workflows/*.yml' '.github/workflows/*.yaml')
 if ((${#workflows[@]} > 0)); then
@@ -83,6 +87,7 @@ fi
 
 step "dotnet restore"
 dotnet restore "$SOLUTION" --locked-mode
+dotnet tool restore
 
 step "dotnet build"
 dotnet build "$SOLUTION" -c Release --no-restore -warnaserror -p:UseSharedCompilation=false
@@ -99,6 +104,10 @@ is_slow() {
 }
 
 # One project at a time: `dotnet test --solution` can report zero tests while the project runs pass.
+# Each project writes its own Cobertura file, named after it, so no run overwrites another's; the
+# merged report below reads them all. TestResults/ is gitignored and holds only this run's output.
+results="$PWD/TestResults"
+rm -rf "$results"
 ran=0
 for project in tests/*/*.csproj; do
 	[[ -f "$project" ]] || continue
@@ -108,11 +117,22 @@ for project in tests/*/*.csproj; do
 		continue
 	fi
 	step "dotnet test $name"
-	dotnet test --project "$project" -c Release --no-build --coverage
+	dotnet test --project "$project" -c Release --no-build --results-directory "$results" \
+		--coverage --coverage-output-format cobertura --coverage-output "$name.cobertura.xml"
 	ran=$((ran + 1))
 done
 if ((ran == 0)); then
 	skip "tests (no test projects under tests/)"
+else
+	step "Coverage (merged)"
+	# Only the app's code counts: test assemblies and the AppHost (orchestration, no app logic) are left out.
+	dotnet tool run reportgenerator -- \
+		"-reports:$results/*.cobertura.xml" \
+		"-targetdir:$results/coverage" \
+		"-reporttypes:Cobertura;TextSummary;MarkdownSummaryGithub" \
+		"-assemblyfilters:-*.Tests*;-AppHost" \
+		-verbosity:Warning
+	sed -n '1,/^$/p' "$results/coverage/Summary.txt"
 fi
 
 printf '\nAll checks passed.\n'
