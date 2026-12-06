@@ -1,0 +1,118 @@
+using Workshop.Jobs;
+
+namespace Workshop.Tests.Unit.Jobs;
+
+public class JobTests
+{
+	private const int MaxRounds = 3;
+
+	public static TheoryData<JobStage, JobStage> LegalMoves => new()
+	{
+		{ JobStage.Intake, JobStage.Spec },
+		{ JobStage.Intake, JobStage.NeedsInfo },
+		{ JobStage.Intake, JobStage.Rejected },
+		{ JobStage.NeedsInfo, JobStage.Intake },
+		{ JobStage.Spec, JobStage.Build },
+		{ JobStage.Build, JobStage.Gate },
+		{ JobStage.Build, JobStage.Escalated },
+		{ JobStage.Gate, JobStage.Review },
+		{ JobStage.Gate, JobStage.Build },
+		{ JobStage.Review, JobStage.Approve },
+		{ JobStage.Review, JobStage.Build },
+		{ JobStage.Approve, JobStage.Merged },
+		{ JobStage.Approve, JobStage.Escalated },
+		{ JobStage.Approve, JobStage.Build },
+		{ JobStage.Escalated, JobStage.Build },
+	};
+
+	public static TheoryData<JobStage, JobStage> IllegalMoves => new()
+	{
+		{ JobStage.Intake, JobStage.Build },
+		{ JobStage.Spec, JobStage.Gate },
+		{ JobStage.Build, JobStage.Review },
+		{ JobStage.Gate, JobStage.Merged },
+		{ JobStage.Review, JobStage.Merged },
+		{ JobStage.Merged, JobStage.Build },
+		{ JobStage.Rejected, JobStage.Intake },
+		{ JobStage.Build, JobStage.Build },
+	};
+
+	[Fact]
+	public void Start_NewIssue_IsAtIntakeInRoundZero()
+	{
+		// Arrange
+
+		// Act
+		Job job = Job.Start(42, "Add User search");
+
+		// Assert
+		job.Should().BeEquivalentTo(new { Issue = 42, Title = "Add User search", Stage = JobStage.Intake, Round = 0 });
+		job.History.Should().BeEmpty();
+	}
+
+	[Theory]
+	[MemberData(nameof(LegalMoves))]
+	public void MoveTo_LegalMove_MovesAndRecordsIt(JobStage from, JobStage to)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = 1 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(to, MaxRounds, FixedTime.Noon, "why");
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Stage = to,
+			History = new[] { new JobEvent(from, to, FixedTime.Noon, "why") },
+		});
+	}
+
+	[Theory]
+	[MemberData(nameof(IllegalMoves))]
+	public void MoveTo_IllegalMove_IsRefused(JobStage from, JobStage to)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = 1 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(to, MaxRounds, FixedTime.Noon, note: null);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.IllegalMove");
+		outcome.Value.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Spec, 0, 1)]
+	[InlineData(JobStage.Gate, 1, 2)]
+	[InlineData(JobStage.Review, 2, 3)]
+	[InlineData(JobStage.Escalated, 3, 4)]
+	public void MoveTo_Build_StartsTheNextRound(JobStage from, int round, int expectedRound)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = round };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, note: null);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Round = expectedRound });
+	}
+
+	[Theory]
+	[InlineData(JobStage.Gate)]
+	[InlineData(JobStage.Review)]
+	[InlineData(JobStage.Approve)]
+	public void MoveTo_BuildAfterTheLastRound_IsRefusedSoAHumanIsAsked(JobStage from)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = MaxRounds };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, note: null);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.RoundsExhausted");
+	}
+}

@@ -1,0 +1,18 @@
+{
+	"concurrency": 1,
+	"maxBuildRounds": 3,
+	"labels": {
+		"queue": "workshop",
+		"needsInfo": "workshop:needs-info",
+		"needsHuman": "workshop:needs-human"
+	},
+	"protectedPaths": [
+		"factory/**",
+		".claude/**",
+		".github/**",
+		"global.json",
+		".editorconfig",
+		"Directory.Build.props",
+		"NuGet.config"
+	]
+}

@@ -1,0 +1,19 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+using Workshop.Config;
+using Workshop.Jobs;
+
+namespace Workshop;
+
+/// <summary>
+///   Source-generated JSON for the Workshop's files. The scripts are file-based apps, which turn reflection-based
+///   serialization off, so every type the Workshop reads or writes is listed here.
+/// </summary>
+[JsonSourceGenerationOptions(
+	JsonSerializerDefaults.Web,
+	WriteIndented = true,
+	UseStringEnumConverter = true)]
+[JsonSerializable(typeof(WorkshopConfig))]
+[JsonSerializable(typeof(Job))]
+internal sealed partial class WorkshopJson : JsonSerializerContext;

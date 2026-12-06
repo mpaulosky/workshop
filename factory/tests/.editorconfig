@@ -1,0 +1,7 @@
+# Analyzer settings for the test projects only. Add a rule here only with the reason beside it.
+
+[*.cs]
+# MethodUnderTest_Scenario_ExpectedResult is the test-naming convention (.claude/rules/testing.md).
+dotnet_diagnostic.CA1707.severity = none
+# ConfigureAwait(false) avoids deadlocking on a captured sync context; test runners have none.
+dotnet_diagnostic.CA2007.severity = none

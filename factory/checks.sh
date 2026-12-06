@@ -92,6 +92,14 @@ dotnet tool restore
 step "dotnet build"
 dotnet build "$SOLUTION" -c Release --no-restore -warnaserror -p:UseSharedCompilation=false
 
+# The Workshop's scripts are file-based apps outside the solution, so they're built on their own.
+for script in factory/bin/*.cs; do
+	[[ -f "$script" ]] || continue
+	step "dotnet build $script"
+	# Directory.Build.props already treats warnings as errors; file-based builds refuse -warnaserror.
+	dotnet build "$script" -c Release
+done
+
 step "dotnet format"
 dotnet format "$SOLUTION" --verify-no-changes --no-restore
 
@@ -109,7 +117,7 @@ is_slow() {
 results="$PWD/TestResults"
 rm -rf "$results"
 ran=0
-for project in tests/*/*.csproj; do
+for project in tests/*/*.csproj factory/tests/*/*.csproj; do
 	[[ -f "$project" ]] || continue
 	name="$(basename "$project" .csproj)"
 	if is_slow "$name" && [[ "$merge" != true ]]; then
@@ -122,15 +130,17 @@ for project in tests/*/*.csproj; do
 	ran=$((ran + 1))
 done
 if ((ran == 0)); then
-	skip "tests (no test projects under tests/)"
+	skip "tests (no test projects under tests/ or factory/tests/)"
 else
 	step "Coverage (merged)"
-	# Only the app's code counts: test assemblies and the AppHost (orchestration, no app logic) are left out.
+	# Only hand-written code counts: test assemblies, the AppHost (orchestration, no logic) and generated code under
+	# obj/ (such as the JSON source generator's) are left out.
 	dotnet tool run reportgenerator -- \
 		"-reports:$results/*.cobertura.xml" \
 		"-targetdir:$results/coverage" \
 		"-reporttypes:Cobertura;TextSummary;MarkdownSummaryGithub" \
 		"-assemblyfilters:-*.Tests*;-AppHost" \
+		"-filefilters:-**/obj/**" \
 		-verbosity:Warning
 	sed -n '1,/^$/p' "$results/coverage/Summary.txt"
 fi
