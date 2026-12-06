@@ -74,6 +74,13 @@ if [[ ! -f "$SOLUTION" ]]; then
 	exit 0
 fi
 
+# Building the AppHost needs the Aspire CLI: `aspire` on PATH, or `dnx` (in the .NET SDK's folder) so the build can
+# run `dnx aspire.cli`. Without either it fails with ASPIRE009, so put the SDK's folder on PATH when dnx isn't there.
+if ! command -v aspire >/dev/null 2>&1 && ! command -v dnx >/dev/null 2>&1; then
+	PATH="$PATH:$(dirname "$(readlink -f "$(command -v dotnet)")")"
+	export PATH
+fi
+
 step "dotnet restore"
 dotnet restore "$SOLUTION" --locked-mode
 
