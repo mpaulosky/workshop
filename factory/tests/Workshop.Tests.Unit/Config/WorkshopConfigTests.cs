@@ -8,7 +8,7 @@ public sealed class WorkshopConfigTests : IDisposable
 		{
 			"concurrency": 1,
 			"maxBuildRounds": 3,
-			"labels": { "queue": "workshop", "needsInfo": "workshop:needs-info", "needsHuman": "workshop:needs-human" },
+			"labels": { "queue": "workshop", "inProgress": "workshop:in-progress", "needsInfo": "workshop:needs-info", "needsHuman": "workshop:needs-human" },
 			"protectedPaths": [ "factory/**", ".github/**" ],
 			"routing": {
 				"code": { "low": "haiku", "medium": "sonnet", "high": "sonnet" },
@@ -40,7 +40,7 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value.Should().BeEquivalentTo(new WorkshopConfig(
 			1,
 			3,
-			new WorkshopLabels("workshop", "workshop:needs-info", "workshop:needs-human"),
+			new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"),
 			["factory/**", ".github/**"],
 			new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"),
 			new BrowserSettings(5100, 10, ["blue", "rose"])));

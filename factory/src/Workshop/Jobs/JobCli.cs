@@ -11,7 +11,7 @@ namespace Workshop.Jobs;
 /// </summary>
 /// <param name="store">Where the jobs are kept.</param>
 /// <param name="config">The Workshop's settings.</param>
-/// <param name="issues">The repository's issues: the queue and the waiting labels.</param>
+/// <param name="issues">The repository's issues: the queue and the jobs' labels.</param>
 /// <param name="pulls">The repository's pull requests, for <c>merge</c>.</param>
 /// <param name="time">The clock for the history.</param>
 /// <param name="output">Where results go.</param>
@@ -103,7 +103,7 @@ public sealed class JobCli(
 
 		// The labels change before the job is saved, so a failed GitHub call leaves the job where it was and the move
 		// can simply be run again.
-		Outcome<bool> labelled = await SyncWaitingLabelAsync(job.Stage, next.Stage, issue, cancellationToken)
+		Outcome<bool> labelled = await SyncLabelAsync(job.Stage, next.Stage, issue, cancellationToken)
 			.ConfigureAwait(false);
 		if (labelled.ErrorCode is not null)
 		{
@@ -114,31 +114,39 @@ public sealed class JobCli(
 		return Succeeded;
 	}
 
-	private async Task<Outcome<bool>> SyncWaitingLabelAsync(
+	private async Task<Outcome<bool>> SyncLabelAsync(
 		JobStage from, JobStage to, int issue, CancellationToken cancellationToken)
 	{
-		if (WaitingLabel(from) is string leaving)
+		string? leaving = StageLabel(from);
+		string? entering = StageLabel(to);
+		if (leaving == entering)
 		{
-			return await issues.RemoveLabelAsync(issue, leaving, cancellationToken).ConfigureAwait(false);
+			return Outcome<bool>.Ok(true);
 		}
 
-		if (WaitingLabel(to) is string entering)
+		if (leaving is not null)
 		{
-			return await issues.AddLabelAsync(issue, entering, cancellationToken).ConfigureAwait(false);
+			Outcome<bool> removed = await issues.RemoveLabelAsync(issue, leaving, cancellationToken).ConfigureAwait(false);
+			if (removed.ErrorCode is not null)
+			{
+				return removed;
+			}
 		}
 
-		return Outcome<bool>.Ok(true);
+		return entering is null
+			? Outcome<bool>.Ok(true)
+			: await issues.AddLabelAsync(issue, entering, cancellationToken).ConfigureAwait(false);
 	}
 
-	// The label that tells people a job waits on them. No legal move goes from one waiting stage to another, so a move
-	// removes one label or adds one, never both.
-	private string? WaitingLabel(JobStage stage)
+	// The label that tells people who has the issue: the Workshop, its author or a person. A finished job has none.
+	private string? StageLabel(JobStage stage)
 	{
 		return stage switch
 		{
 			JobStage.NeedsInfo => config.Labels.NeedsInfo,
 			JobStage.Escalated => config.Labels.NeedsHuman,
-			_ => null,
+			JobStage.Rejected or JobStage.Merged => null,
+			_ => config.Labels.InProgress,
 		};
 	}
 
@@ -184,6 +192,21 @@ public sealed class JobCli(
 		if (queue.FirstOrDefault(issue => !started.Contains(issue.Number)) is not QueuedIssue oldest)
 		{
 			return Refuse("Queue.Empty", $"No open issue labelled {config.Labels.Queue} is waiting for a job.");
+		}
+
+		// Added before the queue label is removed, so a failure between the two never leaves the issue with neither. No
+		// job is saved until both succeed, so `next` can simply be run again.
+		Outcome<bool> claimed = await issues.AddLabelAsync(oldest.Number, config.Labels.InProgress, cancellationToken)
+			.ConfigureAwait(false);
+		if (claimed.ErrorCode is null)
+		{
+			claimed = await issues.RemoveLabelAsync(oldest.Number, config.Labels.Queue, cancellationToken)
+				.ConfigureAwait(false);
+		}
+
+		if (claimed.ErrorCode is not null)
+		{
+			return Refuse(claimed.ErrorCode, claimed.Message ?? string.Empty);
 		}
 
 		store.Save(Job.Start(oldest.Number, oldest.Title));
@@ -252,6 +275,17 @@ public sealed class JobCli(
 
 		// The move was checked above, before anything reached GitHub.
 		store.Save(moved.Value!);
+
+		// The pull request is merged whatever happens to the label, so a failure here is only reported.
+		Outcome<bool> cleared = await issues.RemoveLabelAsync(issue, config.Labels.InProgress, cancellationToken)
+			.ConfigureAwait(false);
+		if (cleared.ErrorCode is not null)
+		{
+			await error.WriteLineAsync(
+				$"Merged, but {config.Labels.InProgress} is still on the issue: {cleared.Message}".AsMemory(),
+				cancellationToken).ConfigureAwait(false);
+		}
+
 		await output.WriteLineAsync(
 			string.Create(CultureInfo.InvariantCulture, $"MERGED {issue} PR {pull.Number} at {pull.HeadSha}").AsMemory(),
 			cancellationToken).ConfigureAwait(false);

@@ -7,7 +7,7 @@ namespace Workshop.Tests.Unit.Jobs;
 public sealed class JobCliTests : IDisposable
 {
 	private static readonly WorkshopConfig s_config = new(
-		1, 3, new WorkshopLabels("workshop", "workshop:needs-info", "workshop:needs-human"), [],
+		1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [],
 		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"),
 		new BrowserSettings(5100, 10, ["blue", "rose"]));
 
@@ -21,6 +21,9 @@ public sealed class JobCliTests : IDisposable
 	public JobCliTests()
 	{
 		_store = new JobStore(_folder.Path);
+		_issues.AddLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
 		_cli = new JobCli(_store, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon), _output, _error);
 	}
 
@@ -273,39 +276,38 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData(JobStage.Intake, "needsinfo", "workshop:needs-info")]
-	[InlineData(JobStage.Build, "escalated", "workshop:needs-human")]
-	[InlineData(JobStage.Approve, "escalated", "workshop:needs-human")]
-	public async Task RunAsync_MoveToAWaitingStage_LabelsTheIssue(JobStage from, string stage, string label)
+	[InlineData(JobStage.Intake, "needsinfo", "workshop:in-progress", "workshop:needs-info")]
+	[InlineData(JobStage.Build, "escalated", "workshop:in-progress", "workshop:needs-human")]
+	[InlineData(JobStage.Approve, "escalated", "workshop:in-progress", "workshop:needs-human")]
+	[InlineData(JobStage.NeedsInfo, "intake", "workshop:needs-info", "workshop:in-progress")]
+	[InlineData(JobStage.Escalated, "build", "workshop:needs-human", "workshop:in-progress")]
+	public async Task RunAsync_MoveThatChangesWhoActs_SwapsTheIssuesLabel(
+		JobStage from, string stage, string removed, string added)
 	{
 		// Arrange
 		_store.Save(Job.Start(42, "Add User search") with { Stage = from });
-		_issues.AddLabelAsync(42, label, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 
 		// Act
 		int exitCode = await _cli.RunAsync(["move", "42", stage], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(0);
-		await _issues.Received(1).AddLabelAsync(42, label, Arg.Any<CancellationToken>());
-		await _issues.DidNotReceiveWithAnyArgs().RemoveLabelAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.Received(1).RemoveLabelAsync(42, removed, Arg.Any<CancellationToken>());
+		await _issues.Received(1).AddLabelAsync(42, added, Arg.Any<CancellationToken>());
 	}
 
-	[Theory]
-	[InlineData(JobStage.NeedsInfo, "intake", "workshop:needs-info")]
-	[InlineData(JobStage.Escalated, "build", "workshop:needs-human")]
-	public async Task RunAsync_MoveOutOfAWaitingStage_ClearsTheLabel(JobStage from, string stage, string label)
+	[Fact]
+	public async Task RunAsync_MoveToRejected_ClearsTheInProgressLabel()
 	{
 		// Arrange
-		_store.Save(Job.Start(42, "Add User search") with { Stage = from });
-		_issues.RemoveLabelAsync(42, label, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+		_store.Save(Job.Start(42, "Add User search"));
 
 		// Act
-		int exitCode = await _cli.RunAsync(["move", "42", stage], TestContext.Current.CancellationToken);
+		int exitCode = await _cli.RunAsync(["move", "42", "rejected"], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(0);
-		await _issues.Received(1).RemoveLabelAsync(42, label, Arg.Any<CancellationToken>());
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
 		await _issues.DidNotReceiveWithAnyArgs().AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
@@ -337,6 +339,43 @@ public sealed class JobCliTests : IDisposable
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("GitHub.Failed: HTTP 403");
 		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
+	}
+
+	[Fact]
+	public async Task RunAsync_Next_SwapsTheQueueLabelForInProgress()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+
+		// Act
+		await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert: added first, so a failure between the two never leaves the issue with neither label
+		Received.InOrder(() =>
+		{
+			_issues.AddLabelAsync(7, "workshop:in-progress", Arg.Any<CancellationToken>());
+			_issues.RemoveLabelAsync(7, "workshop", Arg.Any<CancellationToken>());
+		});
+	}
+
+	[Theory]
+	[InlineData("workshop:in-progress")]
+	[InlineData("workshop")]
+	public async Task RunAsync_NextWhenLabellingFails_IsRefusedAndStartsNoJob(string failing)
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+		Outcome<bool> failed = Outcome<bool>.Fail("GitHub.Failed", "HTTP 403");
+		_issues.AddLabelAsync(7, failing, Arg.Any<CancellationToken>()).Returns(failed);
+		_issues.RemoveLabelAsync(7, failing, Arg.Any<CancellationToken>()).Returns(failed);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("GitHub.Failed: HTTP 403");
+		_store.Load(7).ErrorCode.Should().Be("Job.NotFound");
 	}
 
 	private void Queue(params QueuedIssue[] issues)

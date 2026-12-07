@@ -65,6 +65,7 @@ public sealed record WorkshopConfig(
 
 		if (config.Labels is null
 			|| string.IsNullOrWhiteSpace(config.Labels.Queue)
+			|| string.IsNullOrWhiteSpace(config.Labels.InProgress)
 			|| string.IsNullOrWhiteSpace(config.Labels.NeedsInfo)
 			|| string.IsNullOrWhiteSpace(config.Labels.NeedsHuman))
 		{

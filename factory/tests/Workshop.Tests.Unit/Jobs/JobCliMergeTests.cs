@@ -9,7 +9,7 @@ public sealed class JobCliMergeTests : IDisposable
 	private const string Head = "abc123";
 
 	private static readonly WorkshopConfig s_config = new(
-		1, 3, new WorkshopLabels("workshop", "workshop:needs-info", "workshop:needs-human"), [],
+		1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [],
 		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"),
 		new BrowserSettings(5100, 10, ["blue", "rose"]));
 
@@ -17,14 +17,16 @@ public sealed class JobCliMergeTests : IDisposable
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
 	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
+	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
 	private readonly JobStore _store;
 	private readonly JobCli _cli;
 
 	public JobCliMergeTests()
 	{
 		_store = new JobStore(_folder.Path);
-		_cli = new JobCli(
-			_store, s_config, Substitute.For<IIssueTracker>(), _pulls, new FixedTime(FixedTime.Noon), _output, _error);
+		_cli = new JobCli(_store, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), _output, _error);
+		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
 		_pulls.MarkReadyAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
@@ -35,6 +37,39 @@ public sealed class JobCliMergeTests : IDisposable
 		_output.Dispose();
 		_error.Dispose();
 		_folder.Dispose();
+	}
+
+	[Fact]
+	public async Task RunAsync_Merge_ClearsTheInProgressLabel()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+
+		// Act
+		int exitCode = await _cli.RunAsync(["merge", "42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task RunAsync_MergeWhenTheLabelCantBeCleared_StillRecordsTheMergeAndSaysSo()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["merge", "42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Merged });
+		_error.ToString().Should().Contain("workshop:in-progress").And.Contain("HTTP 502");
 	}
 
 	[Fact]
@@ -183,6 +218,12 @@ public sealed class JobCliMergeTests : IDisposable
 	private void AtApprove()
 	{
 		_store.Save(new Job(42, "Add User search", JobStage.Approve, 1, []));
+	}
+
+	private void Green()
+	{
+		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Checks(new CheckRun("Checks", "completed", "success"));
 	}
 
 	private void Open(params PullRequest[] pulls)
