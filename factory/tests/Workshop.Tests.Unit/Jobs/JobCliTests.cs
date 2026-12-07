@@ -1,4 +1,5 @@
 using Workshop.Config;
+using Workshop.Issues;
 using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Jobs;
@@ -11,13 +12,14 @@ public sealed class JobCliTests : IDisposable
 	private readonly TempDirectory _folder = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
+	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
 	private readonly JobStore _store;
 	private readonly JobCli _cli;
 
 	public JobCliTests()
 	{
 		_store = new JobStore(_folder.Path);
-		_cli = new JobCli(_store, s_config, new FixedTime(FixedTime.Noon), _output, _error);
+		_cli = new JobCli(_store, s_config, _issues, new FixedTime(FixedTime.Noon), _output, _error);
 	}
 
 	public void Dispose()
@@ -28,12 +30,12 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
-	public void Run_New_SavesAJobAtIntake()
+	public async Task RunAsync_New_SavesAJobAtIntake()
 	{
 		// Arrange
 
 		// Act
-		int exitCode = _cli.Run(["new", "42", "Add User search"]);
+		int exitCode = await _cli.RunAsync(["new", "42", "Add User search"], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(0);
@@ -41,13 +43,13 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
-	public void Run_NewForAnExistingJob_IsRefused()
+	public async Task RunAsync_NewForAnExistingJob_IsRefused()
 	{
 		// Arrange
-		_cli.Run(["new", "42", "Add User search"]);
+		await _cli.RunAsync(["new", "42", "Add User search"], TestContext.Current.CancellationToken);
 
 		// Act
-		int exitCode = _cli.Run(["new", "42", "Again"]);
+		int exitCode = await _cli.RunAsync(["new", "42", "Again"], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(1);
@@ -55,13 +57,13 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
-	public void Run_MoveLegal_SavesTheMoveWithItsNote()
+	public async Task RunAsync_MoveLegal_SavesTheMoveWithItsNote()
 	{
 		// Arrange
-		_cli.Run(["new", "42", "Add User search"]);
+		await _cli.RunAsync(["new", "42", "Add User search"], TestContext.Current.CancellationToken);
 
 		// Act
-		int exitCode = _cli.Run(["move", "42", "spec", "--note", "accepted"]);
+		int exitCode = await _cli.RunAsync(["move", "42", "spec", "--note", "accepted"], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(0);
@@ -75,13 +77,13 @@ public sealed class JobCliTests : IDisposable
 	[Theory]
 	[InlineData("build", "Job.IllegalMove")]
 	[InlineData("nowhere", "Job.UnknownStage")]
-	public void Run_MoveRefused_LeavesTheJobAsItWas(string stage, string errorCode)
+	public async Task RunAsync_MoveRefused_LeavesTheJobAsItWas(string stage, string errorCode)
 	{
 		// Arrange
-		_cli.Run(["new", "42", "Add User search"]);
+		await _cli.RunAsync(["new", "42", "Add User search"], TestContext.Current.CancellationToken);
 
 		// Act
-		int exitCode = _cli.Run(["move", "42", stage]);
+		int exitCode = await _cli.RunAsync(["move", "42", stage], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(1);
@@ -90,12 +92,12 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
-	public void Run_MoveUnknownJob_FailsWithJobNotFound()
+	public async Task RunAsync_MoveUnknownJob_FailsWithJobNotFound()
 	{
 		// Arrange
 
 		// Act
-		int exitCode = _cli.Run(["move", "7", "spec"]);
+		int exitCode = await _cli.RunAsync(["move", "7", "spec"], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(1);
@@ -103,14 +105,14 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
-	public void Run_List_PrintsOneLinePerJob()
+	public async Task RunAsync_List_PrintsOneLinePerJob()
 	{
 		// Arrange
-		_cli.Run(["new", "42", "Add User search"]);
-		_cli.Run(["new", "7", "Fix sign-out"]);
+		await _cli.RunAsync(["new", "42", "Add User search"], TestContext.Current.CancellationToken);
+		await _cli.RunAsync(["new", "7", "Fix sign-out"], TestContext.Current.CancellationToken);
 
 		// Act
-		int exitCode = _cli.Run(["list"]);
+		int exitCode = await _cli.RunAsync(["list"], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(0);
@@ -118,13 +120,13 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
-	public void Run_Show_PrintsTheJobAsJson()
+	public async Task RunAsync_Show_PrintsTheJobAsJson()
 	{
 		// Arrange
-		_cli.Run(["new", "42", "Add User search"]);
+		await _cli.RunAsync(["new", "42", "Add User search"], TestContext.Current.CancellationToken);
 
 		// Act
-		int exitCode = _cli.Run(["show", "42"]);
+		int exitCode = await _cli.RunAsync(["show", "42"], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(0);
@@ -136,15 +138,185 @@ public sealed class JobCliTests : IDisposable
 	[InlineData("fly")]
 	[InlineData("new", "x", "Title")]
 	[InlineData("move", "42")]
-	public void Run_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
+	[InlineData("next", "7")]
+	[InlineData("queue", "all")]
+	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange
 
 		// Act
-		int exitCode = _cli.Run(args);
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(2);
 		_error.ToString().Should().Contain("usage: job");
+	}
+
+	[Fact]
+	public async Task RunAsync_Queue_PrintsEachQueuedIssueWithItsJobStageOrWaiting()
+	{
+		// Arrange
+		_store.Save(Job.Start(7, "Fix sign-out") with { Stage = JobStage.Build });
+		Queue(new QueuedIssue(7, "Fix sign-out"), new QueuedIssue(12, "Add User search"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["queue"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"7\tBuild\tFix sign-out{Environment.NewLine}12\twaiting\tAdd User search{Environment.NewLine}");
+	}
+
+	[Fact]
+	public async Task RunAsync_QueueWhenGitHubFails_IsRefusedWithItsError()
+	{
+		// Arrange
+		_issues.ListQueuedAsync("workshop", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<QueuedIssue>>.Fail("GitHub.Failed", "HTTP 401"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["queue"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("GitHub.Failed: HTTP 401");
+	}
+
+	[Fact]
+	public async Task RunAsync_Next_StartsTheOldestIssueWithoutAJobAndPrintsIt()
+	{
+		// Arrange
+		_store.Save(Job.Start(3, "Old") with { Stage = JobStage.Merged });
+		Queue(new QueuedIssue(3, "Old"), new QueuedIssue(7, "Fix sign-out"), new QueuedIssue(12, "Add User search"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"7{Environment.NewLine}");
+		_store.Load(7).Value.Should().BeEquivalentTo(new { Title = "Fix sign-out", Stage = JobStage.Intake });
+		_store.Load(12).ErrorCode.Should().Be("Job.NotFound");
+	}
+
+	[Theory]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Escalated)]
+	public async Task RunAsync_NextWithAnActiveJobAtConcurrencyOne_IsRefusedAsQueueFull(JobStage stage)
+	{
+		// Arrange
+		_store.Save(Job.Start(3, "Busy") with { Stage = stage });
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Queue.Full");
+		_store.Load(7).ErrorCode.Should().Be("Job.NotFound");
+	}
+
+	[Fact]
+	public async Task RunAsync_NextWhileAJobWaitsForInformation_StartsTheNextIssue()
+	{
+		// Arrange
+		_store.Save(Job.Start(3, "Unclear") with { Stage = JobStage.NeedsInfo });
+		Queue(new QueuedIssue(3, "Unclear"), new QueuedIssue(7, "Fix sign-out"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"7{Environment.NewLine}");
+	}
+
+	[Fact]
+	public async Task RunAsync_NextWithNothingWaiting_IsRefusedAsQueueEmpty()
+	{
+		// Arrange
+		_store.Save(Job.Start(3, "Unclear") with { Stage = JobStage.NeedsInfo });
+		Queue(new QueuedIssue(3, "Unclear"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Queue.Empty");
+	}
+
+	[Theory]
+	[InlineData(JobStage.Intake, "needsinfo", "workshop:needs-info")]
+	[InlineData(JobStage.Build, "escalated", "workshop:needs-human")]
+	[InlineData(JobStage.Approve, "escalated", "workshop:needs-human")]
+	public async Task RunAsync_MoveToAWaitingStage_LabelsTheIssue(JobStage from, string stage, string label)
+	{
+		// Arrange
+		_store.Save(Job.Start(42, "Add User search") with { Stage = from });
+		_issues.AddLabelAsync(42, label, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["move", "42", stage], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		await _issues.Received(1).AddLabelAsync(42, label, Arg.Any<CancellationToken>());
+		await _issues.DidNotReceiveWithAnyArgs().RemoveLabelAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(JobStage.NeedsInfo, "intake", "workshop:needs-info")]
+	[InlineData(JobStage.Escalated, "build", "workshop:needs-human")]
+	public async Task RunAsync_MoveOutOfAWaitingStage_ClearsTheLabel(JobStage from, string stage, string label)
+	{
+		// Arrange
+		_store.Save(Job.Start(42, "Add User search") with { Stage = from });
+		_issues.RemoveLabelAsync(42, label, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["move", "42", stage], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		await _issues.Received(1).RemoveLabelAsync(42, label, Arg.Any<CancellationToken>());
+		await _issues.DidNotReceiveWithAnyArgs().AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task RunAsync_MoveBetweenWorkingStages_LeavesTheLabelsAlone()
+	{
+		// Arrange
+		await _cli.RunAsync(["new", "42", "Add User search"], TestContext.Current.CancellationToken);
+
+		// Act
+		await _cli.RunAsync(["move", "42", "spec"], TestContext.Current.CancellationToken);
+
+		// Assert
+		_issues.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task RunAsync_MoveWhenLabellingFails_IsRefusedAndLeavesTheJobAsItWas()
+	{
+		// Arrange
+		await _cli.RunAsync(["new", "42", "Add User search"], TestContext.Current.CancellationToken);
+		_issues.AddLabelAsync(42, "workshop:needs-info", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 403"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["move", "42", "needsinfo"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("GitHub.Failed: HTTP 403");
+		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
+	}
+
+	private void Queue(params QueuedIssue[] issues)
+	{
+		_issues.ListQueuedAsync("workshop", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<QueuedIssue>>.Ok(issues));
 	}
 }

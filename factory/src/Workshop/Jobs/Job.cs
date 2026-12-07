@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Text.Json.Serialization;
 
 namespace Workshop.Jobs;
 
@@ -23,6 +24,14 @@ public sealed record Job(int Issue, string Title, JobStage Stage, int Round, IRe
 		[JobStage.Approve] = [JobStage.Merged, JobStage.Escalated, JobStage.Build],
 		[JobStage.Escalated] = [JobStage.Build],
 	}.ToFrozenDictionary();
+
+	/// <summary>
+	///   Gets a value indicating whether the job holds one of the <c>concurrency</c> slots: everything but a job waiting on
+	///   its issue's author (which has no branch yet) or a finished one. An escalated job keeps its slot, since its branch
+	///   is still open.
+	/// </summary>
+	[JsonIgnore]
+	public bool IsActive => Stage is not (JobStage.NeedsInfo or JobStage.Rejected or JobStage.Merged);
 
 	/// <summary>
 	///   Starts a job for an issue, at intake.

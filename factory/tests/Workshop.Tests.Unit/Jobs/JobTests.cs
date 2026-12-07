@@ -115,4 +115,27 @@ public class JobTests
 		// Assert
 		outcome.ErrorCode.Should().Be("Job.RoundsExhausted");
 	}
+
+	[Theory]
+	[InlineData(JobStage.Intake, true)]
+	[InlineData(JobStage.Spec, true)]
+	[InlineData(JobStage.Build, true)]
+	[InlineData(JobStage.Gate, true)]
+	[InlineData(JobStage.Review, true)]
+	[InlineData(JobStage.Approve, true)]
+	[InlineData(JobStage.Escalated, true)]
+	[InlineData(JobStage.NeedsInfo, false)]
+	[InlineData(JobStage.Rejected, false)]
+	[InlineData(JobStage.Merged, false)]
+	public void IsActive_Stage_CountsAgainstConcurrencyUnlessWaitingOnTheAuthorOrFinished(JobStage stage, bool expected)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = stage };
+
+		// Act
+		bool active = job.IsActive;
+
+		// Assert
+		active.Should().Be(expected);
+	}
 }

@@ -1,0 +1,34 @@
+namespace Workshop.Issues;
+
+/// <summary>
+///   The Workshop's view of the repository's GitHub issues: the queue, and the labels that tell people a job waits on
+///   them.
+/// </summary>
+public interface IIssueTracker
+{
+	/// <summary>
+	///   Lists the open issues carrying <paramref name="label" />, oldest first. Pull requests are left out.
+	/// </summary>
+	/// <param name="label">The queue's label.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>The issues, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	Task<Outcome<IReadOnlyList<QueuedIssue>>> ListQueuedAsync(string label, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Adds <paramref name="label" /> to the issue. Adding a label it already has succeeds.
+	/// </summary>
+	/// <param name="issue">The issue number.</param>
+	/// <param name="label">The label.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns><see langword="true" />, or <c>GitHub.Failed</c>.</returns>
+	Task<Outcome<bool>> AddLabelAsync(int issue, string label, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Removes <paramref name="label" /> from the issue. Removing a label it doesn't have succeeds.
+	/// </summary>
+	/// <param name="issue">The issue number.</param>
+	/// <param name="label">The label.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns><see langword="true" />, or <c>GitHub.Failed</c>.</returns>
+	Task<Outcome<bool>> RemoveLabelAsync(int issue, string label, CancellationToken cancellationToken);
+}

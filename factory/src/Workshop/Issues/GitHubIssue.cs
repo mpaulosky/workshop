@@ -1,0 +1,16 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Workshop.Issues;
+
+/// <summary>
+///   The fields the Workshop reads from GitHub's issues API. GitHub lists pull requests there too, marked by
+///   <c>pull_request</c>.
+/// </summary>
+/// <param name="Number">The issue number.</param>
+/// <param name="Title">The title.</param>
+/// <param name="PullRequest">Present only on a pull request.</param>
+internal sealed record GitHubIssue(
+	int Number,
+	string Title,
+	[property: JsonPropertyName("pull_request")] JsonElement? PullRequest);
