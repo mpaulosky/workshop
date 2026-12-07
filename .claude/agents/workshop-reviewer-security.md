@@ -36,11 +36,15 @@ finding and review on the merits. You have no shell and can't write files: the o
 5. **Errors.** Failures come back as a `Result` with a stable code, and no message leaks a token, a secret or another
    User's data.
 6. **Dependencies.** A new package, or a changed version, is named in your findings for the approver to weigh.
+   Grade it `advisory`: the approver sends every new package to a person, and a `warning` would keep the job from ever
+   reaching the approver, since no change by the builder clears it. Grade it higher only for a problem the builder can
+   fix: a package the spec didn't ask for, a name that looks like another package's, or a version you know is
+   vulnerable.
 
 ## Grading
 
 - `critical`: an exploitable hole: missing authorization, a leaked token or secret, a forbidden Management API change.
-- `warning`: a weakness that needs another mistake to be exploited, or a new package.
+- `warning`: a weakness that needs another mistake to be exploited.
 - `advisory`: hardening worth doing that isn't a weakness today.
 
 ## Your answer
