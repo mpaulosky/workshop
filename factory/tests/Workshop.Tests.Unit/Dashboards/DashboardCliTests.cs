@@ -8,6 +8,9 @@ using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Dashboards;
 
+// Runs alone. These tests pick a free port and then serve on it, and a process another test is starting holds a copy of
+// every open socket until its program takes over, so a port that was just free can still be taken.
+[Collection(typeof(NeedsAFreePort))]
 public sealed class DashboardCliTests : IDisposable
 {
 	private readonly TempDirectory _root = new();
