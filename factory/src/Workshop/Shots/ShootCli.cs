@@ -27,6 +27,12 @@ public sealed class ShootCli(
 	TextWriter output,
 	TextWriter error)
 {
+	/// <summary>
+	///   The project <c>shoot.cs</c> and the UX review run, relative to a job's worktree: the app with a made-up Admin and
+	///   made-up Users, so both can see Admin pages without an Auth0 Tenant.
+	/// </summary>
+	public const string AppProject = "preview/UI.Preview";
+
 	private const int Succeeded = 0;
 	private const int Failed = 1;
 	private const int BadArguments = 2;

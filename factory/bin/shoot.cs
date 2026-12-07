@@ -44,7 +44,7 @@ await using (camera.ConfigureAwait(false))
 		.RunAsync(args, CancellationToken.None).ConfigureAwait(false);
 }
 
-// Runs the job's UI project with dotnet run on one port, and waits until its home page answers.
+// Runs the job's preview host with dotnet run on one port, and waits until its home page answers.
 internal sealed class DotnetAppRunner : IAppRunner
 {
 	// The first run builds the app, which can take a while on a cold machine.
@@ -55,7 +55,7 @@ internal sealed class DotnetAppRunner : IAppRunner
 		string url = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}");
 		ProcessStartInfo start = new("dotnet")
 		{
-			ArgumentList = { "run", "--project", Path.Combine(worktree, "src", "UI"), "--no-launch-profile" },
+			ArgumentList = { "run", "--project", Path.Combine(worktree, ShootCli.AppProject), "--no-launch-profile" },
 			RedirectStandardOutput = true,
 			RedirectStandardError = true,
 			Environment =

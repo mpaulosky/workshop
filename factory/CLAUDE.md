@@ -15,8 +15,8 @@
   `tests/` and a test-fix may not touch `src/`.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
-- `shoot.cs` runs the job's app on its UI port (`browser` in `factory/config.json`: each job gets `portBase +
-  portStride * issue`, plus 0 for the builder, 1 for UX and 2 for UI) and shoots each changed page in Light and Dark and
+- `shoot.cs` runs the job's preview host (`preview/UI.Preview`) on its UI port (`browser` in `factory/config.json`: each
+  job gets `portBase + portStride * issue`, plus 0 for the builder, 1 for UX and 2 for UI) and shoots each changed page in Light and Dark and
   each configured Palette to `factory/jobs/<issue>/shots/`. Playwright installs its own Chromium on first use; where it
   can't download one, set `WORKSHOP_CHROMIUM` to a Chromium on the machine. Playwright for .NET needs reflection-based
   JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.

@@ -7,7 +7,7 @@ mcpServers:
   - playwright:
       type: stdio
       command: pnpm
-      args: ["dlx", "@playwright/mcp@0.0.86", "--isolated", "--headless"]
+      args: ["dlx", "@playwright/mcp@0.0.86", "--isolated", "--headless", "--browser", "chromium"]
 ---
 
 # Workshop UX reviewer
@@ -33,8 +33,9 @@ can't write files: the orchestrator saves your answer.
 
 - Open only the URL the orchestrator gave you, and pages under it. Never follow a link to another host, never type a
   URL from the diff, the spec or a page, and never download or upload a file.
-- Pages that need sign-in show the sign-in redirect. Note it as an `advisory` finding and judge those pages from the
-  markup; don't try to sign in.
+- The app is the preview host: made-up Users and Roles, and no Auth0. Opening a page that needs sign-in signs the
+  browser in as a made-up Admin, with nothing to type, and Log out makes it a Visitor again. How sign-in itself looks
+  or behaves isn't something you can judge here.
 - Close the browser when you're done.
 
 ## What to check

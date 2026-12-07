@@ -42,5 +42,8 @@ public sealed class AgentFilesTests
 			.And.Contain("tools", "Read, Grep, Glob, mcp__playwright__*");
 		frontmatter.Should().ContainKey("description").And.ContainKey("mcpServers").And.NotContainKey("disallowedTools");
 		text.Should().Contain("\"@playwright/mcp@0.0.86\"").And.Contain("\"--isolated\"").And.Contain("\"--headless\"");
+
+		// Its default is Google Chrome, which a machine may not have; Chromium is the browser Playwright installs itself.
+		text.Should().Contain("\"--browser\", \"chromium\"");
 	}
 }

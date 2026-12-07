@@ -110,10 +110,10 @@ The request: $ARGUMENTS
 3. When it lists `ui`: `dotnet run factory/bin/shoot.cs -- <n>`. It prints `SHOT` or `NONE`; a refusal means the app
    doesn't start or a page fails: `job.cs move <n> build --note "shoot failed"` and go to Build (section 4) with its
    message (escalate on `Job.RoundsExhausted`, as below).
-4. When it lists `ux`: start the job's app in the background on its UX port, `portBase + portStride * <n> + 1` from
-   `browser` in `factory/config.json`:
-   `ASPNETCORE_URLS=http://127.0.0.1:<port> ASPNETCORE_ENVIRONMENT=Development dotnet run --project .worktrees/<n>/src/UI
-   --no-launch-profile`. Wait until the URL answers, and stop the app once the UX reviewer answers.
+4. When it lists `ux`: start the job's preview host (the app with a made-up Admin and Users, as `shoot.cs` runs) in
+   the background on its UX port, `portBase + portStride * <n> + 1` from `browser` in `factory/config.json`:
+   `ASPNETCORE_URLS=http://127.0.0.1:<port> dotnet run --project .worktrees/<n>/preview/UI.Preview
+   --no-launch-profile`. Wait until the URL answers, and stop it once the UX reviewer answers.
 5. Spawn every listed reviewer at once, each with its listed model and the issue number; give the UX reviewer the app's
    URL too.
 6. Take each answer's last fenced `json` block and save it as `factory/jobs/<n>/review-<reviewer>.json`. A missing or
