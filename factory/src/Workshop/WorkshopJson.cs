@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 using Workshop.Config;
+using Workshop.Costs;
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
@@ -29,4 +30,5 @@ namespace Workshop;
 [JsonSerializable(typeof(List<GitHubPullRequest>))]
 [JsonSerializable(typeof(GitHubCheckRuns))]
 [JsonSerializable(typeof(ShotReport))]
+[JsonSerializable(typeof(PricesSection))]
 internal sealed partial class WorkshopJson : JsonSerializerContext;
