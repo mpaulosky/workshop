@@ -1,0 +1,30 @@
+# The Workshop's scripts
+
+- `job.cs queue`, `next`, `merge` and the moves that change an issue's label (to or from NeedsInfo and Escalated, and to
+  Rejected or Merged) call GitHub through `gh api`, which
+  fills `{owner}/{repo}` from the repository it runs in. Tests substitute `ICommandRunner`, `IIssueTracker` or
+  `IPullRequests`; none calls gh.
+- `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
+  once every check run on its head finished green, marks a draft ready first, and squash-merges pinned to that head.
+- `gate.cs` runs the main checkout's `checks.sh --in .worktrees/<issue>`, so a job can't weaken its own checks, and
+  writes `gate.json` and `gate.log` to `factory/jobs/<issue>/`. Only `job.cs` moves a job. It also fails a branch whose
+  first `src/` change comes before a `tests/` commit, that leaves a changed `src/` file under 80% line coverage, or that
+  runs fewer tests than `main` did where the branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`).
+  It fails a committed `*.received.*` snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`.
+  It reads the job's `kind` from `intake.json`: refactor and test-fix jobs skip test-first, a refactor may not touch
+  `tests/` and a test-fix may not touch `src/`.
+- The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
+  Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
+- `shoot.cs` runs the job's app on its UI port (`browser` in `factory/config.json`: each job gets `portBase +
+  portStride * issue`, plus 0 for the builder, 1 for UX and 2 for UI) and shoots each changed page in Light and Dark and
+  each configured Palette to `factory/jobs/<issue>/shots/`. Playwright installs its own Chromium on first use; where it
+  can't download one, set `WORKSHOP_CHROMIUM` to a Chromium on the machine. Playwright for .NET needs reflection-based
+  JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.
+- `cost.cs` prices the transcripts of the agent runs `/workshop` named `#<issue> <role>`, found under Claude Code's
+  `projects/<repo path with every non-alphanumeric as ->/*/subagents/` (in `CLAUDE_CONFIG_DIR`, or `~/.claude`), with
+  `prices` in `factory/config.json`. A model with no price counts as $0 and is listed as `UNPRICED`; add it there.
+- `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page with no scripts (a card opens its panel
+  through `#job-<issue>`). `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:5090/`, read afresh on each
+  request and reloading every 5 seconds; `--open` also opens it in the default browser, and `/workshop run` starts it
+  that way. With `--open`, a port another dashboard already serves isn't an error, and its page is opened only if no tab
+  has loaded it in the last 90 seconds. Run `cost.cs` first for a job's cost to show.
