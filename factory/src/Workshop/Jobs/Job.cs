@@ -22,7 +22,7 @@ public sealed record Job(int Issue, string Title, JobStage Stage, int Round, IRe
 		[JobStage.Gate] = [JobStage.Review, JobStage.Build, JobStage.Escalated],
 		[JobStage.Review] = [JobStage.Approve, JobStage.Build, JobStage.Escalated],
 		[JobStage.Approve] = [JobStage.Merged, JobStage.Escalated, JobStage.Build],
-		[JobStage.Escalated] = [JobStage.Build],
+		[JobStage.Escalated] = [JobStage.Build, JobStage.Approve],
 	}.ToFrozenDictionary();
 
 	/// <summary>

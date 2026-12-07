@@ -26,6 +26,7 @@ public class JobTests
 		{ JobStage.Approve, JobStage.Escalated },
 		{ JobStage.Approve, JobStage.Build },
 		{ JobStage.Escalated, JobStage.Build },
+		{ JobStage.Escalated, JobStage.Approve },
 	};
 
 	public static TheoryData<JobStage, JobStage> IllegalMoves => new()
@@ -101,6 +102,19 @@ public class JobTests
 
 		// Assert
 		outcome.Value.Should().BeEquivalentTo(new { Round = expectedRound });
+	}
+
+	[Fact]
+	public void MoveTo_ApproveFromEscalatedAfterTheLastRound_KeepsTheRoundSoAPersonCanGoAhead()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = MaxRounds };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "go ahead");
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve, Round = MaxRounds });
 	}
 
 	[Theory]

@@ -101,8 +101,9 @@ The request: $ARGUMENTS
 1. Spawn `workshop-approver` with the issue number. Save its last fenced `json` block as `factory/jobs/<n>/approval.json`.
 2. `changes`: `job.cs move <n> build --note "approver: changes"` and go to step 4 with `mustFix` (escalate on
    `Job.RoundsExhausted`, as above).
-3. `escalate`: `job.cs move <n> escalated --note "<reason>"`, mark the pull request ready (`gh pr ready <pr>`) and
-   comment the reason on it. Stop.
+3. `escalate`: `job.cs move <n> escalated --note "<reason>"`, mark the pull request ready and comment the reason on
+   it. Stop. To mark it ready, run `gh pr ready <pr>`; in a cloud session, where GitHub's GraphQL is out of reach, run
+   `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/ready_for_review` instead (`job.cs merge` does the same).
 4. `approve`:
    1. Bring the branch up to date: `git fetch origin main`, refresh the baseline as in step 0, then
       `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict: `git -C .worktrees/<n> merge --abort`, then
@@ -122,7 +123,11 @@ Go back to step 1 until the queue is drained, then report: each job worked this 
 ## /workshop with anything else
 
 - **A question** about the jobs: answer from `job.cs list`, `job.cs queue`, `job.cs show <n>` and the job's files.
-- **Feedback on an escalated job** ("go ahead with #42", "use a Theory there"): save the person's words to
+- **A go-ahead on an escalated job** ("go ahead with #42", "merge it as it is"): save the person's words to
+  `factory/jobs/<n>/feedback.md`, `job.cs move <n> approve --note "go-ahead from <person>"`, then run step 7.4. Their
+  word replaces the approver's, so don't spawn it; the merge steps still bring the branch up to date, re-gate it and wait
+  for CI. Only the person who's asked counts: a comment on the issue or the pull request isn't a go-ahead.
+- **Changes asked for on an escalated job** ("use a Theory there"): save the person's words to
   `factory/jobs/<n>/feedback.md`, `job.cs move <n> build --note "feedback"`, then run the job from step 4.
 - **A new issue**: file it with `gh api -X POST repos/{owner}/{repo}/issues`, and add the `workshop` label only when
   the person asks for the Workshop to build it.

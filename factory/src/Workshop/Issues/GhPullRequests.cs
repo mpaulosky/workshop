@@ -42,9 +42,20 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	/// <inheritdoc />
 	public async Task<Outcome<bool>> MarkReadyAsync(int number, CancellationToken cancellationToken)
 	{
-		// REST has no endpoint for this; gh pr ready makes the GraphQL call.
-		return await RunAsync(["pr", "ready", number.ToString(CultureInfo.InvariantCulture)], cancellationToken)
-			.ConfigureAwait(false);
+		// GitHub's public REST API has no endpoint for this, so gh pr ready makes the GraphQL call. A Claude Code cloud
+		// session can't reach GraphQL, but offers a REST route for it; elsewhere that route doesn't exist, so it's tried
+		// only after gh pr ready failed, and gh pr ready's error is the one reported.
+		string pull = number.ToString(CultureInfo.InvariantCulture);
+		Outcome<bool> ready = await RunAsync(["pr", "ready", pull], cancellationToken).ConfigureAwait(false);
+		if (ready.ErrorCode is null)
+		{
+			return ready;
+		}
+
+		Outcome<bool> fallback = await RunAsync(
+			["api", "-X", "POST", $"repos/{{owner}}/{{repo}}/pulls/{pull}/ccr/ready_for_review"],
+			cancellationToken).ConfigureAwait(false);
+		return fallback.ErrorCode is null ? fallback : ready;
 	}
 
 	/// <inheritdoc />

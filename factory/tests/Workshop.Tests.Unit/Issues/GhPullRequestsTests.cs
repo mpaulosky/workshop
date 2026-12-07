@@ -16,6 +16,11 @@ public sealed class GhPullRequestsTests
 
 	private static readonly string[] ReadyArgs = ["pr", "ready", "42"];
 
+	private static readonly string[] ReadyFallbackArgs =
+	[
+		"api", "-X", "POST", "repos/{owner}/{repo}/pulls/42/ccr/ready_for_review",
+	];
+
 	private static readonly string[] MergeArgs =
 	[
 		"api", "-X", "PUT", "repos/{owner}/{repo}/pulls/42/merge", "-f", "merge_method=squash", "-f", "sha=abc123",
@@ -123,6 +128,34 @@ public sealed class GhPullRequestsTests
 	}
 
 	[Fact]
+	public async Task MarkReadyAsync_GhPrReadyFails_FallsBackToTheCloudSessionsRestRoute()
+	{
+		// Arrange
+		Answer(ReadyArgs, new CommandResult(1, string.Empty, "HTTP 403: GitHub GraphQL is not available\n"));
+		Answer(ReadyFallbackArgs, new CommandResult(0, "{ \"draft\": false }", string.Empty));
+
+		// Act
+		Outcome<bool> outcome = await _sut.MarkReadyAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task MarkReadyAsync_BothRoutesFail_ReturnsGhPrReadysError()
+	{
+		// Arrange
+		Answer(ReadyArgs, new CommandResult(1, string.Empty, "gh: Not Found\n"));
+		Answer(ReadyFallbackArgs, new CommandResult(1, string.Empty, "gh: Not Found (HTTP 404)\n"));
+
+		// Act
+		Outcome<bool> outcome = await _sut.MarkReadyAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new { ErrorCode = "GitHub.Failed", Message = "gh: Not Found" });
+	}
+
+	[Fact]
 	public async Task SquashMergeAsync_PullRequest_SquashMergesPinnedToTheHead()
 	{
 		// Arrange
@@ -149,6 +182,12 @@ public sealed class GhPullRequestsTests
 
 		// Assert
 		outcome.ErrorCode.Should().Be("GitHub.Failed");
+	}
+
+	private void Answer(string[] args, CommandResult result)
+	{
+		_gh.RunAsync(Arg.Is<IReadOnlyList<string>>(actual => actual.SequenceEqual(args)), Arg.Any<CancellationToken>())
+			.Returns(result);
 	}
 
 	private void Answer(CommandResult result)
