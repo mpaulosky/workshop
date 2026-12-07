@@ -3,11 +3,11 @@ using Workshop.Issues;
 
 namespace Workshop.Tests.Unit.Gates;
 
-public sealed class GateTests
+public sealed class GateTests : IDisposable
 {
-	private const string Worktree = "/repo/.worktrees/42";
 	private const string Head = "c7695bfe075a996eb6059c6d2713d42fcef2bf2e";
 
+	private readonly TempDirectory _worktree = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
 	private readonly Gate _sut;
@@ -18,8 +18,19 @@ public sealed class GateTests
 		Git("status", new CommandResult(0, string.Empty, string.Empty));
 		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
 		Git("diff", new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/ProgramTests.cs\0", string.Empty));
+		Git("rev-list", new CommandResult(0, "t1\nc1\n", string.Empty));
+		Commit("t1", "tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Commit("c1", "src/UI/Program.cs\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]));
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, "==> dotnet build\n", string.Empty));
+	}
+
+	private string Worktree => _worktree.Path;
+
+	public void Dispose()
+	{
+		_worktree.Dispose();
 	}
 
 	[Fact]
@@ -117,6 +128,7 @@ public sealed class GateTests
 	[InlineData("status")]
 	[InlineData("rev-parse")]
 	[InlineData("diff")]
+	[InlineData("rev-list")]
 	public async Task RunAsync_GitFails_IsRefusedWithItsError(string command)
 	{
 		// Arrange
@@ -131,6 +143,154 @@ public sealed class GateTests
 			ErrorCode = "Gate.GitFailed",
 			Message = "fatal: bad revision 'origin/main...HEAD'",
 		});
+	}
+
+	[Fact]
+	public async Task RunAsync_CommitOrder_ListsTheBranchsOwnCommitsOldestFirst()
+	{
+		// Arrange
+
+		// Act
+		await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[]
+			{
+				"-C", Worktree, "rev-list", "--reverse", "--no-merges", "origin/main..HEAD",
+			})),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("src/UI/Program.cs\0", "tests/UI.Tests.Unit/ProgramTests.cs\0")]
+	[InlineData("src/UI/Program.cs\0tests/UI.Tests.Unit/ProgramTests.cs\0", "docs/notes.md\0")]
+	public async Task RunAsync_CodeChangedBeforeATestCommit_FailsAsNotTestFirst(string first, string second)
+	{
+		// Arrange
+		Commit("t1", first);
+		Commit("c1", second);
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.NotTestFirst", "Commit t1 changes src/ before any commit changes tests/; commit the tests first."));
+	}
+
+	[Fact]
+	public async Task RunAsync_NoCodeChange_NeedsNoTestCommitOrCoverage()
+	{
+		// Arrange
+		Git("diff", new CommandResult(0, "M\0docs/notes.md\0", string.Empty));
+		Git("rev-list", new CommandResult(0, "d1\n", string.Empty));
+		Commit("d1", "docs/notes.md\0");
+		File.Delete(CoveragePath);
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task RunAsync_ChangedFileUnderCovered_FailsNamingItsCoverage()
+	{
+		// Arrange
+		Git("diff", new CommandResult(0, "M\0src/UI/Program.cs\0A\0src/UI/Other.cs\0", string.Empty));
+		Coverage(("src/UI/Program.cs", [1, 0, 0, 0]), ("src/UI/Other.cs", [1, 1, 1, 1, 0]), ("src/UI/Untouched.cs", [0]));
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.LowCoverage", "Line coverage of these changed files is under 80%: src/UI/Program.cs (25%)."));
+	}
+
+	[Fact]
+	public async Task RunAsync_FileUnderSeveralClasses_CountsEachLineOnce()
+	{
+		// Arrange
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Program.cs", [1, 1, 1, 1, 0]));
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task RunAsync_DeletedCodeFile_IsNotJudgedForCoverage()
+	{
+		// Arrange
+		Git("diff", new CommandResult(0, "D\0src/UI/Old.cs\0M\0src/UI/Program.cs\0", string.Empty));
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task RunAsync_NoCoverageReportAfterPassingChecks_FailsAsNoCoverage()
+	{
+		// Arrange
+		File.Delete(CoveragePath);
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.NoCoverage", "checks.sh passed but wrote no TestResults/coverage/Cobertura.xml."));
+	}
+
+	[Fact]
+	public async Task RunAsync_ChecksFailed_DoesNotJudgeCoverage()
+	{
+		// Arrange
+		File.Delete(CoveragePath);
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Select(failure => failure.Code).Should().Equal("Gate.ChecksFailed");
+	}
+
+	private string CoveragePath => Path.Combine(Worktree, "TestResults", "coverage", "Cobertura.xml");
+
+	// Writes a merged Cobertura report as ReportGenerator does: absolute file names, one class per entry, and a hit
+	// count per line numbered from 1.
+	private void Coverage(params (string File, int[] Hits)[] classes)
+	{
+		IEnumerable<string> entries = classes.Select((entry, index) =>
+		{
+			IEnumerable<string> lines = entry.Hits.Select((hits, line) => $"<line number=\"{line + 1}\" hits=\"{hits}\" />");
+			string file = Path.Combine(Worktree, entry.File);
+			return $"<class name=\"C{index}\" filename=\"{file}\"><methods /><lines>{string.Concat(lines)}</lines></class>";
+		});
+		Directory.CreateDirectory(Path.GetDirectoryName(CoveragePath)!);
+		File.WriteAllText(CoveragePath, $"""
+			<?xml version="1.0" encoding="utf-8"?>
+			<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+			<coverage><sources /><packages><package name="UI"><classes>{string.Concat(entries)}</classes></package></packages></coverage>
+			""");
+	}
+
+	private void Commit(string sha, string files)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Count > 2 && args[2] == "diff-tree" && args[args.Count - 1] == sha),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, files, string.Empty));
 	}
 
 	private void Git(string command, CommandResult result)

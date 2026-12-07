@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using Workshop.Issues;
 
 namespace Workshop.Gates;
@@ -10,6 +12,9 @@ namespace Workshop.Gates;
 /// <param name="protectedPaths">The patterns no job may change.</param>
 public sealed class Gate(ICommandRunner git, ICommandRunner checks, IReadOnlyList<string> protectedPaths)
 {
+	private const double MinimumLineCoverage = 0.8;
+	private const string CodeFolder = "src/";
+	private const string TestFolder = "tests/";
 	/// <summary>
 	///   Gates the committed state of <paramref name="worktree" />. Every check runs even after one fails, so a builder
 	///   sees everything to fix in one round.
@@ -46,12 +51,23 @@ public sealed class Gate(ICommandRunner git, ICommandRunner checks, IReadOnlyLis
 		}
 
 		List<GateFailure> failures = [];
-		IReadOnlyList<string> touched =
-			ProtectedPaths.Touched(protectedPaths, GitDiff.ParseNameStatus(diff.Output).Select(file => file.Path));
+		IReadOnlyList<ChangedFile> changed = GitDiff.ParseNameStatus(diff.Output);
+		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedPaths, changed.Select(file => file.Path));
 		if (touched.Count > 0)
 		{
 			failures.Add(new GateFailure(
 				"Gate.ProtectedPath", $"The job changed protected paths: {string.Join(", ", touched)}."));
+		}
+
+		Outcome<GateFailure?> order = await CheckTestFirstAsync(worktree, cancellationToken).ConfigureAwait(false);
+		if (order.ErrorCode is not null)
+		{
+			return Outcome<GateResult>.Fail(order.ErrorCode, order.Message ?? string.Empty);
+		}
+
+		if (order.Value is GateFailure notTestFirst)
+		{
+			failures.Add(notTestFirst);
 		}
 
 		CommandResult checkRun = await checks.RunAsync(["--in", worktree], cancellationToken).ConfigureAwait(false);
@@ -61,9 +77,90 @@ public sealed class Gate(ICommandRunner git, ICommandRunner checks, IReadOnlyLis
 				"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode}; see gate.log."));
 		}
 
+		// Coverage is read only from a run that passed: a failed build or test run leaves no report worth judging.
+		if (checkRun.ExitCode == 0 && CheckCoverage(worktree, changed) is GateFailure lowCoverage)
+		{
+			failures.Add(lowCoverage);
+		}
+
 		// The two streams can't be interleaved after the fact, so the errors follow under their own heading.
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
 		return Outcome<GateResult>.Ok(new GateResult(head.Output.Trim(), failures, log));
+	}
+
+	private static GateFailure? CheckCoverage(string worktree, IReadOnlyList<ChangedFile> changed)
+	{
+		string[] code = [.. changed.Where(file => file.Status != "D" && file.Path.StartsWith(CodeFolder, StringComparison.Ordinal))
+			.Select(file => file.Path)];
+		if (code.Length == 0)
+		{
+			return null;
+		}
+
+		string report = Path.Combine(worktree, "TestResults", "coverage", "Cobertura.xml");
+		if (!File.Exists(report))
+		{
+			return new GateFailure("Gate.NoCoverage", "checks.sh passed but wrote no TestResults/coverage/Cobertura.xml.");
+		}
+
+		// A changed file missing from the report has no executable lines (an interface or a record, say), so there's
+		// nothing to cover.
+		Dictionary<string, (int Covered, int Total)> coverage = LineCoverage.Read(report, worktree);
+		string[] low =
+		[
+			.. code
+				.Where(path => coverage.TryGetValue(path, out (int Covered, int Total) lines)
+					&& lines.Total > 0
+					&& (double)lines.Covered / lines.Total < MinimumLineCoverage)
+				.Select(path => string.Create(CultureInfo.InvariantCulture, $"{path} ({FlooredPercent(coverage[path])}%)")),
+		];
+		return low.Length == 0
+			? null
+			: new GateFailure("Gate.LowCoverage", $"Line coverage of these changed files is under 80%: {string.Join(", ", low)}.");
+	}
+
+	// Rounded down, so a file at 79.6% never reads as 80% in a failure.
+	private static int FlooredPercent((int Covered, int Total) lines)
+	{
+		return (int)Math.Floor(100.0 * lines.Covered / lines.Total);
+	}
+
+	// The first commit that changes src/ must come after one that changes tests/ alone or with other files, but not in
+	// the same commit: the tests are committed, and seen to fail, before the code that makes them pass.
+	private async Task<Outcome<GateFailure?>> CheckTestFirstAsync(string worktree, CancellationToken cancellationToken)
+	{
+		CommandResult commits = await GitAsync(
+			worktree, ["rev-list", "--reverse", "--no-merges", "origin/main..HEAD"], cancellationToken).ConfigureAwait(false);
+		if (commits.ExitCode != 0)
+		{
+			return Outcome<GateFailure?>.Fail("Gate.GitFailed", commits.Error.Trim());
+		}
+
+		bool testsCommitted = false;
+		foreach (string commit in commits.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+		{
+			CommandResult files = await GitAsync(
+				worktree, ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit], cancellationToken)
+				.ConfigureAwait(false);
+			if (files.ExitCode != 0)
+			{
+				return Outcome<GateFailure?>.Fail("Gate.GitFailed", files.Error.Trim());
+			}
+
+			string[] paths = files.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+			if (paths.Any(path => path.StartsWith(CodeFolder, StringComparison.Ordinal)))
+			{
+				return Outcome<GateFailure?>.Ok(testsCommitted
+					? null
+					: new GateFailure(
+						"Gate.NotTestFirst",
+						$"Commit {commit} changes src/ before any commit changes tests/; commit the tests first."));
+			}
+
+			testsCommitted |= paths.Any(path => path.StartsWith(TestFolder, StringComparison.Ordinal));
+		}
+
+		return Outcome<GateFailure?>.Ok(null);
 	}
 
 	private static Outcome<GateResult> GitFailed(CommandResult result)
