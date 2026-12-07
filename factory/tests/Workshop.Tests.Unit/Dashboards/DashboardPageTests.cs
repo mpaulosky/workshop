@@ -50,6 +50,7 @@ public sealed class DashboardPageTests
 	[InlineData("your call", JobStage.Escalated)]
 	[InlineData("asked author", JobStage.NeedsInfo)]
 	[InlineData("rejected", JobStage.Rejected)]
+	[InlineData("in the gate", JobStage.Gate)]
 	public void Render_JobWaitingOrRejected_CarriesItsFlag(string flag, JobStage stage)
 	{
 		// Arrange

@@ -213,6 +213,8 @@ public static class DashboardPage
 			JobStage.Escalated => "<span class=\"flag\">your call</span>",
 			JobStage.NeedsInfo => "<span class=\"flag\">asked author</span>",
 			JobStage.Rejected => "<span class=\"flag\">rejected</span>",
+			// Build and Gate share a column; the flag tells the builder's turn from the checks'.
+			JobStage.Gate => "<span class=\"flag\">in the gate</span>",
 			_ => string.Empty,
 		};
 		html.Append(CultureInfo.InvariantCulture, $"""

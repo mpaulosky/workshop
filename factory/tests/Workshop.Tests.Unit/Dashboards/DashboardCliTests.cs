@@ -13,6 +13,7 @@ public sealed class DashboardCliTests : IDisposable
 	private readonly TempDirectory _root = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
+	private readonly IBrowserLauncher _browser = Substitute.For<IBrowserLauncher>();
 
 	private string Jobs => Path.Combine(_root.Path, "factory", "jobs");
 
@@ -34,7 +35,7 @@ public sealed class DashboardCliTests : IDisposable
 				new JobCost(42, 1.25m, [new AgentRunCost("workshop-builder", "#42 builder", 1, 1, 1.25m)], []),
 				WorkshopJson.Default.JobCost),
 			TestContext.Current.CancellationToken);
-		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error);
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
 
 		// Act
 		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
@@ -60,7 +61,7 @@ public sealed class DashboardCliTests : IDisposable
 		await File.WriteAllTextAsync(Path.Combine(folder, "gate.log"), "log", token);
 		Directory.CreateDirectory(Path.Combine(folder, "shots"));
 		await File.WriteAllTextAsync(Path.Combine(folder, "shots", "home.json"), "{}", token);
-		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error);
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
 
 		// Act
 		IReadOnlyList<DashboardJob> jobs = await cli.LoadAsync(token);
@@ -76,7 +77,7 @@ public sealed class DashboardCliTests : IDisposable
 		// Arrange
 		new JobStore(Jobs).Save(Job.Start(42, "Add User search"));
 		await File.WriteAllTextAsync(Path.Combine(Jobs, "42", "cost.json"), "not json", TestContext.Current.CancellationToken);
-		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error);
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
 
 		// Act
 		IReadOnlyList<DashboardJob> jobs = await cli.LoadAsync(TestContext.Current.CancellationToken);
@@ -91,17 +92,20 @@ public sealed class DashboardCliTests : IDisposable
 	[InlineData("--serve", "70000")]
 	[InlineData("--serve", "port")]
 	[InlineData("--serve", "5090", "extra")]
+	[InlineData("--serve", "--open", "--open")]
+	[InlineData("--serve", "5090", "5091")]
+	[InlineData("--serve", "5090", "--open", "extra")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange
-		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error);
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
 
 		// Act
 		int exitCode = await cli.RunAsync(args, TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(2);
-		_error.ToString().Should().Contain("usage: dashboard [--serve [port]]");
+		_error.ToString().Should().Contain("usage: dashboard [--serve [port] [--open]]");
 	}
 
 	[Fact]
@@ -109,7 +113,7 @@ public sealed class DashboardCliTests : IDisposable
 	{
 		// Arrange
 		int port = FreePort();
-		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error);
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
 		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 		Task<int> serving = cli.RunAsync(["--serve", port.ToString(System.Globalization.CultureInfo.InvariantCulture)], stop.Token);
 		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
@@ -126,6 +130,79 @@ public sealed class DashboardCliTests : IDisposable
 		missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Contain($"SERVING http://127.0.0.1:{port}/");
+		_browser.DidNotReceiveWithAnyArgs().Open(default!);
+	}
+
+	[Theory]
+	[InlineData(true, "OPENED")]
+	[InlineData(false, "no browser to open here")]
+	public async Task RunAsync_ServeOpen_OpensThePageInTheBrowserAndKeepsServing(bool launched, string said)
+	{
+		// Arrange
+		int port = FreePort();
+		Uri address = new($"http://127.0.0.1:{port}/");
+		TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		_browser.Open(address).Returns(_ =>
+		{
+			opened.TrySetResult();
+			return launched;
+		});
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
+		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve", "--open", port.ToString(System.Globalization.CultureInfo.InvariantCulture)], stop.Token);
+		using HttpClient client = new() { BaseAddress = address };
+
+		// Act
+		await opened.Task.WaitAsync(TestContext.Current.CancellationToken);
+		string page = await client.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+		await stop.CancelAsync();
+		int exitCode = await serving;
+
+		// Assert
+		page.Should().Contain("http-equiv=\"refresh\"");
+		exitCode.Should().Be(0);
+		(_output.ToString() + _error.ToString()).Should().Contain(said);
+	}
+
+	[Fact]
+	public async Task RunAsync_ServeOpenOnATakenPort_OpensTheRunningDashboardAndExitsZero()
+	{
+		// Arrange
+		int port = FreePort();
+		using HttpListener taken = new();
+		taken.Prefixes.Add($"http://127.0.0.1:{port}/");
+		taken.Start();
+		_browser.Open(Arg.Any<Uri>()).Returns(true);
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
+
+		// Act
+		int exitCode = await cli.RunAsync(
+			["--serve", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--open"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_browser.Received(1).Open(new Uri($"http://127.0.0.1:{port}/"));
+		_output.ToString().Should().Contain($"ALREADY SERVING http://127.0.0.1:{port}/");
+	}
+
+	[Fact]
+	public async Task RunAsync_ServeOnATakenPortWithoutOpen_ExitsOneWithoutABrowser()
+	{
+		// Arrange
+		int port = FreePort();
+		using HttpListener taken = new();
+		taken.Prefixes.Add($"http://127.0.0.1:{port}/");
+		taken.Start();
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
+
+		// Act
+		int exitCode = await cli.RunAsync(
+			["--serve", port.ToString(System.Globalization.CultureInfo.InvariantCulture)], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_browser.DidNotReceiveWithAnyArgs().Open(default!);
+		_error.ToString().Should().Contain($"can't serve http://127.0.0.1:{port}/");
 	}
 
 	private static int FreePort()

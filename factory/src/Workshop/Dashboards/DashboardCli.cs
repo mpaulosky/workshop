@@ -12,18 +12,21 @@ namespace Workshop.Dashboards;
 /// <summary>
 ///   The command of <c>factory/bin/dashboard.cs</c>. With no arguments it writes <c>factory/jobs/dashboard.html</c>
 ///   from every job's folder; with <c>--serve [port]</c> it serves the page on <c>http://127.0.0.1:&lt;port&gt;/</c>,
-///   reading the folders afresh on each request, until stopped.
+///   reading the folders afresh on each request, until stopped. <c>--open</c> also opens the page in the default
+///   browser, which is how <c>/workshop run</c> shows the board moving.
 /// </summary>
 /// <param name="repositoryRoot">The main checkout.</param>
 /// <param name="time">The clock for the page's date and the running jobs' elapsed time.</param>
 /// <param name="output">Where the page's path or address goes.</param>
 /// <param name="error">Where usage and a failed request go.</param>
-public sealed class DashboardCli(string repositoryRoot, TimeProvider time, TextWriter output, TextWriter error)
+/// <param name="browser">Opens the page for <c>--open</c>.</param>
+public sealed class DashboardCli(
+	string repositoryRoot, TimeProvider time, TextWriter output, TextWriter error, IBrowserLauncher browser)
 {
 	/// <summary>The port <c>--serve</c> uses when given none: below the jobs' ports in <c>browser</c>.</summary>
 	public const int DefaultPort = 5090;
 
-	private const string Usage = "usage: dashboard [--serve [port]]";
+	private const string Usage = "usage: dashboard [--serve [port] [--open]]";
 
 	// The page shows a job's answers, not what's too big to read there: the diff, the gate's log and the screenshots
 	// stay files, and a file past this many characters is cut.
@@ -34,9 +37,12 @@ public sealed class DashboardCli(string repositoryRoot, TimeProvider time, TextW
 	/// <summary>
 	///   Writes or serves the page.
 	/// </summary>
-	/// <param name="args">None, or <c>--serve</c> and an optional port.</param>
+	/// <param name="args">None, or <c>--serve</c>, an optional port and an optional <c>--open</c>.</param>
 	/// <param name="cancellationToken">Stops the run, and the server.</param>
-	/// <returns>0 when it wrote the page or the server stopped, 2 on bad arguments.</returns>
+	/// <returns>
+	///   0 when it wrote the page, the server stopped, or <c>--open</c> found the port already serving; 1 when the port is
+	///   taken without <c>--open</c>; 2 on bad arguments.
+	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
@@ -45,19 +51,31 @@ public sealed class DashboardCli(string repositoryRoot, TimeProvider time, TextW
 			return await WriteAsync(cancellationToken).ConfigureAwait(false);
 		}
 
-		if (args[0] != "--serve" || args.Count > 2)
+		if (args[0] != "--serve" || args.Count > 3)
 		{
 			return await UsageAsync(cancellationToken).ConfigureAwait(false);
 		}
 
-		int port = DefaultPort;
-		if (args.Count == 2
-			&& (!int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out port) || port is < 1 or > 65535))
+		int? port = null;
+		bool open = false;
+		foreach (string arg in args.Skip(1))
 		{
-			return await UsageAsync(cancellationToken).ConfigureAwait(false);
+			if (arg == "--open" && !open)
+			{
+				open = true;
+			}
+			else if (port is null
+				&& int.TryParse(arg, NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value is >= 1 and <= 65535)
+			{
+				port = value;
+			}
+			else
+			{
+				return await UsageAsync(cancellationToken).ConfigureAwait(false);
+			}
 		}
 
-		return await ServeAsync(port, cancellationToken).ConfigureAwait(false);
+		return await ServeAsync(port ?? DefaultPort, open, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -103,15 +121,38 @@ public sealed class DashboardCli(string repositoryRoot, TimeProvider time, TextW
 	}
 
 	// Loopback only: the page shows the jobs' files, which nobody else on the network should read.
-	private async Task<int> ServeAsync(int port, CancellationToken cancellationToken)
+	private async Task<int> ServeAsync(int port, bool open, CancellationToken cancellationToken)
 	{
 		string address = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}/");
 		using HttpListener listener = new();
 		listener.Prefixes.Add(address);
-		listener.Start();
+		try
+		{
+			listener.Start();
+		}
+		catch (HttpListenerException exception)
+		{
+			// Most often an earlier run's dashboard, still serving: show that one rather than fail the run.
+			if (open)
+			{
+				await output.WriteLineAsync($"ALREADY SERVING {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+				await OpenAsync(address).ConfigureAwait(false);
+				return 0;
+			}
+
+			await error.WriteLineAsync($"dashboard: can't serve {address}: {exception.Message}".AsMemory(), CancellationToken.None)
+				.ConfigureAwait(false);
+			return 1;
+		}
+
 		CancellationTokenRegistration stop = cancellationToken.Register(listener.Stop);
 		await using ConfiguredAsyncDisposable stopping = stop.ConfigureAwait(false);
 		await output.WriteLineAsync($"SERVING {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+		if (open)
+		{
+			await OpenAsync(address).ConfigureAwait(false);
+		}
+
 		while (!cancellationToken.IsCancellationRequested)
 		{
 			HttpListenerContext context;
@@ -169,6 +210,18 @@ public sealed class DashboardCli(string repositoryRoot, TimeProvider time, TextW
 		response.ContentType = $"{contentType}; charset=utf-8";
 		response.ContentLength64 = bytes.Length;
 		await response.OutputStream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task OpenAsync(string address)
+	{
+		if (browser.Open(new Uri(address)))
+		{
+			await output.WriteLineAsync($"OPENED {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+			return;
+		}
+
+		await error.WriteLineAsync($"dashboard: no browser to open here; browse to {address}".AsMemory(), CancellationToken.None)
+			.ConfigureAwait(false);
 	}
 
 	private async Task<int> UsageAsync(CancellationToken cancellationToken)

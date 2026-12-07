@@ -2,7 +2,8 @@
 #:property RestorePackagesWithLockFile=false
 
 // The Workshop's dashboard: dotnet run factory/bin/dashboard.cs writes factory/jobs/dashboard.html, and
-// dotnet run factory/bin/dashboard.cs -- --serve [port] serves it live on http://127.0.0.1:5090/ until Ctrl+C. The page
+// dotnet run factory/bin/dashboard.cs -- --serve [port] [--open] serves it live on http://127.0.0.1:5090/ until Ctrl+C,
+// and --open shows it in the default browser. The page
 // lives in Workshop.Dashboards, where the tests cover it; this file only finds the repository and wires it up.
 using Workshop.Dashboards;
 
@@ -26,5 +27,5 @@ Console.CancelKeyPress += (_, press) =>
 	stop.Cancel();
 };
 
-return await new DashboardCli(root.FullName, TimeProvider.System, Console.Out, Console.Error)
+return await new DashboardCli(root.FullName, TimeProvider.System, Console.Out, Console.Error, new ShellBrowserLauncher())
 	.RunAsync(args, stop.Token).ConfigureAwait(false);

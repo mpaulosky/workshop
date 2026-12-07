@@ -37,6 +37,11 @@ The request: $ARGUMENTS
 2. `git fetch origin main`, then `git pull --ff-only`.
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
+4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
+   for the whole run. It serves `http://127.0.0.1:5090/` and opens it in the default browser, where it reloads every 5
+   seconds, so each `job.cs move` moves the job's card and each saved answer adds its chip. `ALREADY SERVING` means an
+   earlier run's board is still up: it opened that one and exited. `no browser to open here` (a cloud session) means
+   the person can't see it from here: say so in the report.
 
 ### 1. Pick the job
 
@@ -131,7 +136,8 @@ The request: $ARGUMENTS
 ### 8. Next
 
 Go back to step 1 until the queue is drained, then report: each job worked this run, its stage, its pull request, and
-its cost from `cost.cs <n>` (its agents' runs only; the orchestrator's own tokens aren't split by job).
+its cost from `cost.cs <n>` (its agents' runs only; the orchestrator's own tokens aren't split by job). Leave the
+board serving, so the person sees where the run ended.
 
 ## /workshop with anything else
 
