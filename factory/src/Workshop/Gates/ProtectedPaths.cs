@@ -1,0 +1,48 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Workshop.Gates;
+
+/// <summary>
+///   Matches changed paths against <c>protectedPaths</c> in <c>factory/config.json</c>: the paths a job may never change.
+/// </summary>
+public static class ProtectedPaths
+{
+	/// <summary>
+	///   Returns the paths that match any pattern, in their given order. In a pattern, <c>**</c> matches anything, <c>*</c>
+	///   anything but <c>/</c>, and every other character itself, case-sensitively, as git compares paths.
+	/// </summary>
+	/// <param name="patterns">The protected patterns, such as <c>factory/**</c>.</param>
+	/// <param name="paths">Repository-relative paths with <c>/</c> separators.</param>
+	/// <returns>The protected paths among <paramref name="paths" />.</returns>
+	public static IReadOnlyList<string> Touched(IReadOnlyList<string> patterns, IEnumerable<string> paths)
+	{
+		ArgumentNullException.ThrowIfNull(patterns);
+		ArgumentNullException.ThrowIfNull(paths);
+		Regex[] matchers = [.. patterns.Select(ToRegex)];
+		return [.. paths.Where(path => matchers.Any(matcher => matcher.IsMatch(path)))];
+	}
+
+	private static Regex ToRegex(string pattern)
+	{
+		StringBuilder regex = new("^");
+		for (int i = 0; i < pattern.Length; i++)
+		{
+			if (pattern[i] == '*' && i + 1 < pattern.Length && pattern[i + 1] == '*')
+			{
+				regex.Append(".*");
+				i++;
+			}
+			else if (pattern[i] == '*')
+			{
+				regex.Append("[^/]*");
+			}
+			else
+			{
+				regex.Append(Regex.Escape(pattern[i].ToString()));
+			}
+		}
+
+		return new Regex(regex.Append('$').ToString(), RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+	}
+}

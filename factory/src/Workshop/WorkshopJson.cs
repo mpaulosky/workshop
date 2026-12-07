@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 using Workshop.Config;
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -17,5 +18,6 @@ namespace Workshop;
 	UseStringEnumConverter = true)]
 [JsonSerializable(typeof(WorkshopConfig))]
 [JsonSerializable(typeof(Job))]
+[JsonSerializable(typeof(GateReport))]
 [JsonSerializable(typeof(List<GitHubIssue>))]
 internal sealed partial class WorkshopJson : JsonSerializerContext;

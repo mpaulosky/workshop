@@ -3,27 +3,38 @@
 #
 #   factory/checks.sh          fast tier: lint, restore, build, format, fast test projects
 #   factory/checks.sh --merge  adds the slow tier: the test projects that start the AppHost
+#   factory/checks.sh --in DIR checks the tree at DIR (a job's worktree) with this copy of the checks
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository
 # doesn't have yet (workflows, the solution, a test project) are skipped and say so.
 # See docs/plans/workshop.md, "Checks".
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+tree="$(dirname "${BASH_SOURCE[0]}")/.."
 
 SOLUTION="Auth0Management.slnx"
 SLOW_TESTS=("AppHost.Tests.Integration" "UI.Tests.E2E")
 
 merge=false
-for arg in "$@"; do
-	case "$arg" in
+while (($# > 0)); do
+	case "$1" in
 	--merge) merge=true ;;
+	--in)
+		if (($# < 2)); then
+			echo "checks.sh: --in needs a directory" >&2
+			exit 2
+		fi
+		tree="$2"
+		shift
+		;;
 	*)
-		echo "checks.sh: unknown argument '$arg' (only --merge)" >&2
+		echo "checks.sh: unknown argument '$1' (only --merge and --in DIR)" >&2
 		exit 2
 		;;
 	esac
+	shift
 done
+cd "$tree"
 
 step() { printf '\n==> %s\n' "$*"; }
 skip() { printf '\n--> skipped: %s\n' "$*"; }

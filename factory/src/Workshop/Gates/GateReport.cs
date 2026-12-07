@@ -1,0 +1,11 @@
+namespace Workshop.Gates;
+
+/// <summary>
+///   <c>factory/jobs/&lt;issue&gt;/gate.json</c>: the last gate run on a job.
+/// </summary>
+/// <param name="Issue">The job's issue number.</param>
+/// <param name="Head">The commit the gate judged.</param>
+/// <param name="Passed">Whether every check passed.</param>
+/// <param name="At">When the run finished.</param>
+/// <param name="Failures">Every failed check.</param>
+public sealed record GateReport(int Issue, string Head, bool Passed, DateTimeOffset At, IReadOnlyList<GateFailure> Failures);

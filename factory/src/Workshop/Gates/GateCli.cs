@@ -1,0 +1,89 @@
+using System.Globalization;
+using System.Text.Json;
+
+namespace Workshop.Gates;
+
+/// <summary>
+///   The command of <c>factory/bin/gate.cs</c>: gates the job's worktree at <c>.worktrees/&lt;issue&gt;</c> and records
+///   the result in <c>factory/jobs/&lt;issue&gt;/</c>. It never moves the job; <c>job.cs</c> does that.
+/// </summary>
+/// <param name="gate">The checks.</param>
+/// <param name="repositoryRoot">The main checkout.</param>
+/// <param name="time">The clock for the report.</param>
+/// <param name="output">Where the verdict goes.</param>
+/// <param name="error">Where refusals and usage go.</param>
+public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time, TextWriter output, TextWriter error)
+{
+	private const int Passed = 0;
+	private const int Failed = 1;
+	private const int BadArguments = 2;
+	private const string Usage = "usage: gate <issue>";
+
+	/// <summary>
+	///   Runs the gate.
+	/// </summary>
+	/// <param name="args">The issue number.</param>
+	/// <param name="cancellationToken">Stops the run.</param>
+	/// <returns>0 when the job passed, 1 when it failed or couldn't be gated, 2 when the arguments were wrong.</returns>
+	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(args);
+		if (args is not [string text]
+			|| !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int issue)
+			|| issue <= 0)
+		{
+			await error.WriteLineAsync(Usage.AsMemory(), cancellationToken).ConfigureAwait(false);
+			return BadArguments;
+		}
+
+		string jobFolder = Path.Combine(repositoryRoot, "factory", "jobs", text);
+		string reportPath = Path.Combine(jobFolder, "gate.json");
+
+		// A report from an earlier run must never outlive a run that couldn't judge the job.
+		if (File.Exists(reportPath))
+		{
+			File.Delete(reportPath);
+		}
+
+		string worktree = Path.Combine(repositoryRoot, ".worktrees", text);
+		if (!Directory.Exists(worktree))
+		{
+			return await RefuseAsync("Gate.NoWorktree", $"There's no worktree at {worktree}.", cancellationToken)
+				.ConfigureAwait(false);
+		}
+
+		Outcome<GateResult> outcome = await gate.RunAsync(worktree, cancellationToken).ConfigureAwait(false);
+		if (outcome.Value is not GateResult result)
+		{
+			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)
+				.ConfigureAwait(false);
+		}
+
+		GateReport report = new(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures);
+		Directory.CreateDirectory(jobFolder);
+		await File.WriteAllTextAsync(Path.Combine(jobFolder, "gate.log"), result.Log, cancellationToken).ConfigureAwait(false);
+		await File.WriteAllTextAsync(
+			reportPath, JsonSerializer.Serialize(report, WorkshopJson.Default.GateReport), cancellationToken)
+			.ConfigureAwait(false);
+
+		string verdict = result.Passed ? "PASS" : "FAIL";
+		await WriteAsync(output, $"{verdict} {issue} at {result.Head}", cancellationToken).ConfigureAwait(false);
+		foreach (GateFailure failure in result.Failures)
+		{
+			await WriteAsync(output, $"{failure.Code}: {failure.Message}", cancellationToken).ConfigureAwait(false);
+		}
+
+		return result.Passed ? Passed : Failed;
+	}
+
+	private static Task WriteAsync(TextWriter writer, string line, CancellationToken cancellationToken)
+	{
+		return writer.WriteLineAsync(line.AsMemory(), cancellationToken);
+	}
+
+	private async Task<int> RefuseAsync(string code, string message, CancellationToken cancellationToken)
+	{
+		await WriteAsync(error, $"{code}: {message}", cancellationToken).ConfigureAwait(false);
+		return Failed;
+	}
+}
