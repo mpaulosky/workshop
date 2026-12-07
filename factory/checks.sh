@@ -96,6 +96,12 @@ if ! command -v aspire >/dev/null 2>&1 && ! command -v dnx >/dev/null 2>&1; then
 	export PATH
 fi
 
+# The E2E tests drive a browser in Playwright's Docker image, so every machine renders the same pixels.
+if [[ "$merge" == true ]] && ! docker info >/dev/null 2>&1; then
+	echo "checks.sh: --merge needs a running Docker for the E2E tests' browser" >&2
+	exit 1
+fi
+
 step "dotnet restore"
 dotnet restore "$SOLUTION" --locked-mode
 dotnet tool restore
