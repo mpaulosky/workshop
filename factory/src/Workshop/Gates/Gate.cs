@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 using Workshop.Issues;
 
@@ -10,30 +11,26 @@ namespace Workshop.Gates;
 /// <param name="git">Runs <c>git</c>.</param>
 /// <param name="checks">Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to.</param>
 /// <param name="protectedPaths">The patterns no job may change.</param>
-public sealed class Gate(ICommandRunner git, ICommandRunner checks, IReadOnlyList<string> protectedPaths)
+public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IReadOnlyList<string> protectedPaths)
 {
 	private const double MinimumLineCoverage = 0.8;
 	private const string CodeFolder = "src/";
 	private const string TestFolder = "tests/";
+
 	/// <summary>
 	///   Gates the committed state of <paramref name="worktree" />. Every check runs even after one fails, so a builder
 	///   sees everything to fix in one round.
 	/// </summary>
 	/// <param name="worktree">The job's worktree.</param>
+	/// <param name="baseline">The test count of <c>main</c>, or <see langword="null" /> when none was recorded.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>What the gate found, or <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge.</returns>
-	public async Task<Outcome<GateResult>> RunAsync(string worktree, CancellationToken cancellationToken)
+	public async Task<Outcome<GateResult>> RunAsync(string worktree, TestBaseline? baseline, CancellationToken cancellationToken)
 	{
-		CommandResult status = await GitAsync(worktree, ["status", "--porcelain"], cancellationToken).ConfigureAwait(false);
-		if (status.ExitCode != 0)
+		Outcome<bool> clean = await CheckCleanAsync(worktree, cancellationToken).ConfigureAwait(false);
+		if (clean.ErrorCode is not null)
 		{
-			return GitFailed(status);
-		}
-
-		if (status.Output.Length > 0)
-		{
-			return Outcome<GateResult>.Fail(
-				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.");
+			return Outcome<GateResult>.Fail(clean.ErrorCode, clean.Message ?? string.Empty);
 		}
 
 		CommandResult head = await GitAsync(worktree, ["rev-parse", "HEAD"], cancellationToken).ConfigureAwait(false);
@@ -48,6 +45,13 @@ public sealed class Gate(ICommandRunner git, ICommandRunner checks, IReadOnlyLis
 		if (diff.ExitCode != 0)
 		{
 			return GitFailed(diff);
+		}
+
+		CommandResult mergeBase = await GitAsync(worktree, ["merge-base", "origin/main", "HEAD"], cancellationToken)
+			.ConfigureAwait(false);
+		if (mergeBase.ExitCode != 0)
+		{
+			return GitFailed(mergeBase);
 		}
 
 		List<GateFailure> failures = [];
@@ -77,15 +81,114 @@ public sealed class Gate(ICommandRunner git, ICommandRunner checks, IReadOnlyLis
 				"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode}; see gate.log."));
 		}
 
-		// Coverage is read only from a run that passed: a failed build or test run leaves no report worth judging.
+		// Coverage and the test count are read only from a run that passed: a failed build or test run leaves no report
+		// or count worth judging.
+		int tests = CountTests(checkRun.Output);
 		if (checkRun.ExitCode == 0 && CheckCoverage(worktree, changed) is GateFailure lowCoverage)
 		{
 			failures.Add(lowCoverage);
 		}
 
+		if (checkRun.ExitCode == 0 && CheckTestCount(tests, mergeBase.Output.Trim(), baseline) is GateFailure fewerTests)
+		{
+			failures.Add(fewerTests);
+		}
+
 		// The two streams can't be interleaved after the fact, so the errors follow under their own heading.
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
-		return Outcome<GateResult>.Ok(new GateResult(head.Output.Trim(), failures, log));
+		return Outcome<GateResult>.Ok(new GateResult(head.Output.Trim(), failures, log, tests));
+	}
+
+	/// <summary>
+	///   Counts the tests <c>checks.sh</c> runs on <paramref name="checkout" />, which must be clean and at
+	///   <c>origin/main</c>, for the test-count check of later jobs.
+	/// </summary>
+	/// <param name="checkout">The main checkout.</param>
+	/// <param name="cancellationToken">Stops the run.</param>
+	/// <returns>
+	///   The count, or <c>Gate.DirtyWorktree</c>, <c>Gate.NotOnMain</c>, <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.
+	/// </returns>
+	public async Task<Outcome<TestBaseline>> BaselineAsync(string checkout, CancellationToken cancellationToken)
+	{
+		Outcome<bool> clean = await CheckCleanAsync(checkout, cancellationToken).ConfigureAwait(false);
+		if (clean.ErrorCode is not null)
+		{
+			return Outcome<TestBaseline>.Fail(clean.ErrorCode, clean.Message ?? string.Empty);
+		}
+
+		CommandResult heads = await GitAsync(checkout, ["rev-parse", "HEAD", "origin/main"], cancellationToken)
+			.ConfigureAwait(false);
+		if (heads.ExitCode != 0)
+		{
+			return Outcome<TestBaseline>.Fail("Gate.GitFailed", heads.Error.Trim());
+		}
+
+		string[] commits = heads.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+		if (commits is not [string head, string main] || head != main)
+		{
+			return Outcome<TestBaseline>.Fail(
+				"Gate.NotOnMain", "The checkout isn't at origin/main; check out main and pull before counting its tests.");
+		}
+
+		CommandResult checkRun = await checks.RunAsync(["--in", checkout], cancellationToken).ConfigureAwait(false);
+		return checkRun.ExitCode == 0
+			? Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)))
+			: Outcome<TestBaseline>.Fail(
+				"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode} on main; fix main first.");
+	}
+
+	/// <summary>
+	///   Pushes the worktree's branch to <c>origin</c>. Call it only after <see cref="RunAsync" /> passed at the same head.
+	/// </summary>
+	/// <param name="worktree">The job's worktree.</param>
+	/// <param name="cancellationToken">Stops the push.</param>
+	/// <returns><see langword="true" />, or <c>Gate.PushFailed</c> with git's error.</returns>
+	public async Task<Outcome<bool>> PushAsync(string worktree, CancellationToken cancellationToken)
+	{
+		CommandResult push = await GitAsync(worktree, ["push", "-u", "origin", "HEAD"], cancellationToken).ConfigureAwait(false);
+		return push.ExitCode == 0 ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("Gate.PushFailed", push.Error.Trim());
+	}
+
+	// Microsoft.Testing.Platform ends each test project's run with a summary holding "total: <n>".
+	[GeneratedRegex(@"^\s*total:\s*(\d+)\s*$", RegexOptions.Multiline | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+	private static partial Regex TestTotal();
+
+	private static int CountTests(string output)
+	{
+		return TestTotal().Matches(output).Sum(match => int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
+	}
+
+	// The count is compared with main where the branch starts, so a main that moved on since doesn't fail the job.
+	private static GateFailure? CheckTestCount(int tests, string branchBase, TestBaseline? baseline)
+	{
+		if (baseline is null || baseline.Head != branchBase)
+		{
+			return new GateFailure(
+				"Gate.NoBaseline",
+				$"No test count for main at {branchBase}, where the branch starts; run gate.cs --baseline on main there.");
+		}
+
+		return tests < baseline.Tests
+			? new GateFailure(
+				"Gate.FewerTests",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"{tests} tests ran, but main ran {baseline.Tests} at {baseline.Head}; a job never removes tests."))
+			: null;
+	}
+
+	private async Task<Outcome<bool>> CheckCleanAsync(string worktree, CancellationToken cancellationToken)
+	{
+		CommandResult status = await GitAsync(worktree, ["status", "--porcelain"], cancellationToken).ConfigureAwait(false);
+		if (status.ExitCode != 0)
+		{
+			return Outcome<bool>.Fail("Gate.GitFailed", status.Error.Trim());
+		}
+
+		return status.Output.Length > 0
+			? Outcome<bool>.Fail(
+				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.")
+			: Outcome<bool>.Ok(true);
 	}
 
 	private static GateFailure? CheckCoverage(string worktree, IReadOnlyList<ChangedFile> changed)

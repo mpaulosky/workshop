@@ -19,5 +19,6 @@ namespace Workshop;
 [JsonSerializable(typeof(WorkshopConfig))]
 [JsonSerializable(typeof(Job))]
 [JsonSerializable(typeof(GateReport))]
+[JsonSerializable(typeof(TestBaseline))]
 [JsonSerializable(typeof(List<GitHubIssue>))]
 internal sealed partial class WorkshopJson : JsonSerializerContext;

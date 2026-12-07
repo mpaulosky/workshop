@@ -20,12 +20,20 @@ public sealed class GateCliTests : IDisposable
 			.Returns(new CommandResult(0, string.Empty, string.Empty));
 		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, Head + "\n", string.Empty));
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse") && args.Contains("origin/main")),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, Head + "\n" + Head + "\n", string.Empty));
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("merge-base")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, Head + "\n", string.Empty));
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(0, "==> dotnet build\n", string.Empty));
+			.Returns(new CommandResult(0, "  total: 5\n", string.Empty));
 		_cli = new GateCli(new Gate(_git, _checks, ["factory/**"]), _root.Path, new FixedTime(FixedTime.Noon), _output, _error);
 	}
 
 	private string JobFolder => Path.Combine(_root.Path, "factory", "jobs", "42");
+
+	private string BaselinePath => Path.Combine(_root.Path, "factory", "jobs", "main-tests.json");
 
 	public void Dispose()
 	{
@@ -39,6 +47,8 @@ public sealed class GateCliTests : IDisposable
 	{
 		// Arrange
 		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+		_output.GetStringBuilder().Clear();
 
 		// Act
 		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
@@ -47,7 +57,7 @@ public sealed class GateCliTests : IDisposable
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be($"PASS 42 at {Head}{Environment.NewLine}");
 		(await File.ReadAllTextAsync(Path.Combine(JobFolder, "gate.log"), TestContext.Current.CancellationToken))
-			.Should().Be("==> dotnet build\n");
+			.Should().Be("  total: 5\n");
 		(await File.ReadAllTextAsync(Path.Combine(JobFolder, "gate.json"), TestContext.Current.CancellationToken))
 			.Should().Contain("\"passed\": true").And.Contain(Head).And.Contain("2026-12-06T12:00:00+00:00");
 	}
@@ -103,11 +113,97 @@ public sealed class GateCliTests : IDisposable
 		File.Exists(Path.Combine(JobFolder, "gate.json")).Should().BeFalse();
 	}
 
+	[Fact]
+	public async Task RunAsync_Baseline_RecordsMainsTestCountAtItsHead()
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"BASELINE 5 tests at {Head}{Environment.NewLine}");
+		(await File.ReadAllTextAsync(BaselinePath, TestContext.Current.CancellationToken))
+			.Should().Contain("\"tests\": 5").And.Contain(Head);
+		await _checks.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[] { "--in", _root.Path })),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task RunAsync_BaselineRefused_KeepsTheEarlierBaselineAndExitsOne()
+	{
+		// Arrange
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("status")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "?? notes.txt\n", string.Empty));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Gate.DirtyWorktree");
+		File.Exists(BaselinePath).Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task RunAsync_PushAfterAPass_PushesTheBranch()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+		_output.GetStringBuilder().Clear();
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42", "--push"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"PASS 42 at {Head}{Environment.NewLine}PUSHED 42{Environment.NewLine}");
+		await _git.Received(1).RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task RunAsync_PushAfterAFailure_PushesNothing()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42", "--push"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_output.ToString().Should().Contain("Gate.NoBaseline");
+		await _git.DidNotReceive().RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task RunAsync_PushRejected_ExitsOneWithItsError()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, string.Empty, "rejected\n"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42", "--push"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Gate.PushFailed: rejected");
+	}
+
 	[Theory]
 	[InlineData()]
 	[InlineData("x")]
 	[InlineData("0")]
 	[InlineData("42", "extra")]
+	[InlineData("--push", "42")]
+	[InlineData("--baseline", "42")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange

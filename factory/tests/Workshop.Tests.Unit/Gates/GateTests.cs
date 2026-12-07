@@ -6,11 +6,13 @@ namespace Workshop.Tests.Unit.Gates;
 public sealed class GateTests : IDisposable
 {
 	private const string Head = "c7695bfe075a996eb6059c6d2713d42fcef2bf2e";
+	private const string Base = "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6";
 
 	private readonly TempDirectory _worktree = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
 	private readonly Gate _sut;
+	private TestBaseline? _baseline = new(Base, 10);
 
 	public GateTests()
 	{
@@ -18,12 +20,13 @@ public sealed class GateTests : IDisposable
 		Git("status", new CommandResult(0, string.Empty, string.Empty));
 		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
 		Git("diff", new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/ProgramTests.cs\0", string.Empty));
+		Git("merge-base", new CommandResult(0, Base + "\n", string.Empty));
 		Git("rev-list", new CommandResult(0, "t1\nc1\n", string.Empty));
 		Commit("t1", "tests/UI.Tests.Unit/ProgramTests.cs\0");
 		Commit("c1", "src/UI/Program.cs\0tests/UI.Tests.Unit/ProgramTests.cs\0");
 		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]));
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(0, "==> dotnet build\n", string.Empty));
+			.Returns(new CommandResult(0, PassingChecks(6, 4), string.Empty));
 	}
 
 	private string Worktree => _worktree.Path;
@@ -39,7 +42,7 @@ public sealed class GateTests : IDisposable
 		// Arrange
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value.Should().BeEquivalentTo(new { Head, Passed = true, Failures = Array.Empty<GateFailure>() });
@@ -53,7 +56,7 @@ public sealed class GateTests : IDisposable
 			.Returns(new CommandResult(0, "out\n", "err\n"));
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		await _checks.Received(1).RunAsync(
@@ -68,7 +71,7 @@ public sealed class GateTests : IDisposable
 		// Arrange
 
 		// Act
-		await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		await _git.Received(1).RunAsync(
@@ -86,7 +89,7 @@ public sealed class GateTests : IDisposable
 		Git("diff", new CommandResult(0, "M\0factory/checks.sh\0D\0global.json\0M\0src/UI/Program.cs\0", string.Empty));
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value!.Failures.Should().Equal(
@@ -102,7 +105,7 @@ public sealed class GateTests : IDisposable
 			.Returns(new CommandResult(1, "error CS1002\n", string.Empty));
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value!.Failures.Should().Equal(
@@ -117,7 +120,7 @@ public sealed class GateTests : IDisposable
 		Git("status", new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty));
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.ErrorCode.Should().Be("Gate.DirtyWorktree");
@@ -129,13 +132,14 @@ public sealed class GateTests : IDisposable
 	[InlineData("rev-parse")]
 	[InlineData("diff")]
 	[InlineData("rev-list")]
+	[InlineData("merge-base")]
 	public async Task RunAsync_GitFails_IsRefusedWithItsError(string command)
 	{
 		// Arrange
 		Git(command, new CommandResult(128, string.Empty, "fatal: bad revision 'origin/main...HEAD'\n"));
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Should().BeEquivalentTo(new
@@ -151,7 +155,7 @@ public sealed class GateTests : IDisposable
 		// Arrange
 
 		// Act
-		await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		await _git.Received(1).RunAsync(
@@ -172,7 +176,7 @@ public sealed class GateTests : IDisposable
 		Commit("c1", second);
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value!.Failures.Should().Equal(new GateFailure(
@@ -189,7 +193,7 @@ public sealed class GateTests : IDisposable
 		File.Delete(CoveragePath);
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value!.Passed.Should().BeTrue();
@@ -203,7 +207,7 @@ public sealed class GateTests : IDisposable
 		Coverage(("src/UI/Program.cs", [1, 0, 0, 0]), ("src/UI/Other.cs", [1, 1, 1, 1, 0]), ("src/UI/Untouched.cs", [0]));
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value!.Failures.Should().Equal(new GateFailure(
@@ -217,7 +221,7 @@ public sealed class GateTests : IDisposable
 		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Program.cs", [1, 1, 1, 1, 0]));
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value!.Passed.Should().BeTrue();
@@ -230,7 +234,7 @@ public sealed class GateTests : IDisposable
 		Git("diff", new CommandResult(0, "D\0src/UI/Old.cs\0M\0src/UI/Program.cs\0", string.Empty));
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value!.Passed.Should().BeTrue();
@@ -243,7 +247,7 @@ public sealed class GateTests : IDisposable
 		File.Delete(CoveragePath);
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value!.Failures.Should().Equal(new GateFailure(
@@ -259,10 +263,154 @@ public sealed class GateTests : IDisposable
 			.Returns(new CommandResult(1, string.Empty, string.Empty));
 
 		// Act
-		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value!.Failures.Select(failure => failure.Code).Should().Equal("Gate.ChecksFailed");
+	}
+
+	[Fact]
+	public async Task RunAsync_FewerTestsThanMain_FailsAsFewerTests()
+	{
+		// Arrange
+		_baseline = new TestBaseline(Base, 11);
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.FewerTests", $"10 tests ran, but main ran 11 at {Base}; a job never removes tests."));
+	}
+
+	[Fact]
+	public async Task RunAsync_TestCount_SumsEveryProjectsTotal()
+	{
+		// Arrange
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Tests.Should().Be(10);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task RunAsync_NoBaselineForTheBranchsBase_FailsAsNoBaseline(bool atAnotherCommit)
+	{
+		// Arrange
+		_baseline = atAnotherCommit ? new TestBaseline("0123456789abcdef0123456789abcdef01234567", 10) : null;
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.NoBaseline",
+			$"No test count for main at {Base}, where the branch starts; run gate.cs --baseline on main there."));
+	}
+
+	[Fact]
+	public async Task RunAsync_ChecksFailed_DoesNotJudgeTheTestCount()
+	{
+		// Arrange
+		_baseline = null;
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Select(failure => failure.Code).Should().Equal("Gate.ChecksFailed");
+	}
+
+	[Fact]
+	public async Task BaselineAsync_CleanMain_CountsItsTestsAtItsHead()
+	{
+		// Arrange
+		Git("rev-parse", new CommandResult(0, Head + "\n" + Head + "\n", string.Empty));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new TestBaseline(Head, 10));
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[] { "-C", Worktree, "rev-parse", "HEAD", "origin/main" })),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task BaselineAsync_CheckoutNotAtOriginMain_IsRefused()
+	{
+		// Arrange
+		Git("rev-parse", new CommandResult(0, Head + "\n" + Base + "\n", string.Empty));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.NotOnMain");
+	}
+
+	[Theory]
+	[InlineData(" M README.md\n", 0, "Gate.DirtyWorktree")]
+	[InlineData("", 1, "Gate.ChecksFailed")]
+	public async Task BaselineAsync_DirtyOrFailing_IsRefused(string status, int checksExitCode, string errorCode)
+	{
+		// Arrange
+		Git("status", new CommandResult(0, status, string.Empty));
+		Git("rev-parse", new CommandResult(0, Head + "\n" + Head + "\n", string.Empty));
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(checksExitCode, PassingChecks(6, 4), string.Empty));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(errorCode);
+	}
+
+	[Fact]
+	public async Task PushAsync_Worktree_PushesItsBranchToOrigin()
+	{
+		// Arrange
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<bool> outcome = await _sut.PushAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[] { "-C", Worktree, "push", "-u", "origin", "HEAD" })),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task PushAsync_PushRejected_FailsWithGitsError()
+	{
+		// Arrange
+		Git("push", new CommandResult(1, string.Empty, "! [rejected] HEAD -> feature/42-x (fetch first)\n"));
+
+		// Act
+		Outcome<bool> outcome = await _sut.PushAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			ErrorCode = "Gate.PushFailed",
+			Message = "! [rejected] HEAD -> feature/42-x (fetch first)",
+		});
+	}
+
+	// What checks.sh prints for each test project Microsoft.Testing.Platform runs.
+	private static string PassingChecks(params int[] totals)
+	{
+		return string.Concat(totals.Select(total => $"Test run summary: Passed!\n  total: {total}\n  failed: 0\n"));
 	}
 
 	private string CoveragePath => Path.Combine(Worktree, "TestResults", "coverage", "Cobertura.xml");

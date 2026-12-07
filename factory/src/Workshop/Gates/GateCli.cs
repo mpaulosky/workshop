@@ -17,18 +17,33 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 	private const int Passed = 0;
 	private const int Failed = 1;
 	private const int BadArguments = 2;
-	private const string Usage = "usage: gate <issue>";
+	private const string Usage = """
+		usage: gate <issue> [--push]
+		       gate --baseline
+		""";
 
 	/// <summary>
 	///   Runs the gate.
 	/// </summary>
-	/// <param name="args">The issue number.</param>
+	/// <param name="args">The issue number and <c>--push</c>, or <c>--baseline</c>.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>0 when the job passed, 1 when it failed or couldn't be gated, 2 when the arguments were wrong.</returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
-		if (args is not [string text]
+		if (args is ["--baseline"])
+		{
+			return await BaselineAsync(cancellationToken).ConfigureAwait(false);
+		}
+
+		bool push = args is [_, "--push"];
+		string? text = args switch
+		{
+			[string only] => only,
+			[string first, "--push"] => first,
+			_ => null,
+		};
+		if (text is null
 			|| !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int issue)
 			|| issue <= 0)
 		{
@@ -52,7 +67,8 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 				.ConfigureAwait(false);
 		}
 
-		Outcome<GateResult> outcome = await gate.RunAsync(worktree, cancellationToken).ConfigureAwait(false);
+		TestBaseline? baseline = await ReadBaselineAsync(cancellationToken).ConfigureAwait(false);
+		Outcome<GateResult> outcome = await gate.RunAsync(worktree, baseline, cancellationToken).ConfigureAwait(false);
 		if (outcome.Value is not GateResult result)
 		{
 			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)
@@ -73,7 +89,65 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 			await WriteAsync(output, $"{failure.Code}: {failure.Message}", cancellationToken).ConfigureAwait(false);
 		}
 
-		return result.Passed ? Passed : Failed;
+		if (!result.Passed)
+		{
+			return Failed;
+		}
+
+		if (push)
+		{
+			Outcome<bool> pushed = await gate.PushAsync(worktree, cancellationToken).ConfigureAwait(false);
+			if (pushed.ErrorCode is not null)
+			{
+				return await RefuseAsync(pushed.ErrorCode, pushed.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
+			}
+
+			await WriteAsync(output, $"PUSHED {issue}", cancellationToken).ConfigureAwait(false);
+		}
+
+		return Passed;
+	}
+
+	private string BaselinePath => Path.Combine(repositoryRoot, "factory", "jobs", "main-tests.json");
+
+	private async Task<int> BaselineAsync(CancellationToken cancellationToken)
+	{
+		Outcome<TestBaseline> outcome = await gate.BaselineAsync(repositoryRoot, cancellationToken).ConfigureAwait(false);
+		if (outcome.Value is not TestBaseline baseline)
+		{
+			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)
+				.ConfigureAwait(false);
+		}
+
+		Directory.CreateDirectory(Path.GetDirectoryName(BaselinePath)!);
+		await File.WriteAllTextAsync(
+			BaselinePath, JsonSerializer.Serialize(baseline, WorkshopJson.Default.TestBaseline), cancellationToken)
+			.ConfigureAwait(false);
+		await WriteAsync(
+			output,
+			string.Create(CultureInfo.InvariantCulture, $"BASELINE {baseline.Tests} tests at {baseline.Head}"),
+			cancellationToken).ConfigureAwait(false);
+		return Passed;
+	}
+
+	// A missing or unreadable baseline is the same as none: the gate then fails the job with Gate.NoBaseline.
+	private async Task<TestBaseline?> ReadBaselineAsync(CancellationToken cancellationToken)
+	{
+		if (!File.Exists(BaselinePath))
+		{
+			return null;
+		}
+
+		try
+		{
+			return JsonSerializer.Deserialize(
+				await File.ReadAllTextAsync(BaselinePath, cancellationToken).ConfigureAwait(false),
+				WorkshopJson.Default.TestBaseline);
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
 	}
 
 	private static Task WriteAsync(TextWriter writer, string line, CancellationToken cancellationToken)
