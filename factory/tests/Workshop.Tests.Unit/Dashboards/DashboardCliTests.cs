@@ -165,6 +165,31 @@ public sealed class DashboardCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_ServeStoppedWithItsPortAlreadyTakenAgain_ExitsZero()
+	{
+		// Arrange
+		int port = FreePort();
+		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		using TcpListener next = new(IPAddress.Loopback, port);
+		// Stops the server, then takes its port before the command returns, as any other process could.
+		_browser.Open(new Uri($"http://127.0.0.1:{port}/")).Returns(_ =>
+		{
+			stop.Cancel();
+			// The socket can take a moment to be released after the server stops.
+			SpinWait.SpinUntil(() => TryStart(next), TimeSpan.FromSeconds(10));
+			return true;
+		});
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
+
+		// Act
+		int exitCode = await cli.RunAsync(["--serve", "--open", port.ToString(System.Globalization.CultureInfo.InvariantCulture)], stop.Token);
+
+		// Assert
+		next.Server.IsBound.Should().BeTrue("the test only proves something while it holds the port");
+		exitCode.Should().Be(0);
+	}
+
+	[Fact]
 	public async Task RunAsync_ServeOpenOnATakenPort_OpensTheRunningDashboardAndExitsZero()
 	{
 		// Arrange
@@ -203,6 +228,19 @@ public sealed class DashboardCliTests : IDisposable
 		exitCode.Should().Be(1);
 		_browser.DidNotReceiveWithAnyArgs().Open(default!);
 		_error.ToString().Should().Contain($"can't serve http://127.0.0.1:{port}/");
+	}
+
+	private static bool TryStart(TcpListener listener)
+	{
+		try
+		{
+			listener.Start();
+			return true;
+		}
+		catch (SocketException)
+		{
+			return false;
+		}
 	}
 
 	private static int FreePort()

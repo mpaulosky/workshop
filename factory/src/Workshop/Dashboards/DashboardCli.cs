@@ -145,7 +145,9 @@ public sealed class DashboardCli(
 			return 1;
 		}
 
-		CancellationTokenRegistration stop = cancellationToken.Register(listener.Stop);
+		// Close, not Stop: disposing a stopped listener binds the port again to remove its prefix, and fails if anything
+		// has taken the port since. A closed listener's disposal does nothing.
+		CancellationTokenRegistration stop = cancellationToken.Register(listener.Close);
 		await using ConfiguredAsyncDisposable stopping = stop.ConfigureAwait(false);
 		await output.WriteLineAsync($"SERVING {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
 		if (open)
