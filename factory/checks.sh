@@ -3,6 +3,7 @@
 #
 #   factory/checks.sh          fast tier: lint, restore, build, format, fast test projects
 #   factory/checks.sh --merge  adds the slow tier: the test projects that start the AppHost
+#   factory/checks.sh --docs   the lints only, for a pull request that changes only release documents
 #   factory/checks.sh --in DIR checks the tree at DIR (a job's worktree) with this copy of the checks
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository
@@ -16,9 +17,11 @@ SOLUTION="Auth0Management.slnx"
 SLOW_TESTS=("AppHost.Tests.Integration" "UI.Tests.E2E")
 
 merge=false
+docs=false
 while (($# > 0)); do
 	case "$1" in
 	--merge) merge=true ;;
+	--docs) docs=true ;;
 	--in)
 		if (($# < 2)); then
 			echo "checks.sh: --in needs a directory" >&2
@@ -28,7 +31,7 @@ while (($# > 0)); do
 		shift
 		;;
 	*)
-		echo "checks.sh: unknown argument '$1' (only --merge and --in DIR)" >&2
+		echo "checks.sh: unknown argument '$1' (only --merge, --docs and --in DIR)" >&2
 		exit 2
 		;;
 	esac
@@ -81,6 +84,12 @@ if ((${#shell_files[@]} > 0)); then
 	shfmt -d "${shell_files[@]}"
 else
 	skip "shell scripts (none)"
+fi
+
+if [[ "$docs" == true ]]; then
+	skip ".NET restore, build, format and tests (--docs)"
+	printf '\nAll checks passed.\n'
+	exit 0
 fi
 
 if [[ ! -f "$SOLUTION" ]]; then

@@ -129,7 +129,11 @@ The request: $ARGUMENTS
    3. `job.cs merge <n>`. While it refuses with `Merge.ChecksPending` or `Merge.NoChecks`, wait a minute
       (`sleep 60`) and run it again, for up to 30 minutes. `Merge.ChecksFailed` sends the job to the builder with the
       failed checks' logs. Any other refusal: stop and tell the person.
-   4. `MERGED`: `git worktree remove .worktrees/<n>`, `git branch -D <branch>`, `git pull --ff-only`, and
+   4. `MERGED`: the merge starts the Release workflow, which opens a blog pull request from `docs/release-notes` that
+      merges itself. Wait for that run to finish and the pull request to merge (check every minute for up to 30
+      minutes), since `main` takes only up-to-date branches. If the run fails or the pull request doesn't merge, say so
+      in the report and stop after this step.
+      Then `git worktree remove .worktrees/<n>`, `git branch -D <branch>`, `git pull --ff-only`, and
       `gate.cs --baseline`. File each of the approver's `followUps` as a new issue without the `workshop` label, for a
       person to triage. Then `cost.cs <n>`, which writes the job's `cost.json`.
 
