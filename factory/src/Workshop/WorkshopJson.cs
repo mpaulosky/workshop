@@ -31,4 +31,5 @@ namespace Workshop;
 [JsonSerializable(typeof(GitHubCheckRuns))]
 [JsonSerializable(typeof(ShotReport))]
 [JsonSerializable(typeof(PricesSection))]
+[JsonSerializable(typeof(JobCost))]
 internal sealed partial class WorkshopJson : JsonSerializerContext;
