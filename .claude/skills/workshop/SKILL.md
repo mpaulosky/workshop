@@ -117,7 +117,8 @@ The request: $ARGUMENTS
    1. Bring the branch up to date: `git fetch origin main`, refresh the baseline as in step 0, then
       `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict: `git -C .worktrees/<n> merge --abort`, then
       `job.cs move <n> build --note "conflicts with main"` and go to step 4.
-   2. `gate.cs <n> --push`. A failure: `job.cs move <n> build --note "merge gate failed"` and go to step 4.
+   2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). A failure:
+      `job.cs move <n> build --note "merge gate failed"` and go to step 4.
    3. `job.cs merge <n>`. While it refuses with `Merge.ChecksPending` or `Merge.NoChecks`, wait a minute
       (`sleep 60`) and run it again, for up to 30 minutes. `Merge.ChecksFailed` sends the job to the builder with the
       failed checks' logs. Any other refusal: stop and tell the person.

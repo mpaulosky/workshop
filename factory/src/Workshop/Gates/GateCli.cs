@@ -20,14 +20,16 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 	private const int Failed = 1;
 	private const int BadArguments = 2;
 	private const string Usage = """
-		usage: gate <issue> [--push]
+		usage: gate <issue> [--merge] [--push]
 		       gate --baseline
 		""";
 
 	/// <summary>
 	///   Runs the gate.
 	/// </summary>
-	/// <param name="args">The issue number and <c>--push</c>, or <c>--baseline</c>.</param>
+	/// <param name="args">
+	///   The issue number, then <c>--merge</c> to run the slow tier and <c>--push</c> to push on a pass; or <c>--baseline</c>.
+	/// </param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>0 when the job passed, 1 when it failed or couldn't be gated, 2 when the arguments were wrong.</returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
@@ -38,12 +40,13 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 			return await BaselineAsync(cancellationToken).ConfigureAwait(false);
 		}
 
-		bool push = args is [_, "--push"];
-		string? text = args switch
+		(string? text, bool merge, bool push) = args switch
 		{
-			[string only] => only,
-			[string first, "--push"] => first,
-			_ => null,
+			[string only] => (only, false, false),
+			[string first, "--push"] => (first, false, true),
+			[string first, "--merge"] => (first, true, false),
+			[string first, "--merge", "--push"] => (first, true, true),
+			_ => ((string?)null, false, false),
 		};
 		if (text is null
 			|| !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int issue)
@@ -70,8 +73,10 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 		}
 
 		TestBaseline? baseline = await ReadBaselineAsync(cancellationToken).ConfigureAwait(false);
-		JobKind? kind = await ReadKindAsync(jobFolder, cancellationToken).ConfigureAwait(false);
-		Outcome<GateResult> outcome = await gate.RunAsync(worktree, baseline, kind, cancellationToken).ConfigureAwait(false);
+		GateIntake? intake = await ReadIntakeAsync(jobFolder, cancellationToken).ConfigureAwait(false);
+		GateJob job = new(
+			JobKinds.Parse(intake?.Kind), intake?.Surfaces?.Contains("ui", StringComparer.Ordinal) == true, merge);
+		Outcome<GateResult> outcome = await gate.RunAsync(worktree, baseline, job, cancellationToken).ConfigureAwait(false);
 		if (outcome.Value is not GateResult result)
 		{
 			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)
@@ -133,8 +138,9 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 		return Passed;
 	}
 
-	// No intake, or one the gate can't read, leaves the kind unknown, and the gate then holds the job to test-first.
-	private static async Task<JobKind?> ReadKindAsync(string jobFolder, CancellationToken cancellationToken)
+	// No intake, or one the gate can't read, leaves the kind unknown and no surfaces flagged: the gate then holds the job
+	// to test-first and to the snapshot baselines.
+	private static async Task<GateIntake?> ReadIntakeAsync(string jobFolder, CancellationToken cancellationToken)
 	{
 		string path = Path.Combine(jobFolder, "intake.json");
 		if (!File.Exists(path))
@@ -144,9 +150,8 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 
 		try
 		{
-			IntakeKind? intake = JsonSerializer.Deserialize(
-				await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false), WorkshopJson.Default.IntakeKind);
-			return JobKinds.Parse(intake?.Kind);
+			return JsonSerializer.Deserialize(
+				await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false), WorkshopJson.Default.GateIntake);
 		}
 		catch (JsonException)
 		{

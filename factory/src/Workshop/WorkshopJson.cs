@@ -23,7 +23,7 @@ namespace Workshop;
 [JsonSerializable(typeof(GateReport))]
 [JsonSerializable(typeof(TestBaseline))]
 [JsonSerializable(typeof(IntakeTriage))]
-[JsonSerializable(typeof(IntakeKind))]
+[JsonSerializable(typeof(GateIntake))]
 [JsonSerializable(typeof(JobRoute))]
 [JsonSerializable(typeof(List<GitHubIssue>))]
 [JsonSerializable(typeof(List<GitHubPullRequest>))]

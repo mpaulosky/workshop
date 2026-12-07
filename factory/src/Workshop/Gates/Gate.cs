@@ -24,12 +24,14 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 	/// </summary>
 	/// <param name="worktree">The job's worktree.</param>
 	/// <param name="baseline">The test count of <c>main</c>, or <see langword="null" /> when none was recorded.</param>
-	/// <param name="kind">The job's kind from intake, or <see langword="null" /> when it isn't known.</param>
+	/// <param name="job">What intake said about the job, and whether to run the slow tier.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>What the gate found, or <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge.</returns>
 	public async Task<Outcome<GateResult>> RunAsync(
-		string worktree, TestBaseline? baseline, JobKind? kind, CancellationToken cancellationToken)
+		string worktree, TestBaseline? baseline, GateJob job, CancellationToken cancellationToken)
 	{
+		ArgumentNullException.ThrowIfNull(job);
+		JobKind? kind = job.Kind;
 		Outcome<bool> clean = await CheckCleanAsync(worktree, cancellationToken).ConfigureAwait(false);
 		if (clean.ErrorCode is not null)
 		{
@@ -71,6 +73,8 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 			failures.Add(kindViolation);
 		}
 
+		failures.AddRange(CheckSnapshots(changed, job.Ui));
+
 		// A refactor adds no tests and a test-fix changes no code, so neither has a test commit to put first. A job of
 		// unknown kind is held to the rule.
 		if (kind is not (JobKind.Refactor or JobKind.TestFix))
@@ -87,7 +91,8 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 			}
 		}
 
-		CommandResult checkRun = await checks.RunAsync(["--in", worktree], cancellationToken).ConfigureAwait(false);
+		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
+		CommandResult checkRun = await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false);
 		if (checkRun.ExitCode != 0)
 		{
 			failures.Add(new GateFailure(
@@ -221,6 +226,33 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 		return paths.Length == 0
 			? null
 			: new GateFailure("Gate.KindViolation", $"{rule}, but this one changed: {string.Join(", ", paths)}.");
+	}
+
+	// Verify writes a .received. file where a snapshot differs and never accepts it in checks.sh, so one in the diff was
+	// committed by hand. A .verified. baseline may change only on a job intake flagged ui, where the UI reviewer sees it.
+	private static IEnumerable<GateFailure> CheckSnapshots(IReadOnlyList<ChangedFile> changed, bool ui)
+	{
+		string[] received = [.. changed.Where(file => file.Status != "D" && IsSnapshot(file.Path, ".received."))
+			.Select(file => file.Path)];
+		if (received.Length > 0)
+		{
+			yield return new GateFailure(
+				"Gate.ReceivedSnapshot",
+				$"The job committed snapshots that were never accepted: {string.Join(", ", received)}.");
+		}
+
+		string[] baselines = [.. changed.Where(file => IsSnapshot(file.Path, ".verified.")).Select(file => file.Path)];
+		if (!ui && baselines.Length > 0)
+		{
+			yield return new GateFailure(
+				"Gate.SnapshotChanged",
+				$"Intake didn't flag ui, but the job changed snapshot baselines: {string.Join(", ", baselines)}.");
+		}
+	}
+
+	private static bool IsSnapshot(string path, string marker)
+	{
+		return Path.GetFileName(path).Contains(marker, StringComparison.Ordinal);
 	}
 
 	private static GateFailure? CheckCoverage(string worktree, IReadOnlyList<ChangedFile> changed)

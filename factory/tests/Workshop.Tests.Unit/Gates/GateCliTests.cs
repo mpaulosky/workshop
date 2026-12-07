@@ -219,12 +219,53 @@ public sealed class GateCliTests : IDisposable
 	}
 
 	[Theory]
+	[InlineData("""{ "kind": "feature", "surfaces": ["ui"] }""", false)]
+	[InlineData("""{ "kind": "feature", "surfaces": ["security"] }""", true)]
+	[InlineData("""{ "kind": "feature" }""", true)]
+	public async Task RunAsync_IntakeSurfaces_DecideWhetherABaselineMayChange(string intake, bool snapshotChanged)
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "M\0tests/UI.Tests.E2E/HomeTests.Home_Dark.verified.png\0", string.Empty));
+		Directory.CreateDirectory(JobFolder);
+		await File.WriteAllTextAsync(Path.Combine(JobFolder, "intake.json"), intake, TestContext.Current.CancellationToken);
+
+		// Act
+		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		_output.ToString().Contains("Gate.SnapshotChanged", StringComparison.Ordinal).Should().Be(snapshotChanged);
+	}
+
+	[Theory]
+	[InlineData("42", "--merge")]
+	[InlineData("42", "--merge", "--push")]
+	public async Task RunAsync_Merge_RunsTheChecksSlowTier(params string[] args)
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		await _checks.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(checkArgs => checkArgs.Contains("--merge")), Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
 	[InlineData()]
 	[InlineData("x")]
 	[InlineData("0")]
 	[InlineData("42", "extra")]
 	[InlineData("--push", "42")]
 	[InlineData("--baseline", "42")]
+	[InlineData("42", "--push", "--merge")]
+	[InlineData("42", "--merge", "--merge")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange
