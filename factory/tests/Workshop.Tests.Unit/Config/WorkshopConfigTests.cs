@@ -102,6 +102,20 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.ErrorCode.Should().BeNull();
 	}
 
+	// docs/plans/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.
+	[Fact]
+	public void Load_TheRepositorysConfig_AllowsTwoJobsAtOnce()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.Concurrency.Should().Be(2);
+	}
+
 	private string Write(string json)
 	{
 		string path = Path.Combine(_folder.Path, "config.json");

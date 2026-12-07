@@ -11,7 +11,7 @@ namespace Workshop.Issues;
 /// <param name="gh">Runs <c>gh</c>.</param>
 public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 {
-	// One page is enough: at concurrency 1 the Workshop has one pull request open, and a commit has a handful of checks.
+	// One page is enough: the Workshop has only a few pull requests open, and a commit has a handful of checks.
 	private const string PageSize = "per_page=100";
 
 	/// <inheritdoc />

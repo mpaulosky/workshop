@@ -219,6 +219,29 @@ public sealed class JobCliTests : IDisposable
 		_store.Load(7).ErrorCode.Should().Be("Job.NotFound");
 	}
 
+	[Theory]
+	[InlineData(1, 0)]
+	[InlineData(2, 1)]
+	public async Task RunAsync_NextAtConcurrencyTwo_StartsAJobOnlyWhileASlotIsFree(int active, int expectedExitCode)
+	{
+		// Arrange
+		for (int issue = 1; issue <= active; issue++)
+		{
+			_store.Save(Job.Start(issue, "Busy") with { Stage = JobStage.Build });
+		}
+
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+		JobCli cli = new(
+			_store, s_config with { Concurrency = 2 }, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon),
+			_output, _error);
+
+		// Act
+		int exitCode = await cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(expectedExitCode);
+	}
+
 	[Fact]
 	public async Task RunAsync_NextWhileAJobWaitsForInformation_StartsTheNextIssue()
 	{
