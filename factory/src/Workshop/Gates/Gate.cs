@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 using Workshop.Issues;
+using Workshop.Jobs;
 
 namespace Workshop.Gates;
 
@@ -23,9 +24,11 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 	/// </summary>
 	/// <param name="worktree">The job's worktree.</param>
 	/// <param name="baseline">The test count of <c>main</c>, or <see langword="null" /> when none was recorded.</param>
+	/// <param name="kind">The job's kind from intake, or <see langword="null" /> when it isn't known.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>What the gate found, or <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge.</returns>
-	public async Task<Outcome<GateResult>> RunAsync(string worktree, TestBaseline? baseline, CancellationToken cancellationToken)
+	public async Task<Outcome<GateResult>> RunAsync(
+		string worktree, TestBaseline? baseline, JobKind? kind, CancellationToken cancellationToken)
 	{
 		Outcome<bool> clean = await CheckCleanAsync(worktree, cancellationToken).ConfigureAwait(false);
 		if (clean.ErrorCode is not null)
@@ -63,15 +66,25 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 				"Gate.ProtectedPath", $"The job changed protected paths: {string.Join(", ", touched)}."));
 		}
 
-		Outcome<GateFailure?> order = await CheckTestFirstAsync(worktree, cancellationToken).ConfigureAwait(false);
-		if (order.ErrorCode is not null)
+		if (CheckKind(kind, changed) is GateFailure kindViolation)
 		{
-			return Outcome<GateResult>.Fail(order.ErrorCode, order.Message ?? string.Empty);
+			failures.Add(kindViolation);
 		}
 
-		if (order.Value is GateFailure notTestFirst)
+		// A refactor adds no tests and a test-fix changes no code, so neither has a test commit to put first. A job of
+		// unknown kind is held to the rule.
+		if (kind is not (JobKind.Refactor or JobKind.TestFix))
 		{
-			failures.Add(notTestFirst);
+			Outcome<GateFailure?> order = await CheckTestFirstAsync(worktree, cancellationToken).ConfigureAwait(false);
+			if (order.ErrorCode is not null)
+			{
+				return Outcome<GateResult>.Fail(order.ErrorCode, order.Message ?? string.Empty);
+			}
+
+			if (order.Value is GateFailure notTestFirst)
+			{
+				failures.Add(notTestFirst);
+			}
 		}
 
 		CommandResult checkRun = await checks.RunAsync(["--in", worktree], cancellationToken).ConfigureAwait(false);
@@ -189,6 +202,25 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 			? Outcome<bool>.Fail(
 				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.")
 			: Outcome<bool>.Ok(true);
+	}
+
+	private static GateFailure? CheckKind(JobKind? kind, IReadOnlyList<ChangedFile> changed)
+	{
+		(string Folder, string Rule)? forbidden = kind switch
+		{
+			JobKind.Refactor => (TestFolder, "A refactor job changes no tests"),
+			JobKind.TestFix => (CodeFolder, "A test-fix job changes no app code"),
+			_ => null,
+		};
+		if (forbidden is not (string folder, string rule))
+		{
+			return null;
+		}
+
+		string[] paths = [.. changed.Select(file => file.Path).Where(path => path.StartsWith(folder, StringComparison.Ordinal))];
+		return paths.Length == 0
+			? null
+			: new GateFailure("Gate.KindViolation", $"{rule}, but this one changed: {string.Join(", ", paths)}.");
 	}
 
 	private static GateFailure? CheckCoverage(string worktree, IReadOnlyList<ChangedFile> changed)

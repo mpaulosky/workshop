@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 
+using Workshop.Jobs;
+
 namespace Workshop.Gates;
 
 /// <summary>
@@ -68,7 +70,8 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 		}
 
 		TestBaseline? baseline = await ReadBaselineAsync(cancellationToken).ConfigureAwait(false);
-		Outcome<GateResult> outcome = await gate.RunAsync(worktree, baseline, cancellationToken).ConfigureAwait(false);
+		JobKind? kind = await ReadKindAsync(jobFolder, cancellationToken).ConfigureAwait(false);
+		Outcome<GateResult> outcome = await gate.RunAsync(worktree, baseline, kind, cancellationToken).ConfigureAwait(false);
 		if (outcome.Value is not GateResult result)
 		{
 			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)
@@ -128,6 +131,27 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 			string.Create(CultureInfo.InvariantCulture, $"BASELINE {baseline.Tests} tests at {baseline.Head}"),
 			cancellationToken).ConfigureAwait(false);
 		return Passed;
+	}
+
+	// No intake, or one the gate can't read, leaves the kind unknown, and the gate then holds the job to test-first.
+	private static async Task<JobKind?> ReadKindAsync(string jobFolder, CancellationToken cancellationToken)
+	{
+		string path = Path.Combine(jobFolder, "intake.json");
+		if (!File.Exists(path))
+		{
+			return null;
+		}
+
+		try
+		{
+			IntakeKind? intake = JsonSerializer.Deserialize(
+				await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false), WorkshopJson.Default.IntakeKind);
+			return JobKinds.Parse(intake?.Kind);
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
 	}
 
 	// A missing or unreadable baseline is the same as none: the gate then fails the job with Gate.NoBaseline.

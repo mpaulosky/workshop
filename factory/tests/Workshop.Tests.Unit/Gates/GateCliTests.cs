@@ -198,6 +198,27 @@ public sealed class GateCliTests : IDisposable
 	}
 
 	[Theory]
+	[InlineData("""{ "kind": "test-fix" }""", true)]
+	[InlineData("""{ "kind": "feature" }""", false)]
+	[InlineData("not json", false)]
+	public async Task RunAsync_IntakeKind_IsReadFromTheJobsIntake(string intake, bool kindViolated)
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "M\0src/UI/Program.cs\0", string.Empty));
+		Directory.CreateDirectory(JobFolder);
+		await File.WriteAllTextAsync(Path.Combine(JobFolder, "intake.json"), intake, TestContext.Current.CancellationToken);
+
+		// Act
+		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		_output.ToString().Contains("Gate.KindViolation", StringComparison.Ordinal).Should().Be(kindViolated);
+	}
+
+	[Theory]
 	[InlineData()]
 	[InlineData("x")]
 	[InlineData("0")]
