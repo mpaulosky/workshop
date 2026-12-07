@@ -1,8 +1,9 @@
 #:project ../src/Workshop/Workshop.csproj
 #:property RestorePackagesWithLockFile=false
 
-// The Workshop's dashboard: dotnet run factory/bin/dashboard.cs. The page lives in Workshop.Dashboards, where the tests
-// cover it; this file only finds the repository and wires it up.
+// The Workshop's dashboard: dotnet run factory/bin/dashboard.cs writes factory/jobs/dashboard.html, and
+// dotnet run factory/bin/dashboard.cs -- --serve [port] serves it live on http://127.0.0.1:5090/ until Ctrl+C. The page
+// lives in Workshop.Dashboards, where the tests cover it; this file only finds the repository and wires it up.
 using Workshop.Dashboards;
 
 DirectoryInfo? root = new(Environment.CurrentDirectory);
@@ -18,5 +19,12 @@ if (root is null)
 	return 1;
 }
 
+using CancellationTokenSource stop = new();
+Console.CancelKeyPress += (_, press) =>
+{
+	press.Cancel = true;
+	stop.Cancel();
+};
+
 return await new DashboardCli(root.FullName, TimeProvider.System, Console.Out, Console.Error)
-	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);
+	.RunAsync(args, stop.Token).ConfigureAwait(false);

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 
 using Workshop.Costs;
 using Workshop.Jobs;
@@ -8,83 +9,153 @@ using Workshop.Jobs;
 namespace Workshop.Dashboards;
 
 /// <summary>
-///   Renders the Workshop's dashboard: one self-contained HTML page, with no scripts and nothing fetched, of the jobs and
-///   what their agents cost. It follows the OS's light or dark setting.
+///   Renders the Workshop's dashboard: one self-contained HTML page, with no scripts and nothing fetched. It shows a
+///   board with a column per step of the pipeline and a card per job; a card's link opens the job's panel (CSS
+///   <c>:target</c>) with its history and files. Below the board are the totals and the cost by agent role. It follows
+///   the OS's light or dark setting.
 /// </summary>
 public static class DashboardPage
 {
 	private const string AgentPrefix = "workshop-";
 	private const string None = "—";
 
-	// The reference data-visualization palette's first series blue and its surfaces, checked for 3:1 contrast on both.
+	private static readonly Column[] s_columns =
+	[
+		new("intake", "Intake", "intake", [JobStage.Intake, JobStage.NeedsInfo]),
+		new("spec", "Spec", "spec-writer", [JobStage.Spec]),
+		new("build", "Build", "builder · gate", [JobStage.Build, JobStage.Gate]),
+		new("review", "Review", "routed reviewers", [JobStage.Review]),
+		new("approve", "Approve", "approver · merge", [JobStage.Approve]),
+		new("human", "Needs a person", "you", [JobStage.Escalated]),
+		new("done", "Done", "merged · rejected", [JobStage.Merged, JobStage.Rejected]),
+	];
+
+	// Dark follows the palette of the board this page was modelled on; light is its counterpart. Every accent keeps
+	// 3:1 contrast against its card in both.
 	private const string Style = """
-		:root { color-scheme: light dark; --surface: #ffffff; --text: #191919; --muted: #666666; --rule: #e7e7e7;
-		  --bar: #257de0; font-family: system-ui, sans-serif; }
+		:root { color-scheme: light dark; --bg: #f5f6f8; --panel: #ffffff; --card: #ffffff; --line: #dcdfe6;
+		  --text: #1d1f27; --muted: #5d6273; --faint: #868ba0; --active: #0b7a99; --good: #1b7f3b; --warn: #a65b00;
+		  --stop: #c62828; --done: #6f42c1; --bar: #257de0;
+		  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font: 14px/1.5 system-ui, sans-serif; }
 		@media (prefers-color-scheme: dark) {
-		  :root { --surface: #191919; --text: #efefef; --muted: #9c9c9c; --rule: #303030; --bar: #338ced; }
+		  :root { --bg: #14151b; --panel: #1a1c24; --card: #20222c; --line: #2b2e3b; --text: #e4e5ea; --muted: #868ba0;
+		    --faint: #5b6075; --active: #8be9fd; --good: #50fa7b; --warn: #ffb86c; --stop: #ff5555; --done: #bd93f9;
+		    --bar: #338ced; }
 		}
-		body { background: var(--surface); color: var(--text); margin: 2rem; max-width: 72rem; }
-		h1 { font-size: 1.5rem; margin: 0 0 0.25rem; } h2 { font-size: 1.1rem; margin: 2rem 0 0.75rem; }
-		.muted { color: var(--muted); }
-		dl.totals { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.5rem 0 0; }
-		dl.totals div { border: 1px solid var(--rule); border-radius: 8px; padding: 0.75rem 1rem; min-width: 9rem; }
-		dl.totals dt { color: var(--muted); font-size: 0.85rem; } dl.totals dd { font-size: 1.6rem; margin: 0.25rem 0 0; }
-		table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-		th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--rule); }
-		th { color: var(--muted); font-weight: 500; } td.number, th.number { text-align: right; }
+		* { box-sizing: border-box; }
+		body { background: var(--bg); color: var(--text); margin: 0; }
+		header.top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1rem;
+		  padding: 1.75rem 2rem 0.5rem; }
+		h1 { margin: 0; font-size: 1.15rem; } h2 { font-size: 1rem; margin: 2rem 0 0.75rem; }
+		.muted, .empty { color: var(--muted); } .empty { font-size: 0.85rem; }
+		.status { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
+		dl.totals { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0.75rem 2rem 0; }
+		dl.totals div { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.9rem; }
+		dl.totals dt { color: var(--muted); font-size: 0.75rem; } dl.totals dd { font-size: 1.25rem; margin: 0.1rem 0 0; }
+		.board { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.75rem; padding: 1.25rem 2rem;
+		  align-items: start; }
+		.col-head { display: flex; align-items: center; gap: 0.5rem; padding-bottom: 0.6rem; margin-bottom: 0.75rem;
+		  border-bottom: 1px solid var(--line); }
+		.col-head h2 { margin: 0; font-size: 0.8rem; }
+		.col-head .who { font: 0.7rem var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden;
+		  text-overflow: ellipsis; }
+		.col-head .count { margin-left: auto; font: 0.7rem var(--mono); color: var(--muted); }
+		.col.human h2 { color: var(--stop); } .col.human .col-head { border-bottom-color: var(--stop); }
+		.col.done h2 { color: var(--done); }
+		a.card { display: block; color: inherit; text-decoration: none; background: var(--card);
+		  border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem; margin-bottom: 0.6rem; }
+		a.card:hover { border-color: var(--muted); }
+		a.card:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+		a.card.live { border-color: var(--active); } a.card.human { border-color: var(--stop); }
+		a.card.finished { opacity: 0.75; }
+		.card-top { display: flex; align-items: center; gap: 0.5rem; }
+		.num { font: 0.75rem var(--mono); color: var(--muted); }
+		.flag { margin-left: auto; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+		  color: var(--warn); } .human .flag { color: var(--stop); }
+		.feature { display: block; font-size: 0.85rem; margin: 0.25rem 0 0.4rem; }
+		.chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+		.chip { font: 0.65rem var(--mono); padding: 0.1rem 0.35rem; border-radius: 4px; border: 1px solid currentColor; }
+		.chip.good { color: var(--good); } .chip.warn { color: var(--warn); } .chip.stop { color: var(--stop); }
+		.meta { display: flex; gap: 0.6rem; margin-top: 0.5rem; font: 0.68rem var(--mono); color: var(--muted); }
+		.drawer { display: none; } .drawer:target { display: block; }
+		.scrim { position: fixed; inset: 0; background: rgb(5 6 10 / 0.55); }
+		.panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(920px, 100vw); overflow-y: auto;
+		  background: var(--panel); border-left: 1px solid var(--line); padding: 1.25rem 1.5rem 3rem; }
+		.panel h3 { margin: 0.25rem 2.5rem 0.75rem 0; font-size: 1rem; }
+		.close { position: absolute; top: 1rem; right: 1rem; width: 2rem; height: 2rem; border: 1px solid var(--line);
+		  border-radius: 8px; color: var(--muted); text-align: center; line-height: 1.9rem; text-decoration: none; }
+		.panel h4 { font-size: 0.8rem; color: var(--muted); margin: 1.25rem 0 0.5rem; }
+		ol.history { margin: 0; padding-left: 1.2rem; font: 0.75rem var(--mono); }
+		ol.history .note { color: var(--muted); }
+		details { border: 1px solid var(--line); border-radius: 8px; margin: 0.5rem 0; background: var(--card); }
+		summary { cursor: pointer; padding: 0.4rem 0.75rem; font: 0.8rem var(--mono); }
+		pre { margin: 0; padding: 0.75rem; border-top: 1px solid var(--line); white-space: pre-wrap;
+		  overflow-wrap: anywhere; font: 0.75rem/1.55 var(--mono); }
+		section.costs { padding: 0 2rem 2rem; max-width: 60rem; }
 		.bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 0.5rem 0.75rem; align-items: center; }
 		.track { height: 0.9rem; }
 		.bar { height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; min-width: 2px; }
+		@media (max-width: 1100px) { .board { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+		@media (max-width: 640px) { .board { grid-template-columns: 1fr; padding: 1rem; } }
 		""";
 
 	/// <summary>
 	///   Renders the page.
 	/// </summary>
-	/// <param name="jobs">Every job, in the order to list them.</param>
-	/// <param name="costs">Each job's <c>cost.json</c>, by issue; a job without one has no cost yet.</param>
-	/// <param name="generatedAt">When the page was made, shown on it.</param>
+	/// <param name="jobs">Every job, with its cost and files.</param>
+	/// <param name="now">When the page is made: shown on it, and the end of a running job's elapsed time.</param>
+	/// <param name="live">
+	///   Whether <c>dashboard.cs --serve</c> serves the page, which then reloads itself every few seconds. A reload keeps
+	///   the address's <c>#job-&lt;issue&gt;</c>, so an open panel stays open.
+	/// </param>
 	/// <returns>The HTML.</returns>
-	public static string Render(IReadOnlyList<Job> jobs, IReadOnlyDictionary<int, JobCost> costs, DateTimeOffset generatedAt)
+	public static string Render(IReadOnlyList<DashboardJob> jobs, DateTimeOffset now, bool live)
 	{
 		ArgumentNullException.ThrowIfNull(jobs);
-		ArgumentNullException.ThrowIfNull(costs);
 		StringBuilder html = new();
+		string refresh = live ? "<meta http-equiv=\"refresh\" content=\"5\">\n" : string.Empty;
 		html.Append(CultureInfo.InvariantCulture, $"""
 			<!DOCTYPE html>
 			<html lang="en">
 			<head>
 			<meta charset="utf-8">
 			<meta name="viewport" content="width=device-width, initial-scale=1">
-			<title>Workshop dashboard</title>
+			{refresh}<title>Workshop</title>
 			<style>
 			{Style}</style>
 			</head>
 			<body>
-			<h1>Workshop dashboard</h1>
-			<p class="muted">Made {generatedAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC. Costs count the agents' runs only, not the orchestrator.</p>
+			<header class="top">
+			<h1>Workshop</h1>
+			<span class="status">{(live ? "live · " : string.Empty)}{Time(now)} UTC · costs count the agents' runs, not the orchestrator</span>
+			</header>
 
 			""");
-		AppendTotals(html, jobs, costs);
-		AppendJobs(html, jobs, costs);
-		AppendRoles(html, costs);
+		AppendTotals(html, jobs);
+		AppendBoard(html, jobs, now);
+		foreach (DashboardJob job in jobs)
+		{
+			AppendDrawer(html, job, now);
+		}
+
+		AppendRoles(html, jobs);
 		html.Append("</body>\n</html>\n");
 		return html.ToString();
 	}
 
-	private static void AppendTotals(StringBuilder html, IReadOnlyList<Job> jobs, IReadOnlyDictionary<int, JobCost> costs)
+	private static void AppendTotals(StringBuilder html, IReadOnlyList<DashboardJob> jobs)
 	{
 		decimal[] mergedCosts =
 		[
-			.. jobs.Where(job => job.Stage == JobStage.Merged && costs.ContainsKey(job.Issue))
-				.Select(job => costs[job.Issue].TotalUsd),
+			.. jobs.Where(job => job.Job.Stage == JobStage.Merged && job.Cost is not null).Select(job => job.Cost!.TotalUsd),
 		];
-		int waiting = jobs.Count(job => job.Stage is JobStage.Escalated or JobStage.NeedsInfo);
+		int waiting = jobs.Count(job => job.Job.Stage is JobStage.Escalated or JobStage.NeedsInfo);
 		string average = mergedCosts.Length == 0 ? None : Usd(mergedCosts.Average());
 		html.Append("<dl class=\"totals\">\n");
-		Total(html, "jobs", "Jobs", jobs.Count.ToString(CultureInfo.InvariantCulture));
-		Total(html, "merged", "Merged", jobs.Count(job => job.Stage == JobStage.Merged).ToString(CultureInfo.InvariantCulture));
-		Total(html, "waiting", "Waiting on a person", waiting.ToString(CultureInfo.InvariantCulture));
-		Total(html, "cost", "Total cost", Usd(costs.Values.Sum(cost => cost.TotalUsd)));
+		Total(html, "jobs", "Jobs", Count(jobs.Count));
+		Total(html, "merged", "Merged", Count(jobs.Count(job => job.Job.Stage == JobStage.Merged)));
+		Total(html, "waiting", "Waiting on a person", Count(waiting));
+		Total(html, "cost", "Total cost", Usd(jobs.Sum(job => job.Cost?.TotalUsd ?? 0)));
 		Total(html, "average", "Average per merged job", average);
 		html.Append("</dl>\n");
 	}
@@ -94,38 +165,201 @@ public static class DashboardPage
 		html.Append(CultureInfo.InvariantCulture, $"<div><dt>{label}</dt><dd data-total=\"{key}\">{value}</dd></div>\n");
 	}
 
-	private static void AppendJobs(StringBuilder html, IReadOnlyList<Job> jobs, IReadOnlyDictionary<int, JobCost> costs)
+	private static void AppendBoard(StringBuilder html, IReadOnlyList<DashboardJob> jobs, DateTimeOffset now)
 	{
-		html.Append("<h2>Jobs</h2>\n");
 		if (jobs.Count == 0)
 		{
-			html.Append("<p class=\"muted\">No jobs yet. <code>/workshop run</code> starts one from an issue labelled workshop.</p>\n");
-			return;
+			html.Append("<p class=\"muted\" style=\"padding: 0 2rem\">No jobs yet. <code>/workshop run</code> starts one from an issue labelled workshop.</p>\n");
 		}
 
-		html.Append("<table>\n<thead><tr><th>Issue</th><th>Title</th><th>Stage</th><th class=\"number\">Rounds</th>"
-			+ "<th>Started</th><th>Last move</th><th class=\"number\">Cost</th></tr></thead>\n<tbody>\n");
-		foreach (Job job in jobs)
+		html.Append("<main class=\"board\">\n");
+		foreach (Column column in s_columns)
 		{
-			string started = job.History.Count == 0 ? None : Time(job.History[0].At);
-			string moved = job.History.Count == 0 ? None : Time(job.History[^1].At);
-			string cost = costs.TryGetValue(job.Issue, out JobCost? found) ? Usd(found.TotalUsd) : None;
+			DashboardJob[] cards = [.. jobs.Where(job => column.Stages.Contains(job.Job.Stage)).OrderByDescending(job => job.Job.Issue)];
+			string count = cards.Length == 0 ? string.Empty : Count(cards.Length);
 			html.Append(CultureInfo.InvariantCulture, $"""
-				<tr><td>#{job.Issue}</td><td>{WebUtility.HtmlEncode(job.Title)}</td><td>{job.Stage}</td><td class="number">{job.Round}</td><td>{started}</td><td>{moved}</td><td data-cost="{job.Issue}">{cost}</td></tr>
+				<section class="col {column.Key}" data-column="{column.Key}" >
+				<div class="col-head"><h2>{column.Label}</h2><span class="who">{column.Who}</span><span class="count">{count}</span></div>
 
 				""");
+			if (cards.Length == 0)
+			{
+				html.Append("<p class=\"empty\">—</p>\n");
+			}
+
+			foreach (DashboardJob job in cards)
+			{
+				AppendCard(html, job, now);
+			}
+
+			html.Append("</section>\n");
 		}
 
-		html.Append("</tbody>\n</table>\n");
+		html.Append("</main>\n");
+	}
+
+	private static void AppendCard(StringBuilder html, DashboardJob dashboardJob, DateTimeOffset now)
+	{
+		Job job = dashboardJob.Job;
+		string state = job.Stage switch
+		{
+			JobStage.Escalated => " human",
+			JobStage.Merged or JobStage.Rejected => " finished",
+			JobStage.NeedsInfo => string.Empty,
+			_ => " live",
+		};
+		string flag = job.Stage switch
+		{
+			JobStage.Escalated => "<span class=\"flag\">your call</span>",
+			JobStage.NeedsInfo => "<span class=\"flag\">asked author</span>",
+			JobStage.Rejected => "<span class=\"flag\">rejected</span>",
+			_ => string.Empty,
+		};
+		html.Append(CultureInfo.InvariantCulture, $"""
+			<a class="card{state}" data-job="{job.Issue}" href="#job-{job.Issue}">
+			<span class="card-top"><span class="num">{Number(job)}</span>{flag}</span>
+			<span class="feature">{Encode(job.Title)}</span>
+
+			""");
+		string[] chips = [.. Verdicts(dashboardJob.Files)];
+		if (chips.Length > 0)
+		{
+			html.Append("<span class=\"chips\">").AppendJoin(string.Empty, chips).Append("</span>\n");
+		}
+
+		html.Append(CultureInfo.InvariantCulture, $"""
+			<span class="meta"><span data-cost="{job.Issue}">{Cost(dashboardJob)}</span><span data-elapsed="{job.Issue}">{Elapsed(job, now)}</span></span>
+			</a>
+
+			""");
+	}
+
+	// The gate first, then each reviewer, then the approver: the order the answers arrive in.
+	private static IEnumerable<string> Verdicts(IReadOnlyList<JobFile> files)
+	{
+		foreach (JobFile file in files.OrderBy(file => Rank(file.Name)).ThenBy(file => file.Name, StringComparer.Ordinal))
+		{
+			string key = Path.GetFileNameWithoutExtension(file.Name);
+			if (file.Name == "gate.json")
+			{
+				bool? passed = Read(file.Text, "passed", element => element.ValueKind switch
+				{
+					JsonValueKind.True => true,
+					JsonValueKind.False => false,
+					_ => (bool?)null,
+				});
+				string verdict = passed switch { true => "pass", false => "fail", null => "?" };
+				yield return Chip(passed == true ? "good" : "stop", key, $"gate {verdict}");
+			}
+			else if (file.Name.StartsWith("review-", StringComparison.Ordinal) && file.Name.EndsWith(".json", StringComparison.Ordinal))
+			{
+				string verdict = ReadString(file.Text, "verdict") ?? "?";
+				string tone = verdict switch { "pass" => "good", "changes" => "warn", _ => "stop" };
+				yield return Chip(tone, key, $"{key["review-".Length..]} {verdict}");
+			}
+			else if (file.Name == "approval.json")
+			{
+				string decision = ReadString(file.Text, "decision") ?? "?";
+				string tone = decision switch { "approve" => "good", "changes" => "warn", _ => "stop" };
+				yield return Chip(tone, key, $"approver {decision}");
+			}
+		}
+	}
+
+	private static string Chip(string tone, string key, string text)
+	{
+		return $"<span class=\"chip {tone}\" data-verdict=\"{Encode(key)}\">{Encode(text)}</span>";
+	}
+
+	private static string? ReadString(string json, string property)
+	{
+		return Read(json, property, element => element.ValueKind == JsonValueKind.String ? element.GetString() : null);
+	}
+
+	// An agent's answer the orchestrator saved; a file that isn't the expected JSON reads as no answer.
+	private static T? Read<T>(string json, string property, Func<JsonElement, T?> value)
+	{
+		try
+		{
+			using JsonDocument document = JsonDocument.Parse(json);
+			return document.RootElement.ValueKind == JsonValueKind.Object
+				&& document.RootElement.TryGetProperty(property, out JsonElement element)
+					? value(element)
+					: default;
+		}
+		catch (JsonException)
+		{
+			return default;
+		}
+	}
+
+	private static void AppendDrawer(StringBuilder html, DashboardJob dashboardJob, DateTimeOffset now)
+	{
+		Job job = dashboardJob.Job;
+		html.Append(CultureInfo.InvariantCulture, $"""
+			<section class="drawer" id="job-{job.Issue}" aria-label="Job {job.Issue}">
+			<a class="scrim" href="#" aria-label="Close"></a>
+			<div class="panel">
+			<p class="num">{Number(job)} · {job.Stage} · {Cost(dashboardJob)} · {Elapsed(job, now)}</p>
+			<h3>{Encode(job.Title)}</h3>
+			<a class="close" href="#" aria-label="Close">×</a>
+			<h4>History</h4>
+
+			""");
+		if (job.History.Count == 0)
+		{
+			html.Append("<p class=\"empty\">No moves yet.</p>\n");
+		}
+		else
+		{
+			html.Append("<ol class=\"history\">\n");
+			foreach (JobEvent move in job.History)
+			{
+				string note = move.Note is null ? string.Empty : $" <span class=\"note\">{Encode(move.Note)}</span>";
+				html.Append(CultureInfo.InvariantCulture, $"<li><time>{Time(move.At)}</time> {move.From} → {move.To}{note}</li>\n");
+			}
+
+			html.Append("</ol>\n");
+		}
+
+		html.Append("<h4>Files</h4>\n");
+		if (dashboardJob.Files.Count == 0)
+		{
+			html.Append("<p class=\"empty\">No files yet.</p>\n");
+		}
+
+		foreach (JobFile file in dashboardJob.Files.OrderBy(file => Rank(file.Name)).ThenBy(file => file.Name, StringComparer.Ordinal))
+		{
+			string name = Encode(file.Name);
+			html.Append(CultureInfo.InvariantCulture, $"<details data-file=\"{name}\" ><summary>{name}</summary><pre>{Encode(file.Text)}</pre></details>\n");
+		}
+
+		html.Append("</div>\n</section>\n");
+	}
+
+	// The order the pipeline writes them in.
+	private static int Rank(string name)
+	{
+		return name switch
+		{
+			"intake.json" => 0,
+			"spec.md" => 1,
+			"gate.json" => 2,
+			_ when name.StartsWith("review-", StringComparison.Ordinal) => 3,
+			"approval.json" => 4,
+			"feedback.md" => 5,
+			"cost.json" => 6,
+			_ => 7,
+		};
 	}
 
 	// One series, so one hue and no legend: each bar is labelled with its role and value.
-	private static void AppendRoles(StringBuilder html, IReadOnlyDictionary<int, JobCost> costs)
+	private static void AppendRoles(StringBuilder html, IReadOnlyList<DashboardJob> jobs)
 	{
-		html.Append("<h2>Cost by agent role</h2>\n");
+		html.Append("<section class=\"costs\">\n<h2>Cost by agent role</h2>\n");
 		(string Role, decimal Usd)[] roles =
 		[
-			.. costs.Values.SelectMany(cost => cost.Runs)
+			.. jobs.Where(job => job.Cost is not null).SelectMany(job => job.Cost!.Runs)
 				.GroupBy(run => run.Agent.StartsWith(AgentPrefix, StringComparison.Ordinal) ? run.Agent[AgentPrefix.Length..] : run.Agent)
 				.Select(group => (group.Key, group.Sum(run => run.Usd)))
 				.OrderByDescending(role => role.Item2)
@@ -134,14 +368,14 @@ public static class DashboardPage
 		decimal largest = roles.Length == 0 ? 0 : roles[0].Usd;
 		if (largest <= 0)
 		{
-			html.Append("<p class=\"muted\">No costs yet. <code>cost.cs &lt;issue&gt;</code> writes a job's.</p>\n");
+			html.Append("<p class=\"muted\">No costs yet. <code>cost.cs &lt;issue&gt;</code> writes a job's.</p>\n</section>\n");
 			return;
 		}
 
 		html.Append("<div class=\"bars\">\n");
 		foreach ((string role, decimal usd) in roles)
 		{
-			string name = WebUtility.HtmlEncode(role);
+			string name = Encode(role);
 			string width = (100m * usd / largest).ToString("0.0", CultureInfo.InvariantCulture);
 			html.Append(CultureInfo.InvariantCulture, $"""
 				<span>{name}</span><div class="track"><div class="bar" data-role="{name}" style="width: {width}%" title="{name}: {Usd(usd)}"></div></div><span>{Usd(usd)}</span>
@@ -149,7 +383,44 @@ public static class DashboardPage
 				""");
 		}
 
-		html.Append("</div>\n");
+		html.Append("</div>\n</section>\n");
+	}
+
+	private static string Number(Job job)
+	{
+		return job.Round == 0
+			? string.Create(CultureInfo.InvariantCulture, $"#{job.Issue}")
+			: string.Create(CultureInfo.InvariantCulture, $"#{job.Issue} · round {job.Round}");
+	}
+
+	private static string Cost(DashboardJob job)
+	{
+		return job.Cost is null ? None : Usd(job.Cost.TotalUsd);
+	}
+
+	// From the first move to now, or to the last move once the job is finished.
+	private static string Elapsed(Job job, DateTimeOffset now)
+	{
+		if (job.History.Count == 0)
+		{
+			return None;
+		}
+
+		DateTimeOffset end = job.Stage is JobStage.Merged or JobStage.Rejected ? job.History[^1].At : now;
+		int minutes = Math.Max(0, (int)(end - job.History[0].At).TotalMinutes);
+		return minutes >= 60
+			? string.Create(CultureInfo.InvariantCulture, $"{minutes / 60}h{minutes % 60:00}m")
+			: string.Create(CultureInfo.InvariantCulture, $"{minutes}m");
+	}
+
+	private static string Count(int count)
+	{
+		return count.ToString(CultureInfo.InvariantCulture);
+	}
+
+	private static string Encode(string text)
+	{
+		return WebUtility.HtmlEncode(text);
 	}
 
 	private static string Usd(decimal amount)
@@ -161,4 +432,6 @@ public static class DashboardPage
 	{
 		return at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 	}
+
+	private sealed record Column(string Key, string Label, string Who, JobStage[] Stages);
 }
