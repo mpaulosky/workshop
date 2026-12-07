@@ -1,0 +1,186 @@
+using System.Text.Json;
+
+using Workshop.Config;
+using Workshop.Issues;
+using Workshop.Shots;
+
+namespace Workshop.Tests.Unit.Shots;
+
+public sealed class ShootCliTests : IDisposable
+{
+	private const string PagePath = "src/UI/Components/Features/Users/UsersPage.razor";
+
+	private readonly TempDirectory _root = new();
+	private readonly StringWriter _output = new();
+	private readonly StringWriter _error = new();
+	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
+	private readonly IAppRunner _app = Substitute.For<IAppRunner>();
+	private readonly IPageCamera _camera = Substitute.For<IPageCamera>();
+	// A test double standing for the running app: the tests assert that ShootCli disposes it, so they don't.
+#pragma warning disable CA2213
+	private readonly IAsyncDisposable _running = Substitute.For<IAsyncDisposable>();
+#pragma warning restore CA2213
+	private readonly ShootCli _cli;
+
+	public ShootCliTests()
+	{
+		_cli = new ShootCli(_git, _app, _camera, _root.Path, new BrowserSettings(5100, 10, ["blue"]), _output, _error);
+		_app.StartAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<IAsyncDisposable>.Ok(_running));
+		_camera.ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+	}
+
+	private string Worktree => Path.Combine(_root.Path, ".worktrees", "34");
+
+	private string ShotsFolder => Path.Combine(_root.Path, "factory", "jobs", "34", "shots");
+
+	public void Dispose()
+	{
+		_output.Dispose();
+		_error.Dispose();
+		_root.Dispose();
+	}
+
+	[Theory]
+	[InlineData]
+	[InlineData("abc")]
+	[InlineData("34", "extra")]
+	public async Task RunAsync_BadArguments_PrintsUsage(params string[] args)
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_error.ToString().Should().Contain("usage: shoot <issue>");
+	}
+
+	[Fact]
+	public async Task RunAsync_NoWorktree_FailsWithNoWorktree()
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Shoot.NoWorktree");
+	}
+
+	[Fact]
+	public async Task RunAsync_GitFails_FailsWithGitFailed()
+	{
+		// Arrange
+		Directory.CreateDirectory(Worktree);
+		Diff(new CommandResult(128, string.Empty, "fatal: bad revision"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Shoot.GitFailed: fatal: bad revision");
+	}
+
+	[Fact]
+	public async Task RunAsync_NoUiChange_PrintsNoneClearsOldShotsAndStartsNoApp()
+	{
+		// Arrange
+		Directory.CreateDirectory(Worktree);
+		Directory.CreateDirectory(ShotsFolder);
+		await File.WriteAllTextAsync(Path.Combine(ShotsFolder, "old.png"), "x", TestContext.Current.CancellationToken);
+		Diff(new CommandResult(0, "M\0src/Domain/Constants/ApplicationConstants.cs\0", string.Empty));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"NONE 34{Environment.NewLine}");
+		Directory.Exists(ShotsFolder).Should().BeFalse();
+		await _app.DidNotReceive().StartAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task RunAsync_AppDoesNotStart_FailsWithItsReason()
+	{
+		// Arrange
+		await PageChangedAsync();
+		_app.StartAsync(Worktree, 5442, Arg.Any<CancellationToken>())
+			.Returns(Outcome<IAsyncDisposable>.Fail("Shoot.AppDidNotStart", "no answer on port 5442 within 60 seconds"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Shoot.AppDidNotStart: no answer on port 5442 within 60 seconds");
+	}
+
+	[Fact]
+	public async Task RunAsync_PageChanged_ShootsEachShotOnTheUiPortAndWritesTheList()
+	{
+		// Arrange
+		await PageChangedAsync();
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		await _camera.Received(1).ShootAsync(
+			new Uri("http://127.0.0.1:5442/admin/users"),
+			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"),
+			Path.Combine(ShotsFolder, "admin-users-dark-blue.png"),
+			Arg.Any<CancellationToken>());
+		await _camera.Received(2).ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+		await _running.Received(1).DisposeAsync();
+		using JsonDocument report = JsonDocument.Parse(
+			await File.ReadAllTextAsync(Path.Combine(ShotsFolder, "shots.json"), TestContext.Current.CancellationToken));
+		report.RootElement.GetProperty("shots").GetArrayLength().Should().Be(2);
+		report.RootElement.GetProperty("skipped")[0].GetString().Should().Be("/admin/users/{Id}");
+		_output.ToString().Should().Be(
+			$"SHOT 34: 2 shots in factory/jobs/34/shots{Environment.NewLine}SKIPPED /admin/users/{{Id}}{Environment.NewLine}");
+	}
+
+	[Fact]
+	public async Task RunAsync_CameraFails_FailsAndStopsTheApp()
+	{
+		// Arrange
+		await PageChangedAsync();
+		_camera.ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("Shoot.Failed", "page answered 500"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Shoot.Failed: page answered 500");
+		await _running.Received(1).DisposeAsync();
+	}
+
+	private async Task PageChangedAsync()
+	{
+		string folder = Path.Combine(Worktree, "src", "UI", "Components", "Features", "Users");
+		Directory.CreateDirectory(folder);
+		await File.WriteAllTextAsync(
+			Path.Combine(folder, "UsersPage.razor"),
+			"@page \"/admin/users\"\n@page \"/admin/users/{Id}\"\n",
+			TestContext.Current.CancellationToken);
+		Diff(new CommandResult(0, $"M\0{PagePath}\0", string.Empty));
+	}
+
+	private void Diff(CommandResult result)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(
+					new[] { "-C", Worktree, "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD" })),
+				Arg.Any<CancellationToken>())
+			.Returns(result);
+	}
+}

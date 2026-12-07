@@ -10,7 +10,8 @@ public sealed class JobCliMergeTests : IDisposable
 
 	private static readonly WorkshopConfig s_config = new(
 		1, 3, new WorkshopLabels("workshop", "workshop:needs-info", "workshop:needs-human"), [],
-		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"));
+		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"),
+		new BrowserSettings(5100, 10, ["blue", "rose"]));
 
 	private readonly TempDirectory _folder = new();
 	private readonly StringWriter _output = new();

@@ -24,5 +24,13 @@
 		"security": "opus",
 		"ux": "sonnet",
 		"ui": "haiku"
+	},
+	"browser": {
+		"portBase": 5100,
+		"portStride": 10,
+		"palettes": [
+			"blue",
+			"rose"
+		]
 	}
 }

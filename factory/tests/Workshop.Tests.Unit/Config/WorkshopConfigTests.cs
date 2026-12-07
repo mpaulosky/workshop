@@ -15,7 +15,8 @@ public sealed class WorkshopConfigTests : IDisposable
 				"security": "opus",
 				"ux": "sonnet",
 				"ui": "haiku"
-			}
+			},
+			"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue", "rose" ] }
 		}
 		""";
 
@@ -41,7 +42,8 @@ public sealed class WorkshopConfigTests : IDisposable
 			3,
 			new WorkshopLabels("workshop", "workshop:needs-info", "workshop:needs-human"),
 			["factory/**", ".github/**"],
-			new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku")));
+			new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"),
+			new BrowserSettings(5100, 10, ["blue", "rose"])));
 	}
 
 	[Fact]
@@ -69,6 +71,11 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("\"high\": \"sonnet\"", "\"unused5\": \"sonnet\"")]
 	[InlineData("\"security\": \"opus\"", "\"security\": \"gpt\"")]
 	[InlineData("\"ui\": \"haiku\"", "\"ui\": \" \"")]
+	[InlineData("\"browser\":", "\"unused6\":")]
+	[InlineData("\"portBase\": 5100", "\"portBase\": 80")]
+	[InlineData("\"portStride\": 10", "\"portStride\": 2")]
+	[InlineData("[ \"blue\", \"rose\" ]", "[]")]
+	[InlineData("\"rose\" ]", "\"rose; x\" ]")]
 	public void Load_InvalidSettings_FailsWithConfigInvalid(string original, string replacement)
 	{
 		// Arrange

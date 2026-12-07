@@ -10,12 +10,14 @@ namespace Workshop.Config;
 /// <param name="Labels">The issue labels.</param>
 /// <param name="ProtectedPaths">Globs of the paths no job may change.</param>
 /// <param name="Routing">Which model each reviewer runs on.</param>
+/// <param name="Browser">Each job's ports and the Palettes of its screenshots.</param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
 	WorkshopLabels Labels,
 	IReadOnlyList<string> ProtectedPaths,
-	ReviewRouting Routing)
+	ReviewRouting Routing,
+	BrowserSettings Browser)
 {
 	// The aliases the agent runner accepts for a model.
 	private static readonly string[] ModelAliases = ["haiku", "sonnet", "opus", "fable"];
@@ -78,8 +80,27 @@ public sealed record WorkshopConfig(
 		string?[] models = routing?.Code is null
 			? []
 			: [routing.Code.Low, routing.Code.Medium, routing.Code.High, routing.Security, routing.Ux, routing.Ui];
-		return models.Length == 0 || models.Any(model => !ModelAliases.Contains(model))
-			? $"routing needs code (low, medium, high), security, ux and ui, each one of {string.Join(", ", ModelAliases)}"
+		if (models.Length == 0 || models.Any(model => !ModelAliases.Contains(model)))
+		{
+			return $"routing needs code (low, medium, high), security, ux and ui, each one of {string.Join(", ", ModelAliases)}";
+		}
+
+		return FindBrowserProblem(config.Browser);
+	}
+
+	private static string? FindBrowserProblem(BrowserSettings? browser)
+	{
+		// Ports below 1024 need privileges, and each job needs a port for the builder, the UX and the UI reviewer.
+		if (browser is null || browser.PortBase is < 1024 or > 65535 || browser.PortStride < 3)
+		{
+			return "browser needs portBase (1024 to 65535) and portStride (at least 3)";
+		}
+
+		// A Palette name becomes a cookie value and part of a file name, so it's letters only.
+		return browser.Palettes is null
+			|| browser.Palettes.Count == 0
+			|| browser.Palettes.Any(palette => string.IsNullOrEmpty(palette) || !palette.All(char.IsAsciiLetterLower))
+			? "browser needs palettes: one or more lowercase names, such as blue"
 			: null;
 	}
 }
