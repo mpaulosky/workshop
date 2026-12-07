@@ -12,11 +12,18 @@ namespace Workshop.Jobs;
 /// <param name="store">Where the jobs are kept.</param>
 /// <param name="config">The Workshop's settings.</param>
 /// <param name="issues">The repository's issues: the queue and the waiting labels.</param>
+/// <param name="pulls">The repository's pull requests, for <c>merge</c>.</param>
 /// <param name="time">The clock for the history.</param>
 /// <param name="output">Where results go.</param>
 /// <param name="error">Where refusals and usage go.</param>
 public sealed class JobCli(
-	JobStore store, WorkshopConfig config, IIssueTracker issues, TimeProvider time, TextWriter output, TextWriter error)
+	JobStore store,
+	WorkshopConfig config,
+	IIssueTracker issues,
+	IPullRequests pulls,
+	TimeProvider time,
+	TextWriter output,
+	TextWriter error)
 {
 	private const int Succeeded = 0;
 	private const int Refused = 1;
@@ -29,6 +36,7 @@ public sealed class JobCli(
 		       job list
 		       job queue
 		       job next
+		       job merge <issue>
 		""";
 
 	/// <summary>
@@ -51,6 +59,8 @@ public sealed class JobCli(
 			["list"] => List(),
 			["queue"] => await QueueAsync(cancellationToken).ConfigureAwait(false),
 			["next"] => await NextAsync(cancellationToken).ConfigureAwait(false),
+			["merge", string issue] when TryParseIssue(issue, out int number) =>
+				await MergeAsync(number, cancellationToken).ConfigureAwait(false),
 			_ => PrintUsage(),
 		};
 	}
@@ -180,6 +190,102 @@ public sealed class JobCli(
 		await output.WriteLineAsync(oldest.Number.ToString(CultureInfo.InvariantCulture).AsMemory(), cancellationToken)
 			.ConfigureAwait(false);
 		return Succeeded;
+	}
+
+	private async Task<int> MergeAsync(int issue, CancellationToken cancellationToken)
+	{
+		Outcome<Job> loaded = store.Load(issue);
+		if (loaded.Value is not Job job)
+		{
+			return Refuse(loaded);
+		}
+
+		// Only an approved job may merge; checking the move first keeps every other job away from GitHub.
+		if (job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), null).Value is null)
+		{
+			return Refuse("Job.IllegalMove", $"Job {issue} is at {job.Stage}; only an approved job merges.");
+		}
+
+		Outcome<IReadOnlyList<PullRequest>> listed = await pulls.ListOpenAsync(cancellationToken).ConfigureAwait(false);
+		if (listed.Value is not IReadOnlyList<PullRequest> open)
+		{
+			return Refuse(listed.ErrorCode ?? "GitHub.Failed", listed.Message ?? string.Empty);
+		}
+
+		List<PullRequest> mine = [.. open.Where(pull => IsJobBranch(pull.Branch, issue))];
+		if (mine is not [PullRequest pull])
+		{
+			return mine.Count == 0
+				? Refuse("Merge.NoPullRequest", $"No open pull request is on a branch of job {issue}.")
+				: Refuse("Merge.AmbiguousPullRequest", $"{mine.Count} open pull requests are on branches of job {issue}.");
+		}
+
+		Outcome<IReadOnlyList<CheckRun>> checks =
+			await pulls.ListCheckRunsAsync(pull.HeadSha, cancellationToken).ConfigureAwait(false);
+		if (checks.Value is not IReadOnlyList<CheckRun> runs)
+		{
+			return Refuse(checks.ErrorCode ?? "GitHub.Failed", checks.Message ?? string.Empty);
+		}
+
+		if (JudgeChecks(runs, pull) is (string code, string message))
+		{
+			return Refuse(code, message);
+		}
+
+		if (pull.Draft)
+		{
+			Outcome<bool> ready = await pulls.MarkReadyAsync(pull.Number, cancellationToken).ConfigureAwait(false);
+			if (ready.ErrorCode is not null)
+			{
+				return Refuse(ready.ErrorCode, ready.Message ?? string.Empty);
+			}
+		}
+
+		Outcome<bool> merged = await pulls.SquashMergeAsync(pull.Number, pull.HeadSha, cancellationToken).ConfigureAwait(false);
+		if (merged.ErrorCode is not null)
+		{
+			return Refuse(merged.ErrorCode, merged.Message ?? string.Empty);
+		}
+
+		string note = string.Create(CultureInfo.InvariantCulture, $"Squash-merged PR #{pull.Number}");
+		Outcome<Job> moved = job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), note);
+
+		// The move was checked above, before anything reached GitHub.
+		store.Save(moved.Value!);
+		await output.WriteLineAsync(
+			string.Create(CultureInfo.InvariantCulture, $"MERGED {issue} PR {pull.Number} at {pull.HeadSha}").AsMemory(),
+			cancellationToken).ConfigureAwait(false);
+		return Succeeded;
+	}
+
+	private static bool IsJobBranch(string branch, int issue)
+	{
+		string number = issue.ToString(CultureInfo.InvariantCulture);
+		return branch.StartsWith($"feature/{number}-", StringComparison.Ordinal)
+			|| branch.StartsWith($"fix/{number}-", StringComparison.Ordinal);
+	}
+
+	// A merge rests on GitHub's checks as well as the local gate, so every run must have finished green. Skipped and
+	// neutral runs count as green: GitHub's own required-check rule treats them so.
+	private static (string Code, string Message)? JudgeChecks(IReadOnlyList<CheckRun> runs, PullRequest pull)
+	{
+		if (runs.Count == 0)
+		{
+			return ("Merge.NoChecks", $"No check has run on {pull.HeadSha} (PR #{pull.Number}) yet.");
+		}
+
+		if (runs.Where(run => run.Status != "completed").Select(run => run.Name).ToList() is [_, ..] pending)
+		{
+			return ("Merge.ChecksPending", $"Still running on PR #{pull.Number}: {string.Join(", ", pending)}.");
+		}
+
+		List<string> failed =
+		[
+			.. runs.Where(run => run.Conclusion is not ("success" or "neutral" or "skipped")).Select(run => $"{run.Name} ({run.Conclusion})"),
+		];
+		return failed.Count > 0
+			? ("Merge.ChecksFailed", $"Failed on PR #{pull.Number}: {string.Join(", ", failed)}.")
+			: null;
 	}
 
 	private int Show(int issue)

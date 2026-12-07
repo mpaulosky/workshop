@@ -1,0 +1,39 @@
+namespace Workshop.Issues;
+
+/// <summary>
+///   The repository's pull requests and their checks, behind an interface so tests never call GitHub.
+/// </summary>
+public interface IPullRequests
+{
+	/// <summary>
+	///   Lists the open pull requests.
+	/// </summary>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>The pull requests, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	Task<Outcome<IReadOnlyList<PullRequest>>> ListOpenAsync(CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Lists the check runs on a commit.
+	/// </summary>
+	/// <param name="sha">The commit.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>The check runs, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	Task<Outcome<IReadOnlyList<CheckRun>>> ListCheckRunsAsync(string sha, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Marks a draft pull request ready for review.
+	/// </summary>
+	/// <param name="number">The pull request.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns><c>true</c>, or <c>GitHub.Failed</c>.</returns>
+	Task<Outcome<bool>> MarkReadyAsync(int number, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Squash-merges a pull request, but only while its head is still <paramref name="sha" />.
+	/// </summary>
+	/// <param name="number">The pull request.</param>
+	/// <param name="sha">The head the merge was judged on.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns><c>true</c>, or <c>GitHub.Failed</c>.</returns>
+	Task<Outcome<bool>> SquashMergeAsync(int number, string sha, CancellationToken cancellationToken);
+}

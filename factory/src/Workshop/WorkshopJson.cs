@@ -25,4 +25,6 @@ namespace Workshop;
 [JsonSerializable(typeof(IntakeKind))]
 [JsonSerializable(typeof(JobRoute))]
 [JsonSerializable(typeof(List<GitHubIssue>))]
+[JsonSerializable(typeof(List<GitHubPullRequest>))]
+[JsonSerializable(typeof(GitHubCheckRuns))]
 internal sealed partial class WorkshopJson : JsonSerializerContext;

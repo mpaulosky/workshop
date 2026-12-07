@@ -20,7 +20,7 @@ public sealed class JobCliTests : IDisposable
 	public JobCliTests()
 	{
 		_store = new JobStore(_folder.Path);
-		_cli = new JobCli(_store, s_config, _issues, new FixedTime(FixedTime.Noon), _output, _error);
+		_cli = new JobCli(_store, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon), _output, _error);
 	}
 
 	public void Dispose()
