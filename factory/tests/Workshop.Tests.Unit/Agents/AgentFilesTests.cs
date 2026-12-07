@@ -17,22 +17,10 @@ public sealed class AgentFilesTests
 		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
 
 		// Act
-		Dictionary<string, string> frontmatter = ReadFrontmatter(path);
+		Dictionary<string, string> frontmatter = Frontmatter.Read(path);
 
 		// Assert
 		frontmatter.Should().Contain("name", name).And.Contain("model", model).And.Contain("tools", tools);
 		frontmatter.Should().ContainKey("description").And.NotContainKey("disallowedTools").And.NotContainKey("mcpServers");
-	}
-
-	private static Dictionary<string, string> ReadFrontmatter(string path)
-	{
-		string[] lines = File.ReadAllLines(path);
-		lines[0].Should().Be("---");
-		int end = Array.IndexOf(lines, "---", 1);
-		end.Should().BePositive();
-		return lines[1..end]
-			.Where(line => line.Contains(':', StringComparison.Ordinal) && !char.IsWhiteSpace(line[0]))
-			.Select(line => line.Split(':', 2))
-			.ToDictionary(parts => parts[0].Trim(), parts => parts[1].Trim(), StringComparer.Ordinal);
 	}
 }

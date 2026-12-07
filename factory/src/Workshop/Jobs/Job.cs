@@ -17,10 +17,10 @@ public sealed record Job(int Issue, string Title, JobStage Stage, int Round, IRe
 	{
 		[JobStage.Intake] = [JobStage.Spec, JobStage.NeedsInfo, JobStage.Rejected],
 		[JobStage.NeedsInfo] = [JobStage.Intake],
-		[JobStage.Spec] = [JobStage.Build],
+		[JobStage.Spec] = [JobStage.Build, JobStage.Escalated],
 		[JobStage.Build] = [JobStage.Gate, JobStage.Escalated],
-		[JobStage.Gate] = [JobStage.Review, JobStage.Build],
-		[JobStage.Review] = [JobStage.Approve, JobStage.Build],
+		[JobStage.Gate] = [JobStage.Review, JobStage.Build, JobStage.Escalated],
+		[JobStage.Review] = [JobStage.Approve, JobStage.Build, JobStage.Escalated],
 		[JobStage.Approve] = [JobStage.Merged, JobStage.Escalated, JobStage.Build],
 		[JobStage.Escalated] = [JobStage.Build],
 	}.ToFrozenDictionary();
