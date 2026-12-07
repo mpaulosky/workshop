@@ -1,0 +1,11 @@
+namespace Workshop.Config;
+
+/// <summary>
+///   <c>routing</c> in <c>factory/config.json</c>: which model each reviewer runs on (docs/plans/workshop.md, "Models and
+///   routing"). Models are the aliases the agent runner accepts: <c>haiku</c>, <c>sonnet</c>, <c>opus</c> and <c>fable</c>.
+/// </summary>
+/// <param name="Code">The code reviewer's model by risk; code review runs on every job.</param>
+/// <param name="Security">The security reviewer's model, when intake flags <c>security</c>.</param>
+/// <param name="Ux">The UX reviewer's model, when intake flags <c>ui</c>.</param>
+/// <param name="Ui">The UI reviewer's model, when intake flags <c>ui</c>.</param>
+public sealed record ReviewRouting(CodeReviewModels Code, string Security, string Ux, string Ui);

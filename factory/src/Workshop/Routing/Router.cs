@@ -1,0 +1,40 @@
+using Workshop.Config;
+
+namespace Workshop.Routing;
+
+/// <summary>
+///   Picks a job's reviewers and their models from intake's triage.
+/// </summary>
+public static class Router
+{
+	/// <summary>
+	///   Code review always, by risk; security when the job touches security; UX and UI when it touches the UI.
+	/// </summary>
+	/// <param name="triage">Intake's triage.</param>
+	/// <param name="routing">The routing table from <c>factory/config.json</c>.</param>
+	/// <returns>The reviewers, in a fixed order: code, security, UX, UI.</returns>
+	public static IReadOnlyList<ReviewerAssignment> Assign(Triage triage, ReviewRouting routing)
+	{
+		ArgumentNullException.ThrowIfNull(triage);
+		ArgumentNullException.ThrowIfNull(routing);
+		string codeModel = triage.Risk switch
+		{
+			Risk.Low => routing.Code.Low,
+			Risk.Medium => routing.Code.Medium,
+			_ => routing.Code.High,
+		};
+		List<ReviewerAssignment> reviewers = [new(Reviewer.Code, codeModel)];
+		if (triage.Surfaces.Contains(Surface.Security))
+		{
+			reviewers.Add(new ReviewerAssignment(Reviewer.Security, routing.Security));
+		}
+
+		if (triage.Surfaces.Contains(Surface.Ui))
+		{
+			reviewers.Add(new ReviewerAssignment(Reviewer.Ux, routing.Ux));
+			reviewers.Add(new ReviewerAssignment(Reviewer.Ui, routing.Ui));
+		}
+
+		return reviewers;
+	}
+}

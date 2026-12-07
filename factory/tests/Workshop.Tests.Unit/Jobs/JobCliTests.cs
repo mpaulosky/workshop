@@ -7,7 +7,8 @@ namespace Workshop.Tests.Unit.Jobs;
 public sealed class JobCliTests : IDisposable
 {
 	private static readonly WorkshopConfig s_config = new(
-		1, 3, new WorkshopLabels("workshop", "workshop:needs-info", "workshop:needs-human"), []);
+		1, 3, new WorkshopLabels("workshop", "workshop:needs-info", "workshop:needs-human"), [],
+		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"));
 
 	private readonly TempDirectory _folder = new();
 	private readonly StringWriter _output = new();

@@ -5,6 +5,7 @@ using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Routing;
 
 namespace Workshop;
 
@@ -20,5 +21,7 @@ namespace Workshop;
 [JsonSerializable(typeof(Job))]
 [JsonSerializable(typeof(GateReport))]
 [JsonSerializable(typeof(TestBaseline))]
+[JsonSerializable(typeof(IntakeTriage))]
+[JsonSerializable(typeof(JobRoute))]
 [JsonSerializable(typeof(List<GitHubIssue>))]
 internal sealed partial class WorkshopJson : JsonSerializerContext;

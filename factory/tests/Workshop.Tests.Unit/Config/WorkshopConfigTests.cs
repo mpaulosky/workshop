@@ -9,7 +9,13 @@ public sealed class WorkshopConfigTests : IDisposable
 			"concurrency": 1,
 			"maxBuildRounds": 3,
 			"labels": { "queue": "workshop", "needsInfo": "workshop:needs-info", "needsHuman": "workshop:needs-human" },
-			"protectedPaths": [ "factory/**", ".github/**" ]
+			"protectedPaths": [ "factory/**", ".github/**" ],
+			"routing": {
+				"code": { "low": "haiku", "medium": "sonnet", "high": "sonnet" },
+				"security": "opus",
+				"ux": "sonnet",
+				"ui": "haiku"
+			}
 		}
 		""";
 
@@ -34,7 +40,8 @@ public sealed class WorkshopConfigTests : IDisposable
 			1,
 			3,
 			new WorkshopLabels("workshop", "workshop:needs-info", "workshop:needs-human"),
-			["factory/**", ".github/**"]));
+			["factory/**", ".github/**"],
+			new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku")));
 	}
 
 	[Fact]
@@ -51,15 +58,22 @@ public sealed class WorkshopConfigTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData("not json")]
-	[InlineData("""{ "concurrency": 0, "maxBuildRounds": 3, "labels": { "queue": "q", "needsInfo": "i", "needsHuman": "h" }, "protectedPaths": [] }""")]
-	[InlineData("""{ "concurrency": 1, "maxBuildRounds": 0, "labels": { "queue": "q", "needsInfo": "i", "needsHuman": "h" }, "protectedPaths": [] }""")]
-	[InlineData("""{ "concurrency": 1, "maxBuildRounds": 3, "protectedPaths": [] }""")]
-	[InlineData("""{ "concurrency": 1, "maxBuildRounds": 3, "labels": { "queue": "", "needsInfo": "i", "needsHuman": "h" }, "protectedPaths": [] }""")]
-	public void Load_InvalidSettings_FailsWithConfigInvalid(string json)
+	[InlineData("\"concurrency\": 1,", "\"concurrency\": 1,,")]
+	[InlineData("\"concurrency\": 1,", "\"concurrency\": 0,")]
+	[InlineData("\"maxBuildRounds\": 3,", "\"maxBuildRounds\": 0,")]
+	[InlineData("\"labels\":", "\"unused\":")]
+	[InlineData("\"queue\": \"workshop\"", "\"queue\": \"\"")]
+	[InlineData("\"protectedPaths\":", "\"unused2\":")]
+	[InlineData("\"routing\":", "\"unused3\":")]
+	[InlineData("\"code\": {", "\"unused4\": {")]
+	[InlineData("\"high\": \"sonnet\"", "\"unused5\": \"sonnet\"")]
+	[InlineData("\"security\": \"opus\"", "\"security\": \"gpt\"")]
+	[InlineData("\"ui\": \"haiku\"", "\"ui\": \" \"")]
+	public void Load_InvalidSettings_FailsWithConfigInvalid(string original, string replacement)
 	{
 		// Arrange
-		string path = Write(json);
+		ValidJson.Should().Contain(original);
+		string path = Write(ValidJson.Replace(original, replacement, StringComparison.Ordinal));
 
 		// Act
 		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);

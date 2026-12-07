@@ -14,5 +14,15 @@
 		".editorconfig",
 		"Directory.Build.props",
 		"NuGet.config"
-	]
+	],
+	"routing": {
+		"code": {
+			"low": "haiku",
+			"medium": "sonnet",
+			"high": "sonnet"
+		},
+		"security": "opus",
+		"ux": "sonnet",
+		"ui": "haiku"
+	}
 }

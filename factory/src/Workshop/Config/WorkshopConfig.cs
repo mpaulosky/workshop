@@ -9,12 +9,17 @@ namespace Workshop.Config;
 /// <param name="MaxBuildRounds">How many build rounds a job gets before a person is asked.</param>
 /// <param name="Labels">The issue labels.</param>
 /// <param name="ProtectedPaths">Globs of the paths no job may change.</param>
+/// <param name="Routing">Which model each reviewer runs on.</param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
 	WorkshopLabels Labels,
-	IReadOnlyList<string> ProtectedPaths)
+	IReadOnlyList<string> ProtectedPaths,
+	ReviewRouting Routing)
 {
+	// The aliases the agent runner accepts for a model.
+	private static readonly string[] ModelAliases = ["haiku", "sonnet", "opus", "fable"];
+
 	/// <summary>
 	///   Reads and checks the settings in <paramref name="path" />.
 	/// </summary>
@@ -64,6 +69,17 @@ public sealed record WorkshopConfig(
 			return "labels needs queue, needsInfo and needsHuman";
 		}
 
-		return config.ProtectedPaths is null ? "protectedPaths is missing" : null;
+		if (config.ProtectedPaths is null)
+		{
+			return "protectedPaths is missing";
+		}
+
+		ReviewRouting? routing = config.Routing;
+		string?[] models = routing?.Code is null
+			? []
+			: [routing.Code.Low, routing.Code.Medium, routing.Code.High, routing.Security, routing.Ux, routing.Ui];
+		return models.Length == 0 || models.Any(model => !ModelAliases.Contains(model))
+			? $"routing needs code (low, medium, high), security, ux and ui, each one of {string.Join(", ", ModelAliases)}"
+			: null;
 	}
 }
