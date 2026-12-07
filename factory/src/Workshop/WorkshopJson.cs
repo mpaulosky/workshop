@@ -28,6 +28,7 @@ namespace Workshop;
 [JsonSerializable(typeof(JobRoute))]
 [JsonSerializable(typeof(List<GitHubIssue>))]
 [JsonSerializable(typeof(List<GitHubPullRequest>))]
+[JsonSerializable(typeof(List<GitHubBranchPull>))]
 [JsonSerializable(typeof(GitHubCheckRuns))]
 [JsonSerializable(typeof(ShotReport))]
 [JsonSerializable(typeof(PricesSection))]

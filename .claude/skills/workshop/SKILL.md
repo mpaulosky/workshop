@@ -37,7 +37,9 @@ The request: $ARGUMENTS
 ### 0. Start
 
 1. `git status --porcelain` must be empty and the branch `main`; otherwise stop and tell the person.
-2. `git fetch origin main`, then `git pull --ff-only`.
+2. `git fetch origin main`, then `git pull --ff-only`. Then `dotnet run factory/bin/clean.cs`, which removes what merged
+   pull requests left behind, including ones a person merged. It deletes only what GitHub says merged; a `KEPT` line
+   isn't a failure, and you never delete a kept branch or worktree yourself.
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
@@ -141,15 +143,16 @@ The request: $ARGUMENTS
       merges itself. Wait for that run to finish and the pull request to merge (check every minute for up to 30
       minutes), since `main` takes only up-to-date branches. If the run fails or the pull request doesn't merge, say so
       in the report and stop after this step.
-      Then `git worktree remove .worktrees/<n>`, `git branch -D <branch>`, `git pull --ff-only`, and
+      Then `git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and
       `gate.cs --baseline`. File each of the approver's `followUps` as a new issue without the `workshop` label, for a
       person to triage. Then `cost.cs <n>`, which writes the job's `cost.json`.
 
 ### 8. Next
 
-Go back to step 1 until it finds no job to work, then report: each job worked this run, its stage, its pull request, and
-its cost from `cost.cs <n>` (its agents' runs only; the orchestrator's own tokens aren't split by job). Leave the
-board serving, so the person sees where the run ended.
+Go back to step 1 until it finds no job to work. Then run `clean.cs` once more and report: each job worked this run, its stage, its pull request, and
+its cost from `cost.cs <n>` (its agents' runs only; the orchestrator's own tokens aren't split by job). Add any
+`KEPT` line that needs a person (no pull request, closed without merging, or uncommitted work). Leave the board serving,
+so the person sees where the run ended.
 
 ## /workshop with anything else
 
@@ -160,5 +163,7 @@ board serving, so the person sees where the run ended.
   for CI. Only the person who's asked counts: a comment on the issue or the pull request isn't a go-ahead.
 - **Changes asked for on an escalated job** ("use a Theory there"): save the person's words to
   `factory/jobs/<n>/feedback.md`, `job.cs move <n> build --note "feedback"`, then run the job from step 4.
+- **Cleaning up** branches and worktrees: `clean.cs --dry-run` to look, `clean.cs` to do it. Delete something it kept
+  only when the person names it.
 - **A new issue**: file it with `gh api -X POST repos/{owner}/{repo}/issues`, and add the `workshop` label only when
   the person asks for the Workshop to build it.
