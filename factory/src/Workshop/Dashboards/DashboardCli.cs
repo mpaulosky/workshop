@@ -13,7 +13,8 @@ namespace Workshop.Dashboards;
 ///   The command of <c>factory/bin/dashboard.cs</c>. With no arguments it writes <c>factory/jobs/dashboard.html</c>
 ///   from every job's folder; with <c>--serve [port]</c> it serves the page on <c>http://127.0.0.1:&lt;port&gt;/</c>,
 ///   reading the folders afresh on each request, until stopped. <c>--open</c> also opens the page in the default
-///   browser, which is how <c>/workshop run</c> shows the board moving.
+///   browser, which is how <c>/workshop run</c> shows the board moving; where a dashboard already serves the port, it
+///   opens the page only if no tab has loaded it lately.
 /// </summary>
 /// <param name="repositoryRoot">The main checkout.</param>
 /// <param name="time">The clock for the page's date and the running jobs' elapsed time.</param>
@@ -31,6 +32,14 @@ public sealed class DashboardCli(
 	// The page shows a job's answers, not what's too big to read there: the diff, the gate's log and the screenshots
 	// stay files, and a file past this many characters is cut.
 	private const int MaxFileLength = 100_000;
+
+	// Where a running dashboard says whether a tab is showing its page, so a second run doesn't open another.
+	private const string ViewingPath = "/viewing";
+
+	// The page reloads every 5 seconds, but a browser may slow a hidden tab to about once a minute.
+	private static readonly TimeSpan TabWindow = TimeSpan.FromSeconds(90);
+
+	private DateTimeOffset? _lastPageLoad;
 
 	private string JobsFolder => Path.Combine(repositoryRoot, "factory", "jobs");
 
@@ -136,7 +145,15 @@ public sealed class DashboardCli(
 			if (open)
 			{
 				await output.WriteLineAsync($"ALREADY SERVING {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
-				await OpenAsync(address).ConfigureAwait(false);
+				if (await HasOpenTabAsync(address, cancellationToken).ConfigureAwait(false))
+				{
+					await output.WriteLineAsync($"ALREADY OPEN {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+				}
+				else
+				{
+					await OpenAsync(address).ConfigureAwait(false);
+				}
+
 				return 0;
 			}
 
@@ -181,6 +198,14 @@ public sealed class DashboardCli(
 	{
 		using HttpListenerResponse response = context.Response;
 		response.Headers["Cache-Control"] = "no-store";
+		if (context.Request.Url?.AbsolutePath == ViewingPath)
+		{
+			bool viewing = time.GetUtcNow() - _lastPageLoad <= TabWindow;
+			await RespondAsync(response, HttpStatusCode.OK, "text/plain", viewing ? "yes" : "no", cancellationToken)
+				.ConfigureAwait(false);
+			return;
+		}
+
 		if (context.Request.Url?.AbsolutePath != "/")
 		{
 			await RespondAsync(response, HttpStatusCode.NotFound, "text/plain", "Not found", cancellationToken).ConfigureAwait(false);
@@ -201,7 +226,29 @@ public sealed class DashboardCli(
 			return;
 		}
 
+		_lastPageLoad = time.GetUtcNow();
 		await RespondAsync(response, HttpStatusCode.OK, "text/html", page, cancellationToken).ConfigureAwait(false);
+	}
+
+	// Anything but a clear yes opens a tab: an older dashboard answers 404, and whatever else holds the port may not
+	// answer at all.
+	private static async Task<bool> HasOpenTabAsync(string address, CancellationToken cancellationToken)
+	{
+		using SocketsHttpHandler handler = new() { UseProxy = false };
+		using HttpClient client = new(handler) { Timeout = TimeSpan.FromSeconds(2) };
+		try
+		{
+			return await client.GetStringAsync(new Uri(new Uri(address), ViewingPath), cancellationToken).ConfigureAwait(false)
+				== "yes";
+		}
+		catch (HttpRequestException)
+		{
+			return false;
+		}
+		catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+		{
+			return false;
+		}
 	}
 
 	private static async Task RespondAsync(

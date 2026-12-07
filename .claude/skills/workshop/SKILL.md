@@ -45,8 +45,9 @@ The request: $ARGUMENTS
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
    for the whole run. It serves `http://127.0.0.1:5090/` and opens it in the default browser, where it reloads every 5
    seconds, so each `job.cs move` moves the job's card and each saved answer adds its chip. `ALREADY SERVING` means an
-   earlier run's board is still up: it opened that one and exited. `no browser to open here` (a cloud session) means
-   the person can't see it from here: say so in the report.
+   earlier run's board is still up, and the command exits: `ALREADY OPEN` after it means the page was loaded in the last
+   90 seconds, so no other tab was opened (that tab may have been closed since). `no browser to open here` (a cloud
+   session) means the person can't see it from here: say so in the report.
 
 ### 1. Pick the job
 
