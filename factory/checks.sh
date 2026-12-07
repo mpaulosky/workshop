@@ -63,6 +63,14 @@ mapfile -t markdown_files < <(list_files '*.md')
 step "Markdown"
 pnpm exec markdownlint-cli2 "${markdown_files[@]}"
 
+mapfile -t html_files < <(list_files '*.html')
+if ((${#html_files[@]} > 0)); then
+	step "HTML"
+	pnpm exec html-validate "${html_files[@]}"
+else
+	skip "HTML (none)"
+fi
+
 mapfile -t yaml_files < <(list_files '*.yml' '*.yaml')
 step "YAML"
 yamllint -c .yamllint.yml --strict "${yaml_files[@]}"
