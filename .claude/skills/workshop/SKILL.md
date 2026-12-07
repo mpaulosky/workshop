@@ -87,14 +87,23 @@ The request: $ARGUMENTS
 ### 6. Review (stage Review)
 
 1. Save the diff: `git -C .worktrees/<n> diff origin/main...HEAD > factory/jobs/<n>/review.diff`.
-2. Read `factory/jobs/<n>/route.json`. Spawn every listed reviewer at once (`workshop-reviewer-code`,
-   `workshop-reviewer-security`; the UI and UX reviewers come with build-order step 10), each with its listed model and
-   the issue number.
-3. Take each answer's last fenced `json` block and save it as `factory/jobs/<n>/review-<reviewer>.json`. A missing or
+2. Read `factory/jobs/<n>/route.json`. Each reviewer `<name>` there is the agent `workshop-reviewer-<name>` (code,
+   security, ux, ui).
+3. When it lists `ui`: `dotnet run factory/bin/shoot.cs -- <n>`. It prints `SHOT` or `NONE`; a refusal means the app
+   doesn't start or a page fails: `job.cs move <n> build --note "shoot failed"` and go to Build (section 4) with its
+   message (escalate on `Job.RoundsExhausted`, as below).
+4. When it lists `ux`: start the job's app in the background on its UX port, `portBase + portStride * <n> + 1` from
+   `browser` in `factory/config.json`:
+   `ASPNETCORE_URLS=http://127.0.0.1:<port> ASPNETCORE_ENVIRONMENT=Development dotnet run --project .worktrees/<n>/src/UI
+   --no-launch-profile`. Wait until the URL answers, and stop the app once the UX reviewer answers.
+5. Spawn every listed reviewer at once, each with its listed model and the issue number; give the UX reviewer the app's
+   URL too.
+6. Take each answer's last fenced `json` block and save it as `factory/jobs/<n>/review-<reviewer>.json`. A missing or
    unparseable answer: spawn that reviewer once more, then leave the file out (the approver escalates it).
-4. Any `critical` or `warning` finding: `job.cs move <n> build --note "review findings"` and go to step 4 with them.
+7. Any `critical` or `warning` finding: `job.cs move <n> build --note "review findings"` and go to Build (section 4)
+   with them.
    On `Job.RoundsExhausted`, `job.cs move <n> escalated --note "review findings after the last round"` and stop.
-5. Otherwise `job.cs move <n> approve`.
+8. Otherwise `job.cs move <n> approve`.
 
 ### 7. Approve and merge (stage Approve)
 

@@ -10,6 +10,7 @@ public sealed class AgentFilesTests
 	[InlineData("workshop-builder", "opus", "Read, Grep, Glob, Edit, Write, Bash")]
 	[InlineData("workshop-reviewer-code", "sonnet", "Read, Grep, Glob")]
 	[InlineData("workshop-reviewer-security", "opus", "Read, Grep, Glob")]
+	[InlineData("workshop-reviewer-ui", "haiku", "Read, Grep, Glob")]
 	[InlineData("workshop-approver", "opus", "Read, Grep, Glob")]
 	public void Frontmatter_Agent_HasItsModelAndOnlyItsTools(string name, string model, string tools)
 	{
@@ -22,5 +23,24 @@ public sealed class AgentFilesTests
 		// Assert
 		frontmatter.Should().Contain("name", name).And.Contain("model", model).And.Contain("tools", tools);
 		frontmatter.Should().ContainKey("description").And.NotContainKey("disallowedTools").And.NotContainKey("mcpServers");
+	}
+
+	// The UX reviewer clicks through the job's app, so it gets a browser and nothing else: its own pinned Playwright MCP
+	// server, in an isolated profile so jobs never share cookies or storage.
+	[Fact]
+	public void Frontmatter_UxReviewer_HasOnlyAnIsolatedPinnedPlaywrightServer()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-reviewer-ux.md");
+
+		// Act
+		Dictionary<string, string> frontmatter = Frontmatter.Read(path);
+		string text = File.ReadAllText(path);
+
+		// Assert
+		frontmatter.Should().Contain("name", "workshop-reviewer-ux").And.Contain("model", "sonnet")
+			.And.Contain("tools", "Read, Grep, Glob, mcp__playwright__*");
+		frontmatter.Should().ContainKey("description").And.ContainKey("mcpServers").And.NotContainKey("disallowedTools");
+		text.Should().Contain("\"@playwright/mcp@0.0.86\"").And.Contain("\"--isolated\"").And.Contain("\"--headless\"");
 	}
 }
