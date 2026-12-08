@@ -77,7 +77,7 @@ public sealed class ShootCli(
 			return await RefuseAsync("Shoot.GitFailed", diff.Error.Trim(), cancellationToken).ConfigureAwait(false);
 		}
 
-		ShotPages pages = ShotPages.Find(GitDiff.ParseNameStatus(diff.Output), path => ReadFromWorktree(worktree, path));
+		ShotPages pages = ShotPages.Find(GitDiff.ParseNameStatus(diff.Output), ComponentsIn(worktree), path => ReadFromWorktree(worktree, path));
 		if (pages.Routes.Count == 0)
 		{
 			await WriteAsync($"NONE {issue}", cancellationToken).ConfigureAwait(false);
@@ -126,6 +126,22 @@ public sealed class ShootCli(
 		}
 
 		return Succeeded;
+	}
+
+	// The app's components, as repository-relative paths, to find which pages use a changed one. Links aren't followed.
+	private static IEnumerable<string> ComponentsIn(string worktree)
+	{
+		string ui = Path.Combine(worktree, "src", "UI");
+		EnumerationOptions options = new()
+		{
+			RecurseSubdirectories = true,
+			AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
+		};
+		return Directory.Exists(ui)
+			? Directory.EnumerateFiles(ui, "*.razor", options)
+				.Select(path => Path.GetRelativePath(worktree, path).Replace(Path.DirectorySeparatorChar, '/'))
+				.Order(StringComparer.Ordinal)
+			: [];
 	}
 
 	// A path from git's diff is repository-relative and can't leave the worktree, but a changed file can be a link to

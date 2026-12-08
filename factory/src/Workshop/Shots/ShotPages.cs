@@ -5,32 +5,38 @@ using Workshop.Gates;
 namespace Workshop.Shots;
 
 /// <summary>
-///   The pages a job's screenshots cover: the routes of the pages it changed.
+///   The pages a job's screenshots cover: the routes of the pages it changed, or that show a component it changed.
 /// </summary>
 /// <param name="Routes">The routes to shoot, in the order found.</param>
-/// <param name="Skipped">Changed routes with parameters, which have no one page to shoot.</param>
+/// <param name="Skipped">Routes with parameters, which have no one page to shoot.</param>
 public sealed partial record ShotPages(IReadOnlyList<string> Routes, IReadOnlyList<string> Skipped)
 {
 	private const string UiFolder = "src/UI/";
+	private const string RazorExtension = ".razor";
 
 	/// <summary>
-	///   Finds the pages to shoot among a job's changed files. A changed component, style or other UI file that isn't a
-	///   page can show on any page, so it brings in the home page, which renders the shared layout.
+	///   Finds the pages to shoot among a job's changed files. A changed component brings in the pages that use it,
+	///   directly or through other components. A component no page uses (such as the layout's), a style or another UI
+	///   file can show on any page, so it brings in the home page, which renders the shared layout.
 	/// </summary>
 	/// <param name="changed">The job's changed files.</param>
+	/// <param name="files">The paths of the worktree's files, to find which pages host a component.</param>
 	/// <param name="read">Reads a changed file from the job's worktree, or gives <c>null</c> when it can't.</param>
 	/// <returns>The routes to shoot and the ones skipped.</returns>
-	public static ShotPages Find(IReadOnlyList<ChangedFile> changed, Func<string, string?> read)
+	public static ShotPages Find(IReadOnlyList<ChangedFile> changed, IEnumerable<string> files, Func<string, string?> read)
 	{
 		ArgumentNullException.ThrowIfNull(changed);
+		ArgumentNullException.ThrowIfNull(files);
 		ArgumentNullException.ThrowIfNull(read);
 		List<string> routes = [];
 		List<string> skipped = [];
 		bool otherUiChange = false;
+		string[] components = [.. files.Where(path => path.StartsWith(UiFolder, StringComparison.Ordinal)
+			&& path.EndsWith(RazorExtension, StringComparison.Ordinal))];
 		foreach (ChangedFile file in changed.Where(file => file.Status != "D" && file.Path.StartsWith(UiFolder, StringComparison.Ordinal)))
 		{
-			string[] pageRoutes = file.Path.EndsWith(".razor", StringComparison.Ordinal) && read(file.Path) is string text
-				? [.. PageDirective().Matches(text).Select(match => match.Groups["route"].Value)]
+			string[] pageRoutes = ComponentOf(file.Path) is string component
+				? [.. RoutesShowing(component, components, read)]
 				: [];
 			otherUiChange |= pageRoutes.Length == 0;
 			foreach (string route in pageRoutes)
@@ -49,6 +55,45 @@ public sealed partial record ShotPages(IReadOnlyList<string> Routes, IReadOnlyLi
 		}
 
 		return new ShotPages(routes, skipped);
+	}
+
+	// A component's markup, code-behind and scoped styles all change what it shows.
+	private static string? ComponentOf(string path)
+	{
+		int extension = path.LastIndexOf(RazorExtension, StringComparison.Ordinal);
+		return extension >= 0 && path[extension..] is RazorExtension or ".razor.cs" or ".razor.css"
+			? path[..(extension + RazorExtension.Length)]
+			: null;
+	}
+
+	// Follows a component up through the components that use it until each way ends at a page, or at nothing. A use is
+	// the component's tag in another's file, so a match in a comment or in code costs only an extra screenshot.
+	private static IEnumerable<string> RoutesShowing(string component, string[] components, Func<string, string?> read)
+	{
+		HashSet<string> seen = new(StringComparer.Ordinal) { component };
+		Queue<string> pending = new([component]);
+		while (pending.TryDequeue(out string? current))
+		{
+			string[] routes = read(current) is string text
+				? [.. PageDirective().Matches(text).Select(match => match.Groups["route"].Value)]
+				: [];
+			if (routes.Length > 0)
+			{
+				foreach (string route in routes)
+				{
+					yield return route;
+				}
+
+				continue;
+			}
+
+			Regex tag = new($@"<{Regex.Escape(Path.GetFileNameWithoutExtension(current))}(?=[\s/>])");
+			foreach (string host in components.Where(host => !seen.Contains(host) && read(host) is string markup && tag.IsMatch(markup)))
+			{
+				seen.Add(host);
+				pending.Enqueue(host);
+			}
+		}
 	}
 
 	[GeneratedRegex("""^@page\s+"(?<route>/[^"]*)"\s*$""", RegexOptions.Multiline)]

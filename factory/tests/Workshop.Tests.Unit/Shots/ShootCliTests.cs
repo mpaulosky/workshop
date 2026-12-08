@@ -164,6 +164,32 @@ public sealed class ShootCliTests : IDisposable
 		await _running.Received(1).DisposeAsync();
 	}
 
+	[Fact]
+	public async Task RunAsync_ComponentChanged_ShootsThePageThatHostsIt()
+	{
+		// Arrange
+		await PageChangedAsync();
+		string folder = Path.Combine(Worktree, "src", "UI", "Components", "Features", "Users");
+		await File.WriteAllTextAsync(
+			Path.Combine(folder, "UsersList.razor"), "<table></table>\n", TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			Path.Combine(folder, "UsersPage.razor"),
+			"@page \"/admin/users\"\n<UsersList />\n",
+			TestContext.Current.CancellationToken);
+		Diff(new CommandResult(0, "M\0src/UI/Components/Features/Users/UsersList.razor\0", string.Empty));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		await _camera.Received(1).ShootAsync(
+			new Uri("http://127.0.0.1:5442/admin/users"),
+			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"),
+			Path.Combine(ShotsFolder, "admin-users-dark-blue.png"),
+			Arg.Any<CancellationToken>());
+	}
+
 	private async Task PageChangedAsync()
 	{
 		string folder = Path.Combine(Worktree, "src", "UI", "Components", "Features", "Users");

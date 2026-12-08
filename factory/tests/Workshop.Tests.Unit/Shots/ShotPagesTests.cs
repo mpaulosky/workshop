@@ -13,6 +13,14 @@ public sealed class ShotPagesTests
 		["src/UI/Styles/app.tailwind.css"] = "@import \"tailwindcss\";\n",
 		["src/Domain/Constants/ApplicationConstants.cs"] = "namespace Domain.Constants;\n",
 		["tests/UI.Tests.Unit/Pages/Fake.razor"] = "@page \"/fake\"\n",
+		["src/UI/Components/Features/Roles/RolesPage.razor"] = "@page \"/admin/roles\"\n<RoleList @rendermode=\"InteractiveServer\"/>\n",
+		["src/UI/Components/Features/Roles/RoleList.razor"] = "<ul><RoleRow></RoleRow></ul>\n",
+		["src/UI/Components/Features/Roles/RoleRow.razor"] = "<li/>\n",
+		["src/UI/Components/Features/Roles/RoleDetailPage.razor"] = "@page \"/admin/roles/{Id}\"\n<RoleEditor />\n",
+		["src/UI/Components/Features/Roles/RoleEditor.razor"] = "<form></form>\n",
+		["src/UI/Components/Layout/MainLayout.razor"] = "<NavMenu/>\n@Body\n",
+		["src/UI/Components/Layout/NavMenu.razor"] = "<nav></nav>\n",
+		["src/UI/Components/Features/Home/HomePage.razor"] = "@page \"/\"\n<NavMenuHint />\n",
 	};
 
 	[Fact]
@@ -27,7 +35,7 @@ public sealed class ShotPagesTests
 		];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, Read);
+		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().Equal("/admin/users", "/users");
@@ -45,7 +53,7 @@ public sealed class ShotPagesTests
 		];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, Read);
+		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().Equal("/");
@@ -63,10 +71,56 @@ public sealed class ShotPagesTests
 		];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, Read);
+		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().BeEmpty();
+		pages.Skipped.Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("src/UI/Components/Features/Roles/RoleList.razor")]
+	[InlineData("src/UI/Components/Features/Roles/RoleList.razor.cs")]
+	[InlineData("src/UI/Components/Features/Roles/RoleList.razor.css")]
+	[InlineData("src/UI/Components/Features/Roles/RoleRow.razor")]
+	public void Find_ChangedComponent_ReturnsThePagesThatHostIt(string path)
+	{
+		// Arrange
+		ChangedFile[] changed = [new("M", path)];
+
+		// Act
+		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+
+		// Assert
+		pages.Routes.Should().Equal("/admin/roles");
+	}
+
+	[Fact]
+	public void Find_ComponentHostedOnlyByAPageWithParameters_SkipsThatRoute()
+	{
+		// Arrange
+		ChangedFile[] changed = [new("M", "src/UI/Components/Features/Roles/RoleEditor.razor")];
+
+		// Act
+		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+
+		// Assert
+		pages.Routes.Should().BeEmpty();
+		pages.Skipped.Should().Equal("/admin/roles/{Id}");
+	}
+
+	// The layout uses NavMenu; HomePage's NavMenuHint only starts with the same letters.
+	[Fact]
+	public void Find_ComponentHostedByNoPage_ReturnsTheHomePage()
+	{
+		// Arrange
+		ChangedFile[] changed = [new("M", "src/UI/Components/Layout/NavMenu.razor")];
+
+		// Act
+		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+
+		// Assert
+		pages.Routes.Should().Equal("/");
 		pages.Skipped.Should().BeEmpty();
 	}
 
