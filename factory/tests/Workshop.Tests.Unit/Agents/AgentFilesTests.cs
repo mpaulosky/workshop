@@ -25,6 +25,21 @@ public sealed class AgentFilesTests
 		frontmatter.Should().ContainKey("description").And.NotContainKey("disallowedTools").And.NotContainKey("mcpServers");
 	}
 
+	// The one piece of wording that is tested: shoot.cs writes its report beside the screenshots, and a UI reviewer sent
+	// anywhere else reviews without knowing which routes were skipped.
+	[Fact]
+	public void Instructions_UiReviewer_ReadsTheShotReportFromTheShotsFolder()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-reviewer-ui.md");
+
+		// Act
+		string text = File.ReadAllText(path);
+
+		// Assert
+		text.Should().Contain("`factory/jobs/<issue>/shots/shots.json`");
+	}
+
 	// The UX reviewer clicks through the job's app, so it gets a browser and nothing else: its own pinned Playwright MCP
 	// server, in an isolated profile so jobs never share cookies or storage.
 	[Fact]

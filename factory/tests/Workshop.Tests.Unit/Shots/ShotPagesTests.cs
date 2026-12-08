@@ -124,6 +124,34 @@ public sealed class ShotPagesTests
 		pages.Skipped.Should().BeEmpty();
 	}
 
+	// A slice's handlers and messages are plain C#, but the slice's pages show what they say.
+	[Fact]
+	public void Find_ChangedSliceCodeThatIsNoComponent_ReturnsTheSlicesPages()
+	{
+		// Arrange
+		ChangedFile[] changed = [new("M", "src/UI/Components/Features/Users/RoleChangeErrors.cs")];
+
+		// Act
+		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+
+		// Assert
+		pages.Routes.Should().Equal("/admin/users", "/users");
+		pages.Skipped.Should().Equal("/admin/users/{Id}");
+	}
+
+	[Fact]
+	public void Find_ChangedCodeOfASliceWithNoPage_ReturnsTheHomePage()
+	{
+		// Arrange
+		ChangedFile[] changed = [new("M", "src/UI/Components/Features/Themes/ThemeCookie.cs")];
+
+		// Act
+		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+
+		// Assert
+		pages.Routes.Should().Equal("/");
+	}
+
 	private static string? Read(string path)
 	{
 		return s_files.GetValueOrDefault(path);

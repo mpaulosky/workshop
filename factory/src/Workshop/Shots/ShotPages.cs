@@ -12,12 +12,14 @@ namespace Workshop.Shots;
 public sealed partial record ShotPages(IReadOnlyList<string> Routes, IReadOnlyList<string> Skipped)
 {
 	private const string UiFolder = "src/UI/";
+	private const string FeaturesFolder = "src/UI/Components/Features/";
 	private const string RazorExtension = ".razor";
 
 	/// <summary>
 	///   Finds the pages to shoot among a job's changed files. A changed component brings in the pages that use it,
-	///   directly or through other components. A component no page uses (such as the layout's), a style or another UI
-	///   file can show on any page, so it brings in the home page, which renders the shared layout.
+	///   directly or through other components. Another file of a feature's folder, such as a handler or its messages,
+	///   brings in that feature's pages. A component no page uses (such as the layout's), a style or another UI file can
+	///   show on any page, so it brings in the home page, which renders the shared layout.
 	/// </summary>
 	/// <param name="changed">The job's changed files.</param>
 	/// <param name="files">The paths of the worktree's files, to find which pages host a component.</param>
@@ -37,7 +39,7 @@ public sealed partial record ShotPages(IReadOnlyList<string> Routes, IReadOnlyLi
 		{
 			string[] pageRoutes = ComponentOf(file.Path) is string component
 				? [.. RoutesShowing(component, components, read)]
-				: [];
+				: [.. FeatureRoutes(file.Path, components, read)];
 			otherUiChange |= pageRoutes.Length == 0;
 			foreach (string route in pageRoutes)
 			{
@@ -66,6 +68,29 @@ public sealed partial record ShotPages(IReadOnlyList<string> Routes, IReadOnlyLi
 			: null;
 	}
 
+	// A slice is self-contained, so what its code says shows on its own pages. A file outside every slice has none.
+	private static IEnumerable<string> FeatureRoutes(string path, string[] components, Func<string, string?> read)
+	{
+		int end = path.StartsWith(FeaturesFolder, StringComparison.Ordinal)
+			? path.IndexOf('/', FeaturesFolder.Length, StringComparison.Ordinal)
+			: -1;
+		if (end < 0)
+		{
+			return [];
+		}
+
+		string folder = path[..(end + 1)];
+		return components.Where(component => component.StartsWith(folder, StringComparison.Ordinal))
+			.SelectMany(component => RoutesOf(component, read));
+	}
+
+	private static IEnumerable<string> RoutesOf(string component, Func<string, string?> read)
+	{
+		return read(component) is string text
+			? PageDirective().Matches(text).Select(match => match.Groups["route"].Value)
+			: [];
+	}
+
 	// Follows a component up through the components that use it until each way ends at a page, or at nothing. A use is
 	// the component's tag in another's file, so a match in a comment or in code costs only an extra screenshot.
 	private static IEnumerable<string> RoutesShowing(string component, string[] components, Func<string, string?> read)
@@ -74,9 +99,7 @@ public sealed partial record ShotPages(IReadOnlyList<string> Routes, IReadOnlyLi
 		Queue<string> pending = new([component]);
 		while (pending.TryDequeue(out string? current))
 		{
-			string[] routes = read(current) is string text
-				? [.. PageDirective().Matches(text).Select(match => match.Groups["route"].Value)]
-				: [];
+			string[] routes = [.. RoutesOf(current, read)];
 			if (routes.Length > 0)
 			{
 				foreach (string route in routes)
