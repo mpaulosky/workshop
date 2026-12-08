@@ -10,7 +10,9 @@ namespace Workshop.Issues;
 /// <param name="Number">The issue number.</param>
 /// <param name="Title">The title.</param>
 /// <param name="PullRequest">Present only on a pull request.</param>
+/// <param name="Dependencies">The counts of GitHub's "blocked by" relationship.</param>
 internal sealed record GitHubIssue(
 	int Number,
 	string Title,
-	[property: JsonPropertyName("pull_request")] JsonElement? PullRequest);
+	[property: JsonPropertyName("pull_request")] JsonElement? PullRequest,
+	[property: JsonPropertyName("issue_dependencies_summary")] GitHubDependencies? Dependencies);

@@ -164,7 +164,9 @@ public sealed class JobCli(
 		Dictionary<int, Job> jobs = store.List().ToDictionary(job => job.Issue);
 		foreach (QueuedIssue issue in queue)
 		{
-			string status = jobs.TryGetValue(issue.Number, out Job? job) ? job.Stage.ToString() : "waiting";
+			string status = jobs.TryGetValue(issue.Number, out Job? job) ? job.Stage.ToString()
+				: issue.IsBlocked ? "blocked"
+				: "waiting";
 			await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"{issue.Number}\t{status}\t{issue.Title}").AsMemory(), cancellationToken)
 				.ConfigureAwait(false);
 		}
@@ -191,9 +193,14 @@ public sealed class JobCli(
 		}
 
 		HashSet<int> started = [.. jobs.Select(job => job.Issue)];
-		if (queue.FirstOrDefault(issue => !started.Contains(issue.Number)) is not QueuedIssue oldest)
+		List<QueuedIssue> unstarted = [.. queue.Where(issue => !started.Contains(issue.Number))];
+		if (unstarted.FirstOrDefault(issue => !issue.IsBlocked) is not QueuedIssue oldest)
 		{
-			return Refuse("Queue.Empty", $"No open issue labelled {config.Labels.Queue} is waiting for a job.");
+			return Refuse(
+				"Queue.Empty",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"No open issue labelled {config.Labels.Queue} is ready for a job; {unstarted.Count} blocked."));
 		}
 
 		// Added before the queue label is removed, so a failure between the two never leaves the issue with neither. No

@@ -57,8 +57,9 @@ The request: $ARGUMENTS
    than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author answered"`.
 3. A job at Escalated waits on a person: skip it. It keeps its slot, since its branch is still open.
 4. Fill the free slots: run `job.cs next`, which prints a new job's issue number, until it refuses with `Queue.Full`
-   (every slot is taken) or `Queue.Empty` (nothing is waiting). With no job left to work, end the run: say that the
-   queue is drained, or which escalated jobs hold the slots.
+   (every slot is taken) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open issue blocks).
+   With no job left to work, end the run: say that the queue is drained, which issues are still blocked, or which
+   escalated jobs hold the slots.
 
 ### 2. Intake (stage Intake)
 

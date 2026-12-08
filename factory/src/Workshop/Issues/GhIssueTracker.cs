@@ -10,7 +10,8 @@ namespace Workshop.Issues;
 /// <param name="gh">Runs <c>gh</c>.</param>
 public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 {
-	// One page is enough: the queue is worked oldest first, so the oldest issue is always on it.
+	// One page is enough: the queue is worked oldest first. An issue past it waits until older ones leave the queue, even
+	// when all of those are blocked.
 	private const string PageSize = "100";
 
 	/// <inheritdoc />
@@ -43,7 +44,9 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 		}
 
 		return Outcome<IReadOnlyList<QueuedIssue>>.Ok(
-			[.. issues.Where(issue => issue.PullRequest is null).Select(issue => new QueuedIssue(issue.Number, Clean(issue.Title)))]);
+			[.. issues
+				.Where(issue => issue.PullRequest is null)
+				.Select(issue => new QueuedIssue(issue.Number, Clean(issue.Title), issue.Dependencies?.BlockedBy > 0))]);
 	}
 
 	/// <inheritdoc />

@@ -173,6 +173,21 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_QueueWithABlockedIssue_MarksItBlockedUnlessItHasAJob()
+	{
+		// Arrange
+		_store.Save(Job.Start(7, "Fix sign-out") with { Stage = JobStage.Build });
+		Queue(new QueuedIssue(7, "Fix sign-out", IsBlocked: true), new QueuedIssue(12, "Add User search", IsBlocked: true));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["queue"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"7\tBuild\tFix sign-out{Environment.NewLine}12\tblocked\tAdd User search{Environment.NewLine}");
+	}
+
+	[Fact]
 	public async Task RunAsync_QueueWhenGitHubFails_IsRefusedWithItsError()
 	{
 		// Arrange
@@ -202,6 +217,36 @@ public sealed class JobCliTests : IDisposable
 		_output.ToString().Should().Be($"7{Environment.NewLine}");
 		_store.Load(7).Value.Should().BeEquivalentTo(new { Title = "Fix sign-out", Stage = JobStage.Intake });
 		_store.Load(12).ErrorCode.Should().Be("Job.NotFound");
+	}
+
+	[Fact]
+	public async Task RunAsync_NextWithABlockedOldestIssue_StartsTheOldestUnblockedOne()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out", IsBlocked: true), new QueuedIssue(12, "Add User search"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"12{Environment.NewLine}");
+		_store.Load(7).ErrorCode.Should().Be("Job.NotFound");
+		await _issues.DidNotReceive().RemoveLabelAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task RunAsync_NextWithOnlyBlockedIssues_IsRefusedAsQueueEmptyAndSaysHowManyAreBlocked()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out", IsBlocked: true));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Queue.Empty").And.Contain("1 blocked");
 	}
 
 	[Theory]

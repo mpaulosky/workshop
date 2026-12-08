@@ -63,6 +63,25 @@ public sealed class GhIssueTrackerTests
 		outcome.Value.Should().Equal(new QueuedIssue(7, "Fix sign-out"), new QueuedIssue(12, "Add User search"));
 	}
 
+	[Theory]
+	[InlineData("""{ "blocked_by": 1, "total_blocked_by": 1 }""", true)]
+	[InlineData("""{ "blocked_by": 0, "total_blocked_by": 1 }""", false)]
+	[InlineData("null", false)]
+	public async Task ListQueuedAsync_DependenciesSummary_MarksTheIssueBlockedOnlyWhileABlockerIsOpen(
+		string summary, bool expected)
+	{
+		// Arrange
+		Answer(new CommandResult(
+			0, $$"""[{ "number": 7, "title": "Fix sign-out", "issue_dependencies_summary": {{summary}} }]""", string.Empty));
+
+		// Act
+		Outcome<IReadOnlyList<QueuedIssue>> outcome =
+			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Equal(new QueuedIssue(7, "Fix sign-out", expected));
+	}
+
 	[Fact]
 	public async Task ListQueuedAsync_TitleWithControlCharacters_ReplacesThemWithSpaces()
 	{
