@@ -20,6 +20,11 @@ public sealed class GhPullRequestsTests
 		"api", "-X", "GET", "repos/{owner}/{repo}/commits/abc123/check-runs", "-f", "per_page=100",
 	];
 
+	private static readonly string[] BranchHeadArgs =
+	[
+		"api", "-X", "GET", "repos/{owner}/{repo}/git/ref/heads/fix/42-a%23b",
+	];
+
 	private static readonly string[] ReadyArgs = ["pr", "ready", "42"];
 
 	private static readonly string[] ReadyFallbackArgs =
@@ -123,6 +128,22 @@ public sealed class GhPullRequestsTests
 
 		// Assert
 		outcome.ErrorCode.Should().Be("GitHub.BadResponse");
+	}
+
+	[Fact]
+	public async Task GetBranchHeadAsync_Response_ReturnsTheCommitTheBranchPointsAt()
+	{
+		// Arrange
+		Answer(new CommandResult(0, """{ "ref": "refs/heads/fix/42-a#b", "object": { "sha": "abc123" } }""", string.Empty));
+
+		// Act
+		Outcome<string> outcome = await _sut.GetBranchHeadAsync("fix/42-a#b", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be("abc123");
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(BranchHeadArgs)),
+			Arg.Any<CancellationToken>());
 	}
 
 	[Fact]

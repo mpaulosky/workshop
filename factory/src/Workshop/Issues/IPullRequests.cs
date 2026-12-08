@@ -21,6 +21,14 @@ public interface IPullRequests
 	Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken);
 
 	/// <summary>
+	///   Reads the commit a branch points at. A pull request's head can lag behind it for a moment after a push.
+	/// </summary>
+	/// <param name="branch">The branch.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>The commit, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	Task<Outcome<string>> GetBranchHeadAsync(string branch, CancellationToken cancellationToken);
+
+	/// <summary>
 	///   Lists the check runs on a commit.
 	/// </summary>
 	/// <param name="sha">The commit.</param>

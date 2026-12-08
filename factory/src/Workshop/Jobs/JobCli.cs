@@ -245,6 +245,20 @@ public sealed class JobCli(
 				: Refuse("Merge.AmbiguousPullRequest", $"{mine.Count} open pull requests are on branches of job {issue}.");
 		}
 
+		// Just after a push GitHub can still show the pull request's old head, whose checks are green.
+		Outcome<string> head = await pulls.GetBranchHeadAsync(pull.Branch, cancellationToken).ConfigureAwait(false);
+		if (head.Value is not string branchHead)
+		{
+			return Refuse(head.ErrorCode ?? "GitHub.Failed", head.Message ?? string.Empty);
+		}
+
+		if (branchHead != pull.HeadSha)
+		{
+			return Refuse(
+				"Merge.HeadNotCurrent",
+				$"PR {pull.Number} still shows {pull.HeadSha}, but {pull.Branch} is at {branchHead}.");
+		}
+
 		Outcome<IReadOnlyList<CheckRun>> checks =
 			await pulls.ListCheckRunsAsync(pull.HeadSha, cancellationToken).ConfigureAwait(false);
 		if (checks.Value is not IReadOnlyList<CheckRun> runs)

@@ -117,8 +117,10 @@ The request: $ARGUMENTS
    --no-launch-profile`. Wait until the URL answers, and stop it once the UX reviewer answers.
 5. Spawn every listed reviewer at once, each with its listed model and the issue number; give the UX reviewer the app's
    URL too.
-6. Take each answer's last fenced `json` block and save it as `factory/jobs/<n>/review-<reviewer>.json`. A missing or
-   unparseable answer: spawn that reviewer once more, then leave the file out (the approver escalates it).
+6. Take each answer's last fenced `json` block and save it as `factory/jobs/<n>/review-<reviewer>.json`. A reviewer
+   sometimes leaves the fence off: an answer with no fenced block counts when it holds exactly one JSON object, and that
+   object names this issue and this reviewer and has `verdict` and `findings`. A missing or unparseable answer: spawn
+   that reviewer once more, telling it to end with the fenced block, then leave the file out (the approver escalates it).
 7. Any `critical` or `warning` finding: `job.cs move <n> build --note "review findings"` and go to Build (section 4)
    with them.
    On `Job.RoundsExhausted`, `job.cs move <n> escalated --note "review findings after the last round"` and stop.
@@ -138,8 +140,8 @@ The request: $ARGUMENTS
       `job.cs move <n> build --note "conflicts with main"` and go to step 4.
    2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). A failure:
       `job.cs move <n> build --note "merge gate failed"` and go to step 4.
-   3. `job.cs merge <n>`. While it refuses with `Merge.ChecksPending` or `Merge.NoChecks`, wait a minute
-      (`sleep 60`) and run it again, for up to 30 minutes. `Merge.ChecksFailed` sends the job to the builder with the
+   3. `job.cs merge <n>`. While it refuses with `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait
+      a minute (`sleep 60`) and run it again, for up to 30 minutes. `Merge.ChecksFailed` sends the job to the builder with the
       failed checks' logs. Any other refusal: stop and tell the person.
    4. `MERGED`: the merge starts the Release workflow, which opens a blog pull request from `docs/release-notes` that
       merges itself. Wait for that run to finish and the pull request to merge (check every minute for up to 30

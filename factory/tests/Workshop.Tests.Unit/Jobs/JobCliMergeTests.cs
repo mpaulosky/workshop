@@ -27,6 +27,7 @@ public sealed class JobCliMergeTests : IDisposable
 		_cli = new JobCli(_store, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), _output, _error);
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
+		_pulls.GetBranchHeadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(Head));
 		_pulls.MarkReadyAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
@@ -201,6 +202,31 @@ public sealed class JobCliMergeTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("GitHub.Failed: Head branch was modified (HTTP 409)");
+		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+	}
+
+	[Theory]
+	[InlineData("def456", null, "Merge.HeadNotCurrent")]
+	[InlineData(null, "GitHub.Failed", "GitHub.Failed")]
+	public async Task RunAsync_MergeWhenThePullRequestIsntKnownToBeAtItsBranchsHead_IsRefusedWithoutJudgingChecks(
+		string? branchHead, string? failure, string errorCode)
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>())
+			.Returns(branchHead is null
+				? Outcome<string>.Fail(failure ?? string.Empty, "HTTP 502")
+				: Outcome<string>.Ok(branchHead));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["merge", "42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain(errorCode);
+		await _pulls.DidNotReceive().ListCheckRunsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+		await _pulls.DidNotReceive().SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
 		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
 	}
 

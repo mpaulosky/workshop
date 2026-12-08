@@ -47,6 +47,22 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	}
 
 	/// <inheritdoc />
+	public async Task<Outcome<string>> GetBranchHeadAsync(string branch, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(branch);
+
+		// The slashes are part of the ref's path, so each part is escaped on its own.
+		string path = string.Join('/', branch.Split('/').Select(Uri.EscapeDataString));
+		Outcome<GitHubRef> read = await GetAsync(
+			["api", "-X", "GET", $"repos/{{owner}}/{{repo}}/git/ref/heads/{path}"],
+			WorkshopJson.Default.GitHubRef,
+			cancellationToken).ConfigureAwait(false);
+		return read.Value is GitHubRef found
+			? Outcome<string>.Ok(found.Object.Sha)
+			: Outcome<string>.Fail(read.ErrorCode ?? "GitHub.Failed", read.Message ?? string.Empty);
+	}
+
+	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<CheckRun>>> ListCheckRunsAsync(string sha, CancellationToken cancellationToken)
 	{
 		Outcome<GitHubCheckRuns> listed = await GetAsync(

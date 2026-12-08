@@ -5,7 +5,8 @@
   fills `{owner}/{repo}` from the repository it runs in. Tests substitute `ICommandRunner`, `IIssueTracker` or
   `IPullRequests`; none calls gh.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
-  once every check run on its head finished green, marks a draft ready first, and squash-merges pinned to that head.
+  once the pull request shows its branch's head and every check run on it finished green, marks a draft ready first,
+  and squash-merges pinned to that head.
 - `job.cs sync` ends a job whose pull request was merged without `job.cs merge`: a pull request into `main` on the
   job's branch, merged after the job started, with none still open on it. It's the only way to `Merged` besides `merge`
   and the move from `Approve`: a pull request closed without merging doesn't count.
