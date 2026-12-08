@@ -1,11 +1,14 @@
 # The Workshop's scripts
 
-- `job.cs queue`, `next`, `merge` and the moves that change an issue's label (to or from NeedsInfo and Escalated, and to
-  Rejected or Merged) call GitHub through `gh api`, which
+- `job.cs queue`, `next`, `merge`, `sync` and the moves that change an issue's label (to or from NeedsInfo and Escalated,
+  and to Rejected or Merged) call GitHub through `gh api`, which
   fills `{owner}/{repo}` from the repository it runs in. Tests substitute `ICommandRunner`, `IIssueTracker` or
   `IPullRequests`; none calls gh.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once every check run on its head finished green, marks a draft ready first, and squash-merges pinned to that head.
+- `job.cs sync` ends a job whose pull request was merged without `job.cs merge`: a pull request into `main` on the
+  job's branch, merged after the job started, with none still open on it. It's the only way to `Merged` besides `merge`
+  and the move from `Approve`: a pull request closed without merging doesn't count.
 - `gate.cs` runs the main checkout's `checks.sh --in .worktrees/<issue>`, so a job can't weaken its own checks, and
   writes `gate.json` and `gate.log` to `factory/jobs/<issue>/`. Only `job.cs` moves a job. It also fails a branch whose
   first `src/` change comes before a `tests/` commit, that leaves a changed `src/` file under 80% line coverage, or that

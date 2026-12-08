@@ -45,6 +45,19 @@ public sealed record Job(int Issue, string Title, JobStage Stage, int Round, IRe
 	}
 
 	/// <summary>
+	///   Ends the job because its pull request is already merged, whatever stage it was at. Only <c>job.cs sync</c> calls
+	///   this, on GitHub's word; <see cref="MoveTo" /> still reaches <see cref="JobStage.Merged" /> only from
+	///   <see cref="JobStage.Approve" />.
+	/// </summary>
+	/// <param name="at">When the Workshop found out.</param>
+	/// <param name="note">Which pull request, for the history.</param>
+	/// <returns>The merged job.</returns>
+	public Job RecordMerge(DateTimeOffset at, string note)
+	{
+		return this with { Stage = JobStage.Merged, History = [.. History, new JobEvent(Stage, JobStage.Merged, at, note)] };
+	}
+
+	/// <summary>
 	///   Moves the job to <paramref name="to" /> when that's a legal move, starting a new build round on each move to
 	///   <see cref="JobStage.Build" />.
 	/// </summary>

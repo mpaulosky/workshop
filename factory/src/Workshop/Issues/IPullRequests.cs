@@ -13,6 +13,14 @@ public interface IPullRequests
 	Task<Outcome<IReadOnlyList<PullRequest>>> ListOpenAsync(CancellationToken cancellationToken);
 
 	/// <summary>
+	///   Lists the pull requests merged into <c>main</c> among the 100 closed ones updated most recently. A pull request
+	///   closed without merging is left out.
+	/// </summary>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>The merged pull requests, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken);
+
+	/// <summary>
 	///   Lists the check runs on a commit.
 	/// </summary>
 	/// <param name="sha">The commit.</param>

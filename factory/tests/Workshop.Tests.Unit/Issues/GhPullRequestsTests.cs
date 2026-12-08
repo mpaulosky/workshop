@@ -9,6 +9,12 @@ public sealed class GhPullRequestsTests
 		"api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=open", "-f", "per_page=100",
 	];
 
+	private static readonly string[] ListMergedArgs =
+	[
+		"api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=closed", "-f", "base=main", "-f", "sort=updated",
+		"-f", "direction=desc", "-f", "per_page=100",
+	];
+
 	private static readonly string[] ChecksArgs =
 	[
 		"api", "-X", "GET", "repos/{owner}/{repo}/commits/abc123/check-runs", "-f", "per_page=100",
@@ -32,6 +38,28 @@ public sealed class GhPullRequestsTests
 	public GhPullRequestsTests()
 	{
 		_sut = new GhPullRequests(_gh);
+	}
+
+	[Fact]
+	public async Task ListMergedAsync_Response_LeavesOutPullRequestsClosedWithoutMerging()
+	{
+		// Arrange
+		Answer(new CommandResult(0, """
+			[
+			  { "number": 42, "draft": false, "merged_at": "2026-12-07T12:00:00Z", "head": { "ref": "fix/7-a", "sha": "abc" } },
+			  { "number": 43, "draft": false, "merged_at": null, "head": { "ref": "fix/8-b", "sha": "def" } }
+			]
+			""", string.Empty));
+
+		// Act
+		Outcome<IReadOnlyList<MergedPull>> outcome = await _sut.ListMergedAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Equal(new MergedPull(42, "fix/7-a",
+			new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero)));
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(ListMergedArgs)),
+			Arg.Any<CancellationToken>());
 	}
 
 	[Fact]

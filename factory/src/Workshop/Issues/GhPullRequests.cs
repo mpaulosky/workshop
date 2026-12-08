@@ -28,6 +28,25 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	}
 
 	/// <inheritdoc />
+	public async Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken)
+	{
+		// GitHub has no "merged" state to ask for, so the closed ones are listed and the unmerged dropped. One page of
+		// the most recently updated is enough: a job's slot is held by a recent pull request.
+		Outcome<List<GitHubPullRequest>> listed = await GetAsync(
+			["api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=closed", "-f", "base=main", "-f", "sort=updated",
+				"-f", "direction=desc", "-f", PageSize],
+			WorkshopJson.Default.ListGitHubPullRequest,
+			cancellationToken).ConfigureAwait(false);
+		return listed.Value is List<GitHubPullRequest> pulls
+			? Outcome<IReadOnlyList<MergedPull>>.Ok(
+				[
+					.. pulls.Where(pull => pull.MergedAt is not null)
+						.Select(pull => new MergedPull(pull.Number, pull.Head.Ref, pull.MergedAt!.Value)),
+				])
+			: Outcome<IReadOnlyList<MergedPull>>.Fail(listed.ErrorCode ?? "GitHub.Failed", listed.Message ?? string.Empty);
+	}
+
+	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<CheckRun>>> ListCheckRunsAsync(string sha, CancellationToken cancellationToken)
 	{
 		Outcome<GitHubCheckRuns> listed = await GetAsync(

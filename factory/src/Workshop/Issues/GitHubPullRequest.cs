@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Workshop.Issues;
 
 /// <summary>
@@ -6,4 +8,9 @@ namespace Workshop.Issues;
 /// <param name="Number">The pull request number.</param>
 /// <param name="Draft">Whether it's a draft.</param>
 /// <param name="Head">Its head branch and commit.</param>
-internal sealed record GitHubPullRequest(int Number, bool Draft, GitHubBranchHead Head);
+/// <param name="MergedAt">When it was merged, or null when it wasn't.</param>
+internal sealed record GitHubPullRequest(
+	int Number,
+	bool Draft,
+	GitHubBranchHead Head,
+	[property: JsonPropertyName("merged_at")] DateTimeOffset? MergedAt = null);

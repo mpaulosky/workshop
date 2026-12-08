@@ -1,0 +1,161 @@
+using Workshop.Config;
+using Workshop.Issues;
+using Workshop.Jobs;
+
+namespace Workshop.Tests.Unit.Jobs;
+
+public sealed class JobCliSyncTests : IDisposable
+{
+	private static readonly WorkshopConfig s_config = new(
+		2, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [],
+		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"),
+		new BrowserSettings(5100, 10, ["blue", "rose"]));
+
+	private static readonly DateTimeOffset s_started = FixedTime.Noon.AddHours(-2);
+
+	private readonly TempDirectory _folder = new();
+	private readonly StringWriter _output = new();
+	private readonly StringWriter _error = new();
+	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
+	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
+	private readonly JobStore _store;
+	private readonly JobCli _cli;
+
+	public JobCliSyncTests()
+	{
+		_store = new JobStore(_folder.Path);
+		_cli = new JobCli(_store, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), _output, _error);
+		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+		Open();
+		Merged();
+	}
+
+	public void Dispose()
+	{
+		_output.Dispose();
+		_error.Dispose();
+		_folder.Dispose();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Escalated, "workshop:needs-human")]
+	[InlineData(JobStage.Approve, "workshop:in-progress")]
+	[InlineData(JobStage.Review, "workshop:in-progress")]
+	public async Task RunAsync_SyncJobWhosePullRequestWasMerged_EndsItAndClearsItsLabel(JobStage stage, string label)
+	{
+		// Arrange
+		At(stage);
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["sync"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		Job job = _store.Load(42).Value!;
+		job.Stage.Should().Be(JobStage.Merged);
+		job.IsActive.Should().BeFalse();
+		job.History[^1].Should().Be(new JobEvent(stage, JobStage.Merged, FixedTime.Noon, "PR #7 was merged outside job.cs"));
+		await _issues.Received(1).RemoveLabelAsync(42, label, Arg.Any<CancellationToken>());
+		_output.ToString().Should().Contain("MERGED 42 PR 7");
+	}
+
+	[Theory]
+	[InlineData("fix/420-other-job", 1)]
+	[InlineData("docs/42-notes", 1)]
+	[InlineData("fix/42-sign-out", -1)]
+	public async Task RunAsync_SyncMergeThatIsNotTheJobs_LeavesTheJobWaiting(string branch, int hoursAfterStart)
+	{
+		// Arrange
+		At(JobStage.Escalated);
+		Merged(new MergedPull(7, branch, s_started.AddHours(hoursAfterStart)));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["sync"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_store.Load(42).Value!.Stage.Should().Be(JobStage.Escalated);
+		_issues.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task RunAsync_SyncJobWithAPullRequestStillOpen_LeavesTheJobWaiting()
+	{
+		// Arrange
+		At(JobStage.Escalated);
+		Merged(new MergedPull(7, "fix/42-first-half", s_started.AddHours(1)));
+		Open(new PullRequest(8, "fix/42-second-half", "abc123", false));
+
+		// Act
+		await _cli.RunAsync(["sync"], TestContext.Current.CancellationToken);
+
+		// Assert
+		_store.Load(42).Value!.Stage.Should().Be(JobStage.Escalated);
+	}
+
+	[Fact]
+	public async Task RunAsync_SyncWithNoActiveJob_DoesNotCallGitHub()
+	{
+		// Arrange
+		At(JobStage.Merged);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["sync"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_pulls.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task RunAsync_SyncWhenTheLabelCantBeCleared_LeavesTheJobSoItCanBeRunAgain()
+	{
+		// Arrange
+		At(JobStage.Escalated);
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		_issues.RemoveLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["sync"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("HTTP 502");
+		_store.Load(42).Value!.Stage.Should().Be(JobStage.Escalated);
+	}
+
+	[Fact]
+	public async Task RunAsync_SyncWhenGitHubCantListTheMerges_IsRefused()
+	{
+		// Arrange
+		At(JobStage.Escalated);
+		_pulls.ListMergedAsync(Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<MergedPull>>.Fail("GitHub.Failed", "HTTP 502"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["sync"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("GitHub.Failed");
+		_store.Load(42).Value!.Stage.Should().Be(JobStage.Escalated);
+	}
+
+	private void At(JobStage stage)
+	{
+		_store.Save(new Job(42, "Sign out", stage, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)]));
+	}
+
+	private void Open(params PullRequest[] pulls)
+	{
+		_pulls.ListOpenAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(pulls));
+	}
+
+	private void Merged(params MergedPull[] pulls)
+	{
+		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok(pulls));
+	}
+}

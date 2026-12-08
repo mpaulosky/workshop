@@ -12,7 +12,7 @@ namespace Workshop.Jobs;
 /// <param name="store">Where the jobs are kept.</param>
 /// <param name="config">The Workshop's settings.</param>
 /// <param name="issues">The repository's issues: the queue and the jobs' labels.</param>
-/// <param name="pulls">The repository's pull requests, for <c>merge</c>.</param>
+/// <param name="pulls">The repository's pull requests, for <c>merge</c> and <c>sync</c>.</param>
 /// <param name="time">The clock for the history.</param>
 /// <param name="output">Where results go.</param>
 /// <param name="error">Where refusals and usage go.</param>
@@ -37,6 +37,7 @@ public sealed class JobCli(
 		       job queue
 		       job next
 		       job merge <issue>
+		       job sync
 		""";
 
 	/// <summary>
@@ -61,6 +62,7 @@ public sealed class JobCli(
 			["next"] => await NextAsync(cancellationToken).ConfigureAwait(false),
 			["merge", string issue] when TryParseIssue(issue, out int number) =>
 				await MergeAsync(number, cancellationToken).ConfigureAwait(false),
+			["sync"] => await SyncAsync(cancellationToken).ConfigureAwait(false),
 			_ => PrintUsage(),
 		};
 	}
@@ -289,6 +291,57 @@ public sealed class JobCli(
 		await output.WriteLineAsync(
 			string.Create(CultureInfo.InvariantCulture, $"MERGED {issue} PR {pull.Number} at {pull.HeadSha}").AsMemory(),
 			cancellationToken).ConfigureAwait(false);
+		return Succeeded;
+	}
+
+	// A person can merge a job's pull request on GitHub, which job.cs merge never hears about. A job ends here only when
+	// a pull request on its branch merged after the job started and none is still open on it.
+	private async Task<int> SyncAsync(CancellationToken cancellationToken)
+	{
+		// A job with no history is still at intake and has no branch.
+		List<Job> waiting = [.. store.List().Where(job => job.IsActive && job.History.Count > 0)];
+		if (waiting.Count == 0)
+		{
+			return Succeeded;
+		}
+
+		Outcome<IReadOnlyList<PullRequest>> listedOpen = await pulls.ListOpenAsync(cancellationToken).ConfigureAwait(false);
+		if (listedOpen.Value is not IReadOnlyList<PullRequest> open)
+		{
+			return Refuse(listedOpen.ErrorCode ?? "GitHub.Failed", listedOpen.Message ?? string.Empty);
+		}
+
+		Outcome<IReadOnlyList<MergedPull>> listedMerged =
+			await pulls.ListMergedAsync(cancellationToken).ConfigureAwait(false);
+		if (listedMerged.Value is not IReadOnlyList<MergedPull> merged)
+		{
+			return Refuse(listedMerged.ErrorCode ?? "GitHub.Failed", listedMerged.Message ?? string.Empty);
+		}
+
+		foreach (Job job in waiting)
+		{
+			if (open.Any(pull => IsJobBranch(pull.Branch, job.Issue))
+				|| merged.FirstOrDefault(pull => IsJobBranch(pull.Branch, job.Issue) && pull.MergedAt > job.History[0].At)
+					is not MergedPull done)
+			{
+				continue;
+			}
+
+			// The label goes before the job is saved, so a failed GitHub call leaves the job for the next run.
+			Outcome<bool> cleared = await SyncLabelAsync(job.Stage, JobStage.Merged, job.Issue, cancellationToken)
+				.ConfigureAwait(false);
+			if (cleared.ErrorCode is not null)
+			{
+				return Refuse(cleared.ErrorCode, cleared.Message ?? string.Empty);
+			}
+
+			string note = string.Create(CultureInfo.InvariantCulture, $"PR #{done.Number} was merged outside job.cs");
+			store.Save(job.RecordMerge(time.GetUtcNow(), note));
+			await output.WriteLineAsync(
+				string.Create(CultureInfo.InvariantCulture, $"MERGED {job.Issue} PR {done.Number}").AsMemory(),
+				cancellationToken).ConfigureAwait(false);
+		}
+
 		return Succeeded;
 	}
 

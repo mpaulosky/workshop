@@ -51,7 +51,8 @@ The request: $ARGUMENTS
 
 ### 1. Pick the job
 
-1. `job.cs list`. Resume every job at Intake, Spec, Build, Gate, Review or Approve at its stage (below).
+1. `job.cs sync`, which ends each job whose pull request a person merged on GitHub and frees its slot; it prints
+   `MERGED <n> PR <pr>` for each. Then `job.cs list`. Resume every job at Intake, Spec, Build, Gate, Review or Approve at its stage (below).
 2. A job at NeedsInfo: read its issue's comments (`gh api repos/{owner}/{repo}/issues/<n>/comments`). When one is newer
    than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author answered"`.
 3. A job at Escalated waits on a person: skip it. It keeps its slot, since its branch is still open.
