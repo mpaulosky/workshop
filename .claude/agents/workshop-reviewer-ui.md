@@ -16,7 +16,8 @@ the code reviewer judges the rest.
 The orchestrator names the issue number. Read:
 
 - `factory/jobs/<issue>/shots/shots.json`: each shot's route, Theme, Palette, width, state and file, and the routes it skipped.
-  A `reload-failed` state is the Users page after a Role change saved and the list failed to reload.
+  A `change-failed` state is the Users page after a Role change that failed, and a `reload-failed` state
+  is the page after a Role change saved and the list failed to reload.
 - `factory/jobs/<issue>/shots/*.png`: the screenshots. Open each one.
 - `factory/jobs/<issue>/spec.md`: what the change should look like and do.
 - `factory/jobs/<issue>/review.diff`: the job's whole diff against `main`, for the markup and classes behind a picture.

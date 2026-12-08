@@ -23,7 +23,7 @@
   job gets `portBase + portStride * issue`, plus 0 for the builder, 1 for UX and 2 for UI) and shoots each changed page,
   each page that uses a changed component, and the pages of a feature whose other files changed (the home page when none
   does), in Light and Dark and each configured Palette to `factory/jobs/<issue>/shots/`. For the Users page it also clicks
-  through to the reload-failure alert and shoots it wide and narrow. Playwright installs its own
+  through to the failed-change and reload-failure alerts and shoots each wide and narrow. Playwright installs its own
   Chromium on first use; where it can't download one, set `WORKSHOP_CHROMIUM` to a Chromium on the machine. Playwright
   for .NET needs reflection-based JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.
 - `cost.cs` prices the transcripts of the agent runs `/workshop` named `#<issue> <role>`, found under Claude Code's

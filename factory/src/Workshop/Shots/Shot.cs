@@ -25,6 +25,11 @@ public sealed record Shot(string Route, string Theme, string Palette, string Fil
 	public const int Narrow = 390;
 
 	/// <summary>
+	///   The Users page after a Role change that failed, so nothing changed.
+	/// </summary>
+	public const string ChangeFailed = "change-failed";
+
+	/// <summary>
 	///   The Users page after a Role change that saved and then failed to reload the list.
 	/// </summary>
 	public const string ReloadFailed = "reload-failed";
