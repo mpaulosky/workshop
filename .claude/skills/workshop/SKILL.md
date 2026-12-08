@@ -150,7 +150,7 @@ The request: $ARGUMENTS
       in the report and stop after this step.
       Then `git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and
       `gate.cs --baseline`. File each of the approver's `followUps` as a new issue without the `workshop` label, for a
-      person to triage, labelling protected-path work as under **A new issue** below. Then `cost.cs <n>`, which writes
+      person to triage, following `factory/triage.md`. Then `cost.cs <n>`, which writes
       the job's `cost.json`.
 
 ### 8. Next
@@ -171,6 +171,5 @@ so the person sees where the run ended.
   `factory/jobs/<n>/feedback.md`, `job.cs move <n> build --note "feedback"`, then run the job from step 4.
 - **Cleaning up** branches and worktrees: `clean.cs --dry-run` to look, `clean.cs` to do it. Delete something it kept
   only when the person names it.
-- **A new issue**: file it with `gh api -X POST repos/{owner}/{repo}/issues`, and add the `workshop` label only when
-  the person asks for the Workshop to build it. Work in a protected path (`protectedPaths` in `factory/config.json`)
-  goes in its own issue, labelled `manual-run` and without `workshop`: a person does it by hand.
+- **A new issue**: file it following `factory/triage.md`, and add the `workshop` label only when the person asks for
+  the Workshop to build it.
