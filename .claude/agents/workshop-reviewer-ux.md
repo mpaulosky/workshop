@@ -36,6 +36,7 @@ can't write files: the orchestrator saves your answer.
 - The app is the preview host: made-up Users and Roles, and no Auth0. Opening a page that needs sign-in signs the
   browser in as a made-up Admin, with nothing to type, and Log out makes it a Visitor again. How sign-in itself looks
   or behaves isn't something you can judge here.
+- To see a Role change that saves and then fails to reload the list, assign or remove a Role of Katherine Johnson.
 - Close the browser when you're done.
 
 ## What to check

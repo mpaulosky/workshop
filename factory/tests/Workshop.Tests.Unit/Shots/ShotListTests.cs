@@ -10,7 +10,7 @@ public sealed class ShotListTests
 		// Arrange
 
 		// Act
-		IReadOnlyList<Shot> shots = ShotList.For(["/", "/admin/users"], ["blue", "rose"]);
+		IReadOnlyList<Shot> shots = ShotList.For(["/", "/profile"], ["blue", "rose"]);
 
 		// Assert
 		shots.Should().Equal(
@@ -18,9 +18,31 @@ public sealed class ShotListTests
 			new Shot("/", "light", "rose", "home-light-rose.png"),
 			new Shot("/", "dark", "blue", "home-dark-blue.png"),
 			new Shot("/", "dark", "rose", "home-dark-rose.png"),
+			new Shot("/profile", "light", "blue", "profile-light-blue.png"),
+			new Shot("/profile", "light", "rose", "profile-light-rose.png"),
+			new Shot("/profile", "dark", "blue", "profile-dark-blue.png"),
+			new Shot("/profile", "dark", "rose", "profile-dark-rose.png"));
+	}
+
+	// The alert only shows after a click, and its row has broken on a narrow screen before. The clicks change the preview's
+	// made-up Roles, so every page is shot as it loads first.
+	[Fact]
+	public void For_UsersPage_AlsoShootsTheReloadFailureAlertWideAndNarrowAfterEveryPage()
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<Shot> shots = ShotList.For(["/admin/users", "/"], ["blue"]);
+
+		// Assert
+		shots.Should().Equal(
 			new Shot("/admin/users", "light", "blue", "admin-users-light-blue.png"),
-			new Shot("/admin/users", "light", "rose", "admin-users-light-rose.png"),
 			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"),
-			new Shot("/admin/users", "dark", "rose", "admin-users-dark-rose.png"));
+			new Shot("/", "light", "blue", "home-light-blue.png"),
+			new Shot("/", "dark", "blue", "home-dark-blue.png"),
+			new Shot("/admin/users", "light", "blue", "admin-users-reload-failed-light-blue.png", 1280, "reload-failed"),
+			new Shot("/admin/users", "light", "blue", "admin-users-reload-failed-narrow-light-blue.png", 390, "reload-failed"),
+			new Shot("/admin/users", "dark", "blue", "admin-users-reload-failed-dark-blue.png", 1280, "reload-failed"),
+			new Shot("/admin/users", "dark", "blue", "admin-users-reload-failed-narrow-dark-blue.png", 390, "reload-failed"));
 	}
 }

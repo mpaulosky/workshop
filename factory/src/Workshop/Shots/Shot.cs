@@ -7,4 +7,25 @@ namespace Workshop.Shots;
 /// <param name="Theme">The Theme's cookie value: <c>light</c> or <c>dark</c>.</param>
 /// <param name="Palette">The Palette's cookie value, such as <c>blue</c>.</param>
 /// <param name="File">The PNG's name in the job's <c>shots</c> folder.</param>
-public sealed record Shot(string Route, string Theme, string Palette, string File);
+/// <param name="Width">The viewport's width in pixels.</param>
+/// <param name="State">
+///   What the camera does to the page before the shot, such as <see cref="ReloadFailed" />, or <c>null</c> for the page as
+///   it loads.
+/// </param>
+public sealed record Shot(string Route, string Theme, string Palette, string File, int Width = Shot.Wide, string? State = null)
+{
+	/// <summary>
+	///   A desktop screen's width.
+	/// </summary>
+	public const int Wide = 1280;
+
+	/// <summary>
+	///   A phone's width, where a table scrolls sideways.
+	/// </summary>
+	public const int Narrow = 390;
+
+	/// <summary>
+	///   The Users page after a Role change that saved and then failed to reload the list.
+	/// </summary>
+	public const string ReloadFailed = "reload-failed";
+}

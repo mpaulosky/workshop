@@ -15,7 +15,8 @@ the code reviewer judges the rest.
 
 The orchestrator names the issue number. Read:
 
-- `factory/jobs/<issue>/shots/shots.json`: each shot's route, Theme, Palette and file, and the routes it skipped.
+- `factory/jobs/<issue>/shots/shots.json`: each shot's route, Theme, Palette, width, state and file, and the routes it skipped.
+  A `reload-failed` state is the Users page after a Role change saved and the list failed to reload.
 - `factory/jobs/<issue>/shots/*.png`: the screenshots. Open each one.
 - `factory/jobs/<issue>/spec.md`: what the change should look like and do.
 - `factory/jobs/<issue>/review.diff`: the job's whole diff against `main`, for the markup and classes behind a picture.
@@ -38,7 +39,8 @@ orchestrator saves your answer.
 3. **Focus.** Every focusable element the diff adds pairs `focus-visible:outline-accent-500` with
    `dark:focus-visible:outline-accent-300`.
 4. **The spec.** What the spec says the page shows is on the page, in the place and state it names.
-5. **Layout.** Nothing overlaps, overflows or clips at the 1280-pixel width the shots use; no stray inline `style`.
+5. **Layout.** Nothing overlaps, overflows or clips at each shot's width (1280 pixels, and 390 for the narrow ones);
+   no stray inline `style`.
 6. **Skipped routes.** A route `shots.json` skipped (one with a parameter) is a page you couldn't see: judge it from the
    markup alone and say so in an `advisory` finding.
 7. **Baselines.** A snapshot baseline `build.md` lists as changed: say whether the change matches the spec.

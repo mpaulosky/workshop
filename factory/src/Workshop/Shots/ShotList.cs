@@ -1,14 +1,18 @@
 namespace Workshop.Shots;
 
 /// <summary>
-///   Every screenshot a job needs: each page in Light and Dark and in each Palette.
+///   Every screenshot a job needs: each page in Light and Dark and in each Palette, and for the Users page also the
+///   reload-failure alert, which only a click brings up, on a wide and a narrow screen.
 /// </summary>
 public static class ShotList
 {
+	private const string UsersRoute = "/admin/users";
+
 	private static readonly string[] Themes = ["light", "dark"];
+	private static readonly (int Width, string Suffix)[] Screens = [(Shot.Wide, string.Empty), (Shot.Narrow, "-narrow")];
 
 	/// <summary>
-	///   Lists the shots for <paramref name="routes" />, page by page.
+	///   Lists the shots for <paramref name="routes" />: each page as it loads, then the states a click brings up.
 	/// </summary>
 	/// <param name="routes">The pages.</param>
 	/// <param name="palettes">The Palettes.</param>
@@ -23,6 +27,17 @@ public static class ShotList
 			from theme in Themes
 			from palette in palettes
 			select new Shot(route, theme, palette, $"{Slug(route)}-{theme}-{palette}.png"),
+			.. from route in routes.Where(route => route == UsersRoute)
+			from theme in Themes
+			from palette in palettes
+			from screen in Screens
+			select new Shot(
+				route,
+				theme,
+				palette,
+				$"{Slug(route)}-{Shot.ReloadFailed}{screen.Suffix}-{theme}-{palette}.png",
+				screen.Width,
+				Shot.ReloadFailed),
 		];
 	}
 

@@ -9,6 +9,7 @@
 // adapters that need a real process and a real browser, and wires them up.
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 using Microsoft.Playwright;
 
@@ -178,7 +179,7 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 		IBrowserContext context = await _browser.NewContextAsync(new BrowserNewContextOptions
 		{
 			ColorScheme = shot.Theme == "dark" ? ColorScheme.Dark : ColorScheme.Light,
-			ViewportSize = new ViewportSize { Width = 1280, Height = 800 },
+			ViewportSize = new ViewportSize { Width = shot.Width, Height = 800 },
 		}).ConfigureAwait(false);
 		await using (context.ConfigureAwait(false))
 		{
@@ -205,8 +206,43 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 				string.Create(CultureInfo.InvariantCulture, $"{page} answered {response?.Status.ToString(CultureInfo.InvariantCulture) ?? "nothing"}."));
 		}
 
+		if (shot.State == Shot.ReloadFailed && !await BringUpReloadFailureAsync(tab).ConfigureAwait(false))
+		{
+			return Outcome<bool>.Fail(
+				"Shoot.Failed", $"{page} showed no reload-failure alert after a Role change to the preview's reload-fails User.");
+		}
+
+		// A click scrolls the page, which would leave the sticky header over the middle of it.
+		await tab.EvaluateAsync("window.scrollTo(0, 0)").ConfigureAwait(false);
 		await tab.ScreenshotAsync(new PageScreenshotOptions { Path = path, FullPage = true }).ConfigureAwait(false);
 		return Outcome<bool>.Ok(true);
+	}
+
+	// The preview host's reload-fails User (PreviewManagementApi): a Role change to them saves, and the list load after it
+	// fails once. The button says Assign or Remove depending on what an earlier shot left, and either one will do. A click
+	// before the page turns interactive does nothing, so it's repeated until the alert shows.
+	private static async Task<bool> BringUpReloadFailureAsync(IPage tab)
+	{
+		ILocator button = tab.GetByRole(AriaRole.Button, new PageGetByRoleOptions
+		{
+			NameRegex = new Regex("^(Assign Editor to|Remove Editor from) Katherine Johnson$", RegexOptions.None, TimeSpan.FromSeconds(1)),
+		});
+		ILocator alert = tab.GetByRole(AriaRole.Alert);
+		for (int attempt = 0; attempt < 5; attempt++)
+		{
+			try
+			{
+				await button.ClickAsync(new LocatorClickOptions { Timeout = 5000 }).ConfigureAwait(false);
+				await alert.WaitForAsync(new LocatorWaitForOptions { Timeout = 3000 }).ConfigureAwait(false);
+				return true;
+			}
+			catch (TimeoutException)
+			{
+				// Not interactive yet, or the page has no such button.
+			}
+		}
+
+		return false;
 	}
 
 	public async ValueTask DisposeAsync()

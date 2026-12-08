@@ -137,14 +137,14 @@ public sealed class ShootCliTests : IDisposable
 			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"),
 			Path.Combine(ShotsFolder, "admin-users-dark-blue.png"),
 			Arg.Any<CancellationToken>());
-		await _camera.Received(2).ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+		await _camera.Received(6).ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
 		await _running.Received(1).DisposeAsync();
 		using JsonDocument report = JsonDocument.Parse(
 			await File.ReadAllTextAsync(Path.Combine(ShotsFolder, "shots.json"), TestContext.Current.CancellationToken));
-		report.RootElement.GetProperty("shots").GetArrayLength().Should().Be(2);
+		report.RootElement.GetProperty("shots").GetArrayLength().Should().Be(6);
 		report.RootElement.GetProperty("skipped")[0].GetString().Should().Be("/admin/users/{Id}");
 		_output.ToString().Should().Be(
-			$"SHOT 34: 2 shots in factory/jobs/34/shots{Environment.NewLine}SKIPPED /admin/users/{{Id}}{Environment.NewLine}");
+			$"SHOT 34: 6 shots in factory/jobs/34/shots{Environment.NewLine}SKIPPED /admin/users/{{Id}}{Environment.NewLine}");
 	}
 
 	[Fact]
