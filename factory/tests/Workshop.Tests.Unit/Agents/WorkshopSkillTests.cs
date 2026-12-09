@@ -17,4 +17,20 @@ public sealed class WorkshopSkillTests
 		frontmatter.Should().Contain("name", "workshop").And.Contain("disable-model-invocation", "true");
 		frontmatter.Should().ContainKey("description").And.ContainKey("argument-hint");
 	}
+
+	// The person and the reviewers check a job's pull request against its spec, so the template keeps the criteria in it.
+	[Fact]
+	public void Body_OpeningAPullRequest_WritesThePrTemplateWithTheSpecsCriteria()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md");
+
+		// Act
+		string skill = File.ReadAllText(path);
+
+		// Assert
+		skill.Should().Contain("mattpocock-skills:pr")
+			.And.Contain("## Summary").And.Contain("## Evidence").And.Contain("## Merge Danger")
+			.And.Contain("acceptance criterion").And.Contain("Closes #<n>");
+	}
 }

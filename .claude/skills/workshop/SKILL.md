@@ -101,7 +101,15 @@ The request: $ARGUMENTS
 4. `PASS` then `PUSHED`: open a draft pull request unless the branch already has one (an open pull request whose
    `head.ref` is the branch, from `gh api -X GET repos/{owner}/{repo}/pulls -f state=open`):
    `gh api repos/{owner}/{repo}/pulls -f title="<type>(<scope>): <Summary>" -f head=<branch> -f base=main -F draft=true
-   -f body=...`. The body is the spec's Summary and criteria, then `Closes #<n>`.
+   -f body=...`. Write the body in the `mattpocock-skills:pr` skill's template, keeping the spec's criteria in it,
+   since the reviewers and the person check against them:
+   - `## Summary`: the smallest sketch that shows the change (a `diff` of a call tree, file tree or pseudocode), drawn
+     from the spec's Summary and the branch's diff, with a line or two of prose.
+   - `## Evidence`: the gate's `PASS` at the pushed head, then every acceptance criterion from the spec with the test
+     that proves it.
+   - `## Merge Danger`: `**Door:**` one-way or two-way, and `**Blast Radius:**` in a word, from the spec's kind and the
+     intake's `risk` and `surfaces`, each with a line on why.
+   - `Closes #<n>`.
 5. `job.cs move <n> review`.
 
 ### 6. Review (stage Review)
