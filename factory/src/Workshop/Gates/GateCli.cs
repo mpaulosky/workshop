@@ -60,9 +60,13 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 		string reportPath = Path.Combine(jobFolder, "gate.json");
 
 		// A report from an earlier run must never outlive a run that couldn't judge the job.
-		if (File.Exists(reportPath))
+		string summaryPath = Path.Combine(jobFolder, "gate.md");
+		foreach (string earlier in (string[])[reportPath, summaryPath])
 		{
-			File.Delete(reportPath);
+			if (File.Exists(earlier))
+			{
+				File.Delete(earlier);
+			}
 		}
 
 		string worktree = Path.Combine(repositoryRoot, ".worktrees", text);
@@ -86,6 +90,13 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 		GateReport report = new(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures);
 		Directory.CreateDirectory(jobFolder);
 		await File.WriteAllTextAsync(Path.Combine(jobFolder, "gate.log"), result.Log, cancellationToken).ConfigureAwait(false);
+
+		// checks.sh's own summary of the run (each step, each test project, the failed tests), pass or fail.
+		string summary = Path.Combine(worktree, "TestResults", "summary.md");
+		if (File.Exists(summary))
+		{
+			File.Copy(summary, summaryPath, overwrite: true);
+		}
 		await File.WriteAllTextAsync(
 			reportPath, JsonSerializer.Serialize(report, WorkshopJson.Default.GateReport), cancellationToken)
 			.ConfigureAwait(false);

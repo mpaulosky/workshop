@@ -81,6 +81,58 @@ public sealed class GateCliTests : IDisposable
 			.Should().Contain("\"passed\": false");
 	}
 
+	[Theory]
+	[InlineData(0)]
+	[InlineData(2)]
+	public async Task RunAsync_ChecksWroteASummary_CopiesItToGateMd(int checksExitCode)
+	{
+		// Arrange
+		string results = Path.Combine(_root.Path, ".worktrees", "42", "TestResults");
+		Directory.CreateDirectory(results);
+		await File.WriteAllTextAsync(
+			Path.Combine(results, "summary.md"), "## Checks\n\n| ✅ | Markdown | 0.4 s |\n", TestContext.Current.CancellationToken);
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(checksExitCode, "  total: 5\n", string.Empty));
+
+		// Act
+		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		(await File.ReadAllTextAsync(Path.Combine(JobFolder, "gate.md"), TestContext.Current.CancellationToken))
+			.Should().Be("## Checks\n\n| ✅ | Markdown | 0.4 s |\n");
+	}
+
+	[Fact]
+	public async Task RunAsync_Refused_RemovesAnEarlierGateMd()
+	{
+		// Arrange
+		Directory.CreateDirectory(JobFolder);
+		await File.WriteAllTextAsync(Path.Combine(JobFolder, "gate.md"), "## Checks\n", TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Gate.NoWorktree");
+		File.Exists(Path.Combine(JobFolder, "gate.md")).Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task RunAsync_ChecksWroteNoSummary_LeavesNoGateMd()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		Directory.CreateDirectory(JobFolder);
+		await File.WriteAllTextAsync(Path.Combine(JobFolder, "gate.md"), "## Checks\n", TestContext.Current.CancellationToken);
+
+		// Act
+		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		File.Exists(Path.Combine(JobFolder, "gate.md")).Should().BeFalse();
+	}
+
 	[Fact]
 	public async Task RunAsync_NoWorktree_IsRefused()
 	{

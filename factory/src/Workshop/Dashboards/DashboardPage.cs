@@ -346,7 +346,7 @@ public static class DashboardPage
 		{
 			"intake.json" => 0,
 			"spec.md" => 1,
-			"gate.json" => 2,
+			"gate.json" or "gate.md" => 2,
 			_ when name.StartsWith("review-", StringComparison.Ordinal) => 3,
 			"approval.json" => 4,
 			"feedback.md" => 5,

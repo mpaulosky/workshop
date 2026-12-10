@@ -6,7 +6,7 @@ namespace Workshop.Tests.Unit.Dashboards;
 
 public sealed class DashboardPageTests
 {
-	private static readonly string[] s_pipelineOrder = ["intake.json", "spec.md", "gate.json", "review-code.json", "cost.json"];
+	private static readonly string[] s_pipelineOrder = ["intake.json", "spec.md", "gate.json", "gate.md", "review-code.json", "cost.json"];
 	private static readonly JobStage[] s_happyPath =
 		[JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve, JobStage.Merged];
 
@@ -125,6 +125,7 @@ public sealed class DashboardPageTests
 		JobFile[] files =
 		[
 			new("cost.json", "{}"),
+			new("gate.md", "## Checks"),
 			new("review-code.json", "{}"),
 			new("spec.md", "# Spec <b>bold</b>"),
 			new("intake.json", "{}"),
