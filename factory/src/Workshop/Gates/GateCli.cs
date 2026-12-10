@@ -9,8 +9,6 @@
 
 using System.Globalization;
 
-using Workshop.Jobs;
-using Workshop.Routing;
 
 namespace Workshop.Gates;
 
@@ -18,12 +16,10 @@ namespace Workshop.Gates;
 ///   The command of <c>factory/bin/gate.cs</c>: gates the job's worktree at <c>.worktrees/&lt;issue&gt;</c> and records
 ///   the result in <c>factory/jobs/&lt;issue&gt;/</c>. It never moves the job; <c>job.cs</c> does that.
 /// </summary>
-/// <param name="gate">The checks.</param>
-/// <param name="repositoryRoot">The main checkout.</param>
-/// <param name="time">The clock for the report.</param>
+/// <param name="gate">Gates the job and counts <c>main</c>'s tests; this command only parses the arguments and prints.</param>
 /// <param name="output">Where the verdict goes.</param>
 /// <param name="error">Where refusals and usage go.</param>
-public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time, TextWriter output, TextWriter error)
+public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 {
 	private const int Passed = 0;
 	private const int Failed = 1;
@@ -65,81 +61,42 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 			return BadArguments;
 		}
 
-		JobFolders folders = new(repositoryRoot);
-		JobFolder folder = folders.For(issue);
-
-		// A report from an earlier run must never outlive a run that couldn't judge the job.
-		folder.DeleteGate();
-		string worktree = folder.Worktree;
-		if (!Directory.Exists(worktree))
-		{
-			return await RefuseAsync("Gate.NoWorktree", $"There's no worktree at {worktree}.", cancellationToken)
-				.ConfigureAwait(false);
-		}
-
-		// No intake leaves the kind unknown and no surfaces flagged: the gate then holds the job to test-first and to the
-		// snapshot baselines. One that can't be read is refused, so a broken file is fixed rather than judged around.
-		Outcome<Intake> intake = folder.ReadIntake();
-		if (intake.ErrorCode is string code && code != "JobFile.Missing")
-		{
-			return await RefuseAsync(code, intake.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
-		}
-
-		// A missing or unreadable baseline is the same as none: the gate then fails the job with Gate.NoBaseline.
-		TestBaseline? baseline = folders.ReadBaseline().Value;
-		GateJob job = new(intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge);
-		Outcome<GateResult> outcome = await gate.RunAsync(worktree, baseline, job, cancellationToken).ConfigureAwait(false);
-		if (outcome.Value is not GateResult result)
+		Outcome<GateRun> outcome = await gate.GateJobAsync(issue, merge, push, cancellationToken).ConfigureAwait(false);
+		if (outcome.Value is not GateRun run)
 		{
 			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)
 				.ConfigureAwait(false);
 		}
 
-		GateReport report = new(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures);
-
-		// checks.sh's own summary of the run (each step, each test project, the failed tests), pass or fail.
-		string summaryPath = Path.Combine(worktree, "TestResults", "summary.md");
-		string? summary = File.Exists(summaryPath)
-			? await File.ReadAllTextAsync(summaryPath, cancellationToken).ConfigureAwait(false)
-			: null;
-		folder.WriteGate(report, result.Log, summary);
-
-		string verdict = result.Passed ? "PASS" : "FAIL";
-		await WriteAsync(output, $"{verdict} {issue} at {result.Head}", cancellationToken).ConfigureAwait(false);
-		foreach (GateFailure failure in result.Failures)
+		string verdict = run.Passed ? "PASS" : "FAIL";
+		await WriteAsync(output, $"{verdict} {issue} at {run.Head}", cancellationToken).ConfigureAwait(false);
+		foreach (GateFailure failure in run.Failures)
 		{
 			await WriteAsync(output, $"{failure.Code}: {failure.Message}", cancellationToken).ConfigureAwait(false);
 		}
 
-		if (!result.Passed)
+		if (run.ErrorCode is not null)
 		{
-			return Failed;
+			return await RefuseAsync(run.ErrorCode, run.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
 		}
 
-		if (push)
+		if (run.Pushed)
 		{
-			Outcome<bool> pushed = await gate.PushAsync(worktree, cancellationToken).ConfigureAwait(false);
-			if (pushed.ErrorCode is not null)
-			{
-				return await RefuseAsync(pushed.ErrorCode, pushed.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
-			}
-
 			await WriteAsync(output, $"PUSHED {issue}", cancellationToken).ConfigureAwait(false);
 		}
 
-		return Passed;
+		return run.Passed ? Passed : Failed;
 	}
 
 	private async Task<int> BaselineAsync(CancellationToken cancellationToken)
 	{
-		Outcome<TestBaseline> outcome = await gate.BaselineAsync(repositoryRoot, cancellationToken).ConfigureAwait(false);
+		Outcome<TestBaseline> outcome = await gate.BaselineAsync(cancellationToken).ConfigureAwait(false);
 		if (outcome.Value is not TestBaseline baseline)
 		{
 			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)
 				.ConfigureAwait(false);
 		}
 
-		new JobFolders(repositoryRoot).WriteBaseline(baseline);
 		await WriteAsync(
 			output,
 			string.Create(CultureInfo.InvariantCulture, $"BASELINE {baseline.Tests} tests at {baseline.Head}"),

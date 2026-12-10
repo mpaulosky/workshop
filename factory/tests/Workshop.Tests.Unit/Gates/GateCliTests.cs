@@ -9,6 +9,7 @@
 
 using Workshop.Gates;
 using Workshop.Issues;
+using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Gates;
 
@@ -37,7 +38,10 @@ public sealed class GateCliTests : IDisposable
 			.Returns(new CommandResult(0, Head + "\n", string.Empty));
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, "  total: 5\n", string.Empty));
-		_cli = new GateCli(new Gate(_git, new GitBranchChanges(_git), _checks, ["factory/**"]), _root.Path, new FixedTime(FixedTime.Noon), _output, _error);
+		_cli = new GateCli(
+			new Gate(_git, new GitBranchChanges(_git), _checks, ["factory/**"], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon)),
+			_output,
+			_error);
 	}
 
 	private string JobFolder => Path.Combine(_root.Path, "factory", "jobs", "42");
@@ -90,76 +94,6 @@ public sealed class GateCliTests : IDisposable
 			.Should().Contain("\"passed\": false");
 	}
 
-	[Theory]
-	[InlineData(0)]
-	[InlineData(2)]
-	public async Task RunAsync_ChecksWroteASummary_CopiesItToGateMd(int checksExitCode)
-	{
-		// Arrange
-		string results = Path.Combine(_root.Path, ".worktrees", "42", "TestResults");
-		Directory.CreateDirectory(results);
-		await File.WriteAllTextAsync(
-			Path.Combine(results, "summary.md"), "## Checks\n\n| ✅ | Markdown | 0.4 s |\n", TestContext.Current.CancellationToken);
-		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(checksExitCode, "  total: 5\n", string.Empty));
-
-		// Act
-		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
-
-		// Assert
-		(await File.ReadAllTextAsync(Path.Combine(JobFolder, "gate.md"), TestContext.Current.CancellationToken))
-			.Should().Be("## Checks\n\n| ✅ | Markdown | 0.4 s |\n");
-	}
-
-	[Fact]
-	public async Task RunAsync_Refused_RemovesAnEarlierGateMd()
-	{
-		// Arrange
-		Directory.CreateDirectory(JobFolder);
-		await File.WriteAllTextAsync(Path.Combine(JobFolder, "gate.md"), "## Checks\n", TestContext.Current.CancellationToken);
-
-		// Act
-		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
-
-		// Assert
-		exitCode.Should().Be(1);
-		_error.ToString().Should().Contain("Gate.NoWorktree");
-		File.Exists(Path.Combine(JobFolder, "gate.md")).Should().BeFalse();
-	}
-
-	[Fact]
-	public async Task RunAsync_ChecksWroteNoSummary_LeavesNoGateMd()
-	{
-		// Arrange
-		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
-		Directory.CreateDirectory(JobFolder);
-		await File.WriteAllTextAsync(Path.Combine(JobFolder, "gate.md"), "## Checks\n", TestContext.Current.CancellationToken);
-
-		// Act
-		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
-
-		// Assert
-		File.Exists(Path.Combine(JobFolder, "gate.md")).Should().BeFalse();
-	}
-
-	[Fact]
-	public async Task RunAsync_IntakeThatIsntJson_IsRefusedWithUnreadable()
-	{
-		// Arrange
-		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
-		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
-		Directory.CreateDirectory(JobFolder);
-		await File.WriteAllTextAsync(Path.Combine(JobFolder, "intake.json"), "not json", TestContext.Current.CancellationToken);
-
-		// Act
-		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
-
-		// Assert
-		exitCode.Should().Be(1);
-		_error.ToString().Should().StartWith("JobFile.Unreadable:").And.Contain("intake.json");
-		File.Exists(Path.Combine(JobFolder, "gate.json")).Should().BeFalse();
-	}
-
 	[Fact]
 	public async Task RunAsync_NoWorktree_IsRefused()
 	{
@@ -171,25 +105,6 @@ public sealed class GateCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("Gate.NoWorktree");
-	}
-
-	[Fact]
-	public async Task RunAsync_Refused_RemovesAnEarlierReport()
-	{
-		// Arrange
-		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
-		Directory.CreateDirectory(JobFolder);
-		await File.WriteAllTextAsync(Path.Combine(JobFolder, "gate.json"), "{}", TestContext.Current.CancellationToken);
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("status")), Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(0, "?? notes.txt\n", string.Empty));
-
-		// Act
-		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
-
-		// Assert
-		exitCode.Should().Be(1);
-		_error.ToString().Should().Contain("Gate.DirtyWorktree");
-		File.Exists(Path.Combine(JobFolder, "gate.json")).Should().BeFalse();
 	}
 
 	[Fact]
@@ -245,21 +160,6 @@ public sealed class GateCliTests : IDisposable
 	}
 
 	[Fact]
-	public async Task RunAsync_PushAfterAFailure_PushesNothing()
-	{
-		// Arrange
-		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
-
-		// Act
-		int exitCode = await _cli.RunAsync(["42", "--push"], TestContext.Current.CancellationToken);
-
-		// Assert
-		exitCode.Should().Be(1);
-		_output.ToString().Should().Contain("Gate.NoBaseline");
-		await _git.DidNotReceive().RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
-	}
-
-	[Fact]
 	public async Task RunAsync_PushRejected_ExitsOneWithItsError()
 	{
 		// Arrange
@@ -274,48 +174,6 @@ public sealed class GateCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("Gate.PushFailed: rejected");
-	}
-
-	[Theory]
-	[InlineData("""{ "kind": "test-fix" }""", true)]
-	[InlineData("""{ "kind": "feature" }""", false)]
-	public async Task RunAsync_IntakeKind_IsReadFromTheJobsIntake(string intake, bool kindViolated)
-	{
-		// Arrange
-		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
-		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(0, "M\0src/UI/Program.cs\0", string.Empty));
-		Directory.CreateDirectory(JobFolder);
-		await File.WriteAllTextAsync(Path.Combine(JobFolder, "intake.json"), intake, TestContext.Current.CancellationToken);
-
-		// Act
-		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
-
-		// Assert
-		_output.ToString().Contains("Gate.KindViolation", StringComparison.Ordinal).Should().Be(kindViolated);
-	}
-
-	[Theory]
-	[InlineData("""{ "kind": "feature", "surfaces": ["ui"] }""", false)]
-	[InlineData("""{ "kind": "feature", "surfaces": ["security"] }""", true)]
-	[InlineData("""{ "kind": "feature" }""", true)]
-	[InlineData("""{ "kind": "feature", "surfaces": ["ui", "uj"] }""", true)]
-	public async Task RunAsync_IntakeSurfaces_DecideWhetherABaselineMayChange(string intake, bool snapshotChanged)
-	{
-		// Arrange
-		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
-		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(0, "M\0tests/UI.Tests.E2E/HomeTests.Home_Dark.verified.png\0", string.Empty));
-		Directory.CreateDirectory(JobFolder);
-		await File.WriteAllTextAsync(Path.Combine(JobFolder, "intake.json"), intake, TestContext.Current.CancellationToken);
-
-		// Act
-		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
-
-		// Assert
-		_output.ToString().Contains("Gate.SnapshotChanged", StringComparison.Ordinal).Should().Be(snapshotChanged);
 	}
 
 	[Theory]

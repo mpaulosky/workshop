@@ -12,33 +12,108 @@ using System.Text.RegularExpressions;
 
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Routing;
 
 namespace Workshop.Gates;
 
 /// <summary>
-///   Judges a job's commits before anything is pushed (docs/plans/workshop.md, "Gate").
+///   Gates a job (docs/plans/workshop.md, "Gate"): reads what intake said about it and <c>main</c>'s test count, judges
+///   its commits, writes the report to its folder, and pushes its branch only after a pass.
 /// </summary>
 /// <param name="git">Runs <c>git</c> for the baseline and the push.</param>
 /// <param name="branches">Reads what a job's branch changed, which every rule judges.</param>
 /// <param name="checks">Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to.</param>
 /// <param name="protectedPaths">The patterns no job may change.</param>
+/// <param name="folders">Where the jobs and <c>main</c>'s test count are kept.</param>
+/// <param name="time">The clock for the report.</param>
 public sealed partial class Gate(
-	ICommandRunner git, IBranchChanges branches, ICommandRunner checks, IReadOnlyList<string> protectedPaths)
+	ICommandRunner git,
+	IBranchChanges branches,
+	ICommandRunner checks,
+	IReadOnlyList<string> protectedPaths,
+	JobFolders folders,
+	TimeProvider time)
 {
 	private const double MinimumLineCoverage = 0.8;
 	private const string CodeFolder = "src/";
 	private const string TestFolder = "tests/";
 
 	/// <summary>
-	///   Gates the committed state of <paramref name="worktree" />. Every check runs even after one fails, so a builder
-	///   sees everything to fix in one round.
+	///   Gates a job's worktree and writes the report, <c>gate.log</c> and <c>gate.md</c> to its folder. Every rule runs
+	///   even after one fails, so a builder sees everything to fix in one round. The last run's report is removed first,
+	///   so none outlives a run that couldn't judge the job.
 	/// </summary>
-	/// <param name="worktree">The job's worktree.</param>
-	/// <param name="baseline">The test count of <c>main</c>, or <see langword="null" /> when none was recorded.</param>
-	/// <param name="job">What intake said about the job, and whether to run the slow tier.</param>
+	/// <param name="issue">The job's issue number.</param>
+	/// <param name="merge">Whether to run the slow tier too (<c>checks.sh --merge</c>), as before a merge.</param>
+	/// <param name="push">Whether to push the branch to <c>origin</c> once it passes.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>What the gate found, or <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge.</returns>
-	public async Task<Outcome<GateResult>> RunAsync(
+	/// <returns>
+	///   How it went, or <c>Gate.NoWorktree</c>, <c>JobFile.Unreadable</c> (its <c>intake.json</c>),
+	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job.
+	/// </returns>
+	public async Task<Outcome<GateRun>> GateJobAsync(int issue, bool merge, bool push, CancellationToken cancellationToken)
+	{
+		JobFolder folder = folders.For(issue);
+		folder.DeleteGate();
+		if (!Directory.Exists(folder.Worktree))
+		{
+			return Outcome<GateRun>.Fail("Gate.NoWorktree", $"There's no worktree at {folder.Worktree}.");
+		}
+
+		// No intake leaves the kind unknown and no surfaces flagged: the job is then held to test-first and to the snapshot
+		// baselines. One that can't be read is refused, so a broken file is fixed rather than judged around.
+		Outcome<Intake> intake = folder.ReadIntake();
+		if (intake.ErrorCode is string intakeError && intakeError != "JobFile.Missing")
+		{
+			return Outcome<GateRun>.Fail(intakeError, intake.Message ?? string.Empty);
+		}
+
+		// A missing or unreadable baseline is the same as none: the job then fails with Gate.NoBaseline.
+		TestBaseline? baseline = folders.ReadBaseline().Value;
+		GateJob job = new(intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge);
+		Outcome<GateResult> judged = await JudgeAsync(folder.Worktree, baseline, job, cancellationToken).ConfigureAwait(false);
+		if (judged.Value is not GateResult result)
+		{
+			return Outcome<GateRun>.Fail(judged.ErrorCode ?? "Gate.Unknown", judged.Message ?? string.Empty);
+		}
+
+		folder.WriteGate(
+			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures),
+			result.Log,
+			folder.ReadChecksSummary());
+		GateRun run = new(issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null);
+		if (!push || !result.Passed)
+		{
+			return Outcome<GateRun>.Ok(run);
+		}
+
+		Outcome<bool> pushed = await PushAsync(folder.Worktree, cancellationToken).ConfigureAwait(false);
+		return Outcome<GateRun>.Ok(pushed.ErrorCode is null
+			? run with { Pushed = true }
+			: run with { ErrorCode = pushed.ErrorCode, Message = pushed.Message });
+	}
+
+	/// <summary>
+	///   Counts the tests <c>checks.sh</c> runs on the main checkout, which must be clean and at <c>origin/main</c>, and
+	///   records the count for the test-count rule of later jobs. A refused count keeps the earlier one.
+	/// </summary>
+	/// <param name="cancellationToken">Stops the run.</param>
+	/// <returns>
+	///   The count, or <c>Gate.DirtyWorktree</c>, <c>Gate.NotOnMain</c>, <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.
+	/// </returns>
+	public async Task<Outcome<TestBaseline>> BaselineAsync(CancellationToken cancellationToken)
+	{
+		Outcome<TestBaseline> counted = await CountMainAsync(folders.RepositoryRoot, cancellationToken).ConfigureAwait(false);
+		if (counted.Value is TestBaseline baseline)
+		{
+			folders.WriteBaseline(baseline);
+		}
+
+		return counted;
+	}
+
+	// Judges the committed state of the worktree.
+	private async Task<Outcome<GateResult>> JudgeAsync(
 		string worktree, TestBaseline? baseline, GateJob job, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(job);
@@ -104,16 +179,7 @@ public sealed partial class Gate(
 		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests));
 	}
 
-	/// <summary>
-	///   Counts the tests <c>checks.sh</c> runs on <paramref name="checkout" />, which must be clean and at
-	///   <c>origin/main</c>, for the test-count check of later jobs.
-	/// </summary>
-	/// <param name="checkout">The main checkout.</param>
-	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>
-	///   The count, or <c>Gate.DirtyWorktree</c>, <c>Gate.NotOnMain</c>, <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.
-	/// </returns>
-	public async Task<Outcome<TestBaseline>> BaselineAsync(string checkout, CancellationToken cancellationToken)
+	private async Task<Outcome<TestBaseline>> CountMainAsync(string checkout, CancellationToken cancellationToken)
 	{
 		Outcome<bool> clean = await CheckCleanAsync(checkout, cancellationToken).ConfigureAwait(false);
 		if (clean.ErrorCode is not null)
@@ -142,13 +208,8 @@ public sealed partial class Gate(
 				"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode} on main; fix main first.");
 	}
 
-	/// <summary>
-	///   Pushes the worktree's branch to <c>origin</c>. Call it only after <see cref="RunAsync" /> passed at the same head.
-	/// </summary>
-	/// <param name="worktree">The job's worktree.</param>
-	/// <param name="cancellationToken">Stops the push.</param>
-	/// <returns><see langword="true" />, or <c>Gate.PushFailed</c> with git's error.</returns>
-	public async Task<Outcome<bool>> PushAsync(string worktree, CancellationToken cancellationToken)
+	// Call it only after the gate passed at the same head.
+	private async Task<Outcome<bool>> PushAsync(string worktree, CancellationToken cancellationToken)
 	{
 		CommandResult push = await GitAsync(worktree, ["push", "-u", "origin", "HEAD"], cancellationToken).ConfigureAwait(false);
 		return push.ExitCode == 0 ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("Gate.PushFailed", push.Error.Trim());

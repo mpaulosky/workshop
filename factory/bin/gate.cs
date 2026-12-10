@@ -7,6 +7,7 @@ using Workshop;
 using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
+using Workshop.Jobs;
 
 DirectoryInfo? root = new(Environment.CurrentDirectory);
 while (root is not null && !File.Exists(Path.Combine(root.FullName, "factory", "config.json")))
@@ -34,6 +35,8 @@ Gate gate = new(
 	git,
 	new GitBranchChanges(git),
 	new ProcessCommandRunner(Path.Combine(root.FullName, "factory", "checks.sh")),
-	settings.ProtectedPaths);
-return await new GateCli(gate, root.FullName, TimeProvider.System, Console.Out, Console.Error)
+	settings.ProtectedPaths,
+	new JobFolders(root.FullName),
+	TimeProvider.System);
+return await new GateCli(gate, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

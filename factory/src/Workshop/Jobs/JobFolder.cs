@@ -160,6 +160,16 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
+	///   Reads the summary the checks wrote in the job's worktree, <c>TestResults/summary.md</c>.
+	/// </summary>
+	/// <returns>The summary, or <see langword="null" /> when the checks wrote none.</returns>
+	public string? ReadChecksSummary()
+	{
+		string summary = System.IO.Path.Combine(Worktree, "TestResults", "summary.md");
+		return File.Exists(summary) ? File.ReadAllText(summary) : null;
+	}
+
+	/// <summary>
 	///   Removes the last gate run's report and summary, so neither outlives a run that couldn't judge the job.
 	/// </summary>
 	public void DeleteGate()

@@ -19,6 +19,11 @@ namespace Workshop.Jobs;
 public sealed class JobFolders(string repositoryRoot)
 {
 	/// <summary>
+	///   Gets the main checkout, where <c>main</c>'s tests are counted.
+	/// </summary>
+	public string RepositoryRoot { get; } = repositoryRoot;
+
+	/// <summary>
 	///   Gets the folder that holds a folder per job, <c>factory/jobs</c>.
 	/// </summary>
 	public string Root { get; } = Path.Combine(repositoryRoot, "factory", "jobs");
