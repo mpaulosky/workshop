@@ -261,6 +261,24 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
+	///   Reads the job's Markdown and JSON files other than <c>job.json</c>, in name order: what a person reads of the job.
+	///   The diff, the gate's log and the shots aren't among them.
+	/// </summary>
+	/// <returns>Each file's name and text.</returns>
+	public IReadOnlyList<JobFile> ReadTextFiles()
+	{
+		return Directory.Exists(Path)
+			? Directory.EnumerateFiles(Path)
+				.Select(System.IO.Path.GetFileName)
+				.OfType<string>()
+				.Where(name => name != "job.json" && System.IO.Path.GetExtension(name) is ".json" or ".md")
+				.Order(StringComparer.Ordinal)
+				.Select(name => new JobFile(name, File.ReadAllText(System.IO.Path.Combine(Path, name))))
+				.ToList()
+			: [];
+	}
+
+	/// <summary>
 	///   Deletes the shots of an earlier run and their list, so the UI reviewer never sees shots of another head.
 	/// </summary>
 	public void ClearShots()

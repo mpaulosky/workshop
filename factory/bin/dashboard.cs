@@ -6,6 +6,7 @@
 // and --open shows it in the default browser. The page
 // lives in Workshop.Dashboards, where the tests cover it; this file only finds the repository and wires it up.
 using Workshop.Dashboards;
+using Workshop.Jobs;
 
 DirectoryInfo? root = new(Environment.CurrentDirectory);
 while (root is not null && !File.Exists(Path.Combine(root.FullName, "factory", "config.json")))
@@ -27,5 +28,5 @@ Console.CancelKeyPress += (_, press) =>
 	stop.Cancel();
 };
 
-return await new DashboardCli(root.FullName, TimeProvider.System, Console.Out, Console.Error, new ShellBrowserLauncher())
+return await new DashboardCli(new JobFolders(root.FullName), TimeProvider.System, Console.Out, Console.Error, new ShellBrowserLauncher())
 	.RunAsync(args, stop.Token).ConfigureAwait(false);

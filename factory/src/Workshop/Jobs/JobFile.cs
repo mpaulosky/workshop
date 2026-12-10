@@ -7,7 +7,7 @@
 // Project Name :  Workshop
 // =============================================
 
-namespace Workshop.Dashboards;
+namespace Workshop.Jobs;
 
 /// <summary>
 ///   One of a job's files in <c>factory/jobs/&lt;issue&gt;/</c>, as the dashboard shows it.

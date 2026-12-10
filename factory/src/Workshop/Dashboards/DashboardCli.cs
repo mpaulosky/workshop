@@ -13,8 +13,6 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
-using Workshop.Costs;
-using Workshop.Gates;
 using Workshop.Jobs;
 
 namespace Workshop.Dashboards;
@@ -26,30 +24,23 @@ namespace Workshop.Dashboards;
 ///   browser, which is how <c>/workshop run</c> shows the board moving; where a dashboard already serves the port, it
 ///   opens the page only if no tab has loaded it lately.
 /// </summary>
-/// <param name="repositoryRoot">The main checkout.</param>
+/// <param name="folders">The jobs' folders, which the page is read from and written to.</param>
 /// <param name="time">The clock for the page's date and the running jobs' elapsed time.</param>
 /// <param name="output">Where the page's path or address goes.</param>
 /// <param name="error">Where usage and a failed request go.</param>
 /// <param name="browser">Opens the page for <c>--open</c>.</param>
 public sealed class DashboardCli(
-	string repositoryRoot, TimeProvider time, TextWriter output, TextWriter error, IBrowserLauncher browser)
+	JobFolders folders, TimeProvider time, TextWriter output, TextWriter error, IBrowserLauncher browser)
 {
 	/// <summary>The port <c>--serve</c> uses when given none: below the jobs' ports in <c>browser</c>.</summary>
 	public const int DefaultPort = 5090;
 
 	private const string Usage = "usage: dashboard [--serve [port] [--open]]";
 
-	// The page shows a job's answers, not what's too big to read there: the diff, the gate's log and the screenshots
-	// stay files, and a file past this many characters is cut.
-	private const int MaxFileLength = 100_000;
-
 	// Where a running dashboard says whether a tab is showing its page, so a second run doesn't open another.
 	private const string ViewingPath = "/viewing";
 
-	// The page reloads every 5 seconds, but a browser may slow a hidden tab to about once a minute.
-	private static readonly TimeSpan TabWindow = TimeSpan.FromSeconds(90);
-
-	private DateTimeOffset? _lastPageLoad;
+	private readonly DashboardTabs _tabs = new(time);
 
 	/// <summary>
 	///   Writes or serves the page.
@@ -95,42 +86,9 @@ public sealed class DashboardCli(
 		return await ServeAsync(port ?? DefaultPort, open, cancellationToken).ConfigureAwait(false);
 	}
 
-	/// <summary>
-	///   Reads every job's <c>job.json</c>, its <c>cost.json</c> and its other Markdown and JSON files.
-	/// </summary>
-	/// <param name="cancellationToken">Stops the reads.</param>
-	/// <returns>The jobs, as <see cref="JobFolders.ListJobs" /> orders them.</returns>
-	public async Task<IReadOnlyList<DashboardJob>> LoadAsync(CancellationToken cancellationToken)
-	{
-		List<DashboardJob> jobs = [];
-		JobFolders folders = new(repositoryRoot);
-		foreach (Job job in folders.ListJobs())
-		{
-			JobFolder folder = folders.For(job.Issue);
-			List<JobFile> files = [];
-			foreach (string path in Directory.EnumerateFiles(folder.Path).Order(StringComparer.Ordinal))
-			{
-				string name = Path.GetFileName(path);
-				if (name == "job.json" || Path.GetExtension(name) is not (".json" or ".md"))
-				{
-					continue;
-				}
-
-				string text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
-				files.Add(new JobFile(name, text.Length > MaxFileLength ? $"{text[..MaxFileLength]}\n… (cut)" : text));
-			}
-
-			Outcome<JobCost> cost = folder.ReadCost();
-			jobs.Add(new DashboardJob(job, cost.Value, files, Answers(folder, cost)));
-		}
-
-		return jobs;
-	}
-
 	private async Task<int> WriteAsync(CancellationToken cancellationToken)
 	{
-		IReadOnlyList<DashboardJob> jobs = await LoadAsync(cancellationToken).ConfigureAwait(false);
-		JobFolders folders = new(repositoryRoot);
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(folders);
 		Directory.CreateDirectory(folders.Root);
 		string page = folders.DashboardPath;
 		await File.WriteAllTextAsync(page, DashboardPage.Render(jobs, time.GetUtcNow(), live: false), cancellationToken)
@@ -151,25 +109,27 @@ public sealed class DashboardCli(
 		}
 		catch (HttpListenerException exception)
 		{
-			// Most often an earlier run's dashboard, still serving: show that one rather than fail the run.
-			if (open)
+			// Most often an earlier run's dashboard, still serving: with --open, show that one rather than fail the run.
+			bool tabOpen = open && await HasOpenTabAsync(address, cancellationToken).ConfigureAwait(false);
+			TakenPort decision = DashboardTabs.WhenPortTaken(open, tabOpen);
+			if (decision == TakenPort.Refuse)
 			{
-				await output.WriteLineAsync($"ALREADY SERVING {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
-				if (await HasOpenTabAsync(address, cancellationToken).ConfigureAwait(false))
-				{
-					await output.WriteLineAsync($"ALREADY OPEN {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
-				}
-				else
-				{
-					await OpenAsync(address).ConfigureAwait(false);
-				}
-
-				return 0;
+				await error.WriteLineAsync($"dashboard: can't serve {address}: {exception.Message}".AsMemory(), CancellationToken.None)
+					.ConfigureAwait(false);
+				return 1;
 			}
 
-			await error.WriteLineAsync($"dashboard: can't serve {address}: {exception.Message}".AsMemory(), CancellationToken.None)
-				.ConfigureAwait(false);
-			return 1;
+			await output.WriteLineAsync($"ALREADY SERVING {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+			if (decision == TakenPort.LeaveTab)
+			{
+				await output.WriteLineAsync($"ALREADY OPEN {address}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+			}
+			else
+			{
+				await OpenAsync(address).ConfigureAwait(false);
+			}
+
+			return 0;
 		}
 
 		// Close, not Stop: disposing a stopped listener binds the port again to remove its prefix, and fails if anything
@@ -210,8 +170,7 @@ public sealed class DashboardCli(
 		response.Headers["Cache-Control"] = "no-store";
 		if (context.Request.Url?.AbsolutePath == ViewingPath)
 		{
-			bool viewing = time.GetUtcNow() - _lastPageLoad <= TabWindow;
-			await RespondAsync(response, HttpStatusCode.OK, "text/plain", viewing ? "yes" : "no", cancellationToken)
+			await RespondAsync(response, HttpStatusCode.OK, "text/plain", _tabs.TabOpen ? "yes" : "no", cancellationToken)
 				.ConfigureAwait(false);
 			return;
 		}
@@ -225,7 +184,7 @@ public sealed class DashboardCli(
 		string page;
 		try
 		{
-			page = DashboardPage.Render(await LoadAsync(cancellationToken).ConfigureAwait(false), time.GetUtcNow(), live: true);
+			page = DashboardPage.Render(DashboardJobs.Load(folders), time.GetUtcNow(), live: true);
 		}
 		catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
 		{
@@ -236,7 +195,7 @@ public sealed class DashboardCli(
 			return;
 		}
 
-		_lastPageLoad = time.GetUtcNow();
+		_tabs.PageLoaded();
 		await RespondAsync(response, HttpStatusCode.OK, "text/html", page, cancellationToken).ConfigureAwait(false);
 	}
 
@@ -287,35 +246,5 @@ public sealed class DashboardCli(
 	{
 		await error.WriteLineAsync(Usage.AsMemory(), cancellationToken).ConfigureAwait(false);
 		return 2;
-	}
-
-	// Each saved answer in Pipeline order, then the cost. A file that isn't there yet has no answer; one that can't be
-	// read is an answer without a verdict, so the board shows it instead of hiding it.
-	private static List<JobAnswer> Answers(JobFolder folder, Outcome<JobCost> cost)
-	{
-		List<JobAnswer> answers = [];
-		Outcome<GateReport> gate = folder.ReadGate();
-		if (gate.ErrorCode != "JobFile.Missing")
-		{
-			answers.Add(new JobAnswer("gate", "gate", gate.Value is GateReport report ? report.Passed ? "pass" : "fail" : null));
-		}
-
-		foreach (ReviewAnswer review in folder.ReadReviews())
-		{
-			answers.Add(new JobAnswer($"review-{review.Reviewer}", review.Reviewer, review.Review.Value?.Verdict));
-		}
-
-		Outcome<Approval> approval = folder.ReadApproval();
-		if (approval.ErrorCode != "JobFile.Missing")
-		{
-			answers.Add(new JobAnswer("approval", "approver", approval.Value?.Decision));
-		}
-
-		if (cost.ErrorCode is string code && code != "JobFile.Missing")
-		{
-			answers.Add(new JobAnswer("cost", "cost", null));
-		}
-
-		return answers;
 	}
 }

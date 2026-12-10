@@ -420,6 +420,24 @@ public sealed class JobFoldersTests : IDisposable
 	}
 
 	[Fact]
+	public void ReadTextFiles_JobsFolder_ReadsItsMarkdownAndJsonButNotJobJsonOrSubfolders()
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Job.Start(42, "Add User search"));
+		WriteFile("spec.md", "# Spec");
+		WriteFile("approval.json", "{}");
+		WriteFile("review.diff", "diff");
+		WriteFile("gate.log", "log");
+		WriteFile("shots/shots.json", "{}");
+
+		// Act
+		IReadOnlyList<JobFile> files = Folders.For(42).ReadTextFiles();
+
+		// Assert
+		files.Should().Equal(new JobFile("approval.json", "{}"), new JobFile("spec.md", "# Spec"));
+	}
+
+	[Fact]
 	public void ReadReviews_NoFolder_ReturnsNone()
 	{
 		// Arrange

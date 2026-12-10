@@ -54,4 +54,6 @@
   through `#job-<issue>`). `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:5090/`, read afresh on each
   request and reloading every 5 seconds; `--open` also opens it in the default browser, and `/workshop run` starts it
   that way. With `--open`, a port another dashboard already serves isn't an error, and its page is opened only if no tab
-  has loaded it in the last 90 seconds. Run `cost.cs` first for a job's cost to show.
+  has loaded it in the last 90 seconds. Run `cost.cs` first for a job's cost to show. `DashboardJobs` reads what the board
+  shows through `JobFolder`, and `DashboardTabs` holds the 90-second rule on a `TimeProvider`, so only `DashboardCli`'s
+  tests need a port.
