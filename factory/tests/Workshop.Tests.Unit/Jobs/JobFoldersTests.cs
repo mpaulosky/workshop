@@ -11,6 +11,7 @@ using Workshop.Costs;
 using Workshop.Gates;
 using Workshop.Jobs;
 using Workshop.Routing;
+using Workshop.Shots;
 
 namespace Workshop.Tests.Unit.Jobs;
 
@@ -219,6 +220,54 @@ public sealed class JobFoldersTests : IDisposable
 	}
 
 	[Fact]
+	public void ReadShots_WrittenShots_ReturnsTheReportFromShotsJson()
+	{
+		// Arrange
+		ShotReport report = new(42, [new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png")], ["/admin/users/{Id}"]);
+		Folders.For(42).WriteShots(report);
+
+		// Act
+		Outcome<ShotReport> outcome = Folders.For(42).ReadShots();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(report);
+		File.Exists(Path.Combine(JobsFolder, "42", "shots", "shots.json")).Should().BeTrue();
+	}
+
+	[Fact]
+	public void ShotPath_Shot_IsItsFileInAShotsFolderThatExists()
+	{
+		// Arrange
+		Shot shot = new("/admin/users", "dark", "blue", "admin-users-dark-blue.png");
+
+		// Act
+		string path = Folders.For(42).ShotPath(shot);
+
+		// Assert
+		path.Should().Be(Path.Combine(JobsFolder, "42", "shots", "admin-users-dark-blue.png"));
+		Directory.Exists(Folders.For(42).ShotsFolder).Should().BeTrue();
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void ClearShots_EarlierShotsOrNone_LeavesNoShotsFolder(bool earlier)
+	{
+		// Arrange
+		if (earlier)
+		{
+			Folders.For(42).WriteShots(new ShotReport(42, [], []));
+			File.WriteAllText(Path.Combine(Folders.For(42).ShotsFolder, "old.png"), "x");
+		}
+
+		// Act
+		Folders.For(42).ClearShots();
+
+		// Assert
+		Directory.Exists(Folders.For(42).ShotsFolder).Should().BeFalse();
+	}
+
+	[Fact]
 	public void DeleteGate_EarlierGate_RemovesItsReportAndSummary()
 	{
 		// Arrange
@@ -327,6 +376,7 @@ public sealed class JobFoldersTests : IDisposable
 	[InlineData("route.json")]
 	[InlineData("approval.json")]
 	[InlineData("cost.json")]
+	[InlineData("shots/shots.json")]
 	[InlineData("main-tests.json")]
 	public void Read_FileThatIsntItsJson_FailsWithUnreadableNamingIt(string name)
 	{
@@ -355,6 +405,7 @@ public sealed class JobFoldersTests : IDisposable
 	[InlineData("route.json")]
 	[InlineData("approval.json")]
 	[InlineData("cost.json")]
+	[InlineData("shots/shots.json")]
 	[InlineData("main-tests.json")]
 	public void Read_NoFile_FailsWithMissingNamingIt(string name)
 	{
@@ -391,14 +442,15 @@ public sealed class JobFoldersTests : IDisposable
 			"route.json" => (folder.ReadRoute().ErrorCode, folder.ReadRoute().Message),
 			"approval.json" => (folder.ReadApproval().ErrorCode, folder.ReadApproval().Message),
 			"cost.json" => (folder.ReadCost().ErrorCode, folder.ReadCost().Message),
+			"shots/shots.json" => (folder.ReadShots().ErrorCode, folder.ReadShots().Message),
 			_ => (Folders.ReadBaseline().ErrorCode, Folders.ReadBaseline().Message),
 		};
 	}
 
 	private void WriteFile(string name, string text)
 	{
-		string folder = Path.Combine(JobsFolder, "42");
-		Directory.CreateDirectory(folder);
-		File.WriteAllText(Path.Combine(folder, name), text);
+		string path = Path.Combine(JobsFolder, "42", name);
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!); // Every name is a file under the job's folder.
+		File.WriteAllText(path, text);
 	}
 }

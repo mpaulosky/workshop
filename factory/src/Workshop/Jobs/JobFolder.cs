@@ -12,6 +12,7 @@ using System.Globalization;
 using Workshop.Costs;
 using Workshop.Gates;
 using Workshop.Routing;
+using Workshop.Shots;
 
 namespace Workshop.Jobs;
 
@@ -73,6 +74,8 @@ public sealed class JobFolder
 	private string ApprovalPath => System.IO.Path.Combine(Path, "approval.json");
 
 	private string CostPath => System.IO.Path.Combine(Path, "cost.json");
+
+	private string ShotsPath => System.IO.Path.Combine(ShotsFolder, "shots.json");
 
 	/// <summary>
 	///   Reads the job.
@@ -255,6 +258,47 @@ public sealed class JobFolder
 	public void WriteCost(JobCost cost)
 	{
 		JobJson.Write(CostPath, cost, WorkshopJson.Default.JobCost);
+	}
+
+	/// <summary>
+	///   Deletes the shots of an earlier run and their list, so the UI reviewer never sees shots of another head.
+	/// </summary>
+	public void ClearShots()
+	{
+		if (Directory.Exists(ShotsFolder))
+		{
+			Directory.Delete(ShotsFolder, recursive: true);
+		}
+	}
+
+	/// <summary>
+	///   Gives where a screenshot goes, creating the shots folder.
+	/// </summary>
+	/// <param name="shot">The screenshot.</param>
+	/// <returns>Its file in the shots folder.</returns>
+	public string ShotPath(Shot shot)
+	{
+		ArgumentNullException.ThrowIfNull(shot);
+		Directory.CreateDirectory(ShotsFolder);
+		return System.IO.Path.Combine(ShotsFolder, shot.File);
+	}
+
+	/// <summary>
+	///   Reads <c>shots/shots.json</c>, the list of what <c>shoot.cs</c> captured.
+	/// </summary>
+	/// <returns>The list, or <c>JobFile.Missing</c> or <c>JobFile.Unreadable</c>.</returns>
+	public Outcome<ShotReport> ReadShots()
+	{
+		return JobJson.Read(ShotsPath, WorkshopJson.Default.ShotReport);
+	}
+
+	/// <summary>
+	///   Writes <c>shots/shots.json</c> beside the screenshots it lists.
+	/// </summary>
+	/// <param name="report">What was captured.</param>
+	public void WriteShots(ShotReport report)
+	{
+		JobJson.Write(ShotsPath, report, WorkshopJson.Default.ShotReport);
 	}
 
 	private static Outcome<Review> ReadReview(string path)

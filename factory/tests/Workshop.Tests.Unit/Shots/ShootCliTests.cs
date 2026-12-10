@@ -7,11 +7,10 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
-using System.Text.Json;
-
 using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
+using Workshop.Jobs;
 using Workshop.Shots;
 
 namespace Workshop.Tests.Unit.Shots;
@@ -34,7 +33,8 @@ public sealed class ShootCliTests : IDisposable
 
 	public ShootCliTests()
 	{
-		_cli = new ShootCli(_branches, _app, _camera, _root.Path, new BrowserSettings(5100, 10, ["blue"]), _output, _error);
+		_cli = new ShootCli(
+			_branches, _app, _camera, new JobFolders(_root.Path), new BrowserSettings(5100, 10, ["blue"]), _output, _error);
 		_app.StartAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<IAsyncDisposable>.Ok(_running));
 		_camera.ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -43,7 +43,9 @@ public sealed class ShootCliTests : IDisposable
 
 	private string Worktree => Path.Combine(_root.Path, ".worktrees", "34");
 
-	private string ShotsFolder => Path.Combine(_root.Path, "factory", "jobs", "34", "shots");
+	private JobFolder Folder => new JobFolders(_root.Path).For(34);
+
+	private string ShotsFolder => Folder.ShotsFolder;
 
 	public void Dispose()
 	{
@@ -102,7 +104,7 @@ public sealed class ShootCliTests : IDisposable
 	{
 		// Arrange
 		Directory.CreateDirectory(Worktree);
-		Directory.CreateDirectory(ShotsFolder);
+		Folder.WriteShots(new ShotReport(34, [], []));
 		await File.WriteAllTextAsync(Path.Combine(ShotsFolder, "old.png"), "x", TestContext.Current.CancellationToken);
 		Diff("M\0src/Domain/Constants/ApplicationConstants.cs\0");
 
@@ -150,10 +152,9 @@ public sealed class ShootCliTests : IDisposable
 			Arg.Any<CancellationToken>());
 		await _camera.Received(10).ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
 		await _running.Received(1).DisposeAsync();
-		using JsonDocument report = JsonDocument.Parse(
-			await File.ReadAllTextAsync(Path.Combine(ShotsFolder, "shots.json"), TestContext.Current.CancellationToken));
-		report.RootElement.GetProperty("shots").GetArrayLength().Should().Be(10);
-		report.RootElement.GetProperty("skipped")[0].GetString().Should().Be("/admin/users/{Id}");
+		ShotReport report = Folder.ReadShots().Value!; // The run passed, so it wrote shots.json.
+		report.Shots.Should().HaveCount(10);
+		report.Skipped.Should().Equal("/admin/users/{Id}");
 		_output.ToString().Should().Be(
 			$"SHOT 34: 10 shots in factory/jobs/34/shots{Environment.NewLine}SKIPPED /admin/users/{{Id}}{Environment.NewLine}");
 	}
@@ -173,6 +174,42 @@ public sealed class ShootCliTests : IDisposable
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("Shoot.Failed: page answered 500");
 		await _running.Received(1).DisposeAsync();
+		await _camera.ReceivedWithAnyArgs(1).ShootAsync(default!, default!, default!, TestContext.Current.CancellationToken);
+		Folder.ReadShots().ErrorCode.Should().Be("JobFile.Missing");
+	}
+
+	[Fact]
+	public async Task RunAsync_PageChanged_StartsTheAppShootsThenStopsItBeforeWritingTheList()
+	{
+		// Arrange
+		await PageChangedAsync();
+		List<string> calls = [];
+		_app.StartAsync(Worktree, 5442, Arg.Any<CancellationToken>()).Returns(_ =>
+		{
+			calls.Add("start");
+			return Outcome<IAsyncDisposable>.Ok(_running);
+		});
+		_camera.ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+		{
+			calls.Add("shoot");
+			return Outcome<bool>.Ok(true);
+		});
+		// Configuring the substitute's answer, not disposing it: the ValueTask is NSubstitute's to keep.
+#pragma warning disable CA2012
+		_running.DisposeAsync().Returns(_ =>
+		{
+			calls.Add(Folder.ReadShots().Value is null ? "stop" : "stop after the list");
+			return ValueTask.CompletedTask;
+		});
+#pragma warning restore CA2012
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		calls.Should().Equal(["start", .. Enumerable.Repeat("shoot", 10), "stop"]);
+		Folder.ReadShots().Value.Should().NotBeNull();
 	}
 
 	[Fact]

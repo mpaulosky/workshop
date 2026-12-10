@@ -8,7 +8,6 @@
 // =============================================
 
 using System.Globalization;
-using System.Text.Json;
 
 using Workshop.Config;
 using Workshop.Gates;
@@ -24,7 +23,7 @@ namespace Workshop.Shots;
 /// <param name="branches">Reads what the job's branch changed.</param>
 /// <param name="app">Starts the job's app.</param>
 /// <param name="camera">Takes the screenshots.</param>
-/// <param name="repositoryRoot">The main checkout.</param>
+/// <param name="folders">The jobs' folders, which own the shots and their list.</param>
 /// <param name="settings">The ports and Palettes.</param>
 /// <param name="output">Where the result goes.</param>
 /// <param name="error">Where refusals and usage go.</param>
@@ -32,7 +31,7 @@ public sealed class ShootCli(
 	IBranchChanges branches,
 	IAppRunner app,
 	IPageCamera camera,
-	string repositoryRoot,
+	JobFolders folders,
 	BrowserSettings settings,
 	TextWriter output,
 	TextWriter error)
@@ -65,7 +64,7 @@ public sealed class ShootCli(
 			return BadArguments;
 		}
 
-		JobFolder folder = new JobFolders(repositoryRoot).For(issue);
+		JobFolder folder = folders.For(issue);
 		string worktree = folder.Worktree;
 		if (!Directory.Exists(worktree))
 		{
@@ -74,11 +73,7 @@ public sealed class ShootCli(
 		}
 
 		// Shots from an earlier round must never outlive a run, so the reviewer sees only this head's.
-		string shotsFolder = folder.ShotsFolder;
-		if (Directory.Exists(shotsFolder))
-		{
-			Directory.Delete(shotsFolder, recursive: true);
-		}
+		folder.ClearShots();
 
 		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, cancellationToken).ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
@@ -109,12 +104,11 @@ public sealed class ShootCli(
 		IReadOnlyList<Shot> shots = ShotList.For(pages.Routes, settings.Palettes);
 		await using (running.ConfigureAwait(false))
 		{
-			Directory.CreateDirectory(shotsFolder);
 			Uri site = new(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port.Value}"));
 			foreach (Shot shot in shots)
 			{
 				Outcome<bool> taken = await camera.ShootAsync(
-					new Uri(site, shot.Route), shot, Path.Combine(shotsFolder, shot.File), cancellationToken).ConfigureAwait(false);
+					new Uri(site, shot.Route), shot, folder.ShotPath(shot), cancellationToken).ConfigureAwait(false);
 				if (taken.ErrorCode is not null)
 				{
 					return await RefuseAsync(taken.ErrorCode, taken.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
@@ -122,10 +116,7 @@ public sealed class ShootCli(
 			}
 		}
 
-		await File.WriteAllTextAsync(
-			Path.Combine(shotsFolder, "shots.json"),
-			JsonSerializer.Serialize(new ShotReport(issue, shots, pages.Skipped), WorkshopJson.Default.ShotReport),
-			cancellationToken).ConfigureAwait(false);
+		folder.WriteShots(new ShotReport(issue, shots, pages.Skipped));
 		await WriteAsync(
 			string.Create(CultureInfo.InvariantCulture, $"SHOT {issue}: {shots.Count} shots in factory/jobs/{issue}/shots"),
 			cancellationToken).ConfigureAwait(false);

@@ -17,6 +17,7 @@ using Workshop;
 using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
+using Workshop.Jobs;
 using Workshop.Shots;
 
 DirectoryInfo? root = new(Environment.CurrentDirectory);
@@ -42,7 +43,7 @@ PlaywrightCamera camera = new();
 await using (camera.ConfigureAwait(false))
 {
 	return await new ShootCli(
-			new GitBranchChanges(new ProcessCommandRunner("git")), new DotnetAppRunner(), camera, root.FullName, settings.Browser, Console.Out, Console.Error)
+			new GitBranchChanges(new ProcessCommandRunner("git")), new DotnetAppRunner(), camera, new JobFolders(root.FullName), settings.Browser, Console.Out, Console.Error)
 		.RunAsync(args, CancellationToken.None).ConfigureAwait(false);
 }
 
