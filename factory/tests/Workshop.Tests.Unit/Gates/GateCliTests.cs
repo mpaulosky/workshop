@@ -37,7 +37,7 @@ public sealed class GateCliTests : IDisposable
 			.Returns(new CommandResult(0, Head + "\n", string.Empty));
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, "  total: 5\n", string.Empty));
-		_cli = new GateCli(new Gate(_git, _checks, ["factory/**"]), _root.Path, new FixedTime(FixedTime.Noon), _output, _error);
+		_cli = new GateCli(new Gate(_git, new GitBranchChanges(_git), _checks, ["factory/**"]), _root.Path, new FixedTime(FixedTime.Noon), _output, _error);
 	}
 
 	private string JobFolder => Path.Combine(_root.Path, "factory", "jobs", "42");

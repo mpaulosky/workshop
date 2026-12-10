@@ -18,10 +18,12 @@ namespace Workshop.Gates;
 /// <summary>
 ///   Judges a job's commits before anything is pushed (docs/plans/workshop.md, "Gate").
 /// </summary>
-/// <param name="git">Runs <c>git</c>.</param>
+/// <param name="git">Runs <c>git</c> for the baseline and the push.</param>
+/// <param name="branches">Reads what a job's branch changed, which every rule judges.</param>
 /// <param name="checks">Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to.</param>
 /// <param name="protectedPaths">The patterns no job may change.</param>
-public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IReadOnlyList<string> protectedPaths)
+public sealed partial class Gate(
+	ICommandRunner git, IBranchChanges branches, ICommandRunner checks, IReadOnlyList<string> protectedPaths)
 {
 	private const double MinimumLineCoverage = 0.8;
 	private const string CodeFolder = "src/";
@@ -41,35 +43,20 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 	{
 		ArgumentNullException.ThrowIfNull(job);
 		JobKind? kind = job.Kind;
-		Outcome<bool> clean = await CheckCleanAsync(worktree, cancellationToken).ConfigureAwait(false);
-		if (clean.ErrorCode is not null)
+		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, cancellationToken).ConfigureAwait(false);
+		if (read.Value is not BranchChanges branch)
 		{
-			return Outcome<GateResult>.Fail(clean.ErrorCode, clean.Message ?? string.Empty);
+			return Outcome<GateResult>.Fail("Gate.GitFailed", read.Message ?? string.Empty);
 		}
 
-		CommandResult head = await GitAsync(worktree, ["rev-parse", "HEAD"], cancellationToken).ConfigureAwait(false);
-		if (head.ExitCode != 0)
+		if (!branch.Clean)
 		{
-			return GitFailed(head);
-		}
-
-		CommandResult diff = await GitAsync(
-			worktree, ["diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"], cancellationToken)
-			.ConfigureAwait(false);
-		if (diff.ExitCode != 0)
-		{
-			return GitFailed(diff);
-		}
-
-		CommandResult mergeBase = await GitAsync(worktree, ["merge-base", "origin/main", "HEAD"], cancellationToken)
-			.ConfigureAwait(false);
-		if (mergeBase.ExitCode != 0)
-		{
-			return GitFailed(mergeBase);
+			return Outcome<GateResult>.Fail(
+				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.");
 		}
 
 		List<GateFailure> failures = [];
-		IReadOnlyList<ChangedFile> changed = GitDiff.ParseNameStatus(diff.Output);
+		IReadOnlyList<ChangedFile> changed = branch.Changed;
 		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedPaths, changed.Select(file => file.Path));
 		if (touched.Count > 0)
 		{
@@ -86,18 +73,9 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 
 		// A refactor adds no tests and a test-fix changes no code, so neither has a test commit to put first. A job of
 		// unknown kind is held to the rule.
-		if (kind is not (JobKind.Refactor or JobKind.TestFix))
+		if (kind is not (JobKind.Refactor or JobKind.TestFix) && CheckTestFirst(branch.Commits) is GateFailure notTestFirst)
 		{
-			Outcome<GateFailure?> order = await CheckTestFirstAsync(worktree, cancellationToken).ConfigureAwait(false);
-			if (order.ErrorCode is not null)
-			{
-				return Outcome<GateResult>.Fail(order.ErrorCode, order.Message ?? string.Empty);
-			}
-
-			if (order.Value is GateFailure notTestFirst)
-			{
-				failures.Add(notTestFirst);
-			}
+			failures.Add(notTestFirst);
 		}
 
 		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
@@ -116,14 +94,14 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 			failures.Add(lowCoverage);
 		}
 
-		if (checkRun.ExitCode == 0 && CheckTestCount(tests, mergeBase.Output.Trim(), baseline) is GateFailure fewerTests)
+		if (checkRun.ExitCode == 0 && CheckTestCount(tests, branch.MergeBase, baseline) is GateFailure fewerTests)
 		{
 			failures.Add(fewerTests);
 		}
 
 		// The two streams can't be interleaved after the fact, so the errors follow under their own heading.
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
-		return Outcome<GateResult>.Ok(new GateResult(head.Output.Trim(), failures, log, tests));
+		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests));
 	}
 
 	/// <summary>
@@ -303,45 +281,24 @@ public sealed partial class Gate(ICommandRunner git, ICommandRunner checks, IRea
 
 	// The first commit that changes src/ must come after one that changes tests/ alone or with other files, but not in
 	// the same commit: the tests are committed, and seen to fail, before the code that makes them pass.
-	private async Task<Outcome<GateFailure?>> CheckTestFirstAsync(string worktree, CancellationToken cancellationToken)
+	private static GateFailure? CheckTestFirst(IReadOnlyList<BranchCommit> commits)
 	{
-		CommandResult commits = await GitAsync(
-			worktree, ["rev-list", "--reverse", "--no-merges", "origin/main..HEAD"], cancellationToken).ConfigureAwait(false);
-		if (commits.ExitCode != 0)
-		{
-			return Outcome<GateFailure?>.Fail("Gate.GitFailed", commits.Error.Trim());
-		}
-
 		bool testsCommitted = false;
-		foreach (string commit in commits.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+		foreach (BranchCommit commit in commits)
 		{
-			CommandResult files = await GitAsync(
-				worktree, ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit], cancellationToken)
-				.ConfigureAwait(false);
-			if (files.ExitCode != 0)
+			if (commit.Paths.Any(path => path.StartsWith(CodeFolder, StringComparison.Ordinal)))
 			{
-				return Outcome<GateFailure?>.Fail("Gate.GitFailed", files.Error.Trim());
-			}
-
-			string[] paths = files.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
-			if (paths.Any(path => path.StartsWith(CodeFolder, StringComparison.Ordinal)))
-			{
-				return Outcome<GateFailure?>.Ok(testsCommitted
+				return testsCommitted
 					? null
 					: new GateFailure(
 						"Gate.NotTestFirst",
-						$"Commit {commit} changes src/ before any commit changes tests/; commit the tests first."));
+						$"Commit {commit.Sha} changes src/ before any commit changes tests/; commit the tests first.");
 			}
 
-			testsCommitted |= paths.Any(path => path.StartsWith(TestFolder, StringComparison.Ordinal));
+			testsCommitted |= commit.Paths.Any(path => path.StartsWith(TestFolder, StringComparison.Ordinal));
 		}
 
-		return Outcome<GateFailure?>.Ok(null);
-	}
-
-	private static Outcome<GateResult> GitFailed(CommandResult result)
-	{
-		return Outcome<GateResult>.Fail("Gate.GitFailed", result.Error.Trim());
+		return null;
 	}
 
 	private Task<CommandResult> GitAsync(string worktree, IReadOnlyList<string> args, CancellationToken cancellationToken)

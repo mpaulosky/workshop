@@ -21,20 +21,26 @@ public sealed class GateTests : IDisposable
 	private readonly TempDirectory _worktree = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
+	private readonly IBranchChanges _branches = Substitute.For<IBranchChanges>();
+	private BranchChanges _changes = new(
+		Head,
+		Base,
+		Clean: true,
+		GitDiff.ParseNameStatus("M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/ProgramTests.cs\0"),
+		[
+			new BranchCommit("t1", ["tests/UI.Tests.Unit/ProgramTests.cs"]),
+			new BranchCommit("c1", ["src/UI/Program.cs", "tests/UI.Tests.Unit/ProgramTests.cs"]),
+		]);
 	private readonly Gate _sut;
 	private TestBaseline? _baseline = new(Base, 10);
 	private GateJob _job = new(JobKind.Feature, Ui: false, Merge: false);
 
 	public GateTests()
 	{
-		_sut = new Gate(_git, _checks, ["factory/**", "global.json"]);
+		_sut = new Gate(_git, _branches, _checks, ["factory/**", "global.json"]);
 		Git("status", new CommandResult(0, string.Empty, string.Empty));
-		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
-		Git("diff", new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/ProgramTests.cs\0", string.Empty));
-		Git("merge-base", new CommandResult(0, Base + "\n", string.Empty));
-		Git("rev-list", new CommandResult(0, "t1\nc1\n", string.Empty));
-		Commit("t1", "tests/UI.Tests.Unit/ProgramTests.cs\0");
-		Commit("c1", "src/UI/Program.cs\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(_ => Outcome<BranchChanges>.Ok(_changes));
 		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]));
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, PassingChecks(6, 4), string.Empty));
@@ -77,7 +83,7 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
-	public async Task RunAsync_Diff_ComparesTheBranchWithMainWithoutRenames()
+	public async Task RunAsync_Worktree_ReadsItsBranchOnceAndCallsNoGit()
 	{
 		// Arrange
 
@@ -85,19 +91,15 @@ public sealed class GateTests : IDisposable
 		await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
 
 		// Assert
-		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[]
-			{
-				"-C", Worktree, "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD",
-			})),
-			Arg.Any<CancellationToken>());
+		await _branches.Received(1).ReadAsync(Worktree, Arg.Any<CancellationToken>());
+		await _git.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
 	public async Task RunAsync_ProtectedPathsChanged_FailsNamingThemAndStillRunsTheChecks()
 	{
 		// Arrange
-		Git("diff", new CommandResult(0, "M\0factory/checks.sh\0D\0global.json\0M\0src/UI/Program.cs\0", string.Empty));
+		Diff("M\0factory/checks.sh\0D\0global.json\0M\0src/UI/Program.cs\0");
 
 		// Act
 		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
@@ -128,7 +130,7 @@ public sealed class GateTests : IDisposable
 	public async Task RunAsync_UncommittedChanges_IsRefusedWithoutRunningTheChecks()
 	{
 		// Arrange
-		Git("status", new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty));
+		_changes = _changes with { Clean = false };
 
 		// Act
 		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
@@ -138,16 +140,12 @@ public sealed class GateTests : IDisposable
 		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
 	}
 
-	[Theory]
-	[InlineData("status")]
-	[InlineData("rev-parse")]
-	[InlineData("diff")]
-	[InlineData("rev-list")]
-	[InlineData("merge-base")]
-	public async Task RunAsync_GitFails_IsRefusedWithItsError(string command)
+	[Fact]
+	public async Task RunAsync_BranchCannotBeRead_IsRefusedAsGitFailedWithItsError()
 	{
 		// Arrange
-		Git(command, new CommandResult(128, string.Empty, "fatal: bad revision 'origin/main...HEAD'\n"));
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<BranchChanges>.Fail("Git.Failed", "fatal: bad revision 'origin/main...HEAD'"));
 
 		// Act
 		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
@@ -158,23 +156,7 @@ public sealed class GateTests : IDisposable
 			ErrorCode = "Gate.GitFailed",
 			Message = "fatal: bad revision 'origin/main...HEAD'",
 		});
-	}
-
-	[Fact]
-	public async Task RunAsync_CommitOrder_ListsTheBranchsOwnCommitsOldestFirst()
-	{
-		// Arrange
-
-		// Act
-		await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
-
-		// Assert
-		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[]
-			{
-				"-C", Worktree, "rev-list", "--reverse", "--no-merges", "origin/main..HEAD",
-			})),
-			Arg.Any<CancellationToken>());
+		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
 	}
 
 	[Theory]
@@ -198,9 +180,8 @@ public sealed class GateTests : IDisposable
 	public async Task RunAsync_NoCodeChange_NeedsNoTestCommitOrCoverage()
 	{
 		// Arrange
-		Git("diff", new CommandResult(0, "M\0docs/notes.md\0", string.Empty));
-		Git("rev-list", new CommandResult(0, "d1\n", string.Empty));
-		Commit("d1", "docs/notes.md\0");
+		Diff("M\0docs/notes.md\0");
+		Commits(("d1", "docs/notes.md\0"));
 		File.Delete(CoveragePath);
 
 		// Act
@@ -214,7 +195,7 @@ public sealed class GateTests : IDisposable
 	public async Task RunAsync_ChangedFileUnderCovered_FailsNamingItsCoverage()
 	{
 		// Arrange
-		Git("diff", new CommandResult(0, "M\0src/UI/Program.cs\0A\0src/UI/Other.cs\0", string.Empty));
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Other.cs\0");
 		Coverage(("src/UI/Program.cs", [1, 0, 0, 0]), ("src/UI/Other.cs", [1, 1, 1, 1, 0]), ("src/UI/Untouched.cs", [0]));
 
 		// Act
@@ -242,7 +223,7 @@ public sealed class GateTests : IDisposable
 	public async Task RunAsync_DeletedCodeFile_IsNotJudgedForCoverage()
 	{
 		// Arrange
-		Git("diff", new CommandResult(0, "D\0src/UI/Old.cs\0M\0src/UI/Program.cs\0", string.Empty));
+		Diff("D\0src/UI/Old.cs\0M\0src/UI/Program.cs\0");
 
 		// Act
 		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
@@ -441,9 +422,8 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		_job = _job with { Kind = JobKind.Refactor };
-		Git("diff", new CommandResult(0, "M\0src/UI/Program.cs\0", string.Empty));
-		Git("rev-list", new CommandResult(0, "c1\n", string.Empty));
-		Commit("c1", "src/UI/Program.cs\0");
+		Diff("M\0src/UI/Program.cs\0");
+		Commits(("c1", "src/UI/Program.cs\0"));
 
 		// Act
 		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
@@ -461,7 +441,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		_job = _job with { Kind = kind };
-		Git("diff", new CommandResult(0, diff, string.Empty));
+		Diff(diff);
 
 		// Act
 		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
@@ -493,8 +473,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		_job = _job with { Ui = ui };
-		Git("diff", new CommandResult(
-			0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.E2E/HomeTests.Home_Light.received.png\0", string.Empty));
+		Diff("M\0src/UI/Program.cs\0A\0tests/UI.Tests.E2E/HomeTests.Home_Light.received.png\0");
 
 		// Act
 		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
@@ -513,8 +492,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		_job = _job with { Ui = ui };
-		Git("diff", new CommandResult(
-			0, $"M\0src/UI/Program.cs\0{status}\0tests/UI.Tests.E2E/HomeTests.Home_Dark.verified.png\0", string.Empty));
+		Diff($"M\0src/UI/Program.cs\0{status}\0tests/UI.Tests.E2E/HomeTests.Home_Dark.verified.png\0");
 
 		// Act
 		Outcome<GateResult> outcome = await _sut.RunAsync(Worktree, _baseline, _job, TestContext.Current.CancellationToken);
@@ -549,12 +527,33 @@ public sealed class GateTests : IDisposable
 			""");
 	}
 
+	// The branch's changed files, written as git diff -z --name-status prints them.
+	private void Diff(string nameStatus)
+	{
+		_changes = _changes with { Changed = GitDiff.ParseNameStatus(nameStatus) };
+	}
+
+	// The branch's commits oldest first, each with its files NUL-separated.
+	private void Commits(params (string Sha, string Files)[] commits)
+	{
+		_changes = _changes with
+		{
+			Commits = [.. commits.Select(commit => new BranchCommit(commit.Sha, ToPaths(commit.Files)))],
+		};
+	}
+
+	// Changes the files of one of the branch's commits, keeping its place.
 	private void Commit(string sha, string files)
 	{
-		_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => args.Count > 2 && args[2] == "diff-tree" && args[args.Count - 1] == sha),
-				Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(0, files, string.Empty));
+		_changes = _changes with
+		{
+			Commits = [.. _changes.Commits.Select(commit => commit.Sha == sha ? new BranchCommit(sha, ToPaths(files)) : commit)],
+		};
+	}
+
+	private static string[] ToPaths(string files)
+	{
+		return files.Split('\0', StringSplitOptions.RemoveEmptyEntries);
 	}
 
 	private void Git(string command, CommandResult result)

@@ -15,6 +15,7 @@ using Microsoft.Playwright;
 
 using Workshop;
 using Workshop.Config;
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Shots;
 
@@ -41,7 +42,7 @@ PlaywrightCamera camera = new();
 await using (camera.ConfigureAwait(false))
 {
 	return await new ShootCli(
-			new ProcessCommandRunner("git"), new DotnetAppRunner(), camera, root.FullName, settings.Browser, Console.Out, Console.Error)
+			new GitBranchChanges(new ProcessCommandRunner("git")), new DotnetAppRunner(), camera, root.FullName, settings.Browser, Console.Out, Console.Error)
 		.RunAsync(args, CancellationToken.None).ConfigureAwait(false);
 }
 

@@ -10,6 +10,7 @@
 using System.Text.Json;
 
 using Workshop.Config;
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Shots;
 
@@ -22,7 +23,7 @@ public sealed class ShootCliTests : IDisposable
 	private readonly TempDirectory _root = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
-	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
+	private readonly IBranchChanges _branches = Substitute.For<IBranchChanges>();
 	private readonly IAppRunner _app = Substitute.For<IAppRunner>();
 	private readonly IPageCamera _camera = Substitute.For<IPageCamera>();
 	// A test double standing for the running app: the tests assert that ShootCli disposes it, so they don't.
@@ -33,7 +34,7 @@ public sealed class ShootCliTests : IDisposable
 
 	public ShootCliTests()
 	{
-		_cli = new ShootCli(_git, _app, _camera, _root.Path, new BrowserSettings(5100, 10, ["blue"]), _output, _error);
+		_cli = new ShootCli(_branches, _app, _camera, _root.Path, new BrowserSettings(5100, 10, ["blue"]), _output, _error);
 		_app.StartAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<IAsyncDisposable>.Ok(_running));
 		_camera.ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -85,7 +86,8 @@ public sealed class ShootCliTests : IDisposable
 	{
 		// Arrange
 		Directory.CreateDirectory(Worktree);
-		Diff(new CommandResult(128, string.Empty, "fatal: bad revision"));
+		_branches.ReadAsync(Worktree, Arg.Any<CancellationToken>())
+			.Returns(Outcome<BranchChanges>.Fail("Git.Failed", "fatal: bad revision"));
 
 		// Act
 		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
@@ -102,7 +104,7 @@ public sealed class ShootCliTests : IDisposable
 		Directory.CreateDirectory(Worktree);
 		Directory.CreateDirectory(ShotsFolder);
 		await File.WriteAllTextAsync(Path.Combine(ShotsFolder, "old.png"), "x", TestContext.Current.CancellationToken);
-		Diff(new CommandResult(0, "M\0src/Domain/Constants/ApplicationConstants.cs\0", string.Empty));
+		Diff("M\0src/Domain/Constants/ApplicationConstants.cs\0");
 
 		// Act
 		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
@@ -185,7 +187,7 @@ public sealed class ShootCliTests : IDisposable
 			Path.Combine(folder, "UsersPage.razor"),
 			"@page \"/admin/users\"\n<UsersList />\n",
 			TestContext.Current.CancellationToken);
-		Diff(new CommandResult(0, "M\0src/UI/Components/Features/Users/UsersList.razor\0", string.Empty));
+		Diff("M\0src/UI/Components/Features/Users/UsersList.razor\0");
 
 		// Act
 		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
@@ -207,15 +209,18 @@ public sealed class ShootCliTests : IDisposable
 			Path.Combine(folder, "UsersPage.razor"),
 			"@page \"/admin/users\"\n@page \"/admin/users/{Id}\"\n",
 			TestContext.Current.CancellationToken);
-		Diff(new CommandResult(0, $"M\0{PagePath}\0", string.Empty));
+		Diff($"M\0{PagePath}\0");
 	}
 
-	private void Diff(CommandResult result)
+	// The worktree's branch, with its changed files written as git diff -z --name-status prints them.
+	private void Diff(string nameStatus)
 	{
-		_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(
-					new[] { "-C", Worktree, "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD" })),
-				Arg.Any<CancellationToken>())
-			.Returns(result);
+		_branches.ReadAsync(Worktree, Arg.Any<CancellationToken>())
+			.Returns(Outcome<BranchChanges>.Ok(new BranchChanges(
+				"c7695bfe075a996eb6059c6d2713d42fcef2bf2e",
+				"3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6",
+				Clean: true,
+				GitDiff.ParseNameStatus(nameStatus),
+				[])));
 	}
 }

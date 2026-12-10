@@ -21,7 +21,7 @@ namespace Workshop.Shots;
 ///   The command of <c>factory/bin/shoot.cs</c>: screenshots the pages a job changed, in each Theme and Palette, to
 ///   <c>factory/jobs/&lt;issue&gt;/shots/</c> for the UI reviewer.
 /// </summary>
-/// <param name="git">Runs git.</param>
+/// <param name="branches">Reads what the job's branch changed.</param>
 /// <param name="app">Starts the job's app.</param>
 /// <param name="camera">Takes the screenshots.</param>
 /// <param name="repositoryRoot">The main checkout.</param>
@@ -29,7 +29,7 @@ namespace Workshop.Shots;
 /// <param name="output">Where the result goes.</param>
 /// <param name="error">Where refusals and usage go.</param>
 public sealed class ShootCli(
-	ICommandRunner git,
+	IBranchChanges branches,
 	IAppRunner app,
 	IPageCamera camera,
 	string repositoryRoot,
@@ -80,15 +80,13 @@ public sealed class ShootCli(
 			Directory.Delete(shotsFolder, recursive: true);
 		}
 
-		CommandResult diff = await git.RunAsync(
-			["-C", worktree, "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
-			cancellationToken).ConfigureAwait(false);
-		if (diff.ExitCode != 0)
+		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, cancellationToken).ConfigureAwait(false);
+		if (read.Value is not BranchChanges branch)
 		{
-			return await RefuseAsync("Shoot.GitFailed", diff.Error.Trim(), cancellationToken).ConfigureAwait(false);
+			return await RefuseAsync("Shoot.GitFailed", read.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
 		}
 
-		ShotPages pages = ShotPages.Find(GitDiff.ParseNameStatus(diff.Output), ComponentsIn(worktree), path => ReadFromWorktree(worktree, path));
+		ShotPages pages = ShotPages.Find(branch.Changed, ComponentsIn(worktree), path => ReadFromWorktree(worktree, path));
 		if (pages.Routes.Count == 0)
 		{
 			await WriteAsync($"NONE {issue}", cancellationToken).ConfigureAwait(false);

@@ -29,8 +29,10 @@ if (config.Value is not WorkshopConfig settings)
 }
 
 // The checks come from this checkout, never from the job's worktree.
+ProcessCommandRunner git = new("git");
 Gate gate = new(
-	new ProcessCommandRunner("git"),
+	git,
+	new GitBranchChanges(git),
 	new ProcessCommandRunner(Path.Combine(root.FullName, "factory", "checks.sh")),
 	settings.ProtectedPaths);
 return await new GateCli(gate, root.FullName, TimeProvider.System, Console.Out, Console.Error)
