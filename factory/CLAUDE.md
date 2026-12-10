@@ -4,6 +4,9 @@
   and to Rejected or Merged) call GitHub through `gh api`, which
   fills `{owner}/{repo}` from the repository it runs in. Tests substitute `ICommandRunner`, `IIssueTracker` or
   `IPullRequests`; none calls gh.
+- `Pipeline` (`factory/src/Workshop/Jobs/`) makes every decision behind `job.cs` (start, move, queue, next, merge,
+  sync) and answers with an `Outcome` and its stable code; `JobCli` only parses the arguments and prints. Test the rules
+  through `Pipeline`, and only parsing and output through `JobCli`.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and every check run on it finished green, marks a draft ready first,
   and squash-merges pinned to that head.

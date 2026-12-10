@@ -1,0 +1,418 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     PipelineTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
+using Workshop.Config;
+using Workshop.Issues;
+using Workshop.Jobs;
+
+namespace Workshop.Tests.Unit.Jobs;
+
+public sealed class PipelineTests : IDisposable
+{
+	private static readonly WorkshopConfig s_config = new(
+		1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [],
+		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"),
+		new BrowserSettings(5100, 10, ["blue", "rose"]));
+
+	private readonly TempDirectory _folder = new();
+	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
+	private readonly JobFolders _jobs;
+	private readonly Pipeline _pipeline;
+
+	public PipelineTests()
+	{
+		_jobs = new JobFolders(_folder.Path);
+		_issues.AddLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+		_pipeline = new Pipeline(_jobs, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+	}
+
+	public void Dispose()
+	{
+		_folder.Dispose();
+	}
+
+	[Fact]
+	public void Start_NewIssue_SavesAJobAtIntake()
+	{
+		// Arrange
+
+		// Act
+		Outcome<Job> started = _pipeline.Start(42, "Add User search");
+
+		// Assert
+		started.Value.Should().BeEquivalentTo(new { Issue = 42, Title = "Add User search", Stage = JobStage.Intake });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Title = "Add User search", Stage = JobStage.Intake });
+	}
+
+	[Fact]
+	public void Start_IssueWithAJob_FailsWithJobAlreadyExists()
+	{
+		// Arrange
+		_pipeline.Start(42, "Add User search");
+
+		// Act
+		Outcome<Job> started = _pipeline.Start(42, "Again");
+
+		// Assert
+		started.ErrorCode.Should().Be("Job.AlreadyExists");
+		_jobs.For(42).ReadJob().Value!.Title.Should().Be("Add User search");
+	}
+
+	[Fact]
+	public void Find_UnknownJob_FailsWithJobNotFound()
+	{
+		// Arrange
+
+		// Act
+		Outcome<Job> found = _pipeline.Find(7);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.NotFound");
+	}
+
+	[Fact]
+	public void List_Jobs_AreOrderedByIssue()
+	{
+		// Arrange
+		_pipeline.Start(42, "Add User search");
+		_pipeline.Start(7, "Fix sign-out");
+
+		// Act
+		IReadOnlyList<Job> jobs = _pipeline.List();
+
+		// Assert
+		jobs.Select(job => job.Issue).Should().Equal(7, 42);
+	}
+
+	[Fact]
+	public async Task MoveAsync_Legal_SavesTheMoveWithItsNote()
+	{
+		// Arrange
+		_pipeline.Start(42, "Add User search");
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value.Should().BeEquivalentTo(new { Stage = JobStage.Spec });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Spec,
+			History = new[] { new JobEvent(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted") },
+		});
+	}
+
+	[Fact]
+	public async Task MoveAsync_Illegal_FailsAndLeavesTheJobAsItWas()
+	{
+		// Arrange
+		_pipeline.Start(42, "Add User search");
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Build, null, TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.IllegalMove");
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
+	}
+
+	[Fact]
+	public async Task MoveAsync_UnknownJob_FailsWithJobNotFound()
+	{
+		// Arrange
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(7, JobStage.Spec, null, TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.NotFound");
+	}
+
+	[Theory]
+	[InlineData(JobStage.Intake, JobStage.NeedsInfo, "workshop:in-progress", "workshop:needs-info")]
+	[InlineData(JobStage.Build, JobStage.Escalated, "workshop:in-progress", "workshop:needs-human")]
+	[InlineData(JobStage.Approve, JobStage.Escalated, "workshop:in-progress", "workshop:needs-human")]
+	[InlineData(JobStage.NeedsInfo, JobStage.Intake, "workshop:needs-info", "workshop:in-progress")]
+	[InlineData(JobStage.Escalated, JobStage.Build, "workshop:needs-human", "workshop:in-progress")]
+	public async Task MoveAsync_ThatChangesWhoActs_SwapsTheIssuesLabel(
+		JobStage from, JobStage to, string removed, string added)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = from });
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, to, null, TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(to);
+		await _issues.Received(1).RemoveLabelAsync(42, removed, Arg.Any<CancellationToken>());
+		await _issues.Received(1).AddLabelAsync(42, added, Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task MoveAsync_ToRejected_ClearsTheInProgressLabel()
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search"));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Rejected, null, TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Rejected);
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		await _issues.DidNotReceiveWithAnyArgs().AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task MoveAsync_BetweenWorkingStages_LeavesTheLabelsAlone()
+	{
+		// Arrange
+		_pipeline.Start(42, "Add User search");
+
+		// Act
+		await _pipeline.MoveAsync(42, JobStage.Spec, null, TestContext.Current.CancellationToken);
+
+		// Assert
+		_issues.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task MoveAsync_WhenLabellingFails_FailsWithItsErrorAndLeavesTheJobAsItWas()
+	{
+		// Arrange
+		_pipeline.Start(42, "Add User search");
+		_issues.AddLabelAsync(42, "workshop:needs-info", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 403"));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.NeedsInfo, null, TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("GitHub.Failed");
+		moved.Message.Should().Be("HTTP 403");
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
+	}
+
+	[Fact]
+	public async Task QueueAsync_QueuedIssues_PairsEachWithItsJob()
+	{
+		// Arrange
+		Job building = Job.Start(7, "Fix sign-out") with { Stage = JobStage.Build };
+		Save(building);
+		QueuedIssue fix = new(7, "Fix sign-out");
+		QueuedIssue search = new(12, "Add User search", IsBlocked: true);
+		Queue(fix, search);
+
+		// Act
+		Outcome<IReadOnlyList<QueueEntry>> queue = await _pipeline.QueueAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		queue.Value.Should().BeEquivalentTo(
+			[new QueueEntry(fix, building), new QueueEntry(search, null)], options => options.WithStrictOrdering());
+	}
+
+	[Fact]
+	public async Task QueueAsync_WhenGitHubFails_FailsWithItsError()
+	{
+		// Arrange
+		_issues.ListQueuedAsync("workshop", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<QueuedIssue>>.Fail("GitHub.Failed", "HTTP 401"));
+
+		// Act
+		Outcome<IReadOnlyList<QueueEntry>> queue = await _pipeline.QueueAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		queue.ErrorCode.Should().Be("GitHub.Failed");
+		queue.Message.Should().Be("HTTP 401");
+	}
+
+	[Fact]
+	public async Task NextAsync_Queue_StartsTheOldestIssueWithoutAJob()
+	{
+		// Arrange
+		Save(Job.Start(3, "Old") with { Stage = JobStage.Merged });
+		Queue(new QueuedIssue(3, "Old"), new QueuedIssue(7, "Fix sign-out"), new QueuedIssue(12, "Add User search"));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.Value.Should().BeEquivalentTo(new { Issue = 7, Title = "Fix sign-out", Stage = JobStage.Intake });
+		_jobs.For(7).ReadJob().Value.Should().BeEquivalentTo(new { Title = "Fix sign-out", Stage = JobStage.Intake });
+		_jobs.For(12).ReadJob().ErrorCode.Should().Be("Job.NotFound");
+	}
+
+	[Fact]
+	public async Task NextAsync_BlockedOldestIssue_StartsTheOldestUnblockedOne()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out", IsBlocked: true), new QueuedIssue(12, "Add User search"));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.Value!.Issue.Should().Be(12);
+		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
+		await _issues.DidNotReceive().RemoveLabelAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task NextAsync_OnlyBlockedIssues_FailsWithQueueEmptySayingHowManyAreBlocked()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out", IsBlocked: true));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Empty");
+		next.Message.Should().Contain("1 blocked").And.NotContain("already has a job");
+	}
+
+	[Theory]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Escalated)]
+	public async Task NextAsync_ActiveJobAtConcurrencyOne_FailsWithQueueFull(JobStage stage)
+	{
+		// Arrange
+		Save(Job.Start(3, "Busy") with { Stage = stage });
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Full");
+		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
+	}
+
+	[Theory]
+	[InlineData(1, null)]
+	[InlineData(2, "Queue.Full")]
+	public async Task NextAsync_ConcurrencyTwo_StartsAJobOnlyWhileFewerJobsAreActive(int active, string? errorCode)
+	{
+		// Arrange
+		for (int issue = 1; issue <= active; issue++)
+		{
+			Save(Job.Start(issue, "Busy") with { Stage = JobStage.Build });
+		}
+
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+		Pipeline pipeline = new(
+			_jobs, s_config with { Concurrency = 2 }, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+
+		// Act
+		Outcome<Job> next = await pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be(errorCode);
+	}
+
+	[Fact]
+	public async Task NextAsync_WhileAJobWaitsForInformation_StartsTheNextIssue()
+	{
+		// Arrange
+		Save(Job.Start(3, "Unclear") with { Stage = JobStage.NeedsInfo });
+		Queue(new QueuedIssue(3, "Unclear"), new QueuedIssue(7, "Fix sign-out"));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.Value!.Issue.Should().Be(7);
+	}
+
+	[Theory]
+	[InlineData(JobStage.Rejected, true)]
+	[InlineData(JobStage.Merged, true)]
+	[InlineData(JobStage.NeedsInfo, false)]
+	public async Task NextAsync_OnlyIssuesThatHaveAJob_NamesThemInQueueEmptyAndSaysToFileAnEndedOneAgain(
+		JobStage stage,
+		bool ended)
+	{
+		// Arrange
+		Save(Job.Start(500, "Add User search") with { Stage = stage });
+		Queue(new QueuedIssue(500, "Add User search"), new QueuedIssue(7, "Fix sign-out", IsBlocked: true));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Empty");
+		next.Message.Should().Contain("1 blocked").And.Contain($"1 already has a job (#500 {stage})");
+		next.Message!.Contains("file it again as a new issue", StringComparison.Ordinal).Should().Be(ended);
+	}
+
+	[Fact]
+	public async Task NextAsync_Queue_SwapsTheQueueLabelForInProgress()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+
+		// Act
+		await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert: added first, so a failure between the two never leaves the issue with neither label
+		Received.InOrder(() =>
+		{
+			_issues.AddLabelAsync(7, "workshop:in-progress", Arg.Any<CancellationToken>());
+			_issues.RemoveLabelAsync(7, "workshop", Arg.Any<CancellationToken>());
+		});
+	}
+
+	[Theory]
+	[InlineData("workshop:in-progress")]
+	[InlineData("workshop")]
+	public async Task NextAsync_WhenLabellingFails_FailsWithItsErrorAndStartsNoJob(string failing)
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+		Outcome<bool> failed = Outcome<bool>.Fail("GitHub.Failed", "HTTP 403");
+		_issues.AddLabelAsync(7, failing, Arg.Any<CancellationToken>()).Returns(failed);
+		_issues.RemoveLabelAsync(7, failing, Arg.Any<CancellationToken>()).Returns(failed);
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("GitHub.Failed");
+		next.Message.Should().Be("HTTP 403");
+		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
+	}
+
+	[Fact]
+	public async Task NextAsync_WhenGitHubCantListTheQueue_FailsWithItsError()
+	{
+		// Arrange
+		_issues.ListQueuedAsync("workshop", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<QueuedIssue>>.Fail("GitHub.Failed", "HTTP 401"));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("GitHub.Failed");
+	}
+
+	private void Queue(params QueuedIssue[] issues)
+	{
+		_issues.ListQueuedAsync("workshop", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<QueuedIssue>>.Ok(issues));
+	}
+
+	private void Save(Job job)
+	{
+		_jobs.For(job.Issue).WriteJob(job);
+	}
+}

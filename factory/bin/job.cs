@@ -1,8 +1,8 @@
 #:project ../src/Workshop/Workshop.csproj
 #:property RestorePackagesWithLockFile=false
 
-// The Workshop's job state: dotnet run factory/bin/job.cs -- <command>. The commands live in Workshop.Jobs.JobCli,
-// where the tests cover them; this file only finds the repository and wires them up.
+// The Workshop's job state: dotnet run factory/bin/job.cs -- <command>. Workshop.Jobs.Pipeline makes every decision and
+// JobCli parses and prints, where the tests cover them; this file only finds the repository and wires them up.
 using Workshop;
 using Workshop.Config;
 using Workshop.Issues;
@@ -31,5 +31,5 @@ JobFolders folders = new(root.FullName);
 ProcessCommandRunner gh = new("gh");
 GhIssueTracker issues = new(gh);
 GhPullRequests pulls = new(gh);
-return await new JobCli(folders, settings, issues, pulls, TimeProvider.System, Console.Out, Console.Error)
+return await new JobCli(new Pipeline(folders, settings, issues, pulls, TimeProvider.System), Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

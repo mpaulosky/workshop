@@ -1,0 +1,474 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     Pipeline.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop
+// =============================================
+
+using System.Globalization;
+
+using Workshop.Config;
+using Workshop.Issues;
+
+namespace Workshop.Jobs;
+
+/// <summary>
+///   A queued issue and the job it already has, if any.
+/// </summary>
+/// <param name="Issue">The issue labelled for the Workshop.</param>
+/// <param name="Job">Its job, or <see langword="null" /> when it has none yet.</param>
+public sealed record QueueEntry(QueuedIssue Issue, Job? Job);
+
+/// <summary>
+///   A merge <see cref="Pipeline.MergeAsync" /> made.
+/// </summary>
+/// <param name="Job">The job, now at Merged.</param>
+/// <param name="PullRequest">The pull request it squash-merged.</param>
+/// <param name="Warning">What still needs a person, such as a label GitHub wouldn't remove; otherwise null.</param>
+public sealed record MergeResult(Job Job, PullRequest PullRequest, string? Warning);
+
+/// <summary>
+///   A job <see cref="Pipeline.SyncAsync" /> ended because its pull request merged outside <c>job.cs</c>.
+/// </summary>
+/// <param name="Job">The job, now at Merged.</param>
+/// <param name="PullRequest">The number of the pull request that merged.</param>
+public sealed record EndedJob(Job Job, int PullRequest);
+
+/// <summary>
+///   What <see cref="Pipeline.SyncAsync" /> did: the jobs it ended before it stopped, and why it stopped early, if it did.
+/// </summary>
+/// <param name="Ended">The jobs it ended, in issue order.</param>
+/// <param name="ErrorCode">The failure that stopped it, or null when it finished.</param>
+/// <param name="Message">The failure's message, or null when it finished.</param>
+public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode, string? Message);
+
+/// <summary>
+///   Every decision about where a job is in the Pipeline: starting it, moving it, taking the next one from the queue,
+///   merging it and ending one a person merged. The only writer of <c>job.json</c>.
+/// </summary>
+/// <param name="folders">Where the jobs are kept.</param>
+/// <param name="config">The Workshop's settings.</param>
+/// <param name="issues">The repository's issues: the queue and the jobs' labels.</param>
+/// <param name="pulls">The repository's pull requests, for merging and syncing.</param>
+/// <param name="time">The clock for the history.</param>
+public sealed class Pipeline(
+	JobFolders folders,
+	WorkshopConfig config,
+	IIssueTracker issues,
+	IPullRequests pulls,
+	TimeProvider time)
+{
+	/// <summary>
+	///   Starts a job for an issue at Intake.
+	/// </summary>
+	/// <param name="issue">The issue's number.</param>
+	/// <param name="title">The issue's title.</param>
+	/// <returns>The new job, or <c>Job.AlreadyExists</c>: an issue gets one job, ever.</returns>
+	public Outcome<Job> Start(int issue, string title)
+	{
+		if (folders.For(issue).ReadJob().ErrorCode != "Job.NotFound")
+		{
+			return Outcome<Job>.Fail("Job.AlreadyExists", $"There's already a job for issue {issue}.");
+		}
+
+		Job job = Job.Start(issue, title);
+		Save(job);
+		return Outcome<Job>.Ok(job);
+	}
+
+	/// <summary>
+	///   Reads one job.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <returns>The job, or <c>Job.NotFound</c> or <c>JobFile.Unreadable</c>.</returns>
+	public Outcome<Job> Find(int issue)
+	{
+		return folders.For(issue).ReadJob();
+	}
+
+	/// <summary>
+	///   Lists every job.
+	/// </summary>
+	/// <returns>The jobs, in issue order.</returns>
+	public IReadOnlyList<Job> List()
+	{
+		return folders.ListJobs();
+	}
+
+	/// <summary>
+	///   Moves a job to another stage and gives its issue the label of whoever acts next.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="stage">The stage to move to.</param>
+	/// <param name="note">Why, kept in the job's history.</param>
+	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
+	/// <returns>The moved job, or why it didn't move: the job left as it was.</returns>
+	public async Task<Outcome<Job>> MoveAsync(int issue, JobStage stage, string? note, CancellationToken cancellationToken)
+	{
+		Outcome<Job> loaded = folders.For(issue).ReadJob();
+		if (loaded.Value is not Job job)
+		{
+			return loaded;
+		}
+
+		Outcome<Job> moved = job.MoveTo(stage, config.MaxBuildRounds, time.GetUtcNow(), note);
+		if (moved.Value is not Job next)
+		{
+			return moved;
+		}
+
+		// The labels change before the job is saved, so a failed GitHub call leaves the job where it was and the move
+		// can simply be run again.
+		Outcome<bool> labelled = await SyncLabelAsync(job.Stage, next.Stage, issue, cancellationToken)
+			.ConfigureAwait(false);
+		if (labelled.ErrorCode is not null)
+		{
+			return Fail<Job>(labelled.ErrorCode, labelled.Message);
+		}
+
+		Save(next);
+		return moved;
+	}
+
+	/// <summary>
+	///   Lists the issues labelled for the Workshop, oldest first, each with the job it already has.
+	/// </summary>
+	/// <param name="cancellationToken">Cancels the call to GitHub.</param>
+	/// <returns>The queue, or GitHub's failure.</returns>
+	public async Task<Outcome<IReadOnlyList<QueueEntry>>> QueueAsync(CancellationToken cancellationToken)
+	{
+		Outcome<IReadOnlyList<QueuedIssue>> queued =
+			await issues.ListQueuedAsync(config.Labels.Queue, cancellationToken).ConfigureAwait(false);
+		if (queued.Value is not IReadOnlyList<QueuedIssue> queue)
+		{
+			return Fail<IReadOnlyList<QueueEntry>>(queued.ErrorCode, queued.Message);
+		}
+
+		Dictionary<int, Job> jobs = folders.ListJobs().ToDictionary(job => job.Issue);
+		return Outcome<IReadOnlyList<QueueEntry>>.Ok(
+			[.. queue.Select(issue => new QueueEntry(issue, jobs.GetValueOrDefault(issue.Number)))]);
+	}
+
+	/// <summary>
+	///   Starts a job for the oldest queued issue that has none and isn't blocked, while fewer jobs than the concurrency
+	///   are active, and swaps the issue's queue label for the in-progress one.
+	/// </summary>
+	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
+	/// <returns>The new job, or <c>Queue.Full</c>, <c>Queue.Empty</c> or GitHub's failure, with no job started.</returns>
+	public async Task<Outcome<Job>> NextAsync(CancellationToken cancellationToken)
+	{
+		IReadOnlyList<Job> jobs = folders.ListJobs();
+		int active = jobs.Count(job => job.IsActive);
+		if (active >= config.Concurrency)
+		{
+			return Outcome<Job>.Fail(
+				"Queue.Full",
+				string.Create(CultureInfo.InvariantCulture, $"{active} job(s) active; concurrency is {config.Concurrency}."));
+		}
+
+		Outcome<IReadOnlyList<QueuedIssue>> queued =
+			await issues.ListQueuedAsync(config.Labels.Queue, cancellationToken).ConfigureAwait(false);
+		if (queued.Value is not IReadOnlyList<QueuedIssue> queue)
+		{
+			return Fail<Job>(queued.ErrorCode, queued.Message);
+		}
+
+		Dictionary<int, Job> started = jobs.ToDictionary(job => job.Issue);
+		List<QueuedIssue> unstarted = [.. queue.Where(issue => !started.ContainsKey(issue.Number))];
+		if (unstarted.FirstOrDefault(issue => !issue.IsBlocked) is not QueuedIssue oldest)
+		{
+			return Outcome<Job>.Fail("Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count));
+		}
+
+		// Added before the queue label is removed, so a failure between the two never leaves the issue with neither. No
+		// job is saved until both succeed, so `next` can simply be run again.
+		Outcome<bool> claimed = await issues.AddLabelAsync(oldest.Number, config.Labels.InProgress, cancellationToken)
+			.ConfigureAwait(false);
+		if (claimed.ErrorCode is null)
+		{
+			claimed = await issues.RemoveLabelAsync(oldest.Number, config.Labels.Queue, cancellationToken)
+				.ConfigureAwait(false);
+		}
+
+		if (claimed.ErrorCode is not null)
+		{
+			return Fail<Job>(claimed.ErrorCode, claimed.Message);
+		}
+
+		Job job = Job.Start(oldest.Number, oldest.Title);
+		Save(job);
+		return Outcome<Job>.Ok(job);
+	}
+
+	/// <summary>
+	///   Squash-merges an approved job's one open pull request, pinned to its branch's head and only once every check run
+	///   on it finished green, then moves the job to Merged and clears its label.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
+	/// <returns>
+	///   The merge, or why it didn't happen, with the job left at Approve: <c>Job.IllegalMove</c>,
+	///   <c>Merge.NoPullRequest</c>, <c>Merge.AmbiguousPullRequest</c>, <c>Merge.HeadNotCurrent</c>,
+	///   <c>Merge.NoChecks</c>, <c>Merge.ChecksPending</c>, <c>Merge.ChecksFailed</c> or GitHub's failure.
+	/// </returns>
+	public async Task<Outcome<MergeResult>> MergeAsync(int issue, CancellationToken cancellationToken)
+	{
+		Outcome<Job> loaded = folders.For(issue).ReadJob();
+		if (loaded.Value is not Job job)
+		{
+			return Fail<MergeResult>(loaded.ErrorCode, loaded.Message);
+		}
+
+		// Only an approved job may merge; checking the move first keeps every other job away from GitHub.
+		if (job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), null).Value is null)
+		{
+			return Outcome<MergeResult>.Fail("Job.IllegalMove", $"Job {issue} is at {job.Stage}; only an approved job merges.");
+		}
+
+		Outcome<PullRequest> found = await FindMergeablePullAsync(issue, cancellationToken).ConfigureAwait(false);
+		if (found.Value is not PullRequest pull)
+		{
+			return Fail<MergeResult>(found.ErrorCode, found.Message);
+		}
+
+		if (pull.Draft)
+		{
+			Outcome<bool> ready = await pulls.MarkReadyAsync(pull.Number, cancellationToken).ConfigureAwait(false);
+			if (ready.ErrorCode is not null)
+			{
+				return Fail<MergeResult>(ready.ErrorCode, ready.Message);
+			}
+		}
+
+		Outcome<bool> merged = await pulls.SquashMergeAsync(pull.Number, pull.HeadSha, cancellationToken).ConfigureAwait(false);
+		if (merged.ErrorCode is not null)
+		{
+			return Fail<MergeResult>(merged.ErrorCode, merged.Message);
+		}
+
+		string note = string.Create(CultureInfo.InvariantCulture, $"Squash-merged PR #{pull.Number}");
+
+		// The move was checked above, before anything reached GitHub.
+		Job done = job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), note).Value!;
+		Save(done);
+
+		// The pull request is merged whatever happens to the label, so a failure here is only reported.
+		Outcome<bool> cleared = await issues.RemoveLabelAsync(issue, config.Labels.InProgress, cancellationToken)
+			.ConfigureAwait(false);
+		string? warning = cleared.ErrorCode is null
+			? null
+			: $"Merged, but {config.Labels.InProgress} is still on the issue: {cleared.Message}";
+		return Outcome<MergeResult>.Ok(new MergeResult(done, pull, warning));
+	}
+
+	/// <summary>
+	///   Ends each active job whose pull request a person merged on GitHub: one on the job's branch, merged after the job
+	///   started, with none still open on it.
+	/// </summary>
+	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
+	/// <returns>
+	///   The jobs it ended, and the failure that stopped it, if one did. A job it couldn't end is left as it was, for the
+	///   next run.
+	/// </returns>
+	public async Task<SyncResult> SyncAsync(CancellationToken cancellationToken)
+	{
+		// A job with no history is still at intake and has no branch.
+		List<Job> waiting = [.. folders.ListJobs().Where(job => job.IsActive && job.History.Count > 0)];
+		List<EndedJob> ended = [];
+		if (waiting.Count == 0)
+		{
+			return new SyncResult(ended, null, null);
+		}
+
+		Outcome<IReadOnlyList<PullRequest>> listedOpen = await pulls.ListOpenAsync(cancellationToken).ConfigureAwait(false);
+		if (listedOpen.Value is not IReadOnlyList<PullRequest> open)
+		{
+			return Stopped(ended, listedOpen.ErrorCode, listedOpen.Message);
+		}
+
+		Outcome<IReadOnlyList<MergedPull>> listedMerged =
+			await pulls.ListMergedAsync(cancellationToken).ConfigureAwait(false);
+		if (listedMerged.Value is not IReadOnlyList<MergedPull> merged)
+		{
+			return Stopped(ended, listedMerged.ErrorCode, listedMerged.Message);
+		}
+
+		foreach (Job job in waiting)
+		{
+			if (open.Any(pull => IsJobBranch(pull.Branch, job.Issue))
+				|| merged.FirstOrDefault(pull => IsJobBranch(pull.Branch, job.Issue) && pull.MergedAt > job.History[0].At)
+					is not MergedPull done)
+			{
+				continue;
+			}
+
+			// The label goes before the job is saved, so a failed GitHub call leaves the job for the next run.
+			Outcome<bool> cleared = await SyncLabelAsync(job.Stage, JobStage.Merged, job.Issue, cancellationToken)
+				.ConfigureAwait(false);
+			if (cleared.ErrorCode is not null)
+			{
+				return Stopped(ended, cleared.ErrorCode, cleared.Message);
+			}
+
+			string note = string.Create(CultureInfo.InvariantCulture, $"PR #{done.Number} was merged outside job.cs");
+			Job recorded = job.RecordMerge(time.GetUtcNow(), note);
+			Save(recorded);
+			ended.Add(new EndedJob(recorded, done.Number));
+		}
+
+		return new SyncResult(ended, null, null);
+	}
+
+	// The job's one open pull request, once it shows its branch's head and every check run on that head finished green.
+	private async Task<Outcome<PullRequest>> FindMergeablePullAsync(int issue, CancellationToken cancellationToken)
+	{
+		Outcome<IReadOnlyList<PullRequest>> listed = await pulls.ListOpenAsync(cancellationToken).ConfigureAwait(false);
+		if (listed.Value is not IReadOnlyList<PullRequest> open)
+		{
+			return Fail<PullRequest>(listed.ErrorCode, listed.Message);
+		}
+
+		List<PullRequest> mine = [.. open.Where(pull => IsJobBranch(pull.Branch, issue))];
+		if (mine is not [PullRequest pull])
+		{
+			return mine.Count == 0
+				? Outcome<PullRequest>.Fail("Merge.NoPullRequest", $"No open pull request is on a branch of job {issue}.")
+				: Outcome<PullRequest>.Fail(
+					"Merge.AmbiguousPullRequest", $"{mine.Count} open pull requests are on branches of job {issue}.");
+		}
+
+		// Just after a push GitHub can still show the pull request's old head, whose checks are green.
+		Outcome<string> head = await pulls.GetBranchHeadAsync(pull.Branch, cancellationToken).ConfigureAwait(false);
+		if (head.Value is not string branchHead)
+		{
+			return Fail<PullRequest>(head.ErrorCode, head.Message);
+		}
+
+		if (branchHead != pull.HeadSha)
+		{
+			return Outcome<PullRequest>.Fail(
+				"Merge.HeadNotCurrent",
+				$"PR {pull.Number} still shows {pull.HeadSha}, but {pull.Branch} is at {branchHead}.");
+		}
+
+		Outcome<IReadOnlyList<CheckRun>> checks =
+			await pulls.ListCheckRunsAsync(pull.HeadSha, cancellationToken).ConfigureAwait(false);
+		if (checks.Value is not IReadOnlyList<CheckRun> runs)
+		{
+			return Fail<PullRequest>(checks.ErrorCode, checks.Message);
+		}
+
+		return JudgeChecks(runs, pull) is (string code, string message)
+			? Outcome<PullRequest>.Fail(code, message)
+			: Outcome<PullRequest>.Ok(pull);
+	}
+
+	private async Task<Outcome<bool>> SyncLabelAsync(
+		JobStage from, JobStage to, int issue, CancellationToken cancellationToken)
+	{
+		string? leaving = StageLabel(from);
+		string? entering = StageLabel(to);
+		if (leaving == entering)
+		{
+			return Outcome<bool>.Ok(true);
+		}
+
+		if (leaving is not null)
+		{
+			Outcome<bool> removed = await issues.RemoveLabelAsync(issue, leaving, cancellationToken).ConfigureAwait(false);
+			if (removed.ErrorCode is not null)
+			{
+				return removed;
+			}
+		}
+
+		return entering is null
+			? Outcome<bool>.Ok(true)
+			: await issues.AddLabelAsync(issue, entering, cancellationToken).ConfigureAwait(false);
+	}
+
+	// The label that tells people who has the issue: the Workshop, its author or a person. A finished job has none.
+	private string? StageLabel(JobStage stage)
+	{
+		return stage switch
+		{
+			JobStage.NeedsInfo => config.Labels.NeedsInfo,
+			JobStage.Escalated => config.Labels.NeedsHuman,
+			JobStage.Rejected or JobStage.Merged => null,
+			_ => config.Labels.InProgress,
+		};
+	}
+
+	// An issue gets one job, ever, so a queued issue that already has one is never picked up; say so, or a person who
+	// labels a rejected issue again sees an empty queue and no reason.
+	private string EmptyQueueMessage(IReadOnlyList<QueuedIssue> queue, Dictionary<int, Job> started, int blocked)
+	{
+		List<Job> withJob = [.. queue.Where(issue => started.ContainsKey(issue.Number)).Select(issue => started[issue.Number])];
+		string message = string.Create(
+			CultureInfo.InvariantCulture,
+			$"No open issue labelled {config.Labels.Queue} is ready for a job; {blocked} blocked");
+		if (withJob.Count > 0)
+		{
+			string named = string.Join(
+				", ",
+				withJob.Select(job => string.Create(CultureInfo.InvariantCulture, $"#{job.Issue} {job.Stage}")));
+			string verb = withJob.Count == 1 ? "has" : "have";
+			message += string.Create(CultureInfo.InvariantCulture, $"; {withJob.Count} already {verb} a job ({named})");
+			if (withJob.Any(job => job.Stage is JobStage.Rejected or JobStage.Merged))
+			{
+				message += ": an issue gets one job, so once its job has ended, file it again as a new issue";
+			}
+		}
+
+		return message + ".";
+	}
+
+	private static bool IsJobBranch(string branch, int issue)
+	{
+		string number = issue.ToString(CultureInfo.InvariantCulture);
+		return branch.StartsWith($"feature/{number}-", StringComparison.Ordinal)
+			|| branch.StartsWith($"fix/{number}-", StringComparison.Ordinal);
+	}
+
+	// A merge rests on GitHub's checks as well as the local gate, so every run must have finished green. Skipped and
+	// neutral runs count as green: GitHub's own required-check rule treats them so.
+	private static (string Code, string Message)? JudgeChecks(IReadOnlyList<CheckRun> runs, PullRequest pull)
+	{
+		if (runs.Count == 0)
+		{
+			return ("Merge.NoChecks", $"No check has run on {pull.HeadSha} (PR #{pull.Number}) yet.");
+		}
+
+		if (runs.Where(run => run.Status != "completed").Select(run => run.Name).ToList() is [_, ..] pending)
+		{
+			return ("Merge.ChecksPending", $"Still running on PR #{pull.Number}: {string.Join(", ", pending)}.");
+		}
+
+		List<string> failed =
+		[
+			.. runs.Where(run => run.Conclusion is not ("success" or "neutral" or "skipped")).Select(run => $"{run.Name} ({run.Conclusion})"),
+		];
+		return failed.Count > 0
+			? ("Merge.ChecksFailed", $"Failed on PR #{pull.Number}: {string.Join(", ", failed)}.")
+			: null;
+	}
+
+	// A failure from GitHub or the job's folder, passed on with its code. One with no code is GitHub's: the folder always
+	// gives one.
+	private static Outcome<T> Fail<T>(string? errorCode, string? message)
+	{
+		return Outcome<T>.Fail(errorCode ?? "GitHub.Failed", message ?? string.Empty);
+	}
+
+	private static SyncResult Stopped(List<EndedJob> ended, string? errorCode, string? message)
+	{
+		return new SyncResult(ended, errorCode ?? "GitHub.Failed", message ?? string.Empty);
+	}
+
+	private void Save(Job job)
+	{
+		folders.For(job.Issue).WriteJob(job);
+	}
+}
