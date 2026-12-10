@@ -27,9 +27,9 @@ if (config.Value is not WorkshopConfig settings)
 	return 1;
 }
 
-JobStore store = new(Path.Combine(root.FullName, "factory", "jobs"));
+JobFolders folders = new(root.FullName);
 ProcessCommandRunner gh = new("gh");
 GhIssueTracker issues = new(gh);
 GhPullRequests pulls = new(gh);
-return await new JobCli(store, settings, issues, pulls, TimeProvider.System, Console.Out, Console.Error)
+return await new JobCli(folders, settings, issues, pulls, TimeProvider.System, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

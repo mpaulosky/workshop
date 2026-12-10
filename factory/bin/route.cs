@@ -5,6 +5,7 @@
 // tests cover it; this file only finds the repository and wires it up.
 using Workshop;
 using Workshop.Config;
+using Workshop.Jobs;
 using Workshop.Routing;
 
 DirectoryInfo? root = new(Environment.CurrentDirectory);
@@ -27,5 +28,5 @@ if (config.Value is not WorkshopConfig settings)
 	return 1;
 }
 
-return await new RouteCli(Path.Combine(root.FullName, "factory", "jobs"), settings.Routing, Console.Out, Console.Error)
+return await new RouteCli(new JobFolders(root.FullName), settings.Routing, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

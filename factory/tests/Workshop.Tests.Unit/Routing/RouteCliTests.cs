@@ -8,6 +8,7 @@
 // =============================================
 
 using Workshop.Config;
+using Workshop.Jobs;
 using Workshop.Routing;
 
 namespace Workshop.Tests.Unit.Routing;
@@ -17,23 +18,23 @@ public sealed class RouteCliTests : IDisposable
 	private static readonly ReviewRouting Routing =
 		new(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku");
 
-	private readonly TempDirectory _jobs = new();
+	private readonly TempDirectory _root = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
 	private readonly RouteCli _cli;
 
 	public RouteCliTests()
 	{
-		_cli = new RouteCli(_jobs.Path, Routing, _output, _error);
+		_cli = new RouteCli(new JobFolders(_root.Path), Routing, _output, _error);
 	}
 
-	private string JobFolder => Path.Combine(_jobs.Path, "42");
+	private string JobFolder => Path.Combine(_root.Path, "factory", "jobs", "42");
 
 	public void Dispose()
 	{
 		_output.Dispose();
 		_error.Dispose();
-		_jobs.Dispose();
+		_root.Dispose();
 	}
 
 	[Fact]
@@ -62,20 +63,35 @@ public sealed class RouteCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(1);
-		_error.ToString().Should().Contain("Route.NoIntake");
+		_error.ToString().Should().StartWith("JobFile.Missing:").And.Contain("intake.json");
 	}
 
 	[Theory]
 	[InlineData("not json")]
 	[InlineData("null")]
+	[InlineData("""{ "risk": 0, "surfaces": [] }""")]
+	public async Task RunAsync_IntakeThatIsntJson_IsRefusedWithUnreadable(string intake)
+	{
+		// Arrange
+		await WriteIntakeAsync(intake);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("JobFile.Unreadable:").And.Contain("intake.json");
+		File.Exists(Path.Combine(JobFolder, "route.json")).Should().BeFalse();
+	}
+
+	[Theory]
 	[InlineData("""{ "surfaces": [] }""")]
 	[InlineData("""{ "risk": "extreme", "surfaces": [] }""")]
 	[InlineData("""{ "risk": "low" }""")]
 	[InlineData("""{ "risk": "low", "surfaces": ["database"] }""")]
-	[InlineData("""{ "risk": 0, "surfaces": [] }""")]
 	[InlineData("""{ "risk": " 1", "surfaces": [] }""")]
 	[InlineData("""{ "risk": "low", "surfaces": [null] }""")]
-	public async Task RunAsync_UnreadableTriage_IsRefusedAndWritesNoRoute(string intake)
+	public async Task RunAsync_IntakeWithoutRiskOrSurfaces_IsRefusedAndWritesNoRoute(string intake)
 	{
 		// Arrange
 		await WriteIntakeAsync(intake);

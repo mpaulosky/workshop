@@ -73,21 +73,21 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
-	public void Render_JobFiles_ShowTheGateAndEachReviewersVerdict()
+	public void Render_Answers_ShowTheGateAndEachReviewersVerdict()
 	{
 		// Arrange
 		Job job = Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review,
 			JobStage.Approve);
-		JobFile[] files =
+		JobAnswer[] answers =
 		[
-			new("gate.json", """{ "issue": 42, "passed": true, "failures": [] }"""),
-			new("review-code.json", """{ "issue": 42, "reviewer": "code", "verdict": "pass", "findings": [] }"""),
-			new("review-security.json", """{ "issue": 42, "reviewer": "security", "verdict": "changes" }"""),
-			new("approval.json", """{ "issue": 42, "decision": "escalate" }"""),
+			new("gate", "gate", "pass"),
+			new("review-code", "code", "pass"),
+			new("review-security", "security", "changes"),
+			new("approval", "approver", "escalate"),
 		];
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(job, files: files)], s_start, live: false);
+		string html = DashboardPage.Render([Dashboard(job, answers: answers)], s_start, live: false);
 
 		// Assert
 		html.Should().Contain("""<span class="chip good" data-verdict="gate">gate pass</span>""")
@@ -97,21 +97,23 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
-	public void Render_FailedGateOrUnreadableAnswer_ShowsAsAStop()
+	public void Render_FailedGateOrUnreadableFile_ShowsAsAStop()
 	{
 		// Arrange
-		JobFile[] files =
+		JobAnswer[] answers =
 		[
-			new("gate.json", """{ "issue": 42, "passed": false }"""),
-			new("review-code.json", "not json"),
+			new("gate", "gate", "fail"),
+			new("review-code", "code", null),
+			new("cost", "cost", null),
 		];
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(Job.Start(42, "x"), files: files)], s_start, live: false);
+		string html = DashboardPage.Render([Dashboard(Job.Start(42, "x"), answers: answers)], s_start, live: false);
 
 		// Assert
 		html.Should().Contain("""<span class="chip stop" data-verdict="gate">gate fail</span>""")
-			.And.Contain("""<span class="chip stop" data-verdict="review-code">code ?</span>""");
+			.And.Contain("""<span class="chip stop" data-verdict="review-code">code unreadable</span>""")
+			.And.Contain("""<span class="chip stop" data-verdict="cost">cost unreadable</span>""");
 	}
 
 	[Fact]
@@ -270,9 +272,10 @@ public sealed class DashboardPageTests
 		html.Should().Contain("No jobs yet").And.Contain("""<dd data-total="average">—</dd>""");
 	}
 
-	private static DashboardJob Dashboard(Job job, JobCost? cost = null, IReadOnlyList<JobFile>? files = null)
+	private static DashboardJob Dashboard(
+		Job job, JobCost? cost = null, IReadOnlyList<JobFile>? files = null, IReadOnlyList<JobAnswer>? answers = null)
 	{
-		return new DashboardJob(job, cost, files ?? []);
+		return new DashboardJob(job, cost, files ?? [], answers ?? []);
 	}
 
 	// The column's markup, from its opening tag to the next column's.

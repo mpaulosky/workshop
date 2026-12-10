@@ -24,16 +24,16 @@ public sealed class JobCliTests : IDisposable
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
 	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
-	private readonly JobStore _store;
+	private readonly JobFolders _jobs;
 	private readonly JobCli _cli;
 
 	public JobCliTests()
 	{
-		_store = new JobStore(_folder.Path);
+		_jobs = new JobFolders(_folder.Path);
 		_issues.AddLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
-		_cli = new JobCli(_store, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon), _output, _error);
+		_cli = new JobCli(_jobs, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon), _output, _error);
 	}
 
 	public void Dispose()
@@ -53,7 +53,7 @@ public sealed class JobCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		_store.Load(42).Value.Should().BeEquivalentTo(new { Title = "Add User search", Stage = JobStage.Intake });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Title = "Add User search", Stage = JobStage.Intake });
 	}
 
 	[Fact]
@@ -81,7 +81,7 @@ public sealed class JobCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		_store.Load(42).Value.Should().BeEquivalentTo(new
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new
 		{
 			Stage = JobStage.Spec,
 			History = new[] { new JobEvent(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted") },
@@ -102,7 +102,7 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain(errorCode);
-		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
 	}
 
 	[Fact]
@@ -170,7 +170,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_Queue_PrintsEachQueuedIssueWithItsJobStageOrWaiting()
 	{
 		// Arrange
-		_store.Save(Job.Start(7, "Fix sign-out") with { Stage = JobStage.Build });
+		Save(Job.Start(7, "Fix sign-out") with { Stage = JobStage.Build });
 		Queue(new QueuedIssue(7, "Fix sign-out"), new QueuedIssue(12, "Add User search"));
 
 		// Act
@@ -185,7 +185,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_QueueWithABlockedIssue_MarksItBlockedUnlessItHasAJob()
 	{
 		// Arrange
-		_store.Save(Job.Start(7, "Fix sign-out") with { Stage = JobStage.Build });
+		Save(Job.Start(7, "Fix sign-out") with { Stage = JobStage.Build });
 		Queue(new QueuedIssue(7, "Fix sign-out", IsBlocked: true), new QueuedIssue(12, "Add User search", IsBlocked: true));
 
 		// Act
@@ -215,7 +215,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_Next_StartsTheOldestIssueWithoutAJobAndPrintsIt()
 	{
 		// Arrange
-		_store.Save(Job.Start(3, "Old") with { Stage = JobStage.Merged });
+		Save(Job.Start(3, "Old") with { Stage = JobStage.Merged });
 		Queue(new QueuedIssue(3, "Old"), new QueuedIssue(7, "Fix sign-out"), new QueuedIssue(12, "Add User search"));
 
 		// Act
@@ -224,8 +224,8 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be($"7{Environment.NewLine}");
-		_store.Load(7).Value.Should().BeEquivalentTo(new { Title = "Fix sign-out", Stage = JobStage.Intake });
-		_store.Load(12).ErrorCode.Should().Be("Job.NotFound");
+		_jobs.For(7).ReadJob().Value.Should().BeEquivalentTo(new { Title = "Fix sign-out", Stage = JobStage.Intake });
+		_jobs.For(12).ReadJob().ErrorCode.Should().Be("Job.NotFound");
 	}
 
 	[Fact]
@@ -240,7 +240,7 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be($"12{Environment.NewLine}");
-		_store.Load(7).ErrorCode.Should().Be("Job.NotFound");
+		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
 		await _issues.DidNotReceive().RemoveLabelAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>());
 	}
 
@@ -264,7 +264,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_NextWithAnActiveJobAtConcurrencyOne_IsRefusedAsQueueFull(JobStage stage)
 	{
 		// Arrange
-		_store.Save(Job.Start(3, "Busy") with { Stage = stage });
+		Save(Job.Start(3, "Busy") with { Stage = stage });
 		Queue(new QueuedIssue(7, "Fix sign-out"));
 
 		// Act
@@ -273,7 +273,7 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("Queue.Full");
-		_store.Load(7).ErrorCode.Should().Be("Job.NotFound");
+		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
 	}
 
 	[Theory]
@@ -284,12 +284,12 @@ public sealed class JobCliTests : IDisposable
 		// Arrange
 		for (int issue = 1; issue <= active; issue++)
 		{
-			_store.Save(Job.Start(issue, "Busy") with { Stage = JobStage.Build });
+			Save(Job.Start(issue, "Busy") with { Stage = JobStage.Build });
 		}
 
 		Queue(new QueuedIssue(7, "Fix sign-out"));
 		JobCli cli = new(
-			_store, s_config with { Concurrency = 2 }, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon),
+			_jobs, s_config with { Concurrency = 2 }, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon),
 			_output, _error);
 
 		// Act
@@ -303,7 +303,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_NextWhileAJobWaitsForInformation_StartsTheNextIssue()
 	{
 		// Arrange
-		_store.Save(Job.Start(3, "Unclear") with { Stage = JobStage.NeedsInfo });
+		Save(Job.Start(3, "Unclear") with { Stage = JobStage.NeedsInfo });
 		Queue(new QueuedIssue(3, "Unclear"), new QueuedIssue(7, "Fix sign-out"));
 
 		// Act
@@ -318,7 +318,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_NextWithNothingWaiting_IsRefusedAsQueueEmpty()
 	{
 		// Arrange
-		_store.Save(Job.Start(3, "Unclear") with { Stage = JobStage.NeedsInfo });
+		Save(Job.Start(3, "Unclear") with { Stage = JobStage.NeedsInfo });
 		Queue(new QueuedIssue(3, "Unclear"));
 
 		// Act
@@ -338,7 +338,7 @@ public sealed class JobCliTests : IDisposable
 		bool ended)
 	{
 		// Arrange
-		_store.Save(Job.Start(500, "Add User search") with { Stage = stage });
+		Save(Job.Start(500, "Add User search") with { Stage = stage });
 		Queue(new QueuedIssue(500, "Add User search"), new QueuedIssue(7, "Fix sign-out", IsBlocked: true));
 
 		// Act
@@ -375,7 +375,7 @@ public sealed class JobCliTests : IDisposable
 		JobStage from, string stage, string removed, string added)
 	{
 		// Arrange
-		_store.Save(Job.Start(42, "Add User search") with { Stage = from });
+		Save(Job.Start(42, "Add User search") with { Stage = from });
 
 		// Act
 		int exitCode = await _cli.RunAsync(["move", "42", stage], TestContext.Current.CancellationToken);
@@ -390,7 +390,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_MoveToRejected_ClearsTheInProgressLabel()
 	{
 		// Arrange
-		_store.Save(Job.Start(42, "Add User search"));
+		Save(Job.Start(42, "Add User search"));
 
 		// Act
 		int exitCode = await _cli.RunAsync(["move", "42", "rejected"], TestContext.Current.CancellationToken);
@@ -428,7 +428,7 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("GitHub.Failed: HTTP 403");
-		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
 	}
 
 	[Fact]
@@ -465,12 +465,17 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("GitHub.Failed: HTTP 403");
-		_store.Load(7).ErrorCode.Should().Be("Job.NotFound");
+		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
 	}
 
 	private void Queue(params QueuedIssue[] issues)
 	{
 		_issues.ListQueuedAsync("workshop", Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<QueuedIssue>>.Ok(issues));
+	}
+
+	private void Save(Job job)
+	{
+		_jobs.For(job.Issue).WriteJob(job);
 	}
 }

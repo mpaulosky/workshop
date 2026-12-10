@@ -27,13 +27,13 @@ public sealed class JobCliMergeTests : IDisposable
 	private readonly StringWriter _error = new();
 	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
 	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
-	private readonly JobStore _store;
+	private readonly JobFolders _jobs;
 	private readonly JobCli _cli;
 
 	public JobCliMergeTests()
 	{
-		_store = new JobStore(_folder.Path);
-		_cli = new JobCli(_store, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), _output, _error);
+		_jobs = new JobFolders(_folder.Path);
+		_cli = new JobCli(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), _output, _error);
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
 		_pulls.GetBranchHeadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(Head));
@@ -78,7 +78,7 @@ public sealed class JobCliMergeTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Merged });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Merged });
 		_error.ToString().Should().Contain("workshop:in-progress").And.Contain("HTTP 502");
 	}
 
@@ -86,7 +86,7 @@ public sealed class JobCliMergeTests : IDisposable
 	public async Task RunAsync_MergeJobNotAtApprove_IsRefusedWithoutCallingGitHub()
 	{
 		// Arrange
-		_store.Save(new Job(42, "Add User search", JobStage.Review, 1, []));
+		Save(new Job(42, "Add User search", JobStage.Review, 1, []));
 
 		// Act
 		int exitCode = await _cli.RunAsync(["merge", "42"], TestContext.Current.CancellationToken);
@@ -166,7 +166,7 @@ public sealed class JobCliMergeTests : IDisposable
 		_error.ToString().Should().Contain(errorCode);
 		await _pulls.DidNotReceive().SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
 		await _pulls.DidNotReceive().MarkReadyAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
-		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
 	}
 
 	[Theory]
@@ -187,7 +187,7 @@ public sealed class JobCliMergeTests : IDisposable
 		exitCode.Should().Be(0);
 		await _pulls.Received(readyCalls).MarkReadyAsync(7, Arg.Any<CancellationToken>());
 		await _pulls.Received(1).SquashMergeAsync(7, Head, Arg.Any<CancellationToken>());
-		_store.Load(42).Value.Should().BeEquivalentTo(new
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new
 		{
 			Stage = JobStage.Merged,
 			History = new[] { new JobEvent(JobStage.Approve, JobStage.Merged, FixedTime.Noon, "Squash-merged PR #7") },
@@ -211,7 +211,7 @@ public sealed class JobCliMergeTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("GitHub.Failed: Head branch was modified (HTTP 409)");
-		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
 	}
 
 	[Theory]
@@ -236,7 +236,7 @@ public sealed class JobCliMergeTests : IDisposable
 		_error.ToString().Should().Contain(errorCode);
 		await _pulls.DidNotReceive().ListCheckRunsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
 		await _pulls.DidNotReceive().SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
-		_store.Load(42).Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
 	}
 
 	public static TheoryData<CheckRun[], string> UnmergeableChecks()
@@ -252,7 +252,7 @@ public sealed class JobCliMergeTests : IDisposable
 
 	private void AtApprove()
 	{
-		_store.Save(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, []));
 	}
 
 	private void Green()
@@ -270,5 +270,10 @@ public sealed class JobCliMergeTests : IDisposable
 	{
 		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok(runs));
+	}
+
+	private void Save(Job job)
+	{
+		_jobs.For(job.Issue).WriteJob(job);
 	}
 }

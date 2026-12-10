@@ -18,7 +18,7 @@ namespace Workshop.Jobs;
 /// <summary>
 ///   The commands of <c>factory/bin/job.cs</c>, the only writer of <c>job.json</c>.
 /// </summary>
-/// <param name="store">Where the jobs are kept.</param>
+/// <param name="folders">Where the jobs are kept.</param>
 /// <param name="config">The Workshop's settings.</param>
 /// <param name="issues">The repository's issues: the queue and the jobs' labels.</param>
 /// <param name="pulls">The repository's pull requests, for <c>merge</c> and <c>sync</c>.</param>
@@ -26,7 +26,7 @@ namespace Workshop.Jobs;
 /// <param name="output">Where results go.</param>
 /// <param name="error">Where refusals and usage go.</param>
 public sealed class JobCli(
-	JobStore store,
+	JobFolders folders,
 	WorkshopConfig config,
 	IIssueTracker issues,
 	IPullRequests pulls,
@@ -83,12 +83,12 @@ public sealed class JobCli(
 
 	private int New(int issue, string title)
 	{
-		if (store.Load(issue).Value is not null)
+		if (folders.For(issue).ReadJob().ErrorCode != "Job.NotFound")
 		{
 			return Refuse("Job.AlreadyExists", $"There's already a job for issue {issue}.");
 		}
 
-		store.Save(Job.Start(issue, title));
+		Save(Job.Start(issue, title));
 		return Succeeded;
 	}
 
@@ -100,7 +100,7 @@ public sealed class JobCli(
 			return Refuse("Job.UnknownStage", $"There's no stage called '{stageName}'.");
 		}
 
-		Outcome<Job> loaded = store.Load(issue);
+		Outcome<Job> loaded = folders.For(issue).ReadJob();
 		if (loaded.Value is not Job job)
 		{
 			return Refuse(loaded);
@@ -121,7 +121,7 @@ public sealed class JobCli(
 			return Refuse(labelled.ErrorCode, labelled.Message ?? string.Empty);
 		}
 
-		store.Save(next);
+		Save(next);
 		return Succeeded;
 	}
 
@@ -170,7 +170,7 @@ public sealed class JobCli(
 			return Refuse(queued.ErrorCode ?? "GitHub.Failed", queued.Message ?? string.Empty);
 		}
 
-		Dictionary<int, Job> jobs = store.List().ToDictionary(job => job.Issue);
+		Dictionary<int, Job> jobs = folders.ListJobs().ToDictionary(job => job.Issue);
 		foreach (QueuedIssue issue in queue)
 		{
 			string status = jobs.TryGetValue(issue.Number, out Job? job) ? job.Stage.ToString()
@@ -185,7 +185,7 @@ public sealed class JobCli(
 
 	private async Task<int> NextAsync(CancellationToken cancellationToken)
 	{
-		IReadOnlyList<Job> jobs = store.List();
+		IReadOnlyList<Job> jobs = folders.ListJobs();
 		int active = jobs.Count(job => job.IsActive);
 		if (active >= config.Concurrency)
 		{
@@ -242,7 +242,7 @@ public sealed class JobCli(
 			return Refuse(claimed.ErrorCode, claimed.Message ?? string.Empty);
 		}
 
-		store.Save(Job.Start(oldest.Number, oldest.Title));
+		Save(Job.Start(oldest.Number, oldest.Title));
 		await output.WriteLineAsync(oldest.Number.ToString(CultureInfo.InvariantCulture).AsMemory(), cancellationToken)
 			.ConfigureAwait(false);
 		return Succeeded;
@@ -250,7 +250,7 @@ public sealed class JobCli(
 
 	private async Task<int> MergeAsync(int issue, CancellationToken cancellationToken)
 	{
-		Outcome<Job> loaded = store.Load(issue);
+		Outcome<Job> loaded = folders.For(issue).ReadJob();
 		if (loaded.Value is not Job job)
 		{
 			return Refuse(loaded);
@@ -321,7 +321,7 @@ public sealed class JobCli(
 		Outcome<Job> moved = job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), note);
 
 		// The move was checked above, before anything reached GitHub.
-		store.Save(moved.Value!);
+		Save(moved.Value!);
 
 		// The pull request is merged whatever happens to the label, so a failure here is only reported.
 		Outcome<bool> cleared = await issues.RemoveLabelAsync(issue, config.Labels.InProgress, cancellationToken)
@@ -344,7 +344,7 @@ public sealed class JobCli(
 	private async Task<int> SyncAsync(CancellationToken cancellationToken)
 	{
 		// A job with no history is still at intake and has no branch.
-		List<Job> waiting = [.. store.List().Where(job => job.IsActive && job.History.Count > 0)];
+		List<Job> waiting = [.. folders.ListJobs().Where(job => job.IsActive && job.History.Count > 0)];
 		if (waiting.Count == 0)
 		{
 			return Succeeded;
@@ -381,7 +381,7 @@ public sealed class JobCli(
 			}
 
 			string note = string.Create(CultureInfo.InvariantCulture, $"PR #{done.Number} was merged outside job.cs");
-			store.Save(job.RecordMerge(time.GetUtcNow(), note));
+			Save(job.RecordMerge(time.GetUtcNow(), note));
 			await output.WriteLineAsync(
 				string.Create(CultureInfo.InvariantCulture, $"MERGED {job.Issue} PR {done.Number}").AsMemory(),
 				cancellationToken).ConfigureAwait(false);
@@ -422,7 +422,7 @@ public sealed class JobCli(
 
 	private int Show(int issue)
 	{
-		Outcome<Job> loaded = store.Load(issue);
+		Outcome<Job> loaded = folders.For(issue).ReadJob();
 		if (loaded.Value is not Job job)
 		{
 			return Refuse(loaded);
@@ -434,7 +434,7 @@ public sealed class JobCli(
 
 	private int List()
 	{
-		foreach (Job job in store.List())
+		foreach (Job job in folders.ListJobs())
 		{
 			output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{job.Issue}\t{job.Stage}\t{job.Round}\t{job.Title}"));
 		}
@@ -457,5 +457,10 @@ public sealed class JobCli(
 	{
 		error.WriteLine(Usage);
 		return BadArguments;
+	}
+
+	private void Save(Job job)
+	{
+		folders.For(job.Issue).WriteJob(job);
 	}
 }

@@ -14,6 +14,7 @@ using System.Text;
 using System.Text.Json;
 
 using Workshop.Costs;
+using Workshop.Gates;
 using Workshop.Jobs;
 
 namespace Workshop.Dashboards;
@@ -49,8 +50,6 @@ public sealed class DashboardCli(
 	private static readonly TimeSpan TabWindow = TimeSpan.FromSeconds(90);
 
 	private DateTimeOffset? _lastPageLoad;
-
-	private string JobsFolder => Path.Combine(repositoryRoot, "factory", "jobs");
 
 	/// <summary>
 	///   Writes or serves the page.
@@ -100,15 +99,16 @@ public sealed class DashboardCli(
 	///   Reads every job's <c>job.json</c>, its <c>cost.json</c> and its other Markdown and JSON files.
 	/// </summary>
 	/// <param name="cancellationToken">Stops the reads.</param>
-	/// <returns>The jobs, as <see cref="JobStore.List" /> orders them.</returns>
+	/// <returns>The jobs, as <see cref="JobFolders.ListJobs" /> orders them.</returns>
 	public async Task<IReadOnlyList<DashboardJob>> LoadAsync(CancellationToken cancellationToken)
 	{
 		List<DashboardJob> jobs = [];
-		foreach (Job job in new JobStore(JobsFolder).List())
+		JobFolders folders = new(repositoryRoot);
+		foreach (Job job in folders.ListJobs())
 		{
-			string folder = Path.Combine(JobsFolder, job.Issue.ToString(CultureInfo.InvariantCulture));
+			JobFolder folder = folders.For(job.Issue);
 			List<JobFile> files = [];
-			foreach (string path in Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal))
+			foreach (string path in Directory.EnumerateFiles(folder.Path).Order(StringComparer.Ordinal))
 			{
 				string name = Path.GetFileName(path);
 				if (name == "job.json" || Path.GetExtension(name) is not (".json" or ".md"))
@@ -120,8 +120,8 @@ public sealed class DashboardCli(
 				files.Add(new JobFile(name, text.Length > MaxFileLength ? $"{text[..MaxFileLength]}\n… (cut)" : text));
 			}
 
-			JobFile? cost = files.Find(file => file.Name == "cost.json");
-			jobs.Add(new DashboardJob(job, cost is null ? null : ReadCost(cost.Text), files));
+			Outcome<JobCost> cost = folder.ReadCost();
+			jobs.Add(new DashboardJob(job, cost.Value, files, Answers(folder, cost)));
 		}
 
 		return jobs;
@@ -130,8 +130,9 @@ public sealed class DashboardCli(
 	private async Task<int> WriteAsync(CancellationToken cancellationToken)
 	{
 		IReadOnlyList<DashboardJob> jobs = await LoadAsync(cancellationToken).ConfigureAwait(false);
-		Directory.CreateDirectory(JobsFolder);
-		string page = Path.Combine(JobsFolder, "dashboard.html");
+		JobFolders folders = new(repositoryRoot);
+		Directory.CreateDirectory(folders.Root);
+		string page = folders.DashboardPath;
 		await File.WriteAllTextAsync(page, DashboardPage.Render(jobs, time.GetUtcNow(), live: false), cancellationToken)
 			.ConfigureAwait(false);
 		await output.WriteLineAsync($"DASHBOARD {page}".AsMemory(), cancellationToken).ConfigureAwait(false);
@@ -288,16 +289,33 @@ public sealed class DashboardCli(
 		return 2;
 	}
 
-	// An unreadable cost.json leaves the job without a cost, as before cost.cs runs.
-	private static JobCost? ReadCost(string json)
+	// Each saved answer in Pipeline order, then the cost. A file that isn't there yet has no answer; one that can't be
+	// read is an answer without a verdict, so the board shows it instead of hiding it.
+	private static List<JobAnswer> Answers(JobFolder folder, Outcome<JobCost> cost)
 	{
-		try
+		List<JobAnswer> answers = [];
+		Outcome<GateReport> gate = folder.ReadGate();
+		if (gate.ErrorCode != "JobFile.Missing")
 		{
-			return JsonSerializer.Deserialize(json, WorkshopJson.Default.JobCost);
+			answers.Add(new JobAnswer("gate", "gate", gate.Value is GateReport report ? report.Passed ? "pass" : "fail" : null));
 		}
-		catch (JsonException)
+
+		foreach (ReviewAnswer review in folder.ReadReviews())
 		{
-			return null;
+			answers.Add(new JobAnswer($"review-{review.Reviewer}", review.Reviewer, review.Review.Value?.Verdict));
 		}
+
+		Outcome<Approval> approval = folder.ReadApproval();
+		if (approval.ErrorCode != "JobFile.Missing")
+		{
+			answers.Add(new JobAnswer("approval", "approver", approval.Value?.Decision));
+		}
+
+		if (cost.ErrorCode is string code && code != "JobFile.Missing")
+		{
+			answers.Add(new JobAnswer("cost", "cost", null));
+		}
+
+		return answers;
 	}
 }

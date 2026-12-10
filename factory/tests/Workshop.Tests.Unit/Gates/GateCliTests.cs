@@ -143,6 +143,24 @@ public sealed class GateCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_IntakeThatIsntJson_IsRefusedWithUnreadable()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+		Directory.CreateDirectory(JobFolder);
+		await File.WriteAllTextAsync(Path.Combine(JobFolder, "intake.json"), "not json", TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("JobFile.Unreadable:").And.Contain("intake.json");
+		File.Exists(Path.Combine(JobFolder, "gate.json")).Should().BeFalse();
+	}
+
+	[Fact]
 	public async Task RunAsync_NoWorktree_IsRefused()
 	{
 		// Arrange
@@ -261,7 +279,6 @@ public sealed class GateCliTests : IDisposable
 	[Theory]
 	[InlineData("""{ "kind": "test-fix" }""", true)]
 	[InlineData("""{ "kind": "feature" }""", false)]
-	[InlineData("not json", false)]
 	public async Task RunAsync_IntakeKind_IsReadFromTheJobsIntake(string intake, bool kindViolated)
 	{
 		// Arrange
@@ -283,6 +300,7 @@ public sealed class GateCliTests : IDisposable
 	[InlineData("""{ "kind": "feature", "surfaces": ["ui"] }""", false)]
 	[InlineData("""{ "kind": "feature", "surfaces": ["security"] }""", true)]
 	[InlineData("""{ "kind": "feature" }""", true)]
+	[InlineData("""{ "kind": "feature", "surfaces": ["ui", "uj"] }""", true)]
 	public async Task RunAsync_IntakeSurfaces_DecideWhetherABaselineMayChange(string intake, bool snapshotChanged)
 	{
 		// Arrange

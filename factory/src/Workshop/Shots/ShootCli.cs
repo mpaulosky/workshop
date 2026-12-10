@@ -13,6 +13,7 @@ using System.Text.Json;
 using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
+using Workshop.Jobs;
 
 namespace Workshop.Shots;
 
@@ -64,7 +65,8 @@ public sealed class ShootCli(
 			return BadArguments;
 		}
 
-		string worktree = Path.Combine(repositoryRoot, ".worktrees", text);
+		JobFolder folder = new JobFolders(repositoryRoot).For(issue);
+		string worktree = folder.Worktree;
 		if (!Directory.Exists(worktree))
 		{
 			return await RefuseAsync("Shoot.NoWorktree", $"There's no worktree at {worktree}.", cancellationToken)
@@ -72,7 +74,7 @@ public sealed class ShootCli(
 		}
 
 		// Shots from an earlier round must never outlive a run, so the reviewer sees only this head's.
-		string shotsFolder = Path.Combine(repositoryRoot, "factory", "jobs", text, "shots");
+		string shotsFolder = folder.ShotsFolder;
 		if (Directory.Exists(shotsFolder))
 		{
 			Directory.Delete(shotsFolder, recursive: true);

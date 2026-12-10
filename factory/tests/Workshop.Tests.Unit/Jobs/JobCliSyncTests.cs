@@ -27,13 +27,13 @@ public sealed class JobCliSyncTests : IDisposable
 	private readonly StringWriter _error = new();
 	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
 	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
-	private readonly JobStore _store;
+	private readonly JobFolders _jobs;
 	private readonly JobCli _cli;
 
 	public JobCliSyncTests()
 	{
-		_store = new JobStore(_folder.Path);
-		_cli = new JobCli(_store, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), _output, _error);
+		_jobs = new JobFolders(_folder.Path);
+		_cli = new JobCli(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), _output, _error);
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
 		Open();
@@ -62,7 +62,7 @@ public sealed class JobCliSyncTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		Job job = _store.Load(42).Value!;
+		Job job = _jobs.For(42).ReadJob().Value!;
 		job.Stage.Should().Be(JobStage.Merged);
 		job.IsActive.Should().BeFalse();
 		job.History[^1].Should().Be(new JobEvent(stage, JobStage.Merged, FixedTime.Noon, "PR #7 was merged outside job.cs"));
@@ -85,7 +85,7 @@ public sealed class JobCliSyncTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		_store.Load(42).Value!.Stage.Should().Be(JobStage.Escalated);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Escalated);
 		_issues.ReceivedCalls().Should().BeEmpty();
 	}
 
@@ -101,7 +101,7 @@ public sealed class JobCliSyncTests : IDisposable
 		await _cli.RunAsync(["sync"], TestContext.Current.CancellationToken);
 
 		// Assert
-		_store.Load(42).Value!.Stage.Should().Be(JobStage.Escalated);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Escalated);
 	}
 
 	[Fact]
@@ -133,7 +133,7 @@ public sealed class JobCliSyncTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("HTTP 502");
-		_store.Load(42).Value!.Stage.Should().Be(JobStage.Escalated);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Escalated);
 	}
 
 	[Fact]
@@ -150,12 +150,12 @@ public sealed class JobCliSyncTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Contain("GitHub.Failed");
-		_store.Load(42).Value!.Stage.Should().Be(JobStage.Escalated);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Escalated);
 	}
 
 	private void At(JobStage stage)
 	{
-		_store.Save(new Job(42, "Sign out", stage, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)]));
+		Save(new Job(42, "Sign out", stage, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)]));
 	}
 
 	private void Open(params PullRequest[] pulls)
@@ -166,5 +166,10 @@ public sealed class JobCliSyncTests : IDisposable
 	private void Merged(params MergedPull[] pulls)
 	{
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok(pulls));
+	}
+
+	private void Save(Job job)
+	{
+		_jobs.For(job.Issue).WriteJob(job);
 	}
 }

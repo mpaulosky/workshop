@@ -232,7 +232,7 @@ public static class DashboardPage
 			<span class="feature">{Encode(job.Title)}</span>
 
 			""");
-		string[] chips = [.. Verdicts(dashboardJob.Files)];
+		string[] chips = [.. Verdicts(dashboardJob.Answers)];
 		if (chips.Length > 0)
 		{
 			html.Append("<span class=\"chips\">").AppendJoin(string.Empty, chips).Append("</span>\n");
@@ -245,63 +245,19 @@ public static class DashboardPage
 			""");
 	}
 
-	// The gate first, then each reviewer, then the approver: the order the answers arrive in.
-	private static IEnumerable<string> Verdicts(IReadOnlyList<JobFile> files)
+	// The loader lists the answers in the order they arrive: the gate, each reviewer, the approver.
+	private static IEnumerable<string> Verdicts(IReadOnlyList<JobAnswer> answers)
 	{
-		foreach (JobFile file in files.OrderBy(file => Rank(file.Name)).ThenBy(file => file.Name, StringComparer.Ordinal))
+		return answers.Select(answer =>
 		{
-			string key = Path.GetFileNameWithoutExtension(file.Name);
-			if (file.Name == "gate.json")
+			string tone = answer.Verdict switch
 			{
-				bool? passed = Read(file.Text, "passed", element => element.ValueKind switch
-				{
-					JsonValueKind.True => true,
-					JsonValueKind.False => false,
-					_ => (bool?)null,
-				});
-				string verdict = passed switch { true => "pass", false => "fail", null => "?" };
-				yield return Chip(passed == true ? "good" : "stop", key, $"gate {verdict}");
-			}
-			else if (file.Name.StartsWith("review-", StringComparison.Ordinal) && file.Name.EndsWith(".json", StringComparison.Ordinal))
-			{
-				string verdict = ReadString(file.Text, "verdict") ?? "?";
-				string tone = verdict switch { "pass" => "good", "changes" => "warn", _ => "stop" };
-				yield return Chip(tone, key, $"{key["review-".Length..]} {verdict}");
-			}
-			else if (file.Name == "approval.json")
-			{
-				string decision = ReadString(file.Text, "decision") ?? "?";
-				string tone = decision switch { "approve" => "good", "changes" => "warn", _ => "stop" };
-				yield return Chip(tone, key, $"approver {decision}");
-			}
-		}
-	}
-
-	private static string Chip(string tone, string key, string text)
-	{
-		return $"<span class=\"chip {tone}\" data-verdict=\"{Encode(key)}\">{Encode(text)}</span>";
-	}
-
-	private static string? ReadString(string json, string property)
-	{
-		return Read(json, property, element => element.ValueKind == JsonValueKind.String ? element.GetString() : null);
-	}
-
-	// An agent's answer the orchestrator saved; a file that isn't the expected JSON reads as no answer.
-	private static T? Read<T>(string json, string property, Func<JsonElement, T?> value)
-	{
-		try
-		{
-			using JsonDocument document = JsonDocument.Parse(json);
-			return document.RootElement.ValueKind == JsonValueKind.Object
-				&& document.RootElement.TryGetProperty(property, out JsonElement element)
-					? value(element)
-					: default;
-		}
-		catch (JsonException)
-		{
-			return default;
-		}
+				"pass" or "approve" => "good",
+				"changes" => "warn",
+				_ => "stop",
+			};
+			return $"<span class=\"chip {tone}\" data-verdict=\"{Encode(answer.Key)}\">{Encode($"{answer.Label} {answer.Verdict ?? "unreadable"}")}</span>";
+		});
 	}
 
 	private static void AppendDrawer(StringBuilder html, DashboardJob dashboardJob, DateTimeOffset now)

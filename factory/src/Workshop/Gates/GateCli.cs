@@ -8,9 +8,9 @@
 // =============================================
 
 using System.Globalization;
-using System.Text.Json;
 
 using Workshop.Jobs;
+using Workshop.Routing;
 
 namespace Workshop.Gates;
 
@@ -65,30 +65,29 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 			return BadArguments;
 		}
 
-		string jobFolder = Path.Combine(repositoryRoot, "factory", "jobs", text);
-		string reportPath = Path.Combine(jobFolder, "gate.json");
+		JobFolders folders = new(repositoryRoot);
+		JobFolder folder = folders.For(issue);
 
 		// A report from an earlier run must never outlive a run that couldn't judge the job.
-		string summaryPath = Path.Combine(jobFolder, "gate.md");
-		foreach (string earlier in (string[])[reportPath, summaryPath])
-		{
-			if (File.Exists(earlier))
-			{
-				File.Delete(earlier);
-			}
-		}
-
-		string worktree = Path.Combine(repositoryRoot, ".worktrees", text);
+		folder.DeleteGate();
+		string worktree = folder.Worktree;
 		if (!Directory.Exists(worktree))
 		{
 			return await RefuseAsync("Gate.NoWorktree", $"There's no worktree at {worktree}.", cancellationToken)
 				.ConfigureAwait(false);
 		}
 
-		TestBaseline? baseline = await ReadBaselineAsync(cancellationToken).ConfigureAwait(false);
-		GateIntake? intake = await ReadIntakeAsync(jobFolder, cancellationToken).ConfigureAwait(false);
-		GateJob job = new(
-			JobKinds.Parse(intake?.Kind), intake?.Surfaces?.Contains("ui", StringComparer.Ordinal) == true, merge);
+		// No intake leaves the kind unknown and no surfaces flagged: the gate then holds the job to test-first and to the
+		// snapshot baselines. One that can't be read is refused, so a broken file is fixed rather than judged around.
+		Outcome<Intake> intake = folder.ReadIntake();
+		if (intake.ErrorCode is string code && code != "JobFile.Missing")
+		{
+			return await RefuseAsync(code, intake.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
+		}
+
+		// A missing or unreadable baseline is the same as none: the gate then fails the job with Gate.NoBaseline.
+		TestBaseline? baseline = folders.ReadBaseline().Value;
+		GateJob job = new(intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge);
 		Outcome<GateResult> outcome = await gate.RunAsync(worktree, baseline, job, cancellationToken).ConfigureAwait(false);
 		if (outcome.Value is not GateResult result)
 		{
@@ -97,18 +96,13 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 		}
 
 		GateReport report = new(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures);
-		Directory.CreateDirectory(jobFolder);
-		await File.WriteAllTextAsync(Path.Combine(jobFolder, "gate.log"), result.Log, cancellationToken).ConfigureAwait(false);
 
 		// checks.sh's own summary of the run (each step, each test project, the failed tests), pass or fail.
-		string summary = Path.Combine(worktree, "TestResults", "summary.md");
-		if (File.Exists(summary))
-		{
-			File.Copy(summary, summaryPath, overwrite: true);
-		}
-		await File.WriteAllTextAsync(
-			reportPath, JsonSerializer.Serialize(report, WorkshopJson.Default.GateReport), cancellationToken)
-			.ConfigureAwait(false);
+		string summaryPath = Path.Combine(worktree, "TestResults", "summary.md");
+		string? summary = File.Exists(summaryPath)
+			? await File.ReadAllTextAsync(summaryPath, cancellationToken).ConfigureAwait(false)
+			: null;
+		folder.WriteGate(report, result.Log, summary);
 
 		string verdict = result.Passed ? "PASS" : "FAIL";
 		await WriteAsync(output, $"{verdict} {issue} at {result.Head}", cancellationToken).ConfigureAwait(false);
@@ -136,8 +130,6 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 		return Passed;
 	}
 
-	private string BaselinePath => Path.Combine(repositoryRoot, "factory", "jobs", "main-tests.json");
-
 	private async Task<int> BaselineAsync(CancellationToken cancellationToken)
 	{
 		Outcome<TestBaseline> outcome = await gate.BaselineAsync(repositoryRoot, cancellationToken).ConfigureAwait(false);
@@ -147,56 +139,12 @@ public sealed class GateCli(Gate gate, string repositoryRoot, TimeProvider time,
 				.ConfigureAwait(false);
 		}
 
-		Directory.CreateDirectory(Path.GetDirectoryName(BaselinePath)!);
-		await File.WriteAllTextAsync(
-			BaselinePath, JsonSerializer.Serialize(baseline, WorkshopJson.Default.TestBaseline), cancellationToken)
-			.ConfigureAwait(false);
+		new JobFolders(repositoryRoot).WriteBaseline(baseline);
 		await WriteAsync(
 			output,
 			string.Create(CultureInfo.InvariantCulture, $"BASELINE {baseline.Tests} tests at {baseline.Head}"),
 			cancellationToken).ConfigureAwait(false);
 		return Passed;
-	}
-
-	// No intake, or one the gate can't read, leaves the kind unknown and no surfaces flagged: the gate then holds the job
-	// to test-first and to the snapshot baselines.
-	private static async Task<GateIntake?> ReadIntakeAsync(string jobFolder, CancellationToken cancellationToken)
-	{
-		string path = Path.Combine(jobFolder, "intake.json");
-		if (!File.Exists(path))
-		{
-			return null;
-		}
-
-		try
-		{
-			return JsonSerializer.Deserialize(
-				await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false), WorkshopJson.Default.GateIntake);
-		}
-		catch (JsonException)
-		{
-			return null;
-		}
-	}
-
-	// A missing or unreadable baseline is the same as none: the gate then fails the job with Gate.NoBaseline.
-	private async Task<TestBaseline?> ReadBaselineAsync(CancellationToken cancellationToken)
-	{
-		if (!File.Exists(BaselinePath))
-		{
-			return null;
-		}
-
-		try
-		{
-			return JsonSerializer.Deserialize(
-				await File.ReadAllTextAsync(BaselinePath, cancellationToken).ConfigureAwait(false),
-				WorkshopJson.Default.TestBaseline);
-		}
-		catch (JsonException)
-		{
-			return null;
-		}
 	}
 
 	private static Task WriteAsync(TextWriter writer, string line, CancellationToken cancellationToken)

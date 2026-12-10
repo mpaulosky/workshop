@@ -8,21 +8,21 @@
 // =============================================
 
 using System.Globalization;
-using System.Text.Json;
 
 using Workshop.Config;
+using Workshop.Jobs;
 
 namespace Workshop.Routing;
 
 /// <summary>
-///   The command of <c>factory/bin/route.cs</c>: reads intake's triage from <c>&lt;jobs&gt;/&lt;issue&gt;/intake.json</c>
+///   The command of <c>factory/bin/route.cs</c>: reads intake's triage from the job's <c>intake.json</c>
 ///   and writes the job's reviewers to <c>route.json</c> beside it.
 /// </summary>
-/// <param name="jobsFolder">The Workshop's jobs folder, <c>factory/jobs</c>.</param>
+/// <param name="jobs">The Workshop's jobs.</param>
 /// <param name="routing">The routing table.</param>
 /// <param name="output">Where the reviewers go, one <c>reviewer&lt;TAB&gt;model</c> line each.</param>
 /// <param name="error">Where refusals and usage go.</param>
-public sealed class RouteCli(string jobsFolder, ReviewRouting routing, TextWriter output, TextWriter error)
+public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter output, TextWriter error)
 {
 	private const int Routed = 0;
 	private const int Refused = 1;
@@ -46,82 +46,37 @@ public sealed class RouteCli(string jobsFolder, ReviewRouting routing, TextWrite
 			return BadArguments;
 		}
 
-		string jobFolder = Path.Combine(jobsFolder, text);
-		string intakePath = Path.Combine(jobFolder, "intake.json");
-		if (!File.Exists(intakePath))
+		JobFolder folder = jobs.For(issue);
+		Outcome<Intake> intake = folder.ReadIntake();
+		if (intake.Value is not Intake read)
 		{
-			return await RefuseAsync("Route.NoIntake", $"There's no {intakePath}; intake hasn't triaged the job.", cancellationToken)
+			return await RefuseAsync(intake.ErrorCode ?? "JobFile.Unreadable", intake.Message ?? string.Empty, cancellationToken)
 				.ConfigureAwait(false);
 		}
 
-		Outcome<Triage> triage = Read(
-			await File.ReadAllTextAsync(intakePath, cancellationToken).ConfigureAwait(false), intakePath);
-		if (triage.Value is not Triage read)
+		if (read.Risk is not Risk risk)
 		{
-			return await RefuseAsync(triage.ErrorCode ?? "Route.BadIntake", triage.Message ?? string.Empty, cancellationToken)
+			return await RefuseAsync(
+				"Route.BadIntake", $"intake.json in {folder.Path} needs a risk of low, medium or high.", cancellationToken)
 				.ConfigureAwait(false);
 		}
 
-		JobRoute route = new(issue, Router.Assign(read, routing));
-		await File.WriteAllTextAsync(
-			Path.Combine(jobFolder, "route.json"), JsonSerializer.Serialize(route, WorkshopJson.Default.JobRoute), cancellationToken)
-			.ConfigureAwait(false);
+		if (read.Surfaces is not IReadOnlyList<Surface> surfaces)
+		{
+			return await RefuseAsync(
+				"Route.BadIntake",
+				$"intake.json in {folder.Path} needs surfaces, a list of ui and security (empty for neither).",
+				cancellationToken).ConfigureAwait(false);
+		}
+
+		JobRoute route = new(issue, Router.Assign(new Triage(risk, surfaces), routing));
+		folder.WriteRoute(route);
 		foreach (ReviewerAssignment reviewer in route.Reviewers)
 		{
 			await WriteAsync(output, $"{Name(reviewer.Reviewer)}\t{reviewer.Model}", cancellationToken).ConfigureAwait(false);
 		}
 
 		return Routed;
-	}
-
-	private static Outcome<Triage> Read(string json, string path)
-	{
-		IntakeTriage? intake;
-		try
-		{
-			intake = JsonSerializer.Deserialize(json, WorkshopJson.Default.IntakeTriage);
-		}
-		catch (JsonException exception)
-		{
-			return BadIntake($"{path} isn't valid JSON: {exception.Message}");
-		}
-
-		if (intake?.Risk is null || !TryParse(intake.Risk, out Risk risk))
-		{
-			return BadIntake($"{path} needs a risk of low, medium or high.");
-		}
-
-		string surfacesNeeded = $"{path} needs surfaces, a list of ui and security (empty for neither).";
-		if (intake.Surfaces is null)
-		{
-			return BadIntake(surfacesNeeded);
-		}
-
-		List<Surface> surfaces = [];
-		foreach (string? name in intake.Surfaces)
-		{
-			if (name is null || !TryParse(name, out Surface surface))
-			{
-				return BadIntake(surfacesNeeded);
-			}
-
-			surfaces.Add(surface);
-		}
-
-		return Outcome<Triage>.Ok(new Triage(risk, surfaces));
-	}
-
-	// Enum.TryParse also takes numbers and comma lists, so only a plain name is let through to it.
-	private static bool TryParse<TEnum>(string name, out TEnum value)
-		where TEnum : struct, Enum
-	{
-		value = default;
-		return name.Length > 0 && name.All(char.IsAsciiLetter) && Enum.TryParse(name, ignoreCase: true, out value);
-	}
-
-	private static Outcome<Triage> BadIntake(string message)
-	{
-		return Outcome<Triage>.Fail("Route.BadIntake", message);
 	}
 
 	private static string Name(Reviewer reviewer)

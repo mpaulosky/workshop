@@ -11,6 +11,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
+using Workshop.Jobs;
+
 namespace Workshop.Costs;
 
 /// <summary>
@@ -82,11 +84,7 @@ public sealed partial class CostCli(
 		}
 
 		JobCost job = new(issue, runs.Sum(run => run.Usd), runs, [.. unpriced]);
-		string jobFolder = Path.Combine(repositoryRoot, "factory", "jobs", text);
-		Directory.CreateDirectory(jobFolder);
-		await File.WriteAllTextAsync(
-			Path.Combine(jobFolder, "cost.json"), JsonSerializer.Serialize(job, WorkshopJson.Default.JobCost), cancellationToken)
-			.ConfigureAwait(false);
+		new JobFolders(repositoryRoot).For(issue).WriteCost(job);
 		await PrintAsync(job, cancellationToken).ConfigureAwait(false);
 		return Done;
 	}

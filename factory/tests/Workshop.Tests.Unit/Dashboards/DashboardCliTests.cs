@@ -13,6 +13,7 @@ using System.Text.Json;
 
 using Workshop.Costs;
 using Workshop.Dashboards;
+using Workshop.Gates;
 using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Dashboards;
@@ -40,7 +41,7 @@ public sealed class DashboardCliTests : IDisposable
 	public async Task RunAsync_JobsAndCosts_WritesThePage()
 	{
 		// Arrange
-		new JobStore(Jobs).Save(Job.Start(42, "Add User search"));
+		new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Add User search"));
 		await File.WriteAllTextAsync(
 			Path.Combine(Jobs, "42", "cost.json"),
 			JsonSerializer.Serialize(
@@ -64,7 +65,7 @@ public sealed class DashboardCliTests : IDisposable
 	public async Task LoadAsync_JobFolder_ReadsItsAnswersButNotTheDiffLogShotsOrJobFile()
 	{
 		// Arrange
-		new JobStore(Jobs).Save(Job.Start(42, "Add User search"));
+		new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Add User search"));
 		string folder = Path.Combine(Jobs, "42");
 		CancellationToken token = TestContext.Current.CancellationToken;
 		await File.WriteAllTextAsync(Path.Combine(folder, "spec.md"), "# Spec", token);
@@ -87,7 +88,7 @@ public sealed class DashboardCliTests : IDisposable
 	public async Task LoadAsync_UnreadableCost_LeavesTheJobWithoutOne()
 	{
 		// Arrange
-		new JobStore(Jobs).Save(Job.Start(42, "Add User search"));
+		new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Add User search"));
 		await File.WriteAllTextAsync(Path.Combine(Jobs, "42", "cost.json"), "not json", TestContext.Current.CancellationToken);
 		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
 
@@ -96,6 +97,49 @@ public sealed class DashboardCliTests : IDisposable
 
 		// Assert
 		jobs.Should().ContainSingle().Which.Cost.Should().BeNull();
+		jobs[0].Answers.Should().Equal(new JobAnswer("cost", "cost", null));
+	}
+
+	[Fact]
+	public async Task LoadAsync_Answers_ReadsTheGateEachReviewerAndTheApproverInPipelineOrder()
+	{
+		// Arrange
+		new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Add User search"));
+		string folder = Path.Combine(Jobs, "42");
+		CancellationToken token = TestContext.Current.CancellationToken;
+		await File.WriteAllTextAsync(Path.Combine(folder, "approval.json"), """{ "decision": "approve" }""", token);
+		await File.WriteAllTextAsync(Path.Combine(folder, "review-security.json"), """{ "verdict": "changes" }""", token);
+		await File.WriteAllTextAsync(Path.Combine(folder, "review-code.json"), "not json", token);
+		await File.WriteAllTextAsync(
+			Path.Combine(folder, "gate.json"),
+			JsonSerializer.Serialize(new GateReport(42, "abc123", true, FixedTime.Noon, []), WorkshopJson.Default.GateReport),
+			token);
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = await cli.LoadAsync(token);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Answers.Should().Equal(
+			new JobAnswer("gate", "gate", "pass"),
+			new JobAnswer("review-code", "code", null),
+			new JobAnswer("review-security", "security", "changes"),
+			new JobAnswer("approval", "approver", "approve"));
+	}
+
+	[Fact]
+	public async Task LoadAsync_UnreadableGate_IsAnAnswerWithoutAVerdict()
+	{
+		// Arrange
+		new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Add User search"));
+		await File.WriteAllTextAsync(Path.Combine(Jobs, "42", "gate.json"), "not json", TestContext.Current.CancellationToken);
+		DashboardCli cli = new(_root.Path, new FixedTime(FixedTime.Noon), _output, _error, _browser);
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = await cli.LoadAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Answers.Should().Equal(new JobAnswer("gate", "gate", null));
 	}
 
 	[Theory]
@@ -129,7 +173,7 @@ public sealed class DashboardCliTests : IDisposable
 		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 		Task<int> serving = cli.RunAsync(["--serve", port.ToString(System.Globalization.CultureInfo.InvariantCulture)], stop.Token);
 		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
-		new JobStore(Jobs).Save(Job.Start(42, "Added after the server started"));
+		new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Added after the server started"));
 
 		// Act
 		string page = await client.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);

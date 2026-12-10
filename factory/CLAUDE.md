@@ -17,7 +17,11 @@
   runs fewer tests than `main` did where the branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`).
   It fails a committed `*.received.*` snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`.
   It reads the job's `kind` from `intake.json`: refactor and test-fix jobs skip test-first, a refactor may not touch
-  `tests/` and a test-fix may not touch `src/`.
+  `tests/` and a test-fix may not touch `src/`. With no `intake.json` the kind is unknown; one that isn't JSON is refused
+  with `JobFile.Unreadable`.
+- `JobFolders` (`factory/src/Workshop/Jobs/`) owns every path and file of a job: `factory/jobs/<issue>/`, `.worktrees/<issue>`
+  and each JSON file the scripts read back, which comes back as `JobFile.Missing` or `JobFile.Unreadable` naming it. No
+  script builds a job's path itself.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
 - `shoot.cs` runs the job's preview host (`preview/UI.Preview`) on its UI port (`browser` in `factory/config.json`: each

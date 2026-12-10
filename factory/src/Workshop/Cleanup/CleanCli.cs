@@ -11,6 +11,7 @@ using System.Globalization;
 using System.Text.Json;
 
 using Workshop.Issues;
+using Workshop.Jobs;
 
 namespace Workshop.Cleanup;
 
@@ -141,7 +142,7 @@ public sealed class CleanCli(
 				return "checked out in the main checkout";
 			}
 
-			if (!path.StartsWith($"{mainCheckout}/.worktrees/", StringComparison.Ordinal))
+			if (!path.StartsWith(new JobFolders(mainCheckout).WorktreesFolder + "/", StringComparison.Ordinal))
 			{
 				return $"checked out at {path}, outside .worktrees/";
 			}
