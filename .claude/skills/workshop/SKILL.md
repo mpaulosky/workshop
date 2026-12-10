@@ -51,15 +51,15 @@ The request: $ARGUMENTS
 
 ### 1. Pick the job
 
-1. `job.cs sync`, which ends each job whose pull request a person merged on GitHub and frees its slot; it prints
-   `MERGED <n> PR <pr>` for each. Then `job.cs list`. Resume every job at Intake, Spec, Build, Gate, Review or Approve at its stage (below).
+1. `job.cs sync`, which ends each job whose pull request a person merged on GitHub, so it's no longer active; it
+   prints `MERGED <n> PR <pr>` for each. Then `job.cs list`. Resume every job at Intake, Spec, Build, Gate, Review or Approve at its stage (below).
 2. A job at NeedsInfo: read its issue's comments (`gh api repos/{owner}/{repo}/issues/<n>/comments`). When one is newer
    than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author answered"`.
-3. A job at Escalated waits on a person: skip it. It keeps its slot, since its branch is still open.
-4. Fill the free slots: run `job.cs next`, which prints a new job's issue number, until it refuses with `Queue.Full`
-   (every slot is taken) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open issue blocks).
+3. A job at Escalated waits on a person: skip it. It stays active, since its branch is still open.
+4. Fill up to `concurrency` active jobs: run `job.cs next`, which prints a new job's issue number, until it refuses with
+   `Queue.Full` (that many jobs are active) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open issue blocks).
    With no job left to work, end the run: say that the queue is drained, which issues are still blocked, or which
-   escalated jobs hold the slots.
+   escalated jobs are the active ones.
 
 ### 2. Intake (stage Intake)
 

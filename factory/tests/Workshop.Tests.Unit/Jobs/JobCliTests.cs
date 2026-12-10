@@ -279,7 +279,7 @@ public sealed class JobCliTests : IDisposable
 	[Theory]
 	[InlineData(1, 0)]
 	[InlineData(2, 1)]
-	public async Task RunAsync_NextAtConcurrencyTwo_StartsAJobOnlyWhileASlotIsFree(int active, int expectedExitCode)
+	public async Task RunAsync_NextAtConcurrencyTwo_StartsAJobOnlyWhileFewerJobsAreActive(int active, int expectedExitCode)
 	{
 		// Arrange
 		for (int issue = 1; issue <= active; issue++)

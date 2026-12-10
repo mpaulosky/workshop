@@ -40,7 +40,7 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	public async Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken)
 	{
 		// GitHub has no "merged" state to ask for, so the closed ones are listed and the unmerged dropped. One page of
-		// the most recently updated is enough: a job's slot is held by a recent pull request.
+		// the most recently updated is enough: an active job's pull request is a recent one.
 		Outcome<List<GitHubPullRequest>> listed = await GetAsync(
 			["api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=closed", "-f", "base=main", "-f", "sort=updated",
 				"-f", "direction=desc", "-f", PageSize],
