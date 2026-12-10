@@ -330,6 +330,42 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Theory]
+	[InlineData(JobStage.Rejected, true)]
+	[InlineData(JobStage.Merged, true)]
+	[InlineData(JobStage.NeedsInfo, false)]
+	public async Task RunAsync_NextWithOnlyIssuesThatHaveAJob_NamesThemInQueueEmptyAndSaysToFileAnEndedOneAgain(
+		JobStage stage,
+		bool ended)
+	{
+		// Arrange
+		_store.Save(Job.Start(500, "Add User search") with { Stage = stage });
+		Queue(new QueuedIssue(500, "Add User search"), new QueuedIssue(7, "Fix sign-out", IsBlocked: true));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		string error = _error.ToString();
+		error.Should().Contain("Queue.Empty").And.Contain("1 blocked").And.Contain($"1 already has a job (#500 {stage})");
+		error.Contains("file it again as a new issue", StringComparison.Ordinal).Should().Be(ended);
+	}
+
+	[Fact]
+	public async Task RunAsync_NextWithOnlyBlockedIssues_SaysNothingAboutIssuesThatHaveAJob()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out", IsBlocked: true));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["next"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().NotContain("already has a job");
+	}
+
+	[Theory]
 	[InlineData(JobStage.Intake, "needsinfo", "workshop:in-progress", "workshop:needs-info")]
 	[InlineData(JobStage.Build, "escalated", "workshop:in-progress", "workshop:needs-human")]
 	[InlineData(JobStage.Approve, "escalated", "workshop:in-progress", "workshop:needs-human")]

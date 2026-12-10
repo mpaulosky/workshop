@@ -201,15 +201,30 @@ public sealed class JobCli(
 			return Refuse(queued.ErrorCode ?? "GitHub.Failed", queued.Message ?? string.Empty);
 		}
 
-		HashSet<int> started = [.. jobs.Select(job => job.Issue)];
-		List<QueuedIssue> unstarted = [.. queue.Where(issue => !started.Contains(issue.Number))];
+		Dictionary<int, Job> started = jobs.ToDictionary(job => job.Issue);
+		List<QueuedIssue> unstarted = [.. queue.Where(issue => !started.ContainsKey(issue.Number))];
 		if (unstarted.FirstOrDefault(issue => !issue.IsBlocked) is not QueuedIssue oldest)
 		{
-			return Refuse(
-				"Queue.Empty",
-				string.Create(
-					CultureInfo.InvariantCulture,
-					$"No open issue labelled {config.Labels.Queue} is ready for a job; {unstarted.Count} blocked."));
+			// An issue gets one job, ever, so a queued issue that already has one is never picked up; say so, or a person
+			// who labels a rejected issue again sees an empty queue and no reason.
+			List<Job> withJob = [.. queue.Where(issue => started.ContainsKey(issue.Number)).Select(issue => started[issue.Number])];
+			string message = string.Create(
+				CultureInfo.InvariantCulture,
+				$"No open issue labelled {config.Labels.Queue} is ready for a job; {unstarted.Count} blocked");
+			if (withJob.Count > 0)
+			{
+				string named = string.Join(
+					", ",
+					withJob.Select(job => string.Create(CultureInfo.InvariantCulture, $"#{job.Issue} {job.Stage}")));
+				string verb = withJob.Count == 1 ? "has" : "have";
+				message += string.Create(CultureInfo.InvariantCulture, $"; {withJob.Count} already {verb} a job ({named})");
+				if (withJob.Any(job => job.Stage is JobStage.Rejected or JobStage.Merged))
+				{
+					message += ": an issue gets one job, so once its job has ended, file it again as a new issue";
+				}
+			}
+
+			return Refuse("Queue.Empty", message + ".");
 		}
 
 		// Added before the queue label is removed, so a failure between the two never leaves the issue with neither. No
