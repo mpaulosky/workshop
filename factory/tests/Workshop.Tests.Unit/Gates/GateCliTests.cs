@@ -1,3 +1,12 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     GateCliTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
 using Workshop.Gates;
 using Workshop.Issues;
 

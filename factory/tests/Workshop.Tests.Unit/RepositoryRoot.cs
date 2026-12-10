@@ -1,3 +1,12 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     RepositoryRoot.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
 namespace Workshop.Tests.Unit;
 
 internal static class RepositoryRoot

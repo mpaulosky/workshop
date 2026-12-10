@@ -1,3 +1,12 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     DashboardPageTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
 using Workshop.Costs;
 using Workshop.Dashboards;
 using Workshop.Jobs;

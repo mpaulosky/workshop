@@ -1,3 +1,12 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     Frontmatter.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
 namespace Workshop.Tests.Unit.Agents;
 
 // Reads the top-level keys of a Markdown file's YAML frontmatter, enough to pin an agent's or skill's settings.

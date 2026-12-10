@@ -1,3 +1,12 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     AgentFilesTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
 namespace Workshop.Tests.Unit.Agents;
 
 // The agents are prompts, so their wording isn't tested; their privileges are. Intake reads untrusted issue text, and the

@@ -1,3 +1,12 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     WorkshopSkillTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
 namespace Workshop.Tests.Unit.Agents;
 
 // The orchestrator merges pull requests and moves jobs, so only a person may start it: Claude must never load it on its
