@@ -34,6 +34,11 @@ public sealed class GhPullRequestsTests
 		"api", "-X", "GET", "repos/{owner}/{repo}/git/ref/heads/fix/42-a%23b",
 	];
 
+	private static readonly string[] BranchPullsArgs =
+	[
+		"api", "repos/{owner}/{repo}/pulls?state=all&per_page=100&head={owner}:fix%2F42-a%23b",
+	];
+
 	private static readonly string[] ReadyArgs = ["pr", "ready", "42"];
 
 	private static readonly string[] ReadyFallbackArgs =
@@ -240,6 +245,54 @@ public sealed class GhPullRequestsTests
 
 		// Assert
 		outcome.ErrorCode.Should().Be("GitHub.Failed");
+	}
+
+	[Fact]
+	public async Task ListForBranchAsync_Response_ReturnsEachPullRequestsStateAndHead()
+	{
+		// Arrange
+		Answer(new CommandResult(0, """
+			[
+			  { "number": 42, "state": "closed", "merged_at": "2026-12-07T12:00:00Z", "head": { "ref": "fix/42-a#b", "sha": "abc" } },
+			  { "number": 43, "state": "closed", "merged_at": null, "head": { "ref": "fix/42-a#b", "sha": "def" } },
+			  { "number": 44, "state": "open", "merged_at": null, "head": { "ref": "fix/42-a#b", "sha": "123" } }
+			]
+			""", string.Empty));
+
+		// Act
+		Outcome<IReadOnlyList<BranchPull>> outcome =
+			await _sut.ListForBranchAsync("fix/42-a#b", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Equal(
+			new BranchPull(42, Open: false, Merged: true, "abc"),
+			new BranchPull(43, Open: false, Merged: false, "def"),
+			new BranchPull(44, Open: true, Merged: false, "123"));
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(BranchPullsArgs)),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData(1, "", "GitHub.Failed", "HTTP 502")]
+	[InlineData(0, "not json", "GitHub.BadResponse", null)]
+	[InlineData(0, "null", "GitHub.BadResponse", "GitHub answered with null.")]
+	public async Task ListForBranchAsync_Failure_ReturnsTheSharedErrorCode(
+		int exitCode, string output, string errorCode, string? message)
+	{
+		// Arrange
+		Answer(new CommandResult(exitCode, output, "HTTP 502\n"));
+
+		// Act
+		Outcome<IReadOnlyList<BranchPull>> outcome =
+			await _sut.ListForBranchAsync("fix/42-a#b", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(errorCode);
+		if (message is not null)
+		{
+			outcome.Message.Should().Be(message);
+		}
 	}
 
 	private void Answer(string[] args, CommandResult result)

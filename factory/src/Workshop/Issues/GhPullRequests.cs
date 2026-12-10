@@ -8,8 +8,6 @@
 // =============================================
 
 using System.Globalization;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 
 namespace Workshop.Issues;
 
@@ -26,14 +24,15 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<PullRequest>>> ListOpenAsync(CancellationToken cancellationToken)
 	{
-		Outcome<List<GitHubPullRequest>> listed = await GetAsync(
+		Outcome<List<GitHubPullRequest>> listed = await GhCalls.GetAsync(
+			gh,
 			["api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=open", "-f", PageSize],
 			WorkshopJson.Default.ListGitHubPullRequest,
 			cancellationToken).ConfigureAwait(false);
 		return listed.Value is List<GitHubPullRequest> pulls
 			? Outcome<IReadOnlyList<PullRequest>>.Ok(
 				[.. pulls.Select(pull => new PullRequest(pull.Number, pull.Head.Ref, pull.Head.Sha, pull.Draft))])
-			: Outcome<IReadOnlyList<PullRequest>>.Fail(listed.ErrorCode ?? "GitHub.Failed", listed.Message ?? string.Empty);
+			: GhCalls.Carry<List<GitHubPullRequest>, IReadOnlyList<PullRequest>>(listed);
 	}
 
 	/// <inheritdoc />
@@ -41,7 +40,8 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	{
 		// GitHub has no "merged" state to ask for, so the closed ones are listed and the unmerged dropped. One page of
 		// the most recently updated is enough: an active job's pull request is a recent one.
-		Outcome<List<GitHubPullRequest>> listed = await GetAsync(
+		Outcome<List<GitHubPullRequest>> listed = await GhCalls.GetAsync(
+			gh,
 			["api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=closed", "-f", "base=main", "-f", "sort=updated",
 				"-f", "direction=desc", "-f", PageSize],
 			WorkshopJson.Default.ListGitHubPullRequest,
@@ -52,7 +52,23 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 					.. pulls.Where(pull => pull.MergedAt is not null)
 						.Select(pull => new MergedPull(pull.Number, pull.Head.Ref, pull.MergedAt!.Value)),
 				])
-			: Outcome<IReadOnlyList<MergedPull>>.Fail(listed.ErrorCode ?? "GitHub.Failed", listed.Message ?? string.Empty);
+			: GhCalls.Carry<List<GitHubPullRequest>, IReadOnlyList<MergedPull>>(listed);
+	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<IReadOnlyList<BranchPull>>> ListForBranchAsync(
+		string branch, CancellationToken cancellationToken)
+	{
+		// gh fills {owner} only in the endpoint, not in a -f field, so the query stays in the endpoint.
+		Outcome<List<GitHubBranchPull>> listed = await GhCalls.GetAsync(
+			gh,
+			["api", $"repos/{{owner}}/{{repo}}/pulls?state=all&per_page=100&head={{owner}}:{Uri.EscapeDataString(branch)}"],
+			WorkshopJson.Default.ListGitHubBranchPull,
+			cancellationToken).ConfigureAwait(false);
+		return listed.Value is List<GitHubBranchPull> pulls
+			? Outcome<IReadOnlyList<BranchPull>>.Ok(
+				[.. pulls.Select(pull => new BranchPull(pull.Number, pull.State == "open", pull.MergedAt is not null, pull.Head.Sha))])
+			: GhCalls.Carry<List<GitHubBranchPull>, IReadOnlyList<BranchPull>>(listed);
 	}
 
 	/// <inheritdoc />
@@ -62,25 +78,27 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 
 		// The slashes are part of the ref's path, so each part is escaped on its own.
 		string path = string.Join('/', branch.Split('/').Select(Uri.EscapeDataString));
-		Outcome<GitHubRef> read = await GetAsync(
+		Outcome<GitHubRef> read = await GhCalls.GetAsync(
+			gh,
 			["api", "-X", "GET", $"repos/{{owner}}/{{repo}}/git/ref/heads/{path}"],
 			WorkshopJson.Default.GitHubRef,
 			cancellationToken).ConfigureAwait(false);
 		return read.Value is GitHubRef found
 			? Outcome<string>.Ok(found.Object.Sha)
-			: Outcome<string>.Fail(read.ErrorCode ?? "GitHub.Failed", read.Message ?? string.Empty);
+			: GhCalls.Carry<GitHubRef, string>(read);
 	}
 
 	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<CheckRun>>> ListCheckRunsAsync(string sha, CancellationToken cancellationToken)
 	{
-		Outcome<GitHubCheckRuns> listed = await GetAsync(
+		Outcome<GitHubCheckRuns> listed = await GhCalls.GetAsync(
+			gh,
 			["api", "-X", "GET", $"repos/{{owner}}/{{repo}}/commits/{Uri.EscapeDataString(sha)}/check-runs", "-f", PageSize],
 			WorkshopJson.Default.GitHubCheckRuns,
 			cancellationToken).ConfigureAwait(false);
 		return listed.Value is GitHubCheckRuns runs
 			? Outcome<IReadOnlyList<CheckRun>>.Ok(runs.CheckRuns)
-			: Outcome<IReadOnlyList<CheckRun>>.Fail(listed.ErrorCode ?? "GitHub.Failed", listed.Message ?? string.Empty);
+			: GhCalls.Carry<GitHubCheckRuns, IReadOnlyList<CheckRun>>(listed);
 	}
 
 	/// <inheritdoc />
@@ -90,13 +108,14 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 		// session can't reach GraphQL, but offers a REST route for it; elsewhere that route doesn't exist, so it's tried
 		// only after gh pr ready failed, and gh pr ready's error is the one reported.
 		string pull = number.ToString(CultureInfo.InvariantCulture);
-		Outcome<bool> ready = await RunAsync(["pr", "ready", pull], cancellationToken).ConfigureAwait(false);
+		Outcome<bool> ready = await GhCalls.RunAsync(gh, ["pr", "ready", pull], cancellationToken).ConfigureAwait(false);
 		if (ready.ErrorCode is null)
 		{
 			return ready;
 		}
 
-		Outcome<bool> fallback = await RunAsync(
+		Outcome<bool> fallback = await GhCalls.RunAsync(
+			gh,
 			["api", "-X", "POST", $"repos/{{owner}}/{{repo}}/pulls/{pull}/ccr/ready_for_review"],
 			cancellationToken).ConfigureAwait(false);
 		return fallback.ErrorCode is null ? fallback : ready;
@@ -106,37 +125,10 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	public async Task<Outcome<bool>> SquashMergeAsync(int number, string sha, CancellationToken cancellationToken)
 	{
 		// With sha, GitHub refuses the merge when the head moved after the checks were judged.
-		return await RunAsync(
+		return await GhCalls.RunAsync(
+			gh,
 			["api", "-X", "PUT", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/pulls/{number}/merge"),
 				"-f", "merge_method=squash", "-f", $"sha={sha}"],
 			cancellationToken).ConfigureAwait(false);
-	}
-
-	private async Task<Outcome<bool>> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
-	{
-		CommandResult result = await gh.RunAsync(args, cancellationToken).ConfigureAwait(false);
-		return result.ExitCode == 0 ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("GitHub.Failed", result.Error.Trim());
-	}
-
-	private async Task<Outcome<T>> GetAsync<T>(
-		IReadOnlyList<string> args, JsonTypeInfo<T> type, CancellationToken cancellationToken)
-		where T : class
-	{
-		CommandResult result = await gh.RunAsync(args, cancellationToken).ConfigureAwait(false);
-		if (result.ExitCode != 0)
-		{
-			return Outcome<T>.Fail("GitHub.Failed", result.Error.Trim());
-		}
-
-		try
-		{
-			return JsonSerializer.Deserialize(result.Output, type) is T value
-				? Outcome<T>.Ok(value)
-				: Outcome<T>.Fail("GitHub.BadResponse", "GitHub answered with null.");
-		}
-		catch (JsonException exception)
-		{
-			return Outcome<T>.Fail("GitHub.BadResponse", exception.Message);
-		}
 	}
 }

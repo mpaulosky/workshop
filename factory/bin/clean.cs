@@ -18,5 +18,6 @@ if (root is null)
 	return 1;
 }
 
-return await new CleanCli(root.FullName, new ProcessCommandRunner("git"), new ProcessCommandRunner("gh"), Console.Out, Console.Error)
+return await new CleanCli(
+	root.FullName, new ProcessCommandRunner("git"), new GhPullRequests(new ProcessCommandRunner("gh")), Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

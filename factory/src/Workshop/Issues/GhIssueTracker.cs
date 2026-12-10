@@ -8,7 +8,6 @@
 // =============================================
 
 using System.Globalization;
-using System.Text.Json;
 
 namespace Workshop.Issues;
 
@@ -26,30 +25,17 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<QueuedIssue>>> ListQueuedAsync(string label, CancellationToken cancellationToken)
 	{
-		CommandResult result = await gh.RunAsync(
+		Outcome<List<GitHubIssue>> listed = await GhCalls.GetAsync(
+			gh,
 			[
 				"api", "-X", "GET", "repos/{owner}/{repo}/issues", "-f", $"labels={label}", "-f", "state=open",
 				"-f", "sort=created", "-f", "direction=asc", "-f", $"per_page={PageSize}",
 			],
+			WorkshopJson.Default.ListGitHubIssue,
 			cancellationToken).ConfigureAwait(false);
-		if (result.ExitCode != 0)
+		if (listed.Value is not List<GitHubIssue> issues)
 		{
-			return Outcome<IReadOnlyList<QueuedIssue>>.Fail("GitHub.Failed", result.Error.Trim());
-		}
-
-		List<GitHubIssue>? issues;
-		try
-		{
-			issues = JsonSerializer.Deserialize(result.Output, WorkshopJson.Default.ListGitHubIssue);
-		}
-		catch (JsonException exception)
-		{
-			return BadResponse(exception.Message);
-		}
-
-		if (issues is null)
-		{
-			return BadResponse("GitHub answered with null.");
+			return GhCalls.Carry<List<GitHubIssue>, IReadOnlyList<QueuedIssue>>(listed);
 		}
 
 		return Outcome<IReadOnlyList<QueuedIssue>>.Ok(
@@ -61,11 +47,11 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 	/// <inheritdoc />
 	public async Task<Outcome<bool>> AddLabelAsync(int issue, string label, CancellationToken cancellationToken)
 	{
-		CommandResult result = await gh.RunAsync(
+		return await GhCalls.RunAsync(
+			gh,
 			["api", "-X", "POST", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/issues/{issue}/labels"),
 				"-f", $"labels[]={label}"],
 			cancellationToken).ConfigureAwait(false);
-		return result.ExitCode == 0 ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("GitHub.Failed", result.Error.Trim());
 	}
 
 	/// <inheritdoc />
@@ -78,12 +64,7 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 
 		// GitHub answers 404 when the issue doesn't carry the label, which is the state we wanted.
 		bool done = result.ExitCode == 0 || result.Error.Contains("(HTTP 404)", StringComparison.Ordinal);
-		return done ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("GitHub.Failed", result.Error.Trim());
-	}
-
-	private static Outcome<IReadOnlyList<QueuedIssue>> BadResponse(string message)
-	{
-		return Outcome<IReadOnlyList<QueuedIssue>>.Fail("GitHub.BadResponse", message);
+		return done ? Outcome<bool>.Ok(true) : GhCalls.Failed<bool>(result);
 	}
 
 	// A title comes from whoever opened the issue; a tab or newline in it would break job.cs's one-line-per-issue output.

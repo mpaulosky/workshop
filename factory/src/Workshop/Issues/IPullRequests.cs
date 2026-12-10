@@ -30,6 +30,14 @@ public interface IPullRequests
 	Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken);
 
 	/// <summary>
+	///   Lists every pull request opened from a branch, open or closed, merged or not: up to 100 of them.
+	/// </summary>
+	/// <param name="branch">The branch.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>The pull requests, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	Task<Outcome<IReadOnlyList<BranchPull>>> ListForBranchAsync(string branch, CancellationToken cancellationToken);
+
+	/// <summary>
 	///   Reads the commit a branch points at. A pull request's head can lag behind it for a moment after a push.
 	/// </summary>
 	/// <param name="branch">The branch.</param>

@@ -8,7 +8,6 @@
 // =============================================
 
 using System.Globalization;
-using System.Text.Json;
 
 using Workshop.Issues;
 using Workshop.Jobs;
@@ -22,11 +21,11 @@ namespace Workshop.Cleanup;
 /// </summary>
 /// <param name="repositoryRoot">The main checkout.</param>
 /// <param name="git">Runs <c>git</c>.</param>
-/// <param name="gh">Runs <c>gh</c>.</param>
+/// <param name="pullRequests">The repository's pull requests.</param>
 /// <param name="output">Where results go.</param>
 /// <param name="error">Where refusals and usage go.</param>
 public sealed class CleanCli(
-	string repositoryRoot, ICommandRunner git, ICommandRunner gh, TextWriter output, TextWriter error)
+	string repositoryRoot, ICommandRunner git, IPullRequests pullRequests, TextWriter output, TextWriter error)
 {
 	private const int Succeeded = 0;
 	private const int Refused = 1;
@@ -63,13 +62,15 @@ public sealed class CleanCli(
 		Dictionary<string, string> remoteTips = Tips(remotes.Output);
 
 		// Every branch is looked up before anything is deleted, so a GitHub failure leaves the repository as it was.
-		Dictionary<string, List<GitHubBranchPull>> pulls = [];
+		Dictionary<string, IReadOnlyList<BranchPull>> pulls = [];
 		foreach (string branch in localTips.Keys.Union(remoteTips.Keys))
 		{
-			Outcome<List<GitHubBranchPull>> listed = await PullsAsync(branch, cancellationToken).ConfigureAwait(false);
-			if (listed.Value is not List<GitHubBranchPull> found)
+			Outcome<IReadOnlyList<BranchPull>> listed =
+				await pullRequests.ListForBranchAsync(branch, cancellationToken).ConfigureAwait(false);
+			if (listed.Value is not IReadOnlyList<BranchPull> found)
 			{
-				return await RefuseAsync(listed.ErrorCode ?? "Clean.GitHubFailed", listed.Message ?? string.Empty, cancellationToken)
+				// clean.cs has always refused any GitHub failure under its own code, and its output stays the same.
+				return await RefuseAsync("Clean.GitHubFailed", listed.Message ?? string.Empty, cancellationToken)
 					.ConfigureAwait(false);
 			}
 
@@ -100,19 +101,19 @@ public sealed class CleanCli(
 	}
 
 	// Why the branch must stay, or null when a pull request merged everything on it.
-	private async Task<string?> KeepAsync(string tip, List<GitHubBranchPull> pulls, CancellationToken cancellationToken)
+	private async Task<string?> KeepAsync(string tip, IReadOnlyList<BranchPull> pulls, CancellationToken cancellationToken)
 	{
-		if (pulls.FirstOrDefault(pull => pull.State == "open") is { } open)
+		if (pulls.FirstOrDefault(pull => pull.Open) is { } open)
 		{
 			return string.Create(CultureInfo.InvariantCulture, $"#{open.Number} is open");
 		}
 
-		List<GitHubBranchPull> merged = [.. pulls.Where(pull => pull.MergedAt is not null)];
-		foreach (GitHubBranchPull pull in merged)
+		List<BranchPull> merged = [.. pulls.Where(pull => pull.Merged)];
+		foreach (BranchPull pull in merged)
 		{
 			// A local branch may be behind the commit that merged. An unknown commit answers no, which keeps the branch.
-			if (pull.Head.Sha == tip
-				|| (await GitAsync(["merge-base", "--is-ancestor", tip, pull.Head.Sha], cancellationToken).ConfigureAwait(false))
+			if (pull.Head == tip
+				|| (await GitAsync(["merge-base", "--is-ancestor", tip, pull.Head], cancellationToken).ConfigureAwait(false))
 					.ExitCode == 0)
 			{
 				return null;
@@ -198,29 +199,6 @@ public sealed class CleanCli(
 			? $"KEPT {where} {branch}: {kept}"
 			: $"{(dryRun ? "WOULD DELETE" : "DELETED")} {where} {branch} (was {tip})";
 		return output.WriteLineAsync(line.AsMemory(), cancellationToken);
-	}
-
-	private async Task<Outcome<List<GitHubBranchPull>>> PullsAsync(string branch, CancellationToken cancellationToken)
-	{
-		// gh fills {owner} and {repo} from the repository it runs in.
-		CommandResult result = await gh.RunAsync(
-			["api", $"repos/{{owner}}/{{repo}}/pulls?state=all&per_page=100&head={{owner}}:{Uri.EscapeDataString(branch)}"],
-			cancellationToken).ConfigureAwait(false);
-		if (result.ExitCode != 0)
-		{
-			return Outcome<List<GitHubBranchPull>>.Fail("Clean.GitHubFailed", result.Error.Trim());
-		}
-
-		try
-		{
-			return JsonSerializer.Deserialize(result.Output, WorkshopJson.Default.ListGitHubBranchPull) is { } pulls
-				? Outcome<List<GitHubBranchPull>>.Ok(pulls)
-				: Outcome<List<GitHubBranchPull>>.Fail("Clean.GitHubFailed", "GitHub answered with null.");
-		}
-		catch (JsonException exception)
-		{
-			return Outcome<List<GitHubBranchPull>>.Fail("Clean.GitHubFailed", exception.Message);
-		}
 	}
 
 	private Task<CommandResult> BranchesAsync(string prefix, int strip, CancellationToken cancellationToken)

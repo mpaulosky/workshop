@@ -7,26 +7,28 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
-using System.Globalization;
-
 using Workshop.Cleanup;
 using Workshop.Issues;
 
 namespace Workshop.Tests.Unit.Cleanup;
 
-// Real git in a throwaway repository, because this command deletes things; only GitHub is faked.
+// Real git in a throwaway repository, because this command deletes things; only GitHub is substituted.
 public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 {
 	private readonly TempDirectory _folder = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
 	private readonly ProcessCommandRunner _git = new("git");
-	private readonly FakeGitHub _gitHub = new();
+	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
+	private readonly Dictionary<string, List<BranchPull>> _branchPulls = [];
 	private string _origin = string.Empty;
 	private string _clone = string.Empty;
 
 	public async ValueTask InitializeAsync()
 	{
+		_pulls.ListForBranchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(call => Outcome<IReadOnlyList<BranchPull>>.Ok(
+				_branchPulls.TryGetValue(call.Arg<string>(), out List<BranchPull>? found) ? found : []));
 		_origin = Path.Combine(_folder.Path, "origin.git");
 		_clone = Path.Combine(_folder.Path, "clone");
 		await GitIn(_folder.Path, "init", "--bare", "--initial-branch=main", _origin);
@@ -59,7 +61,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	{
 		// Arrange
 		string head = await Branch("feature/1-done", worktree: "1");
-		_gitHub.Add("feature/1-done", 7, "closed", merged: true, head);
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
 
 		// Act
 		int exitCode = await Clean();
@@ -83,7 +85,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		await Git("push", "origin", "feature/2-behind");
 		await Git("reset", "--hard", first);
 		await Git("switch", "main");
-		_gitHub.Add("feature/2-behind", 8, "closed", merged: true, head);
+		Pull("feature/2-behind", new BranchPull(8, Open: false, Merged: true, head));
 
 		// Act
 		await Clean();
@@ -103,7 +105,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		string head = await Branch("feature/3-work", worktree: "3");
 		if (state is not null)
 		{
-			_gitHub.Add("feature/3-work", 9, state, merged, head);
+			Pull("feature/3-work", new BranchPull(9, Open: state == "open", merged, head));
 		}
 
 		// Act
@@ -124,7 +126,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		await Commit("after the merge");
 		await Git("push", "origin", "feature/4-more");
 		await Git("switch", "main");
-		_gitHub.Add("feature/4-more", 10, "closed", merged: true, merged);
+		Pull("feature/4-more", new BranchPull(10, Open: false, Merged: true, merged));
 
 		// Act
 		await Clean();
@@ -142,7 +144,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		string head = await Branch("feature/5-dirty", worktree: "5");
 		await File.WriteAllTextAsync(
 			Path.Combine(_clone, ".worktrees", "5", "unsaved.txt"), "work", TestContext.Current.CancellationToken);
-		_gitHub.Add("feature/5-dirty", 11, "closed", merged: true, head);
+		Pull("feature/5-dirty", new BranchPull(11, Open: false, Merged: true, head));
 
 		// Act
 		await Clean();
@@ -159,7 +161,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		// Arrange
 		string head = await Branch("feature/6-current");
 		await Git("switch", "feature/6-current");
-		_gitHub.Add("feature/6-current", 12, "closed", merged: true, head);
+		Pull("feature/6-current", new BranchPull(12, Open: false, Merged: true, head));
 
 		// Act
 		await Clean();
@@ -173,7 +175,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	{
 		// Arrange
 		string head = await Branch("feature/7-dry", worktree: "7");
-		_gitHub.Add("feature/7-dry", 13, "closed", merged: true, head);
+		Pull("feature/7-dry", new BranchPull(13, Open: false, Merged: true, head));
 
 		// Act
 		await Clean("--dry-run");
@@ -190,22 +192,23 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		// Arrange
 		string head = await Branch("feature/8-a");
 		await Branch("feature/9-b");
-		_gitHub.Add("feature/8-a", 14, "closed", merged: true, head);
-		_gitHub.FailFor("feature/9-b");
+		Pull("feature/8-a", new BranchPull(14, Open: false, Merged: true, head));
+		_pulls.ListForBranchAsync("feature/9-b", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<BranchPull>>.Fail("GitHub.Failed", "HTTP 502"));
 
 		// Act
 		int exitCode = await Clean();
 
 		// Assert
 		exitCode.Should().Be(1);
-		_error.ToString().Should().Contain("Clean.GitHubFailed");
+		_error.ToString().Should().Be("Clean.GitHubFailed: HTTP 502" + Environment.NewLine);
 		(await Branches()).Should().Equal("feature/8-a", "feature/9-b", "main");
 		(await OriginBranches()).Should().Equal("feature/8-a", "feature/9-b", "main");
 	}
 
 	private Task<int> Clean(params string[] args)
 	{
-		return new CleanCli(_clone, _git, _gitHub, _output, _error).RunAsync(args, TestContext.Current.CancellationToken);
+		return new CleanCli(_clone, _git, _pulls, _output, _error).RunAsync(args, TestContext.Current.CancellationToken);
 	}
 
 	// A pushed branch one commit ahead of main, optionally checked out in .worktrees/<worktree>.
@@ -255,42 +258,13 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		result.ExitCode.Should().Be(0, result.Error);
 		return result.Output;
 	}
-
-	private sealed class FakeGitHub : ICommandRunner
+	private void Pull(string branch, BranchPull pull)
 	{
-		private readonly Dictionary<string, List<string>> _pulls = [];
-		private string? _failing;
-
-		public void Add(string branch, int number, string state, bool merged, string head)
+		if (!_branchPulls.TryGetValue(branch, out List<BranchPull>? pulls))
 		{
-			string mergedAt = merged ? "\"2026-12-07T00:00:00Z\"" : "null";
-			string pull = string.Create(
-				CultureInfo.InvariantCulture,
-				$$$"""{"number":{{{number}}},"state":"{{{state}}}","merged_at":{{{mergedAt}}},"head":{"ref":"{{{branch}}}","sha":"{{{head}}}"}}""");
-			if (!_pulls.TryGetValue(branch, out List<string>? pulls))
-			{
-				_pulls[branch] = pulls = [];
-			}
-
-			pulls.Add(pull);
+			_branchPulls[branch] = pulls = [];
 		}
 
-		public void FailFor(string branch)
-		{
-			_failing = branch;
-		}
-
-		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
-		{
-			string endpoint = args[^1];
-			string branch = Uri.UnescapeDataString(endpoint[(endpoint.IndexOf("{owner}:", StringComparison.Ordinal) + 8)..]);
-			if (branch == _failing)
-			{
-				return Task.FromResult(new CommandResult(1, string.Empty, "HTTP 502"));
-			}
-
-			string pulls = _pulls.TryGetValue(branch, out List<string>? found) ? string.Join(",", found) : string.Empty;
-			return Task.FromResult(new CommandResult(0, $"[{pulls}]", string.Empty));
-		}
+		pulls.Add(pull);
 	}
 }
