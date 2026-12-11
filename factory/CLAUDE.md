@@ -54,6 +54,10 @@
   `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
   of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
   `isSidechain`, so no agent run is counted twice.
+- `retro.cs [--since <issue> | --since <yyyy-mm-dd>]` counts what happened to the jobs (every one, or those from an
+  issue on, or started on a day or later) from their folders and prints Markdown for `/workshop retro`: how they ended,
+  Rounds and send-backs, escalations, cost by role and Kind, every Round's findings (`JobFolder.ReadAnswers` reads
+  `rounds/` too) and follow-ups. It only reads; an answer it can't read is listed under "Not counted".
 - `summary.cs <results folder>` writes `summary.md` there from `checks.sh`'s `steps.tsv` (outcome, milliseconds and
   name per step), the test projects' `*.trx` reports and `coverage/SummaryGithub.md`. It lists at most 30 failed tests,
   with 5 stack-trace lines each. `checks.sh` runs its own copy from its `EXIT` trap, also under `--in`, and only warns

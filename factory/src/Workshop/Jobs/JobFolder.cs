@@ -269,6 +269,77 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
+	///   Reads every Round's reviews and approval: the ones in <see cref="RoundFolder" />s and the current ones beside
+	///   them. An answer that can't be read is listed, not counted.
+	/// </summary>
+	/// <param name="currentRound">The Round the top-level answers belong to: the job's round.</param>
+	/// <returns>The answers; none before the first review.</returns>
+	public JobAnswers ReadAnswers(int currentRound)
+	{
+		SortedSet<string> reviewers = new(StringComparer.Ordinal);
+		List<ReviewFinding> findings = [];
+		List<RoundApproval> approvals = [];
+		List<string> unreadable = [];
+		List<(int Round, string Folder)> rounds = [];
+		string roundsFolder = System.IO.Path.Combine(Path, "rounds");
+		if (Directory.Exists(roundsFolder))
+		{
+			foreach (string folder in Directory.EnumerateDirectories(roundsFolder))
+			{
+				if (int.TryParse(System.IO.Path.GetFileName(folder), NumberStyles.None, CultureInfo.InvariantCulture,
+						out int round) && round > 0)
+				{
+					rounds.Add((round, folder));
+				}
+			}
+		}
+
+		if (Directory.Exists(Path))
+		{
+			rounds.Add((currentRound, Path));
+		}
+
+		foreach ((int round, string folder) in rounds.OrderBy(entry => entry.Round))
+		{
+			foreach (string path in Directory.EnumerateFiles(folder, $"{ReviewPrefix}*.json").Order(StringComparer.Ordinal))
+			{
+				string reviewer = System.IO.Path.GetFileNameWithoutExtension(path)[ReviewPrefix.Length..];
+				reviewers.Add(reviewer);
+				if (JobJson.Read(path, WorkshopJson.Default.ReviewFile).Value is not ReviewFile review)
+				{
+					unreadable.Add(System.IO.Path.GetRelativePath(Path, path));
+					continue;
+				}
+
+				foreach (FindingFile? finding in review.Findings ?? [])
+				{
+					if (finding is { Severity: string severity, Problem: string problem })
+					{
+						findings.Add(new ReviewFinding(round, reviewer, severity, finding.Axis, finding.File, problem));
+					}
+				}
+			}
+
+			string approvalPath = System.IO.Path.Combine(folder, "approval.json");
+			if (!File.Exists(approvalPath))
+			{
+				continue;
+			}
+
+			if (JobJson.Read(approvalPath, WorkshopJson.Default.ApprovalFile).Value is { Decision: string decision } approval)
+			{
+				approvals.Add(new RoundApproval(round, decision, [.. (approval.FollowUps ?? []).OfType<string>()]));
+			}
+			else
+			{
+				unreadable.Add(System.IO.Path.GetRelativePath(Path, approvalPath));
+			}
+		}
+
+		return new JobAnswers([.. reviewers], findings, approvals, unreadable);
+	}
+
+	/// <summary>
 	///   Reads the approver's saved answer.
 	/// </summary>
 	/// <returns>The decision, or <c>JobFile.Missing</c>, or <c>JobFile.Unreadable</c> when it names none.</returns>

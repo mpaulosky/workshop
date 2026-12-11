@@ -1,0 +1,255 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     RetroReport.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop
+// =============================================
+
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+using Workshop.Costs;
+using Workshop.Jobs;
+
+namespace Workshop.Retros;
+
+/// <summary>
+///   Turns the jobs' records into the retro's Markdown: counts, each with the jobs behind it, and no judgement; the
+///   suggestions are <c>/workshop retro</c>'s to make.
+/// </summary>
+public static partial class RetroReport
+{
+	private static readonly JobStage[] s_sentBackFrom = [JobStage.Gate, JobStage.Review, JobStage.Approve];
+
+	/// <summary>
+	///   Writes the report.
+	/// </summary>
+	/// <param name="jobs">The jobs to count, in issue order.</param>
+	/// <returns>The Markdown.</returns>
+	public static string Write(IReadOnlyList<RetroJob> jobs)
+	{
+		ArgumentNullException.ThrowIfNull(jobs);
+		StringBuilder report = new();
+		report.AppendLine("# Workshop retro").AppendLine();
+		report.AppendLine(Invariant(
+			$"{Plural(jobs.Count, "job")}, #{jobs.Min(job => job.Job.Issue)} to #{jobs.Max(job => job.Job.Issue)}."));
+
+		WriteEndings(report, jobs);
+		WriteRounds(report, jobs);
+		WriteEscalations(report, jobs);
+		WriteCost(report, jobs);
+		WriteFindings(report, jobs);
+		WriteFollowUps(report, jobs);
+		WriteUnreadable(report, jobs);
+		return report.ToString();
+	}
+
+	private static void WriteEndings(StringBuilder report, IReadOnlyList<RetroJob> jobs)
+	{
+		Heading(report, "## How jobs ended");
+		foreach (IGrouping<JobStage, RetroJob> stage in jobs.GroupBy(job => job.Job.Stage)
+			.OrderByDescending(group => group.Count()).ThenBy(group => group.Key.ToString(), StringComparer.Ordinal))
+		{
+			string kinds = string.Join(", ", stage.GroupBy(job => KindName(job.Kind))
+				.OrderBy(group => group.Key, StringComparer.Ordinal)
+				.Select(group => Invariant($"{group.Key} {group.Count()}")));
+			report.AppendLine(Invariant($"- {stage.Key}: {stage.Count()} ({kinds})"));
+		}
+	}
+
+	private static void WriteRounds(StringBuilder report, IReadOnlyList<RetroJob> jobs)
+	{
+		Heading(report, "## Rounds");
+		foreach (IGrouping<int, RetroJob> rounds in jobs.Where(job => job.Job.Round > 0).GroupBy(job => job.Job.Round)
+			.OrderBy(group => group.Key))
+		{
+			report.AppendLine(Invariant(
+				$"- {Plural(rounds.Key, "round")}: {Plural(rounds.Count(), "job")} ({Issues(rounds.Select(job => job.Job.Issue))})"));
+		}
+
+		Heading(report, "### Sent back to the builder");
+		WriteNotes(report, jobs, move => move.To == JobStage.Build && s_sentBackFrom.Contains(move.From));
+	}
+
+	private static void WriteEscalations(StringBuilder report, IReadOnlyList<RetroJob> jobs)
+	{
+		Heading(report, "## Escalations");
+		WriteNotes(report, jobs, move => move.To == JobStage.Escalated);
+	}
+
+	private static void WriteNotes(StringBuilder report, IReadOnlyList<RetroJob> jobs, Func<JobEvent, bool> counts)
+	{
+		IEnumerable<(string Note, int Issue)> moves = jobs.SelectMany(job => job.Job.History
+			.Where(counts)
+			.Select(move => (Note: string.IsNullOrWhiteSpace(move.Note) ? "(no note)" : move.Note.Trim(), job.Job.Issue)));
+		WriteCounts(report, moves.GroupBy(move => move.Note, move => move.Issue, StringComparer.Ordinal));
+	}
+
+	private static void WriteCost(StringBuilder report, IReadOnlyList<RetroJob> jobs)
+	{
+		Heading(report, "## Cost");
+		RetroJob[] costed = [.. jobs.Where(job => job.Cost is not null)];
+		report.AppendLine(Invariant(
+			$"{Usd(costed.Sum(job => job.Cost!.TotalUsd))} over the {Plural(costed.Length, "job")} with a cost.json."));
+
+		Heading(report, "### By role");
+		foreach (IGrouping<string, AgentRunCost> role in costed.SelectMany(job => job.Cost!.Runs).GroupBy(run => Role(run.Description))
+			.OrderByDescending(group => group.Sum(run => run.Usd)).ThenBy(group => group.Key, StringComparer.Ordinal))
+		{
+			report.AppendLine(Invariant($"- {role.Key}: {Usd(role.Sum(run => run.Usd))} ({Plural(role.Count(), "run")})"));
+		}
+
+		Heading(report, "### By Kind");
+		foreach (IGrouping<string, RetroJob> kind in costed.GroupBy(job => KindName(job.Kind))
+			.OrderByDescending(group => group.Sum(job => job.Cost!.TotalUsd)).ThenBy(group => group.Key, StringComparer.Ordinal))
+		{
+			decimal total = kind.Sum(job => job.Cost!.TotalUsd);
+			report.AppendLine(Invariant(
+				$"- {kind.Key}: {Usd(total)} over {Plural(kind.Count(), "job")}, {Usd(total / kind.Count())} each"));
+		}
+	}
+
+	private static void WriteFindings(StringBuilder report, IReadOnlyList<RetroJob> jobs)
+	{
+		Heading(report, "## Review findings");
+		ReviewFinding[] findings = [.. jobs.SelectMany(job => job.Answers.Findings)];
+		IEnumerable<string> reviewers = jobs.SelectMany(job => job.Answers.Reviewers).Distinct().Order(StringComparer.Ordinal);
+		foreach (string reviewer in reviewers)
+		{
+			ReviewFinding[] own = [.. findings.Where(finding => finding.Reviewer == reviewer)];
+			report.AppendLine(Invariant(
+				$"- {reviewer}: {Count(own, "critical")} critical, {Count(own, "warning")} warning, {Count(own, "advisory")} advisory"));
+		}
+
+		Heading(report, "### By axis (code reviewer)");
+		foreach (IGrouping<string, ReviewFinding> axis in findings.Where(finding => finding.Reviewer == "code")
+			.GroupBy(finding => finding.Axis ?? "(none)").OrderBy(group => group.Key, StringComparer.Ordinal))
+		{
+			report.AppendLine(Invariant($"- {axis.Key}: {axis.Count()}"));
+		}
+
+		Heading(report, "### Critical and warning findings");
+		IEnumerable<(int Issue, ReviewFinding Finding)> blocking = jobs
+			.SelectMany(job => job.Answers.Findings.Select(finding => (job.Job.Issue, Finding: finding)))
+			.Where(entry => entry.Finding.Severity is "critical" or "warning");
+		foreach ((int issue, ReviewFinding finding) in blocking)
+		{
+			string axis = finding.Axis is null ? string.Empty : $" {finding.Axis}";
+			report.AppendLine(Invariant(
+				$"- #{issue} round {finding.Round} {finding.Reviewer} {finding.Severity}{axis} {finding.File ?? "(no file)"}: {OneLine(finding.Problem)}"));
+		}
+	}
+
+	private static void WriteFollowUps(StringBuilder report, IReadOnlyList<RetroJob> jobs)
+	{
+		Heading(report, "## Follow-ups");
+		(int Issue, RoundApproval Approval)[] approved =
+		[
+			.. jobs.Select(job => (job.Job.Issue, Approval: job.Answers.Approvals is [.., RoundApproval last] ? last : null))
+				.Where(entry => entry.Approval?.Decision == "approve")
+				.Select(entry => (entry.Issue, entry.Approval!)), // Kept only when it has an approve decision.
+		];
+		int withFollowUps = approved.Count(entry => entry.Approval.FollowUps.Count > 0);
+		int count = approved.Sum(entry => entry.Approval.FollowUps.Count);
+		report.AppendLine(Invariant(
+			$"{Plural(count, "follow-up")} from {withFollowUps} of {Plural(approved.Length, "approved job")}."));
+		foreach ((int issue, RoundApproval approval) in approved)
+		{
+			foreach (string followUp in approval.FollowUps)
+			{
+				report.AppendLine(Invariant($"- #{issue}: {OneLine(followUp)}"));
+			}
+		}
+	}
+
+	private static void WriteUnreadable(StringBuilder report, IReadOnlyList<RetroJob> jobs)
+	{
+		string[] unreadable =
+		[
+			.. jobs.SelectMany(job => job.Answers.Unreadable.Select(path => Invariant($"- #{job.Job.Issue} {path}"))),
+		];
+		if (unreadable.Length == 0)
+		{
+			return;
+		}
+
+		Heading(report, "## Not counted");
+		foreach (string line in unreadable)
+		{
+			report.AppendLine(line);
+		}
+	}
+
+	private static void WriteCounts(StringBuilder report, IEnumerable<IGrouping<string, int>> groups)
+	{
+		foreach (IGrouping<string, int> group in groups.OrderByDescending(group => group.Count())
+			.ThenBy(group => group.Key, StringComparer.Ordinal))
+		{
+			report.AppendLine(Invariant($"- {OneLine(group.Key)}: {group.Count()} ({Issues(group.Distinct())})"));
+		}
+	}
+
+	private static void Heading(StringBuilder report, string heading)
+	{
+		report.AppendLine().AppendLine(heading).AppendLine();
+	}
+
+	private static int Count(IEnumerable<ReviewFinding> findings, string severity)
+	{
+		return findings.Count(finding => finding.Severity == severity);
+	}
+
+	private static string Role(string description)
+	{
+		string role = description.StartsWith('#', StringComparison.Ordinal) && description.IndexOf(' ', StringComparison.Ordinal) is int space and > 0
+			? description[(space + 1)..]
+			: description;
+		// Early jobs named the spec-writer "spec writer"; one name per role keeps their costs together.
+		return string.Join('-', RoundSuffix().Replace(role, string.Empty)
+			.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+	}
+
+	private static string KindName(JobKind? kind)
+	{
+		return kind switch
+		{
+			JobKind.Feature => "feature",
+			JobKind.Change => "change",
+			JobKind.Fix => "fix",
+			JobKind.Refactor => "refactor",
+			JobKind.TestFix => "test-fix",
+			_ => "unknown",
+		};
+	}
+
+	private static string Issues(IEnumerable<int> issues)
+	{
+		return string.Join(", ", issues.Order().Select(issue => Invariant($"#{issue}")));
+	}
+
+	private static string Plural(int count, string noun)
+	{
+		return Invariant($"{count} {noun}{(count == 1 ? string.Empty : "s")}");
+	}
+
+	private static string Usd(decimal usd)
+	{
+		return "$" + usd.ToString("0.00", CultureInfo.InvariantCulture);
+	}
+
+	private static string OneLine(string text)
+	{
+		return string.Join(' ', text.Split((char[])['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+	}
+
+	private static string Invariant(FormattableString text)
+	{
+		return FormattableString.Invariant(text);
+	}
+
+	[GeneratedRegex(@"\s+round\s+\d+$", RegexOptions.CultureInvariant)]
+	private static partial Regex RoundSuffix();
+}

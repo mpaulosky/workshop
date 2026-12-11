@@ -1,0 +1,42 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     JobAnswers.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop
+// =============================================
+
+namespace Workshop.Jobs;
+
+/// <summary>
+///   Every review and approval a job's folder holds, from each Round: what the retro counts.
+/// </summary>
+/// <param name="Reviewers">Each reviewer that answered in any Round, by name.</param>
+/// <param name="Findings">Every Round's findings, oldest Round first.</param>
+/// <param name="Approvals">Every Round's approval, oldest Round first.</param>
+/// <param name="Unreadable">The answers that couldn't be read, relative to the job's folder.</param>
+public sealed record JobAnswers(
+	IReadOnlyList<string> Reviewers,
+	IReadOnlyList<ReviewFinding> Findings,
+	IReadOnlyList<RoundApproval> Approvals,
+	IReadOnlyList<string> Unreadable);
+
+/// <summary>
+///   One reviewer's finding in one Round.
+/// </summary>
+/// <param name="Round">The Round it was raised in.</param>
+/// <param name="Reviewer">The reviewer's name, such as <c>code</c>.</param>
+/// <param name="Severity">critical, warning or advisory.</param>
+/// <param name="Axis">The code reviewer's spec or standards, or <see langword="null" />.</param>
+/// <param name="File">The file it's about, or <see langword="null" />.</param>
+/// <param name="Problem">What's wrong.</param>
+public sealed record ReviewFinding(int Round, string Reviewer, string Severity, string? Axis, string? File, string Problem);
+
+/// <summary>
+///   The approver's answer in one Round.
+/// </summary>
+/// <param name="Round">The Round.</param>
+/// <param name="Decision">approve, changes or escalate.</param>
+/// <param name="FollowUps">What it left for later.</param>
+public sealed record RoundApproval(int Round, string Decision, IReadOnlyList<string> FollowUps);

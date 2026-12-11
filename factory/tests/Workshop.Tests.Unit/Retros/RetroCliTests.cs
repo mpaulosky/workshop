@@ -1,0 +1,315 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     RetroCliTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Auth0Management
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
+using Workshop.Costs;
+using Workshop.Jobs;
+using Workshop.Retros;
+
+namespace Workshop.Tests.Unit.Retros;
+
+public sealed class RetroCliTests : IDisposable
+{
+	private static readonly DateTimeOffset s_start = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
+	private readonly TempDirectory _root = new();
+	private readonly StringWriter _output = new();
+	private readonly StringWriter _error = new();
+	private readonly JobFolders _jobs;
+	private readonly RetroCli _cli;
+
+	public RetroCliTests()
+	{
+		_jobs = new JobFolders(_root.Path);
+		_cli = new RetroCli(_jobs, _output, _error);
+	}
+
+	public void Dispose()
+	{
+		_output.Dispose();
+		_error.Dispose();
+		_root.Dispose();
+	}
+
+	[Theory]
+	[InlineData("--since")]
+	[InlineData("--since", "yesterday")]
+	[InlineData("--since", "0")]
+	[InlineData("--since", "2026-13-01")]
+	[InlineData("42")]
+	[InlineData("--since", "42", "extra")]
+	public async Task RunAsync_BadArguments_PrintsUsageAndReturnsTwo(params string[] args)
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_error.ToString().Trim().Should().Be("usage: retro [--since <issue> | --since <yyyy-mm-dd>]");
+		_output.ToString().Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task RunAsync_NoJobs_SaysSoAndReturnsOne()
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Trim().Should().Be("NONE no jobs to look back on");
+	}
+
+	[Fact]
+	public async Task RunAsync_JobsOfSeveralKinds_CountsHowEachEndedByKind()
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Intake, JobStage.Spec, null), (JobStage.Spec, JobStage.Build, null),
+			(JobStage.Build, JobStage.Gate, null), (JobStage.Gate, JobStage.Review, null),
+			(JobStage.Review, JobStage.Approve, null), (JobStage.Approve, JobStage.Merged, "merged"));
+		Job(2, "fix", (JobStage.Intake, JobStage.Spec, null), (JobStage.Spec, JobStage.Build, null),
+			(JobStage.Build, JobStage.Gate, null), (JobStage.Gate, JobStage.Review, null),
+			(JobStage.Review, JobStage.Approve, null), (JobStage.Approve, JobStage.Merged, "merged"));
+		Job(3, "feature", (JobStage.Intake, JobStage.Rejected, "protected path"));
+		Job(4, null, (JobStage.Intake, JobStage.Spec, null));
+
+		// Act
+		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		Lines().Should().ContainInOrder(
+			"# Workshop retro",
+			"4 jobs, #1 to #4.",
+			"## How jobs ended",
+			"- Merged: 2 (feature 1, fix 1)",
+			"- Rejected: 1 (feature 1)",
+			"- Spec: 1 (unknown 1)");
+	}
+
+	[Fact]
+	public async Task RunAsync_JobsSentBack_CountsRoundsAndWhyTheyWentBack()
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Spec, JobStage.Build, null), (JobStage.Build, JobStage.Gate, null),
+			(JobStage.Gate, JobStage.Build, "gate failed"), (JobStage.Build, JobStage.Gate, null),
+			(JobStage.Gate, JobStage.Review, null), (JobStage.Review, JobStage.Build, "review findings"),
+			(JobStage.Build, JobStage.Gate, null));
+		Job(2, "fix", (JobStage.Spec, JobStage.Build, null), (JobStage.Build, JobStage.Gate, null),
+			(JobStage.Gate, JobStage.Build, "gate failed"), (JobStage.Build, JobStage.Gate, null));
+		Job(3, "fix", (JobStage.Spec, JobStage.Build, null), (JobStage.Build, JobStage.Gate, null));
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().ContainInOrder(
+			"## Rounds",
+			"- 1 round: 1 job (#3)",
+			"- 2 rounds: 1 job (#2)",
+			"- 3 rounds: 1 job (#1)",
+			"### Sent back to the builder",
+			"- gate failed: 2 (#1, #2)",
+			"- review findings: 1 (#1)");
+	}
+
+	[Fact]
+	public async Task RunAsync_EscalatedJobs_GroupsEscalationsByReason()
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Spec, JobStage.Escalated, "spec blocked"));
+		Job(2, "fix", (JobStage.Approve, JobStage.Escalated, "review findings after the last round"),
+			(JobStage.Escalated, JobStage.Build, "feedback"), (JobStage.Build, JobStage.Escalated, "spec blocked"));
+		Job(3, "fix", (JobStage.Approve, JobStage.Escalated, "review findings after the last round"));
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().ContainInOrder(
+			"## Escalations",
+			"- review findings after the last round: 2 (#2, #3)",
+			"- spec blocked: 2 (#1, #2)");
+	}
+
+	[Fact]
+	public async Task RunAsync_JobCosts_AddsThemUpByRoleWhateverItsSpacingAndByKind()
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Intake, JobStage.Spec, null));
+		Cost(1, ("#1 intake", 0.25m), ("#1 builder round 1", 2m), ("#1 builder round 2", 1m), ("#1 reviewer-code", 0.5m),
+			("#1 spec-writer", 0.1m));
+		Job(2, "fix", (JobStage.Intake, JobStage.Spec, null));
+		Cost(2, ("#2 builder round 1", 1.5m), ("#2 spec writer", 0.1m));
+		Job(3, "fix", (JobStage.Intake, JobStage.Spec, null));
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().ContainInOrder(
+			"## Cost",
+			"$5.45 over the 2 jobs with a cost.json.",
+			"### By role",
+			"- builder: $4.50 (3 runs)",
+			"- reviewer-code: $0.50 (1 run)",
+			"- intake: $0.25 (1 run)",
+			"- spec-writer: $0.20 (2 runs)",
+			"### By Kind",
+			"- feature: $3.85 over 1 job, $3.85 each",
+			"- fix: $1.60 over 1 job, $1.60 each");
+	}
+
+	[Fact]
+	public async Task RunAsync_ReviewFindings_CountsEveryRoundsFindingsByReviewerAndSeverity()
+	{
+		// Arrange
+		Job(7, "feature", (JobStage.Spec, JobStage.Build, null), (JobStage.Build, JobStage.Gate, null),
+			(JobStage.Gate, JobStage.Review, null), (JobStage.Review, JobStage.Build, "review findings"));
+		WriteAnswer(7, "rounds/1/review-code.json", """
+			{ "issue": 7, "reviewer": "code", "verdict": "changes", "findings": [
+				{ "severity": "critical", "axis": "spec", "file": "tests/A.cs", "line": 3, "problem": "Asserts a substring", "fix": "x" },
+				{ "severity": "advisory", "axis": "standards", "file": "src/B.cs", "line": 1, "problem": "Possible long method", "fix": "x" } ] }
+			""");
+		WriteAnswer(7, "review-code.json", """
+			{ "issue": 7, "reviewer": "code", "verdict": "pass", "findings": [
+				{ "severity": "advisory", "axis": "standards", "file": "src/B.cs", "line": 1, "problem": "Possible long method", "fix": "x" } ] }
+			""");
+		WriteAnswer(7, "review-security.json", """
+			{ "issue": 7, "reviewer": "security", "verdict": "changes", "findings": [
+				{ "severity": "warning", "file": "src/C.cs", "line": 9, "problem": "Logs the token", "fix": "x" } ] }
+			""");
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().ContainInOrder(
+			"## Review findings",
+			"- code: 1 critical, 0 warning, 2 advisory",
+			"- security: 0 critical, 1 warning, 0 advisory",
+			"### By axis (code reviewer)",
+			"- spec: 1",
+			"- standards: 2",
+			"### Critical and warning findings",
+			"- #7 round 1 code critical spec tests/A.cs: Asserts a substring",
+			"- #7 round 2 security warning src/C.cs: Logs the token");
+	}
+
+	[Fact]
+	public async Task RunAsync_ApproversFollowUps_CountsThemOncePerJob()
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Approve, JobStage.Merged, "merged"));
+		WriteAnswer(1, "approval.json", """
+			{ "issue": 1, "decision": "approve", "reason": "ok", "mustFix": [], "followUps": ["Add a test for X", "Rename Y"] }
+			""");
+		Job(2, "fix", (JobStage.Approve, JobStage.Merged, "merged"));
+		WriteAnswer(2, "approval.json", """
+			{ "issue": 2, "decision": "approve", "reason": "ok", "mustFix": [], "followUps": [] }
+			""");
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().ContainInOrder(
+			"## Follow-ups",
+			"2 follow-ups from 1 of 2 approved jobs.",
+			"- #1: Add a test for X",
+			"- #1: Rename Y");
+	}
+
+	[Fact]
+	public async Task RunAsync_SinceIssue_LeavesOutEarlierJobs()
+	{
+		// Arrange
+		Job(5, "feature", (JobStage.Intake, JobStage.Rejected, "no"));
+		Job(9, "fix", (JobStage.Intake, JobStage.Rejected, "no"));
+
+		// Act
+		await _cli.RunAsync(["--since", "6"], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().ContainInOrder("1 job, #9 to #9.", "- Rejected: 1 (fix 1)");
+	}
+
+	[Fact]
+	public async Task RunAsync_SinceDate_KeepsOnlyJobsStartedThatDayOrLater()
+	{
+		// Arrange
+		Job(5, "feature", (JobStage.Intake, JobStage.Rejected, "no"));
+		Job(9, "fix", (JobStage.Intake, JobStage.Rejected, "no"));
+		_jobs.For(9).WriteJob(new Job(9, "Job 9", JobStage.Rejected, 0,
+			[new JobEvent(JobStage.Intake, JobStage.Rejected, s_start.AddDays(3), "no")]));
+
+		// Act
+		await _cli.RunAsync(["--since", "2026-12-04"], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().ContainInOrder("1 job, #9 to #9.", "- Rejected: 1 (fix 1)");
+	}
+
+	[Fact]
+	public async Task RunAsync_UnreadableAnswer_ListsItInsteadOfCountingIt()
+	{
+		// Arrange
+		Job(3, "feature", (JobStage.Review, JobStage.Approve, null));
+		WriteAnswer(3, "review-code.json", "not json");
+
+		// Act
+		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		Lines().Should().ContainInOrder(
+			"- code: 0 critical, 0 warning, 0 advisory",
+			"## Not counted",
+			"- #3 review-code.json");
+	}
+
+	private string[] Lines()
+	{
+		return _output.ToString().Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+	}
+
+	private void Job(int issue, string? kind, params (JobStage From, JobStage To, string? Note)[] moves)
+	{
+		JobEvent[] history =
+		[
+			.. moves.Select((move, index) => new JobEvent(move.From, move.To, s_start.AddMinutes(index), move.Note)),
+		];
+		int round = moves.Count(move => move.To == JobStage.Build);
+		JobStage stage = moves.Length == 0 ? JobStage.Intake : moves[^1].To;
+		_jobs.For(issue).WriteJob(new Job(issue, $"Job {issue}", stage, round, history));
+		if (kind is not null)
+		{
+			WriteAnswer(issue, "intake.json", $$"""{ "issue": {{issue}}, "decision": "accept", "kind": "{{kind}}" }""");
+		}
+	}
+
+	private void Cost(int issue, params (string Description, decimal Usd)[] runs)
+	{
+		_jobs.For(issue).WriteCost(new JobCost(
+			issue,
+			runs.Sum(run => run.Usd),
+			[.. runs.Select(run => new AgentRunCost("agent", run.Description, 0, 0, run.Usd))],
+			[]));
+	}
+
+	private void WriteAnswer(int issue, string name, string json)
+	{
+		string path = Path.Combine(_jobs.For(issue).Path, name);
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!); // A path under the job's folder always has a parent.
+		File.WriteAllText(path, json);
+	}
+}

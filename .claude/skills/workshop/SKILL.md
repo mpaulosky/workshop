@@ -1,7 +1,7 @@
 ---
 name: workshop
-description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, up to two jobs at once, from intake to a merged pull request. /workshop <anything else> answers questions about the jobs, passes a person's feedback to an escalated job, or files an issue.
-argument-hint: run | <question, feedback or new issue>
+description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, up to two jobs at once, from intake to a merged pull request. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback to an escalated job, or files an issue.
+argument-hint: run | retro [since <issue or date>] | <question, feedback or new issue>
 disable-model-invocation: true
 ---
 
@@ -200,6 +200,26 @@ so it measures only this run when `/workshop run` started a fresh session; other
 session's earlier work. Add any
 `KEPT` line that needs a person (no pull request, closed without merging, or uncommitted work). Leave the board serving,
 so the person sees where the run ended.
+
+## /workshop retro
+
+Look back on how the jobs went and suggest changes to the Workshop. You only read and suggest: you file nothing, move no
+job and change no file.
+
+1. `dotnet run factory/bin/retro.cs -- [--since <issue> | --since <yyyy-mm-dd>]`, passing on what the person asked for
+   (every job when they named no start). It prints counts as Markdown: how jobs ended by Stage and Kind, Rounds and why
+   jobs went back to the builder, escalations by reason, cost by role and by Kind, every Round's review findings by
+   reviewer, severity and the code reviewer's axis, the approvers' follow-ups, and any answer it couldn't read.
+   `NONE` means no job matches: say so and stop.
+2. Read it and group what recurs into themes: the same kind of finding, escalation or send-back across jobs. Read a
+   job's files (`spec.md`, `build.md`, `rounds/`, the reviews) only to check a theme, not to count; the script counts.
+3. Report the counts that matter, then your suggestions, most severe first, each naming the jobs behind it. Severity is
+   what the problem costs: a wrong merge or a leaked secret before an escalation, an escalation before a wasted Round,
+   a wasted Round before cost.
+4. When a tool could catch the problem, suggest a check (an analyzer, a Gate rule or a `checks.sh` step), not a rule
+   for an agent to remember. Suggest an agent or rule change only for what needs judgement.
+5. Ask the person which suggestions to file, in the grilling format. File only those, following `factory/triage.md`,
+   as `manual-run` issues without `workshop`: a change to the Workshop is made by hand.
 
 ## /workshop with anything else
 

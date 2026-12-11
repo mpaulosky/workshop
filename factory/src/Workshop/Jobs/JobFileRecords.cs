@@ -22,10 +22,21 @@ internal sealed record IntakeFile(string? Kind, string? Risk, IReadOnlyList<stri
 ///   A <c>review-&lt;reviewer&gt;.json</c> as the orchestrator saved it.
 /// </summary>
 /// <param name="Verdict">The verdict.</param>
-internal sealed record ReviewFile(string? Verdict);
+/// <param name="Findings">The findings, which only the retro reads.</param>
+internal sealed record ReviewFile(string? Verdict, IReadOnlyList<FindingFile?>? Findings = null);
+
+/// <summary>
+///   One finding in a <c>review-&lt;reviewer&gt;.json</c>.
+/// </summary>
+/// <param name="Severity">critical, warning or advisory.</param>
+/// <param name="Axis">The code reviewer's spec or standards; the other reviewers give none.</param>
+/// <param name="File">The file it's about.</param>
+/// <param name="Problem">What's wrong.</param>
+internal sealed record FindingFile(string? Severity, string? Axis, string? File, string? Problem);
 
 /// <summary>
 ///   <c>approval.json</c> as the orchestrator saved it.
 /// </summary>
 /// <param name="Decision">The decision.</param>
-internal sealed record ApprovalFile(string? Decision);
+/// <param name="FollowUps">What the approver left for later, which only the retro reads.</param>
+internal sealed record ApprovalFile(string? Decision, IReadOnlyList<string?>? FollowUps = null);
