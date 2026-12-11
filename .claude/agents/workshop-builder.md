@@ -47,6 +47,22 @@ test-fix jobs, with a short kebab-case slug of the title. In later rounds, keep 
 
 A test the spec doesn't name needs a one-line reason in `build.md` (an edge case found while building, say).
 
+## Fix jobs
+
+A `fix` job's first test reproduces the bug. On top of the steps above (from the `diagnosing-bugs` skill):
+
+1. **The exact symptom.** The reproducing test fails on the symptom the issue reports: its message, value or status,
+   not just something nearby or "it throws". Quote that failure in `build.md`.
+2. **The real path.** The test sits at a seam that runs the bug's real path: a bug that needs the whole request, the
+   sign-in or the rendered page is tested through `WebApplicationFactory`, bUnit or the browser, not a unit test that
+   skips the part where it happens. When no seam in the spec runs that path, stop with `STATUS: BLOCKED` naming what's
+   missing; never settle for a shallower test.
+3. **Causes before code.** Before changing code, list two or three possible causes in `build.md`, each with what it
+   predicts you'd see. Check them one at a time, cheapest first, and note what each check showed.
+4. **Name the cause.** The fix commit's message says which cause turned out true.
+5. **Temporary logging** carries one tag, `[DEBUG-<issue>]`, is never committed, and is gone before `STATUS: DONE`:
+   search the worktree for the tag to be sure.
+
 ## Findings from the last round
 
 From round 2 on, a reviewer's finding or the approver's `mustFix` is a claim to check, not an order: reviewers are
