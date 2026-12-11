@@ -23,7 +23,8 @@ public sealed class WorkshopConfigTests : IDisposable
 				"code": { "low": "haiku", "medium": "sonnet", "high": "sonnet" },
 				"security": "opus",
 				"ux": "sonnet",
-				"ui": "haiku"
+				"ui": "haiku",
+				"spec": { "default": "opus", "overrides": [ { "kind": "test-fix", "risk": "low", "model": "sonnet" } ] }
 			},
 			"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue", "rose" ] }
 		}
@@ -51,7 +52,12 @@ public sealed class WorkshopConfigTests : IDisposable
 			3,
 			new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"),
 			["factory/**", ".github/**"],
-			new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku"),
+			new ReviewRouting(
+				new CodeReviewModels("haiku", "sonnet", "sonnet"),
+				"opus",
+				"sonnet",
+				"haiku",
+				new SpecRouting("opus", [new SpecOverride("test-fix", "low", "sonnet")])),
 			new BrowserSettings(5100, 10, ["blue", "rose"])));
 	}
 
@@ -80,6 +86,12 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("\"high\": \"sonnet\"", "\"unused5\": \"sonnet\"")]
 	[InlineData("\"security\": \"opus\"", "\"security\": \"gpt\"")]
 	[InlineData("\"ui\": \"haiku\"", "\"ui\": \" \"")]
+	[InlineData("\"spec\":", "\"unused7\":")]
+	[InlineData("\"default\": \"opus\"", "\"default\": \"gpt\"")]
+	[InlineData("\"overrides\":", "\"unused8\":")]
+	[InlineData("\"kind\": \"test-fix\"", "\"kind\": \"chore\"")]
+	[InlineData("\"risk\": \"low\"", "\"risk\": \"none\"")]
+	[InlineData("\"model\": \"sonnet\"", "\"model\": \"gpt\"")]
 	[InlineData("\"browser\":", "\"unused6\":")]
 	[InlineData("\"portBase\": 5100", "\"portBase\": 80")]
 	[InlineData("\"portStride\": 10", "\"portStride\": 2")]
@@ -123,6 +135,22 @@ public sealed class WorkshopConfigTests : IDisposable
 
 		// Assert
 		outcome.Value!.Concurrency.Should().Be(2);
+	}
+
+	// docs/plans/workshop.md: low-risk test-fix and refactor jobs write their spec on Sonnet, every other job on Opus.
+	[Fact]
+	public void Load_TheRepositorysConfig_RoutesLowRiskTestFixAndRefactorSpecsToSonnet()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.Routing.Spec.Should().BeEquivalentTo(new SpecRouting(
+			"opus",
+			[new SpecOverride("test-fix", "low", "sonnet"), new SpecOverride("refactor", "low", "sonnet")]));
 	}
 
 	private string Write(string json)

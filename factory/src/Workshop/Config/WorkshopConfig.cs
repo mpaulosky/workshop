@@ -9,6 +9,8 @@
 
 using System.Text.Json;
 
+using Workshop.Jobs;
+
 namespace Workshop.Config;
 
 /// <summary>
@@ -18,7 +20,7 @@ namespace Workshop.Config;
 /// <param name="MaxBuildRounds">How many build rounds a job gets before a person is asked.</param>
 /// <param name="Labels">The issue labels.</param>
 /// <param name="ProtectedPaths">Globs of the paths no job may change.</param>
-/// <param name="Routing">Which model each reviewer runs on.</param>
+/// <param name="Routing">Which model each reviewer and the spec-writer run on.</param>
 /// <param name="Browser">Each job's ports and the Palettes of its screenshots.</param>
 public sealed record WorkshopConfig(
 	int Concurrency,
@@ -30,6 +32,9 @@ public sealed record WorkshopConfig(
 {
 	// The aliases the agent runner accepts for a model.
 	private static readonly string[] ModelAliases = ["haiku", "sonnet", "opus", "fable"];
+
+	// The risks intake can give a job, as config.json names them.
+	private static readonly string[] RiskNames = ["low", "medium", "high"];
 
 	/// <summary>
 	///   Reads and checks the settings in <paramref name="path" />.
@@ -95,7 +100,22 @@ public sealed record WorkshopConfig(
 			return $"routing needs code (low, medium, high), security, ux and ui, each one of {string.Join(", ", ModelAliases)}";
 		}
 
-		return FindBrowserProblem(config.Browser);
+		return FindSpecProblem(routing?.Spec) ?? FindBrowserProblem(config.Browser);
+	}
+
+	private static string? FindSpecProblem(SpecRouting? spec)
+	{
+		bool valid = spec is not null
+			&& ModelAliases.Contains(spec.Default)
+			&& spec.Overrides is not null
+			&& spec.Overrides.All(rule => rule is not null
+				&& JobKinds.Parse(rule.Kind) is not null
+				&& RiskNames.Contains(rule.Risk)
+				&& ModelAliases.Contains(rule.Model));
+		return valid
+			? null
+			: "routing needs spec: a default model and overrides, each with a kind (feature, change, fix, refactor or test-fix), "
+				+ $"a risk (low, medium or high) and a model, each model one of {string.Join(", ", ModelAliases)}";
 	}
 
 	private static string? FindBrowserProblem(BrowserSettings? browser)

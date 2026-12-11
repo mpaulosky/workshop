@@ -57,3 +57,7 @@
   has loaded it in the last 90 seconds. Run `cost.cs` first for a job's cost to show. `DashboardJobs` reads what the board
   shows through `JobFolder`, and `DashboardTabs` holds the 90-second rule on a `TimeProvider`, so only `DashboardCli`'s
   tests need a port.
+- `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` and writes `route.json`: the spec-writer's model
+  (`specWriter`, from `routing.spec` in `factory/config.json`, the first override matching the kind and risk or else the
+  default) and the reviewers with theirs. `Router` makes both choices; `RouteCli` refuses an intake without all three
+  with `Route.BadIntake`.

@@ -285,7 +285,7 @@ public sealed class JobFoldersTests : IDisposable
 	public void ReadRoute_WrittenRoute_ReturnsIt()
 	{
 		// Arrange
-		JobRoute route = new(42, [new ReviewerAssignment(Reviewer.Code, "sonnet")]);
+		JobRoute route = new(42, "opus", [new ReviewerAssignment(Reviewer.Code, "sonnet")]);
 		Folders.For(42).WriteRoute(route);
 
 		// Act

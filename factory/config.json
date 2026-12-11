@@ -24,7 +24,14 @@
 		},
 		"security": "opus",
 		"ux": "sonnet",
-		"ui": "haiku"
+		"ui": "haiku",
+		"spec": {
+			"default": "opus",
+			"overrides": [
+				{ "kind": "test-fix", "risk": "low", "model": "sonnet" },
+				{ "kind": "refactor", "risk": "low", "model": "sonnet" }
+			]
+		}
 	},
 	"browser": {
 		"portBase": 5100,

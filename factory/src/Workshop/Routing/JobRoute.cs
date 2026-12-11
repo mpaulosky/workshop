@@ -10,8 +10,9 @@
 namespace Workshop.Routing;
 
 /// <summary>
-///   <c>factory/jobs/&lt;issue&gt;/route.json</c>: the reviewers a job gets.
+///   <c>factory/jobs/&lt;issue&gt;/route.json</c>: the spec-writer's model and the reviewers a job gets.
 /// </summary>
 /// <param name="Issue">The job's issue number.</param>
+/// <param name="SpecWriter">The spec-writer's model alias.</param>
 /// <param name="Reviewers">The reviewers, code review first.</param>
-public sealed record JobRoute(int Issue, IReadOnlyList<ReviewerAssignment> Reviewers);
+public sealed record JobRoute(int Issue, string SpecWriter, IReadOnlyList<ReviewerAssignment> Reviewers);

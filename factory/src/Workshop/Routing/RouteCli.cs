@@ -16,11 +16,13 @@ namespace Workshop.Routing;
 
 /// <summary>
 ///   The command of <c>factory/bin/route.cs</c>: reads intake's triage from the job's <c>intake.json</c>
-///   and writes the job's reviewers to <c>route.json</c> beside it.
+///   and writes the job's spec-writer model and reviewers to <c>route.json</c> beside it.
 /// </summary>
 /// <param name="jobs">The Workshop's jobs.</param>
 /// <param name="routing">The routing table.</param>
-/// <param name="output">Where the reviewers go, one <c>reviewer&lt;TAB&gt;model</c> line each.</param>
+/// <param name="output">
+///   Where the route goes: a <c>spec-writer&lt;TAB&gt;model</c> line, then one <c>reviewer&lt;TAB&gt;model</c> line each.
+/// </param>
 /// <param name="error">Where refusals and usage go.</param>
 public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter output, TextWriter error)
 {
@@ -54,6 +56,14 @@ public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter 
 				.ConfigureAwait(false);
 		}
 
+		if (read.Kind is not JobKind kind)
+		{
+			return await RefuseAsync(
+				"Route.BadIntake",
+				$"intake.json in {folder.Path} needs a kind of feature, change, fix, refactor or test-fix.",
+				cancellationToken).ConfigureAwait(false);
+		}
+
 		if (read.Risk is not Risk risk)
 		{
 			return await RefuseAsync(
@@ -69,8 +79,10 @@ public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter 
 				cancellationToken).ConfigureAwait(false);
 		}
 
-		JobRoute route = new(issue, Router.Assign(new Triage(risk, surfaces), routing));
+		Triage triage = new(kind, risk, surfaces);
+		JobRoute route = new(issue, Router.SpecWriter(triage, routing), Router.Assign(triage, routing));
 		folder.WriteRoute(route);
+		await WriteAsync(output, $"spec-writer\t{route.SpecWriter}", cancellationToken).ConfigureAwait(false);
 		foreach (ReviewerAssignment reviewer in route.Reviewers)
 		{
 			await WriteAsync(output, $"{Name(reviewer.Reviewer)}\t{reviewer.Model}", cancellationToken).ConfigureAwait(false);

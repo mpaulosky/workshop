@@ -8,11 +8,12 @@
 // =============================================
 
 using Workshop.Config;
+using Workshop.Jobs;
 
 namespace Workshop.Routing;
 
 /// <summary>
-///   Picks a job's reviewers and their models from intake's triage.
+///   Picks a job's spec-writer model, and its reviewers and their models, from intake's triage.
 /// </summary>
 public static class Router
 {
@@ -45,5 +46,21 @@ public static class Router
 		}
 
 		return reviewers;
+	}
+
+	/// <summary>
+	///   The spec-writer's model: the first override for the job's kind and risk, or the default.
+	/// </summary>
+	/// <param name="triage">Intake's triage.</param>
+	/// <param name="routing">The routing table from <c>factory/config.json</c>.</param>
+	/// <returns>The model alias.</returns>
+	public static string SpecWriter(Triage triage, ReviewRouting routing)
+	{
+		ArgumentNullException.ThrowIfNull(triage);
+		ArgumentNullException.ThrowIfNull(routing);
+		SpecOverride? match = routing.Spec.Overrides.FirstOrDefault(rule =>
+			JobKinds.Parse(rule.Kind) == triage.Kind
+			&& string.Equals(rule.Risk, triage.Risk.ToString(), StringComparison.OrdinalIgnoreCase));
+		return match?.Model ?? routing.Spec.Default;
 	}
 }

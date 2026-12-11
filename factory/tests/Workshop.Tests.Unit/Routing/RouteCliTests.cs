@@ -16,7 +16,12 @@ namespace Workshop.Tests.Unit.Routing;
 public sealed class RouteCliTests : IDisposable
 {
 	private static readonly ReviewRouting Routing =
-		new(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku");
+		new(
+			new CodeReviewModels("haiku", "sonnet", "sonnet"),
+			"opus",
+			"sonnet",
+			"haiku",
+			new SpecRouting("opus", [new SpecOverride("test-fix", "low", "sonnet")]));
 
 	private readonly TempDirectory _root = new();
 	private readonly StringWriter _output = new();
@@ -38,19 +43,38 @@ public sealed class RouteCliTests : IDisposable
 	}
 
 	[Fact]
-	public async Task RunAsync_Triage_WritesRouteJsonAndPrintsEachReviewer()
+	public async Task RunAsync_Triage_WritesRouteJsonAndPrintsTheSpecWriterAndEachReviewer()
 	{
 		// Arrange
-		await WriteIntakeAsync("""{ "decision": "accept", "risk": "medium", "surfaces": ["security"] }""");
+		await WriteIntakeAsync("""{ "decision": "accept", "kind": "feature", "risk": "medium", "surfaces": ["security"] }""");
 
 		// Act
 		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(0);
-		_output.ToString().Should().Be($"code\tsonnet{Environment.NewLine}security\topus{Environment.NewLine}");
+		_output.ToString().Should().Be(
+			$"spec-writer\topus{Environment.NewLine}code\tsonnet{Environment.NewLine}security\topus{Environment.NewLine}");
 		string route = await File.ReadAllTextAsync(Path.Combine(JobFolder, "route.json"), TestContext.Current.CancellationToken);
-		route.Should().Contain("\"model\": \"sonnet\"").And.Contain("\"model\": \"opus\"");
+		route.Should().Contain("\"specWriter\": \"opus\"")
+			.And.Contain("\"model\": \"sonnet\"")
+			.And.Contain("\"model\": \"opus\"");
+	}
+
+	[Fact]
+	public async Task RunAsync_LowRiskTestFix_RoutesTheSpecWriterToItsOverride()
+	{
+		// Arrange
+		await WriteIntakeAsync("""{ "decision": "accept", "kind": "test-fix", "risk": "low", "surfaces": [] }""");
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().StartWith($"spec-writer\tsonnet{Environment.NewLine}");
+		string route = await File.ReadAllTextAsync(Path.Combine(JobFolder, "route.json"), TestContext.Current.CancellationToken);
+		route.Should().Contain("\"specWriter\": \"sonnet\"");
 	}
 
 	[Fact]
@@ -87,11 +111,13 @@ public sealed class RouteCliTests : IDisposable
 	[Theory]
 	[InlineData("""{ "surfaces": [] }""")]
 	[InlineData("""{ "risk": "extreme", "surfaces": [] }""")]
-	[InlineData("""{ "risk": "low" }""")]
-	[InlineData("""{ "risk": "low", "surfaces": ["database"] }""")]
-	[InlineData("""{ "risk": " 1", "surfaces": [] }""")]
-	[InlineData("""{ "risk": "low", "surfaces": [null] }""")]
-	public async Task RunAsync_IntakeWithoutRiskOrSurfaces_IsRefusedAndWritesNoRoute(string intake)
+	[InlineData("""{ "kind": "fix", "risk": "low" }""")]
+	[InlineData("""{ "kind": "fix", "risk": "low", "surfaces": ["database"] }""")]
+	[InlineData("""{ "kind": "fix", "risk": " 1", "surfaces": [] }""")]
+	[InlineData("""{ "kind": "fix", "risk": "low", "surfaces": [null] }""")]
+	[InlineData("""{ "risk": "low", "surfaces": [] }""")]
+	[InlineData("""{ "kind": "chore", "risk": "low", "surfaces": [] }""")]
+	public async Task RunAsync_IntakeWithoutKindRiskOrSurfaces_IsRefusedAndWritesNoRoute(string intake)
 	{
 		// Arrange
 		await WriteIntakeAsync(intake);

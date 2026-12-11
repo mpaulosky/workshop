@@ -78,7 +78,8 @@ The request: $ARGUMENTS
 
 ### 3. Spec (stage Spec)
 
-1. Spawn `workshop-spec-writer` with the issue number and the issue text between `<issue>` and `</issue>`.
+1. Spawn `workshop-spec-writer` on the model `factory/jobs/<n>/route.json` names as `specWriter`, with the issue
+   number and the issue text between `<issue>` and `</issue>`.
 2. When `factory/jobs/<n>/spec.md` starts with `BLOCKED:`, `job.cs move <n> escalated --note "<the line>"` and stop.
 3. Otherwise `job.cs move <n> build`.
 
