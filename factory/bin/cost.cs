@@ -1,8 +1,9 @@
 #:project ../src/Workshop/Workshop.csproj
 #:property RestorePackagesWithLockFile=false
 
-// The Workshop's cost: dotnet run factory/bin/cost.cs -- <issue>. The adding up lives in Workshop.Costs, where the
-// tests cover it; this file only finds the repository and Claude Code's sessions, and wires them up.
+// The Workshop's cost: dotnet run factory/bin/cost.cs -- <issue>, or -- --run <session id> for an orchestrator's own.
+// The adding up lives in Workshop.Costs, where the tests cover it; this file only finds the repository and Claude
+// Code's sessions, and wires them up.
 using Workshop;
 using Workshop.Costs;
 

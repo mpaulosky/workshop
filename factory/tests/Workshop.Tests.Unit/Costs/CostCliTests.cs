@@ -37,6 +37,8 @@ public sealed class CostCliTests : IDisposable
 		_cli = new CostCli(_root.Path, _projects.Path, PriceList.Load(config).Value!, _output, _error);
 	}
 
+	private const string SessionId = "0f8e2c55-6c1b-4a8e-9a43-0a7b3c2d1e9f";
+
 	private string CostPath => Path.Combine(_root.Path, "factory", "jobs", "42", "cost.json");
 
 	public void Dispose()
@@ -99,8 +101,85 @@ public sealed class CostCliTests : IDisposable
 		_output.ToString().Should().Contain("NONE 42");
 	}
 
+	[Fact]
+	public async Task RunAsync_RunWithSubagentRuns_PricesOnlyTheOrchestratorsTranscript()
+	{
+		// Arrange
+		Orchestrator(SessionId, Reply("claude-opus-5-5", 1_000_000, 0));
+		Run(SessionId, "a1", "workshop-builder", "#42 builder round 1", Reply("claude-opus-5-5", 1_000_000, 0));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["--run", SessionId], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().TrimEnd().Should().Be($"ORCHESTRATOR {SessionId} $4.0000 (1 replies)");
+	}
+
+	[Fact]
+	public async Task RunAsync_RunWithoutSubagentRuns_PricesTheTranscript()
+	{
+		// Arrange
+		Orchestrator(SessionId, Reply("claude-haiku-5-5", 0, 1_000_000));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["--run", SessionId], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().TrimEnd().Should().Be($"ORCHESTRATOR {SessionId} $0.5000 (1 replies)");
+	}
+
+	[Fact]
+	public async Task RunAsync_RunTranscriptWithSidechainReplies_LeavesThemOut()
+	{
+		// Arrange
+		string sidechain = Reply("claude-opus-5-5", 1_000_000, 0).Replace(
+			"{\"type\":\"assistant\"", "{\"isSidechain\":true,\"type\":\"assistant\"", StringComparison.Ordinal)
+			.Replace("\"id\":\"m\"", "\"id\":\"side\"", StringComparison.Ordinal);
+		Orchestrator(SessionId, Reply("claude-haiku-5-5", 0, 1_000_000) + sidechain);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["--run", SessionId], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().TrimEnd().Should().Be($"ORCHESTRATOR {SessionId} $0.5000 (1 replies)");
+	}
+
+	[Fact]
+	public async Task RunAsync_RunWithAnUnpricedModel_CountsZeroAndIsReported()
+	{
+		// Arrange
+		Orchestrator(SessionId, Reply("claude-mystery-9", 1_000_000, 0));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["--run", SessionId], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Contain("UNPRICED claude-mystery-9")
+			.And.Contain($"ORCHESTRATOR {SessionId} $0.0000 (1 replies)");
+	}
+
+	[Fact]
+	public async Task RunAsync_RunWithNoTranscript_SaysSoAndExitsOne()
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync(["--run", SessionId], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith($"NONE {SessionId}: no transcript");
+	}
+
 	[Theory]
 	[InlineData()]
+	[InlineData("--run")]
+	[InlineData("--run", "../../etc/passwd")]
+	[InlineData("--run", "0f8e2c55-6c1b-4a8e-9a43-0a7b3c2d1e9f", "extra")]
 	[InlineData("x")]
 	[InlineData("0")]
 	[InlineData("42", "extra")]
@@ -143,6 +222,11 @@ public sealed class CostCliTests : IDisposable
 			Path.Combine(folder, $"agent-{agentId}.meta.json"),
 			$$"""{"agentType":"{{agentType}}","description":"{{description}}","toolUseId":"toolu_1"}""");
 		File.WriteAllText(Path.Combine(folder, $"agent-{agentId}.jsonl"), transcript);
+	}
+
+	private void Orchestrator(string session, string transcript)
+	{
+		File.WriteAllText(Path.Combine(_projects.Path, $"{session}.jsonl"), transcript);
 	}
 
 	private static string Reply(string model, long input, long output)

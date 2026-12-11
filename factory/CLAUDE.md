@@ -51,6 +51,9 @@
 - `cost.cs` prices the transcripts of the agent runs `/workshop` named `#<issue> <role>`, found under Claude Code's
   `projects/<repo path with every non-alphanumeric as ->/*/subagents/` (in `CLAUDE_CONFIG_DIR`, or `~/.claude`), with
   `prices` in `factory/config.json`. A model with no price counts as $0 and is listed as `UNPRICED`; add it there.
+  `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
+  of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
+  `isSidechain`, so no agent run is counted twice.
 - `summary.cs <results folder>` writes `summary.md` there from `checks.sh`'s `steps.tsv` (outcome, milliseconds and
   name per step), the test projects' `*.trx` reports and `coverage/SummaryGithub.md`. It lists at most 30 failed tests,
   with 5 stack-trace lines each. `checks.sh` runs its own copy from its `EXIT` trap, also under `--in`, and only warns

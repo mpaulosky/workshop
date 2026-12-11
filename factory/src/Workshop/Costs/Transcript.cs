@@ -21,15 +21,19 @@ public static class Transcript
 	///   the same message ID counts once, with its largest output: earlier lines can carry a partial count.
 	/// </summary>
 	/// <param name="lines">The transcript's lines.</param>
+	/// <param name="mainThreadOnly">
+	///   Leave out replies marked <c>isSidechain</c>: a subagent's, which a session's own transcript can carry and which
+	///   are priced with their run.
+	/// </param>
 	/// <returns>One entry per reply.</returns>
-	public static IReadOnlyList<TokenUsage> ReadUsage(IEnumerable<string> lines)
+	public static IReadOnlyList<TokenUsage> ReadUsage(IEnumerable<string> lines, bool mainThreadOnly = false)
 	{
 		ArgumentNullException.ThrowIfNull(lines);
 		List<TokenUsage> replies = [];
 		Dictionary<string, int> byId = new(StringComparer.Ordinal);
 		foreach (string line in lines)
 		{
-			if (Parse(line) is not (string id, TokenUsage usage))
+			if (Parse(line, mainThreadOnly) is not (string id, TokenUsage usage))
 			{
 				continue;
 			}
@@ -48,7 +52,7 @@ public static class Transcript
 		return replies;
 	}
 
-	private static (string Id, TokenUsage Usage)? Parse(string line)
+	private static (string Id, TokenUsage Usage)? Parse(string line, bool mainThreadOnly)
 	{
 		if (string.IsNullOrWhiteSpace(line))
 		{
@@ -61,6 +65,8 @@ public static class Transcript
 			JsonElement root = document.RootElement;
 			if (root.ValueKind != JsonValueKind.Object
 				|| !root.TryGetProperty("type", out JsonElement type) || type.GetString() != "assistant"
+				|| (mainThreadOnly && root.TryGetProperty("isSidechain", out JsonElement side)
+					&& side.ValueKind == JsonValueKind.True)
 				|| !root.TryGetProperty("message", out JsonElement message) || message.ValueKind != JsonValueKind.Object
 				|| !message.TryGetProperty("usage", out JsonElement usage) || usage.ValueKind != JsonValueKind.Object
 				|| !message.TryGetProperty("model", out JsonElement modelElement)

@@ -18,8 +18,8 @@ namespace Workshop.Costs;
 /// <summary>
 ///   The command of <c>factory/bin/cost.cs</c>: adds up what a job's agent runs cost, from their Claude Code
 ///   transcripts, and writes it to <c>factory/jobs/&lt;issue&gt;/cost.json</c>. The orchestrator names each run it
-///   starts <c>#&lt;issue&gt; &lt;role&gt;</c>, which is how a run is tied to its job; the orchestrator's own session
-///   spans jobs, so its tokens aren't counted.
+///   starts <c>#&lt;issue&gt; &lt;role&gt;</c>, which is how a run is tied to its job. The orchestrator's own session
+///   spans jobs, so <c>cost --run &lt;session id&gt;</c> prices it on its own, from the session's transcript.
 /// </summary>
 /// <param name="repositoryRoot">The main checkout.</param>
 /// <param name="projectsFolder">Claude Code's folder of this repository's sessions (see <see cref="ProjectsFolder" />).</param>
@@ -30,7 +30,9 @@ public sealed partial class CostCli(
 	string repositoryRoot, string projectsFolder, PriceList prices, TextWriter output, TextWriter error)
 {
 	private const int Done = 0;
+	private const int NotFound = 1;
 	private const int BadArguments = 2;
+	private const string Usage = "usage: cost <issue> | cost --run <session id>";
 	private const string AgentPrefix = "workshop-";
 
 	/// <summary>
@@ -46,19 +48,27 @@ public sealed partial class CostCli(
 	}
 
 	/// <summary>
-	///   Adds up the job's runs and writes <c>cost.json</c>.
+	///   Adds up the job's runs and writes <c>cost.json</c>; or, with <c>--run &lt;session id&gt;</c>, prices that
+	///   session's own replies (a <c>/workshop run</c>'s orchestrator) and prints them, leaving out its subagents' runs.
 	/// </summary>
-	/// <param name="args">The issue number.</param>
+	/// <param name="args">The issue number, or <c>--run</c> and a session ID.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>0 when it wrote the cost, 2 when the arguments were wrong.</returns>
+	/// <returns>
+	///   0 when it priced the cost, 1 when the session has no transcript, 2 when the arguments were wrong.
+	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
+		if (args is ["--run", string session] && Guid.TryParse(session, out Guid sessionId))
+		{
+			return await PriceSessionAsync(sessionId.ToString("D"), cancellationToken).ConfigureAwait(false);
+		}
+
 		if (args is not [string text]
 			|| !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int issue)
 			|| issue <= 0)
 		{
-			await error.WriteLineAsync("usage: cost <issue>".AsMemory(), cancellationToken).ConfigureAwait(false);
+			await error.WriteLineAsync(Usage.AsMemory(), cancellationToken).ConfigureAwait(false);
 			return BadArguments;
 		}
 
@@ -68,17 +78,7 @@ public sealed partial class CostCli(
 		{
 			IReadOnlyList<TokenUsage> replies = Transcript.ReadUsage(
 				await File.ReadAllLinesAsync(transcript, cancellationToken).ConfigureAwait(false));
-			decimal usd = 0;
-			foreach (TokenUsage reply in replies)
-			{
-				decimal? cost = prices.CostOf(reply);
-				usd += cost ?? 0;
-				if (cost is null)
-				{
-					unpriced.Add(reply.Model);
-				}
-			}
-
+			decimal usd = Price(replies, unpriced);
 			runs.Add(new AgentRunCost(
 				agent, description, replies.Sum(reply => reply.PromptTokens), replies.Sum(reply => reply.Output), usd));
 		}
@@ -87,6 +87,45 @@ public sealed partial class CostCli(
 		new JobFolders(repositoryRoot).For(issue).WriteCost(job);
 		await PrintAsync(job, cancellationToken).ConfigureAwait(false);
 		return Done;
+	}
+
+	// The session's own transcript is <projects>/<session>.jsonl; its subagents' runs are in <session>/subagents/, which
+	// this never reads, and any reply marked as a subagent's is left out, so no run is counted twice.
+	private async Task<int> PriceSessionAsync(string session, CancellationToken cancellationToken)
+	{
+		string transcript = Path.Combine(projectsFolder, session + ".jsonl");
+		if (!File.Exists(transcript))
+		{
+			await error.WriteLineAsync(
+				$"NONE {session}: no transcript at {transcript}".AsMemory(), cancellationToken).ConfigureAwait(false);
+			return NotFound;
+		}
+
+		IReadOnlyList<TokenUsage> replies = Transcript.ReadUsage(
+			await File.ReadAllLinesAsync(transcript, cancellationToken).ConfigureAwait(false), mainThreadOnly: true);
+		SortedSet<string> unpriced = new(StringComparer.Ordinal);
+		decimal usd = Price(replies, unpriced);
+		await PrintUnpricedAsync(unpriced, cancellationToken).ConfigureAwait(false);
+		await WriteAsync(
+			string.Create(CultureInfo.InvariantCulture, $"ORCHESTRATOR {session} ${usd:0.0000} ({replies.Count} replies)"),
+			cancellationToken).ConfigureAwait(false);
+		return Done;
+	}
+
+	private decimal Price(IEnumerable<TokenUsage> replies, SortedSet<string> unpriced)
+	{
+		decimal usd = 0;
+		foreach (TokenUsage reply in replies)
+		{
+			decimal? cost = prices.CostOf(reply);
+			usd += cost ?? 0;
+			if (cost is null)
+			{
+				unpriced.Add(reply.Model);
+			}
+		}
+
+		return usd;
 	}
 
 	[GeneratedRegex("[^A-Za-z0-9]", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
@@ -158,16 +197,20 @@ public sealed partial class CostCli(
 				cancellationToken).ConfigureAwait(false);
 		}
 
-		foreach (string model in job.Unpriced)
-		{
-			await WriteAsync($"UNPRICED {model}: counted as $0; add it to prices in factory/config.json", cancellationToken)
-				.ConfigureAwait(false);
-		}
-
+		await PrintUnpricedAsync(job.Unpriced, cancellationToken).ConfigureAwait(false);
 		await WriteAsync(
 			string.Create(
 				CultureInfo.InvariantCulture, $"TOTAL {job.Issue} ${job.TotalUsd:0.0000} ({job.Runs.Count} agent runs)"),
 			cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task PrintUnpricedAsync(IEnumerable<string> models, CancellationToken cancellationToken)
+	{
+		foreach (string model in models)
+		{
+			await WriteAsync($"UNPRICED {model}: counted as $0; add it to prices in factory/config.json", cancellationToken)
+				.ConfigureAwait(false);
+		}
 	}
 
 	private Task WriteAsync(string line, CancellationToken cancellationToken)
