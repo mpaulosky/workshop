@@ -35,7 +35,9 @@ escalate and say why. You have no shell and can't write files: the orchestrator 
 **escalate** whenever the change touches any of these, however good it looks (docs/plans/workshop.md, "Escalate to a
 human"):
 
-- sign-in, the Admin policy, or the Management API's scopes or token handling;
+- sign-in, the Admin policy, or the Management API's scopes or token handling. The files that hold these are
+  `humanPaths` in `factory/config.json`, and a job that changes one never reaches you; escalate any other change to
+  them that you find;
 - `.github/` or another protected path in `factory/config.json` (the gate should have failed it: say so);
 - a new package in `Directory.Packages.props`;
 - a snapshot baseline (`*.verified.png`) the spec didn't ask for;

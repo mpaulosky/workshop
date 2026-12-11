@@ -16,7 +16,7 @@ namespace Workshop.Tests.Unit.Jobs;
 public sealed class PipelineSyncTests : IDisposable
 {
 	private static readonly WorkshopConfig s_config = new(
-		2, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [],
+		2, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [], [],
 		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
 		new BrowserSettings(5100, 10, ["blue", "rose"]));
 

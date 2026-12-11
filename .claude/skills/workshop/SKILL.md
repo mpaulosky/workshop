@@ -142,7 +142,10 @@ The request: $ARGUMENTS
 
 ### 7. Approve and merge (stage Approve)
 
-1. Spawn `workshop-approver` with the issue number. Save its last fenced `json` block as `factory/jobs/<n>/approval.json`.
+1. When `factory/jobs/<n>/gate.json` lists any `humanPaths`, a person decides: don't spawn the approver, and go to
+   step 3 with the reason "changes files a person decides on:" followed by those files.
+   Otherwise spawn `workshop-approver` with the issue number. Save its last fenced `json` block as
+   `factory/jobs/<n>/approval.json`.
 2. `changes`: `job.cs move <n> build --note "approver: changes"` and go to step 4 with `mustFix` (escalate on
    `Job.RoundsExhausted`, as above).
 3. `escalate`: `job.cs move <n> escalated --note "<reason>"`, mark the pull request ready and comment the reason on

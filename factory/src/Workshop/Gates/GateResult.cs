@@ -16,7 +16,13 @@ namespace Workshop.Gates;
 /// <param name="Failures">Every failed check; none means the job passed.</param>
 /// <param name="Log">The checks' output.</param>
 /// <param name="Tests">The tests that ran, summed over every test project.</param>
-public sealed record GateResult(string Head, IReadOnlyList<GateFailure> Failures, string Log, int Tests)
+/// <param name="HumanPaths">The changed files a person decides on, from <c>humanPaths</c>.</param>
+public sealed record GateResult(
+	string Head,
+	IReadOnlyList<GateFailure> Failures,
+	string Log,
+	int Tests,
+	IReadOnlyList<string> HumanPaths)
 {
 	/// <summary>
 	///   Gets a value indicating whether every check passed.

@@ -16,6 +16,15 @@
 		"Directory.Build.props",
 		"NuGet.config"
 	],
+	"humanPaths": [
+		"src/UI/Security/**",
+		"src/UI/Components/Features/Authentication/**",
+		"src/UI/Components/Features/Users/AdminAccess.cs",
+		"src/UI/Components/Features/Users/AdminRevalidat*.cs",
+		"src/UI/Components/Features/Users/AdminSession*.cs",
+		"src/UI/Components/Features/Users/ManagementApiOptions.cs",
+		"src/Domain/Constants/ApplicationConstants.cs"
+	],
 	"routing": {
 		"code": {
 			"low": "haiku",

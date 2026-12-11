@@ -39,7 +39,7 @@ public sealed class GateCliTests : IDisposable
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, "  total: 5\n", string.Empty));
 		_cli = new GateCli(
-			new Gate(_git, new GitBranchChanges(_git), _checks, ["factory/**"], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon)),
+			new Gate(_git, new GitBranchChanges(_git), _checks, ["factory/**"], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon)),
 			_output,
 			_error);
 	}

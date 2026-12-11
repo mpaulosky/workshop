@@ -17,4 +17,14 @@ namespace Workshop.Gates;
 /// <param name="Passed">Whether every check passed.</param>
 /// <param name="At">When the run finished.</param>
 /// <param name="Failures">Every failed check.</param>
-public sealed record GateReport(int Issue, string Head, bool Passed, DateTimeOffset At, IReadOnlyList<GateFailure> Failures);
+/// <param name="HumanPaths">
+///   The changed files that match <c>humanPaths</c> in <c>factory/config.json</c>, which a person decides on; none when
+///   no file does, and <see langword="null" /> in a report written before the Gate listed them.
+/// </param>
+public sealed record GateReport(
+	int Issue,
+	string Head,
+	bool Passed,
+	DateTimeOffset At,
+	IReadOnlyList<GateFailure> Failures,
+	IReadOnlyList<string>? HumanPaths);

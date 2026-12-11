@@ -39,7 +39,7 @@ public sealed class GateTests : IDisposable
 	public GateTests()
 	{
 		_folders = new JobFolders(_root.Path);
-		_sut = new Gate(_git, _branches, _checks, ["factory/**", "global.json"], _folders, new FixedTime(FixedTime.Noon));
+		_sut = new Gate(_git, _branches, _checks, ["factory/**", "global.json"], ["src/UI/Security/**"], _folders, new FixedTime(FixedTime.Noon));
 		Directory.CreateDirectory(Worktree);
 		Baseline(new TestBaseline(Base, 10));
 		Git("status", new CommandResult(0, string.Empty, string.Empty));
@@ -116,6 +116,34 @@ public sealed class GateTests : IDisposable
 		outcome.Value!.Failures.Should().Equal(
 			new GateFailure("Gate.ProtectedPath", "The job changed protected paths: factory/checks.sh, global.json."));
 		await _checks.ReceivedWithAnyArgs(1).RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_HumanPathsChanged_ListsThemInTheReportWithoutFailing()
+	{
+		// Arrange
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Security/LocalReturnUrl.cs\0A\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Commit("c1", "src/UI/Program.cs\0src/UI/Security/LocalReturnUrl.cs");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Security/LocalReturnUrl.cs", [1, 1]));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEmpty();
+		Folder.ReadGate().Value!.HumanPaths.Should().Equal("src/UI/Security/LocalReturnUrl.cs");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_NoHumanPathsChanged_ListsNoneInTheReport()
+	{
+		// Arrange
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.HumanPaths.Should().BeEmpty();
 	}
 
 	[Fact]

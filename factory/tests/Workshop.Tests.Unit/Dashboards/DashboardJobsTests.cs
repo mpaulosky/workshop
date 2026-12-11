@@ -88,7 +88,7 @@ public sealed class DashboardJobsTests : IDisposable
 		File.WriteAllText(Path.Combine(Folder, "review-code.json"), "not json");
 		File.WriteAllText(
 			Path.Combine(Folder, "gate.json"),
-			JsonSerializer.Serialize(new GateReport(42, "abc123", true, FixedTime.Noon, []), WorkshopJson.Default.GateReport));
+			JsonSerializer.Serialize(new GateReport(42, "abc123", true, FixedTime.Noon, [], []), WorkshopJson.Default.GateReport));
 
 		// Act
 		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);

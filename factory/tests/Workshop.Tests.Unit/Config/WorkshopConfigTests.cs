@@ -19,6 +19,7 @@ public sealed class WorkshopConfigTests : IDisposable
 			"maxBuildRounds": 3,
 			"labels": { "queue": "workshop", "inProgress": "workshop:in-progress", "needsInfo": "workshop:needs-info", "needsHuman": "workshop:needs-human" },
 			"protectedPaths": [ "factory/**", ".github/**" ],
+			"humanPaths": [ "src/UI/Security/**" ],
 			"routing": {
 				"code": { "low": "haiku", "medium": "sonnet", "high": "sonnet" },
 				"security": "opus",
@@ -52,6 +53,7 @@ public sealed class WorkshopConfigTests : IDisposable
 			3,
 			new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"),
 			["factory/**", ".github/**"],
+			["src/UI/Security/**"],
 			new ReviewRouting(
 				new CodeReviewModels("haiku", "sonnet", "sonnet"),
 				"opus",
@@ -81,6 +83,8 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("\"labels\":", "\"unused\":")]
 	[InlineData("\"queue\": \"workshop\"", "\"queue\": \"\"")]
 	[InlineData("\"protectedPaths\":", "\"unused2\":")]
+	[InlineData("\"humanPaths\":", "\"unused9\":")]
+	[InlineData("[ \"src/UI/Security/**\" ]", "[ \" \" ]")]
 	[InlineData("\"routing\":", "\"unused3\":")]
 	[InlineData("\"code\": {", "\"unused4\": {")]
 	[InlineData("\"high\": \"sonnet\"", "\"unused5\": \"sonnet\"")]
@@ -121,6 +125,19 @@ public sealed class WorkshopConfigTests : IDisposable
 
 		// Assert
 		outcome.ErrorCode.Should().BeNull();
+	}
+
+	[Fact]
+	public void Load_TheRepositorysConfig_SendsSignInAndAdminAccessChangesToAPerson()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.HumanPaths.Should().Contain(["src/UI/Security/**", "src/UI/Components/Features/Authentication/**"]);
 	}
 
 	// docs/plans/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.

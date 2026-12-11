@@ -195,7 +195,8 @@ public sealed class JobFoldersTests : IDisposable
 	public void ReadGate_WrittenGate_ReturnsTheReportAndKeepsItsLogAndSummary()
 	{
 		// Arrange
-		GateReport report = new(42, "abc123", false, FixedTime.Noon, [new GateFailure("Gate.Coverage", "low")]);
+		GateReport report = new(42, "abc123", false, FixedTime.Noon, [new GateFailure("Gate.Coverage", "low")],
+			["src/UI/Security/LocalReturnUrl.cs"]);
 		Folders.For(42).WriteGate(report, "the log", "## Checks\n");
 
 		// Act
@@ -213,7 +214,7 @@ public sealed class JobFoldersTests : IDisposable
 		// Arrange
 
 		// Act
-		Folders.For(42).WriteGate(new GateReport(42, "abc123", true, FixedTime.Noon, []), "the log", summary: null);
+		Folders.For(42).WriteGate(new GateReport(42, "abc123", true, FixedTime.Noon, [], []), "the log", summary: null);
 
 		// Assert
 		File.Exists(Folders.For(42).GateSummaryPath).Should().BeFalse();
@@ -271,7 +272,7 @@ public sealed class JobFoldersTests : IDisposable
 	public void DeleteGate_EarlierGate_RemovesItsReportAndSummary()
 	{
 		// Arrange
-		Folders.For(42).WriteGate(new GateReport(42, "abc123", true, FixedTime.Noon, []), "the log", "## Checks\n");
+		Folders.For(42).WriteGate(new GateReport(42, "abc123", true, FixedTime.Noon, [], []), "the log", "## Checks\n");
 
 		// Act
 		Folders.For(42).DeleteGate();

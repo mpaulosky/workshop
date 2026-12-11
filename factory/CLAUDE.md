@@ -20,6 +20,8 @@
   first `src/` change comes before a `tests/` commit, that leaves a changed `src/` file under 80% line coverage, or that
   runs fewer tests than `main` did where the branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`).
   It fails a committed `*.received.*` snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`.
+  It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
+  failing; `/workshop` then escalates the job at Approve instead of spawning the approver.
   It reads the job's `kind` from `intake.json`: refactor and test-fix jobs skip test-first, a refactor may not touch
   `tests/` and a test-fix may not touch `src/`. With no `intake.json` the kind is unknown; one that isn't JSON is refused
   with `JobFile.Unreadable`.

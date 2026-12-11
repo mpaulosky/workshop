@@ -24,6 +24,9 @@ namespace Workshop.Gates;
 /// <param name="branches">Reads what a job's branch changed, which every rule judges.</param>
 /// <param name="checks">Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to.</param>
 /// <param name="protectedPaths">The patterns no job may change.</param>
+/// <param name="humanPaths">
+///   The patterns whose change a person decides on, which the report lists without failing the job.
+/// </param>
 /// <param name="folders">Where the jobs and <c>main</c>'s test count are kept.</param>
 /// <param name="time">The clock for the report.</param>
 public sealed partial class Gate(
@@ -31,6 +34,7 @@ public sealed partial class Gate(
 	IBranchChanges branches,
 	ICommandRunner checks,
 	IReadOnlyList<string> protectedPaths,
+	IReadOnlyList<string> humanPaths,
 	JobFolders folders,
 	TimeProvider time)
 {
@@ -78,7 +82,7 @@ public sealed partial class Gate(
 		}
 
 		folder.WriteGate(
-			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures),
+			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths),
 			result.Log,
 			folder.ReadChecksSummary());
 		GateRun run = new(issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null);
@@ -176,7 +180,9 @@ public sealed partial class Gate(
 
 		// The two streams can't be interleaved after the fact, so the errors follow under their own heading.
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
-		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests));
+		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve.
+		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanPaths, changed.Select(file => file.Path));
+		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests, forPerson));
 	}
 
 	private async Task<Outcome<TestBaseline>> CountMainAsync(string checkout, CancellationToken cancellationToken)

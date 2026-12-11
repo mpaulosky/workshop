@@ -36,6 +36,7 @@ Gate gate = new(
 	new GitBranchChanges(git),
 	new ProcessCommandRunner(Path.Combine(root.FullName, "factory", "checks.sh")),
 	settings.ProtectedPaths,
+	settings.HumanPaths,
 	new JobFolders(root.FullName),
 	TimeProvider.System);
 return await new GateCli(gate, Console.Out, Console.Error)

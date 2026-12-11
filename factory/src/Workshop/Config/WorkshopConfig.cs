@@ -20,6 +20,9 @@ namespace Workshop.Config;
 /// <param name="MaxBuildRounds">How many build rounds a job gets before a person is asked.</param>
 /// <param name="Labels">The issue labels.</param>
 /// <param name="ProtectedPaths">Globs of the paths no job may change.</param>
+/// <param name="HumanPaths">
+///   Globs of the paths whose change a person decides on: a job that changes one is escalated at Approve.
+/// </param>
 /// <param name="Routing">Which model each reviewer and the spec-writer run on.</param>
 /// <param name="Browser">Each job's ports and the Palettes of its screenshots.</param>
 public sealed record WorkshopConfig(
@@ -27,6 +30,7 @@ public sealed record WorkshopConfig(
 	int MaxBuildRounds,
 	WorkshopLabels Labels,
 	IReadOnlyList<string> ProtectedPaths,
+	IReadOnlyList<string> HumanPaths,
 	ReviewRouting Routing,
 	BrowserSettings Browser)
 {
@@ -89,6 +93,11 @@ public sealed record WorkshopConfig(
 		if (config.ProtectedPaths is null)
 		{
 			return "protectedPaths is missing";
+		}
+
+		if (config.HumanPaths is null || config.HumanPaths.Any(string.IsNullOrWhiteSpace))
+		{
+			return "humanPaths needs a list of non-empty globs";
 		}
 
 		ReviewRouting? routing = config.Routing;
