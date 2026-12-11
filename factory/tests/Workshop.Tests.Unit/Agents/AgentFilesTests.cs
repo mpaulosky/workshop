@@ -14,7 +14,7 @@ namespace Workshop.Tests.Unit.Agents;
 public sealed class AgentFilesTests
 {
 	[Theory]
-	[InlineData("workshop-intake", "fable", "Read, Grep, Glob")]
+	[InlineData("workshop-intake", "opus", "Read, Grep, Glob")]
 	[InlineData("workshop-spec-writer", "opus", "Read, Grep, Glob, Write")]
 	[InlineData("workshop-builder", "opus", "Read, Grep, Glob, Edit, Write, Bash")]
 	[InlineData("workshop-reviewer-code", "sonnet", "Read, Grep, Glob")]

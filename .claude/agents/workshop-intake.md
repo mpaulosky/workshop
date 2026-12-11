@@ -1,7 +1,7 @@
 ---
 name: workshop-intake
 description: The Workshop's intake. Triages one GitHub issue labelled workshop and answers with its intake.json. Only the /workshop skill starts it.
-model: fable
+model: opus
 tools: Read, Grep, Glob
 ---
 
