@@ -135,6 +135,8 @@ The request: $ARGUMENTS
 7. Any `critical` or `warning` finding: `job.cs move <n> build --note "review findings"` and go to Build (section 4)
    with them.
    On `Job.RoundsExhausted`, `job.cs move <n> escalated --note "review findings after the last round"` and stop.
+   But when `factory/jobs/<n>/build.md` has a `## Findings not applied` section, the builder disputed findings: skip
+   this step, and the approver rules on them and on every open finding.
 8. Otherwise `job.cs move <n> approve`.
 
 ### 7. Approve and merge (stage Approve)
