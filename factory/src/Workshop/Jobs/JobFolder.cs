@@ -228,6 +228,47 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
+	///   Gives the folder that keeps a finished round's reviews and approval, <c>rounds/&lt;round&gt;</c>.
+	/// </summary>
+	/// <param name="round">The build round.</param>
+	/// <returns>Its folder, whether or not it exists yet.</returns>
+	public string RoundFolder(int round)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(round);
+		return System.IO.Path.Combine(Path, "rounds", round.ToString(System.Globalization.CultureInfo.InvariantCulture));
+	}
+
+	/// <summary>
+	///   Moves a round's <c>review-&lt;reviewer&gt;.json</c> and <c>approval.json</c> into its <see cref="RoundFolder" />,
+	///   replacing any earlier copies, so the next round's answers start fresh and what sent the job back is kept.
+	/// </summary>
+	/// <param name="round">The round that's ending.</param>
+	public void ArchiveRound(int round)
+	{
+		string folder = RoundFolder(round);
+		if (!Directory.Exists(Path))
+		{
+			return;
+		}
+
+		string[] answers =
+		[
+			.. Directory.EnumerateFiles(Path, $"{ReviewPrefix}*.json"),
+			.. File.Exists(ApprovalPath) ? [ApprovalPath] : Array.Empty<string>(),
+		];
+		if (answers.Length == 0)
+		{
+			return;
+		}
+
+		Directory.CreateDirectory(folder);
+		foreach (string answer in answers)
+		{
+			File.Move(answer, System.IO.Path.Combine(folder, System.IO.Path.GetFileName(answer)), overwrite: true);
+		}
+	}
+
+	/// <summary>
 	///   Reads the approver's saved answer.
 	/// </summary>
 	/// <returns>The decision, or <c>JobFile.Missing</c>, or <c>JobFile.Unreadable</c> when it names none.</returns>

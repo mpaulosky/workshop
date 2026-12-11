@@ -128,6 +128,12 @@ public sealed class Pipeline(
 			return Fail<Job>(labelled.ErrorCode, labelled.Message);
 		}
 
+		// Each move back to Build ends a round: keep that round's answers before the next round's overwrite them.
+		if (next.Stage == JobStage.Build && job.Round > 0)
+		{
+			folders.For(issue).ArchiveRound(job.Round);
+		}
+
 		Save(next);
 		return moved;
 	}

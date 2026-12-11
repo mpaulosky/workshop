@@ -29,7 +29,8 @@ The request: $ARGUMENTS
 - Give every agent you spawn the description `#<issue> <role>`, such as `#42 builder round 2` or
   `#42 reviewer-code`: `cost.cs` finds a job's runs by it.
 - `factory/jobs/<issue>/` holds every file of a job. Write there only the files this skill names: `intake.json`,
-  `review.diff`, `review-<reviewer>.json`, `approval.json` and `feedback.md`.
+  `review.diff`, `review-<reviewer>.json`, `approval.json` and `feedback.md`. Each move back to Build files the ending
+  Round's `review-*.json` and `approval.json` under `rounds/<round>/`, so the top-level files are always this Round's.
 - `gh api` fills `{owner}/{repo}` from the repository. Use it, not another repository.
 
 ## /workshop run

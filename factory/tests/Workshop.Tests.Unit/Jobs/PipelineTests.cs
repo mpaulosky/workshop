@@ -124,6 +124,50 @@ public sealed class PipelineTests : IDisposable
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
 	}
 
+	[Theory]
+	[InlineData(JobStage.Review)]
+	[InlineData(JobStage.Approve)]
+	[InlineData(JobStage.Escalated)]
+	public async Task MoveAsync_BackToBuild_FilesTheLastRoundsReviewsAndApprovalUnderItsRound(JobStage from)
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", from, 2, []));
+		string folder = Path.Combine(_folder.Path, "factory", "jobs", "42");
+		await File.WriteAllTextAsync(Path.Combine(folder, "review-code.json"), """{ "verdict": "changes" }""",
+			TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(Path.Combine(folder, "approval.json"), """{ "decision": "changes" }""",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Build, "review findings",
+			TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 3 });
+		Directory.EnumerateFiles(Path.Combine(folder, "rounds", "2")).Select(Path.GetFileName)
+			.Order(StringComparer.Ordinal).Should().Equal("approval.json", "review-code.json");
+		_jobs.For(42).ReadReviews().Should().BeEmpty();
+		_jobs.For(42).ReadApproval().ErrorCode.Should().Be("JobFile.Missing");
+	}
+
+	[Fact]
+	public async Task MoveAsync_IllegalMoveToBuild_FilesNothing()
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", JobStage.Merged, 1, []));
+		string folder = Path.Combine(_folder.Path, "factory", "jobs", "42");
+		await File.WriteAllTextAsync(Path.Combine(folder, "review-code.json"), """{ "verdict": "pass" }""",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Build, null, TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.IllegalMove");
+		_jobs.For(42).ReadReviews().Should().ContainSingle();
+		Directory.Exists(Path.Combine(folder, "rounds")).Should().BeFalse();
+	}
+
 	[Fact]
 	public async Task MoveAsync_UnknownJob_FailsWithJobNotFound()
 	{

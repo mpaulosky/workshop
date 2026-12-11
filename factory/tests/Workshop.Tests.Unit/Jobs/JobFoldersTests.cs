@@ -331,6 +331,68 @@ public sealed class JobFoldersTests : IDisposable
 	}
 
 	[Fact]
+	public void RoundFolder_Round_IsItsFolderUnderRounds()
+	{
+		// Arrange
+
+		// Act
+		string folder = Folders.For(42).RoundFolder(2);
+
+		// Assert
+		folder.Should().Be(Path.Combine(JobsFolder, "42", "rounds", "2"));
+	}
+
+	[Fact]
+	public void ArchiveRound_ReviewsAndApproval_MovesThemIntoTheRoundsFolderAndLeavesTheRest()
+	{
+		// Arrange
+		WriteFile("review-code.json", """{ "issue": 42, "reviewer": "code", "verdict": "changes" }""");
+		WriteFile("review-security.json", """{ "issue": 42, "reviewer": "security", "verdict": "pass" }""");
+		WriteFile("approval.json", """{ "issue": 42, "decision": "changes", "mustFix": [] }""");
+		WriteFile("review.diff", "diff --git");
+		WriteFile("build.md", "# Build");
+
+		// Act
+		Folders.For(42).ArchiveRound(1);
+
+		// Assert
+		string round = Path.Combine(JobsFolder, "42", "rounds", "1");
+		Directory.EnumerateFiles(round).Select(Path.GetFileName).Order(StringComparer.Ordinal).Should()
+			.Equal("approval.json", "review-code.json", "review-security.json");
+		File.ReadAllText(Path.Combine(round, "review-code.json")).Should()
+			.Be("""{ "issue": 42, "reviewer": "code", "verdict": "changes" }""");
+		Directory.EnumerateFiles(Path.Combine(JobsFolder, "42")).Select(Path.GetFileName).Order(StringComparer.Ordinal)
+			.Should().Equal("build.md", "review.diff");
+	}
+
+	[Fact]
+	public void ArchiveRound_RoundAlreadyFiled_ReplacesItsCopies()
+	{
+		// Arrange
+		WriteFile("rounds/1/review-code.json", "old");
+		WriteFile("review-code.json", "new");
+
+		// Act
+		Folders.For(42).ArchiveRound(1);
+
+		// Assert
+		File.ReadAllText(Path.Combine(JobsFolder, "42", "rounds", "1", "review-code.json")).Should().Be("new");
+	}
+
+	[Fact]
+	public void ArchiveRound_NothingToFile_CreatesNoRoundsFolder()
+	{
+		// Arrange
+		WriteFile("build.md", "# Build");
+
+		// Act
+		Folders.For(42).ArchiveRound(1);
+
+		// Assert
+		Directory.Exists(Path.Combine(JobsFolder, "42", "rounds")).Should().BeFalse();
+	}
+
+	[Fact]
 	public void ReadApproval_ApproversAnswer_ReadsItsDecision()
 	{
 		// Arrange

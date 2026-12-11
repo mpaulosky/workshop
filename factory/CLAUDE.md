@@ -30,6 +30,9 @@
 - `JobFolders` (`factory/src/Workshop/Jobs/`) owns every path and file of a job: `factory/jobs/<issue>/`, `.worktrees/<issue>`
   and each JSON file the scripts read back, which comes back as `JobFile.Missing` or `JobFile.Unreadable` naming it,
   shoot's `shots/` and `shots.json` included. No script builds a job's path itself.
+- `job.cs move <issue> build` from a later Round moves the ending Round's `review-*.json` and `approval.json` into
+  `factory/jobs/<issue>/rounds/<round>/` (`JobFolder.ArchiveRound`), replacing earlier copies. The approver, the
+  dashboard and `ReadReviews` see only the current Round; the earlier ones are kept for the record.
 - `gate.cs` and `shoot.cs` read a job's branch once, through `IBranchChanges` (`GitBranchChanges`,
   `factory/src/Workshop/Gates/`): its head, where it leaves `origin/main`, whether the worktree is clean, the changed files
   and each commit's files, oldest first. The Gate's rules and shoot take that record, so their tests hand one in; only
