@@ -7,10 +7,12 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 
+using Workshop.Config;
 using Workshop.Costs;
 using Workshop.Dashboards;
 using Workshop.Jobs;
@@ -22,10 +24,27 @@ namespace Workshop.Tests.Unit.Dashboards;
 [Collection(typeof(NeedsAFreePort))]
 public sealed class DashboardCliTests : IDisposable
 {
+	private const string Repository = "Auth0-Management";
+
 	private readonly TempDirectory _root = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
 	private readonly IBrowserLauncher _browser = Substitute.For<IBrowserLauncher>();
+
+	// The dashboard under test: this repository's, writing to the test's output and error.
+	private DashboardCli Cli(int port)
+	{
+		return new DashboardCli(
+			new JobFolders(_root.Path), Repository, port, new FixedTime(FixedTime.Noon), _output, _error, _browser);
+	}
+
+	// A dashboard already serving the port, whose own output the test doesn't read.
+	private DashboardCli Holder(string repository, int port)
+	{
+		return new DashboardCli(
+			new JobFolders(_root.Path), repository, port, new FixedTime(FixedTime.Noon), TextWriter.Null, TextWriter.Null,
+			Substitute.For<IBrowserLauncher>());
+	}
 
 	private string Jobs => Path.Combine(_root.Path, "factory", "jobs");
 
@@ -47,7 +66,7 @@ public sealed class DashboardCliTests : IDisposable
 				new JobCost(42, 1.25m, [new AgentRunCost("workshop-builder", "#42 builder", 1, 1, 1.25m)], []),
 				WorkshopJson.Default.JobCost),
 			TestContext.Current.CancellationToken);
-		DashboardCli cli = new(new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _output, _error, _browser);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
 
 		// Act
 		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
@@ -72,7 +91,7 @@ public sealed class DashboardCliTests : IDisposable
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange
-		DashboardCli cli = new(new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _output, _error, _browser);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
 
 		// Act
 		int exitCode = await cli.RunAsync(args, TestContext.Current.CancellationToken);
@@ -87,9 +106,10 @@ public sealed class DashboardCliTests : IDisposable
 	{
 		// Arrange
 		int port = FreePort();
-		DashboardCli cli = new(new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _output, _error, _browser);
-		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-		Task<int> serving = cli.RunAsync(["--serve", port.ToString(System.Globalization.CultureInfo.InvariantCulture)], stop.Token);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve", port.ToString(CultureInfo.InvariantCulture)], stop.Token);
 		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
 		new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Added after the server started"));
 
@@ -121,9 +141,10 @@ public sealed class DashboardCliTests : IDisposable
 			opened.TrySetResult();
 			return launched;
 		});
-		DashboardCli cli = new(new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _output, _error, _browser);
-		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-		Task<int> serving = cli.RunAsync(["--serve", "--open", port.ToString(System.Globalization.CultureInfo.InvariantCulture)], stop.Token);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve", "--open", port.ToString(CultureInfo.InvariantCulture)], stop.Token);
 		using HttpClient client = new() { BaseAddress = address };
 
 		// Act
@@ -143,7 +164,8 @@ public sealed class DashboardCliTests : IDisposable
 	{
 		// Arrange
 		int port = FreePort();
-		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 		using TcpListener next = new(IPAddress.Loopback, port);
 		// Stops the server, then takes its port before the command returns, as any other process could.
 		_browser.Open(new Uri($"http://127.0.0.1:{port}/")).Returns(_ =>
@@ -153,35 +175,14 @@ public sealed class DashboardCliTests : IDisposable
 			SpinWait.SpinUntil(() => TryStart(next), TimeSpan.FromSeconds(10));
 			return true;
 		});
-		DashboardCli cli = new(new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _output, _error, _browser);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
 
 		// Act
-		int exitCode = await cli.RunAsync(["--serve", "--open", port.ToString(System.Globalization.CultureInfo.InvariantCulture)], stop.Token);
+		int exitCode = await cli.RunAsync(["--serve", "--open", port.ToString(CultureInfo.InvariantCulture)], stop.Token);
 
 		// Assert
 		next.Server.IsBound.Should().BeTrue("the test only proves something while it holds the port");
 		exitCode.Should().Be(0);
-	}
-
-	[Fact]
-	public async Task RunAsync_ServeOpenOnATakenPort_OpensTheRunningDashboardAndExitsZero()
-	{
-		// Arrange
-		int port = FreePort();
-		using HttpListener taken = new();
-		taken.Prefixes.Add($"http://127.0.0.1:{port}/");
-		taken.Start();
-		_browser.Open(Arg.Any<Uri>()).Returns(true);
-		DashboardCli cli = new(new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _output, _error, _browser);
-
-		// Act
-		int exitCode = await cli.RunAsync(
-			["--serve", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--open"], TestContext.Current.CancellationToken);
-
-		// Assert
-		exitCode.Should().Be(0);
-		_browser.Received(1).Open(new Uri($"http://127.0.0.1:{port}/"));
-		_output.ToString().Should().Contain($"ALREADY SERVING http://127.0.0.1:{port}/");
 	}
 
 	[Fact]
@@ -192,11 +193,11 @@ public sealed class DashboardCliTests : IDisposable
 		using HttpListener taken = new();
 		taken.Prefixes.Add($"http://127.0.0.1:{port}/");
 		taken.Start();
-		DashboardCli cli = new(new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _output, _error, _browser);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
 
 		// Act
 		int exitCode = await cli.RunAsync(
-			["--serve", port.ToString(System.Globalization.CultureInfo.InvariantCulture)], TestContext.Current.CancellationToken);
+			["--serve", port.ToString(CultureInfo.InvariantCulture)], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(1);
@@ -209,15 +210,15 @@ public sealed class DashboardCliTests : IDisposable
 	{
 		// Arrange
 		int port = FreePort();
-		string portArgument = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+		string portArgument = port.ToString(CultureInfo.InvariantCulture);
 		Uri address = new($"http://127.0.0.1:{port}/");
-		DashboardCli first = new(
-			new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), TextWriter.Null, _error, Substitute.For<IBrowserLauncher>());
-		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		DashboardCli first = Holder(Repository, WorkshopConfig.DefaultDashboardPort);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 		Task<int> serving = first.RunAsync(["--serve", portArgument], stop.Token);
 		using HttpClient tab = new() { BaseAddress = address };
 		await tab.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
-		DashboardCli second = new(new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _output, _error, _browser);
+		DashboardCli second = Cli(WorkshopConfig.DefaultDashboardPort);
 
 		// Act
 		int exitCode = await second.RunAsync(["--serve", portArgument, "--open"], TestContext.Current.CancellationToken);
@@ -231,7 +232,85 @@ public sealed class DashboardCliTests : IDisposable
 	}
 
 	[Fact]
-	public async Task RunAsync_ServeOpenOnADashboardWithoutViewing_OpensATabAndExitsZero()
+	public async Task RunAsync_ServeWithoutAPort_ServesOnItsConfiguredPortNamingItsRepository()
+	{
+		// Arrange
+		int port = FreePort();
+		DashboardCli cli = Cli(port);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve"], stop.Token);
+		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+
+		// Act
+		using HttpResponseMessage page =
+			await client.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+		await stop.CancelAsync();
+		int exitCode = await serving;
+
+		// Assert
+		page.StatusCode.Should().Be(HttpStatusCode.OK);
+		page.Headers.GetValues("X-Workshop-Repository").Should().Equal("Auth0-Management");
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Contain($"SERVING http://127.0.0.1:{port}/");
+	}
+
+	[Fact]
+	public async Task RunAsync_ServeOpenOnThisRepositorysDashboard_OpensItAndExitsZero()
+	{
+		// Arrange
+		int port = FreePort();
+		string portArgument = port.ToString(CultureInfo.InvariantCulture);
+		Uri address = new($"http://127.0.0.1:{port}/");
+		DashboardCli first = Holder(Repository, port);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = first.RunAsync(["--serve"], stop.Token);
+		using HttpClient probe = new() { BaseAddress = address };
+		await probe.GetAsync(new Uri("/viewing", UriKind.Relative), TestContext.Current.CancellationToken);
+		_browser.Open(address).Returns(true);
+		DashboardCli second = Cli(port);
+
+		// Act
+		int exitCode = await second.RunAsync(["--serve", portArgument, "--open"], TestContext.Current.CancellationToken);
+		await stop.CancelAsync();
+		await serving;
+
+		// Assert
+		exitCode.Should().Be(0);
+		_browser.Received(1).Open(address);
+		_output.ToString().Should().Contain($"ALREADY SERVING {address}");
+	}
+
+	[Fact]
+	public async Task RunAsync_ServeOpenOnAnotherRepositorysDashboard_ExitsOneNamingItAndOpensNothing()
+	{
+		// Arrange
+		int port = FreePort();
+		Uri address = new($"http://127.0.0.1:{port}/");
+		DashboardCli other = Holder("Articles", port);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = other.RunAsync(["--serve"], stop.Token);
+		using HttpClient probe = new() { BaseAddress = address };
+		await probe.GetAsync(new Uri("/viewing", UriKind.Relative), TestContext.Current.CancellationToken);
+		DashboardCli cli = Cli(port);
+
+		// Act
+		int exitCode = await cli.RunAsync(["--serve", "--open"], TestContext.Current.CancellationToken);
+		await stop.CancelAsync();
+		await serving;
+
+		// Assert
+		exitCode.Should().Be(1);
+		_browser.DidNotReceiveWithAnyArgs().Open(default!);
+		_error.ToString().Trim().Should().Be(
+			$"dashboard: can't serve {address}: the Workshop board of Articles holds it. "
+			+ "Give this repository its own dashboard.port in factory/config.json.");
+	}
+
+	[Fact]
+	public async Task RunAsync_ServeOpenOnAPortThatNamesNoRepository_ExitsOneAndOpensNothing()
 	{
 		// Arrange
 		int port = FreePort();
@@ -239,7 +318,7 @@ public sealed class DashboardCliTests : IDisposable
 		using HttpListener older = new();
 		older.Prefixes.Add(address.AbsoluteUri);
 		older.Start();
-		// Answers as a dashboard from before /viewing does: 404.
+		// Answers as a dashboard from before the repository header does, or as any other server might: 404.
 		async Task<string?> AnswerNotFoundAsync()
 		{
 			HttpListenerContext context = await older.GetContextAsync();
@@ -249,17 +328,18 @@ public sealed class DashboardCliTests : IDisposable
 		}
 
 		Task<string?> answered = AnswerNotFoundAsync();
-		_browser.Open(address).Returns(true);
-		DashboardCli cli = new(new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _output, _error, _browser);
+		DashboardCli cli = Cli(port);
 
 		// Act
-		int exitCode = await cli.RunAsync(
-			["--serve", port.ToString(System.Globalization.CultureInfo.InvariantCulture), "--open"], TestContext.Current.CancellationToken);
+		int exitCode = await cli.RunAsync(["--serve", "--open"], TestContext.Current.CancellationToken);
 
 		// Assert
-		exitCode.Should().Be(0);
+		exitCode.Should().Be(1);
 		(await answered.WaitAsync(TestContext.Current.CancellationToken)).Should().Be("/viewing");
-		_browser.Received(1).Open(address);
+		_browser.DidNotReceiveWithAnyArgs().Open(default!);
+		_error.ToString().Trim().Should().Be(
+			$"dashboard: can't serve {address}: something that isn't a Workshop board holds it. "
+			+ "Set dashboard.port in factory/config.json, or pass --serve <port>.");
 	}
 
 	private static bool TryStart(TcpListener listener)

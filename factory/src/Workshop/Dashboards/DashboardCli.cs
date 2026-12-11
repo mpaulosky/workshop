@@ -25,20 +25,33 @@ namespace Workshop.Dashboards;
 ///   opens the page only if no tab has loaded it lately.
 /// </summary>
 /// <param name="folders">The jobs' folders, which the page is read from and written to.</param>
+/// <param name="repository">
+///   The repository's name, which the page shows and a served page answers with, so a run never opens another
+///   repository's board.
+/// </param>
+/// <param name="port">
+///   The port <c>--serve</c> uses when given none: <c>dashboard.port</c> in <c>factory/config.json</c>.
+/// </param>
 /// <param name="time">The clock for the page's date and the running jobs' elapsed time.</param>
 /// <param name="output">Where the page's path or address goes.</param>
 /// <param name="error">Where usage and a failed request go.</param>
 /// <param name="browser">Opens the page for <c>--open</c>.</param>
 public sealed class DashboardCli(
-	JobFolders folders, TimeProvider time, TextWriter output, TextWriter error, IBrowserLauncher browser)
+	JobFolders folders,
+	string repository,
+	int port,
+	TimeProvider time,
+	TextWriter output,
+	TextWriter error,
+	IBrowserLauncher browser)
 {
-	/// <summary>The port <c>--serve</c> uses when given none: below the jobs' ports in <c>browser</c>.</summary>
-	public const int DefaultPort = 5090;
-
 	private const string Usage = "usage: dashboard [--serve [port] [--open]]";
 
 	// Where a running dashboard says whether a tab is showing its page, so a second run doesn't open another.
 	private const string ViewingPath = "/viewing";
+
+	// Names the repository whose board answers, so a run can tell its own board from another repository's.
+	private const string RepositoryHeader = "X-Workshop-Repository";
 
 	private readonly DashboardTabs _tabs = new(time);
 
@@ -64,7 +77,7 @@ public sealed class DashboardCli(
 			return await UsageAsync(cancellationToken).ConfigureAwait(false);
 		}
 
-		int? port = null;
+		int? chosen = null;
 		bool open = false;
 		foreach (string arg in args.Skip(1))
 		{
@@ -72,10 +85,10 @@ public sealed class DashboardCli(
 			{
 				open = true;
 			}
-			else if (port is null
+			else if (chosen is null
 				&& int.TryParse(arg, NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value is >= 1 and <= 65535)
 			{
-				port = value;
+				chosen = value;
 			}
 			else
 			{
@@ -83,7 +96,7 @@ public sealed class DashboardCli(
 			}
 		}
 
-		return await ServeAsync(port ?? DefaultPort, open, cancellationToken).ConfigureAwait(false);
+		return await ServeAsync(chosen ?? port, open, cancellationToken).ConfigureAwait(false);
 	}
 
 	private async Task<int> WriteAsync(CancellationToken cancellationToken)
@@ -91,16 +104,17 @@ public sealed class DashboardCli(
 		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(folders);
 		Directory.CreateDirectory(folders.Root);
 		string page = folders.DashboardPath;
-		await File.WriteAllTextAsync(page, DashboardPage.Render(jobs, time.GetUtcNow(), live: false), cancellationToken)
+		string html = DashboardPage.Render(repository, jobs, time.GetUtcNow(), live: false);
+		await File.WriteAllTextAsync(page, html, cancellationToken)
 			.ConfigureAwait(false);
 		await output.WriteLineAsync($"DASHBOARD {page}".AsMemory(), cancellationToken).ConfigureAwait(false);
 		return 0;
 	}
 
 	// Loopback only: the page shows the jobs' files, which nobody else on the network should read.
-	private async Task<int> ServeAsync(int port, bool open, CancellationToken cancellationToken)
+	private async Task<int> ServeAsync(int serving, bool open, CancellationToken cancellationToken)
 	{
-		string address = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}/");
+		string address = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{serving}/");
 		using HttpListener listener = new();
 		listener.Prefixes.Add(address);
 		try
@@ -109,12 +123,21 @@ public sealed class DashboardCli(
 		}
 		catch (HttpListenerException exception)
 		{
-			// Most often an earlier run's dashboard, still serving: with --open, show that one rather than fail the run.
-			bool tabOpen = open && await HasOpenTabAsync(address, cancellationToken).ConfigureAwait(false);
-			TakenPort decision = DashboardTabs.WhenPortTaken(open, tabOpen);
-			if (decision == TakenPort.Refuse)
+			// Most often an earlier run's dashboard, still serving: with --open, show that one rather than fail the run. But
+			// only this repository's: another repository's board, or anything else, isn't this run's to show.
+			PortHolder holder = await AskHolderAsync(address, cancellationToken).ConfigureAwait(false);
+			bool ours = string.Equals(holder.Repository, repository, StringComparison.Ordinal);
+			TakenPort decision = DashboardTabs.WhenPortTaken(open, ours, holder.TabOpen);
+			if (decision is TakenPort.Refuse or TakenPort.HeldByAnother)
 			{
-				await error.WriteLineAsync($"dashboard: can't serve {address}: {exception.Message}".AsMemory(), CancellationToken.None)
+				string why = decision == TakenPort.Refuse
+					? exception.Message
+					: holder.Repository is null
+						? "something that isn't a Workshop board holds it. "
+							+ "Set dashboard.port in factory/config.json, or pass --serve <port>."
+						: $"the Workshop board of {holder.Repository} holds it. "
+							+ "Give this repository its own dashboard.port in factory/config.json.";
+				await error.WriteLineAsync($"dashboard: can't serve {address}: {why}".AsMemory(), CancellationToken.None)
 					.ConfigureAwait(false);
 				return 1;
 			}
@@ -168,6 +191,7 @@ public sealed class DashboardCli(
 	{
 		using HttpListenerResponse response = context.Response;
 		response.Headers["Cache-Control"] = "no-store";
+		response.Headers[RepositoryHeader] = Uri.EscapeDataString(repository);
 		if (context.Request.Url?.AbsolutePath == ViewingPath)
 		{
 			await RespondAsync(response, HttpStatusCode.OK, "text/plain", _tabs.TabOpen ? "yes" : "no", cancellationToken)
@@ -184,7 +208,7 @@ public sealed class DashboardCli(
 		string page;
 		try
 		{
-			page = DashboardPage.Render(DashboardJobs.Load(folders), time.GetUtcNow(), live: true);
+			page = DashboardPage.Render(repository, DashboardJobs.Load(folders), time.GetUtcNow(), live: true);
 		}
 		catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
 		{
@@ -199,24 +223,30 @@ public sealed class DashboardCli(
 		await RespondAsync(response, HttpStatusCode.OK, "text/html", page, cancellationToken).ConfigureAwait(false);
 	}
 
-	// Anything but a clear yes opens a tab: an older dashboard answers 404, and whatever else holds the port may not
-	// answer at all.
-	private static async Task<bool> HasOpenTabAsync(string address, CancellationToken cancellationToken)
+	// Anything but a clear yes opens a tab, and only a board that names its repository counts as one: an older dashboard
+	// answers without the header, and whatever else holds the port may not answer at all.
+	private static async Task<PortHolder> AskHolderAsync(string address, CancellationToken cancellationToken)
 	{
 		using SocketsHttpHandler handler = new() { UseProxy = false };
 		using HttpClient client = new(handler) { Timeout = TimeSpan.FromSeconds(2) };
 		try
 		{
-			return await client.GetStringAsync(new Uri(new Uri(address), ViewingPath), cancellationToken).ConfigureAwait(false)
-				== "yes";
+			Uri viewing = new(new Uri(address), ViewingPath);
+			using HttpResponseMessage response = await client.GetAsync(viewing, cancellationToken).ConfigureAwait(false);
+			string? holder = response.Headers.TryGetValues(RepositoryHeader, out IEnumerable<string>? names)
+				? Uri.UnescapeDataString(names.First())
+				: null;
+			bool tabOpen = response.IsSuccessStatusCode
+				&& await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false) == "yes";
+			return new PortHolder(holder, tabOpen);
 		}
 		catch (HttpRequestException)
 		{
-			return false;
+			return new PortHolder(null, false);
 		}
 		catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
 		{
-			return false;
+			return new PortHolder(null, false);
 		}
 	}
 
@@ -247,4 +277,7 @@ public sealed class DashboardCli(
 		await error.WriteLineAsync(Usage.AsMemory(), cancellationToken).ConfigureAwait(false);
 		return 2;
 	}
+
+	// What answered on a taken port: the repository its board named, if any, and whether a tab shows that board.
+	private sealed record PortHolder(string? Repository, bool TabOpen);
 }

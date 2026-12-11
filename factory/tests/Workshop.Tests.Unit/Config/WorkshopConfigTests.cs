@@ -27,7 +27,8 @@ public sealed class WorkshopConfigTests : IDisposable
 				"ui": "haiku",
 				"spec": { "default": "opus", "overrides": [ { "kind": "test-fix", "risk": "low", "model": "sonnet" } ] }
 			},
-			"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue", "rose" ] }
+			"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue", "rose" ] },
+			"dashboard": { "port": 5091 }
 		}
 		""";
 
@@ -60,7 +61,24 @@ public sealed class WorkshopConfigTests : IDisposable
 				"sonnet",
 				"haiku",
 				new SpecRouting("opus", [new SpecOverride("test-fix", "low", "sonnet")])),
-			new BrowserSettings(5100, 10, ["blue", "rose"])));
+			new BrowserSettings(5100, 10, ["blue", "rose"]),
+			new DashboardSettings(5091)));
+	}
+
+	[Theory]
+	[InlineData("\"port\": 5091", "\"port\": 5091", 5091)]
+	[InlineData("\"dashboard\":", "\"unused11\":", 5090)]
+	public void Load_DashboardPortSetOrLeftOut_GivesTheBoardsPort(string original, string replacement, int port)
+	{
+		// Arrange
+		string path = Write(ValidJson.Replace(original, replacement, StringComparison.Ordinal));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.DashboardPort.Should().Be(port);
 	}
 
 	[Fact]
@@ -101,6 +119,9 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("\"portStride\": 10", "\"portStride\": 2")]
 	[InlineData("[ \"blue\", \"rose\" ]", "[]")]
 	[InlineData("\"rose\" ]", "\"rose; x\" ]")]
+	[InlineData("\"port\": 5091", "\"port\": 80")]
+	[InlineData("\"port\": 5091", "\"port\": 70000")]
+	[InlineData("\"port\": 5091", "\"unused10\": 5091")]
 	public void Load_InvalidSettings_FailsWithConfigInvalid(string original, string replacement)
 	{
 		// Arrange

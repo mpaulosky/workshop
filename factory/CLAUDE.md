@@ -65,12 +65,15 @@
   with 5 stack-trace lines each. `checks.sh` runs its own copy from its `EXIT` trap, also under `--in`, and only warns
   if it fails.
 - `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page with no scripts (a card opens its panel
-  through `#job-<issue>`). `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:5090/`, read afresh on each
-  request and reloading every 5 seconds; `--open` also opens it in the default browser, and `/workshop run` starts it
-  that way. With `--open`, a port another dashboard already serves isn't an error, and its page is opened only if no tab
-  has loaded it in the last 90 seconds. Run `cost.cs` first for a job's cost to show. `DashboardJobs` reads what the board
-  shows through `JobFolder`, and `DashboardTabs` holds the 90-second rule on a `TimeProvider`, so only `DashboardCli`'s
-  tests need a port.
+  through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the
+  checkout's folder). `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:<port>/`, by default
+  `dashboard.port` in `factory/config.json` (5090 without one), read afresh on each request and reloading every 5
+  seconds; `--open` also opens it in the default browser, and `/workshop run` starts it that way. Every response names
+  the repository in `X-Workshop-Repository`. With `--open`, a port this repository's dashboard already serves isn't an
+  error, and its page is opened only if no tab has loaded it in the last 90 seconds; a port another repository's board
+  or any other program holds fails, naming the holder, so give each repository that runs the Workshop its own port.
+  Run `cost.cs` first for a job's cost to show. `DashboardJobs` reads what the board shows through `JobFolder`, and
+  `DashboardTabs` holds the 90-second and whose-board rules, so only `DashboardCli`'s tests need a port.
 - `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` and writes `route.json`: the spec-writer's model
   (`specWriter`, from `routing.spec` in `factory/config.json`, the first override matching the kind and risk or else the
   default) and the reviewers with theirs. `Router` makes both choices; `RouteCli` refuses an intake without all three

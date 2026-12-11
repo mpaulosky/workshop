@@ -111,6 +111,9 @@ public static class DashboardPage
 	/// <summary>
 	///   Renders the page.
 	/// </summary>
+	/// <param name="repository">
+	///   The repository's name, shown in the title and heading so two boards can be told apart.
+	/// </param>
 	/// <param name="jobs">Every job, with its cost and files.</param>
 	/// <param name="now">When the page is made: shown on it, and the end of a running job's elapsed time.</param>
 	/// <param name="live">
@@ -118,10 +121,12 @@ public static class DashboardPage
 	///   the address's <c>#job-&lt;issue&gt;</c>, so an open panel stays open.
 	/// </param>
 	/// <returns>The HTML.</returns>
-	public static string Render(IReadOnlyList<DashboardJob> jobs, DateTimeOffset now, bool live)
+	public static string Render(string repository, IReadOnlyList<DashboardJob> jobs, DateTimeOffset now, bool live)
 	{
 		ArgumentNullException.ThrowIfNull(jobs);
 		StringBuilder html = new();
+		// Only the name is encoded: WebUtility.HtmlEncode would also turn the "·" into an entity.
+		string title = $"Workshop · {Encode(repository)}";
 		string refresh = live ? "<meta http-equiv=\"refresh\" content=\"5\">\n" : string.Empty;
 		html.Append(CultureInfo.InvariantCulture, $"""
 			<!DOCTYPE html>
@@ -129,13 +134,13 @@ public static class DashboardPage
 			<head>
 			<meta charset="utf-8">
 			<meta name="viewport" content="width=device-width, initial-scale=1">
-			{refresh}<title>Workshop</title>
+			{refresh}<title>{title}</title>
 			<style>
 			{Style}</style>
 			</head>
 			<body>
 			<header class="top">
-			<h1>Workshop</h1>
+			<h1>{title}</h1>
 			<span class="status">{(live ? "live · " : string.Empty)}{Time(now)} UTC · costs count the agents' runs, not the orchestrator</span>
 			</header>
 

@@ -64,16 +64,20 @@ public sealed class DashboardTabsTests
 	}
 
 	[Theory]
-	[InlineData(false, false, TakenPort.Refuse)]
-	[InlineData(false, true, TakenPort.Refuse)]
-	[InlineData(true, false, TakenPort.OpenTab)]
-	[InlineData(true, true, TakenPort.LeaveTab)]
-	public void WhenPortTaken_OpenAskedAndATabOpenThere_DecidesWhatToDo(bool open, bool tabOpen, TakenPort expected)
+	[InlineData(false, true, false, TakenPort.Refuse)]
+	[InlineData(false, true, true, TakenPort.Refuse)]
+	[InlineData(true, true, false, TakenPort.OpenTab)]
+	[InlineData(true, true, true, TakenPort.LeaveTab)]
+	[InlineData(false, false, false, TakenPort.HeldByAnother)]
+	[InlineData(true, false, false, TakenPort.HeldByAnother)]
+	[InlineData(true, false, true, TakenPort.HeldByAnother)]
+	public void WhenPortTaken_OpenAskedWhoseBoardAndATabOpenThere_DecidesWhatToDo(
+		bool open, bool ours, bool tabOpen, TakenPort expected)
 	{
 		// Arrange
 
 		// Act
-		TakenPort decision = DashboardTabs.WhenPortTaken(open, tabOpen);
+		TakenPort decision = DashboardTabs.WhenPortTaken(open, ours, tabOpen);
 
 		// Assert
 		decision.Should().Be(expected);

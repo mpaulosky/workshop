@@ -15,6 +15,8 @@ namespace Workshop.Tests.Unit.Dashboards;
 
 public sealed class DashboardPageTests
 {
+	private const string Repository = "Auth0-Management";
+
 	private static readonly string[] s_pipelineOrder = ["intake.json", "spec.md", "gate.json", "gate.md", "review-code.json", "cost.json"];
 	private static readonly JobStage[] s_happyPath =
 		[JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve, JobStage.Merged];
@@ -28,10 +30,25 @@ public sealed class DashboardPageTests
 		Job job = Job.Start(7, """<script>alert("x")</script> & co""");
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(job)], s_start, live: false);
+		string html = DashboardPage.Render(Repository, [Dashboard(job)], s_start, live: false);
 
 		// Assert
 		html.Should().Contain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; co").And.NotContain("<script>");
+	}
+
+	[Theory]
+	[InlineData("Articles", "Workshop · Articles")]
+	[InlineData("<a> & b", "Workshop · &lt;a&gt; &amp; b")]
+	public void Render_Repository_NamesItInTheTitleAndHeading(string repository, string named)
+	{
+		// Arrange
+		Job job = Job.Start(7, "Add User search");
+
+		// Act
+		string html = DashboardPage.Render(repository, [Dashboard(job)], s_start, live: true);
+
+		// Assert
+		html.Should().Contain($"<title>{named}</title>").And.Contain($"<h1>{named}</h1>");
 	}
 
 	[Theory]
@@ -49,7 +66,7 @@ public sealed class DashboardPageTests
 		Job job = Reached(Job.Start(42, "Add User search"), stage);
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(job)], s_start, live: false);
+		string html = DashboardPage.Render(Repository, [Dashboard(job)], s_start, live: false);
 
 		// Assert
 		Column(html, column).Should().Contain("""data-job="42" """);
@@ -66,7 +83,7 @@ public sealed class DashboardPageTests
 		Job job = Reached(Job.Start(42, "Add User search"), stage);
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(job)], s_start, live: false);
+		string html = DashboardPage.Render(Repository, [Dashboard(job)], s_start, live: false);
 
 		// Assert
 		html.Should().Contain($"""<span class="flag">{flag}</span>""");
@@ -87,7 +104,7 @@ public sealed class DashboardPageTests
 		];
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(job, answers: answers)], s_start, live: false);
+		string html = DashboardPage.Render(Repository, [Dashboard(job, answers: answers)], s_start, live: false);
 
 		// Assert
 		html.Should().Contain("""<span class="chip good" data-verdict="gate">gate pass</span>""")
@@ -108,7 +125,8 @@ public sealed class DashboardPageTests
 		];
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(Job.Start(42, "x"), answers: answers)], s_start, live: false);
+		string html =
+			DashboardPage.Render(Repository, [Dashboard(Job.Start(42, "x"), answers: answers)], s_start, live: false);
 
 		// Assert
 		html.Should().Contain("""<span class="chip stop" data-verdict="gate">gate fail</span>""")
@@ -123,7 +141,7 @@ public sealed class DashboardPageTests
 		JobFile[] files = [new("intake.json", """{ "issue": 42, "decision": "accept" }""")];
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(Job.Start(42, "x"), files: files)], s_start, live: false);
+		string html = DashboardPage.Render(Repository, [Dashboard(Job.Start(42, "x"), files: files)], s_start, live: false);
 
 		// Assert
 		html.Should().NotContain("data-verdict=");
@@ -144,7 +162,7 @@ public sealed class DashboardPageTests
 		];
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(Job.Start(42, "x"), files: files)], s_start, live: false);
+		string html = DashboardPage.Render(Repository, [Dashboard(Job.Start(42, "x"), files: files)], s_start, live: false);
 
 		// Assert
 		int[] positions =
@@ -162,7 +180,7 @@ public sealed class DashboardPageTests
 		Job job = Job.Start(42, "x").MoveTo(JobStage.Spec, 3, s_start, "accepted <low>").Value!;
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(job)], s_start, live: false);
+		string html = DashboardPage.Render(Repository, [Dashboard(job)], s_start, live: false);
 
 		// Assert
 		html.Should().Contain("Intake → Spec").And.Contain("accepted &lt;low&gt;");
@@ -176,7 +194,8 @@ public sealed class DashboardPageTests
 		DateTimeOffset now = job.History[0].At.AddMinutes(75);
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(job, Cost(42, ("workshop-builder", 1.25m)))], now, live: false);
+		string html =
+			DashboardPage.Render(Repository, [Dashboard(job, Cost(42, ("workshop-builder", 1.25m)))], now, live: false);
 
 		// Assert
 		html.Should().Contain("#42 · round 1").And.Contain("""<span data-cost="42">$1.25</span>""")
@@ -190,7 +209,7 @@ public sealed class DashboardPageTests
 		Job job = Moved(Job.Start(42, "x"), JobStage.Rejected);
 
 		// Act
-		string html = DashboardPage.Render([Dashboard(job)], s_start.AddDays(3), live: false);
+		string html = DashboardPage.Render(Repository, [Dashboard(job)], s_start.AddDays(3), live: false);
 
 		// Assert
 		html.Should().Contain("""<span data-elapsed="42">0m</span>""");
@@ -204,7 +223,7 @@ public sealed class DashboardPageTests
 		// Arrange
 
 		// Act
-		string html = DashboardPage.Render([], s_start, live);
+		string html = DashboardPage.Render(Repository, [], s_start, live);
 
 		// Assert
 		html.Contains("http-equiv=\"refresh\"", StringComparison.Ordinal).Should().Be(live);
@@ -222,6 +241,7 @@ public sealed class DashboardPageTests
 
 		// Act
 		string html = DashboardPage.Render(
+			Repository,
 			[
 				Dashboard(merged, Cost(1, ("workshop-builder", 1.5m))),
 				Dashboard(escalated, Cost(2, ("workshop-spec-writer", 0.5m))),
@@ -249,7 +269,7 @@ public sealed class DashboardPageTests
 		];
 
 		// Act
-		string html = DashboardPage.Render(jobs, s_start, live: false);
+		string html = DashboardPage.Render(Repository, jobs, s_start, live: false);
 
 		// Assert
 		int builder = html.IndexOf("""data-role="builder" style="width: 100.0%" title="builder: $4.00""", StringComparison.Ordinal);
@@ -266,7 +286,7 @@ public sealed class DashboardPageTests
 		// Arrange
 
 		// Act
-		string html = DashboardPage.Render([], s_start, live: false);
+		string html = DashboardPage.Render(Repository, [], s_start, live: false);
 
 		// Assert
 		html.Should().Contain("No jobs yet").And.Contain("""<dd data-total="average">—</dd>""");

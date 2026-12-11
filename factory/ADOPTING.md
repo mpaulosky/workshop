@@ -59,6 +59,7 @@ The unit tests never call git, GitHub or the target's code, so they pass before 
 | `factory/config.json` `protectedPaths` | This repository's build and CI files | List the target's: `factory/**`, `.claude/**`, `.github/**`, `global.json`, `.editorconfig`, `Directory.*.props` and anything else only a person changes. |
 | `factory/config.json` `humanPaths` | This app's sign-in and Admin code | List the target's security-critical files. Start small: every match escalates its job. |
 | `factory/config.json` `browser.palettes` | This app's Palettes | Empty, unless the target has Palettes. |
+| `factory/config.json` `dashboard.port` | 5090 | A port no other repository's board uses, so both boards can run at once. |
 | `workshop-reviewer-security.md` | Auth0, the Admin policy, the Management API token | Rewrite its checklist for the target's sign-in, authorization and secrets. |
 | `workshop-reviewer-ui.md`, `workshop-reviewer-ux.md` | Theme, Palette, the Users and Roles pages | Rewrite them for the target's UI, or turn them off (below). |
 | `shoot.cs` (`ShootCli`, `ShotPages`, `ShotList`) | A preview host at `preview/UI.Preview`, pages under `src/UI/Components/Features/`, `/admin/users` | Port only with a preview host (below); otherwise turn the browser reviews off. |

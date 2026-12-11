@@ -22,4 +22,9 @@ public enum TakenPort
 
 	/// <summary>Open nothing: a tab already shows the page.</summary>
 	LeaveTab,
+
+	/// <summary>
+	///   Fail and open nothing: another repository's board holds the port, or something that isn't a Workshop board.
+	/// </summary>
+	HeldByAnother,
 }

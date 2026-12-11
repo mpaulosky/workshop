@@ -30,11 +30,18 @@ public sealed class DashboardTabs(TimeProvider time)
 	///   Decides what a run does when another program already serves its port.
 	/// </summary>
 	/// <param name="open">Whether the run was asked to <c>--open</c> the page.</param>
+	/// <param name="ours">Whether the program on the port named this repository as its board's.</param>
 	/// <param name="tabOpen">Whether the program on the port said clearly that a tab shows its page.</param>
-	/// <returns>Refuse without <c>--open</c>; otherwise leave an open tab be, or open one.</returns>
-	public static TakenPort WhenPortTaken(bool open, bool tabOpen)
+	/// <returns>
+	///   Refuse another repository's board or any other program; otherwise refuse without <c>--open</c>, and with it
+	///   leave an open tab be, or open one.
+	/// </returns>
+	public static TakenPort WhenPortTaken(bool open, bool ours, bool tabOpen)
 	{
-		return !open ? TakenPort.Refuse : tabOpen ? TakenPort.LeaveTab : TakenPort.OpenTab;
+		return !ours ? TakenPort.HeldByAnother
+			: !open ? TakenPort.Refuse
+			: tabOpen ? TakenPort.LeaveTab
+			: TakenPort.OpenTab;
 	}
 
 	/// <summary>
