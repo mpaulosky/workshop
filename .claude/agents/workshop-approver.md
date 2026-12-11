@@ -47,7 +47,7 @@ Otherwise:
 - **changes** when any review has a `critical` or `warning` finding, or you find a criterion the change doesn't meet.
   List what the builder must fix.
 - **approve** when the gate passed, every routed reviewer answered, no `critical` or `warning` finding is open, and the
-  diff does what the spec asks and nothing more. `advisory` findings don't block: list the ones worth a follow-up issue.
+  diff does what the spec asks and nothing more. `advisory` findings don't block; a few may become `followUps` (below).
 
 ## Your answer
 
@@ -65,3 +65,8 @@ End with exactly one fenced `json` block and nothing after it:
 
 Fill `mustFix` (each one a sentence naming the file) for `changes`. For `escalate`, `reason` says what the person has to
 decide.
+
+`followUps` lists only the `advisory` findings that leave something wrong if nobody acts on them: they change behavior,
+close a risk, or fix a test that could pass while the code is wrong. Each is one sentence naming the file. Leave out
+naming, wording, comments, test layout and duplication: they stay in the reviews on the pull request, where a person can
+still pick them up. Each follow-up costs a person's triage and often a job of its own, so most jobs have none.

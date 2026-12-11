@@ -158,8 +158,10 @@ The request: $ARGUMENTS
       minutes), since `main` takes only up-to-date branches. If the run fails or the pull request doesn't merge, say so
       in the report and stop after this step.
       Then `git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and
-      `gate.cs --baseline`. File each of the approver's `followUps` as a new issue without the `workshop` label, for a
-      person to triage, following `factory/triage.md`. Then `cost.cs <n>`, which writes
+      `gate.cs --baseline`. When the approver's `followUps` isn't empty, file one issue for the job, titled
+      `chore(<scope>): Follow-ups from #<n>` with the job's scope, its body a checklist with one item per follow-up,
+      and naming the job's issue and pull request. File it without the `workshop` label, for a person to triage,
+      following `factory/triage.md`. Then `cost.cs <n>`, which writes
       the job's `cost.json`.
 
 ### 8. Next
