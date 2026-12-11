@@ -195,7 +195,9 @@ The request: $ARGUMENTS
 
 Go back to step 1 until it finds no job to work. Then run `clean.cs` once more and report: each job worked this run, its stage, its pull request, and
 its cost from `cost.cs <n>` (its agents' runs only). Give the orchestrator's own cost for the run next to them, from
-`dotnet run factory/bin/cost.cs -- --run ${CLAUDE_SESSION_ID}`: it isn't split by job. Add any
+`dotnet run factory/bin/cost.cs -- --run ${CLAUDE_SESSION_ID}`: it isn't split by job. It prices the whole session,
+so it measures only this run when `/workshop run` started a fresh session; otherwise say that it includes the
+session's earlier work. Add any
 `KEPT` line that needs a person (no pull request, closed without merging, or uncommitted work). Leave the board serving,
 so the person sees where the run ended.
 
