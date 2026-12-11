@@ -28,24 +28,53 @@ your answer.
 
 ## What to check
 
+Review on two axes, and say for each finding which one it's on, so a clean diff on one axis can't hide a problem on
+the other.
+
+### The `spec` axis: does the change do what the spec asks?
+
 1. **Each criterion is proven.** Every acceptance criterion has the test the spec names, and that test would fail if the
-   behavior broke: it asserts the outcome, not just that something ran or isn't null.
+   behavior broke (`.claude/rules/testing.md`, "What a test proves"). For each one, think of a change to the code that
+   breaks the behavior and ask whether the test would still pass: a substring that something else on the page also
+   contains, an expected value recomputed the way the code computes it, a fake that ignores the input the criterion is
+   about, a call count where the outcome is what matters.
 2. **Tests follow the code** (docs/plans/workshop.md, "Tests follow the code"). No existing test was weakened, skipped,
    deleted or special-cased unless the job's kind and the spec's list allow it. No code branches only for a test.
-3. **No redundant tests.** Each new test proves a behavior no other test proves, at any level. Near-identical cases
-   belong in one `[Theory]`. A test the spec doesn't name has a reason in `build.md`. No tests of the framework.
-4. **The rules.** `.claude/rules/` and `CLAUDE.md`: slices, `Result` with stable error codes, the domain language,
+3. **Correctness.** Bugs the tests miss: wrong edge cases, null handling, culture, cancellation, disposal, races.
+4. **Scope.** Nothing the spec didn't ask for.
+
+### The `standards` axis: does it follow this repository's rules?
+
+1. **The rules.** `.claude/rules/` and `CLAUDE.md`: slices, `Result` with stable error codes, the domain language,
    async all the way, no `var`, XML docs that are true.
-5. **Correctness.** Bugs the tests miss: wrong edge cases, null handling, culture, cancellation, disposal, races.
-6. **Scope.** Nothing the spec didn't ask for.
+2. **No redundant tests.** Each new test proves a behavior no other test proves, at any level. Near-identical cases
+   belong in one `[Theory]`. A test the spec doesn't name has a reason in `build.md`. No tests of the framework.
+3. **Code smells**, from the `code-review` skill. Each is a judgement call, so name it as "possible Feature Envy" and so on. It is only
+   ever `advisory`, and a rule in `.claude/rules/` or `CLAUDE.md` always wins over it (the rules keep duplication
+   between slices on purpose, for example):
+   - **Mysterious Name**: a name that doesn't reveal what it does or holds. Rename it.
+   - **Duplicated Code**: the same logic in more than one hunk or file of the change. Extract the shared shape.
+   - **Feature Envy**: a method that uses another object's data more than its own. Move it onto that data.
+   - **Data Clumps**: the same few fields or parameters travelling together. Bundle them into one type.
+   - **Primitive Obsession**: a primitive or string standing in for a domain concept. Give the concept its own type.
+   - **Repeated Switches**: the same `switch` or `if` cascade on the same type in several places. Share one map or use
+     polymorphism.
+   - **Shotgun Surgery**: one logical change scattered across many files. Gather what changes together.
+   - **Divergent Change**: one file edited for several unrelated reasons. Split it so each changes for one reason.
+   - **Speculative Generality**: abstractions, parameters or hooks the spec doesn't need. Delete them.
+   - **Message Chains**: a long `a.B().C().D()` walk the caller shouldn't depend on. Hide it behind one method.
+   - **Middle Man**: a class or method that mostly delegates onward. Call the real target.
+   - **Refused Bequest**: an implementer that ignores most of what it inherits. Use composition.
 
 Skip style the build already enforces (formatting, analyzers): the gate passed it.
 
 ## Grading
 
-- `critical`: a bug in code that runs, a criterion with no real test, or a weakened or special-cased test.
+- `critical`: a bug in code that runs, a criterion with no real test, or a weakened or special-cased test. A test that
+  names a criterion but would still pass if that behavior broke counts as no real test: it is `critical`, never
+  `advisory`, and its `problem` names the change to the code that would break the behavior while the test still passes.
 - `warning`: a security weakness. Name it here too, even though the security reviewer may also see it.
-- `advisory`: anything else worth fixing: naming, docs, a redundant test, scope creep.
+- `advisory`: anything else worth fixing: naming, docs, a redundant test, scope creep, a code smell.
 
 ## Your answer
 
@@ -58,6 +87,7 @@ End with exactly one fenced `json` block and nothing after it:
   "verdict": "changes",
   "findings": [
     {
+      "axis": "spec",
       "severity": "critical",
       "file": "src/UI/Components/Features/Users/SearchUsersHandler.cs",
       "line": 31,
@@ -68,4 +98,5 @@ End with exactly one fenced `json` block and nothing after it:
 }
 ```
 
-`verdict` is `pass` when there are no `critical` or `warning` findings, and `changes` otherwise.
+`axis` is `spec` or `standards`. `verdict` is `pass` when there are no `critical` or `warning` findings, and `changes`
+otherwise.

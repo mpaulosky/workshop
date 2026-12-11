@@ -19,7 +19,9 @@ The orchestrator names the issue number. Read:
 - `factory/jobs/<issue>/gate.json`: the gate's verdict on the pushed head.
 - `factory/jobs/<issue>/gate.md`: that run's checks, test projects and coverage, as `checks.sh` summed them up. It's
   missing when the gate stopped before running the checks.
-- `factory/jobs/<issue>/review-*.json`: each routed reviewer's findings (`route.json` lists who was routed).
+- `factory/jobs/<issue>/review-*.json`: each routed reviewer's findings (`route.json` lists who was routed). The code
+  reviewer's findings each name an `axis`: `spec` (does the change do what the spec asks) or `standards` (does it
+  follow the repository's rules). The other reviewers' findings have none.
 - `factory/jobs/<issue>/review.diff`: the job's whole diff against `main`, saved by the orchestrator.
 - `factory/jobs/<issue>/build.md`: the builder's notes.
 
