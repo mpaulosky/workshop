@@ -20,6 +20,8 @@
   first `src/` change comes before a `tests/` commit, that leaves a changed `src/` file under 80% line coverage, or that
   runs fewer tests than `main` did where the branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`).
   It fails a committed `*.received.*` snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`.
+  It fails a `.cs` or `.razor` line the branch adds that's over 120 columns, a tab counting as 2, with `Gate.LongLine`
+  naming each file, line and width; lines already on `main` don't count.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
   failing; `/workshop` then escalates the job at Approve instead of spawning the approver.
   It reads the job's `kind` from `intake.json`: refactor and test-fix jobs skip test-first, a refactor may not touch
@@ -36,9 +38,9 @@
   `factory/jobs/<issue>/rounds/<round>/` (`JobFolder.ArchiveRound`), replacing earlier copies. The approver, the
   dashboard and `ReadReviews` see only the current Round; the earlier ones are kept for the record.
 - `gate.cs` and `shoot.cs` read a job's branch once, through `IBranchChanges` (`GitBranchChanges`,
-  `factory/src/Workshop/Gates/`): its head, where it leaves `origin/main`, whether the worktree is clean, the changed files
-  and each commit's files, oldest first. The Gate's rules and shoot take that record, so their tests hand one in; only
-  `GitBranchChangesTests` fakes git's commands.
+  `factory/src/Workshop/Gates/`): its head, where it leaves `origin/main`, whether the worktree is clean, the changed
+  files, each commit's files, oldest first, and the lines it adds to C# and Razor files (`git diff -U0`). The Gate's
+  rules and shoot take that record, so their tests hand one in; only `GitBranchChangesTests` fakes git's commands.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
 - `shoot.cs` runs the job's preview host (`preview/UI.Preview`) on its UI port (`browser` in `factory/config.json`: each

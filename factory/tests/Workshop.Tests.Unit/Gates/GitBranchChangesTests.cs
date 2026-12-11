@@ -29,6 +29,9 @@ public sealed class GitBranchChangesTests
 		Git(
 			["diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
 			new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/Program Tests.cs\0", string.Empty));
+		Git(
+			["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "origin/main...HEAD", "--", "*.cs", "*.razor"],
+			new CommandResult(0, "--- a/src/UI/Program.cs\n+++ b/src/UI/Program.cs\n@@ -4,0 +5 @@\n+app.Run();\n", string.Empty));
 		Git(["merge-base", "origin/main", "HEAD"], new CommandResult(0, Base + "\n", string.Empty));
 		Git(["rev-list", "--reverse", "--no-merges", "origin/main..HEAD"], new CommandResult(0, "t1\nc1\n", string.Empty));
 		Commit("t1", "tests/UI.Tests.Unit/Program Tests.cs\0");
@@ -60,6 +63,7 @@ public sealed class GitBranchChangesTests
 				new BranchCommit("t1", ["tests/UI.Tests.Unit/Program Tests.cs"]),
 				new BranchCommit("c1", ["src/UI/Program.cs", "tests/UI.Tests.Unit/Program Tests.cs"]),
 			},
+			Added = new[] { new AddedLine("src/UI/Program.cs", 5, "app.Run();") },
 		}, options => options.WithStrictOrdering());
 	}
 
@@ -115,6 +119,20 @@ public sealed class GitBranchChangesTests
 			ErrorCode = "Git.Failed",
 			Message = "fatal: bad revision 'origin/main...HEAD'",
 		});
+	}
+
+	[Fact]
+	public async Task ReadAsync_AddedLinesDiffFails_FailsAsGitFailedWithItsError()
+	{
+		// Arrange
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("-U0")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(128, string.Empty, "fatal: bad pathspec\n"));
+
+		// Act
+		Outcome<BranchChanges> outcome = await _sut.ReadAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new { ErrorCode = "Git.Failed", Message = "fatal: bad pathspec" });
 	}
 
 	private void Commit(string sha, string files)

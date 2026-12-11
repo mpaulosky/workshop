@@ -39,6 +39,8 @@ public sealed partial class Gate(
 	TimeProvider time)
 {
 	private const double MinimumLineCoverage = 0.8;
+	private const int MaxLineWidth = 120;
+	private const int TabWidth = 2;
 	private const string CodeFolder = "src/";
 	private const string TestFolder = "tests/";
 
@@ -149,6 +151,11 @@ public sealed partial class Gate(
 		}
 
 		failures.AddRange(CheckSnapshots(changed, job.Ui));
+
+		if (CheckLineLength(branch.Added) is GateFailure longLines)
+		{
+			failures.Add(longLines);
+		}
 
 		// A refactor adds no tests and a test-fix changes no code, so neither has a test commit to put first. A job of
 		// unknown kind is held to the rule.
@@ -302,6 +309,28 @@ public sealed partial class Gate(
 				"Gate.SnapshotChanged",
 				$"Intake didn't flag ui, but the job changed snapshot baselines: {string.Join(", ", baselines)}.");
 		}
+	}
+
+	// .editorconfig shows a tab as 2 columns, and the repository's lines stop at 120. Only the lines a branch adds are
+	// judged, so a file already over the limit doesn't hold back a job that leaves those lines alone.
+	private static GateFailure? CheckLineLength(IReadOnlyList<AddedLine> added)
+	{
+		string[] tooLong = [.. added
+			.Where(line => IsCSharp(line.Path))
+			.Select(line => (Line: line, Width: line.Text.Sum(character => character == '\t' ? TabWidth : 1)))
+			.Where(measured => measured.Width > MaxLineWidth)
+			.Select(measured => $"{measured.Line.Path}:{measured.Line.Line} ({measured.Width})")];
+		return tooLong.Length == 0
+			? null
+			: new GateFailure(
+				"Gate.LongLine",
+				$"These added lines are over {MaxLineWidth} columns, counting a tab as {TabWidth}: "
+					+ $"{string.Join(", ", tooLong)}.");
+	}
+
+	private static bool IsCSharp(string path)
+	{
+		return path.EndsWith(".cs", StringComparison.Ordinal) || path.EndsWith(".razor", StringComparison.Ordinal);
 	}
 
 	private static bool IsSnapshot(string path, string marker)

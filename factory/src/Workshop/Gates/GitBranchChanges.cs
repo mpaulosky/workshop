@@ -41,6 +41,16 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 			return Failed(diff);
 		}
 
+		// No context lines, so every line after a hunk's header is one it removes or adds.
+		CommandResult lines = await GitAsync(
+			worktree,
+			["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "origin/main...HEAD", "--", "*.cs", "*.razor"],
+			cancellationToken).ConfigureAwait(false);
+		if (lines.ExitCode != 0)
+		{
+			return Failed(lines);
+		}
+
 		CommandResult mergeBase = await GitAsync(worktree, ["merge-base", "origin/main", "HEAD"], cancellationToken)
 			.ConfigureAwait(false);
 		if (mergeBase.ExitCode != 0)
@@ -74,7 +84,8 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 			mergeBase.Output.Trim(),
 			status.Output.Length == 0,
 			GitDiff.ParseNameStatus(diff.Output),
-			branchCommits));
+			branchCommits,
+			GitDiff.ParseAddedLines(lines.Output)));
 	}
 
 	private static Outcome<BranchChanges> Failed(CommandResult result)

@@ -258,6 +258,7 @@ public sealed class ShootCliTests : IDisposable
 				"3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6",
 				Clean: true,
 				GitDiff.ParseNameStatus(nameStatus),
+				[],
 				[])));
 	}
 }

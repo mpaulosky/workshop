@@ -17,9 +17,11 @@ namespace Workshop.Gates;
 /// <param name="Clean">Whether the worktree has no uncommitted or untracked files.</param>
 /// <param name="Changed">Each file the branch changed since <see cref="MergeBase" />, with its status, renames as a delete and an add.</param>
 /// <param name="Commits">The branch's own commits, merges left out, oldest first.</param>
+/// <param name="Added">The lines the branch adds to its C# and Razor files, file by file in git's order.</param>
 public sealed record BranchChanges(
 	string Head,
 	string MergeBase,
 	bool Clean,
 	IReadOnlyList<ChangedFile> Changed,
-	IReadOnlyList<BranchCommit> Commits);
+	IReadOnlyList<BranchCommit> Commits,
+	IReadOnlyList<AddedLine> Added);

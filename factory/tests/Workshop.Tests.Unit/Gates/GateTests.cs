@@ -32,7 +32,8 @@ public sealed class GateTests : IDisposable
 		[
 			new BranchCommit("t1", ["tests/UI.Tests.Unit/ProgramTests.cs"]),
 			new BranchCommit("c1", ["src/UI/Program.cs", "tests/UI.Tests.Unit/ProgramTests.cs"]),
-		]);
+		],
+		[]);
 	private readonly JobFolders _folders;
 	private readonly Gate _sut;
 
@@ -650,6 +651,55 @@ public sealed class GateTests : IDisposable
 			Arg.Any<CancellationToken>());
 	}
 
+	[Fact]
+	public async Task GateJobAsync_AddedCSharpOrRazorLinesOver120Columns_FailsNamingEachLineAndItsWidth()
+	{
+		// Arrange
+		Added(
+			new AddedLine("src/UI/A.cs", 7, new string('x', 121)),
+			new AddedLine("src/UI/A.cs", 8, new string('x', 120)),
+			new AddedLine("src/UI/Pages/B.razor", 3, new string('x', 125)));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.LongLine",
+			"These added lines are over 120 columns, counting a tab as 2: src/UI/A.cs:7 (121), src/UI/Pages/B.razor:3 (125)."));
+	}
+
+	[Theory]
+	[InlineData(118, false)]
+	[InlineData(119, true)]
+	public async Task GateJobAsync_AddedLineWithATab_CountsTheTabAsTwoColumns(int characters, bool fails)
+	{
+		// Arrange
+		Added(new AddedLine("src/UI/A.cs", 1, "\t" + new string('x', characters)));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Any(failure => failure.Code == "Gate.LongLine").Should().Be(fails);
+	}
+
+	[Theory]
+	[InlineData("docs/plan.md")]
+	[InlineData("src/UI/appsettings.json")]
+	[InlineData("tests/UI.Tests.Unit/A.cs.snap")]
+	public async Task GateJobAsync_LongAddedLineOutsideCSharpAndRazor_PassesTheLineRule(string path)
+	{
+		// Arrange
+		Added(new AddedLine(path, 1, new string('x', 200)));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEmpty();
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
@@ -760,6 +810,12 @@ public sealed class GateTests : IDisposable
 	private void Diff(string nameStatus)
 	{
 		_changes = _changes with { Changed = GitDiff.ParseNameStatus(nameStatus) };
+	}
+
+	// The lines the branch adds, as git diff -U0 reads them.
+	private void Added(params AddedLine[] lines)
+	{
+		_changes = _changes with { Added = lines };
 	}
 
 	// The branch's commits oldest first, each with its files NUL-separated.
