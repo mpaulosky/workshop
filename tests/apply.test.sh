@@ -74,6 +74,7 @@ fixture() {
 			</Solution>
 		EOF
 		printf 'root = true\n' >.editorconfig
+		printf '# Demo\n\nThe demo app'"'"'s own words.\n' >CONTEXT.md
 		printf 'bin/\nobj/\n' >.gitignore
 		git add -A
 		git commit -q -m init
@@ -145,6 +146,12 @@ for seeded in factory/triage.md factory/tests/Workshop.Tests.Repository/Workshop
 	check "seeds $seeded" test -f "$target/$seeded"
 done
 check "seeds factory/review.md" test -f "$target/factory/review.md"
+# A repository's rules start from the seeded CLAUDE.md, CONTEXT.md and docs/CODING_STANDARDS.md, which it then
+# fleshes out; one it already has stays its own.
+for seeded in CLAUDE.md docs/CODING_STANDARDS.md; do
+	check "seeds $seeded" cmp -s "$source_dir/seed/$seeded" "$target/$seeded"
+done
+contains "keeps the repository's own CONTEXT.md" "The demo app's own words." "$(cat "$target/CONTEXT.md")"
 # The owned agents and skills serve every repository, so what's specific to one app lives in its factory/review.md.
 names_no_app() { ! grep -nE 'Auth0|Management API|Admin policy|blazor\.md|Katherine|Margaret|Users and Roles' "$1"; }
 for owned in "$target"/.claude/agents/workshop-*.md "$target"/.claude/skills/*/SKILL.md; do

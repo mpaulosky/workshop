@@ -7,6 +7,8 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   it's applied to, so nothing in it may name one repository. What differs goes into `factory/config.json`.
 - So are the agents and skills, and every file `owned.txt` lists: what one app needs its agents to check goes into its
   `factory/review.md` (`seed/` has the empty one), and `tests/apply.test.sh` fails on an app's names in them.
+- `seed/` holds a repository's own starting files, written only where it has none: its `CLAUDE.md`, `CONTEXT.md` and
+  `docs/CODING_STANDARDS.md` start basic, with comments saying what each repository fills in.
 - `apply.sh` reads a target only from its `.slnx` and its files: never hard-code a repository's paths or projects.
 - Run `dotnet build Workshop.slnx`, `dotnet format Workshop.slnx --verify-no-changes`, the engine's tests and
   `tests/apply.test.sh` before a push; CI runs the same, with `--full`.
