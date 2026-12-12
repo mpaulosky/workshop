@@ -123,7 +123,8 @@ issue `Reapply the Workshop <tag>` (labelled `manual-run`), runs `reapply.sh` fr
 printed. Auto-merge is never armed: a person reviews the diff and merges it. To decline a Release, close its issue:
 nothing more is opened until the next one. It needs `RELEASE_PR_PAT` ("Set up GitHub", "Releases"); without it the run
 fails and says so. A repository applied before the workflow existed gets it at its next reapply, made by hand as below;
-give its `RELEASE_PR_PAT` read and write access to issues first, or the workflow's first run fails opening the issue.
+give its `RELEASE_PR_PAT` read and write access to issues first. Without it the workflow's first run fails: it can't
+open the issue, or GitHub drops the `manual-run` label without a word, which the run catches by reading the label back.
 
 To reapply by hand, as the workflow does:
 

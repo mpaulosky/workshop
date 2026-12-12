@@ -7,8 +7,10 @@
 #   - reads the Workshop's repository (source) and the version applied from factory/workshop.json, and stops when
 #     there's none (the Workshop isn't applied here), when the version is source's latest Release, or when a reapply
 #     pull request is already open;
-#   - opens the issue "Reapply the Workshop <tag>", labelled manual-run, or reuses the open one, and stops when the
-#     only one is closed: a person declined that Release;
+#   - opens the issue "Reapply the Workshop <tag>", or reuses the open one, and stops when the only one is closed: a
+#     person declined that Release;
+#   - labels the issue manual-run and reads the label back: GitHub drops a label the token may not set without a word,
+#     so a run whose label didn't stick fails;
 #   - clones source at the tag (WORKSHOP_URL in its place, for the tests), runs its reapply.sh on this repository on
 #     the branch chore/<issue>-reapply-workshop, commits the result, pushes it, and opens its pull request.
 #
@@ -50,9 +52,14 @@ if [[ -z "$issue" && -n "$declined" ]]; then
 	exit 0
 fi
 if [[ -z "$issue" ]]; then
-	url="$(gh issue create --title "$title" --label manual-run \
+	url="$(gh issue create --title "$title" \
 		--body "The Workshop's Release $tag is out; this repository is on $version. The pull request that closes this reapplies it.")"
 	issue="${url##*/}"
+fi
+gh issue edit "$issue" --add-label manual-run >/dev/null
+if ! gh issue view "$issue" --json labels | jq -r '.labels[].name' | grep -x manual-run >/dev/null; then
+	echo "#$issue has no manual-run label after it was added: give RELEASE_PR_PAT read and write access to issues" >&2
+	exit 1
 fi
 
 work="$(mktemp -d)"
