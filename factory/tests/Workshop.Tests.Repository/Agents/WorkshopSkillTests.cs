@@ -74,6 +74,23 @@ public sealed class WorkshopSkillTests
 			.And.Contain("job.cs move <n> escalated --note \"main keeps moving\"");
 	}
 
+	// A conflict with main isn't the builder's mistake, so it mustn't use up a Round; job.cs caps it on its own.
+	[Theory]
+	[InlineData("1. Bring in `main`", "2. `gate.cs <n> --push`.")]
+	[InlineData("1. Bring the branch up to date", "2. `gate.cs <n> --merge --push`")]
+	public void Body_ConflictWithMain_SendsTheJobBackKeepingItsRoundAndEscalatesWhenConflictsRunOut(string start, string end)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = Between(skill, start, end);
+
+		// Assert
+		step.Should().Contain("job.cs move <n> build --conflict --note \"conflicts with main\"")
+			.And.Contain("Job.ConflictsExhausted");
+	}
+
 	// A background wait that ran a script could change a job while another step runs.
 	[Fact]
 	public void Body_BackgroundWaits_CallOnlyGh()

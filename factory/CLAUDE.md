@@ -40,6 +40,9 @@
 - `job.cs move <issue> build` from a later Round moves the ending Round's `review-*.json` and `approval.json` into
   `factory/jobs/<issue>/rounds/<round>/` (`JobFolder.ArchiveRound`), replacing earlier copies. The approver, the
   dashboard and `ReadReviews` see only the current Round; the earlier ones are kept for the record.
+  `job.cs move <issue> build --conflict` keeps the Round and files nothing, so the Round's next reviews replace its
+  answers. `JobEvent.Conflict` marks the move in the history, and `Job.MoveTo` caps those moves at `maxBuildRounds`
+  with `Job.ConflictsExhausted`.
 - `gate.cs` and `shoot.cs` read a job's branch once, through `IBranchChanges` (`GitBranchChanges`,
   `factory/src/Workshop/Gates/`): its head, where it leaves `origin/main`, whether the worktree is clean, the changed
   files, each commit's files, oldest first, and the lines it adds to C# and Razor files (`git diff -U0`). The Gate's

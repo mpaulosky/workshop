@@ -56,6 +56,7 @@ public sealed class JobCliTests : IDisposable
 	[InlineData("new", "42", "Title", "--manul")]
 	[InlineData("move", "42")]
 	[InlineData("move", "42", "spec", "--notes", "x")]
+	[InlineData("move", "42", "build", "--note", "x", "--conflict")]
 	[InlineData("show", "-1")]
 	[InlineData("merge", "42", "now")]
 	[InlineData("next", "7")]
@@ -144,6 +145,27 @@ public sealed class JobCliTests : IDisposable
 		{
 			Stage = expected,
 			History = new[] { new JobEvent(JobStage.Intake, expected, FixedTime.Noon, "accepted") },
+		});
+	}
+
+	[Theory]
+	[InlineData("move", "42", "build", "--conflict")]
+	[InlineData("move", "42", "build", "--conflict", "--note", "conflicts with main")]
+	public async Task RunAsync_MoveBackToBuildForAConflict_KeepsTheRound(params string[] args)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Gate, 2, []));
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Build,
+			Round = 2,
+			History = new[] { new { Conflict = true } },
 		});
 	}
 
