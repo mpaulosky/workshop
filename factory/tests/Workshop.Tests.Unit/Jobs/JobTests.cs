@@ -63,6 +63,32 @@ public class JobTests
 		job.History.Should().BeEmpty();
 	}
 
+	[Fact]
+	public void Start_WithoutATrack_IsAWorkshopJob()
+	{
+		// Arrange
+
+		// Act
+		Job job = Job.Start(42, "Add User search");
+
+		// Assert
+		job.Track.Should().Be(JobTrack.Workshop);
+	}
+
+	[Fact]
+	public void Start_OnTheManualTrack_KeepsItsTrackThroughEveryMove()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token", JobTrack.Manual);
+
+		// Act
+		Job moved = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, null).Value!;
+
+		// Assert
+		moved.Track.Should().Be(JobTrack.Manual);
+	}
+
 	[Theory]
 	[MemberData(nameof(LegalMoves))]
 	public void MoveTo_LegalMove_MovesAndRecordsIt(JobStage from, JobStage to)

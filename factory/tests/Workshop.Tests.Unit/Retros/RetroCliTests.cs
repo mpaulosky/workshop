@@ -170,6 +170,41 @@ public sealed class RetroCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_ManualJob_CountsItApartFromTheBuildersJobs()
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Spec, JobStage.Build, null), (JobStage.Build, JobStage.Gate, null),
+			(JobStage.Gate, JobStage.Review, null), (JobStage.Review, JobStage.Approve, null),
+			(JobStage.Approve, JobStage.Merged, "merged"));
+		Job(2, "change", (JobStage.Spec, JobStage.Build, null), (JobStage.Build, JobStage.Gate, null),
+			(JobStage.Gate, JobStage.Review, null), (JobStage.Review, JobStage.Build, "review findings"),
+			(JobStage.Build, JobStage.Gate, null), (JobStage.Gate, JobStage.Review, null),
+			(JobStage.Review, JobStage.Approve, null), (JobStage.Approve, JobStage.Merged, "merged"));
+		_jobs.For(2).WriteJob(_jobs.For(2).ReadJob().Value! with { Track = JobTrack.Manual });
+		WriteAnswer(2, "rounds/1/review-code.json", """
+			{ "issue": 2, "reviewer": "code", "verdict": "changes", "findings": [
+				{ "severity": "critical", "axis": "spec", "file": "src/A.cs", "line": 3, "problem": "Wrong", "fix": "x" } ] }
+			""");
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		string[] lines = Lines();
+		lines.Should().ContainInOrder(
+			"2 jobs, #1 to #2; 1 manual job, built by a person, is counted on its own under Manual jobs.",
+			"## How jobs ended",
+			"- Merged: 1 (feature 1)",
+			"## Rounds",
+			"- 1 round: 1 job (#1)",
+			"## Review findings",
+			"### By axis (code reviewer)",
+			"## Manual jobs",
+			"- #2 change: Merged after 2 rounds; 1 critical, 0 warning, 0 advisory findings");
+		lines.Should().NotContain(line => line.StartsWith("- code:", StringComparison.Ordinal));
+	}
+
+	[Fact]
 	public async Task RunAsync_ReviewFindings_CountsEveryRoundsFindingsByReviewerAndSeverity()
 	{
 		// Arrange

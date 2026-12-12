@@ -121,6 +121,51 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_ManualJobChangingProtectedPaths_ListsThemInTheReportWithoutFailing()
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		Diff("M\0factory/checks.sh\0D\0global.json\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEmpty();
+		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal("factory/checks.sh", "global.json");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ManualJob_IsStillHeldToEveryOtherRule()
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		Diff("M\0factory/checks.sh\0M\0src/UI/Program.cs\0");
+		Commits(("c1", "src/UI/Program.cs\0factory/checks.sh"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Select(failure => failure.Code).Should().Equal("Gate.NotTestFirst");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_WorkshopJob_ListsNoProtectedChangesInTheReport()
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Add User search"));
+		Diff("M\0factory/checks.sh\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Select(failure => failure.Code).Should().Contain("Gate.ProtectedPath");
+		Folder.ReadGate().Value!.ProtectedChanged.Should().BeEmpty();
+	}
+
+	[Fact]
 	public async Task GateJobAsync_HumanPathsChanged_ListsThemInTheReportWithoutFailing()
 	{
 		// Arrange
