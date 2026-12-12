@@ -70,8 +70,10 @@ reads every page change instead.
 3. **Squash merging**, since `job.cs merge` squash-merges.
 4. **The pre-push hook**: `git config core.hooksPath .github/hooks`, so a push runs `factory/checks.sh`. `gate.cs`
    pushes through it too.
-5. **Releases**: each merge to `main` runs `release.yml`, which tags the next `vX.Y.Z`, publishes a Release and opens
-   a blog pull request (`docs/blogs/`) that merges itself. Give the `release` environment a `RELEASE_PR_PAT` secret: a
+5. **Releases**: each merge to `main` runs `release.yml` on its push, which tags the next `vX.Y.Z`, publishes a Release
+   and opens a blog pull request (`docs/blogs/`) that merges itself. It releases every merged pull request owed one
+   since the newest Release, so start the first Release by hand: `gh workflow run release.yml --ref main -f
+   pr_number=<the merged pull request>`. Give the `release` environment a `RELEASE_PR_PAT` secret: a
    fine-grained token for this repository with read and write access to contents, pull requests and workflows. Without
    it the blog pull request is opened with `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets
    `update-branches.yml` bring each pull request with auto-merge armed up to date when `main` moves. An
