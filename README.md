@@ -94,6 +94,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.18](https://github.com/mpaulosky/workshop/releases/tag/v0.2.18) | 2026-12-12 | fix(update): Read the whole update script before reapply.sh replaces it | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-44-fix-update-read-the-whole-update-script-before-reapply-sh-replaces-it.md) |
 | [v0.2.17](https://github.com/mpaulosky/workshop/releases/tag/v0.2.17) | 2026-12-12 | fix(update): Label the reapply's issue in its own step and fail when the label doesn't stick | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-42-fix-update-label-the-reapply-s-issue-in-its-own-step-and-fail-when-the-label-doesn-t-stick.md) |
 | [v0.2.16](https://github.com/mpaulosky/workshop/releases/tag/v0.2.16) | 2026-12-12 | fix(hooks): Refuse a push when the checks change the repository | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-40-fix-hooks-refuse-a-push-when-the-checks-change-the-repository.md) |
 | [v0.2.15](https://github.com/mpaulosky/workshop/releases/tag/v0.2.15) | 2026-12-12 | feat(update): Open each repository's reapply when the Workshop has a newer Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-38-feat-update-open-each-repository-s-reapply-when-the-workshop-has-a-newer-release.md) |
@@ -103,7 +104,6 @@ repository. A repository records the one it has applied.
 | [v0.2.11](https://github.com/mpaulosky/workshop/releases/tag/v0.2.11) | 2026-12-12 | feat(workshop): Keep manual-run issues out of the queue and show ones worked without a job | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-28-feat-workshop-keep-manual-run-issues-out-of-the-queue-and-show-ones-worked-without-a-job.md) |
 | [v0.2.10](https://github.com/mpaulosky/workshop/releases/tag/v0.2.10) | 2026-12-12 | feat(ci): Bring pull requests with auto-merge armed up to date when main moves | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-26-feat-ci-bring-pull-requests-with-auto-merge-armed-up-to-date-when-main-moves.md) |
 | [v0.2.9](https://github.com/mpaulosky/workshop/releases/tag/v0.2.9) | 2026-12-12 | feat(jobs): Don't count a send-back for a conflict with main as a Round | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-23-feat-jobs-don-t-count-a-send-back-for-a-conflict-with-main-as-a-round.md) |
-| [v0.2.8](https://github.com/mpaulosky/workshop/releases/tag/v0.2.8) | 2026-12-12 | docs(workshop): Describe the manual track and the Manual Gate | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-20-docs-workshop-describe-the-manual-track-and-the-manual-gate.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
