@@ -69,7 +69,8 @@ reads every page change instead.
    merge` waits for every check on the head, but only the ruleset stops a person's push.
 3. **Squash merging**, since `job.cs merge` squash-merges.
 4. **The pre-push hook**: `git config core.hooksPath .github/hooks`, so a push runs `factory/checks.sh`. `gate.cs`
-   pushes through it too.
+   pushes through it too. It also refuses the push when the checks changed the repository itself (its config,
+   branches, tags or worktrees), and lists what changed.
 5. **Releases**: each merge to `main` runs `release.yml` on its push, which tags the next `vX.Y.Z`, publishes a Release
    and opens a blog pull request (`docs/blogs/`) that merges itself. It releases every merged pull request owed one
    since the newest Release, so until there is one, a merge releases nothing. Start the first Release by hand, naming

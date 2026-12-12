@@ -9,6 +9,7 @@ factory/tests/Workshop.Tests.Repository/Agents/AgentFilesTests.cs
 factory/tests/Workshop.Tests.Repository/Agents/Frontmatter.cs
 factory/tests/Workshop.Tests.Repository/Agents/TriageSkillTests.cs
 factory/tests/Workshop.Tests.Repository/Agents/WorkshopSkillTests.cs
+factory/tests/Workshop.Tests.Repository/Hooks/PrePushTests.cs
 factory/.editorconfig
 factory/tests/.editorconfig
 factory/CLAUDE.md

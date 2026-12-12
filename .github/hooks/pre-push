@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pre-push: refuse a push to main and a dirty tree, then run factory/checks.sh on the checked-out commit.
+# Pre-push: refuse a push to main and a dirty tree, then run factory/checks.sh on the checked-out commit, and refuse
+# the push if the checks changed the repository's config, branches, tags or worktrees.
 # Turn it on once per clone: git config core.hooksPath .github/hooks
 set -euo pipefail
 
@@ -27,4 +28,37 @@ if [[ -n "$(git status --porcelain)" ]]; then
 	exit 1
 fi
 
-factory/checks.sh
+# The checks must leave the repository itself alone. A check that runs git in a temp folder with this hook's GIT_DIR
+# still set changes it instead: a git init there sets core.bare to true and breaks the main checkout. So record what
+# every worktree shares (the config, branches, tags and worktrees) before the checks, and refuse the push if they
+# changed it, even when the checks failed. The hook only reports it; a person decides what to restore.
+common="$(git rev-parse --path-format=absolute --git-common-dir)"
+repository_state() {
+	echo "# config"
+	git config --file "$common/config" --list
+	echo "# branches and tags"
+	git for-each-ref --format='%(refname) %(objectname)' refs/heads refs/tags
+	echo "# worktrees"
+	git worktree list --porcelain
+}
+before="$(repository_state)"
+
+status=0
+factory/checks.sh || status=$?
+
+after="$(repository_state)"
+if [[ "$after" != "$before" ]]; then
+	{
+		echo "pre-push: the checks changed this repository, so the push is refused. Lines with - are what it was,"
+		echo "lines with + what it is now:"
+		diff <(echo "$before") <(echo "$after") | grep '^[<>]' | sed 's/^</-/; s/^>/+/' || true
+		echo "Put back what should not have changed, for example:"
+		echo "  git config core.bare false        (a + core.bare=true line)"
+		echo "  git config --unset <key>          (another + line in the config)"
+		echo "  git branch -D <branch>            (a + refs/heads line)"
+		echo "  git worktree remove <path>        (a + worktree line)"
+		echo "Then find the check that ran git without clearing GIT_DIR, and fix it."
+	} >&2
+	exit 1
+fi
+exit "$status"

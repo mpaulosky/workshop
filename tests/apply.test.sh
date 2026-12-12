@@ -157,7 +157,8 @@ equals "workshop.json records the commit" "$(git -C "$source_dir" rev-parse HEAD
 check "workshop.json records a version" test -n "$(jq -r '.version // empty' "$target/factory/workshop.json")"
 for owned in factory/bin/job.cs factory/src/Workshop/Workshop.csproj factory/checks.sh factory/.editorconfig \
 	.claude/agents/workshop-builder.md .claude/skills/workshop/SKILL.md \
-	factory/tests/Workshop.Tests.Repository/Agents/AgentFilesTests.cs; do
+	factory/tests/Workshop.Tests.Repository/Agents/AgentFilesTests.cs \
+	factory/tests/Workshop.Tests.Repository/Hooks/PrePushTests.cs; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
 done
 # The CI process: the parts every repository runs the same, owned; ci.yml and dependabot.yml, seeded below.
