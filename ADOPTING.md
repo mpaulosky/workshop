@@ -26,8 +26,9 @@ git -C ~/github/MyRepo switch -c chore/<issue>-apply-workshop
 
 It reads the target's `.slnx` (name one with `--solution` when there are several) for the Gate's code and test
 folders, copies the files `owned.txt` lists, writes each `seed/` file the target doesn't have, adds the Workshop's
-projects to the solution and its lines to `.gitignore`, and records the version in `factory/workshop.json`. It ends by
-listing what's left, which is the rest of this guide.
+projects to the solution and its lines to `.gitignore`, and records the version in `factory/workshop.json`. It creates
+each label the Workshop uses (`labels.tsv`) that the target's GitHub repository doesn't have yet, and changes none that
+it has. It ends by listing what's left, which is the rest of this guide.
 
 ## 3. Make the seeds the repository's own
 
@@ -58,13 +59,11 @@ reads every page change instead.
 
 ## 4. Set up GitHub
 
-1. **Labels**, which `job.cs` adds and removes. Their names are `labels` in `factory/config.json`:
-
-   ```bash
-   for label in workshop workshop:in-progress workshop:needs-info workshop:needs-human manual-run; do
-     gh label create "$label" --force
-   done
-   ```
+1. **Labels**: `apply.sh` creates them on the `origin` repository: the four in `factory/config.json`'s `labels`, which
+   `job.cs` adds and removes, `manual-run`, `semver:minor`, `semver:major`, `docs-only`, and the ones the seeded
+   `dependabot.yml` puts on its pull requests. Without a GitHub `origin`, or with `gh` missing or signed out, it
+   creates none and lists the `gh label create` commands for you to run instead. After renaming one of `labels`,
+   create the new name yourself, or run `reapply.sh`.
 
 2. **A ruleset on `main`**: pull requests only, a linear history, and CI's checks required and up to date. `job.cs
    merge` waits for every check on the head, but only the ruleset stops a person's push.

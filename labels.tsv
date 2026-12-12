@@ -1,0 +1,16 @@
+# The GitHub labels the Workshop uses, which apply.sh creates on the target's origin when they're missing.
+# <name>	<color>	<description>, tab-separated. A name of labels.<key> is that key of factory/config.json's labels,
+# so a repository that renames one gets its own name.
+labels.queue	5319E7	Build this with the Workshop
+labels.inProgress	1d76db	The Workshop is working this issue
+labels.needsInfo	FBCA04	The Workshop asked the author a question
+labels.needsHuman	D93F0B	The Workshop needs a human decision on the PR
+manual-run	a65883	An issue that needs to be run manually at the command prompt
+semver:minor	0e8a16	Release the next minor version
+semver:major	b60205	Release the next major version
+docs-only	0075ca	Changes only documents
+dependencies	0366d6	Pull requests that update a dependency
+github-actions	000000	Pull requests that update GitHub Actions
+nuget	004880	Pull requests that update NuGet packages
+dotnet-sdk	512bd4	Pull requests that update the .NET SDK
+npm	cb3837	Pull requests that update pnpm packages
