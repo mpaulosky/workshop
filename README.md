@@ -48,7 +48,8 @@ git -C ~/github/workshop checkout v0.2.1
 - `factory/workshop.json` records the version and commit applied. Only `apply.sh` writes it.
 
 `apply.sh` ends by listing what's left for a person: commit the result, fill `humanPaths` and `factory/review.md`, run
-`factory/checks.sh` once, and create the labels.
+`factory/checks.sh` once, and any labels it couldn't create. It creates the missing ones (`labels.tsv`) on the target's
+GitHub repository with `gh`, and never changes one that exists.
 
 ## Building and testing
 

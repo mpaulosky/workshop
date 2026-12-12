@@ -9,7 +9,8 @@
 #     contains Test is on the test side) and the solution itself, which it protects; checks.sh reads the solution's
 #     test projects each time it runs, so nothing here needs updating when a project is added;
 #   - adds the Workshop's projects to the solution, the Workshop's lines to .gitignore, and records the version and
-#     commit in factory/workshop.json, which only this script writes.
+#     commit in factory/workshop.json, which only this script writes;
+#   - creates each label in labels.tsv that the origin's GitHub repository lacks, with gh, and changes none it has.
 #
 # It changes files and commits nothing: review the result with git status and commit it. A real run needs a clean
 # tree on a branch other than main; --dry-run only says what it would do.
@@ -117,6 +118,21 @@ printf 'test folders  %s\n' "$test_folders"
 printf 'owned files   %d\n' "${#owned[@]}"
 printf 'retired       %s\n' "${retired[*]:-none}"
 printf 'seeded        %s\n' "${missing_seeds[*]:-none (the target has each one)}"
+# The labels the Workshop uses (labels.tsv), as name, color and description, tab-separated. labels.<key> is that key of
+# the config's labels: the target's config when it has one, else the seed's.
+workshop_labels() {
+	local config="$target/factory/config.json" name color description
+	[[ -f "$config" ]] || config="$source_dir/seed/factory/config.json"
+	while IFS=$'\t' read -r name color description; do
+		[[ -z "$name" || "$name" == '#'* ]] && continue
+		if [[ "$name" == labels.* ]]; then
+			name="$(jq -r --arg key "${name#labels.}" '.labels[$key] // empty' "$config")"
+			[[ -n "$name" ]] || continue
+		fi
+		printf '%s\t%s\t%s\n' "$name" "$color" "$description"
+	done <"$source_dir/labels.tsv"
+}
+printf 'labels        %s\n' "$(workshop_labels | cut -f1 | paste -sd' ')"
 if [[ "$dry_run" == true ]]; then
 	echo "Dry run: nothing changed."
 	exit 0
@@ -207,6 +223,36 @@ done
 jq -n --tab --arg version "$version" --arg commit "$commit" \
 	'{source: "mpaulosky/workshop", version: $version, commit: $commit}' >"$target/factory/workshop.json"
 
+# Labels: each missing one is created on the origin's GitHub repository, and an existing one is never changed. Without
+# a GitHub origin, gh or a sign-in, they're left for a person.
+repo=""
+origin="$(git -C "$target" remote get-url origin 2>/dev/null || true)"
+if [[ "$origin" =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
+	repo="${BASH_REMATCH[1]%.git}"
+fi
+pending=()
+if [[ -z "$repo" ]]; then
+	echo "labels: the origin isn't a GitHub repository, so none were created"
+	mapfile -t pending < <(workshop_labels)
+elif ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
+	echo "labels: gh isn't installed or signed in, so none were created on $repo"
+	mapfile -t pending < <(workshop_labels)
+elif ! existing="$(gh label list --repo "$repo" --limit 500 --json name --jq '.[].name' 2>/dev/null)"; then
+	echo "labels: couldn't list $repo's labels, so none were created"
+	mapfile -t pending < <(workshop_labels)
+else
+	created=()
+	while IFS=$'\t' read -r name color description; do
+		grep -qxF -- "$name" <<<"$existing" && continue
+		if gh label create "$name" --repo "$repo" --color "$color" --description "$description" >/dev/null 2>&1; then
+			created+=("$name")
+		else
+			pending+=("$name"$'\t'"$color"$'\t'"$description")
+		fi
+	done < <(workshop_labels)
+	echo "Created ${#created[@]} labels on $repo${created[*]:+: ${created[*]}}"
+fi
+
 human_paths="$(jq -r '.humanPaths | length' "$target/factory/config.json")"
 cat <<DONE
 
@@ -220,6 +266,12 @@ cat <<'DONE'
   - Fill factory/review.md: what the agents check in this app (out of scope, security, preview host, styling).
   - Flesh out the seeded CLAUDE.md, CONTEXT.md, docs/CODING_STANDARDS.md and .claude/rules/testing.md.
   - Run factory/checks.sh: its first restore writes Workshop.Tests.Repository's packages.lock.json.
-  - Create the labels in factory/config.json's labels, for example: gh label create workshop
   - When another repository's board already uses port 5090, set dashboard.port in factory/config.json.
 DONE
+if ((${#pending[@]} > 0)); then
+	echo "  - Create the labels the Workshop uses:"
+	for label in "${pending[@]}"; do
+		IFS=$'\t' read -r name color description <<<"$label"
+		printf '      gh label create %q%s --color %s --description %q\n' "$name" "${repo:+ --repo $repo}" "$color" "$description"
+	done
+fi

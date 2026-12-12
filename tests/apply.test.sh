@@ -87,6 +87,22 @@ fixture() {
 
 apply() { "$source_dir/apply.sh" "$@" 2>&1; }
 
+# A fake gh first on the PATH, so no case reaches GitHub. It logs each call; `label list` prints the names in
+# $work/gh-labels, one per line, and `auth status` fails when $work/gh-signed-out exists.
+mkdir -p "$work/fake-bin"
+cat >"$work/fake-bin/gh" <<FAKE
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$work/gh.log"
+case "\$1 \$2" in
+"auth status") [[ ! -e "$work/gh-signed-out" ]] ;;
+"label list") cat "$work/gh-labels" 2>/dev/null ;;
+"label create") exit 0 ;;
+*) exit 1 ;;
+esac
+FAKE
+chmod +x "$work/fake-bin/gh"
+export PATH="$work/fake-bin:$PATH"
+
 # Runs a command that must fail, and checks its output names why.
 refused() {
 	local name="$1" needle="$2" out
@@ -211,6 +227,53 @@ check "removes a file the Workshop no longer has" test ! -e "$target/factory/src
 check "removes a file retired.txt names" test ! -e "$target/factory/ADOPTING.md"
 equals "adds each project to the solution once" "1" \
 	"$(grep -c 'factory/src/Workshop/Workshop.csproj' "$target/Demo.slnx")"
+
+# --- Labels: the missing ones are created on the origin's repository, the rest left as they are --------------------
+
+target="$(fixture labelled)"
+git -C "$target" remote add origin https://github.com/acme/Demo.git
+printf 'workshop\nnuget\n' >"$work/gh-labels"
+: >"$work/gh.log"
+out="$(apply --dry-run "$target")"
+contains "dry run names a missing label" "manual-run" "$out"
+equals "dry run creates no label" "" "$(grep '^label create' "$work/gh.log" || true)"
+out="$(apply "$target")"
+log="$(cat "$work/gh.log")"
+contains "lists the origin's labels" "label list --repo acme/Demo" "$log"
+contains "creates a missing Workshop label" "label create workshop:in-progress --repo acme/Demo --color 1d76db" "$log"
+contains "creates a missing Dependabot label" "label create dependencies --repo acme/Demo" "$log"
+contains "creates the semver labels" "label create semver:minor --repo acme/Demo" "$log"
+equals "leaves an existing label alone" "" "$(grep -E '^label create (workshop|nuget) ' "$work/gh.log" || true)"
+equals "creates each missing label once" "11" "$(grep -c '^label create' "$work/gh.log")"
+contains "reports what it created" "Created 11 labels" "$out"
+
+target="$(fixture renamed)"
+git -C "$target" remote add origin git@github.com:acme/Renamed.git
+: >"$work/gh-labels"
+mkdir -p "$target/factory"
+printf '{"labels": {"queue": "build-me", "inProgress": "building", "needsInfo": "asked", "needsHuman": "stuck"}}\n' >"$target/factory/config.json"
+git -C "$target" add -A && git -C "$target" commit -q -m config
+: >"$work/gh.log"
+apply "$target" >/dev/null
+log="$(cat "$work/gh.log")"
+contains "follows a renamed queue label" "label create build-me --repo acme/Renamed" "$log"
+contains "follows a renamed needs-human label" "label create stuck --repo acme/Renamed" "$log"
+equals "doesn't create the default name of a renamed label" "" "$(grep -E '^label create workshop(:|\s)' "$work/gh.log" || true)"
+
+target="$(fixture signed-out)"
+git -C "$target" remote add origin https://github.com/acme/Out.git
+touch "$work/gh-signed-out"
+: >"$work/gh.log"
+out="$(apply "$target")" || fail "a signed-out gh doesn't fail apply"
+rm "$work/gh-signed-out"
+equals "signed out: creates nothing" "" "$(grep '^label create' "$work/gh.log" || true)"
+contains "signed out: leaves the labels for a person" "gh label create workshop --repo acme/Out" "$out"
+
+target="$(fixture no-origin)"
+: >"$work/gh.log"
+out="$(apply "$target")"
+equals "no GitHub origin: calls no gh" "" "$(cat "$work/gh.log")"
+contains "no GitHub origin: leaves the labels for a person" "gh label create manual-run" "$out"
 
 # --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
 
