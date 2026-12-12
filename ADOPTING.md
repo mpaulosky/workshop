@@ -70,14 +70,21 @@ reads every page change instead.
 3. **Squash merging**, since `job.cs merge` squash-merges.
 4. **The pre-push hook**: `git config core.hooksPath .github/hooks`, so a push runs `factory/checks.sh`. `gate.cs`
    pushes through it too.
-5. **Releases**: each merge to `main` runs `release.yml`, which tags the next `vX.Y.Z`, publishes a Release and opens
-   a blog pull request (`docs/blogs/`) that merges itself. Give the `release` environment a `RELEASE_PR_PAT` secret: a
-   fine-grained token for this repository with read and write access to contents, pull requests and workflows. Without
-   it the blog pull request is opened with `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets
-   `update-branches.yml` bring each pull request with auto-merge armed up to date when `main` moves. An
-   `ANTHROPIC_API_KEY` secret adds an AI summary to each post. A `README.md` with `<!-- RELEASES_START -->` and
-   `<!-- RELEASES_END -->` gets a table of the Releases; label a pull request `semver:minor` or `semver:major` to bump
-   more than the patch number.
+5. **Releases**: each merge to `main` runs `release.yml` on its push, which tags the next `vX.Y.Z`, publishes a Release
+   and opens a blog pull request (`docs/blogs/`) that merges itself. It releases every merged pull request owed one
+   since the newest Release, so until there is one, a merge releases nothing. Start the first Release by hand, naming
+   the merged pull request it releases; the merges after it are released on their own:
+
+   ```bash
+   gh workflow run release.yml --ref main -f pr_number=<n>
+   ```
+
+   Give the `release` environment a `RELEASE_PR_PAT` secret: a fine-grained token for this repository with read and
+   write access to contents, pull requests and workflows. Without it the blog pull request is opened with
+   `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets `update-branches.yml` bring each pull
+   request with auto-merge armed up to date when `main` moves. An `ANTHROPIC_API_KEY` secret adds an AI summary to each
+   post. A `README.md` with `<!-- RELEASES_START -->` and `<!-- RELEASES_END -->` gets a table of the Releases; label a
+   pull request `semver:minor` or `semver:major` to bump more than the patch number.
 6. **CodeQL**: `codeql.yml` scans C# and the workflows, so turn off CodeQL's default setup if it's on.
 
 ## 5. Check it, then merge it

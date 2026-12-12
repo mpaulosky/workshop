@@ -167,6 +167,11 @@ for owned in .github/workflows/release.yml .github/workflows/backfill-blog-posts
 	.github/hooks/pre-push factory/release-docs-only.sh; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
 done
+# GitHub blocks pull_request_target in public repositories by default, so a Release starts on the push a merge makes.
+release_triggers="$(awk '/^"on":/ { on = 1; next } on && /^[^ #]/ { exit } on && /^  [a-z_]+:/ { sub(/:.*/, ""); sub(/^ +/, ""); printf "%s ", $0 }' \
+	"$target/.github/workflows/release.yml")"
+equals "release.yml starts on a push or by hand" "push workflow_dispatch " "$release_triggers"
+contains "release.yml starts on a push to main" "branches: [main]" "$(grep -A1 '^  push:$' "$target/.github/workflows/release.yml")"
 check "the pre-push hook can run" test -x "$target/.github/hooks/pre-push"
 for seeded in .github/workflows/ci.yml .github/dependabot.yml .markdownlint-cli2.jsonc .yamllint.yml \
 	package.json pnpm-workspace.yaml pnpm-lock.yaml; do

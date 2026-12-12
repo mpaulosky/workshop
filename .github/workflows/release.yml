@@ -2,11 +2,11 @@
 ---
 name: Release
 
-# pull_request_target, not pull_request, so the run's ref is main and the release environment can be limited to it.
-# The jobs only ever check out main, never a pull request's code.
-"on":  # zizmor: ignore[dangerous-triggers] runs main's code only, on a closed PR
-  pull_request_target:
-    types: [closed]
+# A push to main, which each merge makes, so the run's ref is main, the release environment can be limited to it, and
+# the code that runs is main's. Not pull_request_target: GitHub blocks it in public repositories by default.
+# A repository's first Release is started by hand with pr_number (see the plan job).
+"on":
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -27,15 +27,13 @@ env:
 # versions follow merge order. GitHub keeps only the newest pending run in a
 # group and cancels the one it replaces, so each run releases every merged PR
 # still owed a release (see the plan job), not just the PR that started it: a
-# cancelled run's PR goes out with the next one. A run that can't release (an
-# unmerged PR closing, a PR into another branch, a dispatch from a branch) gets
-# a group of its own, so it can't replace a pending release run and then do
-# nothing. The condition is the plan job's `if`; keep the two in step.
+# cancelled run's PR goes out with the next one. A run that can't release (a
+# dispatch from a branch) gets a group of its own, so it can't replace a
+# pending release run and then do nothing. The condition is the plan job's
+# `if`; keep the two in step.
 concurrency:
   group: >-
-    ${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-    (github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main'))
-    && 'release-main' || format('release-ignored-{0}', github.run_id) }}
+    ${{ github.ref == 'refs/heads/main' && 'release-main' || format('release-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -43,10 +41,7 @@ jobs:
     # Publishes tags, releases and a docs PR, so a manual run must come from
     # main, never from a branch's copy of this file. The concurrency group at
     # the top uses the same condition.
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.pull_request.merged == true &&
-      github.event.pull_request.base.ref == 'main')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -77,20 +72,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_PR_NUMBER: ${{ inputs.pr_number }}
-          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          # A manual run goes through the same list as a merge, so it can't
-          # release a newer PR ahead of an older one still owed a release. A
-          # PR that's already released isn't listed; the docs job still
-          # re-delivers its post if main lacks it.
-          PR_NUMBER="${INPUT_PR_NUMBER:-$EVENT_PR_NUMBER}"
-          PR_NUMBER="${PR_NUMBER#\#}"
-          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
-            echo "::error::pr_number must be a PR number, got '${PR_NUMBER}'."
-            exit 1
+          # A push releases every merged PR owed a release since the newest
+          # published Release, oldest merge first. Before the first Release
+          # nothing is owed, so a repository's first one is started by hand.
+          # A manual run goes through the same list, so it can't release a
+          # newer PR ahead of an older one still owed a release. A PR that's
+          # already released isn't listed; the docs job still re-delivers its
+          # post if main lacks it.
+          PR_ARGS=()
+          if [[ -n "$INPUT_PR_NUMBER" ]]; then
+            PR_NUMBER="${INPUT_PR_NUMBER#\#}"
+            if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+              echo "::error::pr_number must be a PR number, got '${PR_NUMBER}'."
+              exit 1
+            fi
+            PR_ARGS=(--pr "$PR_NUMBER")
           fi
-          PRS=$(dotnet run --no-build --file .github/scripts/release_queue.cs -- --repo "$REPOSITORY" --pr "$PR_NUMBER")
+          PRS=$(dotnet run --no-build --file .github/scripts/release_queue.cs -- --repo "$REPOSITORY" "${PR_ARGS[@]}")
           echo "Releasing, in order: ${PRS}"
           echo "prs=${PRS}" >> "$GITHUB_OUTPUT"
 

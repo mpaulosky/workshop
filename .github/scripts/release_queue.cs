@@ -20,7 +20,8 @@
 // git tag: a run that pushed its tag but failed before the Release was published hasn't released that PR. A PR is owed a release when it
 // merged into main after the cutoff PR, its title has no [skip-release] marker, Dependabot didn't open it, no Release names it, and its
 // merge commit isn't already inside the cutoff Release's tag. The last rule keeps PRs merged before release automation existed out of the
-// list. With no Release at all, only the triggering PR is queued.
+// list. With no Release at all, only the PR --pr names is queued, and a run without --pr (a push to main) queues nothing: a repository's
+// first Release is started by hand.
 //
 // A Dependabot PR never gets a Release of its own: a dependency bump isn't worth a Release and blog post. It's folded into the next one
 // instead. The next Release's tag is on a later commit, so it contains the bump, and its generated notes list the bump's PR among the
