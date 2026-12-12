@@ -217,8 +217,10 @@ A job fails the gate if it modifies or deletes any of: `factory/**`, `.claude/**
 Work only a person may do, such as a change to protected paths, still goes through the pipeline, so it gets a spec,
 the checks, the reviewers and a pull request like any job. Its issue is labelled `manual-run`, not `workshop`, so the
 queue never picks it up: a person starts it. The seeded config lists `manual-run` in `labels.exclusive`, so
-`job.cs next`, and with it `/workshop run`, skips it even when both labels are on it. `/workshop retro` lists the ones
-closed without a job.
+`job.cs next`, and with it `/workshop run`, skips it even when both labels are on it. `next` also skips a `workshop`
+issue whose title or body names a protected path, in prose, a code span or a fenced block, and names it with those
+paths when the queue comes up empty, so a person moves it to `manual-run` before intake would reject it and spend its
+one job. Intake still judges every other issue. `/workshop retro` lists the ones closed without a job.
 
 A reapply of the Workshop is the exception: a person works it outside the manual track, on a branch
 `chore/<issue>-reapply-workshop` whose pull request closes its issue. It replaces the engine, the agents and the Gate,

@@ -10,6 +10,7 @@
 using System.Globalization;
 
 using Workshop.Config;
+using Workshop.Gates;
 using Workshop.Issues;
 
 namespace Workshop.Jobs;
@@ -166,8 +167,9 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
-	///   Starts a job for the oldest queued issue that has none, isn't blocked and carries no label in
-	///   <c>labels.exclusive</c>, while fewer jobs than the concurrency are active, and swaps the issue's queue label for the in-progress one.
+	///   Starts a job for the oldest queued issue that has none, isn't blocked, carries no label in
+	///   <c>labels.exclusive</c> and names no path in <c>protectedPaths</c> in its title or body, while fewer jobs than the
+	///   concurrency are active, and swaps the issue's queue label for the in-progress one.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>The new job, or <c>Queue.Full</c>, <c>Queue.Empty</c> or GitHub's failure, with no job started.</returns>
@@ -193,9 +195,20 @@ public sealed class Pipeline(
 		IReadOnlyList<string> exclusive = config.Labels.ExcludedLabels;
 		List<QueuedIssue> unstarted = [.. queue.Where(issue => !started.ContainsKey(issue.Number))];
 		int skipped = unstarted.RemoveAll(issue => issue.Carries(exclusive));
+
+		// Intake rejects a job whose issue changes a protected path, and an issue gets one job, ever, so one whose own text
+		// names such a path would lose its job; intake stays the judge of the rest.
+		List<(int Issue, IReadOnlyList<string> Paths)> protectedIssues =
+		[
+			.. unstarted
+				.Select(issue => (issue.Number, Paths: ProtectedPaths.NamedIn(config.ProtectedPaths, $"{issue.Title}\n{issue.Body}")))
+				.Where(named => named.Paths.Count > 0),
+		];
+		unstarted.RemoveAll(issue => protectedIssues.Any(named => named.Issue == issue.Number));
 		if (unstarted.FirstOrDefault(issue => !issue.IsBlocked) is not QueuedIssue oldest)
 		{
-			return Outcome<Job>.Fail("Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count, skipped));
+			return Outcome<Job>.Fail(
+				"Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count, skipped, protectedIssues));
 		}
 
 		// Added before the queue label is removed, so a failure between the two never leaves the issue with neither. No
@@ -420,7 +433,11 @@ public sealed class Pipeline(
 	// An issue gets one job, ever, so a queued issue that already has one is never picked up; say so, or a person who
 	// labels a rejected issue again sees an empty queue and no reason.
 	private string EmptyQueueMessage(
-		IReadOnlyList<QueuedIssue> queue, Dictionary<int, Job> started, int blocked, int skipped)
+		IReadOnlyList<QueuedIssue> queue,
+		Dictionary<int, Job> started,
+		int blocked,
+		int skipped,
+		List<(int Issue, IReadOnlyList<string> Paths)> protectedIssues)
 	{
 		List<Job> withJob = [.. queue.Where(issue => started.ContainsKey(issue.Number)).Select(issue => started[issue.Number])];
 		string message = string.Create(
@@ -431,6 +448,18 @@ public sealed class Pipeline(
 			message += string.Create(
 				CultureInfo.InvariantCulture,
 				$"; {skipped} skipped for carrying {string.Join(" or ", config.Labels.ExcludedLabels)}");
+		}
+
+		if (protectedIssues.Count > 0)
+		{
+			string named = string.Join(
+				"; ",
+				protectedIssues.Select(issue =>
+					string.Create(CultureInfo.InvariantCulture, $"#{issue.Issue}: {string.Join(", ", issue.Paths)}")));
+			message += string.Create(
+				CultureInfo.InvariantCulture,
+				$"; {protectedIssues.Count} skipped for naming a protected path ({named}): label each manual-run instead of "
+				+ $"{config.Labels.Queue}, or edit it so it names none");
 		}
 
 		if (withJob.Count > 0)
