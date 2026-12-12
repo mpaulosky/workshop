@@ -341,6 +341,35 @@ public sealed class PipelineTests : IDisposable
 		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
 	}
 
+	[Fact]
+	public async Task NextAsync_ManualJobParkedAtBuildAtConcurrencyOne_FailsWithQueueFull()
+	{
+		// Arrange
+		Save(Job.Start(3, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Build, Round = 1 });
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Full");
+	}
+
+	[Fact]
+	public async Task NextAsync_QueuedIssueWithAFinishedManualJob_NeverStartsIt()
+	{
+		// Arrange
+		Save(Job.Start(3, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Merged });
+		Queue(new QueuedIssue(3, "Rotate the release token"));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Empty");
+		_jobs.For(3).ReadJob().Value!.Track.Should().Be(JobTrack.Manual);
+	}
+
 	[Theory]
 	[InlineData(1, null)]
 	[InlineData(2, "Queue.Full")]

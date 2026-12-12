@@ -8,6 +8,7 @@
 // =============================================
 
 using Workshop.Config;
+using Workshop.Gates;
 using Workshop.Jobs;
 using Workshop.Routing;
 
@@ -59,6 +60,42 @@ public sealed class RouteCliTests : IDisposable
 		route.Should().Contain("\"specWriter\": \"opus\"")
 			.And.Contain("\"model\": \"sonnet\"")
 			.And.Contain("\"model\": \"opus\"");
+	}
+
+	[Fact]
+	public async Task RunAsync_GateListsProtectedChanges_AddsTheSecurityReviewer()
+	{
+		// Arrange
+		await WriteIntakeAsync("""{ "decision": "accept", "kind": "change", "risk": "low", "surfaces": [] }""");
+		WriteGate(["factory/checks.sh"]);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(
+			$"spec-writer\topus{Environment.NewLine}code\thaiku{Environment.NewLine}security\topus{Environment.NewLine}");
+	}
+
+	[Theory]
+	[InlineData("""["security"]""", new[] { "factory/checks.sh" })]
+	[InlineData("[]", new string[0])]
+	public async Task RunAsync_SecurityAlreadyRoutedOrNoProtectedChanges_RoutesItAtMostOnce(
+		string surfaces, string[] changed)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(surfaces);
+		await WriteIntakeAsync($$"""{ "decision": "accept", "kind": "change", "risk": "low", "surfaces": {{surfaces}} }""");
+		WriteGate(changed);
+
+		// Act
+		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		int expected = surfaces.Contains("security", StringComparison.Ordinal) ? 1 : 0;
+		_output.ToString().Split(Environment.NewLine).Count(line => line.StartsWith("security\t", StringComparison.Ordinal))
+			.Should().Be(expected);
 	}
 
 	[Fact]
@@ -152,5 +189,11 @@ public sealed class RouteCliTests : IDisposable
 	{
 		Directory.CreateDirectory(JobFolder);
 		await File.WriteAllTextAsync(Path.Combine(JobFolder, "intake.json"), json, TestContext.Current.CancellationToken);
+	}
+
+	private void WriteGate(IReadOnlyList<string> protectedChanged)
+	{
+		new JobFolders(_root.Path).For(42).WriteGate(
+			new GateReport(42, "abc", true, FixedTime.Noon, [], [], protectedChanged), "log", null);
 	}
 }

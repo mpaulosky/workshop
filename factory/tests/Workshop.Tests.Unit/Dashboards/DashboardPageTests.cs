@@ -90,6 +90,21 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
+	public void Render_ManualJob_TagsItsCardAsManual()
+	{
+		// Arrange
+		Job manual = Reached(Job.Start(42, "Rotate the release token", JobTrack.Manual), JobStage.Build);
+		Job workshop = Reached(Job.Start(7, "Add User search"), JobStage.Build);
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(manual), Dashboard(workshop)], s_start, live: false);
+
+		// Assert
+		html.Should().Contain("""<span class="num">#42 · round 1</span><span class="track">manual</span>""");
+		html.Split("class=\"track\"").Should().HaveCount(2, "only the manual job's card is tagged");
+	}
+
+	[Fact]
 	public void Render_Answers_ShowTheGateAndEachReviewersVerdict()
 	{
 		// Arrange

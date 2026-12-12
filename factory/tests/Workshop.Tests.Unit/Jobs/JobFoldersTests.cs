@@ -123,6 +123,34 @@ public sealed class JobFoldersTests : IDisposable
 	}
 
 	[Fact]
+	public void ReadJob_WrittenBeforeJobsHadATrack_IsAWorkshopJob()
+	{
+		// Arrange
+		WriteFile(
+			"job.json", """{ "issue": 42, "title": "Add User search", "stage": "Build", "round": 1, "history": [] }""");
+
+		// Act
+		Outcome<Job> outcome = Folders.For(42).ReadJob();
+
+		// Assert
+		outcome.Value!.Track.Should().Be(JobTrack.Workshop);
+	}
+
+	[Fact]
+	public void ReadJob_ManualJob_KeepsItsTrack()
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Job.Start(42, "Rotate the release token", JobTrack.Manual));
+
+		// Act
+		Outcome<Job> outcome = Folders.For(42).ReadJob();
+
+		// Assert
+		outcome.Value!.Track.Should().Be(JobTrack.Manual);
+		File.ReadAllText(Path.Combine(JobsFolder, "42", "job.json")).Should().Contain("\"track\": \"Manual\"");
+	}
+
+	[Fact]
 	public void ListJobs_WrittenJobs_ReturnsThemByIssueNumber()
 	{
 		// Arrange

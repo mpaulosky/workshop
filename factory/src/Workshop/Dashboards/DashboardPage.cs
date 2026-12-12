@@ -79,6 +79,8 @@ public static class DashboardPage
 		a.card.finished { opacity: 0.75; }
 		.card-top { display: flex; align-items: center; gap: 0.5rem; }
 		.num { font: 0.75rem var(--mono); color: var(--muted); }
+		.track { margin-left: 0.4rem; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
+		  text-transform: uppercase; color: var(--muted); }
 		.flag { margin-left: auto; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
 		  color: var(--warn); } .human .flag { color: var(--stop); }
 		.feature { display: block; font-size: 0.85rem; margin: 0.25rem 0 0.4rem; }
@@ -231,9 +233,11 @@ public static class DashboardPage
 			JobStage.Gate => "<span class=\"flag\">in the gate</span>",
 			_ => string.Empty,
 		};
+		// A person builds a manual job, so its card says so: it parks at Build without the builder.
+		string track = job.Track == JobTrack.Manual ? "<span class=\"track\">manual</span>" : string.Empty;
 		html.Append(CultureInfo.InvariantCulture, $"""
 			<a class="card{state}" data-job="{job.Issue}" href="#job-{job.Issue}">
-			<span class="card-top"><span class="num">{Number(job)}</span>{flag}</span>
+			<span class="card-top"><span class="num">{Number(job)}</span>{track}{flag}</span>
 			<span class="feature">{Encode(job.Title)}</span>
 
 			""");

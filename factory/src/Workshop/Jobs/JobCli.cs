@@ -28,7 +28,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 	private const int BadArguments = 2;
 
 	private const string Usage = """
-		usage: job new <issue> <title>
+		usage: job new <issue> <title> [--manual]
 		       job move <issue> <stage> [--note <text>]
 		       job show <issue>
 		       job list
@@ -51,6 +51,8 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		{
 			["new", string issue, string title] when TryParseIssue(issue, out int number) =>
 				Print(pipeline.Start(number, title), _ => null),
+			["new", string issue, string title, "--manual"] when TryParseIssue(issue, out int number) =>
+				Print(pipeline.Start(number, title, JobTrack.Manual), _ => null),
 			["move", string issue, string stage] when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, stage, null, cancellationToken).ConfigureAwait(false),
 			["move", string issue, string stage, "--note", string note] when TryParseIssue(issue, out int number) =>
@@ -88,7 +90,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 	private static string? ListLines(IReadOnlyList<Job> jobs)
 	{
 		return Lines(jobs.Select(job =>
-			string.Create(CultureInfo.InvariantCulture, $"{job.Issue}\t{job.Stage}\t{job.Round}\t{job.Title}")));
+			string.Create(CultureInfo.InvariantCulture, $"{job.Issue}\t{job.Stage}\t{job.Round}\t{job.Track}\t{job.Title}")));
 	}
 
 	private static string? QueueLines(IReadOnlyList<QueueEntry> queue)
