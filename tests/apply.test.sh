@@ -494,6 +494,96 @@ out="$(apply "$target")"
 equals "no GitHub origin: calls no gh" "" "$(cat "$work/gh.log")"
 contains "no GitHub origin: leaves the labels for a person" "gh label create manual-run" "$out"
 
+# --- checks.sh reruns a failed test once ---------------------------------------------------------------------------
+
+# A fake dotnet for these runs only: the solution lists one test project, and the steps before the tests pass. A test
+# run writes a TRX report in which one test of three failed, a theory's two cases, and exits 2; a rerun (one with
+# --filter-method) logs its arguments and exits with $work/rerun-code. `run` is the real dotnet, which runs the summary.
+mkdir -p "$work/dotnet-bin"
+cat >"$work/dotnet-bin/dotnet" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+run) exec "$REAL_DOTNET" "$@" ;;
+sln) printf 'Project(s)\n----------\ntests/Fx.Tests/Fx.Tests.csproj\n' ;;
+test)
+	results="" trx=""
+	while (($# > 0)); do
+		case "$1" in
+		--results-directory) results="$2" ;;
+		--report-xunit-trx-filename) trx="$2" ;;
+		--filter-method)
+			printf '%s\n' "$*" >>"$FAKE_WORK/rerun.log"
+			exit "$(cat "$FAKE_WORK/rerun-code")"
+			;;
+		esac
+		shift
+	done
+	[[ -e "$FAKE_WORK/tests-pass" ]] && exit 0
+	mkdir -p "$results"
+	cat >"$results/$trx" <<'TRX'
+<?xml version="1.0" encoding="utf-8"?>
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+<Results>
+<UnitTestResult testId="1" testName="Fx.Tests.Outer.Passes" outcome="Passed" />
+<UnitTestResult testId="2" testName="Fx.Tests.Outer+Inner.Flaky(n: 1)" outcome="Failed" />
+<UnitTestResult testId="3" testName="Fx.Tests.Outer+Inner.Flaky(n: 2)" outcome="Failed" />
+</Results>
+<TestDefinitions>
+<UnitTest id="1"><TestMethod className="Fx.Tests.Outer" name="Passes" /></UnitTest>
+<UnitTest id="2"><TestMethod className="Fx.Tests.Outer+Inner" name="Flaky" /></UnitTest>
+<UnitTest id="3"><TestMethod className="Fx.Tests.Outer+Inner" name="Flaky" /></UnitTest>
+</TestDefinitions>
+</TestRun>
+TRX
+	printf '  total: 3\n  failed: 2\n'
+	exit 2
+	;;
+esac
+exit 0
+FAKE
+chmod +x "$work/dotnet-bin/dotnet"
+REAL_DOTNET="$(command -v dotnet)"
+export REAL_DOTNET FAKE_WORK="$work"
+
+rerun_dir="$work/rerun"
+mkdir -p "$rerun_dir/tests/Fx.Tests"
+(
+	cd "$rerun_dir"
+	git init -q -b main
+	project tests/Fx.Tests/Fx.Tests.csproj
+	printf '<Solution />\n' >Fx.slnx
+	git add -A && git commit -q -m init
+)
+run_checks() { (PATH="$work/dotnet-bin:$PATH" "$source_dir/factory/checks.sh" --in "$rerun_dir") 2>&1; }
+
+echo 0 >"$work/rerun-code"
+: >"$work/rerun.log"
+out="$(run_checks)" || fail "a test that passes when rerun doesn't fail the checks:"$'\n'"${out: -3000}"
+equals "reruns only the failed test's method, once" \
+	"--filter-method Fx.Tests.Outer+Inner.Flaky" \
+	"$(grep -o -- '--filter-method [^ ]*' "$work/rerun.log" | tr '\n' ' ' | sed 's/ $//')"
+equals "reruns without coverage" "" "$(grep -- --coverage "$work/rerun.log" || true)"
+equals "lists the flaky test in flaky.tsv" "Fx.Tests"$'\t'"Fx.Tests.Outer+Inner.Flaky" \
+	"$(cat "$rerun_dir/TestResults/flaky.tsv")"
+contains "names the flaky test in its output" "Flaky: they passed when rerun" "$out"
+equals "prints the first run's test count only" "1" "$(grep -c '^ *total:' <<<"$out")"
+contains "records the test step as flaky" $'flaky\t' "$(grep 'dotnet test Fx.Tests' "$rerun_dir/TestResults/steps.tsv")"
+contains "names the flaky test in the summary" "### Flaky tests" "$(cat "$rerun_dir/TestResults/summary.md")"
+
+echo 2 >"$work/rerun-code"
+: >"$work/rerun.log"
+code=0
+out="$(run_checks)" || code=$?
+equals "a test that fails again fails the checks with the test run's code" "2" "$code"
+contains "says the failed tests failed again" "Fx.Tests's failed tests failed again" "$out"
+check "lists no flaky test when it fails again" test ! -e "$rerun_dir/TestResults/flaky.tsv"
+
+touch "$work/tests-pass"
+: >"$work/rerun.log"
+out="$(run_checks)" || fail "passing tests pass the checks:"$'\n'"${out: -3000}"
+equals "reruns nothing when the tests pass" "" "$(cat "$work/rerun.log")"
+rm "$work/tests-pass"
+
 # --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
 
 if [[ "$full" == true ]]; then

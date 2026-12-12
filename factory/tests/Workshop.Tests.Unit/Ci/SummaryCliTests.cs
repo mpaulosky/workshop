@@ -14,18 +14,20 @@ namespace Workshop.Tests.Unit.Ci;
 public sealed class SummaryCliTests : IDisposable
 {
 	private readonly TempDirectory _results = new();
+	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
 	private readonly SummaryCli _cli;
 
 	public SummaryCliTests()
 	{
-		_cli = new SummaryCli(_error);
+		_cli = new SummaryCli(_output, _error);
 	}
 
 	private string SummaryPath => Path.Combine(_results.Path, "summary.md");
 
 	public void Dispose()
 	{
+		_output.Dispose();
 		_error.Dispose();
 		_results.Dispose();
 	}
@@ -79,7 +81,9 @@ public sealed class SummaryCliTests : IDisposable
 	[Theory]
 	[InlineData()]
 	[InlineData("a", "b")]
-	public async Task RunAsync_NotOneArgument_PrintsUsage(params string[] args)
+	[InlineData("--failed")]
+	[InlineData("--failed", "a", "b")]
+	public async Task RunAsync_WrongArguments_PrintsUsage(params string[] args)
 	{
 		// Arrange
 
@@ -88,6 +92,43 @@ public sealed class SummaryCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(2);
-		_error.ToString().Should().Contain("usage: summary <results folder>");
+		_error.ToString().Should().Contain("usage: summary <results folder> | summary --failed <trx>");
+	}
+
+	[Fact]
+	public async Task RunAsync_Failed_PrintsEachFailedTestMethodOnALine()
+	{
+		// Arrange
+		string trx = Path.Combine(_results.Path, "Fx.Tests.trx");
+		TrxFile.Write(
+			trx,
+			new TrxTest("1", "Fx.Tests.Outer", "Fails", "Fx.Tests.Outer.Fails", "Failed"),
+			new TrxTest("2", "Fx.Tests.Outer+Inner", "Theory", "Fx.Tests.Outer+Inner.Theory(n: 1)", "Failed"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["--failed", trx], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().ReplaceLineEndings("\n").Should().Be("Fx.Tests.Outer.Fails\nFx.Tests.Outer+Inner.Theory\n");
+	}
+
+	[Theory]
+	[InlineData("missing.trx")]
+	[InlineData("broken.trx")]
+	public async Task RunAsync_FailedWithAnUnreadableTrx_FailsAndNamesIt(string file)
+	{
+		// Arrange
+		string trx = Path.Combine(_results.Path, file);
+		await File.WriteAllTextAsync(
+			Path.Combine(_results.Path, "broken.trx"), "<TestRun", TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["--failed", trx], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain(trx);
+		_output.ToString().Should().BeEmpty();
 	}
 }

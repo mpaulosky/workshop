@@ -136,6 +136,49 @@ public sealed class ChecksSummaryTests : IDisposable
 	}
 
 	[Fact]
+	public void Build_FlakyStep_ShowsAWarning()
+	{
+		// Arrange
+		Steps("flaky\t1000\tdotnet test UI.Tests.Unit");
+
+		// Act
+		string summary = ChecksSummary.Build(_results.Path);
+
+		// Assert
+		summary.Should().Contain("| ⚠️ | dotnet test UI.Tests.Unit | 1.0 s |\n");
+	}
+
+	[Fact]
+	public void Build_FlakyTests_CountsThemAsPassedAndListsThemApart()
+	{
+		// Arrange
+		Steps("flaky\t1000\tdotnet test UI.Tests.Unit");
+		Trx(
+			"UI.Tests.Unit",
+			"2026-12-10T10:00:00.0000000+00:00",
+			"2026-12-10T10:00:01.0000000+00:00",
+			Result("UI.ATest", "Passed"),
+			Result("UI.BTest(n: 1)", "Failed", "Expected 1, found 2.", "   at UI.BTest()"));
+		File.WriteAllText(Path.Combine(_results.Path, "flaky.tsv"), "UI.Tests.Unit\tUI.BTest\n");
+
+		// Act
+		string summary = ChecksSummary.Build(_results.Path);
+
+		// Assert
+		summary.Should().Contain("| ⚠️ | UI.Tests.Unit | 2 | 0 | 0 | 1.0 s |\n");
+		summary.Should().NotContain("Failed tests");
+		summary.Should().EndWith(
+			"""
+			### Flaky tests
+
+			These failed, then passed when rerun.
+
+			**UI.Tests.Unit** <code>UI.BTest(n: 1)</code>
+
+			""".ReplaceLineEndings("\n"));
+	}
+
+	[Fact]
 	public void Build_MoreThanThirtyFailures_ShowsThirtyAndCountsTheRest()
 	{
 		// Arrange

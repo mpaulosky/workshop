@@ -89,7 +89,7 @@ public sealed partial class Gate(
 
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
-				result.ProtectedChanged),
+				result.ProtectedChanged, folder.ReadFlakyTests()),
 			result.Log,
 			folder.ReadChecksSummary());
 		GateRun run = new(issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null);
