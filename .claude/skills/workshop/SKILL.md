@@ -181,8 +181,11 @@ The request: $ARGUMENTS
       sleep 60; timeout 1800 gh pr checks <pr> --watch --interval 60
       ```
 
-      `Merge.ChecksFailed` sends the job to the builder with the failed checks' logs. Any other refusal: stop and tell
-      the person.
+      `Merge.ChecksFailed` sends the job to the builder with the failed checks' logs. `main` takes only up-to-date
+      branches, so when another merge moved it meanwhile, GitHub refuses the merge as out of date (`GitHub.Failed`
+      naming the base branch): go back to step 7.4.1 and bring the branch up again, at most 3 times for the job. A
+      fourth such refusal: `job.cs move <n> escalated --note "main keeps moving"` and stop. Any other refusal: stop and
+      tell the person.
    4. `MERGED`: the merge starts the Release workflow, which opens a blog pull request from `docs/release-notes` that
       merges itself. Wait in the background for it to merge, since `main` takes only up-to-date branches; the wait
       exits 0 once it has, and 1 after 30 minutes:
