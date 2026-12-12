@@ -14,8 +14,9 @@
 #   - clones source at the tag (WORKSHOP_URL in its place, for the tests), runs its reapply.sh on this repository on
 #     the branch chore/<issue>-reapply-workshop, commits the result, pushes it, and opens its pull request.
 #
-# A reapply replaces the Gate that would judge it, so a person reviews and merges the pull request: auto-merge is
-# never armed. Exit 0 when it opened a pull request or had nothing to do, nonzero when any step fails.
+# A reapply moves the repository to a Release the Workshop's own repository already checked, so the pull request gets
+# auto-merge armed and merges itself once Checks pass; closing it and its issue holds the Release back. Exit 0 when it
+# opened a pull request or had nothing to do, nonzero when any step fails.
 set -euo pipefail
 
 notice() { printf '::notice::%s\n' "$*"; }
@@ -82,12 +83,14 @@ main() {
 	{
 		printf 'Closes #%s.\n\n' "$issue"
 		printf 'Reapplies the Workshop from %s to %s.\n\n' "$version" "$tag"
-		printf 'A reapply replaces the Gate that would judge it, so a person reviews and merges this: auto-merge is not armed.\n\n'
+		printf 'Auto-merge is armed: this merges itself once Checks pass. Close it and its issue to stay on %s.\n\n' \
+			"$version"
 		printf 'What reapply.sh printed:\n\n```text\n'
 		cat "$work/reapply.out"
 		printf '```\n'
 	} >"$work/body.md"
 	gh pr create --base main --head "$branch" --title "chore(workshop): $title" --body-file "$work/body.md"
+	gh pr merge "$branch" --auto --squash
 }
 
 {

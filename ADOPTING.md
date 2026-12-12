@@ -120,11 +120,13 @@ The owned files are the same bytes in every repository: change them in this repo
 with the Workshop's latest Release. When the repository is behind and no reapply pull request is open, it opens the
 issue `Reapply the Workshop <tag>` (labelled `manual-run`), runs `reapply.sh` from that tag on
 `chore/<issue>-reapply-workshop`, and opens its pull request, which closes the issue and carries what `reapply.sh`
-printed. Auto-merge is never armed: a person reviews the diff and merges it. To decline a Release, close its issue:
-nothing more is opened until the next one. It needs `RELEASE_PR_PAT` ("Set up GitHub", "Releases"); without it the run
-fails and says so. A repository applied before the workflow existed gets it at its next reapply, made by hand as below;
-give its `RELEASE_PR_PAT` read and write access to issues first. Without it the workflow's first run fails: it can't
-open the issue, or GitHub drops the `manual-run` label without a word, which the run catches by reading the label back.
+printed. It arms auto-merge, so the pull request merges itself once Checks pass. To decline a Release, close its pull
+request and its issue: nothing more is opened until the next one. The repository needs "Allow auto-merge" on, and a
+ruleset on `main` that requires `Checks`, or the pull request merges before its checks run. It needs `RELEASE_PR_PAT`
+("Set up GitHub", "Releases"); without it the run fails and says so. A repository applied before the workflow existed
+gets it at its next reapply, made by hand as below; give its `RELEASE_PR_PAT` read and write access to issues first.
+Without it the workflow's first run fails: it can't open the issue, or GitHub drops the `manual-run` label without a
+word, which the run catches by reading the label back.
 
 To reapply by hand, as the workflow does:
 
@@ -136,7 +138,8 @@ git -C ~/github/MyRepo switch -c chore/<issue>-reapply-workshop
 
 `reapply.sh` refuses a repository the Workshop was never applied to. It overwrites the owned files and removes the ones
 the Workshop no longer has (`retired.txt` names single files it once owned), seeds only files the repository is
-missing, and leaves its own files alone. Review the diff, run `checks.sh`, and merge it by hand like the first apply.
+missing, and leaves its own files alone. Review the diff, push it (the pre-push hook runs `checks.sh`), and open its
+pull request with auto-merge armed, as the workflow does.
 
 A reapply is worked outside the manual track, not with `/workshop manual`, even when an issue labelled `manual-run`
 tracks it: it replaces the engine that would check it (`factory/docs/workshop.md`, "The manual track"). Keep the branch

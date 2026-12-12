@@ -177,7 +177,6 @@ update_triggers="$(awk '/^"on":/ { on = 1; next } on && /^[^ #]/ { exit } on && 
 	"$target/.github/workflows/workshop-update.yml" 2>/dev/null || true)"
 equals "workshop-update.yml starts on a schedule or by hand" "schedule workflow_dispatch " "$update_triggers"
 check "workshop-update.yml is there" test -f "$target/.github/workflows/workshop-update.yml"
-equals "workshop-update.yml never arms auto-merge" "" "$(grep -E 'pr merge|--auto' "$target/.github/workflows/workshop-update.yml" || true)"
 check "the update script can run" test -x "$target/.github/scripts/workshop_update.sh"
 check "the pre-push hook can run" test -x "$target/.github/hooks/pre-push"
 for seeded in .github/workflows/ci.yml .github/dependabot.yml .markdownlint-cli2.jsonc .yamllint.yml \
@@ -343,7 +342,8 @@ contains "update opens the pull request" \
 body="$(cat "$work/upd-body" 2>/dev/null || true)"
 contains "update's pull request closes the issue" "Closes #41." "$body"
 contains "update's pull request names both versions" "from v0.0.1 to v9.9.9" "$body"
-equals "update never arms auto-merge" "" "$(grep '^pr merge' <<<"$log" || true)"
+contains "update arms auto-merge" "pr merge chore/41-reapply-workshop --auto --squash" "$log"
+contains "update's pull request says it merges itself" "merges itself once Checks pass" "$body"
 
 # A branch left on the origin by an earlier run (its pull request failed, or was closed) is the bot's: it's replaced.
 update_reset
