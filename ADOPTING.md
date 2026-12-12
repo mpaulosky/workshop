@@ -119,9 +119,10 @@ The owned files are the same bytes in every repository: change them in this repo
 with the Workshop's latest Release. When the repository is behind and no reapply pull request is open, it opens the
 issue `Reapply the Workshop <tag>` (labelled `manual-run`), runs `reapply.sh` from that tag on
 `chore/<issue>-reapply-workshop`, and opens its pull request, which closes the issue and carries what `reapply.sh`
-printed. Auto-merge is never armed: a person reviews the diff and merges it. It needs `RELEASE_PR_PAT` ("Set up GitHub",
-"Releases"); without it the run fails and says so. A repository applied before the workflow existed gets it at its next
-reapply, made by hand as below.
+printed. Auto-merge is never armed: a person reviews the diff and merges it. To decline a Release, close its issue:
+nothing more is opened until the next one. It needs `RELEASE_PR_PAT` ("Set up GitHub", "Releases"); without it the run
+fails and says so. A repository applied before the workflow existed gets it at its next reapply, made by hand as below;
+give its `RELEASE_PR_PAT` read and write access to issues first, or the workflow's first run fails opening the issue.
 
 To reapply by hand, as the workflow does:
 

@@ -7,7 +7,8 @@
 #   - reads the Workshop's repository (source) and the version applied from factory/workshop.json, and stops when
 #     there's none (the Workshop isn't applied here), when the version is source's latest Release, or when a reapply
 #     pull request is already open;
-#   - opens the issue "Reapply the Workshop <tag>", labelled manual-run, or reuses the open one;
+#   - opens the issue "Reapply the Workshop <tag>", labelled manual-run, or reuses the open one, and stops when the
+#     only one is closed: a person declined that Release;
 #   - clones source at the tag (WORKSHOP_URL in its place, for the tests), runs its reapply.sh on this repository on
 #     the branch chore/<issue>-reapply-workshop, commits the result, pushes it, and opens its pull request.
 #
@@ -38,9 +39,16 @@ if [[ -n "$open_pr" ]]; then
 	exit 0
 fi
 
+# The tag's issue: an open one is reused, and a closed one means a person declined this Release (a merged reapply moves
+# workshop.json to the tag, so it never gets here), so nothing is opened until the next Release.
 title="Reapply the Workshop $tag"
-issue="$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-	--jq ".[] | select(.title == \"$title\") | .number" | head -n 1)"
+issues="$(gh issue list --state all --search "\"$title\" in:title" --json number,title,state)"
+issue="$(jq -r --arg title "$title" '[.[] | select(.title == $title and .state == "OPEN")][0].number // empty' <<<"$issues")"
+declined="$(jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty' <<<"$issues")"
+if [[ -z "$issue" && -n "$declined" ]]; then
+	notice "#$declined was closed, so $tag was declined: nothing is opened until the next Release"
+	exit 0
+fi
 if [[ -z "$issue" ]]; then
 	url="$(gh issue create --title "$title" --label manual-run \
 		--body "The Workshop's Release $tag is out; this repository is on $version. The pull request that closes this reapplies it.")"
@@ -49,7 +57,7 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-git clone -q --branch "$tag" "${WORKSHOP_URL:-https://github.com/$source.git}" "$work/workshop" 2>/dev/null
+git clone -q --branch "$tag" "${WORKSHOP_URL:-https://github.com/$source.git}" "$work/workshop"
 branch="chore/$issue-reapply-workshop"
 git switch -q -c "$branch"
 "$work/workshop/reapply.sh" "$PWD" >"$work/reapply.out" 2>&1 || {
@@ -58,7 +66,8 @@ git switch -q -c "$branch"
 }
 git add -A
 git commit -q -m "chore(workshop): $title"
-git push -q -u origin "$branch"
+# No reapply pull request is open, so a branch of this name on the origin is one an earlier run left: replace it.
+git push -q -f -u origin "$branch"
 
 {
 	printf 'Closes #%s.\n\n' "$issue"

@@ -257,7 +257,7 @@ git -C "$work/upstream" tag v9.9.9
 export WORKSHOP_URL="$work/upstream"
 
 # A fake gh for the update, first on the PATH for its runs only. It logs each call; release view prints $work/upd-tag
-# (and fails when $work/upd-release-fails exists), pr list and issue list print $work/upd-prs and $work/upd-issues,
+# (and fails when $work/upd-release-fails exists), pr list prints $work/upd-prs, issue list $work/upd-issues' JSON,
 # issue create prints issue 41's URL, and pr create copies its --body-file to $work/upd-body.
 mkdir -p "$work/update-bin"
 cat >"$work/update-bin/gh" <<FAKE
@@ -268,7 +268,7 @@ case "\$1 \$2" in
 	[[ ! -e "$work/upd-release-fails" ]] || { echo "release not found" >&2; exit 1; }
 	cat "$work/upd-tag" ;;
 "pr list") cat "$work/upd-prs" 2>/dev/null ;;
-"issue list") cat "$work/upd-issues" 2>/dev/null ;;
+"issue list") cat "$work/upd-issues" 2>/dev/null || echo '[]' ;;
 "issue create") echo https://github.com/o/r/issues/41 ;;
 "pr create")
 	while (("\$#")); do
@@ -339,9 +339,25 @@ contains "update's pull request closes the issue" "Closes #41." "$body"
 contains "update's pull request names both versions" "from v0.0.1 to v9.9.9" "$body"
 equals "update never arms auto-merge" "" "$(grep '^pr merge' <<<"$log" || true)"
 
+# A branch left on the origin by an earlier run (its pull request failed, or was closed) is the bot's: it's replaced.
+update_reset
+git -C "$target" switch -q -c leftover
+git -C "$target" commit -q --allow-empty -m leftover
+git -C "$target" push -q -f origin leftover:chore/41-reapply-workshop
+git -C "$target" switch -q main && git -C "$target" branch -q -D leftover
+update "$target" >/dev/null || fail "update replaces a leftover branch: it failed"
+equals "update replaces a leftover branch" "chore(workshop): Reapply the Workshop v9.9.9" \
+	"$(git -C "$work/origin.git" log -1 --format=%s chore/41-reapply-workshop)"
+
+# A closed issue for the tag means a person declined that Release: no new issue or pull request until the next one.
+update_reset
+printf '[{"number": 5, "title": "Reapply the Workshop v9.9.9", "state": "CLOSED"}]\n' >"$work/upd-issues"
+contains "update stops on a declined Release" "#5 was closed" "$(update "$target")"
+equals "update opens nothing for a declined Release" "" "$(update_log | grep -E '^(issue|pr) create' || true)"
+
 update_reset
 git -C "$work/origin.git" branch -q -D chore/41-reapply-workshop 2>/dev/null || true
-echo 7 >"$work/upd-issues"
+printf '[{"number": 4, "title": "Reapply the Workshop v9.9.8", "state": "OPEN"}, {"number": 7, "title": "Reapply the Workshop v9.9.9", "state": "OPEN"}]\n' >"$work/upd-issues"
 update "$target" >/dev/null || fail "update reuses an open issue: it failed"
 equals "update reuses an open issue" "" "$(update_log | grep '^issue create' || true)"
 check "update names the branch for the reused issue" on_origin refs/heads/chore/7-reapply-workshop
@@ -350,6 +366,9 @@ update_reset
 touch "$target/stray.txt"
 refused "update fails when reapply.sh refuses" "uncommitted" update "$target"
 equals "update opens no pull request when reapply.sh refuses" "" "$(update_log | grep '^pr create' || true)"
+
+update_reset
+WORKSHOP_URL="$work/no-such-workshop" refused "update says why the clone failed" "no-such-workshop" update "$target"
 update_reset
 unset WORKSHOP_URL
 

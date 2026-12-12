@@ -52,7 +52,7 @@ every repository and a reapply keeps it current.
 
 `ADOPTING.md` ("Keeping it current") and the README say the workflow opens the reapply and a person reviews and
 merges it, and that `reapply.sh` by hand still works. `ADOPTING.md` lists the `RELEASE_PR_PAT` permissions the workflow
-needs (issues, contents and pull requests: write).
+needs (contents, issues, pull requests and workflows: write, since a reapply changes workflow files).
 
 ## Left to the builder
 

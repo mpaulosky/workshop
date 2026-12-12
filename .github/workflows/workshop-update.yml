@@ -9,7 +9,8 @@ name: Workshop Update
 # the pull request: auto-merge is never armed. Where the Workshop isn't applied (its own repository) it does nothing.
 #
 # The issue, the push and the pull request are made with RELEASE_PR_PAT, since a pull request opened with GITHUB_TOKEN
-# starts no CI. It needs issues, contents and pull requests: write. Without it the run fails and says so.
+# starts no CI. It needs contents, issues, pull requests and workflows: write (a reapply changes workflow files).
+# Without it the run fails and says so. Closing a reapply's issue declines that Release: none is opened until the next.
 "on":
   schedule:
     - cron: "17 6 * * *"
@@ -35,7 +36,7 @@ jobs:
           HAS_PAT: ${{ secrets.RELEASE_PR_PAT != '' }}
         run: |
           if [[ "$HAS_PAT" != "true" ]]; then
-            echo "::error::RELEASE_PR_PAT is not set, so no reapply can be opened: a pull request opened with GITHUB_TOKEN starts no CI. Give the release environment RELEASE_PR_PAT with issues, contents and pull requests: write."
+            echo "::error::RELEASE_PR_PAT is not set, so no reapply can be opened: a pull request opened with GITHUB_TOKEN starts no CI. Give the release environment RELEASE_PR_PAT with contents, issues, pull requests and workflows: write."
             exit 1
           fi
 
