@@ -39,7 +39,7 @@ files: the orchestrator saves your answer.
   `high` for anything touching sign-in, authorization, tokens, secrets, the Management API's writes, or many slices.
 - `surfaces`: `ui` when a page or component a person sees changes, `security` when sign-in, authorization, tokens,
   secrets or input validation change. Empty when neither.
-- `kind`, which decides what the job may change (docs/plans/workshop.md, "Tests follow the code"):
+- `kind`, which decides what the job may change (factory/docs/workshop.md, "Tests follow the code"):
   `feature` (new behavior), `change` (changing shipped behavior), `fix` (a bug in shipped code), `refactor` (same
   behavior, cleaner code) or `test-fix` (a test that's wrong, flaky or redundant; no app code changes).
 

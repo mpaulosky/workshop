@@ -32,7 +32,7 @@ escalate and say why. You have no shell and can't write files: the orchestrator 
 
 ## How to decide
 
-**escalate** whenever the change touches any of these, however good it looks (docs/plans/workshop.md, "Escalate to a
+**escalate** whenever the change touches any of these, however good it looks (factory/docs/workshop.md, "Escalate to a
 human"):
 
 - sign-in, the Admin policy, or the Management API's scopes or token handling. The files that hold these are

@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # The Workshop
 
-You run the Workshop's pipeline (docs/plans/workshop.md). You spawn the agents, run the scripts and carry files between
+You run the Workshop's pipeline (factory/docs/workshop.md). You spawn the agents, run the scripts and carry files between
 them. You never write app code or tests, never edit `job.json`, `gate.json` or `route.json`, and never move a job except
 through `job.cs`. The scripts and the agents' rules hold the line; your job is to follow the steps exactly and stop
 when a step says so.
@@ -138,10 +138,11 @@ The request: $ARGUMENTS
 3. When it lists `ui`: `dotnet run factory/bin/shoot.cs -- <n>`. It prints `SHOT` or `NONE`; a refusal means the app
    doesn't start or a page fails: `job.cs move <n> build --note "shoot failed"` and go to Build (section 4) with its
    message (escalate on `Job.RoundsExhausted`, as below).
-4. When it lists `ux`: start the job's preview host (the app with a made-up Admin and Users, as `shoot.cs` runs) in
-   the background on its UX port, `portBase + portStride * <n> + 1` from `browser` in `factory/config.json`:
-   `ASPNETCORE_URLS=http://127.0.0.1:<port> dotnet run --project .worktrees/<n>/preview/UI.Preview
-   --no-launch-profile`. Wait until the URL answers, and stop it once the UX reviewer answers.
+4. When it lists `ux`: start the job's preview host (the app with made-up data, as `shoot.cs` runs) in the background
+   on its UX port, `portBase + portStride * <n> + 1` from `browser` in `factory/config.json`:
+   `ASPNETCORE_URLS=http://127.0.0.1:<port> dotnet run --project .worktrees/<n>/<browser.preview.project>
+   --no-launch-profile`. Wait until the URL answers, and stop it once the UX reviewer answers. With no
+   `browser.preview`, there's no app to click through: don't spawn the UX reviewer, and tell the approver so.
 5. Spawn every listed reviewer at once, each with its listed model and the issue number; give the UX reviewer the app's
    URL too.
 6. Take each answer's last fenced `json` block and save it as `factory/jobs/<n>/review-<reviewer>.json`. A reviewer

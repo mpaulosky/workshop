@@ -48,7 +48,15 @@
 		"palettes": [
 			"blue",
 			"rose"
-		]
+		],
+		"preview": {
+			"project": "preview/UI.Preview",
+			"pagesFolder": "src/UI/",
+			"featuresFolder": "src/UI/Components/Features/",
+			"alertRoutes": [
+				"/admin/users"
+			]
+		}
 	},
 	"dashboard": { "port": 5090 },
 	"prices": {

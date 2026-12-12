@@ -3,7 +3,7 @@
 // File Name :     PriceList.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 
@@ -12,7 +12,7 @@ using System.Text.Json;
 namespace Workshop.Costs;
 
 /// <summary>
-///   The models' prices, from <c>prices</c> in <c>factory/config.json</c> (docs/plans/workshop.md, "Models and routing").
+///   The models' prices, from <c>prices</c> in <c>factory/config.json</c> (factory/docs/workshop.md, "Models and routing").
 /// </summary>
 public sealed class PriceList
 {

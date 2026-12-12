@@ -38,6 +38,7 @@ Gate gate = new(
 	settings.ProtectedPaths,
 	settings.HumanPaths,
 	new JobFolders(root.FullName),
-	TimeProvider.System);
+	TimeProvider.System,
+	settings.GateRules);
 return await new GateCli(gate, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

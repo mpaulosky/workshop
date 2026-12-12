@@ -43,12 +43,12 @@ PlaywrightCamera camera = new();
 await using (camera.ConfigureAwait(false))
 {
 	return await new ShootCli(
-			new GitBranchChanges(new ProcessCommandRunner("git")), new DotnetAppRunner(), camera, new JobFolders(root.FullName), settings.Browser, Console.Out, Console.Error)
+			new GitBranchChanges(new ProcessCommandRunner("git")), new DotnetAppRunner(settings.Browser.Preview?.Project ?? string.Empty), camera, new JobFolders(root.FullName), settings.Browser, Console.Out, Console.Error)
 		.RunAsync(args, CancellationToken.None).ConfigureAwait(false);
 }
 
 // Runs the job's preview host with dotnet run on one port, and waits until its home page answers.
-internal sealed class DotnetAppRunner : IAppRunner
+internal sealed class DotnetAppRunner(string project) : IAppRunner
 {
 	// The first run builds the app, which can take a while on a cold machine.
 	private static readonly TimeSpan StartTimeout = TimeSpan.FromMinutes(3);
@@ -58,7 +58,7 @@ internal sealed class DotnetAppRunner : IAppRunner
 		string url = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}");
 		ProcessStartInfo start = new("dotnet")
 		{
-			ArgumentList = { "run", "--project", Path.Combine(worktree, ShootCli.AppProject), "--no-launch-profile" },
+			ArgumentList = { "run", "--project", Path.Combine(worktree, project), "--no-launch-profile" },
 			RedirectStandardOutput = true,
 			RedirectStandardError = true,
 			Environment =

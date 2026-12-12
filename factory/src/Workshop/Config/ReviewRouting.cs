@@ -3,7 +3,7 @@
 // File Name :     ReviewRouting.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 
@@ -11,7 +11,7 @@ namespace Workshop.Config;
 
 /// <summary>
 ///   <c>routing</c> in <c>factory/config.json</c>: which model each reviewer and the spec-writer run on
-///   (docs/plans/workshop.md, "Models and routing"). Models are the aliases the agent runner accepts: <c>haiku</c>, <c>sonnet</c>, <c>opus</c> and <c>fable</c>.
+///   (factory/docs/workshop.md, "Models and routing"). Models are the aliases the agent runner accepts: <c>haiku</c>, <c>sonnet</c>, <c>opus</c> and <c>fable</c>.
 /// </summary>
 /// <param name="Code">The code reviewer's model by risk; code review runs on every job.</param>
 /// <param name="Security">The security reviewer's model, when intake flags <c>security</c>.</param>

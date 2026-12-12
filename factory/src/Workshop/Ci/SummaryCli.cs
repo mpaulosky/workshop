@@ -3,7 +3,7 @@
 // File Name :     SummaryCli.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 

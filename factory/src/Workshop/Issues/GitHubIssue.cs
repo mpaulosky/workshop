@@ -3,7 +3,7 @@
 // File Name :     GitHubIssue.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 
@@ -20,8 +20,10 @@ namespace Workshop.Issues;
 /// <param name="Title">The title.</param>
 /// <param name="PullRequest">Present only on a pull request.</param>
 /// <param name="Dependencies">The counts of GitHub's "blocked by" relationship.</param>
+/// <param name="Labels">The labels it carries.</param>
 internal sealed record GitHubIssue(
 	int Number,
 	string Title,
 	[property: JsonPropertyName("pull_request")] JsonElement? PullRequest,
-	[property: JsonPropertyName("issue_dependencies_summary")] GitHubDependencies? Dependencies);
+	[property: JsonPropertyName("issue_dependencies_summary")] GitHubDependencies? Dependencies,
+	List<GitHubLabel>? Labels = null);

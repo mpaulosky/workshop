@@ -38,7 +38,7 @@ the other.
    breaks the behavior and ask whether the test would still pass: a substring that something else on the page also
    contains, an expected value recomputed the way the code computes it, a fake that ignores the input the criterion is
    about, a call count where the outcome is what matters.
-2. **Tests follow the code** (docs/plans/workshop.md, "Tests follow the code"). No existing test was weakened, skipped,
+2. **Tests follow the code** (factory/docs/workshop.md, "Tests follow the code"). No existing test was weakened, skipped,
    deleted or special-cased unless the job's kind and the spec's list allow it. No code branches only for a test.
 3. **Correctness.** Bugs the tests miss: wrong edge cases, null handling, culture, cancellation, disposal, races.
 4. **Scope.** Nothing the spec didn't ask for.

@@ -3,7 +3,7 @@
 // File Name :     ShootCliTests.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
@@ -18,6 +18,9 @@ namespace Workshop.Tests.Unit.Shots;
 public sealed class ShootCliTests : IDisposable
 {
 	private const string PagePath = "src/UI/Components/Features/Users/UsersPage.razor";
+
+	private static readonly BrowserSettings s_browser = new(
+		5100, 10, ["blue"], new PreviewSettings("preview/UI.Preview", "src/UI/", "src/UI/Components/Features/", ["/admin/users"]));
 
 	private readonly TempDirectory _root = new();
 	private readonly StringWriter _output = new();
@@ -34,7 +37,7 @@ public sealed class ShootCliTests : IDisposable
 	public ShootCliTests()
 	{
 		_cli = new ShootCli(
-			_branches, _app, _camera, new JobFolders(_root.Path), new BrowserSettings(5100, 10, ["blue"]), _output, _error);
+			_branches, _app, _camera, new JobFolders(_root.Path), s_browser, _output, _error);
 		_app.StartAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<IAsyncDisposable>.Ok(_running));
 		_camera.ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -68,6 +71,24 @@ public sealed class ShootCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(2);
 		_error.ToString().Should().Contain("usage: shoot <issue>");
+	}
+
+	// A repository without a preview host has nothing to shoot, which isn't a failure.
+	[Fact]
+	public async Task RunAsync_NoPreviewHost_PrintsNoneWithoutStartingAnApp()
+	{
+		// Arrange
+		Directory.CreateDirectory(Worktree);
+		ShootCli sut = new(
+			_branches, _app, _camera, new JobFolders(_root.Path), new BrowserSettings(5100, 10, ["blue"]), _output, _error);
+
+		// Act
+		int exitCode = await sut.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"NONE 34: no preview host (browser.preview in factory/config.json){Environment.NewLine}");
+		await _app.DidNotReceiveWithAnyArgs().StartAsync(default!, default, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]

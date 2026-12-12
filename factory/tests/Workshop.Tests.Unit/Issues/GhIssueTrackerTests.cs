@@ -3,7 +3,7 @@
 // File Name :     GhIssueTrackerTests.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
@@ -69,7 +69,23 @@ public sealed class GhIssueTrackerTests
 			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Value.Should().Equal(new QueuedIssue(7, "Fix sign-out"), new QueuedIssue(12, "Add User search"));
+		outcome.Value.Should().BeEquivalentTo([new QueuedIssue(7, "Fix sign-out", Labels: []), new QueuedIssue(12, "Add User search", Labels: [])]);
+	}
+
+	[Fact]
+	public async Task ListQueuedAsync_IssueWithLabels_ReturnsTheirNames()
+	{
+		// Arrange
+		Answer(new CommandResult(0, """
+			[{ "number": 7, "title": "Fix sign-out", "labels": [{ "id": 1, "name": "workshop" }, { "id": 2, "name": "Sandcastle" }] }]
+			""", string.Empty));
+
+		// Act
+		Outcome<IReadOnlyList<QueuedIssue>> outcome =
+			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Single().Labels.Should().Equal("workshop", "Sandcastle");
 	}
 
 	[Theory]
@@ -88,7 +104,7 @@ public sealed class GhIssueTrackerTests
 			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Value.Should().Equal(new QueuedIssue(7, "Fix sign-out", expected));
+		outcome.Value.Should().BeEquivalentTo([new QueuedIssue(7, "Fix sign-out", expected, [])]);
 	}
 
 	[Fact]
@@ -102,7 +118,7 @@ public sealed class GhIssueTrackerTests
 			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Value.Should().Equal(new QueuedIssue(7, "Fix sign-out now"));
+		outcome.Value.Should().BeEquivalentTo([new QueuedIssue(7, "Fix sign-out now", Labels: [])]);
 	}
 
 	[Fact]

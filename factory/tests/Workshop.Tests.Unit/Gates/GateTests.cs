@@ -3,10 +3,11 @@
 // File Name :     GateTests.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
@@ -759,6 +760,108 @@ public sealed class GateTests : IDisposable
 			<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
 			<coverage><sources /><packages><package name="UI"><classes>{string.Concat(entries)}</classes></package></packages></coverage>
 			""");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_LineRuleOff_PassesLongAddedLines()
+	{
+		// Arrange
+		Gate sut = WithSettings(new GateSettings(MaxLineWidth: 0));
+		Added(new AddedLine("src/UI/A.cs", 7, new string('x', 300)));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_LineWidthSetting_FailsPastItAndNamesIt()
+	{
+		// Arrange
+		Gate sut = WithSettings(new GateSettings(MaxLineWidth: 100));
+		Added(new AddedLine("src/UI/A.cs", 7, new string('x', 101)), new AddedLine("src/UI/A.cs", 8, new string('x', 100)));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.LongLine", "These added lines are over 100 columns, counting a tab as 2: src/UI/A.cs:7 (101)."));
+	}
+
+	private static readonly GateSettings s_otherFolders = new(CodeFolders: ["app/"], TestFolders: ["spec/", "testutils/"]);
+
+	[Fact]
+	public async Task GateJobAsync_CodeFoldersSetting_JudgesTestFirstByThem()
+	{
+		// Arrange
+		Gate sut = WithSettings(s_otherFolders);
+		Commits(("t1", "app/Program.cs\0"), ("c1", "testutils/Fixture.cs\0"));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.NotTestFirst", "Commit t1 changes app/ before any commit changes spec/ or testutils/; commit the tests first."));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_TestFoldersSetting_CountsAnyOfThemAsTheTestCommit()
+	{
+		// Arrange
+		Gate sut = WithSettings(s_otherFolders);
+		Commits(("t1", "testutils/Fixture.cs\0"), ("c1", "app/Program.cs\0src/Old.cs\0"));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().NotContain(failure => failure.Code == "Gate.NotTestFirst");
+	}
+
+	[Theory]
+	[InlineData(JobKind.Refactor, "M\0app/Program.cs\0M\0tests/Old.cs\0A\0testutils/Fixture.cs\0",
+		"A refactor job changes no tests, but this one changed: testutils/Fixture.cs.")]
+	[InlineData(JobKind.TestFix, "M\0spec/ProgramTests.cs\0M\0src/Old.cs\0D\0app/Old.cs\0",
+		"A test-fix job changes no app code, but this one changed: app/Old.cs.")]
+	public async Task GateJobAsync_FoldersSetting_DecidesWhatTheKindForbids(JobKind kind, string diff, string message)
+	{
+		// Arrange
+		Gate sut = WithSettings(s_otherFolders);
+		await IntakeAsync(kind);
+		Diff(diff);
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.KindViolation")
+			.Which.Message.Should().Be(message);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_CodeFoldersSetting_JudgesCoverageOfThemOnly()
+	{
+		// Arrange
+		Gate sut = WithSettings(s_otherFolders);
+		Diff("M\0app/Program.cs\0M\0src/Old.cs\0");
+		Coverage(("app/Program.cs", [1, 0, 0, 0]), ("src/Old.cs", [0, 0]));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.LowCoverage")
+			.Which.Message.Should().Be("Line coverage of these changed files is under 80%: app/Program.cs (25%).");
+	}
+
+	private Gate WithSettings(GateSettings settings)
+	{
+		return new Gate(
+			_git, _branches, _checks, ["factory/**", "global.json"], ["src/UI/Security/**"], _folders, new FixedTime(FixedTime.Noon), settings);
 	}
 
 	private Task<Outcome<GateRun>> GateAsync(bool merge = false, bool push = false)

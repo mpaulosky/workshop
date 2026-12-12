@@ -3,14 +3,14 @@
 // File Name :     JobKind.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 
 namespace Workshop.Jobs;
 
 /// <summary>
-///   What a job may change, set by intake (docs/plans/workshop.md, "Tests follow the code").
+///   What a job may change, set by intake (factory/docs/workshop.md, "Tests follow the code").
 /// </summary>
 public enum JobKind
 {

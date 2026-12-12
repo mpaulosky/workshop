@@ -11,7 +11,7 @@
 #
 # Each step's outcome and time go to TestResults/steps.tsv, and each test project writes a TRX report there. As it
 # exits, it runs factory/bin/summary.cs, which turns them into TestResults/summary.md; CI shows that on the run's page.
-# See docs/plans/workshop.md, "Checks".
+# See factory/docs/workshop.md, "Checks".
 set -euo pipefail
 
 tree="$(dirname "${BASH_SOURCE[0]}")/.."

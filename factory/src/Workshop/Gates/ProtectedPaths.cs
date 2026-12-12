@@ -3,7 +3,7 @@
 // File Name :     ProtectedPaths.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 
@@ -20,8 +20,8 @@ public static class ProtectedPaths
 	/// <summary>
 	///   Returns the paths that match any pattern, in their given order. In a pattern, <c>**/</c> matches any number of
 	///   folders, none included, as in a <c>.gitignore</c>, so <c>**/.npmrc</c> matches the root's too; any other
-	///   <c>**</c> matches anything, <c>*</c> anything but <c>/</c>, and every other character itself,
-	///   case-sensitively, as git compares paths.
+	///   <c>**</c> matches anything, <c>*</c> anything but <c>/</c>, and every other character itself, case-sensitively, as
+	///   git compares paths.
 	/// </summary>
 	/// <param name="patterns">The protected patterns, such as <c>factory/**</c>.</param>
 	/// <param name="paths">Repository-relative paths with <c>/</c> separators.</param>

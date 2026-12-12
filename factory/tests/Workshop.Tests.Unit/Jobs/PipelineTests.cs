@@ -3,7 +3,7 @@
 // File Name :     PipelineTests.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
@@ -447,6 +447,63 @@ public sealed class PipelineTests : IDisposable
 
 		// Assert
 		next.ErrorCode.Should().Be("GitHub.Failed");
+	}
+
+	// The issue's own labels decide, as GitHub returned them with the queue, so no second listing can miss one past its
+	// first page. GitHub's label names don't depend on case.
+	[Theory]
+	[InlineData("Sandcastle")]
+	[InlineData("sandcastle")]
+	public async Task NextAsync_OldestIssueAlsoHasAnExcludedLabel_StartsTheNextOne(string label)
+	{
+		// Arrange
+		Pipeline sut = new(
+			_jobs, s_config with { Labels = s_config.Labels with { Exclusive = ["Sandcastle"] } }, _issues,
+			Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		Queue(
+			new QueuedIssue(7, "Fix sign-out", Labels: ["workshop", label]),
+			new QueuedIssue(12, "Add User search", Labels: ["workshop", "Sandcastle-ish"]));
+
+		// Act
+		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.Value.Should().BeEquivalentTo(new { Issue = 12 });
+		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
+		await _issues.DidNotReceive().AddLabelAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task NextAsync_EveryIssueHasAnExcludedLabel_SaysHowManyWereSkippedAndWhy()
+	{
+		// Arrange
+		Pipeline sut = new(
+			_jobs, s_config with { Labels = s_config.Labels with { Exclusive = ["Sandcastle", "needs-triage"] } }, _issues,
+			Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		Queue(
+			new QueuedIssue(7, "Fix sign-out", Labels: ["workshop", "Sandcastle"]),
+			new QueuedIssue(12, "Add User search", Labels: ["needs-triage", "workshop"]));
+
+		// Act
+		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Empty");
+		next.Message.Should().Contain("0 blocked").And.Contain("2 skipped for carrying Sandcastle or needs-triage");
+	}
+
+	[Fact]
+	public async Task NextAsync_NoIssueHasAnExcludedLabel_SaysNothingWasSkipped()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out", IsBlocked: true, Labels: ["workshop"]));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Empty");
+		next.Message.Should().NotContain("skipped");
 	}
 
 	private void Queue(params QueuedIssue[] issues)

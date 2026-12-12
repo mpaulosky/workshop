@@ -3,7 +3,7 @@
 // File Name :     ShootCli.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 
@@ -24,7 +24,7 @@ namespace Workshop.Shots;
 /// <param name="app">Starts the job's app.</param>
 /// <param name="camera">Takes the screenshots.</param>
 /// <param name="folders">The jobs' folders, which own the shots and their list.</param>
-/// <param name="settings">The ports and Palettes.</param>
+/// <param name="settings">The ports, the Palettes and the preview host.</param>
 /// <param name="output">Where the result goes.</param>
 /// <param name="error">Where refusals and usage go.</param>
 public sealed class ShootCli(
@@ -36,12 +36,6 @@ public sealed class ShootCli(
 	TextWriter output,
 	TextWriter error)
 {
-	/// <summary>
-	///   The project <c>shoot.cs</c> and the UX review run, relative to a job's worktree: the app with a made-up Admin and
-	///   made-up Users, so both can see Admin pages without an Auth0 Tenant.
-	/// </summary>
-	public const string AppProject = "preview/UI.Preview";
-
 	private const int Succeeded = 0;
 	private const int Failed = 1;
 	private const int BadArguments = 2;
@@ -74,6 +68,12 @@ public sealed class ShootCli(
 
 		// Shots from an earlier round must never outlive a run, so the reviewer sees only this head's.
 		folder.ClearShots();
+		if (settings.Preview is not PreviewSettings preview)
+		{
+			await WriteAsync($"NONE {issue}: no preview host (browser.preview in factory/config.json)", cancellationToken)
+				.ConfigureAwait(false);
+			return Succeeded;
+		}
 
 		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, cancellationToken).ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
@@ -81,7 +81,8 @@ public sealed class ShootCli(
 			return await RefuseAsync("Shoot.GitFailed", read.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
 		}
 
-		ShotPages pages = ShotPages.Find(branch.Changed, ComponentsIn(worktree), path => ReadFromWorktree(worktree, path));
+		ShotPages pages = ShotPages.Find(
+			preview, branch.Changed, ComponentsIn(worktree, preview.PagesFolder), path => ReadFromWorktree(worktree, path));
 		if (pages.Routes.Count == 0)
 		{
 			await WriteAsync($"NONE {issue}", cancellationToken).ConfigureAwait(false);
@@ -101,7 +102,7 @@ public sealed class ShootCli(
 				.ConfigureAwait(false);
 		}
 
-		IReadOnlyList<Shot> shots = ShotList.For(pages.Routes, settings.Palettes);
+		IReadOnlyList<Shot> shots = ShotList.For(pages.Routes, settings.Palettes, preview.Alerts);
 		await using (running.ConfigureAwait(false))
 		{
 			Uri site = new(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port.Value}"));
@@ -129,9 +130,9 @@ public sealed class ShootCli(
 	}
 
 	// The app's components, as repository-relative paths, to find which pages use a changed one. Links aren't followed.
-	private static IEnumerable<string> ComponentsIn(string worktree)
+	private static IEnumerable<string> ComponentsIn(string worktree, string pagesFolder)
 	{
-		string ui = Path.Combine(worktree, "src", "UI");
+		string ui = Path.Combine(worktree, pagesFolder);
 		EnumerationOptions options = new()
 		{
 			RecurseSubdirectories = true,

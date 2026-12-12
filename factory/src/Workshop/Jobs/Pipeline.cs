@@ -3,7 +3,7 @@
 // File Name :     Pipeline.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 
@@ -158,8 +158,8 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
-	///   Starts a job for the oldest queued issue that has none and isn't blocked, while fewer jobs than the concurrency
-	///   are active, and swaps the issue's queue label for the in-progress one.
+	///   Starts a job for the oldest queued issue that has none, isn't blocked and carries no label in
+	///   <c>labels.exclusive</c>, while fewer jobs than the concurrency are active, and swaps the issue's queue label for the in-progress one.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>The new job, or <c>Queue.Full</c>, <c>Queue.Empty</c> or GitHub's failure, with no job started.</returns>
@@ -182,10 +182,12 @@ public sealed class Pipeline(
 		}
 
 		Dictionary<int, Job> started = jobs.ToDictionary(job => job.Issue);
+		IReadOnlyList<string> exclusive = config.Labels.ExcludedLabels;
 		List<QueuedIssue> unstarted = [.. queue.Where(issue => !started.ContainsKey(issue.Number))];
+		int skipped = unstarted.RemoveAll(issue => issue.Carries(exclusive));
 		if (unstarted.FirstOrDefault(issue => !issue.IsBlocked) is not QueuedIssue oldest)
 		{
-			return Outcome<Job>.Fail("Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count));
+			return Outcome<Job>.Fail("Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count, skipped));
 		}
 
 		// Added before the queue label is removed, so a failure between the two never leaves the issue with neither. No
@@ -409,12 +411,20 @@ public sealed class Pipeline(
 
 	// An issue gets one job, ever, so a queued issue that already has one is never picked up; say so, or a person who
 	// labels a rejected issue again sees an empty queue and no reason.
-	private string EmptyQueueMessage(IReadOnlyList<QueuedIssue> queue, Dictionary<int, Job> started, int blocked)
+	private string EmptyQueueMessage(
+		IReadOnlyList<QueuedIssue> queue, Dictionary<int, Job> started, int blocked, int skipped)
 	{
 		List<Job> withJob = [.. queue.Where(issue => started.ContainsKey(issue.Number)).Select(issue => started[issue.Number])];
 		string message = string.Create(
 			CultureInfo.InvariantCulture,
 			$"No open issue labelled {config.Labels.Queue} is ready for a job; {blocked} blocked");
+		if (skipped > 0)
+		{
+			message += string.Create(
+				CultureInfo.InvariantCulture,
+				$"; {skipped} skipped for carrying {string.Join(" or ", config.Labels.ExcludedLabels)}");
+		}
+
 		if (withJob.Count > 0)
 		{
 			string named = string.Join(

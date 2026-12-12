@@ -44,8 +44,9 @@ Fix what that turns up in the target, not in the Workshop's code:
 - **Package versions.** With Central Package Management, add `FluentAssertions`,
   `Microsoft.Testing.Extensions.CodeCoverage`, `NSubstitute`, `xunit.v3.mtp-v2` and `Microsoft.Playwright` (for
   `shoot.cs`) to `Directory.Packages.props`.
-- **File headers.** If the target's `.editorconfig` sets a `file_header_template`, give `factory/src/Workshop/**.cs` and
-  `factory/tests/Workshop.Tests.Unit/**.cs` sections of their own, as this repository's `.editorconfig` does.
+- **File headers.** The engine's files carry one header in every repository, with `Solution Name : Workshop`. If the
+  target's `.editorconfig` sets a `file_header_template`, copy this repository's `factory/src/Workshop/**.cs` and
+  `factory/tests/Workshop.Tests.Unit/**.cs` sections into it as they are, so the files stay the same bytes.
 - **The solution.** Add both projects under a `/factory/` folder, so the IDE and `dotnet build` see them.
 
 The unit tests never call git, GitHub or the target's code, so they pass before anything else is set up.
@@ -55,16 +56,16 @@ The unit tests never call git, GitHub or the target's code, so they pass before 
 | Part | What it assumes | What to do |
 | --- | --- | --- |
 | `factory/checks.sh` | This solution, pnpm, Aspire, Docker E2E tests, and its two slow test projects | Rewrite it. See the contract below. |
-| `Gate.cs` (`CodeFolder`, `TestFolder`) | Code in `src/`, tests in `tests/` | Keep it for that layout; otherwise change the two constants and their tests. |
+| `factory/config.json` `gate` | Code in `src/`, tests in `tests/`, lines of 120 columns | Set `codeFolders`, `testFolders` (each ending in `/`) and `maxLineWidth` when the target differs; leave `gate` out otherwise. |
+| `factory/config.json` `labels.exclusive` | None | List labels that keep an issue out of the queue even with `workshop` on it, such as another tool's. |
 | `factory/config.json` `protectedPaths` | This repository's build and CI files | List the target's: `factory/**`, `.claude/**`, `.github/**`, `global.json`, `.editorconfig`, `Directory.*.props` and anything else only a person changes. |
 | `factory/config.json` `humanPaths` | This app's sign-in and Admin code | List the target's security-critical files. Start small: every match escalates its job. |
-| `factory/config.json` `browser.palettes` | This app's Palettes | Empty, unless the target has Palettes. |
+| `factory/config.json` `browser.palettes` | This app's Palettes | At least one name: the target's Palettes, or a single one if it has none. |
+| `factory/config.json` `browser.preview` | A preview host at `preview/UI.Preview`, pages under `src/UI/`, feature slices under `src/UI/Components/Features/`, alerts on `/admin/users` | Set the target's `project`, `pagesFolder`, `featuresFolder` and `alertRoutes`, or leave `preview` out: `shoot.cs` then prints `NONE`, and `/workshop` skips the UX reviewer. |
 | `factory/config.json` `dashboard.port` | 5090 | A port no other repository's board uses, so both boards can run at once. |
 | `workshop-reviewer-security.md` | Auth0, the Admin policy, the Management API token | Rewrite its checklist for the target's sign-in, authorization and secrets. |
 | `workshop-reviewer-ui.md`, `workshop-reviewer-ux.md` | Theme, Palette, the Users and Roles pages | Rewrite them for the target's UI, or turn them off (below). |
-| `shoot.cs` (`ShootCli`, `ShotPages`, `ShotList`) | A preview host at `preview/UI.Preview`, pages under `src/UI/Components/Features/`, `/admin/users` | Port only with a preview host (below); otherwise turn the browser reviews off. |
 | `.claude/skills/workshop/SKILL.md` step 7.4.4 | The CI Baseline's Release workflow, which opens a release blog pull request after each merge | Keep it with the CI Baseline; otherwise delete the wait. |
-| `.claude/skills/workshop/SKILL.md` step 6.4 | The UX reviewer starts `preview/UI.Preview` | Change the project path to the target's preview host. |
 
 ### What `checks.sh` must do
 
@@ -76,7 +77,8 @@ reads four things from it:
 2. Its output holds each test project's `total: <n>` line, as Microsoft.Testing.Platform prints it. The Gate adds
    them up and fails a job that runs fewer tests than `main` did.
 3. It writes the merged line coverage to `<dir>/TestResults/coverage/Cobertura.xml` (ReportGenerator's `Cobertura`
-   report type). The Gate fails a changed `src/` file under 80% and a run that writes no report.
+   report type). The Gate fails a changed file in `gate.codeFolders` under 80% and a run that writes no report. These
+   two `TestResults/` paths are fixed: they're `checks.sh`'s contract with the Gate, not settings.
 4. Optionally, `<dir>/TestResults/summary.md`, which the Gate copies to `gate.md`. `summary.cs` writes one from
    `steps.tsv` and the `.trx` reports; see how this repository's `checks.sh` calls it from its `EXIT` trap.
 
@@ -85,7 +87,8 @@ A target with a gate script of its own can keep it: make `checks.sh` set up `--i
 ### Turning the browser reviews off
 
 Without a preview host (the app with made-up users and data, signing in whoever asks, on loopback only), `shoot.cs` and
-the UX reviewer have nothing to run. Until the target has one, keep them out of the pipeline:
+the UX reviewer have nothing to run. Until the target has one, leave `browser.preview` out and keep them out of the
+pipeline:
 
 - In `workshop-intake.md`, say the target has no `ui` Surface, so intake never flags it. `route.cs` then never names the
   UI or UX reviewer, and the code reviewer still reads every change to a page.

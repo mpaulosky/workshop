@@ -3,10 +3,11 @@
 // File Name :     ShotPagesTests.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Shots;
 
@@ -14,6 +15,9 @@ namespace Workshop.Tests.Unit.Shots;
 
 public sealed class ShotPagesTests
 {
+	private static readonly PreviewSettings s_preview = new(
+		"preview/UI.Preview", "src/UI/", "src/UI/Components/Features/", ["/admin/users"]);
+
 	private static readonly Dictionary<string, string> s_files = new(StringComparer.Ordinal)
 	{
 		["src/UI/Components/Features/Users/UsersPage.razor"] = "@page \"/admin/users\"\n@page \"/users\"\n\n<h1>Users</h1>\n",
@@ -44,7 +48,7 @@ public sealed class ShotPagesTests
 		];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+		ShotPages pages = ShotPages.Find(s_preview, changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().Equal("/admin/users", "/users");
@@ -62,7 +66,7 @@ public sealed class ShotPagesTests
 		];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+		ShotPages pages = ShotPages.Find(s_preview, changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().Equal("/");
@@ -80,7 +84,7 @@ public sealed class ShotPagesTests
 		];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+		ShotPages pages = ShotPages.Find(s_preview, changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().BeEmpty();
@@ -98,7 +102,7 @@ public sealed class ShotPagesTests
 		ChangedFile[] changed = [new("M", path)];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+		ShotPages pages = ShotPages.Find(s_preview, changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().Equal("/admin/roles");
@@ -111,7 +115,7 @@ public sealed class ShotPagesTests
 		ChangedFile[] changed = [new("M", "src/UI/Components/Features/Roles/RoleEditor.razor")];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+		ShotPages pages = ShotPages.Find(s_preview, changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().BeEmpty();
@@ -126,7 +130,7 @@ public sealed class ShotPagesTests
 		ChangedFile[] changed = [new("M", "src/UI/Components/Layout/NavMenu.razor")];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+		ShotPages pages = ShotPages.Find(s_preview, changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().Equal("/");
@@ -141,7 +145,7 @@ public sealed class ShotPagesTests
 		ChangedFile[] changed = [new("M", "src/UI/Components/Features/Users/RoleChangeErrors.cs")];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+		ShotPages pages = ShotPages.Find(s_preview, changed, s_files.Keys, Read);
 
 		// Assert
 		pages.Routes.Should().Equal("/admin/users", "/users");
@@ -155,7 +159,48 @@ public sealed class ShotPagesTests
 		ChangedFile[] changed = [new("M", "src/UI/Components/Features/Themes/ThemeCookie.cs")];
 
 		// Act
-		ShotPages pages = ShotPages.Find(changed, s_files.Keys, Read);
+		ShotPages pages = ShotPages.Find(s_preview, changed, s_files.Keys, Read);
+
+		// Assert
+		pages.Routes.Should().Equal("/");
+	}
+
+	private static readonly PreviewSettings s_otherPreview = new("preview/Web.Preview", "src/Web/", FeaturesFolder: null);
+
+	private static readonly Dictionary<string, string> s_otherFiles = new(StringComparer.Ordinal)
+	{
+		["src/Web/Pages/Articles.razor"] = "@page \"/articles\"\n<h1>Articles</h1>\n",
+		["src/Web/Pages/Index.razor"] = "@page \"/\"\n",
+		["src/UI/Components/Features/Users/UsersPage.razor"] = "@page \"/admin/users\"\n",
+	};
+
+	// Another repository keeps its pages elsewhere: a page outside its pages folder isn't one of its pages.
+	[Fact]
+	public void Find_OtherPagesFolder_FindsItsPagesOnly()
+	{
+		// Arrange
+		ChangedFile[] changed =
+		[
+			new("M", "src/Web/Pages/Articles.razor"),
+			new("M", "src/UI/Components/Features/Users/UsersPage.razor"),
+		];
+
+		// Act
+		ShotPages pages = ShotPages.Find(s_otherPreview, changed, s_otherFiles.Keys, s_otherFiles.GetValueOrDefault);
+
+		// Assert
+		pages.Routes.Should().Equal("/articles");
+	}
+
+	// Without feature folders, a changed file that isn't a component can't be traced to a page.
+	[Fact]
+	public void Find_NoFeaturesFolderAndNoComponentChanged_ReturnsTheHomePage()
+	{
+		// Arrange
+		ChangedFile[] changed = [new("M", "src/Web/Services/ArticleService.cs")];
+
+		// Act
+		ShotPages pages = ShotPages.Find(s_otherPreview, changed, s_otherFiles.Keys, s_otherFiles.GetValueOrDefault);
 
 		// Assert
 		pages.Routes.Should().Equal("/");

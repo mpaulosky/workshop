@@ -3,7 +3,7 @@
 // File Name :     ShotListTests.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
@@ -19,7 +19,7 @@ public sealed class ShotListTests
 		// Arrange
 
 		// Act
-		IReadOnlyList<Shot> shots = ShotList.For(["/", "/profile"], ["blue", "rose"]);
+		IReadOnlyList<Shot> shots = ShotList.For(["/", "/profile"], ["blue", "rose"], alertRoutes: ["/admin/users"]);
 
 		// Assert
 		shots.Should().Equal(
@@ -41,7 +41,7 @@ public sealed class ShotListTests
 		// Arrange
 
 		// Act
-		IReadOnlyList<Shot> shots = ShotList.For(["/admin/users", "/"], ["blue"]);
+		IReadOnlyList<Shot> shots = ShotList.For(["/admin/users", "/"], ["blue"], alertRoutes: ["/admin/users"]);
 
 		// Assert
 		shots.Should().Equal(
@@ -58,4 +58,20 @@ public sealed class ShotListTests
 			new Shot("/admin/users", "dark", "blue", "admin-users-reload-failed-dark-blue.png", 1280, "reload-failed"),
 			new Shot("/admin/users", "dark", "blue", "admin-users-reload-failed-narrow-dark-blue.png", 390, "reload-failed"));
 	}
+
+	// Only the pages the repository names have alerts to click through to.
+	[Fact]
+	public void For_NoAlertRoutes_ShootsEachPageAsItLoadsOnly()
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<Shot> shots = ShotList.For(["/admin/users"], ["blue"], alertRoutes: []);
+
+		// Assert
+		shots.Should().Equal(
+			new Shot("/admin/users", "light", "blue", "admin-users-light-blue.png"),
+			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"));
+	}
+
 }

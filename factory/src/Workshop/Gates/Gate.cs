@@ -3,13 +3,14 @@
 // File Name :     Gate.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 
 using System.Globalization;
 using System.Text.RegularExpressions;
 
+using Workshop.Config;
 using Workshop.Issues;
 using Workshop.Jobs;
 using Workshop.Routing;
@@ -17,7 +18,7 @@ using Workshop.Routing;
 namespace Workshop.Gates;
 
 /// <summary>
-///   Gates a job (docs/plans/workshop.md, "Gate"): reads what intake said about it and <c>main</c>'s test count, judges
+///   Gates a job (factory/docs/workshop.md, "Gate"): reads what intake said about it and <c>main</c>'s test count, judges
 ///   its commits, writes the report to its folder, and pushes its branch only after a pass.
 /// </summary>
 /// <param name="git">Runs <c>git</c> for the baseline and the push.</param>
@@ -29,6 +30,7 @@ namespace Workshop.Gates;
 /// </param>
 /// <param name="folders">Where the jobs and <c>main</c>'s test count are kept.</param>
 /// <param name="time">The clock for the report.</param>
+/// <param name="settings">The line limit and the code and test folders; <see cref="GateSettings.Default" /> when left out.</param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -36,13 +38,13 @@ public sealed partial class Gate(
 	IReadOnlyList<string> protectedPaths,
 	IReadOnlyList<string> humanPaths,
 	JobFolders folders,
-	TimeProvider time)
+	TimeProvider time,
+	GateSettings? settings = null)
 {
+	private readonly GateSettings _settings = settings ?? GateSettings.Default;
+
 	private const double MinimumLineCoverage = 0.8;
-	private const int MaxLineWidth = 120;
 	private const int TabWidth = 2;
-	private const string CodeFolder = "src/";
-	private const string TestFolder = "tests/";
 
 	/// <summary>
 	///   Gates a job's worktree and writes the report, <c>gate.log</c> and <c>gate.md</c> to its folder. Every rule runs
@@ -152,7 +154,7 @@ public sealed partial class Gate(
 
 		failures.AddRange(CheckSnapshots(changed, job.Ui));
 
-		if (CheckLineLength(branch.Added) is GateFailure longLines)
+		if (CheckLineLength(branch.Added, _settings.MaxLineWidth) is GateFailure longLines)
 		{
 			failures.Add(longLines);
 		}
@@ -270,20 +272,20 @@ public sealed partial class Gate(
 			: Outcome<bool>.Ok(true);
 	}
 
-	private static GateFailure? CheckKind(JobKind? kind, IReadOnlyList<ChangedFile> changed)
+	private GateFailure? CheckKind(JobKind? kind, IReadOnlyList<ChangedFile> changed)
 	{
-		(string Folder, string Rule)? forbidden = kind switch
+		(IReadOnlyList<string> Folders, string Rule)? forbidden = kind switch
 		{
-			JobKind.Refactor => (TestFolder, "A refactor job changes no tests"),
-			JobKind.TestFix => (CodeFolder, "A test-fix job changes no app code"),
+			JobKind.Refactor => (_settings.Tests, "A refactor job changes no tests"),
+			JobKind.TestFix => (_settings.Code, "A test-fix job changes no app code"),
 			_ => null,
 		};
-		if (forbidden is not (string folder, string rule))
+		if (forbidden is not ({ } folders, string rule))
 		{
 			return null;
 		}
 
-		string[] paths = [.. changed.Select(file => file.Path).Where(path => path.StartsWith(folder, StringComparison.Ordinal))];
+		string[] paths = [.. changed.Select(file => file.Path).Where(path => GateSettings.Under(folders, path))];
 		return paths.Length == 0
 			? null
 			: new GateFailure("Gate.KindViolation", $"{rule}, but this one changed: {string.Join(", ", paths)}.");
@@ -313,18 +315,23 @@ public sealed partial class Gate(
 
 	// .editorconfig shows a tab as 2 columns, and the repository's lines stop at 120. Only the lines a branch adds are
 	// judged, so a file already over the limit doesn't hold back a job that leaves those lines alone.
-	private static GateFailure? CheckLineLength(IReadOnlyList<AddedLine> added)
+	private static GateFailure? CheckLineLength(IReadOnlyList<AddedLine> added, int maxLineWidth)
 	{
+		if (maxLineWidth == 0)
+		{
+			return null;
+		}
+
 		string[] tooLong = [.. added
 			.Where(line => IsCSharp(line.Path))
 			.Select(line => (Line: line, Width: line.Text.Sum(character => character == '\t' ? TabWidth : 1)))
-			.Where(measured => measured.Width > MaxLineWidth)
+			.Where(measured => measured.Width > maxLineWidth)
 			.Select(measured => $"{measured.Line.Path}:{measured.Line.Line} ({measured.Width})")];
 		return tooLong.Length == 0
 			? null
 			: new GateFailure(
 				"Gate.LongLine",
-				$"These added lines are over {MaxLineWidth} columns, counting a tab as {TabWidth}: "
+				$"These added lines are over {maxLineWidth} columns, counting a tab as {TabWidth}: "
 					+ $"{string.Join(", ", tooLong)}.");
 	}
 
@@ -338,9 +345,9 @@ public sealed partial class Gate(
 		return Path.GetFileName(path).Contains(marker, StringComparison.Ordinal);
 	}
 
-	private static GateFailure? CheckCoverage(string worktree, IReadOnlyList<ChangedFile> changed)
+	private GateFailure? CheckCoverage(string worktree, IReadOnlyList<ChangedFile> changed)
 	{
-		string[] code = [.. changed.Where(file => file.Status != "D" && file.Path.StartsWith(CodeFolder, StringComparison.Ordinal))
+		string[] code = [.. changed.Where(file => file.Status != "D" && GateSettings.Under(_settings.Code, file.Path))
 			.Select(file => file.Path)];
 		if (code.Length == 0)
 		{
@@ -375,23 +382,24 @@ public sealed partial class Gate(
 		return (int)Math.Floor(100.0 * lines.Covered / lines.Total);
 	}
 
-	// The first commit that changes src/ must come after one that changes tests/ alone or with other files, but not in
-	// the same commit: the tests are committed, and seen to fail, before the code that makes them pass.
-	private static GateFailure? CheckTestFirst(IReadOnlyList<BranchCommit> commits)
+	// The first commit that changes the code folders must come after one that changes a test folder, alone or with other
+	// files, but not in the same commit: the tests are committed, and seen to fail, before the code that makes them pass.
+	private GateFailure? CheckTestFirst(IReadOnlyList<BranchCommit> commits)
 	{
 		bool testsCommitted = false;
 		foreach (BranchCommit commit in commits)
 		{
-			if (commit.Paths.Any(path => path.StartsWith(CodeFolder, StringComparison.Ordinal)))
+			if (commit.Paths.Any(path => GateSettings.Under(_settings.Code, path)))
 			{
 				return testsCommitted
 					? null
 					: new GateFailure(
 						"Gate.NotTestFirst",
-						$"Commit {commit.Sha} changes src/ before any commit changes tests/; commit the tests first.");
+						$"Commit {commit.Sha} changes {string.Join(" or ", _settings.Code)} before any commit changes "
+							+ $"{string.Join(" or ", _settings.Tests)}; commit the tests first.");
 			}
 
-			testsCommitted |= commit.Paths.Any(path => path.StartsWith(TestFolder, StringComparison.Ordinal));
+			testsCommitted |= commit.Paths.Any(path => GateSettings.Under(_settings.Tests, path));
 		}
 
 		return null;

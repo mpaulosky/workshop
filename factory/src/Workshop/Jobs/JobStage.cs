@@ -3,14 +3,14 @@
 // File Name :     JobStage.cs
 // Company :       mpaulosky
 // Author :        mpaulosky
-// Solution Name : Auth0Management
+// Solution Name : Workshop
 // Project Name :  Workshop
 // =============================================
 
 namespace Workshop.Jobs;
 
 /// <summary>
-///   Where a job is in the pipeline (docs/plans/workshop.md, "The pipeline").
+///   Where a job is in the pipeline (factory/docs/workshop.md, "The pipeline").
 /// </summary>
 public enum JobStage
 {
