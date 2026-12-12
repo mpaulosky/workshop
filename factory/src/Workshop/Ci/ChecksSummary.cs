@@ -33,14 +33,16 @@ public static class ChecksSummary
 	{
 		StringBuilder summary = new();
 		AppendChecks(summary, Path.Combine(resultsFolder, "steps.tsv"));
+		IReadOnlyList<FlakyTest> flaky = FlakyTests.Read(resultsFolder);
 		IReadOnlyList<TestProject> projects = Directory.GetFiles(resultsFolder, "*.trx")
 			.Order(StringComparer.Ordinal)
-			.Select(TestProject.Read)
+			.Select(path => TestProject.Read(path, flaky))
 			.ToList();
 		if (projects.Count > 0)
 		{
 			summary.Append('\n');
 			AppendTests(summary, projects);
+			AppendFlaky(summary, projects);
 			AppendFailures(summary, projects);
 		}
 
@@ -76,6 +78,7 @@ public static class ChecksSummary
 			{
 				"passed" => "✅",
 				"failed" => "❌",
+				"flaky" => "⚠️",
 				"skipped" => "⏭️",
 				_ => "⏸️",
 			};
@@ -93,7 +96,7 @@ public static class ChecksSummary
 		summary.Append("| --- | --- | ---: | ---: | ---: | ---: |\n");
 		foreach (TestProject project in projects)
 		{
-			string icon = project.Failed > 0 ? "❌" : "✅";
+			string icon = project.Failed > 0 ? "❌" : project.Flaky.Count > 0 ? "⚠️" : "✅";
 			summary.Append(
 				CultureInfo.InvariantCulture,
 				$"| {icon} | {Cell(project.Name)} | {project.Passed} | {project.Failed} | {project.Skipped} | {Duration(project.Time)} |\n");
@@ -104,6 +107,26 @@ public static class ChecksSummary
 			CultureInfo.InvariantCulture,
 			$"| | **Total** | **{projects.Sum(project => project.Passed)}** | **{projects.Sum(project => project.Failed)}** | "
 			+ $"**{projects.Sum(project => project.Skipped)}** | **{Duration(total)}** |\n");
+	}
+
+	// A flaky test failed and then passed when rerun, so it counts as passed and doesn't fail the checks; it's listed
+	// for a person to fix.
+	private static void AppendFlaky(StringBuilder summary, IReadOnlyList<TestProject> projects)
+	{
+		List<(string Project, string Name)> flaky = projects
+			.SelectMany(project => project.Flaky.Select(name => (project.Name, name)))
+			.ToList();
+		if (flaky.Count == 0)
+		{
+			return;
+		}
+
+		summary.Append("\n### Flaky tests\n\nThese failed, then passed when rerun.\n");
+		foreach ((string project, string name) in flaky)
+		{
+			summary.Append(
+				CultureInfo.InvariantCulture, $"\n**{Cell(project)}** <code>{WebUtility.HtmlEncode(name)}</code>\n");
+		}
 	}
 
 	private static void AppendFailures(StringBuilder summary, IReadOnlyList<TestProject> projects)
@@ -169,26 +192,36 @@ public static class ChecksSummary
 	}
 
 	// One test project's TRX report, which xUnit writes as <project>.trx. A test that didn't pass and wasn't skipped
-	// (failed, timed out, aborted) counts as failed.
+	// (failed, timed out, aborted) counts as failed, unless flaky.tsv lists its method for the project: it then passed
+	// when rerun.
 	private sealed record TestProject(
-		string Name, int Passed, int Skipped, TimeSpan Time, IReadOnlyList<Failure> Failures)
+		string Name, int Passed, int Skipped, TimeSpan Time, IReadOnlyList<Failure> Failures, IReadOnlyList<string> Flaky)
 	{
 		public int Failed => Failures.Count;
 
-		private static readonly XNamespace Trx = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010";
+		private static readonly XNamespace Trx = TrxMethods.Namespace;
 
-		public static TestProject Read(string path)
+		public static TestProject Read(string path, IReadOnlyList<FlakyTest> flakyTests)
 		{
 			XElement run = XDocument.Load(path).Root
 				?? throw new InvalidDataException($"{path} has no root element.");
+			string name = Path.GetFileNameWithoutExtension(path);
+			HashSet<string> flakyMethods = flakyTests
+				.Where(test => test.Project == name)
+				.Select(test => test.Method)
+				.ToHashSet(StringComparer.Ordinal);
+			IReadOnlyDictionary<string, string> methods = TrxMethods.Read(run);
 			List<XElement> results = run.Descendants(Trx + "UnitTestResult").ToList();
+			List<XElement> flaky = results
+				.Where(result => TrxMethods.Failed(result) && flakyMethods.Contains(TrxMethods.Of(result, methods)))
+				.ToList();
 			XElement? times = run.Element(Trx + "Times");
 			TimeSpan time = times?.Attribute("start") is { } start && times.Attribute("finish") is { } finish
 				? DateTimeOffset.Parse(finish.Value, CultureInfo.InvariantCulture)
 					- DateTimeOffset.Parse(start.Value, CultureInfo.InvariantCulture)
 				: TimeSpan.Zero;
 			List<Failure> failures = results
-				.Where(result => (string?)result.Attribute("outcome") is not ("Passed" or "NotExecuted"))
+				.Where(result => TrxMethods.Failed(result) && !flaky.Contains(result))
 				.Select(result =>
 				{
 					XElement? error = result.Element(Trx + "Output")?.Element(Trx + "ErrorInfo");
@@ -199,11 +232,12 @@ public static class ChecksSummary
 				})
 				.ToList();
 			return new TestProject(
-				Path.GetFileNameWithoutExtension(path),
-				results.Count(result => (string?)result.Attribute("outcome") == "Passed"),
+				name,
+				results.Count(result => (string?)result.Attribute("outcome") == "Passed") + flaky.Count,
 				results.Count(result => (string?)result.Attribute("outcome") == "NotExecuted"),
 				time,
-				failures);
+				failures,
+				flaky.Select(result => (string?)result.Attribute("testName") ?? string.Empty).ToList());
 		}
 	}
 

@@ -5,4 +5,4 @@
 // Markdown lives in Workshop.Ci, where the tests cover it.
 using Workshop.Ci;
 
-return await new SummaryCli(Console.Error).RunAsync(args, CancellationToken.None).ConfigureAwait(false);
+return await new SummaryCli(Console.Out, Console.Error).RunAsync(args, CancellationToken.None).ConfigureAwait(false);

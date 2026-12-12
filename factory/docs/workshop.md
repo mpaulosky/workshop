@@ -140,6 +140,10 @@ visual snapshots.
 - `--locked-mode` needs `RestorePackagesWithLockFile` in `Directory.Build.props`.
 - The E2E tests' browser runs in Playwright's Docker image, so no machine installs browsers.
 - The gate fails when the number of tests that ran drops below `main`'s.
+- A test project whose tests fail reruns only those tests, once, without coverage. A test that passes then is flaky:
+  `checks.sh` names it, lists it in `TestResults/flaky.tsv` and the summary, and doesn't fail over it, so a flaky test
+  doesn't cost a job a Round. The gate lists it in `gate.json` as `flakyTests`, for a person to fix. A test that fails
+  again fails the checks as before.
 - `checks.sh` never rewrites files: no `--fix`, no snapshot accept.
 - `checks.sh` records each step's outcome and time and each test project's TRX report, and as it exits writes
   `TestResults/summary.md` with `factory/bin/summary.cs`, whatever the outcome and without changing its exit code. CI

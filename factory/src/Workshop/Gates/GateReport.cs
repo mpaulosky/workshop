@@ -26,6 +26,11 @@ namespace Workshop.Gates;
 ///   <see cref="Jobs.JobTrack.Workshop" /> job, whose Gate fails them, and <see langword="null" /> in a report written
 ///   before the Gate listed them.
 /// </param>
+/// <param name="FlakyTests">
+///   The tests that failed and then passed when <c>checks.sh</c> reran them, as <c>Project: Class.Method</c>, which
+///   don't fail the gate; none when no test did, and <see langword="null" /> in a report written before the Gate listed
+///   them.
+/// </param>
 public sealed record GateReport(
 	int Issue,
 	string Head,
@@ -33,4 +38,5 @@ public sealed record GateReport(
 	DateTimeOffset At,
 	IReadOnlyList<GateFailure> Failures,
 	IReadOnlyList<string>? HumanPaths,
-	IReadOnlyList<string>? ProtectedChanged = null);
+	IReadOnlyList<string>? ProtectedChanged = null,
+	IReadOnlyList<string>? FlakyTests = null);

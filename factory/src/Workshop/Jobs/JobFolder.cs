@@ -9,6 +9,7 @@
 
 using System.Globalization;
 
+using Workshop.Ci;
 using Workshop.Costs;
 using Workshop.Gates;
 using Workshop.Routing;
@@ -170,6 +171,17 @@ public sealed class JobFolder
 	{
 		string summary = System.IO.Path.Combine(Worktree, "TestResults", "summary.md");
 		return File.Exists(summary) ? File.ReadAllText(summary) : null;
+	}
+
+	/// <summary>
+	///   Reads the tests the checks reran and saw pass in the job's worktree, <c>TestResults/flaky.tsv</c>.
+	/// </summary>
+	/// <returns>Each flaky test as <c>Project: Class.Method</c>, or none when the checks listed none.</returns>
+	public IReadOnlyList<string> ReadFlakyTests()
+	{
+		return FlakyTests.Read(System.IO.Path.Combine(Worktree, "TestResults"))
+			.Select(test => $"{test.Project}: {test.Method}")
+			.ToList();
 	}
 
 	/// <summary>

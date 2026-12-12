@@ -182,6 +182,37 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_ChecksRanFlakyTests_PassesAndListsThemInTheReport()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(Worktree, "TestResults"));
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, "TestResults", "flaky.tsv"),
+			"UI.Tests.Unit\tUI.Tests.Unit.PageTests.Loads\nDomain.Tests.Unit\tDomain.Tests.Unit.ClockTests.Ticks\n",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+		Folder.ReadGate().Value!.FlakyTests.Should().Equal(
+			"UI.Tests.Unit: UI.Tests.Unit.PageTests.Loads", "Domain.Tests.Unit: Domain.Tests.Unit.ClockTests.Ticks");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_NoFlakyTests_ListsNoneInTheReport()
+	{
+		// Arrange
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.FlakyTests.Should().BeEmpty();
+	}
+
+	[Fact]
 	public async Task GateJobAsync_NoHumanPathsChanged_ListsNoneInTheReport()
 	{
 		// Arrange

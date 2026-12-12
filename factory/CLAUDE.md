@@ -23,6 +23,8 @@
   changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the branch adds that's
   over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file, line and width; lines already on `main`
   don't count. A protected or human path that starts with `**/` matches the root's file too, as in a `.gitignore`.
+  It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
+  failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
   failing; `/workshop` then escalates the job at Approve instead of spawning the approver.
   Code and tests are the folders in `gate.codeFolders` and `gate.testFolders` (`src/` and `tests/` without them), and
@@ -70,8 +72,11 @@
   `rounds/` too) and follow-ups. It only reads; an answer it can't read is listed under "Not counted".
 - `summary.cs <results folder>` writes `summary.md` there from `checks.sh`'s `steps.tsv` (outcome, milliseconds and
   name per step), the test projects' `*.trx` reports and `coverage/SummaryGithub.md`. It lists at most 30 failed tests,
-  with 5 stack-trace lines each. `checks.sh` runs its own copy from its `EXIT` trap, also under `--in`, and only warns
-  if it fails.
+  with 5 stack-trace lines each, and lists apart the flaky ones `flaky.tsv` names, counting them as passed.
+  `checks.sh` runs its own copy from its `EXIT` trap, also under `--in`, and only warns if it fails.
+  `summary.cs --failed <trx>` prints a TRX report's failed tests, one `Class.Method` a line, which `checks.sh` reruns
+  once when a test project fails (`FailedTests`); a test that passes then goes into `flaky.tsv` and doesn't fail the
+  checks.
 - `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page with no scripts (a card
   opens its panel through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's
   last part, or the checkout's folder). `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:<port>/`, by

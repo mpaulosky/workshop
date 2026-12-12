@@ -352,6 +352,37 @@ for line in "${runs[@]}"; do
 	pwsh "$playwright" install chromium
 done
 
+# A project whose tests failed reruns only its failed tests, once, without coverage. A test that passes then is
+# flaky: it's listed in flaky.tsv and the summary, and doesn't fail the checks. The rerun writes to its own folder and
+# its output to a log, printed only when a test fails again, so the summary and the gate's test count stay the first
+# run's. Either way a failure exits with the test run's own code.
+rerun_failed() {
+	local project="$1" name="$2" code="$3" rerun="$results/rerun" methods method
+	if ! methods="$(dotnet run "$summary_app" -- --failed "$results/$name.trx")" || [[ -z "$methods" ]]; then
+		echo "checks.sh: $name failed, and its TRX report names no failed test to rerun" >&2
+		exit "$code"
+	fi
+	local filters=()
+	while IFS= read -r method; do
+		filters+=(--filter-method "$method")
+	done <<<"$methods"
+	mkdir -p "$rerun"
+	printf '\n%s failed; rerunning its failed tests once:\n%s\n' "$name" "$methods"
+	code=0
+	dotnet test --project "$project" -c Release --no-build --results-directory "$rerun" \
+		--report-xunit-trx --report-xunit-trx-filename "$name.trx" "${filters[@]}" >"$rerun/$name.log" 2>&1 || code=$?
+	if ((code != 0)); then
+		cat "$rerun/$name.log"
+		echo "checks.sh: $name's failed tests failed again" >&2
+		exit "$code"
+	fi
+	while IFS= read -r method; do
+		printf '%s\t%s\n' "$name" "$method" >>"$results/flaky.tsv"
+	done <<<"$methods"
+	printf 'Flaky: they passed when rerun. Fix them:\n%s\n' "$methods"
+	end_step flaky
+}
+
 # One project at a time: `dotnet test --solution` can report zero tests while the project runs pass.
 # Each project writes its own Cobertura file, named after it, so no run overwrites another's; the
 # merged report below reads them all. Each also writes a TRX report, <Project>.trx, for the summary.
@@ -359,9 +390,13 @@ for line in "${runs[@]}"; do
 	IFS=$'\t' read -r tier needs project <<<"$line"
 	name="$(basename "$project" .csproj)"
 	step "dotnet test $name"
+	code=0
 	dotnet test --project "$project" -c Release --no-build --results-directory "$results" \
 		--coverage --coverage-output-format cobertura --coverage-output "$name.cobertura.xml" \
-		--report-xunit-trx --report-xunit-trx-filename "$name.trx"
+		--report-xunit-trx --report-xunit-trx-filename "$name.trx" || code=$?
+	if ((code != 0)); then
+		rerun_failed "$project" "$name" "$code"
+	fi
 done
 
 if ((${#runs[@]} == 0)); then
