@@ -48,4 +48,39 @@ public sealed class ProtectedPathsTests
 		// Assert
 		touched.Should().BeEmpty();
 	}
+
+	// A leading **/ is any number of folders, none included, as in a .gitignore: a file in the repository's root is as
+	// much a build setting as one in a project's folder.
+	[Theory]
+	[InlineData("Directory.Packages.props")]
+	[InlineData("src/Web/Directory.Build.props")]
+	[InlineData(".npmrc")]
+	[InlineData("src/Web/.npmrc")]
+	public void Touched_LeadingDoubleStar_MatchesTheRootAndAnyFolder(string path)
+	{
+		// Arrange
+		string[] patterns = ["**/Directory.*.props", "**/.npmrc"];
+
+		// Act
+		IReadOnlyList<string> touched = ProtectedPaths.Touched(patterns, [path]);
+
+		// Assert
+		touched.Should().Equal(path);
+	}
+
+	[Theory]
+	[InlineData("Directory.Packages.props.bak")]
+	[InlineData("src/Web/MyDirectory.Build.props")]
+	[InlineData("src/Web/x.npmrc")]
+	public void Touched_LeadingDoubleStar_MatchesOnlyAWholeFileName(string path)
+	{
+		// Arrange
+		string[] patterns = ["**/Directory.*.props", "**/.npmrc"];
+
+		// Act
+		IReadOnlyList<string> touched = ProtectedPaths.Touched(patterns, [path]);
+
+		// Assert
+		touched.Should().BeEmpty();
+	}
 }

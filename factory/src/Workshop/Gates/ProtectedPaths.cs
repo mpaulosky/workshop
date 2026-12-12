@@ -18,8 +18,10 @@ namespace Workshop.Gates;
 public static class ProtectedPaths
 {
 	/// <summary>
-	///   Returns the paths that match any pattern, in their given order. In a pattern, <c>**</c> matches anything, <c>*</c>
-	///   anything but <c>/</c>, and every other character itself, case-sensitively, as git compares paths.
+	///   Returns the paths that match any pattern, in their given order. In a pattern, <c>**/</c> matches any number of
+	///   folders, none included, as in a <c>.gitignore</c>, so <c>**/.npmrc</c> matches the root's too; any other
+	///   <c>**</c> matches anything, <c>*</c> anything but <c>/</c>, and every other character itself,
+	///   case-sensitively, as git compares paths.
 	/// </summary>
 	/// <param name="patterns">The protected patterns, such as <c>factory/**</c>.</param>
 	/// <param name="paths">Repository-relative paths with <c>/</c> separators.</param>
@@ -37,7 +39,13 @@ public static class ProtectedPaths
 		StringBuilder regex = new("^");
 		for (int i = 0; i < pattern.Length; i++)
 		{
-			if (pattern[i] == '*' && i + 1 < pattern.Length && pattern[i + 1] == '*')
+			bool doubleStar = pattern[i] == '*' && i + 1 < pattern.Length && pattern[i + 1] == '*';
+			if (doubleStar && (i == 0 || pattern[i - 1] == '/') && i + 2 < pattern.Length && pattern[i + 2] == '/')
+			{
+				regex.Append("(?:.*/)?");
+				i += 2;
+			}
+			else if (doubleStar)
 			{
 				regex.Append(".*");
 				i++;
