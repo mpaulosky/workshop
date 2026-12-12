@@ -41,6 +41,9 @@ Each seeded file starts basic, with comments saying what goes there. Fill them i
 | `CLAUDE.md`, `CONTEXT.md` | What the app is, its commands and gotchas, and its domain words. Keep the seeded Workshop sections. |
 | `docs/CODING_STANDARDS.md`, `.claude/rules/` | The coding rules, one file per subject, each with the `paths` it applies to. The agents read `.claude/rules/testing.md`. |
 | `factory/tests/Workshop.Tests.Repository/` | Tests of this repository's own config, agents and hooks. Add one for each rule a test can hold. |
+| `.github/workflows/ci.yml` | The one Checks job, running `factory/checks.sh --merge`. Its secrets (`TEST_ENV` in the `ci` environment, or delete both when the tests need none), its tools and services. Keep the job's name, `Checks`. |
+| `.github/dependabot.yml` | Each package ecosystem and folder Dependabot watches. |
+| `package.json`, `pnpm-workspace.yaml`, `.markdownlint-cli2.jsonc`, `.yamllint.yml` | The linters `checks.sh` runs, and their rules. Add `html-validate` to lint HTML. Run `pnpm install` after a change. |
 
 A repository whose rules already live elsewhere (`AGENTS.md`, `.github/instructions/`) points at them from `CLAUDE.md`
 and `docs/CODING_STANDARDS.md` rather than copying them.
@@ -49,9 +52,9 @@ and `docs/CODING_STANDARDS.md` rather than copying them.
 
 The UI and UX reviewers run a preview host: the app with made-up users and data, signing in whoever asks, on loopback
 only. With one, set `browser.preview` (`project`, `pagesFolder`, `featuresFolder`, `alertRoutes`) and
-`browser.palettes`. Without one, leave `browser.preview` out: `shoot.cs` prints `NONE` and `/workshop` skips the UX reviewer. Say in
-`factory/review.md` that the app has no `ui` Surface, so intake never flags it and the code reviewer reads every page
-change instead.
+`browser.palettes`. Without one, leave `browser.preview` out: `shoot.cs` prints `NONE` and `/workshop` skips the UX
+reviewer. Say in `factory/review.md` that the app has no `ui` Surface, so intake never flags it and the code reviewer
+reads every page change instead.
 
 ## 4. Set up GitHub
 
@@ -68,6 +71,14 @@ change instead.
 3. **Squash merging**, since `job.cs merge` squash-merges.
 4. **The pre-push hook**: `git config core.hooksPath .github/hooks`, so a push runs `factory/checks.sh`. `gate.cs`
    pushes through it too.
+5. **Releases**: each merge to `main` runs `release.yml`, which tags the next `vX.Y.Z`, publishes a Release and opens
+   a blog pull request (`docs/blogs/`) that merges itself. Give the `release` environment a `RELEASE_PR_PAT` secret: a
+   fine-grained token for this repository with read and write access to contents, pull requests and workflows. Without
+   it the blog pull request is opened with `GITHUB_TOKEN`, which starts no CI, so it never merges. An
+   `ANTHROPIC_API_KEY` secret adds an AI summary to each post. A `README.md` with `<!-- RELEASES_START -->` and
+   `<!-- RELEASES_END -->` gets a table of the Releases; label a pull request `semver:minor` or `semver:major` to bump
+   more than the patch number.
+6. **CodeQL**: `codeql.yml` scans C# and the workflows, so turn off CodeQL's default setup if it's on.
 
 ## 5. Check it, then merge it
 

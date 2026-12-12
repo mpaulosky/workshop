@@ -15,6 +15,12 @@ factory/CLAUDE.md
 factory/Directory.Build.props
 factory/Directory.Packages.props
 factory/checks.sh
+factory/release-docs-only.sh
+.github/workflows/release.yml
+.github/workflows/backfill-blog-posts.yml
+.github/workflows/codeql.yml
+.github/scripts/
+.github/hooks/pre-push
 .claude/agents/workshop-approver.md
 .claude/agents/workshop-builder.md
 .claude/agents/workshop-intake.md

@@ -1,0 +1,149 @@
+---
+name: CI
+
+# One job runs factory/checks.sh --merge, the checks the pre-push hook runs plus the slow tier, so CI
+# and a local run can't drift apart. Seeded by mpaulosky/workshop's apply.sh, and this repository's to
+# edit: its secrets, tools and services. Keep the job's name, Checks: the ruleset on main requires it.
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Lists a pull request's files.
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+  SHFMT_VERSION: "3.14.1"
+  SHFMT_SHA256: 76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Holds the test secrets (TEST_ENV). Create it with branch rules allowing main and
+    # refs/pull/*/merge, or delete this line and the Load test secrets step when the tests need none.
+    environment: ci
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/packages.lock.json', '**/Directory.Packages.props') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      # Node and pnpm, for a repository with a package.json.
+      - name: Setup Node.js
+        if: hashFiles('package.json') != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      # package.json's packageManager pins pnpm; corepack installs that version.
+      - name: Enable pnpm
+        if: hashFiles('package.json') != ''
+        run: corepack enable pnpm
+
+      # The linters checks.sh needs, at the versions the plan's machines use. shellcheck comes with the runner.
+      - name: Install linters
+        run: |
+          pipx install yamllint==1.38.0
+          pipx install zizmor==1.30.1
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/bin/shfmt" \
+            "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64"
+          echo "${SHFMT_SHA256}  $RUNNER_TEMP/bin/shfmt" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/shfmt"
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" actionlint
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # TEST_ENV holds NAME=value lines (the tests' settings and users). Each value is masked, then exported
+      # to the next step. Unset (before the secrets are added, and on Dependabot runs), it exports nothing.
+      - name: Load test secrets
+        env:
+          TEST_ENV: ${{ secrets.TEST_ENV }}
+        run: |
+          [ -n "$TEST_ENV" ] || exit 0
+          while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in '' | '#'*) continue ;; esac
+            name="${line%%=*}"
+            value="${line#*=}"
+            if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || [ "$name" = "$line" ]; then
+              echo "::error::TEST_ENV has a line that isn't NAME=value"
+              exit 1
+            fi
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done <<< "$TEST_ENV"
+
+      # A release blog pull request changes only generated documents, so it gets the lints without the build and tests,
+      # under the same required check. A listing that fails runs everything.
+      - name: Look for a release-documents-only pull request
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if files=$(gh api --paginate "repos/${REPOSITORY}/pulls/${PR_NUMBER}/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)') &&
+            bash factory/release-docs-only.sh <<< "$files"; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run checks
+        env:
+          DOCS_ONLY: ${{ steps.scope.outputs.docs_only }}
+        run: |
+          if [ "$DOCS_ONLY" = "true" ]; then
+            factory/checks.sh --docs
+          else
+            factory/checks.sh --merge
+          fi
+
+      # checks.sh's summary (each check, each test project, the failed tests and coverage), shown on the run's page.
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          summary=TestResults/summary.md
+          if [ -f "$summary" ]; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          # Each project's Cobertura file and the merged report in coverage/.
+          path: TestResults/
+          if-no-files-found: ignore

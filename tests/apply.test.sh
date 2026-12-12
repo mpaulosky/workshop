@@ -143,6 +143,17 @@ for owned in factory/bin/job.cs factory/src/Workshop/Workshop.csproj factory/che
 	factory/tests/Workshop.Tests.Repository/Agents/AgentFilesTests.cs; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
 done
+# The CI process: the parts every repository runs the same, owned; ci.yml and dependabot.yml, seeded below.
+for owned in .github/workflows/release.yml .github/workflows/backfill-blog-posts.yml .github/workflows/codeql.yml \
+	.github/scripts/release_post.cs .github/scripts/ReleasePost.cs .github/scripts/Directory.Packages.props \
+	.github/hooks/pre-push factory/release-docs-only.sh; do
+	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
+done
+check "the pre-push hook can run" test -x "$target/.github/hooks/pre-push"
+for seeded in .github/workflows/ci.yml .github/dependabot.yml .markdownlint-cli2.jsonc .yamllint.yml \
+	package.json pnpm-workspace.yaml pnpm-lock.yaml; do
+	check "seeds $seeded" cmp -s "$source_dir/seed/$seeded" "$target/$seeded"
+done
 for seeded in factory/triage.md factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj \
 	factory/tests/Workshop.Tests.Repository/Config/RepositoryConfigTests.cs; do
 	check "seeds $seeded" test -f "$target/$seeded"
