@@ -47,6 +47,16 @@ test-fix jobs, with a short kebab-case slug of the title. In later rounds, keep 
 
 A test the spec doesn't name needs a one-line reason in `build.md` (an edge case found while building, say).
 
+## Waiting for a command
+
+Run a build or a test in the foreground, with a timeout long enough for it. A long one may run in the background
+(Bash with `run_in_background`); then wait for the harness's notification that it ended, and read its output once it
+has. Never poll: no `until` or `while` loop around `pgrep`, `ps` or `sleep`. `pgrep -f` matches the loop's own command
+line, so such a loop never ends, and it outlives the job.
+
+Never write your `STATUS` line while a command you started is still running: wait for each one's notification first.
+The orchestrator stops you once you answer, and with you anything still running.
+
 ## Fix jobs
 
 A `fix` job's first test reproduces the bug. On top of the steps above (from the `diagnosing-bugs` skill):

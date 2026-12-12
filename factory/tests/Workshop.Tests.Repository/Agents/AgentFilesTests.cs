@@ -51,6 +51,24 @@ public sealed class AgentFilesTests
 		text.Should().Contain("`factory/jobs/<issue>/shots/shots.json`");
 	}
 
+	// A loop waiting on `pgrep -f` matches its own command line and never ends, so the builder waits only for the
+	// harness's notification, and never answers while a command it started still runs.
+	[Fact]
+	public void Instructions_Builder_ForbidsPollingLoopsAndSaysHowToWait()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = File.ReadAllText(path);
+
+		// Assert
+		text.Should().Contain("## Waiting for a command")
+			.And.Contain("in the foreground").And.Contain("`run_in_background`").And.Contain("notification")
+			.And.Contain("Never poll").And.Contain("`pgrep`").And.Contain("`sleep`")
+			.And.Contain("Never write your `STATUS` line while a command you started is still running");
+	}
+
 	// A person builds a manual job, so its spec may name the protected paths the builder may never touch. Every other
 	// job's spec still refuses them, and intake still rejects them.
 	[Theory]
