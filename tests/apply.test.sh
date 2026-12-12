@@ -84,22 +84,32 @@ fixture() {
 
 apply() { "$source_dir/apply.sh" "$@" 2>&1; }
 
+# Runs a command that must fail, and checks its output names why.
+refused() {
+	local name="$1" needle="$2" out
+	shift 2
+	if out="$("$@" 2>&1)"; then
+		fail "$name: it ran"
+	else
+		contains "$name" "$needle" "$out"
+	fi
+}
+
 # --- Refusals -------------------------------------------------------------------------------------------------------
 
 target="$(fixture refusals)"
 git -C "$target" switch -q main
-out="$(apply "$target")" && fail "applies on main" || contains "refuses main" "on main" "$out"
+refused "refuses main" "on main" apply "$target"
 git -C "$target" switch -q feature/1-workshop
 touch "$target/stray.txt"
-out="$(apply "$target")" && fail "applies to a dirty tree" || contains "refuses a dirty tree" "uncommitted" "$out"
+refused "refuses a dirty tree" "uncommitted" apply "$target"
 rm "$target/stray.txt"
 cp "$target/Demo.slnx" "$target/Other.slnx"
 git -C "$target" add Other.slnx && git -C "$target" commit -q -m other
-out="$(apply "$target")" && fail "picks one of two solutions" || contains "refuses two solutions" "--solution" "$out"
+refused "refuses two solutions" "--solution" apply "$target"
 git -C "$target" rm -q Demo.slnx Other.slnx && git -C "$target" commit -q -m none
-out="$(apply "$target")" && fail "applies without a solution" || contains "refuses no solution" "no .slnx" "$out"
-out="$("$source_dir/reapply.sh" "$target" 2>&1)" && fail "reapplies where it never applied" ||
-	contains "reapply refuses an unapplied repository" "apply.sh" "$out"
+refused "refuses no solution" "no .slnx" apply "$target"
+refused "reapply refuses an unapplied repository" "apply.sh" "$source_dir/reapply.sh" "$target"
 
 # --- Dry run --------------------------------------------------------------------------------------------------------
 
@@ -133,6 +143,12 @@ done
 for seeded in factory/triage.md factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj \
 	factory/tests/Workshop.Tests.Repository/Config/RepositoryConfigTests.cs; do
 	check "seeds $seeded" test -f "$target/$seeded"
+done
+check "seeds factory/review.md" test -f "$target/factory/review.md"
+# The owned agents and skills serve every repository, so what's specific to one app lives in its factory/review.md.
+for owned in "$target"/.claude/agents/workshop-*.md "$target"/.claude/skills/*/SKILL.md; do
+	check "${owned#"$target"/} names no app's specifics" \
+		bash -c '! grep -nE "Auth0|Management API|Admin policy|blazor\.md|Katherine|Margaret|Users and Roles" "$1"' _ "$owned"
 done
 check "leaves out the engine's build output" test ! -e "$target/factory/src/Workshop/obj"
 listed="$(dotnet sln "$target/Demo.slnx" list | tail -n +3)"

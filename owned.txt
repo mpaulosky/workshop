@@ -1,0 +1,28 @@
+# The files apply.sh copies over the target's own, on every apply. A line ending in / is a folder the target mirrors:
+# a file the Workshop no longer has is removed from it too. Lines starting with # and blank lines are skipped.
+
+factory/src/
+factory/bin/
+factory/docs/
+factory/tests/Workshop.Tests.Unit/
+factory/tests/Workshop.Tests.Repository/Agents/AgentFilesTests.cs
+factory/tests/Workshop.Tests.Repository/Agents/Frontmatter.cs
+factory/tests/Workshop.Tests.Repository/Agents/TriageSkillTests.cs
+factory/tests/Workshop.Tests.Repository/Agents/WorkshopSkillTests.cs
+factory/.editorconfig
+factory/tests/.editorconfig
+factory/ADOPTING.md
+factory/CLAUDE.md
+factory/Directory.Build.props
+factory/Directory.Packages.props
+factory/checks.sh
+.claude/agents/workshop-approver.md
+.claude/agents/workshop-builder.md
+.claude/agents/workshop-intake.md
+.claude/agents/workshop-reviewer-code.md
+.claude/agents/workshop-reviewer-security.md
+.claude/agents/workshop-reviewer-ui.md
+.claude/agents/workshop-reviewer-ux.md
+.claude/agents/workshop-spec-writer.md
+.claude/skills/triage/
+.claude/skills/workshop/

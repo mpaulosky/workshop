@@ -2,12 +2,26 @@
 # The repository's checks: everything CI would reject, run locally first.
 #
 #   factory/checks.sh          fast tier: lint, restore, build, format, fast test projects
-#   factory/checks.sh --merge  adds the slow tier: the test projects that start the AppHost
+#   factory/checks.sh --merge  adds the slow tier: the test projects that start the AppHost or drive a browser
 #   factory/checks.sh --docs   the lints only, for a pull request that changes only release documents
 #   factory/checks.sh --in DIR checks the tree at DIR (a job's worktree) with this copy of the checks
+#   factory/checks.sh --list   prints the solution and each test project's tier and needs, and runs nothing
 #
-# It never rewrites files: no --fix and no snapshot accept. Steps for things the repository
-# doesn't have yet (workflows, the solution, a test project) are skipped and say so.
+# Nothing here names the repository's projects: they come from its one .slnx at the root, each time it runs, so a
+# project added to the solution is checked without editing this file. A test project is one whose name contains
+# .Tests. Its package references decide the rest:
+#
+#   Aspire.Hosting.Testing         slow tier, needs Docker (it starts the AppHost)
+#   Microsoft.Playwright           slow tier; needs Docker when its code names Playwright's image
+#                                  (mcr.microsoft.com/playwright), and Playwright's Chromium otherwise
+#   Testcontainers.*               needs Docker, in whichever tier it is
+#
+# The lints run where the repository has them: Markdown and HTML when package.json lists markdownlint-cli2 and
+# html-validate, YAML when there's a .yamllint.yml, workflows when .github/workflows/ has any, and shell scripts when
+# git tracks any.
+#
+# It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
+# skipped and say so.
 #
 # Each step's outcome and time go to TestResults/steps.tsv, and each test project writes a TRX report there. As it
 # exits, it runs factory/bin/summary.cs, which turns them into TestResults/summary.md; CI shows that on the run's page.
@@ -18,15 +32,14 @@ tree="$(dirname "${BASH_SOURCE[0]}")/.."
 # This copy's summary.cs, like this copy's checks: --in DIR doesn't run DIR's own.
 summary_app="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bin/summary.cs"
 
-SOLUTION="Auth0Management.slnx"
-SLOW_TESTS=("AppHost.Tests.Integration" "UI.Tests.E2E")
-
 merge=false
 docs=false
+list=false
 while (($# > 0)); do
 	case "$1" in
 	--merge) merge=true ;;
 	--docs) docs=true ;;
+	--list) list=true ;;
 	--in)
 		if (($# < 2)); then
 			echo "checks.sh: --in needs a directory" >&2
@@ -36,26 +49,96 @@ while (($# > 0)); do
 		shift
 		;;
 	*)
-		echo "checks.sh: unknown argument '$1' (only --merge, --docs and --in DIR)" >&2
+		echo "checks.sh: unknown argument '$1' (only --merge, --docs, --list and --in DIR)" >&2
 		exit 2
 		;;
 	esac
 	shift
 done
+
 cd "$tree"
+
 # Under a git hook, git sets GIT_DIR (and GIT_INDEX_FILE in a linked worktree). A test that runs git in a temp folder
 # would inherit them and change this repository instead. From the tree, git finds the repository without them.
 # shellcheck disable=SC2046 # one variable name per word, on purpose
 unset $(git rev-parse --local-env-vars)
 
-missing=()
-for tool in git pnpm dotnet yamllint actionlint zizmor shellcheck shfmt; do
-	command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
-done
-if ((${#missing[@]} > 0)); then
-	echo "checks.sh: missing tools: ${missing[*]}" >&2
+# The solution: the one .slnx at the tree's root. None means there's no .NET code yet; several is a mistake.
+shopt -s nullglob
+solutions=(*.slnx)
+shopt -u nullglob
+if ((${#solutions[@]} > 1)); then
+	echo "checks.sh: more than one .slnx at the root (${solutions[*]}); keep one" >&2
 	exit 1
 fi
+solution="${solutions[0]:-}"
+
+# Whether a project's file references a package whose name starts with $2.
+references() { grep -q "Include=\"$2" "$1"; }
+
+# One line per test project in the solution: tier, needs (docker, chromium or -) and path, tab-separated.
+plan_tests() {
+	local project name tier needs folder
+	while IFS= read -r project; do
+		project="${project//\\//}"
+		name="$(basename "$project" .csproj)"
+		[[ "$name" == *.Tests* && -f "$project" ]] || continue
+		folder="$(dirname "$project")"
+		tier=fast
+		needs=-
+		if references "$project" Aspire.Hosting.Testing; then
+			tier=slow
+			needs=docker
+		elif references "$project" Microsoft.Playwright; then
+			tier=slow
+			if grep -rqs --include='*.cs' 'mcr.microsoft.com/playwright' "$folder"; then
+				needs=docker
+			else
+				needs=chromium
+			fi
+		fi
+		if references "$project" Testcontainers; then
+			needs=docker
+		fi
+		printf '%s\t%s\t%s\n' "$tier" "$needs" "$project"
+	done < <(dotnet sln "$solution" list | tail -n +3)
+}
+
+# Locked restore needs every project's packages.lock.json; a repository that doesn't keep them restores as it is.
+restore_mode() {
+	local project
+	while IFS= read -r project; do
+		project="${project//\\//}"
+		[[ -f "$(dirname "$project")/packages.lock.json" ]] || {
+			echo plain
+			return
+		}
+	done < <(dotnet sln "$solution" list | tail -n +3)
+	echo locked
+}
+
+if [[ "$list" == true ]]; then
+	if [[ -z "$solution" ]]; then
+		echo "solution	-"
+		exit 0
+	fi
+	printf 'solution\t%s\n' "$solution"
+	printf 'restore\t%s\n' "$(restore_mode)"
+	plan_tests
+	exit 0
+fi
+
+# A tool is needed only by a step that runs.
+need() {
+	local tool
+	for tool in "$@"; do
+		if ! command -v "$tool" >/dev/null 2>&1; then
+			echo "checks.sh: missing tool: $tool" >&2
+			exit 1
+		fi
+	done
+}
+need git
 
 # TestResults/ is gitignored and holds only this run's output.
 results="$PWD/TestResults"
@@ -129,29 +212,45 @@ trap finish EXIT
 # Tracked and new (not ignored) files, so a check run before a commit sees new files too.
 list_files() { git ls-files --cached --others --exclude-standard -- "$@" 2>/dev/null; }
 
-step "pnpm install"
-pnpm install --frozen-lockfile
+# The repository's Node tools, when it has any.
+dev_dependency() { [[ -f package.json ]] && jq -e --arg name "$1" '.devDependencies[$name] // .dependencies[$name]' package.json >/dev/null; }
+
+if [[ -f package.json ]]; then
+	need pnpm jq
+	step "pnpm install"
+	pnpm install --frozen-lockfile
+fi
 
 # Lint the repository's own files only: a glob would also reach gitignored output, such as the
 # coverage report's Markdown in TestResults/.
 mapfile -t markdown_files < <(list_files '*.md')
-step "Markdown"
-pnpm exec markdownlint-cli2 "${markdown_files[@]}"
+if dev_dependency markdownlint-cli2 && ((${#markdown_files[@]} > 0)); then
+	step "Markdown"
+	pnpm exec markdownlint-cli2 "${markdown_files[@]}"
+else
+	skip "Markdown (no markdownlint-cli2 in package.json, or no Markdown)"
+fi
 
 mapfile -t html_files < <(list_files '*.html')
-if ((${#html_files[@]} > 0)); then
+if dev_dependency html-validate && ((${#html_files[@]} > 0)); then
 	step "HTML"
 	pnpm exec html-validate "${html_files[@]}"
 else
-	skip "HTML (none)"
+	skip "HTML (no html-validate in package.json, or no HTML)"
 fi
 
 mapfile -t yaml_files < <(list_files '*.yml' '*.yaml')
-step "YAML"
-yamllint -c .yamllint.yml --strict "${yaml_files[@]}"
+if [[ -f .yamllint.yml ]] && ((${#yaml_files[@]} > 0)); then
+	need yamllint
+	step "YAML"
+	yamllint -c .yamllint.yml --strict "${yaml_files[@]}"
+else
+	skip "YAML (no .yamllint.yml, or no YAML)"
+fi
 
 mapfile -t workflows < <(list_files '.github/workflows/*.yml' '.github/workflows/*.yaml')
 if ((${#workflows[@]} > 0)); then
+	need actionlint zizmor
 	step "Workflows"
 	actionlint "${workflows[@]}"
 	zizmor --offline --min-severity medium .github/
@@ -162,6 +261,7 @@ fi
 # Shell scripts: *.sh files and the git hooks, which have no extension.
 mapfile -t shell_files < <(list_files '*.sh' '.github/hooks/*')
 if ((${#shell_files[@]} > 0)); then
+	need shellcheck shfmt
 	step "Shell"
 	shellcheck "${shell_files[@]}"
 	shfmt -d "${shell_files[@]}"
@@ -175,11 +275,12 @@ if [[ "$docs" == true ]]; then
 	exit 0
 fi
 
-if [[ ! -f "$SOLUTION" ]]; then
-	skip ".NET restore, build, format and tests ($SOLUTION doesn't exist yet)"
+if [[ -z "$solution" ]]; then
+	skip ".NET restore, build, format and tests (no .slnx at the root yet)"
 	printf '\nAll checks passed.\n'
 	exit 0
 fi
+need dotnet
 
 # Building the AppHost needs the Aspire CLI: `aspire` on PATH, or `dnx` (in the .NET SDK's folder) so the build can
 # run `dnx aspire.cli`. Without either it fails with ASPIRE009, so put the SDK's folder on PATH when dnx isn't there.
@@ -188,21 +289,39 @@ if ! command -v aspire >/dev/null 2>&1 && ! command -v dnx >/dev/null 2>&1; then
 	export PATH
 fi
 
-# The E2E tests drive a browser in Playwright's Docker image, so every machine renders the same pixels.
-if [[ "$merge" == true ]]; then
+# The test projects this run takes: the fast tier always, the slow tier with --merge.
+mapfile -t plan < <(plan_tests)
+runs=()
+for line in "${plan[@]}"; do
+	IFS=$'\t' read -r tier needs project <<<"$line"
+	if [[ "$tier" == slow && "$merge" != true ]]; then
+		skip "$(basename "$project" .csproj) (slow tier, runs with --merge)"
+		continue
+	fi
+	runs+=("$line")
+done
+
+if grep -q $'\tdocker\t' <<<"$(printf '%s\n' "${runs[@]}")"; then
 	step "Docker"
 	if ! docker info >/dev/null 2>&1; then
-		echo "checks.sh: --merge needs a running Docker for the E2E tests' browser" >&2
+		echo "checks.sh: these tests need a running Docker:" >&2
+		printf '%s\n' "${runs[@]}" | awk -F'\t' '$2 == "docker" { print "  " $3 }' >&2
 		exit 1
 	fi
 fi
 
 step "dotnet restore"
-dotnet restore "$SOLUTION" --locked-mode
-dotnet tool restore
+if [[ "$(restore_mode)" == locked ]]; then
+	dotnet restore "$solution" --locked-mode
+else
+	dotnet restore "$solution"
+fi
+if [[ -f dotnet-tools.json || -f .config/dotnet-tools.json ]]; then
+	dotnet tool restore
+fi
 
 step "dotnet build"
-dotnet build "$SOLUTION" -c Release --no-restore -warnaserror -p:UseSharedCompilation=false
+dotnet build "$solution" -c Release --no-restore -warnaserror -p:UseSharedCompilation=false
 
 # The Workshop's scripts are file-based apps outside the solution, so they're built on their own.
 for script in factory/bin/*.cs; do
@@ -213,36 +332,39 @@ for script in factory/bin/*.cs; do
 done
 
 step "dotnet format"
-dotnet format "$SOLUTION" --verify-no-changes --no-restore
+dotnet format "$solution" --verify-no-changes --no-restore
 
-is_slow() {
-	local name="$1" slow
-	for slow in "${SLOW_TESTS[@]}"; do
-		[[ "$name" == "$slow" ]] && return 0
-	done
-	return 1
-}
+# A browser test without Playwright's Docker image needs Playwright's Chromium, which the built project's own script
+# installs.
+for line in "${runs[@]}"; do
+	IFS=$'\t' read -r tier needs project <<<"$line"
+	[[ "$needs" == chromium ]] || continue
+	name="$(basename "$project" .csproj)"
+	step "Playwright Chromium for $name"
+	playwright="$(find "$(dirname "$project")/bin/Release" -name playwright.ps1 -print -quit 2>/dev/null || true)"
+	if [[ -z "$playwright" ]]; then
+		echo "checks.sh: no playwright.ps1 under $(dirname "$project")/bin/Release" >&2
+		exit 1
+	fi
+	need pwsh
+	pwsh "$playwright" install chromium
+done
 
 # One project at a time: `dotnet test --solution` can report zero tests while the project runs pass.
 # Each project writes its own Cobertura file, named after it, so no run overwrites another's; the
 # merged report below reads them all. Each also writes a TRX report, <Project>.trx, for the summary.
-ran=0
-for project in tests/*/*.csproj factory/tests/*/*.csproj; do
-	[[ -f "$project" ]] || continue
+for line in "${runs[@]}"; do
+	IFS=$'\t' read -r tier needs project <<<"$line"
 	name="$(basename "$project" .csproj)"
-	if is_slow "$name" && [[ "$merge" != true ]]; then
-		skip "$name (slow tier, runs with --merge)"
-		continue
-	fi
 	step "dotnet test $name"
 	dotnet test --project "$project" -c Release --no-build --results-directory "$results" \
 		--coverage --coverage-output-format cobertura --coverage-output "$name.cobertura.xml" \
 		--report-xunit-trx --report-xunit-trx-filename "$name.trx"
-	ran=$((ran + 1))
 done
-if ((ran == 0)); then
-	skip "tests (no test projects under tests/ or factory/tests/)"
-else
+
+if ((${#runs[@]} == 0)); then
+	skip "tests (no test projects in $solution)"
+elif grep -qs reportgenerator dotnet-tools.json .config/dotnet-tools.json; then
 	step "Coverage (merged)"
 	# Only hand-written code counts: test assemblies, the AppHost (orchestration, no logic) and generated code under
 	# obj/ (such as the JSON source generator's) are left out.
@@ -254,6 +376,8 @@ else
 		"-filefilters:-**/obj/**" \
 		-verbosity:Warning
 	sed -n '1,/^$/p' "$results/coverage/Summary.txt"
+else
+	skip "merged coverage (no reportgenerator in the tool manifest)"
 fi
 
 printf '\nAll checks passed.\n'

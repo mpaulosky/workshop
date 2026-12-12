@@ -16,17 +16,42 @@ Issue numbers in old commit messages point there.
 | `factory/tests/Workshop.Tests.Unit/` | The engine's tests |
 | `.claude/agents/workshop-*.md` | The agents |
 | `.claude/skills/workshop/`, `.claude/skills/triage/` | The `/workshop` orchestrator and `/triage` |
-| `factory/config.json`, `factory/checks.sh`, `factory/triage.md`, `factory/tests/Workshop.Tests.Repository/` | A repository's own parts, as Auth0-Management has them |
+| `factory/checks.sh` | The Checks, read from the repository's `.slnx` each run |
+| `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md` and its repository tests |
+| `owned.txt` | The files `apply.sh` copies over a repository's on every apply |
+| `apply.sh`, `reapply.sh` | Apply the Workshop to a repository, or bring one up to this version |
+| `tests/apply.test.sh` | Their tests, on made-up repositories |
 
-A repository gets the Workshop by having it applied: the engine, the orchestrator and the shared agents are the same
-bytes everywhere, and each repository keeps its own settings, checks and reviewer checklists. Until `apply.sh` lands
-(mpaulosky/Auth0-Management#588), `factory/ADOPTING.md` describes the port by hand.
+## Applying it to a repository
+
+From a clone of this repository checked out at a Release tag, with the target on a branch and its tree clean:
+
+```bash
+git -C ~/github/workshop checkout v0.2.0
+~/github/workshop/apply.sh --dry-run ~/github/MyRepo   # what it would do
+~/github/workshop/apply.sh ~/github/MyRepo             # do it, then review and commit on the branch
+~/github/workshop/reapply.sh ~/github/MyRepo           # later: bring it up to the checked-out version
+```
+
+- The files in `owned.txt` are the same bytes in every repository: `apply.sh` copies them over the target's and removes
+  the ones the Workshop no longer has. Change them here, not there.
+- The files in `seed/` are written only where the target has none, so the target's edits stay. `factory/review.md`
+  holds what the agents check in that one app: its out-of-scope requests, security rules, preview host and styling.
+- What's specific to the target comes from its one `.slnx` (name another with `--solution`): the Gate's code and test
+  folders (a project whose name contains `Test` is on the test side), and the solution file, which it protects.
+  `checks.sh` reads the solution's test projects each run: one that starts the AppHost or drives a browser is in the
+  slow tier, and one that uses Testcontainers or the Playwright image needs Docker.
+- `factory/workshop.json` records the version and commit applied. Only `apply.sh` writes it.
+
+`apply.sh` ends by listing what's left for a person: commit the result, fill `humanPaths` and `factory/review.md`, run
+`factory/checks.sh` once, and create the labels.
 
 ## Building and testing
 
 ```bash
 dotnet build Workshop.slnx
 dotnet test --project factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj
+tests/apply.test.sh          # apply.sh on made-up repositories; --full also runs their checks.sh (minutes)
 ```
 
 ## Releases
