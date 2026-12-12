@@ -214,6 +214,7 @@ if ((human_paths == 0)); then
 fi
 cat <<'DONE'
   - Fill factory/review.md: what the agents check in this app (out of scope, security, preview host, styling).
+  - Flesh out the seeded CLAUDE.md, CONTEXT.md, docs/CODING_STANDARDS.md and .claude/rules/testing.md.
   - Run factory/checks.sh: its first restore writes Workshop.Tests.Repository's packages.lock.json.
   - Create the labels in factory/config.json's labels, for example: gh label create workshop
   - When another repository's board already uses port 5090, set dashboard.port in factory/config.json.

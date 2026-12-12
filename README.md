@@ -17,7 +17,7 @@ Issue numbers in old commit messages point there.
 | `.claude/agents/workshop-*.md` | The agents |
 | `.claude/skills/workshop/`, `.claude/skills/triage/` | The `/workshop` orchestrator and `/triage` |
 | `factory/checks.sh` | The Checks, read from the repository's `.slnx` each run |
-| `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md` and its repository tests |
+| `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, and a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md` |
 | `owned.txt` | The files `apply.sh` copies over a repository's on every apply |
 | `apply.sh`, `reapply.sh` | Apply the Workshop to a repository, or bring one up to this version |
 | `tests/apply.test.sh` | Their tests, on made-up repositories |
