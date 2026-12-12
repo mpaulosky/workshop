@@ -375,6 +375,23 @@ touch "$work/upd-label-dropped"
 refused "update fails when the label doesn't stick" "manual-run" update "$target"
 equals "update opens no pull request without the label" "" "$(update_log | grep '^pr create' || true)"
 
+# The workflow runs the repository's own copy of the script, which reapply.sh replaces while bash is still reading it:
+# a Release that changes the script must not leave the run reading the old file's offsets in the new one.
+update_reset
+git -C "$work/upstream" switch -q -c longer v9.9.9
+{
+	head -n 1 "$work/upstream/.github/scripts/workshop_update.sh"
+	for i in $(seq 1 60); do echo "# A line this Release adds, $i, so every offset in the script moves."; done
+	tail -n +2 "$work/upstream/.github/scripts/workshop_update.sh"
+} >"$work/longer.sh"
+cp "$work/longer.sh" "$work/upstream/.github/scripts/workshop_update.sh"
+git -C "$work/upstream" commit -q -am longer && git -C "$work/upstream" tag v9.9.10
+echo v9.9.10 >"$work/upd-tag"
+out="$(cd "$target" && PATH="$work/update-bin:$PATH" .github/scripts/workshop_update.sh 2>&1)" ||
+	fail "update survives reapply.sh replacing it: it failed:"$'\n'"$out"
+contains "update survives reapply.sh replacing it" \
+	"pr create --base main --head chore/41-reapply-workshop --title chore(workshop): Reapply the Workshop v9.9.10" "$(update_log)"
+
 update_reset
 touch "$target/stray.txt"
 refused "update fails when reapply.sh refuses" "uncommitted" update "$target"
