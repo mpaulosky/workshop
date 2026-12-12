@@ -150,7 +150,7 @@ done
 check "seeds factory/review.md" test -f "$target/factory/review.md"
 # A repository's rules start from the seeded CLAUDE.md, CONTEXT.md and docs/CODING_STANDARDS.md, which it then
 # fleshes out; one it already has stays its own.
-for seeded in CLAUDE.md docs/CODING_STANDARDS.md; do
+for seeded in CLAUDE.md docs/CODING_STANDARDS.md .claude/rules/testing.md; do
 	check "seeds $seeded" cmp -s "$source_dir/seed/$seeded" "$target/$seeded"
 done
 contains "keeps the repository's own CONTEXT.md" "The demo app's own words." "$(cat "$target/CONTEXT.md")"
