@@ -30,6 +30,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 	private const string Usage = """
 		usage: job new <issue> <title> [--manual]
 		       job move <issue> <stage> [--note <text>]
+		       job move <issue> build --conflict [--note <text>]
 		       job show <issue>
 		       job list
 		       job queue
@@ -57,6 +58,10 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 				await MoveAsync(number, stage, null, cancellationToken).ConfigureAwait(false),
 			["move", string issue, string stage, "--note", string note] when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, stage, note, cancellationToken).ConfigureAwait(false),
+			["move", string issue, "build", "--conflict"] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", null, cancellationToken, conflict: true).ConfigureAwait(false),
+			["move", string issue, "build", "--conflict", "--note", string note] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", note, cancellationToken, conflict: true).ConfigureAwait(false),
 			["show", string issue] when TryParseIssue(issue, out int number) =>
 				Print(pipeline.Find(number), job => JsonSerializer.Serialize(job, WorkshopJson.Default.Job)),
 			["list"] => Print(Outcome<IReadOnlyList<Job>>.Ok(pipeline.List()), ListLines),
@@ -76,7 +81,12 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out issue) && issue > 0;
 	}
 
-	private async Task<int> MoveAsync(int issue, string stageName, string? note, CancellationToken cancellationToken)
+	private async Task<int> MoveAsync(
+		int issue,
+		string stageName,
+		string? note,
+		CancellationToken cancellationToken,
+		bool conflict = false)
 	{
 		// Enum.TryParse also accepts numbers, which would let "3" name a stage.
 		if (!Enum.TryParse(stageName, ignoreCase: true, out JobStage stage) || char.IsDigit(stageName[0]))
@@ -84,7 +94,9 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 			return Refuse("Job.UnknownStage", $"There's no stage called '{stageName}'.");
 		}
 
-		return Print(await pipeline.MoveAsync(issue, stage, note, cancellationToken).ConfigureAwait(false), _ => null);
+		return Print(
+			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict).ConfigureAwait(false),
+			_ => null);
 	}
 
 	private static string? ListLines(IReadOnlyList<Job> jobs)

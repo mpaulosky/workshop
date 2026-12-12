@@ -35,7 +35,10 @@ script, prompt and config file here is written from scratch, and none of its fil
    pushing it, waits for CI and squash-merges; ESCALATE marks the PR ready and labels the issue `workshop:needs-human`.
 
 A job gets three build rounds, counting the first: after the third, a failed gate, review or approval escalates it
-instead of sending it back. Each time a person sends an escalated job back, it gets one more round. State lives in `factory/jobs/<job-id>/` (gitignored), so
+instead of sending it back. Each time a person sends an escalated job back, it gets one more round. A job sent back
+because its branch conflicts with `main` (`job.cs move <n> build --conflict`) keeps its round: its work wasn't wrong,
+`main` moved under it. Those send-backs have their own cap, as many as the rounds, after which `job.cs` refuses with
+`Job.ConflictsExhausted` and the job escalates. State lives in `factory/jobs/<job-id>/` (gitignored), so
 a new session resumes every job from its stage. `/workshop run` drains the queue; `/workshop manual <n>` takes a job a
 person builds through the same stages (see "The manual track"); `/workshop <anything>` answers questions, passes
 feedback to an escalated job, or files a new issue.

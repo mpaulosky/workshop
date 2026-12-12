@@ -105,8 +105,14 @@ public sealed class Pipeline(
 	/// <param name="stage">The stage to move to.</param>
 	/// <param name="note">Why, kept in the job's history.</param>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
+	/// <param name="conflict">A move back to Build for a conflict with <c>main</c>, which keeps the round.</param>
 	/// <returns>The moved job, or why it didn't move: the job left as it was.</returns>
-	public async Task<Outcome<Job>> MoveAsync(int issue, JobStage stage, string? note, CancellationToken cancellationToken)
+	public async Task<Outcome<Job>> MoveAsync(
+		int issue,
+		JobStage stage,
+		string? note,
+		CancellationToken cancellationToken,
+		bool conflict = false)
 	{
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
 		if (loaded.Value is not Job job)
@@ -114,7 +120,7 @@ public sealed class Pipeline(
 			return loaded;
 		}
 
-		Outcome<Job> moved = job.MoveTo(stage, config.MaxBuildRounds, time.GetUtcNow(), note);
+		Outcome<Job> moved = job.MoveTo(stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict);
 		if (moved.Value is not Job next)
 		{
 			return moved;
@@ -129,8 +135,9 @@ public sealed class Pipeline(
 			return Fail<Job>(labelled.ErrorCode, labelled.Message);
 		}
 
-		// Each move back to Build ends a round: keep that round's answers before the next round's overwrite them.
-		if (next.Stage == JobStage.Build && job.Round > 0)
+		// Each move back to Build ends a round: keep that round's answers before the next round's overwrite them. A
+		// conflict keeps the round, so its answers stay, and the round's next reviews replace them.
+		if (next.Stage == JobStage.Build && next.Round > job.Round && job.Round > 0)
 		{
 			folders.For(issue).ArchiveRound(job.Round);
 		}

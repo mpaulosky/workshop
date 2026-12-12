@@ -114,8 +114,10 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
 1. Bring in `main`, which another job's merge may have moved: `git fetch origin main`, `git pull --ff-only`, refresh
    the baseline as in step 0, then `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict:
-   `git -C .worktrees/<n> merge --abort`, then `job.cs move <n> build --note "conflicts with main"` and go to step 4,
-   telling the builder to merge `origin/main` and resolve it.
+   `git -C .worktrees/<n> merge --abort`, then `job.cs move <n> build --conflict --note "conflicts with main"` and go
+   to step 4, telling the builder to merge `origin/main` and resolve it. `--conflict` keeps the job's Round, since
+   `main` moved under it. When that move is refused with `Job.ConflictsExhausted`, `job.cs move <n> escalated --note
+   "conflicts with main again"` and stop.
 2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass.
 3. `FAIL`: `job.cs move <n> build --note "gate failed"` and go to step 4 with `gate.json`'s failures. When that move is
    refused with `Job.RoundsExhausted`, `job.cs move <n> escalated --note "gate still failing after the last round"` and
@@ -174,7 +176,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 4. `approve`:
    1. Bring the branch up to date: `git fetch origin main`, refresh the baseline as in step 0, then
       `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict: `git -C .worktrees/<n> merge --abort`, then
-      `job.cs move <n> build --note "conflicts with main"` and go to step 4.
+      `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1 (escalate on
+      `Job.ConflictsExhausted`).
    2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). A failure:
       `job.cs move <n> build --note "merge gate failed"` and go to step 4.
    3. `job.cs merge <n>`. While it refuses with `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait
@@ -270,11 +273,11 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
 
 - Its person builds it, so never spawn `workshop-builder` for it. Wherever steps 5 to 7 move a job back to Build and go
   to step 4 (a conflict with `main`, a failed gate or merge gate, a failed `shoot.cs`, review findings, the approver's
-  `changes`, failed checks), make the same `job.cs move <n> build --note "..."`, save what the builder would have had
+  `changes`, failed checks), make the same `job.cs move <n> build ...` (with `--conflict` for a conflict), save what the builder would have had
   (`gate.json`'s failures, the findings, the `mustFix`, the logs) to `factory/jobs/<n>/feedback.md`, and report it.
   Stop.
-  The job parks at Build until the person runs `/workshop manual <n> ready` again. `Job.RoundsExhausted` escalates it
-  as for any job.
+  The job parks at Build until the person runs `/workshop manual <n> ready` again. `Job.RoundsExhausted` and
+  `Job.ConflictsExhausted` escalate it as for any job.
 - Step 7.1: tell the approver `This is a manual job: a person built it, and the Manual Gate lists the protected paths
   it changed instead of failing them.` Its verdict is advisory: a manual job never merges on `approve`. On `changes`,
   park the job as above. On `approve` or `escalate`, run step 7.3 (`job.cs move <n> escalated --note "<reason>"`, the
