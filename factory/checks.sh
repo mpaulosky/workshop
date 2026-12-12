@@ -14,7 +14,7 @@
 #   Aspire.Hosting.Testing         slow tier, needs Docker (it starts the AppHost)
 #   Microsoft.Playwright           slow tier; needs Docker when its code names Playwright's image
 #                                  (mcr.microsoft.com/playwright), and Playwright's Chromium otherwise
-#   Testcontainers.*               needs Docker, in whichever tier it is
+#   Testcontainers.*               needs Docker, in whichever tier it is, besides what the others need
 #
 # The lints run where the repository has them: Markdown and HTML when package.json lists markdownlint-cli2 and
 # html-validate, YAML when there's a .yamllint.yml, workflows when .github/workflows/ has any, and shell scripts when
@@ -76,7 +76,8 @@ solution="${solutions[0]:-}"
 # Whether a project's file references a package whose name starts with $2.
 references() { grep -q "Include=\"$2" "$1"; }
 
-# One line per test project in the solution: tier, needs (docker, chromium or -) and path, tab-separated.
+# One line per test project in the solution: tier, needs (chromium, docker, both as chromium,docker, or -) and path,
+# tab-separated.
 plan_tests() {
 	local project name tier needs folder
 	while IFS= read -r project; do
@@ -97,8 +98,9 @@ plan_tests() {
 				needs=chromium
 			fi
 		fi
-		if references "$project" Testcontainers; then
-			needs=docker
+		if references "$project" Testcontainers && [[ "$needs" != docker ]]; then
+			needs="${needs/#-/}"
+			needs="${needs:+$needs,}docker"
 		fi
 		printf '%s\t%s\t%s\n' "$tier" "$needs" "$project"
 	done < <(dotnet sln "$solution" list | tail -n +3)
@@ -301,11 +303,11 @@ for line in "${plan[@]}"; do
 	runs+=("$line")
 done
 
-if grep -q $'\tdocker\t' <<<"$(printf '%s\n' "${runs[@]}")"; then
+if printf '%s\n' "${runs[@]}" | awk -F'\t' '$2 ~ /(^|,)docker$/ { found = 1 } END { exit !found }'; then
 	step "Docker"
 	if ! docker info >/dev/null 2>&1; then
 		echo "checks.sh: these tests need a running Docker:" >&2
-		printf '%s\n' "${runs[@]}" | awk -F'\t' '$2 == "docker" { print "  " $3 }' >&2
+		printf '%s\n' "${runs[@]}" | awk -F'\t' '$2 ~ /(^|,)docker$/ { print "  " $3 }' >&2
 		exit 1
 	fi
 fi
@@ -338,7 +340,7 @@ dotnet format "$solution" --verify-no-changes --no-restore
 # installs.
 for line in "${runs[@]}"; do
 	IFS=$'\t' read -r tier needs project <<<"$line"
-	[[ "$needs" == chromium ]] || continue
+	[[ "$needs" == chromium* ]] || continue
 	name="$(basename "$project" .csproj)"
 	step "Playwright Chromium for $name"
 	playwright="$(find "$(dirname "$project")/bin/Release" -name playwright.ps1 -print -quit 2>/dev/null || true)"
