@@ -147,6 +147,7 @@ config="$target/factory/config.json"
 equals "code folders come from the solution" '["src/"]' "$(jq -c '.gate.codeFolders' "$config")"
 equals "test folders come from the solution" '["tests/","testutils/"]' "$(jq -c '.gate.testFolders' "$config")"
 equals "a person fills humanPaths" '[]' "$(jq -c '.humanPaths' "$config")"
+equals "the queue skips manual-run issues" '["manual-run"]' "$(jq -c '.labels.exclusive' "$config")"
 contains "the solution is protected" '"Demo.slnx"' "$(jq -c '.protectedPaths' "$config")"
 # Read each pattern whole: an unquoted $(jq ...) would expand it here, in whatever folder the test runs from.
 while IFS= read -r pattern; do
