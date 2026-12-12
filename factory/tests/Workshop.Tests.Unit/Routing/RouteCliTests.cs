@@ -81,9 +81,11 @@ public sealed class RouteCliTests : IDisposable
 	[Theory]
 	[InlineData("""["security"]""", new[] { "factory/checks.sh" })]
 	[InlineData("[]", new string[0])]
-	public async Task RunAsync_SecurityAlreadyRoutedOrNoProtectedChanges_RoutesItAtMostOnce(string surfaces, string[] changed)
+	public async Task RunAsync_SecurityAlreadyRoutedOrNoProtectedChanges_RoutesItAtMostOnce(
+		string surfaces, string[] changed)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(surfaces);
 		await WriteIntakeAsync($$"""{ "decision": "accept", "kind": "change", "risk": "low", "surfaces": {{surfaces}} }""");
 		WriteGate(changed);
 
@@ -192,6 +194,6 @@ public sealed class RouteCliTests : IDisposable
 	private void WriteGate(IReadOnlyList<string> protectedChanged)
 	{
 		new JobFolders(_root.Path).For(42).WriteGate(
-			new GateReport(42, "abc", true, FixedTime.Noon, [], ProtectedChanged: protectedChanged), "log", null);
+			new GateReport(42, "abc", true, FixedTime.Noon, [], [], protectedChanged), "log", null);
 	}
 }

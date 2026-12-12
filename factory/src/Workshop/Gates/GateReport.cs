@@ -21,10 +21,16 @@ namespace Workshop.Gates;
 ///   The changed files that match <c>humanPaths</c> in <c>factory/config.json</c>, which a person decides on; none when
 ///   no file does, and <see langword="null" /> in a report written before the Gate listed them.
 /// </param>
+/// <param name="ProtectedChanged">
+///   The protected paths a manual job changed, which the Manual Gate lists instead of failing it; none on a
+///   <see cref="Jobs.JobTrack.Workshop" /> job, whose Gate fails them, and <see langword="null" /> in a report written
+///   before the Gate listed them.
+/// </param>
 public sealed record GateReport(
 	int Issue,
 	string Head,
 	bool Passed,
 	DateTimeOffset At,
 	IReadOnlyList<GateFailure> Failures,
-	IReadOnlyList<string>? HumanPaths);
+	IReadOnlyList<string>? HumanPaths,
+	IReadOnlyList<string>? ProtectedChanged = null);

@@ -20,7 +20,16 @@ namespace Workshop.Jobs;
 /// <param name="Stage">Where the job is.</param>
 /// <param name="Round">The build round: 0 before the first build, then 1, 2 and so on.</param>
 /// <param name="History">Every move so far, oldest first.</param>
-public sealed record Job(int Issue, string Title, JobStage Stage, int Round, IReadOnlyList<JobEvent> History)
+/// <param name="Track">
+///   Who builds it; <see cref="JobTrack.Workshop" /> for a <c>job.json</c> written before jobs had a track.
+/// </param>
+public sealed record Job(
+	int Issue,
+	string Title,
+	JobStage Stage,
+	int Round,
+	IReadOnlyList<JobEvent> History,
+	JobTrack Track = JobTrack.Workshop)
 {
 	private static readonly FrozenDictionary<JobStage, JobStage[]> s_legalMoves = new Dictionary<JobStage, JobStage[]>
 	{
@@ -47,10 +56,11 @@ public sealed record Job(int Issue, string Title, JobStage Stage, int Round, IRe
 	/// </summary>
 	/// <param name="issue">The issue number.</param>
 	/// <param name="title">The issue's title.</param>
+	/// <param name="track">Who builds it.</param>
 	/// <returns>The new job.</returns>
-	public static Job Start(int issue, string title)
+	public static Job Start(int issue, string title, JobTrack track = JobTrack.Workshop)
 	{
-		return new Job(issue, title, JobStage.Intake, 0, []);
+		return new Job(issue, title, JobStage.Intake, 0, [], track);
 	}
 
 	/// <summary>

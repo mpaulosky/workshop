@@ -65,15 +65,16 @@ public sealed class Pipeline(
 	/// </summary>
 	/// <param name="issue">The issue's number.</param>
 	/// <param name="title">The issue's title.</param>
+	/// <param name="track">Who builds it.</param>
 	/// <returns>The new job, or <c>Job.AlreadyExists</c>: an issue gets one job, ever.</returns>
-	public Outcome<Job> Start(int issue, string title)
+	public Outcome<Job> Start(int issue, string title, JobTrack track = JobTrack.Workshop)
 	{
 		if (folders.For(issue).ReadJob().ErrorCode != "Job.NotFound")
 		{
 			return Outcome<Job>.Fail("Job.AlreadyExists", $"There's already a job for issue {issue}.");
 		}
 
-		Job job = Job.Start(issue, title);
+		Job job = Job.Start(issue, title, track);
 		Save(job);
 		return Outcome<Job>.Ok(job);
 	}

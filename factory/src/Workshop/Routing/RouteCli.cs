@@ -15,8 +15,9 @@ using Workshop.Jobs;
 namespace Workshop.Routing;
 
 /// <summary>
-///   The command of <c>factory/bin/route.cs</c>: reads intake's triage from the job's <c>intake.json</c>
-///   and writes the job's spec-writer model and reviewers to <c>route.json</c> beside it.
+///   The command of <c>factory/bin/route.cs</c>: reads intake's triage from the job's <c>intake.json</c>, and any
+///   protected paths the Manual Gate listed in its <c>gate.json</c>, and writes the job's spec-writer model and
+///   reviewers to <c>route.json</c> beside it.
 /// </summary>
 /// <param name="jobs">The Workshop's jobs.</param>
 /// <param name="routing">The routing table.</param>
@@ -80,7 +81,9 @@ public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter 
 		}
 
 		Triage triage = new(kind, risk, surfaces);
-		JobRoute route = new(issue, Router.SpecWriter(triage, routing), Router.Assign(triage, routing));
+		// The Manual Gate lists the protected paths a person changed; a security review looks at each of them.
+		bool protectedChanged = folder.ReadGate().Value?.ProtectedChanged is { Count: > 0 };
+		JobRoute route = new(issue, Router.SpecWriter(triage, routing), Router.Assign(triage, routing, protectedChanged));
 		folder.WriteRoute(route);
 		await WriteAsync(output, $"spec-writer\t{route.SpecWriter}", cancellationToken).ConfigureAwait(false);
 		foreach (ReviewerAssignment reviewer in route.Reviewers)

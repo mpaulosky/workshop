@@ -34,17 +34,47 @@ public static partial class RetroReport
 		ArgumentNullException.ThrowIfNull(jobs);
 		StringBuilder report = new();
 		report.AppendLine("# Workshop retro").AppendLine();
-		report.AppendLine(Invariant(
-			$"{Plural(jobs.Count, "job")}, #{jobs.Min(job => job.Job.Issue)} to #{jobs.Max(job => job.Job.Issue)}."));
+		// A person builds a manual job, so its Rounds and findings say nothing about the builder: it's counted on its own.
+		RetroJob[] manual = [.. jobs.Where(job => job.Job.Track == JobTrack.Manual)];
+		RetroJob[] built = [.. jobs.Where(job => job.Job.Track != JobTrack.Manual)];
+		string range = Invariant(
+			$"{Plural(jobs.Count, "job")}, #{jobs.Min(job => job.Job.Issue)} to #{jobs.Max(job => job.Job.Issue)}");
+		string verb = manual.Length == 1 ? "is" : "are";
+		report.AppendLine(manual.Length == 0
+			? $"{range}."
+			: $"{range}; {Plural(manual.Length, "manual job")}, built by a person, {verb} counted on its own "
+				+ "under Manual jobs.");
 
-		WriteEndings(report, jobs);
-		WriteRounds(report, jobs);
-		WriteEscalations(report, jobs);
-		WriteCost(report, jobs);
-		WriteFindings(report, jobs);
-		WriteFollowUps(report, jobs);
+		WriteEndings(report, built);
+		WriteRounds(report, built);
+		WriteEscalations(report, built);
+		WriteCost(report, built);
+		WriteFindings(report, built);
+		WriteFollowUps(report, built);
+		WriteManual(report, manual);
 		WriteUnreadable(report, jobs);
 		return report.ToString();
+	}
+
+	private static void WriteManual(StringBuilder report, RetroJob[] jobs)
+	{
+		if (jobs.Length == 0)
+		{
+			return;
+		}
+
+		Heading(report, "## Manual jobs");
+		foreach (RetroJob job in jobs)
+		{
+			ReviewFinding[] findings = [.. job.Answers.Findings];
+			int critical = Count(findings, "critical");
+			int warning = Count(findings, "warning");
+			int advisory = Count(findings, "advisory");
+			string rounds = Plural(job.Job.Round, "round");
+			string ending = Invariant($"- #{job.Job.Issue} {KindName(job.Kind)}: {job.Job.Stage} after {rounds}; ");
+			report.Append(ending)
+				.AppendLine(Invariant($"{critical} critical, {warning} warning, {advisory} advisory findings"));
+		}
 	}
 
 	private static void WriteEndings(StringBuilder report, IReadOnlyList<RetroJob> jobs)

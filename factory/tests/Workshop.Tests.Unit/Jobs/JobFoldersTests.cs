@@ -126,7 +126,8 @@ public sealed class JobFoldersTests : IDisposable
 	public void ReadJob_WrittenBeforeJobsHadATrack_IsAWorkshopJob()
 	{
 		// Arrange
-		WriteFile("job.json", """{ "issue": 42, "title": "Add User search", "stage": "Build", "round": 1, "history": [] }""");
+		WriteFile(
+			"job.json", """{ "issue": 42, "title": "Add User search", "stage": "Build", "round": 1, "history": [] }""");
 
 		// Act
 		Outcome<Job> outcome = Folders.For(42).ReadJob();

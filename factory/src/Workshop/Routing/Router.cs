@@ -18,12 +18,15 @@ namespace Workshop.Routing;
 public static class Router
 {
 	/// <summary>
-	///   Code review always, by risk; security when the job touches security; UX and UI when it touches the UI.
+	///   Code review always, by risk; security when the job touches security or changed protected paths; UX and UI
+	///   when it touches the UI.
 	/// </summary>
 	/// <param name="triage">Intake's triage.</param>
 	/// <param name="routing">The routing table from <c>factory/config.json</c>.</param>
+	/// <param name="protectedChanged">Whether the Manual Gate listed protected paths the job changed.</param>
 	/// <returns>The reviewers, in a fixed order: code, security, UX, UI.</returns>
-	public static IReadOnlyList<ReviewerAssignment> Assign(Triage triage, ReviewRouting routing)
+	public static IReadOnlyList<ReviewerAssignment> Assign(
+		Triage triage, ReviewRouting routing, bool protectedChanged = false)
 	{
 		ArgumentNullException.ThrowIfNull(triage);
 		ArgumentNullException.ThrowIfNull(routing);
@@ -34,7 +37,7 @@ public static class Router
 			_ => routing.Code.High,
 		};
 		List<ReviewerAssignment> reviewers = [new(Reviewer.Code, codeModel)];
-		if (triage.Surfaces.Contains(Surface.Security))
+		if (protectedChanged || triage.Surfaces.Contains(Surface.Security))
 		{
 			reviewers.Add(new ReviewerAssignment(Reviewer.Security, routing.Security));
 		}

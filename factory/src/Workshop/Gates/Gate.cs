@@ -78,7 +78,9 @@ public sealed partial class Gate(
 
 		// A missing or unreadable baseline is the same as none: the job then fails with Gate.NoBaseline.
 		TestBaseline? baseline = folders.ReadBaseline().Value;
-		GateJob job = new(intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge);
+		// A job.json that's missing or can't be read is held to the Gate, never the Manual Gate's laxer rule.
+		bool manual = folder.ReadJob().Value?.Track == JobTrack.Manual;
+		GateJob job = new(intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual);
 		Outcome<GateResult> judged = await JudgeAsync(folder.Worktree, baseline, job, cancellationToken).ConfigureAwait(false);
 		if (judged.Value is not GateResult result)
 		{
@@ -86,7 +88,8 @@ public sealed partial class Gate(
 		}
 
 		folder.WriteGate(
-			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths),
+			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
+				result.ProtectedChanged),
 			result.Log,
 			folder.ReadChecksSummary());
 		GateRun run = new(issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null);
@@ -141,7 +144,9 @@ public sealed partial class Gate(
 		List<GateFailure> failures = [];
 		IReadOnlyList<ChangedFile> changed = branch.Changed;
 		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedPaths, changed.Select(file => file.Path));
-		if (touched.Count > 0)
+		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead.
+		IReadOnlyList<string> protectedChanged = job.Manual ? touched : [];
+		if (touched.Count > 0 && !job.Manual)
 		{
 			failures.Add(new GateFailure(
 				"Gate.ProtectedPath", $"The job changed protected paths: {string.Join(", ", touched)}."));
@@ -191,7 +196,7 @@ public sealed partial class Gate(
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
 		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve.
 		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanPaths, changed.Select(file => file.Path));
-		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests, forPerson));
+		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests, forPerson, protectedChanged));
 	}
 
 	private async Task<Outcome<TestBaseline>> CountMainAsync(string checkout, CancellationToken cancellationToken)
