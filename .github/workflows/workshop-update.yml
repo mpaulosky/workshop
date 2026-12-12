@@ -5,8 +5,8 @@ name: Workshop Update
 # Keeps the repository on the Workshop's latest Release. Daily, and by hand, it compares factory/workshop.json with the
 # latest Release of the Workshop's repository it names, and when this repository is behind and no reapply pull request
 # is open, opens the issue "Reapply the Workshop <tag>" and its pull request on chore/<issue>-reapply-workshop
-# (.github/scripts/workshop_update.sh). A reapply replaces the Gate that would judge it, so a person reviews and merges
-# the pull request: auto-merge is never armed. Where the Workshop isn't applied (its own repository) it does nothing.
+# (.github/scripts/workshop_update.sh), with auto-merge armed: it merges itself once Checks pass. Where the Workshop
+# isn't applied (its own repository) it does nothing.
 #
 # The issue, the push and the pull request are made with RELEASE_PR_PAT, since a pull request opened with GITHUB_TOKEN
 # starts no CI. It needs contents, issues, pull requests and workflows: write (a reapply changes workflow files).

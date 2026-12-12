@@ -74,8 +74,8 @@ job's), and almost every change here touches the Gate, the agents or the Checks.
    runs `factory/checks.sh`. CI runs the build, format check, engine tests, lints and `tests/apply.test.sh --full`.
 4. Merge the pull request. Unless its title carries `[skip-release]`, `release.yml` publishes a Release, and a blog
    pull request follows that merges itself.
-5. When the change released a new tag, each repository's `workshop-update.yml` opens its reapply within a day, for a
-   person to review and merge. To do it sooner, start that workflow by hand, or check out the tag here and run
+5. When the change released a new tag, each repository's `workshop-update.yml` opens its reapply within a day, which
+   merges itself once its checks pass. To do it sooner, start that workflow by hand, or check out the tag here and run
    `reapply.sh` on the repository (`ADOPTING.md`).
 
 To try a change end to end before it's released, check out its branch here and `apply.sh` it to a throwaway
