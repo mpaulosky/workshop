@@ -554,6 +554,72 @@ public sealed class PipelineTests : IDisposable
 		next.Message.Should().NotContain("skipped");
 	}
 
+	// Intake rejects a job whose issue names a protected path, and an issue gets one job, ever: don't spend it.
+	[Fact]
+	public async Task NextAsync_OldestIssueNamesAProtectedPath_StartsTheNextOne()
+	{
+		// Arrange
+		Pipeline sut = Protecting("factory/**", ".github/**");
+		Queue(
+			new QueuedIssue(7, "Fix sign-out", Body: "Change `factory/checks.sh`."),
+			new QueuedIssue(12, "Add User search", Body: "Add a search box to src/UI/Users.razor."));
+
+		// Act
+		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.Value.Should().BeEquivalentTo(new { Issue = 12 });
+		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
+		await _issues.DidNotReceive().AddLabelAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task NextAsync_EveryIssueNamesAProtectedPath_NamesEachWithItsPathsInQueueEmpty()
+	{
+		// Arrange
+		Pipeline sut = Protecting("factory/**", ".github/**");
+		Queue(
+			new QueuedIssue(7, "Fix factory/checks.sh", Body: """
+				```yaml
+				# .github/workflows/ci.yml
+				```
+				"""),
+			new QueuedIssue(12, "Add User search", IsBlocked: true, Body: "See `.github/labels.yml`."));
+
+		// Act
+		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Empty");
+		next.Message.Should().Contain("0 blocked")
+			.And.Contain("2 skipped for naming a protected path (#7: factory/checks.sh, .github/workflows/ci.yml; "
+				+ "#12: .github/labels.yml)")
+			.And.Contain("manual-run");
+		_jobs.ListJobs().Should().BeEmpty();
+		await _issues.DidNotReceive().AddLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task NextAsync_IssueNamesNoProtectedPath_StartsItAndSaysNothingWasSkipped()
+	{
+		// Arrange
+		Pipeline sut = Protecting("factory/**");
+		Queue(new QueuedIssue(7, "Fix sign-out", Body: "The factory's sign-out is in `src/UI/SignOut.razor`."));
+
+		// Act
+		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.Value.Should().BeEquivalentTo(new { Issue = 7 });
+	}
+
+	private Pipeline Protecting(params string[] paths)
+	{
+		return new Pipeline(
+			_jobs, s_config with { ProtectedPaths = paths }, _issues, Substitute.For<IPullRequests>(),
+			new FixedTime(FixedTime.Noon));
+	}
+
 	private void Queue(params QueuedIssue[] issues)
 	{
 		_issues.ListQueuedAsync("workshop", Arg.Any<CancellationToken>())

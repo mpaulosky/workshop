@@ -83,4 +83,40 @@ public sealed class ProtectedPathsTests
 		// Assert
 		touched.Should().BeEmpty();
 	}
+
+	// An issue names a path in prose, in a code span or in a fenced block; any of them is the issue's to change.
+	[Fact]
+	public void NamedIn_PathsInProseCodeSpansAndFencedBlocks_ReturnsTheProtectedOnesOnce()
+	{
+		// Arrange
+		const string text = """
+			Change factory/checks.sh, then `.github/workflows/ci.yml` (and ./global.json).
+
+			```text
+			M factory/checks.sh
+			M src/UI/Program.cs
+			```
+			""";
+
+		// Act
+		IReadOnlyList<string> named = ProtectedPaths.NamedIn(Patterns, text);
+
+		// Assert
+		named.Should().Equal("factory/checks.sh", ".github/workflows/ci.yml", "global.json");
+	}
+
+	[Theory]
+	[InlineData("Fix the sign-out button on src/UI/Program.cs.")]
+	[InlineData("The factory should not change; see https://example.com/factory/checks.sh")]
+	[InlineData("")]
+	public void NamedIn_NoProtectedPath_ReturnsNone(string text)
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<string> named = ProtectedPaths.NamedIn(Patterns, text);
+
+		// Assert
+		named.Should().BeEmpty();
+	}
 }

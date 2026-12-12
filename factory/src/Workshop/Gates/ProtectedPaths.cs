@@ -15,7 +15,7 @@ namespace Workshop.Gates;
 /// <summary>
 ///   Matches changed paths against <c>protectedPaths</c> in <c>factory/config.json</c>: the paths a job may never change.
 /// </summary>
-public static class ProtectedPaths
+public static partial class ProtectedPaths
 {
 	/// <summary>
 	///   Returns the paths that match any pattern, in their given order. In a pattern, <c>**/</c> matches any number of
@@ -32,6 +32,27 @@ public static class ProtectedPaths
 		ArgumentNullException.ThrowIfNull(paths);
 		Regex[] matchers = [.. patterns.Select(ToRegex)];
 		return [.. paths.Where(path => matchers.Any(matcher => matcher.IsMatch(path)))];
+	}
+
+	/// <summary>
+	///   Returns the protected paths a piece of Markdown names, such as an issue's, each once, in the order it first
+	///   names them. A path counts wherever it stands: in prose, a code span or a fenced block. A leading <c>./</c> or
+	///   <c>/</c>, a trailing <c>.</c>, <c>:</c> or line number (<c>:12</c>) is left out, so <c>./global.json.</c> names
+	///   <c>global.json</c>; a URL names nothing.
+	/// </summary>
+	/// <param name="patterns">The protected patterns, such as <c>factory/**</c>.</param>
+	/// <param name="text">The Markdown.</param>
+	/// <returns>The protected paths it names.</returns>
+	public static IReadOnlyList<string> NamedIn(IReadOnlyList<string> patterns, string text)
+	{
+		ArgumentNullException.ThrowIfNull(text);
+		IEnumerable<string> words = WordPattern().Matches(text)
+			.Select(word => word.Value)
+			.Where(word => !word.Contains("://", StringComparison.Ordinal))
+			.Select(word => EndPattern().Replace(word, string.Empty))
+			.Select(word => word.StartsWith("./", StringComparison.Ordinal) ? word[2..] : word.TrimStart('/'))
+			.Where(word => word.Length > 0);
+		return Touched(patterns, words.Distinct(StringComparer.Ordinal));
 	}
 
 	private static Regex ToRegex(string pattern)
@@ -62,4 +83,13 @@ public static class ProtectedPaths
 
 		return new Regex(regex.Append('$').ToString(), RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 	}
+
+	// A word ends at white space or at the Markdown and punctuation that wraps a path: code spans, quotes, brackets and
+	// emphasis.
+	[GeneratedRegex("""[^\s`'"()\[\]<>{},;|*]+""", RegexOptions.CultureInvariant)]
+	private static partial Regex WordPattern();
+
+	// What a sentence or a line reference adds after a path: `global.json.`, `factory/checks.sh:12`.
+	[GeneratedRegex("""(?::\d+)*[.:!?]*$""", RegexOptions.CultureInvariant)]
+	private static partial Regex EndPattern();
 }
