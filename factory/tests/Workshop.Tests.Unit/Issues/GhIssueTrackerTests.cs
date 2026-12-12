@@ -108,6 +108,21 @@ public sealed class GhIssueTrackerTests
 	}
 
 	[Fact]
+	public async Task ListQueuedAsync_IssueWithABody_ReturnsIt()
+	{
+		// Arrange
+		Answer(new CommandResult(0, """[{ "number": 7, "title": "Fix sign-out", "body": "Change `factory/checks.sh`." }]""",
+			string.Empty));
+
+		// Act
+		Outcome<IReadOnlyList<QueuedIssue>> outcome =
+			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Single().Body.Should().Be("Change `factory/checks.sh`.");
+	}
+
+	[Fact]
 	public async Task ListQueuedAsync_TitleWithControlCharacters_ReplacesThemWithSpaces()
 	{
 		// Arrange
