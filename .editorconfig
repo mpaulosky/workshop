@@ -56,8 +56,8 @@ tab_width = 2
 # Organize usings
 dotnet_separate_import_directive_groups = true
 dotnet_sort_system_directives_first = true
-# Each project folder sets its own file_header_template in its section at the end of this file. The build fails
-# on a missing or different header (IDE0073); dotnet format style --diagnostics IDE0073 writes it.
+# Each project folder sets its own file_header_template in factory/.editorconfig. The build fails on a missing or
+# different header (IDE0073); dotnet format style --diagnostics IDE0073 writes it.
 file_header_template = unset
 dotnet_diagnostic.IDE0073.severity = warning
 
@@ -393,17 +393,3 @@ dotnet_naming_style.s_camelcase.required_prefix = s_
 dotnet_naming_style.s_camelcase.required_suffix =
 dotnet_naming_style.s_camelcase.word_separator =
 dotnet_naming_style.s_camelcase.capitalization = camel_case
-
-#############################
-# File headers, one section per project folder.
-# factory/bin has none: a file-based app's #: directives must come first.
-
-[factory/src/Workshop/**.cs]
-file_header_template = =============================================\nCopyright (c) 2026. All rights reserved.\nFile Name :     {fileName}\nCompany :       mpaulosky\nAuthor :        mpaulosky\nSolution Name : Workshop\nProject Name :  Workshop\n=============================================
-
-[factory/tests/Workshop.Tests.Repository/**.cs]
-file_header_template = =============================================\nCopyright (c) 2026. All rights reserved.\nFile Name :     {fileName}\nCompany :       mpaulosky\nAuthor :        mpaulosky\nSolution Name : Workshop\nProject Name :  Workshop.Tests.Repository\n=============================================
-
-[factory/tests/Workshop.Tests.Unit/**.cs]
-file_header_template = =============================================\nCopyright (c) 2026. All rights reserved.\nFile Name :     {fileName}\nCompany :       mpaulosky\nAuthor :        mpaulosky\nSolution Name : Workshop\nProject Name :  Workshop.Tests.Unit\n=============================================
-

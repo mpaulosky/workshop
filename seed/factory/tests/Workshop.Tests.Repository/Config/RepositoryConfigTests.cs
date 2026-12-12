@@ -54,19 +54,6 @@ public sealed class RepositoryConfigTests
 		outcome.ErrorCode.Should().BeNull();
 	}
 
-	[Fact]
-	public void Load_TheRepositorysConfig_SendsSignInAndAdminAccessChangesToAPerson()
-	{
-		// Arrange
-		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
-
-		// Act
-		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
-
-		// Assert
-		outcome.Value!.HumanPaths.Should().Contain(["src/UI/Security/**", "src/UI/Components/Features/Authentication/**"]);
-	}
-
 	// factory/docs/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.
 	[Fact]
 	public void Load_TheRepositorysConfig_AllowsTwoJobsAtOnce()

@@ -89,7 +89,7 @@ End with exactly one fenced `json` block and nothing after it:
     {
       "axis": "spec",
       "severity": "critical",
-      "file": "src/UI/Components/Features/Users/SearchUsersHandler.cs",
+      "file": "src/App/Features/Orders/SearchOrdersHandler.cs",
       "line": 31,
       "problem": "What's wrong and how it shows up.",
       "fix": "What the builder should do."

@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# Applies the Workshop to a repository: apply.sh [--dry-run] [--solution <name>.slnx] <target>
+#
+# Run it from a clone of mpaulosky/workshop checked out at a Release tag. It:
+#
+#   - copies the owned files (owned.txt) over the target's, and removes the ones the Workshop no longer has;
+#   - writes each seed file (seed/) only where the target has none, so the target's own edits stay;
+#   - reads the target's one .slnx for what's specific to it: the Gate's code and test folders (a project whose name
+#     contains Test is on the test side) and the solution itself, which it protects; checks.sh reads the solution's
+#     test projects each time it runs, so nothing here needs updating when a project is added;
+#   - adds the Workshop's projects to the solution, the Workshop's lines to .gitignore, and records the version and
+#     commit in factory/workshop.json, which only this script writes.
+#
+# It changes files and commits nothing: review the result with git status and commit it. A real run needs a clean
+# tree on a branch other than main; --dry-run only says what it would do.
+set -euo pipefail
+
+source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+dry_run=false
+solution=""
+target=""
+while (($# > 0)); do
+	case "$1" in
+	--dry-run) dry_run=true ;;
+	--solution)
+		solution="${2:?apply.sh: --solution needs a file name}"
+		shift
+		;;
+	-*)
+		echo "apply.sh: unknown option '$1' (only --dry-run and --solution <name>.slnx)" >&2
+		exit 2
+		;;
+	*) target="$1" ;;
+	esac
+	shift
+done
+if [[ -z "$target" ]]; then
+	echo "usage: apply.sh [--dry-run] [--solution <name>.slnx] <target>" >&2
+	exit 2
+fi
+target="$(cd "$target" && pwd)"
+refuse() {
+	echo "apply.sh: $*" >&2
+	exit 1
+}
+
+git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1 || refuse "$target isn't a git repository"
+[[ "$(git -C "$target" rev-parse --show-toplevel)" == "$target" ]] || refuse "$target isn't the repository's root"
+for tool in dotnet jq python3; do
+	command -v "$tool" >/dev/null 2>&1 || refuse "missing tool: $tool"
+done
+if [[ "$dry_run" != true ]]; then
+	branch="$(git -C "$target" branch --show-current)"
+	[[ "$branch" != main && "$branch" != master ]] || refuse "$target is on $branch: apply on a branch, then open a pull request"
+	[[ -z "$(git -C "$target" status --porcelain)" ]] || refuse "$target has uncommitted changes: commit or stash them first"
+fi
+
+# The solution.
+if [[ -z "$solution" ]]; then
+	mapfile -t found < <(cd "$target" && find . -maxdepth 1 -name '*.slnx' -printf '%f\n' | sort)
+	case "${#found[@]}" in
+	0) refuse "$target has no .slnx at its root: the Workshop reads the repository's projects from it" ;;
+	1) solution="${found[0]}" ;;
+	*) refuse "$target has several .slnx files (${found[*]}): name one with --solution" ;;
+	esac
+fi
+[[ -f "$target/$solution" ]] || refuse "$target/$solution doesn't exist"
+
+# What the solution says: each project's top folder, on the test side when its name contains Test.
+mapfile -t projects < <(dotnet sln "$target/$solution" list | tail -n +3 | sed 's#\\#/#g' | grep -v '^factory/' || true)
+code=()
+tests=()
+for project in "${projects[@]}"; do
+	[[ "$project" == */* ]] || continue
+	folder="${project%%/*}/"
+	if [[ "$(basename "$project" .csproj)" == *Test* ]]; then tests+=("$folder"); else code+=("$folder"); fi
+done
+json_set() {
+	if (($# == 0)); then
+		echo null
+	else
+		printf '%s\n' "$@" | sort -u | jq -Rnc '[inputs]'
+	fi
+}
+test_folders="$(json_set "${tests[@]}")"
+code_folders="$(json_set "${code[@]}")"
+# A folder holding both sides counts as tests, so the Gate never takes test data for code.
+if [[ "$code_folders" != null && "$test_folders" != null ]]; then
+	code_folders="$(jq -c --argjson tests "$test_folders" '. - $tests | if length == 0 then null else . end' <<<"$code_folders")"
+fi
+
+# The owned files, and the target's files under the owned folders that the Workshop no longer has.
+mapfile -t manifest < <(grep -v '^\s*\(#\|$\)' "$source_dir/owned.txt")
+mapfile -t owned < <(git -C "$source_dir" ls-files --cached --others --exclude-standard -- "${manifest[@]}" | sort -u)
+mapfile -t retired < <(
+	for entry in "${manifest[@]}"; do
+		[[ "$entry" == */ ]] && git -C "$target" ls-files -- "$entry"
+	done | sort -u | comm -23 - <(printf '%s\n' "${owned[@]}")
+)
+mapfile -t seeds < <(cd "$source_dir/seed" && git -C "$source_dir" ls-files --cached --others --exclude-standard -- seed | sed 's#^seed/##' | sort)
+missing_seeds=()
+for seed in "${seeds[@]}"; do
+	[[ -e "$target/$seed" ]] || missing_seeds+=("$seed")
+done
+
+version="$(git -C "$source_dir" describe --tags --always --dirty)"
+commit="$(git -C "$source_dir" rev-parse HEAD)"
+
+printf 'Workshop %s (%s) -> %s\n' "$version" "${commit:0:9}" "$target"
+printf 'solution      %s\n' "$solution"
+printf 'code folders  %s\n' "$code_folders"
+printf 'test folders  %s\n' "$test_folders"
+printf 'owned files   %d\n' "${#owned[@]}"
+printf 'retired       %s\n' "${retired[*]:-none}"
+printf 'seeded        %s\n' "${missing_seeds[*]:-none (the target has each one)}"
+if [[ "$dry_run" == true ]]; then
+	echo "Dry run: nothing changed."
+	exit 0
+fi
+
+# Owned files: copied over, with their modes, and the retired ones removed.
+(cd "$source_dir" && printf '%s\0' "${owned[@]}" | xargs -0 cp --parents -p -t "$target")
+for file in "${retired[@]}"; do
+	command rm -f -- "$target/$file"
+done
+
+# Seeds: each only where the target has none. The config gets what the solution says.
+for seed in "${missing_seeds[@]}"; do
+	mkdir -p "$(dirname "$target/$seed")"
+	if [[ "$seed" == factory/config.json ]]; then
+		jq --tab --argjson code "$code_folders" --argjson tests "$test_folders" --arg solution "$solution" '
+			.gate = ({} | if $code then .codeFolders = $code else . end | if $tests then .testFolders = $tests else . end)
+			| if .gate == {} then del(.gate) else . end
+			| .protectedPaths += [$solution]' "$source_dir/seed/$seed" >"$target/$seed"
+	else
+		cp -p "$source_dir/seed/$seed" "$target/$seed"
+	fi
+done
+
+# A protected path that matches no file protects nothing (RepositoryConfigTests checks it), so the seed's list keeps
+# only what this repository has. A **/ pattern guards files a job might add, so it stays.
+if [[ " ${missing_seeds[*]} " == *" factory/config.json "* ]]; then
+	mapfile -t kept < <(
+		cd "$target"
+		shopt -s globstar nullglob dotglob
+		jq -r '.protectedPaths[]' factory/config.json | while IFS= read -r pattern; do
+			if [[ "$pattern" == '**/'* ]]; then
+				echo "$pattern"
+			elif [[ "$pattern" == *[*?[]* ]]; then
+				# shellcheck disable=SC2206 # the pattern is a glob on purpose
+				matches=($pattern)
+				if ((${#matches[@]} > 0)); then echo "$pattern"; fi
+			elif [[ -e "$pattern" ]]; then
+				echo "$pattern"
+			fi
+		done
+	)
+	jq --tab --argjson kept "$(printf '%s\n' "${kept[@]}" | jq -Rnc '[inputs]')" '.protectedPaths = $kept' \
+		"$target/factory/config.json" >"$target/factory/config.json.new"
+	mv "$target/factory/config.json.new" "$target/factory/config.json"
+fi
+
+# The Workshop's projects in the solution, under a factory folder, each once.
+python3 -I - "$target/$solution" \
+	factory/src/Workshop/Workshop.csproj \
+	factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj \
+	factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj <<'PY'
+import re, sys
+
+path, wanted = sys.argv[1], sys.argv[2:]
+text = open(path, encoding="utf-8").read()
+missing = [p for p in wanted if f'Path="{p}"' not in text]
+if missing:
+    indent = (re.search(r"^([ \t]+)<(?:Folder|Project)\b", text, re.M) or [None, "  "])[1]
+    projects = "".join(f'{indent * 2}<Project Path="{p}" />\n' for p in missing)
+    empty = re.search(r'<Folder Name="/factory/"\s*/>', text)
+    opened = re.search(r'<Folder Name="/factory/">\r?\n', text)
+    if empty:
+        text = text[: empty.start()] + f'<Folder Name="/factory/">\n{projects}{indent}</Folder>' + text[empty.end():]
+    elif opened:
+        text = text[: opened.end()] + projects + text[opened.end():]
+    else:
+        end = text.rindex("</Solution>")
+        text = text[:end] + f'{indent}<Folder Name="/factory/">\n{projects}{indent}</Folder>\n' + text[end:]
+    open(path, "w", encoding="utf-8").write(text)
+PY
+
+# .gitignore: job state and worktrees stay out of git, and factory/bin/ stays in despite the usual [Bb]in/ rule.
+gitignore="$target/.gitignore"
+touch "$gitignore"
+added=false
+for line in /factory/jobs/ '!/factory/bin/' /.worktrees/; do
+	if ! grep -qxF -- "$line" "$gitignore"; then
+		if [[ "$added" == false ]]; then
+			[[ -s "$gitignore" && "$(tail -c1 "$gitignore")" != "" ]] && echo >>"$gitignore"
+			printf '%s\n' "# The Workshop: job state, per-job worktrees, and its scripts in factory/bin/" >>"$gitignore"
+			added=true
+		fi
+		printf '%s\n' "$line" >>"$gitignore"
+	fi
+done
+
+jq -n --tab --arg version "$version" --arg commit "$commit" \
+	'{source: "mpaulosky/workshop", version: $version, commit: $commit}' >"$target/factory/workshop.json"
+
+human_paths="$(jq -r '.humanPaths | length' "$target/factory/config.json")"
+cat <<DONE
+
+Applied. Left for a person:
+  - Review the change (git -C $target status) and commit it on this branch.
+DONE
+if ((human_paths == 0)); then
+	echo "  - Fill humanPaths in factory/config.json: the files whose change a person decides on (sign-in, access, secrets)."
+fi
+cat <<'DONE'
+  - Fill factory/review.md: what the agents check in this app (out of scope, security, preview host, styling).
+  - Run factory/checks.sh: its first restore writes Workshop.Tests.Repository's packages.lock.json.
+  - Create the labels in factory/config.json's labels, for example: gh label create workshop
+  - When another repository's board already uses port 5090, set dashboard.port in factory/config.json.
+DONE
