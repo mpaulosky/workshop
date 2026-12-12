@@ -35,9 +35,9 @@ public static partial class ProtectedPaths
 	}
 
 	/// <summary>
-	///   Returns the protected paths a piece of Markdown names, such as an issue's, each once, in the order it first names
-	///   them. A path counts wherever it stands: in prose, a code span or a fenced block. A leading <c>./</c> or <c>/</c>,
-	///   a trailing <c>.</c>, <c>:</c> or line number (<c>:12</c>) is left out, so <c>./global.json.</c> names
+	///   Returns the protected paths a piece of Markdown names, such as an issue's, each once, in the order it first
+	///   names them. A path counts wherever it stands: in prose, a code span or a fenced block. A leading <c>./</c> or
+	///   <c>/</c>, a trailing <c>.</c>, <c>:</c> or line number (<c>:12</c>) is left out, so <c>./global.json.</c> names
 	///   <c>global.json</c>; a URL names nothing.
 	/// </summary>
 	/// <param name="patterns">The protected patterns, such as <c>factory/**</c>.</param>
@@ -84,7 +84,8 @@ public static partial class ProtectedPaths
 		return new Regex(regex.Append('$').ToString(), RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 	}
 
-	// A word ends at white space or at the Markdown and punctuation that wraps a path: code spans, quotes, brackets, emphasis.
+	// A word ends at white space or at the Markdown and punctuation that wraps a path: code spans, quotes, brackets and
+	// emphasis.
 	[GeneratedRegex("""[^\s`'"()\[\]<>{},;|*]+""", RegexOptions.CultureInvariant)]
 	private static partial Regex WordPattern();
 

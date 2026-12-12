@@ -168,8 +168,8 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Starts a job for the oldest queued issue that has none, isn't blocked, carries no label in
-	///   <c>labels.exclusive</c> and names no path in <c>protectedPaths</c> in its title or body, while fewer jobs than the
-	///   concurrency are active, and swaps the issue's queue label for the in-progress one.
+	///   <c>labels.exclusive</c> and names no path in <c>protectedPaths</c> in its title or body, while fewer jobs than
+	///   the concurrency are active, and swaps the issue's queue label for the in-progress one.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>The new job, or <c>Queue.Full</c>, <c>Queue.Empty</c> or GitHub's failure, with no job started.</returns>
@@ -201,7 +201,9 @@ public sealed class Pipeline(
 		List<(int Issue, IReadOnlyList<string> Paths)> protectedIssues =
 		[
 			.. unstarted
-				.Select(issue => (issue.Number, Paths: ProtectedPaths.NamedIn(config.ProtectedPaths, $"{issue.Title}\n{issue.Body}")))
+				.Select(issue => (
+					issue.Number,
+					Paths: ProtectedPaths.NamedIn(config.ProtectedPaths, $"{issue.Title}\n{issue.Body}")))
 				.Where(named => named.Paths.Count > 0),
 		];
 		unstarted.RemoveAll(issue => protectedIssues.Any(named => named.Issue == issue.Number));
