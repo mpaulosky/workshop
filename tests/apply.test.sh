@@ -146,9 +146,9 @@ for seeded in factory/triage.md factory/tests/Workshop.Tests.Repository/Workshop
 done
 check "seeds factory/review.md" test -f "$target/factory/review.md"
 # The owned agents and skills serve every repository, so what's specific to one app lives in its factory/review.md.
+names_no_app() { ! grep -nE 'Auth0|Management API|Admin policy|blazor\.md|Katherine|Margaret|Users and Roles' "$1"; }
 for owned in "$target"/.claude/agents/workshop-*.md "$target"/.claude/skills/*/SKILL.md; do
-	check "${owned#"$target"/} names no app's specifics" \
-		bash -c '! grep -nE "Auth0|Management API|Admin policy|blazor\.md|Katherine|Margaret|Users and Roles" "$1"' _ "$owned"
+	check "${owned#"$target"/} names no app's specifics" names_no_app "$owned"
 done
 check "leaves out the engine's build output" test ! -e "$target/factory/src/Workshop/obj"
 listed="$(dotnet sln "$target/Demo.slnx" list | tail -n +3)"
