@@ -276,7 +276,13 @@ covers the fast tier: the first test that signs in comes with the slow tier (ste
 | --- | --- | --- | --- | --- |
 | `ci` | Auth0 settings and E2E test users (`TEST_ENV`) | The CI test jobs | `main` and `refs/pull/*/merge` | After going public, with the CI workflow in place |
 | `review` | `CLAUDE_CODE_OAUTH_TOKEN` | A GitHub Claude Review workflow, if one is added | `refs/pull/*/merge` (and `main` under `pull_request_target`) | After going public, with that workflow in place |
-| `release` | `RELEASE_PR_PAT` (fine-grained), and the token for release posts | Release workflows | `main` (and tags `v*` if releases are tag-triggered) | After going public, with a release workflow in place |
+| `release` | `RELEASE_PR_PAT` (fine-grained), and the token for release posts | Release workflows and Update Branches | `main` (and tags `v*` if releases are tag-triggered) | After going public, with a release workflow in place |
+
+`update-branches.yml` reads `RELEASE_PR_PAT` too. `main` takes only up-to-date branches, and every merge leaves the
+other open pull requests behind, so on each push to `main` it updates every open pull request that has auto-merge
+armed and is behind, pinned to its head. Arming auto-merge on a pull request a person merges, such as a manual job's,
+then means "keep this current and merge it". It leaves Dependabot's pull requests and forks' alone, and without the
+PAT it only logs a notice, since a branch updated with `GITHUB_TOKEN` starts no CI.
 
 No environment has required reviewers or a wait timer: on a private repository GitHub offers only branch rules and
 secrets. Once the repository is public they become available, and stay optional.

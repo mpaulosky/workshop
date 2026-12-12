@@ -19,6 +19,7 @@ factory/release-docs-only.sh
 .github/workflows/release.yml
 .github/workflows/backfill-blog-posts.yml
 .github/workflows/codeql.yml
+.github/workflows/update-branches.yml
 .github/scripts/
 .github/hooks/pre-push
 .claude/agents/workshop-approver.md

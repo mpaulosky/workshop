@@ -161,6 +161,7 @@ for owned in factory/bin/job.cs factory/src/Workshop/Workshop.csproj factory/che
 done
 # The CI process: the parts every repository runs the same, owned; ci.yml and dependabot.yml, seeded below.
 for owned in .github/workflows/release.yml .github/workflows/backfill-blog-posts.yml .github/workflows/codeql.yml \
+	.github/workflows/update-branches.yml \
 	.github/scripts/release_post.cs .github/scripts/ReleasePost.cs .github/scripts/Directory.Packages.props \
 	.github/hooks/pre-push factory/release-docs-only.sh; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"

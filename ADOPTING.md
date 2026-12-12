@@ -73,7 +73,8 @@ reads every page change instead.
 5. **Releases**: each merge to `main` runs `release.yml`, which tags the next `vX.Y.Z`, publishes a Release and opens
    a blog pull request (`docs/blogs/`) that merges itself. Give the `release` environment a `RELEASE_PR_PAT` secret: a
    fine-grained token for this repository with read and write access to contents, pull requests and workflows. Without
-   it the blog pull request is opened with `GITHUB_TOKEN`, which starts no CI, so it never merges. An
+   it the blog pull request is opened with `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets
+   `update-branches.yml` bring each pull request with auto-merge armed up to date when `main` moves. An
    `ANTHROPIC_API_KEY` secret adds an AI summary to each post. A `README.md` with `<!-- RELEASES_START -->` and
    `<!-- RELEASES_END -->` gets a table of the Releases; label a pull request `semver:minor` or `semver:major` to bump
    more than the patch number.
