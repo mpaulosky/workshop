@@ -94,6 +94,8 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.23](https://github.com/mpaulosky/workshop/releases/tag/v0.2.23) | 2026-12-12 | feat(reapply): Refuse a reapply while one is already open in the target | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-57-feat-reapply-refuse-a-reapply-while-one-is-already-open-in-the-target.md) |
+| [v0.2.22](https://github.com/mpaulosky/workshop/releases/tag/v0.2.22) | 2026-12-12 | fix(workshop): Stop the builder after its STATUS line, and forbid polling loops | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-55-fix-workshop-stop-the-builder-after-its-status-line-and-forbid-polling-loops.md) |
 | [v0.2.21](https://github.com/mpaulosky/workshop/releases/tag/v0.2.21) | 2026-12-12 | feat(next): Skip a workshop issue that names a protected path | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-53-feat-next-skip-a-workshop-issue-that-names-a-protected-path.md) |
 | [v0.2.20](https://github.com/mpaulosky/workshop/releases/tag/v0.2.20) | 2026-12-12 | chore(retro): Isolate the apply tests' git, skip checks on branch deletions, and lint docs at 120 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-48-chore-retro-isolate-the-apply-tests-git-skip-checks-on-branch-deletions-and-lint-docs-at-120.md) |
 | [v0.2.19](https://github.com/mpaulosky/workshop/releases/tag/v0.2.19) | 2026-12-12 | feat(update): Arm auto-merge on each reapply's pull request | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-46-feat-update-arm-auto-merge-on-each-reapply-s-pull-request.md) |
@@ -102,8 +104,6 @@ repository. A repository records the one it has applied.
 | [v0.2.16](https://github.com/mpaulosky/workshop/releases/tag/v0.2.16) | 2026-12-12 | fix(hooks): Refuse a push when the checks change the repository | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-40-fix-hooks-refuse-a-push-when-the-checks-change-the-repository.md) |
 | [v0.2.15](https://github.com/mpaulosky/workshop/releases/tag/v0.2.15) | 2026-12-12 | feat(update): Open each repository's reapply when the Workshop has a newer Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-38-feat-update-open-each-repository-s-reapply-when-the-workshop-has-a-newer-release.md) |
 | [v0.2.14](https://github.com/mpaulosky/workshop/releases/tag/v0.2.14) | 2026-12-12 | feat(skill): Say who writes a manual job's change, and how a person can have it written | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-34-feat-skill-say-who-writes-a-manual-job-s-change-and-how-a-person-can-have-it-written.md) |
-| [v0.2.13](https://github.com/mpaulosky/workshop/releases/tag/v0.2.13) | 2026-12-12 | docs(claude): Open pull requests here with auto-merge armed | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-35-docs-claude-open-pull-requests-here-with-auto-merge-armed.md) |
-| [v0.2.12](https://github.com/mpaulosky/workshop/releases/tag/v0.2.12) | 2026-12-12 | fix(ci): Start a Release on the push a merge makes | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-32-fix-ci-start-a-release-on-the-push-a-merge-makes.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
