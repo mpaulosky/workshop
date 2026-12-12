@@ -1,0 +1,134 @@
+# Dependabot version updates. Every label used below must exist in the repo:
+# Dependabot doesn't create them, and silently leaves them off the PR.
+# https://docs.github.com/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+# Seeded by mpaulosky/workshop's apply.sh, and this repository's to edit: add
+# its other ecosystems, folders, groups and ignores here.
+---
+
+version: 2
+updates:
+
+  # Maintain dependencies for GitHub Actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "main"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "16:00"
+    open-pull-requests-limit: 10
+    # Conventional commits, like the repo's own: "chore(deps): bump ...".
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    # Wait a week before proposing a new release, so a compromised or broken
+    # one is usually caught upstream before it reaches a PR here.
+    cooldown:
+      default-days: 7
+    labels:
+      - "github-actions"
+      - "dependencies"
+    groups:
+      all-actions:
+        patterns:
+          - "*"
+
+  # Maintain dependencies for nuget
+  - package-ecosystem: "nuget"
+    directory: "/"
+    target-branch: "main"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "16:00"
+    open-pull-requests-limit: 10
+    # Conventional commits, like the repo's own: "chore(deps): bump ...".
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    # Wait a week before proposing a new release, so a compromised or broken
+    # one is usually caught upstream before it reaches a PR here.
+    cooldown:
+      default-days: 7
+    labels:
+      - "nuget"
+      - "dependencies"
+    groups:
+      all-nuget:
+        patterns:
+          - "*"
+
+  # Maintain the Workshop's packages: factory/ builds apart from the solution,
+  # on its own Directory.Packages.props, which the entry above doesn't read.
+  - package-ecosystem: "nuget"
+    directory: "/factory"
+    target-branch: "main"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "16:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    cooldown:
+      default-days: 7
+    labels:
+      - "nuget"
+      - "dependencies"
+    groups:
+      workshop-nuget:
+        patterns:
+          - "*"
+
+  # Maintain DotNet Sdk
+  - package-ecosystem: "dotnet-sdk"
+    directory: "/"
+    target-branch: "main"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "16:00"
+    open-pull-requests-limit: 10
+    # Conventional commits, like the repo's own: "chore(deps): bump ...".
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    # Wait a week before proposing a new release, so a compromised or broken
+    # one is usually caught upstream before it reaches a PR here.
+    cooldown:
+      default-days: 7
+    labels:
+      - "dotnet-sdk"
+      - "dependencies"
+    groups:
+      dotnet-sdk:
+        patterns:
+          - "*"
+
+  # Maintain the pnpm packages: the root's linters. Add each other folder
+  # with a package.json.
+  - package-ecosystem: "npm"
+    directories:
+      - "/"
+    target-branch: "main"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "16:00"
+    open-pull-requests-limit: 10
+    # Conventional commits, like the repo's own: "chore(deps): bump ...".
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    # Wait a week before proposing a new release, so a compromised or broken
+    # one is usually caught upstream before it reaches a PR here.
+    cooldown:
+      default-days: 7
+    labels:
+      - "npm"
+      - "dependencies"
+    groups:
+      all-npm:
+        patterns:
+          - "*"

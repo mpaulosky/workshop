@@ -17,7 +17,8 @@ Issue numbers in old commit messages point there.
 | `.claude/agents/workshop-*.md` | The agents |
 | `.claude/skills/workshop/`, `.claude/skills/triage/` | The `/workshop` orchestrator and `/triage` |
 | `factory/checks.sh` | The Checks, read from the repository's `.slnx` each run |
-| `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, and a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md` |
+| `.github/workflows/release.yml`, `backfill-blog-posts.yml`, `codeql.yml`, `.github/scripts/`, `.github/hooks/pre-push` | The CI process every repository runs the same: a Release and blog post per merge, CodeQL, and the hook that runs the Checks before a push. This repository runs them too |
+| `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md`, its `ci.yml` and `dependabot.yml`, and its linters' settings |
 | `owned.txt`, `retired.txt` | The files `apply.sh` copies over a repository's on every apply, and the single files it once owned, which it removes |
 | `ADOPTING.md` | How to apply the Workshop to a repository and keep it current |
 | `apply.sh`, `reapply.sh` | Apply the Workshop to a repository, or bring one up to this version |
@@ -59,4 +60,5 @@ tests/apply.test.sh          # apply.sh on made-up repositories; --full also run
 
 ## Releases
 
-Each Release is a tag, `vX.Y.Z`. A repository records the one it has applied.
+Each merge to `main` publishes a Release, tagged `vX.Y.Z`, through the same `release.yml` the Workshop gives every
+repository. A repository records the one it has applied.

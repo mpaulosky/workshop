@@ -67,16 +67,17 @@ jobs:
       - name: Enable pnpm
         run: corepack enable pnpm
 
-      # Only the files git tracks: the NuGet cache sits in the workspace.
+      # Only the files git tracks: the NuGet cache sits in the workspace. The release workflow writes docs/blogs/ from
+      # pull request bodies, so it isn't linted.
       - name: Lint Markdown
-        run: git ls-files -z '*.md' | xargs -0 pnpm dlx markdownlint-cli2@0.24.2
+        run: git ls-files -z '*.md' ':!docs/blogs/**' | xargs -0 pnpm dlx markdownlint-cli2@0.24.2
 
       # shellcheck comes with the runner; shfmt doesn't.
       - name: Lint shell scripts
         run: |
           sudo apt-get install -y --no-install-recommends shfmt
-          git ls-files -z '*.sh' | xargs -0 shellcheck
-          git ls-files -z '*.sh' | xargs -0 shfmt -d
+          git ls-files -z '*.sh' .github/hooks | xargs -0 shellcheck
+          git ls-files -z '*.sh' .github/hooks | xargs -0 shfmt -d
 
       - name: Test apply.sh
         run: tests/apply.test.sh --full

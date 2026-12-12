@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exits 0 when every file named on stdin, one a line, is one the release workflow writes, and 1 otherwise or when
-# stdin names none. CI then runs only the lints (docs/plans/releases.md).
+# stdin names none. ci.yml then runs only the lints.
 set -euo pipefail
 
 result=1
