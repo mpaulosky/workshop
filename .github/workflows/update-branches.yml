@@ -1,0 +1,66 @@
+# yamllint disable rule:line-length
+---
+name: Update Branches
+
+# main takes only up-to-date branches, and every merge (each Release's blog pull request included) leaves the other
+# open pull requests behind. GitHub's auto-merge waits on a behind branch rather than updating it, and the merge queue
+# that would isn't available to a repository owned by a personal account. So on each push to main this brings every
+# open pull request that has auto-merge armed up to date: arming auto-merge means "keep this current and merge it".
+#
+# The update is made with RELEASE_PR_PAT, since a branch updated with GITHUB_TOKEN starts no CI and so would never
+# merge. Without the PAT the run logs a notice and changes nothing. A push to main made with GITHUB_TOKEN starts no
+# workflow either, so this runs after merges made by a person or with the PAT; workflow_dispatch runs it by hand.
+# Dependabot's pull requests are left alone: Dependabot rebases its own. Pull requests from forks are left alone too.
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time; a newer push to main replaces a run still waiting, since it brings the same branches further up.
+concurrency:
+  group: update-branches
+  cancel-in-progress: true
+
+jobs:
+  update:
+    name: Update behind pull requests
+    runs-on: ubuntu-latest
+    # The release environment holds RELEASE_PR_PAT and admits main only.
+    environment: release
+    permissions:
+      pull-requests: read
+      contents: read
+    steps:
+      - name: Update each behind pull request with auto-merge armed
+        env:
+          HAS_PAT: ${{ secrets.RELEASE_PR_PAT != '' }}
+          GH_TOKEN: ${{ secrets.RELEASE_PR_PAT || secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          MAIN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_PAT" != "true" ]]; then
+            echo "::notice::RELEASE_PR_PAT is not set, so no branch is updated: one updated with GITHUB_TOKEN starts no CI. Give the release environment RELEASE_PR_PAT to keep auto-merge pull requests up to date."
+            exit 0
+          fi
+          gh pr list --repo "$REPO" --state open --limit 100 \
+            --json number,headRefOid,autoMergeRequest,isCrossRepository,author \
+            --jq '.[] | select(.autoMergeRequest != null and (.isCrossRepository | not))
+                  | select(.author.login != "app/dependabot" and .author.login != "dependabot[bot]")
+                  | "\(.number) \(.headRefOid)"' |
+            while read -r number head; do
+              # Behind when main has commits the head lacks: compare's ahead_by counts them.
+              behind=$(gh api "repos/$REPO/compare/$head...$MAIN_SHA" --jq '.ahead_by')
+              if [[ "$behind" == "0" ]]; then
+                echo "#$number is up to date"
+                continue
+              fi
+              # Pinned to the head read above, so a push to the branch meanwhile isn't merged over.
+              if gh api -X PUT "repos/$REPO/pulls/$number/update-branch" -f expected_head_sha="$head" --silent; then
+                echo "#$number was $behind behind main: updated"
+              else
+                echo "::warning::#$number is $behind behind main and couldn't be updated (a conflict, or its head moved)."
+              fi
+            done
