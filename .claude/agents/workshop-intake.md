@@ -31,7 +31,8 @@ files: the orchestrator saves your answer.
 - **reject** when it asks for something this repository doesn't do (`factory/review.md`'s Out of scope section, and
   `CLAUDE.md`), something unsafe, or a change to the Workshop
   itself (`factory/`, `.claude/`, `.github/` and the other protected paths in `factory/config.json`), which only people
-  make by hand.
+  make by hand. On a manual job (the orchestrator says so), a person does make it by hand, so a change to the Workshop
+  is no reason to reject it. For any other job it is.
 
 ## Rating an accepted issue
 

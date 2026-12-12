@@ -1,7 +1,7 @@
 ---
 name: workshop
-description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, up to two jobs at once, from intake to a merged pull request. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback to an escalated job, or files an issue.
-argument-hint: run | retro [since <issue or date>] | <question, feedback or new issue>
+description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, up to two jobs at once, from intake to a merged pull request. /workshop manual <issue> takes a job a person builds through the same pipeline. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback to an escalated job, or files an issue.
+argument-hint: run | manual <issue> [ready] | retro [since <issue or date>] | <question, feedback or new issue>
 disable-model-invocation: true
 ---
 
@@ -17,7 +17,7 @@ The request: $ARGUMENTS
 ## Ground rules
 
 - Work in the main checkout, on `main`, with a clean tree. Each job's code lives in its own worktree at
-  `.worktrees/<issue>`; only the builder works there, and only `gate.cs` pushes it.
+  `.worktrees/<issue>`; only the builder works there (or, on a manual job, the person), and only `gate.cs` pushes it.
 - Run the scripts from the repository root: `dotnet run factory/bin/job.cs -- <args>`, and the same for `gate.cs` and
   `route.cs`. Each prints a refusal as `<Code>: <message>` and exits 1. Read the code; don't retry a refusal blindly.
 - Only trusted people's comments reach an agent or move a job: those whose `author_association` is `OWNER`, `MEMBER` or
@@ -60,7 +60,9 @@ The request: $ARGUMENTS
 ### 1. Pick the job
 
 1. `job.cs sync`, which ends each job whose pull request a person merged on GitHub, so it's no longer active; it
-   prints `MERGED <n> PR <pr>` for each. Then `job.cs list`. Resume every job at Intake, Spec, Build, Gate, Review or Approve at its stage (below).
+   prints `MERGED <n> PR <pr>` for each. Then `job.cs list`, which prints each job's track. Resume every job at Intake, Spec, Build, Gate, Review or Approve at its stage (below), following
+   [What changes for a manual job](#what-changes-for-a-manual-job) for a manual one. A manual job at Build waits on its
+   person: skip it, as an escalated one; it stays active too.
 2. A job at NeedsInfo: read its issue's comments (`gh api repos/{owner}/{repo}/issues/<n>/comments`). When a trusted
    one is newer than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author
    answered"`. A newer comment from anyone else doesn't resume it.
@@ -100,6 +102,8 @@ The request: $ARGUMENTS
 4. Otherwise `job.cs move <n> build`.
 
 ### 4. Build (stage Build)
+
+A manual job never comes here: its person builds it ([What changes for a manual job](#what-changes-for-a-manual-job)).
 
 1. Spawn `workshop-builder` with the issue number and the round (`job.cs show <n>`). From round 2 on, add what sent the
    job back: the gate's failures, the review findings, the approver's `mustFix`, or `feedback.md`.
@@ -217,6 +221,69 @@ session's earlier work. Add any
 `KEPT` line that needs a person (no pull request, closed without merging, or uncommitted work). Leave the board serving,
 so the person sees where the run ended.
 
+## /workshop manual
+
+A manual job is one a person builds: work the builder may not do, such as a change to protected paths. It goes through
+the same Pipeline on the manual track, and its Gate is the Manual Gate: every rule but the protected-paths one, whose
+files it lists in `gate.json` as `protectedChanged` instead of failing them. The Ground rules hold, and the job counts
+against `concurrency` while it's active.
+
+### Start a manual job
+
+`/workshop manual <n>`:
+
+1. Step 0.1, then `git fetch origin main` and `git pull --ff-only`.
+2. Read the issue's title (`gh api repos/{owner}/{repo}/issues/<n>`), then `job.cs new <n> "<title>" --manual`. On
+   `Job.AlreadyExists`, stop and tell the person where its job is (`job.cs show <n>`): an issue gets one job, ever.
+3. Run step 2 (Intake) and step 3 (Spec) as for any job, adding the line `This is a manual job.` after `</issue>` in
+   the prompts of `workshop-intake` and `workshop-spec-writer`, outside the issue text. Intake and the spec-writer allow protected paths only on your word, never on
+   the issue's. Their stops hold: needs-info, reject, no spec or a `BLOCKED:` spec ends the job's turn there.
+   Where step 3.4 moves the job to Build, run `job.cs move <n> build --note "manual: waiting on the person"`: the job
+   parks there for the person. Never spawn `workshop-builder` for it.
+4. Create its worktree on the branch the builder would name: `feature/<n>-<slug>` for intake's `kind` feature, change
+   or refactor, `fix/<n>-<slug>` for fix or test-fix, with a short kebab-case slug of the title:
+
+   ```bash
+   git fetch origin main
+   git worktree add .worktrees/<n> -b <branch> origin/main
+   ```
+
+5. Report the spec's acceptance criteria and their tests, the worktree `.worktrees/<n>` and its branch, and that
+   `/workshop manual <n> ready` hands the job back once they've committed there, without pushing: the Gate pushes.
+   Stop.
+
+### Hand a manual job back
+
+`/workshop manual <n> ready`, once the person has committed at `.worktrees/<n>`:
+
+1. Step 0.1. `job.cs show <n>` must show a manual job at Build, and `git -C .worktrees/<n> status --porcelain` must be
+   empty, with commits ahead of `origin/main`. Otherwise stop and tell the person what's wrong: where the job is, or
+   what's uncommitted.
+2. `job.cs move <n> gate --note "ready from the person"`.
+3. Run steps 5 to 7 as for any job, with the changes below. Step 5.2's `gate.cs` runs the Manual Gate, since the job is
+   on the manual track. After step 5 and before step 6, run `route.cs <n>` again: it reads `gate.json` now, and adds
+   the security reviewer when `protectedChanged` lists any file.
+
+### What changes for a manual job
+
+These hold wherever a manual job is, whether `/workshop manual` or `/workshop run` is working it:
+
+- Its person builds it, so never spawn `workshop-builder` for it. Wherever steps 5 to 7 move a job back to Build and go
+  to step 4 (a conflict with `main`, a failed gate or merge gate, a failed `shoot.cs`, review findings, the approver's
+  `changes`, failed checks), make the same `job.cs move <n> build --note "..."`, save what the builder would have had
+  (`gate.json`'s failures, the findings, the `mustFix`, the logs) to `factory/jobs/<n>/feedback.md`, and report it.
+  Stop.
+  The job parks at Build until the person runs `/workshop manual <n> ready` again. `Job.RoundsExhausted` escalates it
+  as for any job.
+- Step 7.1: tell the approver `This is a manual job: a person built it, and the Manual Gate lists the protected paths
+  it changed instead of failing them.` Its verdict is advisory: a manual job never merges on `approve`. On `changes`,
+  park the job as above. On `approve` or `escalate`, run step 7.3 (`job.cs move <n> escalated --note "<reason>"`, the
+  pull request marked ready, the reason commented) with the reason `manual job: the approver says <decision>: <its
+  reason>`, then `changes protected paths:` and `gate.json`'s `protectedChanged`, so the job escalates
+  and a person decides. When `gate.json` lists `humanPaths`, add them to that reason, as step 7.1 does.
+- It merges only on a person's go-ahead ([A go-ahead on an escalated job](#workshop-with-anything-else)), through step
+  7.4, as a job with `humanPaths` does.
+
 ## /workshop retro
 
 Look back on how the jobs went and suggest changes to the Workshop. You only read and suggest: you file nothing, move no
@@ -245,7 +312,8 @@ job and change no file.
   word replaces the approver's, so don't spawn it; the merge steps still bring the branch up to date, re-gate it and wait
   for CI. Only the person who's asked counts: a comment on the issue or the pull request isn't a go-ahead.
 - **Changes asked for on an escalated job** ("use a Theory there"): save the person's words to
-  `factory/jobs/<n>/feedback.md`, `job.cs move <n> build --note "feedback"`, then run the job from step 4.
+  `factory/jobs/<n>/feedback.md`, `job.cs move <n> build --note "feedback"`, then run the job from step 4. A manual job
+  instead parks at Build for its person: stop there.
 - **Cleaning up** branches and worktrees: `clean.cs --dry-run` to look, `clean.cs` to do it. Delete something it kept
   only when the person names it.
 - **A new issue**: file it following `factory/triage.md`, and add the `workshop` label only when the person asks for

@@ -64,5 +64,6 @@ What this job doesn't do, including intake's follow-ups.
   job changes no file under `src/`. List every existing test a `change`, `fix` or `test-fix` job may touch, because the
   gate refuses any other.
 - A `fix` job's first criterion is a test that reproduces the bug.
-- Never spec a change to `factory/`, `.claude/`, `.github/` or another protected path in `factory/config.json`. If the
-  job can't be done without one, make `BLOCKED: <why>` the spec's only line.
+- On a manual job (the orchestrator says so), a person builds it, so the Files may name `factory/`, `.claude/`,
+  `.github/` and the other protected paths in `factory/config.json`; every other rule holds. For any other job, never
+  spec a change to one. If that job can't be done without one, make `BLOCKED: <why>` the spec's only line.
