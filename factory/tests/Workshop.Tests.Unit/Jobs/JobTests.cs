@@ -169,6 +169,79 @@ public class JobTests
 	}
 
 	[Theory]
+	[InlineData(JobStage.Gate)]
+	[InlineData(JobStage.Approve)]
+	public void MoveTo_BuildForAConflictWithMain_KeepsTheRoundAndRecordsTheConflict(JobStage from)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = 2 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "conflicts with main", conflict: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Build,
+			Round = 2,
+			History = new[] { new JobEvent(from, JobStage.Build, FixedTime.Noon, "conflicts with main", Conflict: true) },
+		});
+	}
+
+	[Theory]
+	[InlineData(JobStage.Gate)]
+	[InlineData(JobStage.Approve)]
+	public void MoveTo_BuildForAConflictAfterTheLastRound_IsNotRefused(JobStage from)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = MaxRounds };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, note: null, conflict: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = MaxRounds });
+	}
+
+	[Theory]
+	[InlineData(JobStage.Review, JobStage.Build)]
+	[InlineData(JobStage.Escalated, JobStage.Build)]
+	[InlineData(JobStage.Spec, JobStage.Build)]
+	[InlineData(JobStage.Gate, JobStage.Escalated)]
+	[InlineData(JobStage.Approve, JobStage.Merged)]
+	public void MoveTo_ConflictOtherThanGateOrApproveBackToBuild_IsRefused(JobStage from, JobStage to)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = 1 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(to, MaxRounds, FixedTime.Noon, note: null, conflict: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.IllegalMove");
+	}
+
+	[Fact]
+	public void MoveTo_ConflictAfterAsManyConflictsAsRounds_IsRefusedSoAPersonIsAsked()
+	{
+		// Arrange
+		JobEvent conflict = new(JobStage.Gate, JobStage.Build, FixedTime.Noon, "conflicts with main", Conflict: true);
+		JobEvent other = new(JobStage.Gate, JobStage.Build, FixedTime.Noon, "gate failed");
+		Job job = Job.Start(42, "Add User search") with
+		{
+			Stage = JobStage.Gate,
+			Round = 2,
+			History = [conflict, other, conflict, conflict],
+		};
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, note: null, conflict: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.ConflictsExhausted");
+	}
+
+	[Theory]
 	[InlineData(JobStage.Intake, true)]
 	[InlineData(JobStage.Spec, true)]
 	[InlineData(JobStage.Build, true)]
