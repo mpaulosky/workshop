@@ -106,6 +106,24 @@ public sealed class WorkshopSkillTests
 		blogWait.Should().Contain("gh pr list --state merged").And.NotContain("dotnet");
 	}
 
+	// A builder that answers while a command it started still runs leaves that command behind: in one repository, two
+	// polling loops outlived their job by hours and held the main checkout's git config locked.
+	[Fact]
+	public void Body_BuilderAnswers_StopsTheBuilderBeforeMovingTheJob()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string build = Between(skill, "### 4. Build", "### 5. Gate");
+
+		// Assert
+		build.Should().Contain("`STATUS` line").And.Contain("`TaskStop`")
+			.And.Contain("nothing it started outlives its round");
+		build.IndexOf("`TaskStop`", StringComparison.Ordinal).Should()
+			.BeLessThan(build.IndexOf("`STATUS: BLOCKED: <why>`:", StringComparison.Ordinal));
+	}
+
 	// A person's job starts like any other, then waits at Build in its own worktree for the person, not the builder.
 	[Fact]
 	public void Body_ManualJob_StartsOnTheManualTrackAndParksAtBuildForThePerson()
