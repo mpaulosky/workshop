@@ -162,7 +162,7 @@ for owned in factory/bin/job.cs factory/src/Workshop/Workshop.csproj factory/che
 done
 # The CI process: the parts every repository runs the same, owned; ci.yml and dependabot.yml, seeded below.
 for owned in .github/workflows/release.yml .github/workflows/backfill-blog-posts.yml .github/workflows/codeql.yml \
-	.github/workflows/update-branches.yml \
+	.github/workflows/update-branches.yml .github/workflows/workshop-update.yml .github/scripts/workshop_update.sh \
 	.github/scripts/release_post.cs .github/scripts/ReleasePost.cs .github/scripts/Directory.Packages.props \
 	.github/hooks/pre-push factory/release-docs-only.sh; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
@@ -172,6 +172,12 @@ release_triggers="$(awk '/^"on":/ { on = 1; next } on && /^[^ #]/ { exit } on &&
 	"$target/.github/workflows/release.yml")"
 equals "release.yml starts on a push or by hand" "push workflow_dispatch " "$release_triggers"
 contains "release.yml starts on a push to main" "branches: [main]" "$(grep -A1 '^  push:$' "$target/.github/workflows/release.yml")"
+update_triggers="$(awk '/^"on":/ { on = 1; next } on && /^[^ #]/ { exit } on && /^  [a-z_]+:/ { sub(/:.*/, ""); sub(/^ +/, ""); printf "%s ", $0 }' \
+	"$target/.github/workflows/workshop-update.yml" 2>/dev/null || true)"
+equals "workshop-update.yml starts on a schedule or by hand" "schedule workflow_dispatch " "$update_triggers"
+check "workshop-update.yml is there" test -f "$target/.github/workflows/workshop-update.yml"
+equals "workshop-update.yml never arms auto-merge" "" "$(grep -E 'pr merge|--auto' "$target/.github/workflows/workshop-update.yml" || true)"
+check "the update script can run" test -x "$target/.github/scripts/workshop_update.sh"
 check "the pre-push hook can run" test -x "$target/.github/hooks/pre-push"
 for seeded in .github/workflows/ci.yml .github/dependabot.yml .markdownlint-cli2.jsonc .yamllint.yml \
 	package.json pnpm-workspace.yaml pnpm-lock.yaml; do
