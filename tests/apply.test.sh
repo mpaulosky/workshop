@@ -419,6 +419,34 @@ WORKSHOP_URL="$work/no-such-workshop" refused "update says why the clone failed"
 update_reset
 unset WORKSHOP_URL
 
+# --- Reapply: an open reapply pull request in the target stops a second one -----------------------------------------
+
+# Two sessions reapplying one repository at once open two pull requests that change the same files. The update's fake
+# gh answers pr list from $work/upd-prs; the first fake gh fails it, as a gh that can't reach GitHub does.
+target="$(fixture reapplied)"
+apply "$target" >/dev/null
+git -C "$target" add -A && git -C "$target" commit -q -m apply
+printf 'changed\n' >>"$target/factory/checks.sh"
+git -C "$target" commit -q -am local
+reapply() { (PATH="$work/update-bin:$PATH" "$source_dir/reapply.sh" "$@") 2>&1; }
+rm -f "$work"/upd-*
+printf '[{"number": 3, "headRefName": "feature/3-other"}, {"number": 12, "headRefName": "chore/12-reapply-workshop"}]\n' \
+	>"$work/upd-prs"
+refused "reapply refuses while a reapply PR is open" "#12 (chore/12-reapply-workshop)" reapply "$target"
+check "a refused reapply changes no file" grep -qx changed "$target/factory/checks.sh"
+equals "a refused reapply leaves the tree clean" "" "$(git -C "$target" status --porcelain)"
+out="$(reapply --force "$target")" || fail "reapply --force runs:"$'\n'"$out"
+check "reapply --force replaces the files anyway" cmp -s "$source_dir/factory/checks.sh" "$target/factory/checks.sh"
+git -C "$target" checkout -q -- . && git -C "$target" clean -fdq
+printf '[{"number": 3, "headRefName": "feature/3-other"}]\n' >"$work/upd-prs"
+out="$(reapply "$target")" || fail "reapply with no reapply PR open runs:"$'\n'"$out"
+check "reapply with no reapply PR open replaces the files" cmp -s "$source_dir/factory/checks.sh" "$target/factory/checks.sh"
+git -C "$target" checkout -q -- . && git -C "$target" clean -fdq
+out="$("$source_dir/reapply.sh" "$target" 2>&1)" || fail "reapply runs when gh can't reach GitHub:"$'\n'"$out"
+contains "reapply says when it couldn't check for an open reapply PR" "couldn't check" "$out"
+check "reapply carries on when it couldn't check" cmp -s "$source_dir/factory/checks.sh" "$target/factory/checks.sh"
+rm -f "$work"/upd-*
+
 # --- Labels: the missing ones are created on the origin's repository, the rest left as they are --------------------
 
 target="$(fixture labelled)"
