@@ -5,6 +5,10 @@
 #   tests/apply.test.sh --full   also applies to a buildable repository and runs its checks.sh (minutes)
 set -euo pipefail
 
+# Every case runs as on CI: no machine's own git config, and one identity for every commit the cases make.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
+
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 full=false
 [[ "${1:-}" == "--full" ]] && full=true
@@ -49,8 +53,6 @@ fixture() {
 	(
 		cd "$dir"
 		git init -q -b main
-		git config user.email test@example.com
-		git config user.name Test
 		project src/App/App.csproj
 		project src/Domain/Domain.csproj
 		project testutils/App.TestData/App.TestData.csproj
@@ -257,19 +259,29 @@ git -C "$work/upstream" tag v9.9.9
 export WORKSHOP_URL="$work/upstream"
 
 # A fake gh for the update, first on the PATH for its runs only. It logs each call; release view prints $work/upd-tag
-# (and fails when $work/upd-release-fails exists), pr list prints $work/upd-prs, issue list $work/upd-issues' JSON,
+# as its tagName (and fails when $work/upd-release-fails exists), pr list prints $work/upd-prs' JSON, issue list
+# $work/upd-issues' JSON,
 # issue create prints issue 41's URL, issue view prints the labels the issue keeps (none when $work/upd-label-dropped
 # exists, as GitHub drops a label a token can't set without a word), and pr create copies its --body-file to
-# $work/upd-body.
+# $work/upd-body. A call with --jq runs, and is logged, without it, and its JSON goes through jq as gh's would.
 mkdir -p "$work/update-bin"
 cat >"$work/update-bin/gh" <<FAKE
 #!/usr/bin/env bash
+for ((i = 1; i < \$#; i++)); do
+	if [[ "\${!i}" == --jq ]]; then
+		j=\$((i + 1))
+		filter="\${!j}"
+		set -- "\${@:1:i-1}" "\${@:i+2}"
+		"\$0" "\$@" | jq -r "\$filter"
+		exit "\${PIPESTATUS[0]}"
+	fi
+done
 printf '%s\n' "\$*" >>"$work/update-gh.log"
 case "\$1 \$2" in
 "release view")
 	[[ ! -e "$work/upd-release-fails" ]] || { echo "release not found" >&2; exit 1; }
-	cat "$work/upd-tag" ;;
-"pr list") cat "$work/upd-prs" 2>/dev/null ;;
+	printf '{"tagName": "%s"}\n' "\$(cat "$work/upd-tag")" ;;
+"pr list") cat "$work/upd-prs" 2>/dev/null || echo '[]' ;;
 "issue list") cat "$work/upd-issues" 2>/dev/null || echo '[]' ;;
 "issue create") echo https://github.com/o/r/issues/41 ;;
 "issue view")
@@ -284,6 +296,8 @@ esac
 exit 0
 FAKE
 chmod +x "$work/update-bin/gh"
+equals "the update's fake gh filters its JSON through --jq" "manual-run" \
+	"$(PATH="$work/update-bin:$PATH" gh issue view 1 --json labels --jq '.labels[].name')"
 update() { (cd "$1" && PATH="$work/update-bin:$PATH" "$source_dir/.github/scripts/workshop_update.sh") 2>&1; }
 update_log() { cat "$work/update-gh.log" 2>/dev/null || true; }
 
@@ -319,7 +333,8 @@ echo v0.0.1 >"$work/upd-tag"
 contains "update stops when current" "on v0.0.1, the latest Release" "$(update "$target")"
 
 update_reset
-echo 12 >"$work/upd-prs"
+printf '[{"number": 3, "headRefName": "feature/3-other"}, {"number": 12, "headRefName": "chore/12-reapply-workshop"}]\n' \
+	>"$work/upd-prs"
 contains "update stops on an open reapply PR" "#12 is an open reapply pull request" "$(update "$target")"
 equals "update with an open reapply PR opens no issue" "" "$(update_log | grep '^issue create' || true)"
 
@@ -385,7 +400,7 @@ git -C "$work/upstream" switch -q -c longer v9.9.9
 	tail -n +2 "$work/upstream/.github/scripts/workshop_update.sh"
 } >"$work/longer.sh"
 cp "$work/longer.sh" "$work/upstream/.github/scripts/workshop_update.sh"
-git -C "$work/upstream" -c user.email=test@example.com -c user.name=Test commit -q -am longer ||
+git -C "$work/upstream" commit -q -am longer ||
 	fail "update survives reapply.sh replacing it: the upstream's commit failed"
 git -C "$work/upstream" tag v9.9.10
 echo v9.9.10 >"$work/upd-tag"
@@ -459,8 +474,6 @@ if [[ "$full" == true ]]; then
 	(
 		cd "$dir"
 		git init -q -b main
-		git config user.email test@example.com
-		git config user.name Test
 		cp "$source_dir/global.json" "$source_dir/NuGet.config" .
 		project src/App/App.csproj
 		dotnet new sln -n Full --format slnx >/dev/null
