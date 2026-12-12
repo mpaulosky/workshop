@@ -55,9 +55,32 @@ GitHub repository with `gh`, and never changes one that exists.
 
 ```bash
 dotnet build Workshop.slnx
+dotnet format Workshop.slnx --verify-no-changes
 dotnet test --project factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj
 tests/apply.test.sh          # apply.sh on made-up repositories; --full also runs their checks.sh (minutes)
 ```
+
+## Changing the Workshop
+
+The Workshop isn't applied to this repository: it has no `factory/config.json`, so `/workshop` doesn't run here. Its
+safety rests on a job not changing the rules it's judged by (`gate.cs` runs the main checkout's `checks.sh`, not the
+job's), and almost every change here touches the Gate, the agents or the Checks. A person makes them, on a branch:
+
+1. Branch off `main` and make the change. Nothing in the engine, agents, skills or `owned.txt` files may name one
+   repository; what one needs goes into its `factory/config.json` or `factory/review.md`.
+2. Run the build, format check, engine tests and `tests/apply.test.sh` (above). `apply.test.sh` stands in for running
+   the Workshop on itself: it applies it to made-up repositories.
+3. Review the branch's diff, then push. With `git config core.hooksPath .github/hooks` set once per clone, the push
+   runs `factory/checks.sh`. CI runs the build, format check, engine tests, lints and `tests/apply.test.sh --full`.
+4. Merge the pull request. Unless its title carries `[skip-release]`, `release.yml` publishes a Release, and a blog
+   pull request follows that merges itself.
+5. When the change released a new tag, bring each repository up to it: check out the tag here and run `reapply.sh` on
+   the repository (`ADOPTING.md`).
+
+To try a change end to end before it's released, check out its branch here and `apply.sh` it to a throwaway
+repository, or to a branch of a real one that you won't merge, and run a `/workshop` job there. `apply.sh` records
+that checkout's `git describe` (such as `v0.2.4-3-gabc1234`) as the version, not a Release, so reapply a real tag
+before merging anything built on it.
 
 ## Releases
 
