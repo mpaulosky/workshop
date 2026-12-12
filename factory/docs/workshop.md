@@ -36,8 +36,9 @@ script, prompt and config file here is written from scratch, and none of its fil
 
 A job gets three build rounds, counting the first: after the third, a failed gate, review or approval escalates it
 instead of sending it back. Each time a person sends an escalated job back, it gets one more round. State lives in `factory/jobs/<job-id>/` (gitignored), so
-a new session resumes every job from its stage. `/workshop run` drains the queue; `/workshop <anything>` answers
-questions, passes feedback to an escalated job, or files a new issue.
+a new session resumes every job from its stage. `/workshop run` drains the queue; `/workshop manual <n>` takes a job a
+person builds through the same stages (see "The manual track"); `/workshop <anything>` answers questions, passes
+feedback to an escalated job, or files a new issue.
 
 ## Pieces
 
@@ -202,9 +203,39 @@ More tests aren't better tests. Each test must prove a behavior no other test pr
 ## Protected paths
 
 A job fails the gate if it modifies or deletes any of: `factory/**`, `.claude/**`, `.github/**`, `global.json`,
-`.editorconfig`, `Directory.Build.props` and `NuGet.config`. Changes to the Workshop go through a normal hand-made PR.
+`.editorconfig`, `Directory.Build.props` and `NuGet.config`. A person makes those changes, on the manual track.
 
 `Directory.Packages.props` stays open, but the approver escalates any new package.
+
+## The manual track
+
+Work only a person may do, such as a change to protected paths, still goes through the pipeline, so it gets a spec,
+the checks, the reviewers and a pull request like any job. Its issue is labelled `manual-run`, not `workshop`, so the
+queue never picks it up: a person starts it.
+
+1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
+   Intake and Spec as for any job. The orchestrator tells intake and the spec-writer it's a manual job, outside the
+   issue text, so they accept and spec protected paths they'd otherwise refuse; the issue can't say so for itself. The
+   job then parks at Build, the orchestrator creates its worktree at `.worktrees/<n>` on the usual branch, and reports
+   the spec's criteria. The builder never runs.
+2. **Build.** The person works test-first in that worktree and commits, without pushing.
+3. **Hand back.** `/workshop manual <n> ready` moves the job to Gate and runs Gate, Review and Approve as for any job.
+   Whatever would go back to the builder (a failed gate, review findings, the approver's changes, failed checks) goes
+   to the person instead, in `feedback.md`, and the job parks at Build again until the next `ready`. Rounds count as
+   for any job.
+4. **Merge.** The approver's verdict is advisory: on approve or escalate, the job escalates with its answer and the
+   protected files changed, and merges only on a person's go-ahead.
+
+`/workshop run` skips a manual job parked at Build, as it skips an escalated one; it still counts against
+`concurrency`, since its branch is open.
+
+**The Manual Gate** is the Gate on a manual job: every rule but protected paths. The protected-paths rule keeps the
+builder, which works from issue text anyone could write, out of the files that decide how jobs are checked, reviewed
+and merged. A person changing them on purpose is the reason for the job, so failing it would only send the work outside
+the Workshop. Instead the Manual Gate lists those files in `gate.json` as `protectedChanged`: routing adds the security
+reviewer whenever it lists any, and the escalation names them, so the person deciding the merge sees exactly what
+changed. Test-first, coverage, the test count and the kind's rules still apply. `retro.cs` counts manual jobs apart, so
+a person's rounds don't skew the builder's numbers.
 
 ## Visual snapshots
 

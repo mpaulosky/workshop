@@ -44,7 +44,7 @@ Where a Job is: one step of the Pipeline, or NeedsInfo, Rejected or Escalated.
 _Avoid_: Status, state, phase
 
 **Round**:
-One attempt by the builder at a Job; each move to Build starts the next one. A Job gets three Rounds, after which a
+One attempt at a Job, by the builder or, on the manual track, by a person; each move to Build starts the next one. A Job gets three Rounds, after which a
 failure escalates it instead of sending it back.
 _Avoid_: Iteration, retry
 
@@ -65,3 +65,14 @@ _Avoid_: Checks, CI
 **Merge Gate**:
 The Gate with the Checks' slow tier, run just before a Job merges.
 _Avoid_: Final check, slow gate
+
+**Manual track**:
+How a Job a person builds goes through the Pipeline, for work only a person may do, such as a change to protected
+paths. `/workshop manual <issue>` starts it and parks it at Build for the person, and `/workshop manual <issue> ready`
+hands it back for the Gate, Review and Approve. Only a person's go-ahead merges it.
+_Avoid_: Manual run (the label, `manual-run`, marks its issue), by hand
+
+**Manual Gate**:
+The Gate on a Job on the manual track: every rule but protected paths, whose changed files it lists for the person who
+decides the merge instead of failing them.
+_Avoid_: Relaxed gate, human gate

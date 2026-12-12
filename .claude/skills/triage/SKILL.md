@@ -33,7 +33,7 @@ Give each issue one outcome:
 | Outcome | When | Change |
 | --- | --- | --- |
 | Queue | No file is protected, and a reader can tell when it's done | Add `workshop` |
-| Manual | Every file is protected | Add `manual-run`; remove `workshop` |
+| Manual | Every file is protected | Add `manual-run`; remove `workshop`. A person works it with `/workshop manual <n>` |
 | Split | Some files are protected | One issue per side, each by the two rows above |
 | Ask | The work, or what counts as done, is unclear | Write the questions |
 | Close | Already done, a duplicate, or not worth doing | Say which, with the evidence |
