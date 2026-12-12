@@ -4,6 +4,8 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-12 | [feat(skill): Say who writes a manual job's change, and how a person can have it written](2026-12-12-pr-34-feat-skill-say-who-writes-a-manual-job-s-change-and-how-a-person-can-have-it-written.md) | release,automation |
+| 2026-12-12 | [docs(claude): Open pull requests here with auto-merge armed](2026-12-12-pr-35-docs-claude-open-pull-requests-here-with-auto-merge-armed.md) | release,automation |
 | 2026-12-12 | [fix(ci): Start a Release on the push a merge makes](2026-12-12-pr-32-fix-ci-start-a-release-on-the-push-a-merge-makes.md) | release,automation |
 | 2026-12-12 | [feat(workshop): Keep manual-run issues out of the queue and show ones worked without a job](2026-12-12-pr-28-feat-workshop-keep-manual-run-issues-out-of-the-queue-and-show-ones-worked-without-a-job.md) | release,automation |
 | 2026-12-12 | [feat(ci): Bring pull requests with auto-merge armed up to date when main moves](2026-12-12-pr-26-feat-ci-bring-pull-requests-with-auto-merge-armed-up-to-date-when-main-moves.md) | release,automation |
