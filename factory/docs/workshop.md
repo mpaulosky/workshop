@@ -229,7 +229,10 @@ checks.
    issue text, so they accept and spec protected paths they'd otherwise refuse; the issue can't say so for itself. The
    job then parks at Build, the orchestrator creates its worktree at `.worktrees/<n>` on the usual branch, and reports
    the spec's criteria. The builder never runs.
-2. **Build.** The person works test-first in that worktree and commits, without pushing.
+2. **Build.** The person works test-first in that worktree and commits, without pushing. The Workshop doesn't write a
+   manual job's change, but the person can ask the orchestrator to: it writes it in the worktree, shows the diff, and
+   commits only on the person's word. Either way the builder never runs, and the Gate, reviewers and approver judge
+   the change as for any manual job.
 3. **Hand back.** `/workshop manual <n> ready` moves the job to Gate and runs Gate, Review and Approve as for any job.
    Whatever would go back to the builder (a failed gate, review findings, the approver's changes, failed checks) goes
    to the person instead, in `feedback.md`, and the job parks at Build again until the next `ready`. Rounds count as
