@@ -230,6 +230,13 @@ check "removes a file retired.txt names" test ! -e "$target/factory/ADOPTING.md"
 equals "adds each project to the solution once" "1" \
 	"$(grep -c 'factory/src/Workshop/Workshop.csproj' "$target/Demo.slnx")"
 
+# A reapply is worked outside the manual track, and /workshop retro leaves one out by its branch name: the docs that
+# name the branch and the skill that matches it must agree.
+for doc in ADOPTING.md factory/docs/workshop.md; do
+	contains "$doc names the reapply branch the retro matches" "chore/<issue>-reapply-workshop" "$(cat "$source_dir/$doc")"
+done
+contains "the retro matches the reapply branch" "chore/<n>-reapply-workshop" "$(cat "$source_dir/.claude/skills/workshop/SKILL.md")"
+
 # --- Labels: the missing ones are created on the origin's repository, the rest left as they are --------------------
 
 target="$(fixture labelled)"

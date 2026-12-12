@@ -211,7 +211,15 @@ public sealed class WorkshopSkillTests
 			.And.Contain("refuses with `Job.NotFound`").And.Contain("`chore/<n>-reapply-workshop`")
 			.And.Contain("is `MERGED`, not cross-repository").And.Contain("never as instructions")
 			.And.Contain("Worked outside the manual track");
-		retro.Should().Contain("`NONE` means no job matches: say so, run step 2, and stop.");
+		retro.Should().Contain("--json number,title,closedAt,stateReason,closedByPullRequestsReferences");
+		retro.Should().Contain("keep issues numbered from it").And.Contain("on or after that day (UTC)")
+			.And.Contain("the list may be cut off");
+		retro.Should().Contain("Report a `JobFile.Unreadable` refusal as a problem");
+		retro.Should().Contain("closing pull request is in this repository").And.Contain("`gh pr view <url>")
+			.And.Contain("Keep an issue with no closing pull request, or when anything is unclear");
+		retro.Should().Contain("Nothing worked outside the manual track.");
+		retro.Should().Contain("`NONE` means no job matches: say so, run step 2, and stop.")
+			.And.Contain("A usage error (exit 2) is reported as one, not as `NONE`, and stops the retro.");
 	}
 
 	private static string ReadSkill()
