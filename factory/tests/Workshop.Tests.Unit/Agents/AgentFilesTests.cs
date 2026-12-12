@@ -9,13 +9,15 @@
 
 namespace Workshop.Tests.Unit.Agents;
 
-// The agents are prompts, so their wording isn't tested; their privileges are. Intake reads untrusted issue text, and the
-// reviewers and approver read a diff built from it, so none of them may gain a shell or a way to write files.
+// The agents are prompts, so their wording isn't tested; their privileges are. Intake and the spec-writer read untrusted
+// issue text, and the reviewers and approver read a diff built from it, so none of them may gain a shell or a way to
+// write files: the orchestrator saves their answers. The spec-writer runs in the main checkout, whose checks.sh the Gate
+// runs, so a Write there could change the checks a job is judged by.
 public sealed class AgentFilesTests
 {
 	[Theory]
 	[InlineData("workshop-intake", "opus", "Read, Grep, Glob")]
-	[InlineData("workshop-spec-writer", "opus", "Read, Grep, Glob, Write")]
+	[InlineData("workshop-spec-writer", "opus", "Read, Grep, Glob")]
 	[InlineData("workshop-builder", "opus", "Read, Grep, Glob, Edit, Write, Bash")]
 	[InlineData("workshop-reviewer-code", "sonnet", "Read, Grep, Glob")]
 	[InlineData("workshop-reviewer-security", "opus", "Read, Grep, Glob")]
