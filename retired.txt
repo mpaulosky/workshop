@@ -1,0 +1,4 @@
+# The files the Workshop once owned outside an owned folder: apply.sh removes each from the target, since owned.txt no
+# longer names them. Lines starting with # and blank lines are skipped.
+
+factory/ADOPTING.md

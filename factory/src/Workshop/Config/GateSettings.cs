@@ -10,7 +10,7 @@
 namespace Workshop.Config;
 
 /// <summary>
-///   The Gate's settings a repository may change (factory/ADOPTING.md). A config without <c>gate</c> gets
+///   The Gate's settings a repository may change (ADOPTING.md in mpaulosky/workshop). A config without <c>gate</c> gets
 ///   <see cref="Default" />.
 /// </summary>
 /// <param name="MaxLineWidth">

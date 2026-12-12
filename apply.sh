@@ -3,7 +3,7 @@
 #
 # Run it from a clone of mpaulosky/workshop checked out at a Release tag. It:
 #
-#   - copies the owned files (owned.txt) over the target's, and removes the ones the Workshop no longer has;
+#   - copies the owned files (owned.txt) over the target's, and removes the ones the Workshop no longer has (retired.txt);
 #   - writes each seed file (seed/) only where the target has none, so the target's own edits stay;
 #   - reads the target's one .slnx for what's specific to it: the Gate's code and test folders (a project whose name
 #     contains Test is on the test side) and the solution itself, which it protects; checks.sh reads the solution's
@@ -96,6 +96,10 @@ mapfile -t retired < <(
 	for entry in "${manifest[@]}"; do
 		[[ "$entry" == */ ]] && git -C "$target" ls-files -- "$entry"
 	done | sort -u | comm -23 - <(printf '%s\n' "${owned[@]}")
+	# The single files it once owned, wherever the target still has them.
+	grep -v '^\s*\(#\|$\)' "$source_dir/retired.txt" | while read -r file; do
+		[[ -e "$target/$file" ]] && printf '%s\n' "$file"
+	done
 )
 mapfile -t seeds < <(cd "$source_dir/seed" && git -C "$source_dir" ls-files --cached --others --exclude-standard -- seed | sed 's#^seed/##' | sort)
 missing_seeds=()
