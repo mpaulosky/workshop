@@ -51,6 +51,23 @@ public sealed class AgentFilesTests
 		text.Should().Contain("`factory/jobs/<issue>/shots/shots.json`");
 	}
 
+	// A person builds a manual job, so its spec may name the protected paths the builder may never touch. Every other
+	// job's spec still refuses them, and intake still rejects them.
+	[Theory]
+	[InlineData("workshop-intake")]
+	[InlineData("workshop-spec-writer")]
+	public void Instructions_TriageAgent_AllowsProtectedPathsOnlyOnAManualJob(string name)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
+
+		// Act
+		string text = File.ReadAllText(path);
+
+		// Assert
+		text.Should().Contain("manual job").And.Contain("the orchestrator says so").And.Contain("For any other job");
+	}
+
 	// The UX reviewer clicks through the job's app, so it gets a browser and nothing else: its own pinned Playwright MCP
 	// server, in an isolated profile so jobs never share cookies or storage.
 	[Fact]

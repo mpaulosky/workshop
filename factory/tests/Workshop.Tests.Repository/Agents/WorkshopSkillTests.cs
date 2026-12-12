@@ -89,6 +89,95 @@ public sealed class WorkshopSkillTests
 		blogWait.Should().Contain("gh pr list --state merged").And.NotContain("dotnet");
 	}
 
+	// A person's job starts like any other, then waits at Build in its own worktree for the person, not the builder.
+	[Fact]
+	public void Body_ManualJob_StartsOnTheManualTrackAndParksAtBuildForThePerson()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string start = Between(skill, "### Start a manual job", "### Hand a manual job back");
+
+		// Assert
+		start.Should().Contain("job.cs new <n> \"<title>\" --manual").And.Contain("step 2").And.Contain("step 3")
+			.And.Contain("git worktree add .worktrees/<n> -b <branch> origin/main")
+			.And.Contain("job.cs move <n> build").And.Contain("Never spawn `workshop-builder`").And.Contain("Stop.");
+	}
+
+	// Intake and the spec-writer refuse protected paths unless they're told the job is a person's.
+	[Fact]
+	public void Body_ManualJob_TellsIntakeAndTheSpecWriterItsAManualJob()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string start = Between(skill, "### Start a manual job", "### Hand a manual job back");
+
+		// Assert
+		start.Should().Contain("workshop-intake").And.Contain("workshop-spec-writer").And.Contain("This is a manual job");
+	}
+
+	// Once the person has committed, the job goes through the same Gate, review and approval as any other.
+	[Fact]
+	public void Body_ManualJobReady_RunsTheGateReviewAndApproveSteps()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string ready = Between(skill, "### Hand a manual job back", "### What changes for a manual job");
+
+		// Assert
+		ready.Should().Contain("/workshop manual <n> ready").And.Contain("job.cs move <n> gate")
+			.And.Contain("steps 5 to 7");
+	}
+
+	// The approver can't approve what a person built on protected paths: only a person's go-ahead merges a manual job.
+	[Fact]
+	public void Body_ManualJobApproved_EscalatesWithTheProtectedPathsInsteadOfMerging()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rules = Between(skill, "### What changes for a manual job", "## /workshop retro");
+
+		// Assert
+		rules.Should().Contain("advisory").And.Contain("never merges on `approve`").And.Contain("protectedChanged")
+			.And.Contain("job.cs move <n> escalated").And.Contain("go-ahead");
+	}
+
+	// A manual job's gate failures and review findings are the person's to fix, so the builder never sees them.
+	[Fact]
+	public void Body_ManualJobSentBack_ParksAtBuildWithFeedbackForThePerson()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rules = Between(skill, "### What changes for a manual job", "## /workshop retro");
+
+		// Assert
+		rules.Should().Contain("factory/jobs/<n>/feedback.md").And.Contain("never spawn `workshop-builder`")
+			.And.Contain("Stop.");
+	}
+
+	// A manual job at Build waits on its person, so a run must leave it alone, as it leaves an escalated one.
+	[Fact]
+	public void Body_Run_SkipsAManualJobParkedAtBuild()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string pick = Between(skill, "### 1. Pick the job", "### 2. Intake");
+
+		// Assert
+		pick.Should().Contain("A manual job at Build waits on its person: skip it");
+	}
+
 	private static string ReadSkill()
 	{
 		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));
