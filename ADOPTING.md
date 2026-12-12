@@ -140,7 +140,10 @@ git -C ~/github/MyRepo switch -c chore/<issue>-reapply-workshop
 ~/github/workshop/reapply.sh ~/github/MyRepo
 ```
 
-`reapply.sh` refuses a repository the Workshop was never applied to. It overwrites the owned files and removes the ones
+`reapply.sh` refuses a repository the Workshop was never applied to, and one with an open reapply pull request (a
+branch `chore/<issue>-reapply-workshop`), before changing any file: it names that pull request, so merge or close it
+first, or pass `--force` to replace a stale one on purpose. When `gh` is missing or can't reach GitHub, it says it
+couldn't check and carries on. It overwrites the owned files and removes the ones
 the Workshop no longer has (`retired.txt` names single files it once owned), seeds only files the repository is
 missing, and leaves its own files alone. Review the diff, push it (the pre-push hook runs `checks.sh`), and open its
 pull request with auto-merge armed, as the workflow does.
