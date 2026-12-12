@@ -132,10 +132,10 @@ equals "code folders come from the solution" '["src/"]' "$(jq -c '.gate.codeFold
 equals "test folders come from the solution" '["tests/","testutils/"]' "$(jq -c '.gate.testFolders' "$config")"
 equals "a person fills humanPaths" '[]' "$(jq -c '.humanPaths' "$config")"
 contains "the solution is protected" '"Demo.slnx"' "$(jq -c '.protectedPaths' "$config")"
-for pattern in $(jq -r '.protectedPaths[] | select(startswith("**/") | not)' "$config"); do
-	# shellcheck disable=SC2086 # the pattern is a glob on purpose
-	check "protected path $pattern matches a file" bash -c "cd '$target' && shopt -s globstar nullglob && f=($pattern) && ((\${#f[@]} > 0))"
-done
+# Read each pattern whole: an unquoted $(jq ...) would expand it here, in whatever folder the test runs from.
+while IFS= read -r pattern; do
+	check "protected path $pattern matches a file" bash -c "cd '$target' && shopt -s globstar nullglob dotglob && f=($pattern) && ((\${#f[@]} > 0))"
+done < <(jq -r '.protectedPaths[] | select(startswith("**/") | not)' "$config")
 equals "workshop.json records the commit" "$(git -C "$source_dir" rev-parse HEAD)" "$(jq -r '.commit' "$target/factory/workshop.json")"
 check "workshop.json records a version" test -n "$(jq -r '.version // empty' "$target/factory/workshop.json")"
 for owned in factory/bin/job.cs factory/src/Workshop/Workshop.csproj factory/checks.sh factory/.editorconfig \
@@ -190,12 +190,14 @@ jq '.concurrency = 1' "$config" >"$work/c.json" && mv "$work/c.json" "$config"
 printf 'ours\n' >>"$target/factory/triage.md"
 printf 'changed\n' >>"$target/factory/checks.sh"
 printf 'old\n' >"$target/factory/src/Workshop/Retired.cs"
+printf 'old\n' >"$target/factory/ADOPTING.md"
 git -C "$target" add -A && git -C "$target" commit -q -m local
 "$source_dir/reapply.sh" "$target" >/dev/null 2>&1 || fail "reapply runs"
 equals "keeps the repository's config" "1" "$(jq '.concurrency' "$config")"
 check "keeps the repository's triage rules" grep -qx ours "$target/factory/triage.md"
 check "restores an owned file" cmp -s "$source_dir/factory/checks.sh" "$target/factory/checks.sh"
 check "removes a file the Workshop no longer has" test ! -e "$target/factory/src/Workshop/Retired.cs"
+check "removes a file retired.txt names" test ! -e "$target/factory/ADOPTING.md"
 equals "adds each project to the solution once" "1" \
 	"$(grep -c 'factory/src/Workshop/Workshop.csproj' "$target/Demo.slnx")"
 

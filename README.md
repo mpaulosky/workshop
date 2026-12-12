@@ -18,16 +18,19 @@ Issue numbers in old commit messages point there.
 | `.claude/skills/workshop/`, `.claude/skills/triage/` | The `/workshop` orchestrator and `/triage` |
 | `factory/checks.sh` | The Checks, read from the repository's `.slnx` each run |
 | `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, and a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md` |
-| `owned.txt` | The files `apply.sh` copies over a repository's on every apply |
+| `owned.txt`, `retired.txt` | The files `apply.sh` copies over a repository's on every apply, and the single files it once owned, which it removes |
+| `ADOPTING.md` | How to apply the Workshop to a repository and keep it current |
 | `apply.sh`, `reapply.sh` | Apply the Workshop to a repository, or bring one up to this version |
 | `tests/apply.test.sh` | Their tests, on made-up repositories |
 
 ## Applying it to a repository
 
+The whole process, including what a person fills in and sets up afterwards, is in [ADOPTING.md](ADOPTING.md). In short:
+
 From a clone of this repository checked out at a Release tag, with the target on a branch and its tree clean:
 
 ```bash
-git -C ~/github/workshop checkout v0.2.0
+git -C ~/github/workshop checkout v0.2.1
 ~/github/workshop/apply.sh --dry-run ~/github/MyRepo   # what it would do
 ~/github/workshop/apply.sh ~/github/MyRepo             # do it, then review and commit on the branch
 ~/github/workshop/reapply.sh ~/github/MyRepo           # later: bring it up to the checked-out version

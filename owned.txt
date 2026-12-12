@@ -11,7 +11,6 @@ factory/tests/Workshop.Tests.Repository/Agents/TriageSkillTests.cs
 factory/tests/Workshop.Tests.Repository/Agents/WorkshopSkillTests.cs
 factory/.editorconfig
 factory/tests/.editorconfig
-factory/ADOPTING.md
 factory/CLAUDE.md
 factory/Directory.Build.props
 factory/Directory.Packages.props

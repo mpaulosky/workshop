@@ -1,0 +1,98 @@
+# Adopting the Workshop
+
+How to put the Workshop in a repository, and keep it current. `apply.sh` copies the engine, agents and skills, and
+seeds what each repository makes its own; this guide covers the rest, which only a person can do.
+
+It fits a .NET repository with one `.slnx` naming its projects and tests on Microsoft.Testing.Platform. The scripts are
+C# file-based apps, so they need the .NET SDK whatever else the repository builds.
+
+## 1. What you need
+
+- Claude Code, `git`, `jq`, the .NET SDK the target's `global.json` names, and `gh` signed in with write access to the
+  target.
+- Admin access to the target on GitHub, for labels and branch protection.
+- A clone of this repository: `gh repo clone mpaulosky/workshop ~/github/workshop`.
+
+## 2. Apply it
+
+Check out the Release you want, and the target on a new branch with a clean tree:
+
+```bash
+git -C ~/github/workshop checkout v0.2.1
+git -C ~/github/MyRepo switch -c chore/<issue>-apply-workshop
+~/github/workshop/apply.sh --dry-run ~/github/MyRepo   # what it would do
+~/github/workshop/apply.sh ~/github/MyRepo             # do it
+```
+
+It reads the target's `.slnx` (name one with `--solution` when there are several) for the Gate's code and test
+folders, copies the files `owned.txt` lists, writes each `seed/` file the target doesn't have, adds the Workshop's
+projects to the solution and its lines to `.gitignore`, and records the version in `factory/workshop.json`. It ends by
+listing what's left, which is the rest of this guide.
+
+## 3. Make the seeds the repository's own
+
+Each seeded file starts basic, with comments saying what goes there. Fill them in on the same branch:
+
+| File | What to fill in |
+| --- | --- |
+| `factory/config.json` | `humanPaths`: the security-critical files, whose change escalates a job to a person. Start small. `protectedPaths`: anything else only a person changes. `labels.exclusive`: labels that keep an issue out of the queue, such as another tool's. `dashboard.port`: a port no other repository's board uses. `browser`: below. |
+| `factory/review.md` | What the agents check in this app: requests that are out of scope, its security rules, its preview host, its styling rules. |
+| `factory/triage.md` | How `/triage` and `/workshop` file issues here: title, labels, blockers. |
+| `CLAUDE.md`, `CONTEXT.md` | What the app is, its commands and gotchas, and its domain words. Keep the seeded Workshop sections. |
+| `docs/CODING_STANDARDS.md`, `.claude/rules/` | The coding rules, one file per subject, each with the `paths` it applies to. The agents read `.claude/rules/testing.md`. |
+| `factory/tests/Workshop.Tests.Repository/` | Tests of this repository's own config, agents and hooks. Add one for each rule a test can hold. |
+
+A repository whose rules already live elsewhere (`AGENTS.md`, `.github/instructions/`) points at them from `CLAUDE.md`
+and `docs/CODING_STANDARDS.md` rather than copying them.
+
+### The browser reviews
+
+The UI and UX reviewers run a preview host: the app with made-up users and data, signing in whoever asks, on loopback
+only. With one, set `browser.preview` (`project`, `pagesFolder`, `featuresFolder`, `alertRoutes`) and
+`browser.palettes`. Without one, leave `browser.preview` out: `shoot.cs` prints `NONE` and `/workshop` skips the UX reviewer. Say in
+`factory/review.md` that the app has no `ui` Surface, so intake never flags it and the code reviewer reads every page
+change instead.
+
+## 4. Set up GitHub
+
+1. **Labels**, which `job.cs` adds and removes. Their names are `labels` in `factory/config.json`:
+
+   ```bash
+   for label in workshop workshop:in-progress workshop:needs-info workshop:needs-human manual-run; do
+     gh label create "$label" --force
+   done
+   ```
+
+2. **A ruleset on `main`**: pull requests only, a linear history, and CI's checks required and up to date. `job.cs
+   merge` waits for every check on the head, but only the ruleset stops a person's push.
+3. **Squash merging**, since `job.cs merge` squash-merges.
+4. **The pre-push hook**: `git config core.hooksPath .github/hooks`, so a push runs `factory/checks.sh`. `gate.cs`
+   pushes through it too.
+
+## 5. Check it, then merge it
+
+1. `factory/checks.sh` and `factory/checks.sh --merge` pass. The first run writes `Workshop.Tests.Repository`'s
+   `packages.lock.json`: commit it.
+2. Commit, push and open the pull request. Merge it by hand: every file in it is protected.
+3. On a clean `main`, `dotnet run factory/bin/gate.cs -- --baseline` records a test count above zero. Zero means
+   `checks.sh` found no test projects in the solution.
+4. `dotnet run factory/bin/job.cs -- list` and `job.cs -- queue` run without a refusal.
+5. File a small, low-risk issue (a test-fix or a refactor), `/triage <issue>` it, add `workshop`, then `/workshop run`.
+   Watch it to Merged before queueing anything larger, and run `/workshop retro` after a few jobs.
+
+## Keeping it current
+
+The owned files are the same bytes in every repository: change them in this repository, release, then reapply.
+
+```bash
+git -C ~/github/workshop fetch --tags && git -C ~/github/workshop checkout v<new>
+git -C ~/github/MyRepo switch -c chore/<issue>-reapply-workshop
+~/github/workshop/reapply.sh ~/github/MyRepo
+```
+
+`reapply.sh` refuses a repository the Workshop was never applied to. It overwrites the owned files and removes the ones
+the Workshop no longer has (`retired.txt` names single files it once owned), seeds only files the repository is
+missing, and leaves its own files alone. Review the diff, run `checks.sh`, and merge it by hand like the first apply.
+
+An edit made by hand to an owned file is lost at the next reapply. When a repository needs something different, make
+it a setting in `factory/config.json` or a seeded file, here.
