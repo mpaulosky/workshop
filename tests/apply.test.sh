@@ -385,7 +385,9 @@ git -C "$work/upstream" switch -q -c longer v9.9.9
 	tail -n +2 "$work/upstream/.github/scripts/workshop_update.sh"
 } >"$work/longer.sh"
 cp "$work/longer.sh" "$work/upstream/.github/scripts/workshop_update.sh"
-git -C "$work/upstream" commit -q -am longer && git -C "$work/upstream" tag v9.9.10
+git -C "$work/upstream" -c user.email=test@example.com -c user.name=Test commit -q -am longer ||
+	fail "update survives reapply.sh replacing it: the upstream's commit failed"
+git -C "$work/upstream" tag v9.9.10
 echo v9.9.10 >"$work/upd-tag"
 out="$(cd "$target" && PATH="$work/update-bin:$PATH" .github/scripts/workshop_update.sh 2>&1)" ||
 	fail "update survives reapply.sh replacing it: it failed:"$'\n'"$out"
