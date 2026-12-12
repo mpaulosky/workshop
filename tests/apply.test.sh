@@ -259,7 +259,9 @@ export WORKSHOP_URL="$work/upstream"
 
 # A fake gh for the update, first on the PATH for its runs only. It logs each call; release view prints $work/upd-tag
 # (and fails when $work/upd-release-fails exists), pr list prints $work/upd-prs, issue list $work/upd-issues' JSON,
-# issue create prints issue 41's URL, and pr create copies its --body-file to $work/upd-body.
+# issue create prints issue 41's URL, issue view prints the labels the issue keeps (none when $work/upd-label-dropped
+# exists, as GitHub drops a label a token can't set without a word), and pr create copies its --body-file to
+# $work/upd-body.
 mkdir -p "$work/update-bin"
 cat >"$work/update-bin/gh" <<FAKE
 #!/usr/bin/env bash
@@ -271,6 +273,8 @@ case "\$1 \$2" in
 "pr list") cat "$work/upd-prs" 2>/dev/null ;;
 "issue list") cat "$work/upd-issues" 2>/dev/null || echo '[]' ;;
 "issue create") echo https://github.com/o/r/issues/41 ;;
+"issue view")
+	if [[ -e "$work/upd-label-dropped" ]]; then echo '{"labels": []}'; else echo '{"labels": [{"name": "manual-run"}]}'; fi ;;
 "pr create")
 	while (("\$#")); do
 		[[ "\$1" == --body-file ]] && cp "\$2" "$work/upd-body"
@@ -327,7 +331,8 @@ refused "update fails when the release can't be read" "release" update "$target"
 update_reset
 out="$(update "$target")" || fail "update opens the reapply: it failed:"$'\n'"$out"
 log="$(update_log)"
-contains "update opens the issue" "issue create --title Reapply the Workshop v9.9.9 --label manual-run" "$log"
+contains "update opens the issue" "issue create --title Reapply the Workshop v9.9.9 --body" "$log"
+contains "update labels the issue" "issue edit 41 --add-label manual-run" "$log"
 check "update pushes the reapply branch" on_origin refs/heads/chore/41-reapply-workshop
 equals "update's branch is on the new version" "v9.9.9" \
 	"$(git -C "$work/origin.git" show chore/41-reapply-workshop:factory/workshop.json | jq -r '.version')"
@@ -362,6 +367,13 @@ printf '[{"number": 4, "title": "Reapply the Workshop v9.9.8", "state": "OPEN"},
 update "$target" >/dev/null || fail "update reuses an open issue: it failed"
 equals "update reuses an open issue" "" "$(update_log | grep '^issue create' || true)"
 check "update names the branch for the reused issue" on_origin refs/heads/chore/7-reapply-workshop
+contains "update labels the reused issue" "issue edit 7 --add-label manual-run" "$(update_log)"
+
+# GitHub drops a label the token may not set, and says nothing: the label is read back, and a run without it fails.
+update_reset
+touch "$work/upd-label-dropped"
+refused "update fails when the label doesn't stick" "manual-run" update "$target"
+equals "update opens no pull request without the label" "" "$(update_log | grep '^pr create' || true)"
 
 update_reset
 touch "$target/stray.txt"
