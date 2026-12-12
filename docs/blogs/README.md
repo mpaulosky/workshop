@@ -4,6 +4,10 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-12 | [docs(workshop): Describe the manual track and the Manual Gate](2026-12-12-pr-20-docs-workshop-describe-the-manual-track-and-the-manual-gate.md) | release,automation |
+| 2026-12-12 | [docs(readme): Explain how to change the Workshop itself](2026-12-12-pr-19-docs-readme-explain-how-to-change-the-workshop-itself.md) | release,automation |
+| 2026-12-12 | [feat(skill): Work a person's job through /workshop with /workshop manual](2026-12-12-pr-18-feat-skill-work-a-person-s-job-through-workshop-with-workshop-manual.md) | release,automation |
+| 2026-12-12 | [feat(engine): Add a manual track and the Manual Gate for jobs a person builds](2026-12-12-pr-17-feat-engine-add-a-manual-track-and-the-manual-gate-for-jobs-a-person-builds.md) | release,automation |
 | 2026-12-12 | [feat(apply): Create the Workshop's labels when it's applied](2026-12-12-pr-12-feat-apply-create-the-workshop-s-labels-when-it-s-applied.md) | release,automation |
 | 2026-12-12 | [chore(deps): Watch the workshop's own dependencies with Dependabot](2026-12-12-pr-8-chore-deps-watch-the-workshop-s-own-dependencies-with-dependabot.md) | release,automation |
 | 2026-12-12 | [feat(ci): Apply the CI process with the Workshop](2026-12-12-pr-5-feat-ci-apply-the-ci-process-with-the-workshop.md) | release,automation |
