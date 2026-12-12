@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-12 | [feat(checks): Rerun a failing test once before it fails the checks](2026-12-12-pr-59-feat-checks-rerun-a-failing-test-once-before-it-fails-the-checks.md) | release,automation |
 | 2026-12-12 | [feat(reapply): Refuse a reapply while one is already open in the target](2026-12-12-pr-57-feat-reapply-refuse-a-reapply-while-one-is-already-open-in-the-target.md) | release,automation |
 | 2026-12-12 | [fix(workshop): Stop the builder after its STATUS line, and forbid polling loops](2026-12-12-pr-55-fix-workshop-stop-the-builder-after-its-status-line-and-forbid-polling-loops.md) | release,automation |
 | 2026-12-12 | [feat(next): Skip a workshop issue that names a protected path](2026-12-12-pr-53-feat-next-skip-a-workshop-issue-that-names-a-protected-path.md) | release,automation |

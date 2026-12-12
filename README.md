@@ -94,6 +94,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.24](https://github.com/mpaulosky/workshop/releases/tag/v0.2.24) | 2026-12-12 | feat(checks): Rerun a failing test once before it fails the checks | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-59-feat-checks-rerun-a-failing-test-once-before-it-fails-the-checks.md) |
 | [v0.2.23](https://github.com/mpaulosky/workshop/releases/tag/v0.2.23) | 2026-12-12 | feat(reapply): Refuse a reapply while one is already open in the target | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-57-feat-reapply-refuse-a-reapply-while-one-is-already-open-in-the-target.md) |
 | [v0.2.22](https://github.com/mpaulosky/workshop/releases/tag/v0.2.22) | 2026-12-12 | fix(workshop): Stop the builder after its STATUS line, and forbid polling loops | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-55-fix-workshop-stop-the-builder-after-its-status-line-and-forbid-polling-loops.md) |
 | [v0.2.21](https://github.com/mpaulosky/workshop/releases/tag/v0.2.21) | 2026-12-12 | feat(next): Skip a workshop issue that names a protected path | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-53-feat-next-skip-a-workshop-issue-that-names-a-protected-path.md) |
@@ -103,7 +104,6 @@ repository. A repository records the one it has applied.
 | [v0.2.17](https://github.com/mpaulosky/workshop/releases/tag/v0.2.17) | 2026-12-12 | fix(update): Label the reapply's issue in its own step and fail when the label doesn't stick | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-42-fix-update-label-the-reapply-s-issue-in-its-own-step-and-fail-when-the-label-doesn-t-stick.md) |
 | [v0.2.16](https://github.com/mpaulosky/workshop/releases/tag/v0.2.16) | 2026-12-12 | fix(hooks): Refuse a push when the checks change the repository | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-40-fix-hooks-refuse-a-push-when-the-checks-change-the-repository.md) |
 | [v0.2.15](https://github.com/mpaulosky/workshop/releases/tag/v0.2.15) | 2026-12-12 | feat(update): Open each repository's reapply when the Workshop has a newer Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-38-feat-update-open-each-repository-s-reapply-when-the-workshop-has-a-newer-release.md) |
-| [v0.2.14](https://github.com/mpaulosky/workshop/releases/tag/v0.2.14) | 2026-12-12 | feat(skill): Say who writes a manual job's change, and how a person can have it written | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-34-feat-skill-say-who-writes-a-manual-job-s-change-and-how-a-person-can-have-it-written.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
