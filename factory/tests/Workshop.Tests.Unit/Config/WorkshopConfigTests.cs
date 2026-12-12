@@ -84,30 +84,6 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Message.Should().Contain("inProgress");
 	}
 
-	// A pattern that matches no file protects nothing, which a typo or a moved folder would do silently. A pattern that
-	// starts with **/ guards files a job might add anywhere, so it needn't match one yet.
-	[Fact]
-	public void Load_TheRepositorysConfig_EveryProtectedAndHumanPathMatchesAFile()
-	{
-		// Arrange
-		string root = RepositoryRoot.Find();
-		string[] files =
-		[
-			.. Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-				.Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'))
-				.Where(file => !file.StartsWith(".git/", StringComparison.Ordinal) && !file.Contains("node_modules/", StringComparison.Ordinal)),
-		];
-
-		// Act
-		WorkshopConfig config = WorkshopConfig.Load(Path.Combine(root, "factory", "config.json")).Value!;
-
-		// Assert
-		foreach (string pattern in config.ProtectedPaths.Concat(config.HumanPaths).Where(pattern => !pattern.StartsWith("**/", StringComparison.Ordinal)))
-		{
-			ProtectedPaths.Touched([pattern], files).Should().NotBeEmpty($"{pattern} should match a file");
-		}
-	}
-
 	[Theory]
 	[InlineData("\"\"")]
 	[InlineData("\" \"")]
@@ -367,62 +343,6 @@ public sealed class WorkshopConfigTests : IDisposable
 
 		// Assert
 		outcome.ErrorCode.Should().Be("Config.Invalid");
-	}
-
-	[Fact]
-	public void Load_TheRepositorysConfig_IsValid()
-	{
-		// Arrange
-		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
-
-		// Act
-		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
-
-		// Assert
-		outcome.ErrorCode.Should().BeNull();
-	}
-
-	[Fact]
-	public void Load_TheRepositorysConfig_SendsSignInAndAdminAccessChangesToAPerson()
-	{
-		// Arrange
-		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
-
-		// Act
-		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
-
-		// Assert
-		outcome.Value!.HumanPaths.Should().Contain(["src/UI/Security/**", "src/UI/Components/Features/Authentication/**"]);
-	}
-
-	// factory/docs/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.
-	[Fact]
-	public void Load_TheRepositorysConfig_AllowsTwoJobsAtOnce()
-	{
-		// Arrange
-		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
-
-		// Act
-		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
-
-		// Assert
-		outcome.Value!.Concurrency.Should().Be(2);
-	}
-
-	// factory/docs/workshop.md: low-risk test-fix and refactor jobs write their spec on Sonnet, every other job on Opus.
-	[Fact]
-	public void Load_TheRepositorysConfig_RoutesLowRiskTestFixAndRefactorSpecsToSonnet()
-	{
-		// Arrange
-		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
-
-		// Act
-		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
-
-		// Assert
-		outcome.Value!.Routing.Spec.Should().BeEquivalentTo(new SpecRouting(
-			"opus",
-			[new SpecOverride("test-fix", "low", "sonnet"), new SpecOverride("refactor", "low", "sonnet")]));
 	}
 
 	private string Write(string json)

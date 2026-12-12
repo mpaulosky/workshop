@@ -4,15 +4,30 @@
 // Company :       mpaulosky
 // Author :        mpaulosky
 // Solution Name : Workshop
-// Project Name :  Workshop.Tests.Unit
+// Project Name :  Workshop.Tests.Repository
 // =============================================
 
-namespace Workshop.Tests.Unit.Agents;
+namespace Workshop.Tests.Repository.Agents;
 
 // The orchestrator merges pull requests and moves jobs, so only a person may start it: Claude must never load it on its
 // own initiative.
 public sealed class WorkshopSkillTests
 {
+	// An escalated job waits on a person, who reviews a pull request only once it's out of draft.
+	[Fact]
+	public void Body_EscalatingAJob_MarksThePullRequestReady()
+	{
+		// Arrange
+		string skill = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));
+		int start = skill.IndexOf("3. `escalate`:", StringComparison.Ordinal);
+
+		// Act
+		string escalate = skill[start..skill.IndexOf("4. `approve`:", start, StringComparison.Ordinal)];
+
+		// Assert
+		escalate.Should().Contain("gh pr ready").And.Contain("ready_for_review");
+	}
+
 	[Fact]
 	public void Frontmatter_WorkshopSkill_RunsOnlyWhenAPersonTypesIt()
 	{

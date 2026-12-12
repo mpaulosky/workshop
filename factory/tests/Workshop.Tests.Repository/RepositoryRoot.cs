@@ -4,10 +4,10 @@
 // Company :       mpaulosky
 // Author :        mpaulosky
 // Solution Name : Workshop
-// Project Name :  Workshop.Tests.Unit
+// Project Name :  Workshop.Tests.Repository
 // =============================================
 
-namespace Workshop.Tests.Unit;
+namespace Workshop.Tests.Repository;
 
 internal static class RepositoryRoot
 {

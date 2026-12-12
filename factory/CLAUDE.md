@@ -83,6 +83,8 @@
   (`specWriter`, from `routing.spec` in `factory/config.json`, the first override matching the kind and risk or else the
   default) and the reviewers with theirs. `Router` makes both choices; `RouteCli` refuses an intake without all three
   with `Route.BadIntake`.
-- The engine (`factory/src`, `factory/tests`, `factory/bin`) is meant to be the same bytes in every repository that runs
-  the Workshop: what differs between them goes in `factory/config.json`, and its files carry the header with
-  `Solution Name : Workshop`. Don't name this app's paths or pages in it.
+- The engine (`factory/src`, `factory/tests/Workshop.Tests.Unit`, `factory/bin`) is meant to be the same bytes in every
+  repository that runs the Workshop: what differs between them goes in `factory/config.json`, and its files carry the
+  header with `Solution Name : Workshop`. Don't name this app's paths or pages in it. A test that reads this
+  repository's own files (`RepositoryRoot`: its config, agents, skills or hooks) goes in `Workshop.Tests.Repository`,
+  which each repository keeps for itself.

@@ -4,12 +4,12 @@
 // Company :       mpaulosky
 // Author :        mpaulosky
 // Solution Name : Workshop
-// Project Name :  Workshop.Tests.Unit
+// Project Name :  Workshop.Tests.Repository
 // =============================================
 
 using Workshop.Config;
 
-namespace Workshop.Tests.Unit.Shots;
+namespace Workshop.Tests.Repository.Shots;
 
 public sealed class PreviewProjectTests
 {

@@ -4,10 +4,10 @@
 // Company :       mpaulosky
 // Author :        mpaulosky
 // Solution Name : Workshop
-// Project Name :  Workshop.Tests.Unit
+// Project Name :  Workshop.Tests.Repository
 // =============================================
 
-namespace Workshop.Tests.Unit.Agents;
+namespace Workshop.Tests.Repository.Agents;
 
 // The agents are prompts, so their wording isn't tested; their privileges are. Intake and the spec-writer read untrusted
 // issue text, and the reviewers and approver read a diff built from it, so none of them may gain a shell or a way to

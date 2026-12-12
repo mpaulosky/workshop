@@ -4,14 +4,14 @@
 // Company :       mpaulosky
 // Author :        mpaulosky
 // Solution Name : Workshop
-// Project Name :  Workshop.Tests.Unit
+// Project Name :  Workshop.Tests.Repository
 // =============================================
 
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Workshop.Tests.Unit.Agents;
+namespace Workshop.Tests.Repository.Agents;
 
 // A session once printed secret values by masking them by key name (#90), so the hook lets only the names-only form of
 // the listing through.

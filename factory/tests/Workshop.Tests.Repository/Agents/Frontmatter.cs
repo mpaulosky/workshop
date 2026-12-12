@@ -4,10 +4,10 @@
 // Company :       mpaulosky
 // Author :        mpaulosky
 // Solution Name : Workshop
-// Project Name :  Workshop.Tests.Unit
+// Project Name :  Workshop.Tests.Repository
 // =============================================
 
-namespace Workshop.Tests.Unit.Agents;
+namespace Workshop.Tests.Repository.Agents;
 
 // Reads the top-level keys of a Markdown file's YAML frontmatter, enough to pin an agent's or skill's settings.
 internal static class Frontmatter

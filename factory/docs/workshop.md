@@ -52,7 +52,8 @@ questions, passes feedback to an escalated job, or files a new issue.
 | Screenshots | `factory/bin/shoot.cs` | Playwright for .NET; see "Browser" |
 | Checks | `factory/checks.sh` | The repo's checks; the only stack-specific script |
 | Config | `factory/config.json` | Concurrency, rounds, labels, routing, protected paths, human paths, ports, prices |
-| Tests | `factory/tests/Workshop.Tests.Unit/` | xUnit v3 tests for the scripts |
+| Tests | `factory/tests/Workshop.Tests.Unit/` | xUnit v3 tests for the scripts, the same in every repository |
+| Repository tests | `factory/tests/Workshop.Tests.Repository/` | This repository's config, agents, skills and hooks |
 
 The scripts are C# file-based apps (`dotnet run factory/bin/job.cs -- <args>`), so the Workshop needs only the .NET SDK,
 `gh` and pnpm, which the app needs anyway.

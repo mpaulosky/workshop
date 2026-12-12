@@ -22,7 +22,8 @@ From this repository's root, into a clean branch of the target (`feature/<issue>
 
 | Copy | What it is |
 | --- | --- |
-| `factory/bin/`, `factory/src/`, `factory/tests/` | The scripts, the `Workshop` library and its tests |
+| `factory/bin/`, `factory/src/`, `factory/tests/Workshop.Tests.Unit/` | The engine: the scripts, the `Workshop` library and its tests, the same bytes in every repository |
+| `factory/tests/Workshop.Tests.Repository/` | Only as a starting point: tests of this repository's own config, agents, skills and hooks, which the target rewrites for its own |
 | `factory/config.json`, `factory/triage.md`, `factory/CLAUDE.md`, `factory/ADOPTING.md` | Settings, triage rules, notes |
 | `factory/checks.sh` | Only as a starting point: step 3 rewrites it |
 | `.claude/agents/workshop-*.md` | The eight agents |
@@ -37,6 +38,7 @@ The Workshop's projects build under the target's root `Directory.Build.props`, `
 
 ```bash
 dotnet test --project factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj
+dotnet test --project factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj
 ```
 
 Fix what that turns up in the target, not in the Workshop's code:
@@ -45,11 +47,14 @@ Fix what that turns up in the target, not in the Workshop's code:
   `Microsoft.Testing.Extensions.CodeCoverage`, `NSubstitute`, `xunit.v3.mtp-v2` and `Microsoft.Playwright` (for
   `shoot.cs`) to `Directory.Packages.props`.
 - **File headers.** The engine's files carry one header in every repository, with `Solution Name : Workshop`. If the
-  target's `.editorconfig` sets a `file_header_template`, copy this repository's `factory/src/Workshop/**.cs` and
-  `factory/tests/Workshop.Tests.Unit/**.cs` sections into it as they are, so the files stay the same bytes.
-- **The solution.** Add both projects under a `/factory/` folder, so the IDE and `dotnet build` see them.
+  target's `.editorconfig` sets a `file_header_template`, copy this repository's three `factory/**` sections into it as
+  they are, so the files stay the same bytes.
+- **The solution.** Add the three projects under a `/factory/` folder, so the IDE and `dotnet build` see them.
+- **The repository's tests.** `Workshop.Tests.Repository` checks this repository's files: its human paths, its agents'
+  wording, its secret-listing hook. Change or delete each test that doesn't hold for the target, and add the target's
+  own. Never change `Workshop.Tests.Unit` to make it pass: a failure there is a difference that belongs in config.
 
-The unit tests never call git, GitHub or the target's code, so they pass before anything else is set up.
+The engine's unit tests never call git, GitHub or the target's code, so they pass before anything else is set up.
 
 ## 3. Change what assumes this app
 
