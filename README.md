@@ -93,6 +93,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.9](https://github.com/mpaulosky/workshop/releases/tag/v0.2.9) | 2026-12-12 | feat(jobs): Don't count a send-back for a conflict with main as a Round | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-23-feat-jobs-don-t-count-a-send-back-for-a-conflict-with-main-as-a-round.md) |
 | [v0.2.8](https://github.com/mpaulosky/workshop/releases/tag/v0.2.8) | 2026-12-12 | docs(workshop): Describe the manual track and the Manual Gate | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-20-docs-workshop-describe-the-manual-track-and-the-manual-gate.md) |
 | [v0.2.7](https://github.com/mpaulosky/workshop/releases/tag/v0.2.7) | 2026-12-12 | docs(readme): Explain how to change the Workshop itself | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-19-docs-readme-explain-how-to-change-the-workshop-itself.md) |
 | [v0.2.6](https://github.com/mpaulosky/workshop/releases/tag/v0.2.6) | 2026-12-12 | feat(skill): Work a person's job through /workshop with /workshop manual | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-18-feat-skill-work-a-person-s-job-through-workshop-with-workshop-manual.md) |
