@@ -62,3 +62,16 @@ tests/apply.test.sh          # apply.sh on made-up repositories; --full also run
 
 Each merge to `main` publishes a Release, tagged `vX.Y.Z`, through the same `release.yml` the Workshop gives every
 repository. A repository records the one it has applied.
+
+## Releases
+
+<!-- RELEASES_START -->
+
+| Version | Date | Title | Blog post |
+| ------- | ---- | ----- | --------- |
+| [v0.2.2](https://github.com/mpaulosky/workshop/releases/tag/v0.2.2) | 2026-12-12 | feat(ci): Apply the CI process with the Workshop | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-5-feat-ci-apply-the-ci-process-with-the-workshop.md) |
+| [v0.1.0](https://github.com/mpaulosky/workshop/releases/tag/v0.1.0) | 2026-12-12 | v0.1.0 | — |
+
+<!-- RELEASES_END -->
+
+[All releases →](https://github.com/mpaulosky/workshop/releases)
