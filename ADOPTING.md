@@ -90,6 +90,13 @@ reads every page change instead.
 5. File a small, low-risk issue (a test-fix or a refactor), `/triage <issue>` it, add `workshop`, then `/workshop run`.
    Watch it to Merged before queueing anything larger, and run `/workshop retro` after a few jobs.
 
+## Work only a person may do
+
+An issue that changes protected paths is still labelled `manual-run` and kept out of the queue, but it no longer leaves
+the Workshop: a person works it with `/workshop manual <n>`, which runs Intake and Spec, parks the job at Build in its
+own worktree, and after `/workshop manual <n> ready` runs the Manual Gate, the reviewers and the approver, and escalates
+it for the person's go-ahead. `factory/docs/workshop.md` ("The manual track") has the details.
+
 ## Keeping it current
 
 The owned files are the same bytes in every repository: change them in this repository, release, then reapply.
@@ -103,6 +110,8 @@ git -C ~/github/MyRepo switch -c chore/<issue>-reapply-workshop
 `reapply.sh` refuses a repository the Workshop was never applied to. It overwrites the owned files and removes the ones
 the Workshop no longer has (`retired.txt` names single files it once owned), seeds only files the repository is
 missing, and leaves its own files alone. Review the diff, run `checks.sh`, and merge it by hand like the first apply.
+Since it leaves the repository's own files alone, a new term in the seeded `CONTEXT.md` (such as **Manual Gate**) or a
+new rule in the seeded `factory/triage.md` reaches an existing repository only when you copy it in.
 
 An edit made by hand to an owned file is lost at the next reapply. When a repository needs something different, make
 it a setting in `factory/config.json` or a seeded file, here.
