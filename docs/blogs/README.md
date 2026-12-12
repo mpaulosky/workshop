@@ -4,6 +4,8 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-12 | [feat(reapply): Refuse a reapply while one is already open in the target](2026-12-12-pr-57-feat-reapply-refuse-a-reapply-while-one-is-already-open-in-the-target.md) | release,automation |
+| 2026-12-12 | [fix(workshop): Stop the builder after its STATUS line, and forbid polling loops](2026-12-12-pr-55-fix-workshop-stop-the-builder-after-its-status-line-and-forbid-polling-loops.md) | release,automation |
 | 2026-12-12 | [feat(next): Skip a workshop issue that names a protected path](2026-12-12-pr-53-feat-next-skip-a-workshop-issue-that-names-a-protected-path.md) | release,automation |
 | 2026-12-12 | [chore(retro): Isolate the apply tests' git, skip checks on branch deletions, and lint docs at 120](2026-12-12-pr-48-chore-retro-isolate-the-apply-tests-git-skip-checks-on-branch-deletions-and-lint-docs-at-120.md) | release,automation |
 | 2026-12-12 | [feat(update): Arm auto-merge on each reapply's pull request](2026-12-12-pr-46-feat-update-arm-auto-merge-on-each-reapply-s-pull-request.md) | release,automation |
