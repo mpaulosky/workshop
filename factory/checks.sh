@@ -43,6 +43,10 @@ while (($# > 0)); do
 	shift
 done
 cd "$tree"
+# Under a git hook, git sets GIT_DIR (and GIT_INDEX_FILE in a linked worktree). A test that runs git in a temp folder
+# would inherit them and change this repository instead. From the tree, git finds the repository without them.
+# shellcheck disable=SC2046 # one variable name per word, on purpose
+unset $(git rev-parse --local-env-vars)
 
 missing=()
 for tool in git pnpm dotnet yamllint actionlint zizmor shellcheck shfmt; do
