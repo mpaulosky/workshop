@@ -5,7 +5,10 @@
 		"queue": "workshop",
 		"inProgress": "workshop:in-progress",
 		"needsInfo": "workshop:needs-info",
-		"needsHuman": "workshop:needs-human"
+		"needsHuman": "workshop:needs-human",
+		"exclusive": [
+			"manual-run"
+		]
 	},
 	"protectedPaths": [
 		"factory/**",

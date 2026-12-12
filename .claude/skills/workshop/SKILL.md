@@ -296,15 +296,22 @@ job and change no file.
    (every job when they named no start). It prints counts as Markdown: how jobs ended by Stage and Kind, Rounds and why
    jobs went back to the builder, escalations by reason, cost by role and by Kind, every Round's review findings by
    reviewer, severity and the code reviewer's axis, the approvers' follow-ups, and any answer it couldn't read.
-   `NONE` means no job matches: say so and stop.
-2. Read it and group what recurs into themes: the same kind of finding, escalation or send-back across jobs. Read a
+   `NONE` means no job matches: say so, run step 2, and stop.
+2. List the `manual-run` issues closed without a job:
+   `gh issue list --label manual-run --state closed --limit 200 --json number,title,closedAt,closedByPullRequestsReferences`,
+   keeping those closed since the start the person named (an issue number or a day), and every one when they named
+   none. `job.cs show <n>` refuses an issue that never had a job: keep those. Leave out a reapply, whose closing pull
+   request's branch (`gh pr view <pr> --json headRefName`) ends in `-reapply-workshop`: `ADOPTING.md` has it worked by
+   hand on purpose. Report what's left under "Worked outside the manual track", with each issue's number and title, as
+   a count to watch, not a finding.
+3. Read step 1's counts and group what recurs into themes: the same kind of finding, escalation or send-back across jobs. Read a
    job's files (`spec.md`, `build.md`, `rounds/`, the reviews) only to check a theme, not to count; the script counts.
-3. Report the counts that matter, then your suggestions, most severe first, each naming the jobs behind it. Severity is
+4. Report the counts that matter, then your suggestions, most severe first, each naming the jobs behind it. Severity is
    what the problem costs: a wrong merge or a leaked secret before an escalation, an escalation before a wasted Round,
    a wasted Round before cost.
-4. When a tool could catch the problem, suggest a check (an analyzer, a Gate rule or a `checks.sh` step), not a rule
+5. When a tool could catch the problem, suggest a check (an analyzer, a Gate rule or a `checks.sh` step), not a rule
    for an agent to remember. Suggest an agent or rule change only for what needs judgement.
-5. Ask the person which suggestions to file, in the grilling format. File only those, following `factory/triage.md`,
+6. Ask the person which suggestions to file, in the grilling format. File only those, following `factory/triage.md`,
    as `manual-run` issues without `workshop`: a change to the Workshop is made by hand.
 
 ## /workshop with anything else

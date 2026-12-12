@@ -214,7 +214,8 @@ A job fails the gate if it modifies or deletes any of: `factory/**`, `.claude/**
 
 Work only a person may do, such as a change to protected paths, still goes through the pipeline, so it gets a spec,
 the checks, the reviewers and a pull request like any job. Its issue is labelled `manual-run`, not `workshop`, so the
-queue never picks it up: a person starts it.
+queue never picks it up: a person starts it. The seeded config lists `manual-run` in `labels.exclusive`, so the queue
+skips it even when both labels are on it, and `/workshop retro` lists the ones closed without a job.
 
 1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
    Intake and Spec as for any job. The orchestrator tells intake and the spec-writer it's a manual job, outside the

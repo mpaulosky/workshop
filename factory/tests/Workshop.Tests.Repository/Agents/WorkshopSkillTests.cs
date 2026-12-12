@@ -195,6 +195,22 @@ public sealed class WorkshopSkillTests
 		pick.Should().Contain("A manual job at Build waits on its person: skip it");
 	}
 
+	// Nothing makes a person start a manual-run issue with /workshop manual, so the retro shows the ones closed without
+	// a job. A reapply is worked by hand on purpose (ADOPTING.md), so it isn't one of them.
+	[Fact]
+	public void Body_Retro_ListsManualRunIssuesClosedWithoutAJob()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string retro = Between(skill, "## /workshop retro", "## /workshop with anything else");
+
+		// Assert
+		retro.Should().Contain("--label manual-run --state closed").And.Contain("job.cs show <n>")
+			.And.Contain("-reapply-workshop").And.Contain("outside the manual track");
+	}
+
 	private static string ReadSkill()
 	{
 		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));
