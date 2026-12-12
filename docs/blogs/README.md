@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-12 | [feat(ci): Bring pull requests with auto-merge armed up to date when main moves](2026-12-12-pr-26-feat-ci-bring-pull-requests-with-auto-merge-armed-up-to-date-when-main-moves.md) | release,automation |
 | 2026-12-12 | [feat(jobs): Don't count a send-back for a conflict with main as a Round](2026-12-12-pr-23-feat-jobs-don-t-count-a-send-back-for-a-conflict-with-main-as-a-round.md) | release,automation |
 | 2026-12-12 | [docs(workshop): Describe the manual track and the Manual Gate](2026-12-12-pr-20-docs-workshop-describe-the-manual-track-and-the-manual-gate.md) | release,automation |
 | 2026-12-12 | [docs(readme): Explain how to change the Workshop itself](2026-12-12-pr-19-docs-readme-explain-how-to-change-the-workshop-itself.md) | release,automation |
