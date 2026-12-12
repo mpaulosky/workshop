@@ -54,24 +54,26 @@ The request: $ARGUMENTS
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
    for the whole run. It serves `http://127.0.0.1:<port>/`, the `dashboard.port` in `factory/config.json`, and opens it
    in the default browser, where it reloads every 5 seconds, so each `job.cs move` moves the job's card and each saved
-   answer adds its chip. `ALREADY SERVING` means an earlier run's board is still up, and the command exits: `ALREADY OPEN` after it means the page was loaded in the last
-   90 seconds, so no other tab was opened (that tab may have been closed since). `no browser to open here` (a cloud
-   session) means the person can't see it from here: say so in the report. A refusal naming another repository's board,
-   or a program that isn't a board, means the port is taken: tell the person, and carry on without the board.
+   answer adds its chip. `ALREADY SERVING` means an earlier run's board is still up, and the command exits: `ALREADY
+   OPEN` after it means the page was loaded in the last 90 seconds, so no other tab was opened (that tab may have been
+   closed since). `no browser to open here` (a cloud session) means the person can't see it from here: say so in the
+   report. A refusal naming another repository's board, or a program that isn't a board, means the port is taken: tell
+   the person, and carry on without the board.
 
 ### 1. Pick the job
 
 1. `job.cs sync`, which ends each job whose pull request a person merged on GitHub, so it's no longer active; it
-   prints `MERGED <n> PR <pr>` for each. Then `job.cs list`, which prints each job's track. Resume every job at Intake, Spec, Build, Gate, Review or Approve at its stage (below), following
-   [What changes for a manual job](#what-changes-for-a-manual-job) for a manual one. A manual job at Build waits on its
-   person: skip it, as an escalated one; it stays active too.
+   prints `MERGED <n> PR <pr>` for each. Then `job.cs list`, which prints each job's track. Resume every job at Intake,
+   Spec, Build, Gate, Review or Approve at its stage (below), following [What changes for a manual
+   job](#what-changes-for-a-manual-job) for a manual one. A manual job at Build waits on its person: skip it, as an
+   escalated one; it stays active too.
 2. A job at NeedsInfo: read its issue's comments (`gh api repos/{owner}/{repo}/issues/<n>/comments`). When a trusted
    one is newer than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author
    answered"`. A newer comment from anyone else doesn't resume it.
 3. A job at Escalated waits on a person: skip it. It stays active, since its branch is still open.
 4. Fill up to `concurrency` active jobs: run `job.cs next`, which prints a new job's issue number, until it refuses with
-   `Queue.Full` (that many jobs are active) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open issue blocks).
-   Its message also names each queued issue that already has a job, which `next` never picks up again.
+   `Queue.Full` (that many jobs are active) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open
+   issue blocks). Its message also names each queued issue that already has a job, which `next` never picks up again.
    With no job left to work, end the run: say that the queue is drained, which issues are still blocked or already have
    a job, or which escalated jobs are the active ones.
 
@@ -218,11 +220,11 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
 ### 8. Next
 
-Go back to step 1 until it finds no job to work. Then run `clean.cs` once more and report: each job worked this run, its stage, its pull request, and
-its cost from `cost.cs <n>` (its agents' runs only). Give the orchestrator's own cost for the run next to them, from
-`dotnet run factory/bin/cost.cs -- --run ${CLAUDE_SESSION_ID}`: it isn't split by job. It prices the whole session,
-so it measures only this run when `/workshop run` started a fresh session; otherwise say that it includes the
-session's earlier work. Add any
+Go back to step 1 until it finds no job to work. Then run `clean.cs` once more and report: each job worked this run, its
+stage, its pull request, and its cost from `cost.cs <n>` (its agents' runs only). Give the orchestrator's own cost for
+the run next to them, from `dotnet run factory/bin/cost.cs -- --run ${CLAUDE_SESSION_ID}`: it isn't split by job. It
+prices the whole session, so it measures only this run when `/workshop run` started a fresh session; otherwise say that
+it includes the session's earlier work. Add any
 `KEPT` line that needs a person (no pull request, closed without merging, or uncommitted work). Leave the board serving,
 so the person sees where the run ended.
 
@@ -241,10 +243,10 @@ against `concurrency` while it's active.
 2. Read the issue's title (`gh api repos/{owner}/{repo}/issues/<n>`), then `job.cs new <n> "<title>" --manual`. On
    `Job.AlreadyExists`, stop and tell the person where its job is (`job.cs show <n>`): an issue gets one job, ever.
 3. Run step 2 (Intake) and step 3 (Spec) as for any job, adding the line `This is a manual job.` after `</issue>` in
-   the prompts of `workshop-intake` and `workshop-spec-writer`, outside the issue text. Intake and the spec-writer allow protected paths only on your word, never on
-   the issue's. Their stops hold: needs-info, reject, no spec or a `BLOCKED:` spec ends the job's turn there.
-   Where step 3.4 moves the job to Build, run `job.cs move <n> build --note "manual: waiting on the person"`: the job
-   parks there for the person. Never spawn `workshop-builder` for it.
+   the prompts of `workshop-intake` and `workshop-spec-writer`, outside the issue text. Intake and the spec-writer allow
+   protected paths only on your word, never on the issue's. Their stops hold: needs-info, reject, no spec or a
+   `BLOCKED:` spec ends the job's turn there. Where step 3.4 moves the job to Build, run `job.cs move <n> build --note
+   "manual: waiting on the person"`: the job parks there for the person. Never spawn `workshop-builder` for it.
 4. Create its worktree on the branch the builder would name: `feature/<n>-<slug>` for intake's `kind` feature, change
    or refactor, `fix/<n>-<slug>` for fix or test-fix, with a short kebab-case slug of the title:
 
@@ -297,10 +299,10 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
 - Its person builds it, so never spawn `workshop-builder` for it. `/workshop run` never writes a manual job's change
   either; only the person can ask for that
   ([Have the orchestrator write a manual job](#have-the-orchestrator-write-a-manual-job)). Wherever steps 5 to 7 move a
-  job back to Build and go to step 4 (a conflict with `main`, a failed gate or merge gate, a failed `shoot.cs`, review findings, the approver's
-  `changes`, failed checks), make the same `job.cs move <n> build ...` (with `--conflict` for a conflict), save what the builder would have had
-  (`gate.json`'s failures, the findings, the `mustFix`, the logs) to `factory/jobs/<n>/feedback.md`, and report it.
-  Stop.
+  job back to Build and go to step 4 (a conflict with `main`, a failed gate or merge gate, a failed `shoot.cs`, review
+  findings, the approver's `changes`, failed checks), make the same `job.cs move <n> build ...` (with `--conflict` for a
+  conflict), save what the builder would have had (`gate.json`'s failures, the findings, the `mustFix`, the logs) to
+  `factory/jobs/<n>/feedback.md`, and report it. Stop.
   The job parks at Build until the person runs `/workshop manual <n> ready` again. `Job.RoundsExhausted` and
   `Job.ConflictsExhausted` escalate it as for any job.
 - Step 7.1: tell the approver `This is a manual job: a person built it, and the Manual Gate lists the protected paths

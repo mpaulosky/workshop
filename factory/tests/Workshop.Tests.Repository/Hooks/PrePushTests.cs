@@ -104,11 +104,26 @@ public sealed class PrePushTests
 		result.Output.Should().NotContain("changed this repository");
 	}
 
+	[Fact]
+	public async Task PrePush_DeletingABranch_PushesWithoutRunningTheChecks()
+	{
+		// Arrange
+		string checks = "exit 1";
+
+		// Act
+		PushResult result = await PushAsync(checks, deleteBranch: true);
+
+		// Assert
+		result.ExitCode.Should().Be(0, result.Output);
+		result.RemoteHasBranch.Should().BeFalse();
+	}
+
 	private sealed record PushResult(int ExitCode, string Output, bool RemoteHasBranch);
 
 	// Builds a repository whose factory/checks.sh runs the given commands, pushes a feature branch from a linked worktree
-	// through the real hook, and reports the push's exit code and output, and whether the branch reached the remote.
-	private static async Task<PushResult> PushAsync(string checks)
+	// through the real hook, and reports the push's exit code and output, and whether the branch reached the remote. With
+	// deleteBranch the branch reaches the remote without the hook first, and the push through the hook deletes it.
+	private static async Task<PushResult> PushAsync(string checks, bool deleteBranch = false)
 	{
 		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
 		string hook = Path.Combine(RepositoryRoot.Find(), ".github", "hooks", "pre-push");
@@ -133,7 +148,12 @@ public sealed class PrePushTests
 				git worktree add -q ../wt -b feature/1-test
 				cd ../wt
 				set +e
-				git push -q origin feature/1-test 2>&1
+				if [[ -n "$DELETE" ]]; then
+					git push -q --no-verify origin feature/1-test
+					git push -q origin --delete feature/1-test 2>&1
+				else
+					git push -q origin feature/1-test 2>&1
+				fi
 				echo "PUSH_EXIT=$?"
 				git --git-dir=../remote.git rev-parse -q --verify refs/heads/feature/1-test >/dev/null && echo REMOTE_HAS_BRANCH
 				""";
@@ -162,6 +182,7 @@ public sealed class PrePushTests
 			start.Environment["SCRATCH"] = scratch;
 			start.Environment["HOOK"] = hook;
 			start.Environment["CHECKS"] = checks;
+			start.Environment["DELETE"] = deleteBranch ? "1" : "";
 
 			using Process process = Process.Start(start) ?? throw new InvalidOperationException("bash didn't start.");
 			Task<string> stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);

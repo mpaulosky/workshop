@@ -16,13 +16,13 @@
   and the move from `Approve`: a pull request closed without merging doesn't count.
 - `gate.cs` runs the main checkout's `checks.sh --in .worktrees/<issue>`, so a job can't weaken its own checks, and
   writes `gate.json` and `gate.log` to `factory/jobs/<issue>/`, with `gate.md`, a copy of the run's
-  `TestResults/summary.md`, whenever the checks wrote one. It deletes an earlier `gate.json` and `gate.md` first. Only `job.cs` moves a job. It also fails a branch whose
-  first change to code comes before a commit to tests, that leaves a changed code file under 80% line coverage, or that
-  runs fewer tests than `main` did where the branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`).
-  It fails a committed `*.received.*` snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`.
-  It fails a `.cs` or `.razor` line the branch adds that's over 120 columns, a tab counting as 2, with `Gate.LongLine`
-  naming each file, line and width; lines already on `main` don't count.
-  A protected or human path that starts with `**/` matches the root's file too, as in a `.gitignore`.
+  `TestResults/summary.md`, whenever the checks wrote one. It deletes an earlier `gate.json` and `gate.md` first. Only
+  `job.cs` moves a job. It also fails a branch whose first change to code comes before a commit to tests, that leaves a
+  changed code file under 80% line coverage, or that runs fewer tests than `main` did where the branch starts
+  (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). It fails a committed `*.received.*` snapshot, and a
+  changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the branch adds that's
+  over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file, line and width; lines already on `main`
+  don't count. A protected or human path that starts with `**/` matches the root's file too, as in a `.gitignore`.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
   failing; `/workshop` then escalates the job at Approve instead of spawning the approver.
   Code and tests are the folders in `gate.codeFolders` and `gate.testFolders` (`src/` and `tests/` without them), and
@@ -72,11 +72,11 @@
   name per step), the test projects' `*.trx` reports and `coverage/SummaryGithub.md`. It lists at most 30 failed tests,
   with 5 stack-trace lines each. `checks.sh` runs its own copy from its `EXIT` trap, also under `--in`, and only warns
   if it fails.
-- `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page with no scripts (a card opens its panel
-  through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the
-  checkout's folder). `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:<port>/`, by default
-  `dashboard.port` in `factory/config.json` (5090 without one), read afresh on each request and reloading every 5
-  seconds; `--open` also opens it in the default browser, and `/workshop run` starts it that way. Every response names
+- `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page with no scripts (a card
+  opens its panel through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's
+  last part, or the checkout's folder). `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:<port>/`, by
+  default `dashboard.port` in `factory/config.json` (5090 without one), read afresh on each request and reloading every
+  5 seconds; `--open` also opens it in the default browser, and `/workshop run` starts it that way. Every response names
   the repository in `X-Workshop-Repository`. With `--open`, a port this repository's dashboard already serves isn't an
   error, and its page is opened only if no tab has loaded it in the last 90 seconds; a port another repository's board
   or any other program holds fails, naming the holder, so give each repository that runs the Workshop its own port.
