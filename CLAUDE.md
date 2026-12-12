@@ -15,3 +15,5 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   `tests/apply.test.sh` before a push; CI runs the same, with `--full`.
 - The repo uses pnpm for Node tooling; npm is refused.
 - Commit subjects are `<type>(<scope>): <Summary>`.
+- Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`): the `main` ruleset merges it
+  once `Checks` passes on an up-to-date branch, and the merge publishes its Release. Review the branch before the push.
