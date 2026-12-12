@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-12 | [chore(retro): Isolate the apply tests' git, skip checks on branch deletions, and lint docs at 120](2026-12-12-pr-48-chore-retro-isolate-the-apply-tests-git-skip-checks-on-branch-deletions-and-lint-docs-at-120.md) | release,automation |
 | 2026-12-12 | [feat(update): Arm auto-merge on each reapply's pull request](2026-12-12-pr-46-feat-update-arm-auto-merge-on-each-reapply-s-pull-request.md) | release,automation |
 | 2026-12-12 | [fix(update): Read the whole update script before reapply.sh replaces it](2026-12-12-pr-44-fix-update-read-the-whole-update-script-before-reapply-sh-replaces-it.md) | release,automation |
 | 2026-12-12 | [fix(update): Label the reapply's issue in its own step and fail when the label doesn't stick](2026-12-12-pr-42-fix-update-label-the-reapply-s-issue-in-its-own-step-and-fail-when-the-label-doesn-t-stick.md) | release,automation |
