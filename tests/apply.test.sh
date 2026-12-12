@@ -162,7 +162,7 @@ for owned in factory/bin/job.cs factory/src/Workshop/Workshop.csproj factory/che
 done
 # The CI process: the parts every repository runs the same, owned; ci.yml and dependabot.yml, seeded below.
 for owned in .github/workflows/release.yml .github/workflows/backfill-blog-posts.yml .github/workflows/codeql.yml \
-	.github/workflows/update-branches.yml \
+	.github/workflows/update-branches.yml .github/workflows/workshop-update.yml .github/scripts/workshop_update.sh \
 	.github/scripts/release_post.cs .github/scripts/ReleasePost.cs .github/scripts/Directory.Packages.props \
 	.github/hooks/pre-push factory/release-docs-only.sh; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
@@ -172,6 +172,12 @@ release_triggers="$(awk '/^"on":/ { on = 1; next } on && /^[^ #]/ { exit } on &&
 	"$target/.github/workflows/release.yml")"
 equals "release.yml starts on a push or by hand" "push workflow_dispatch " "$release_triggers"
 contains "release.yml starts on a push to main" "branches: [main]" "$(grep -A1 '^  push:$' "$target/.github/workflows/release.yml")"
+update_triggers="$(awk '/^"on":/ { on = 1; next } on && /^[^ #]/ { exit } on && /^  [a-z_]+:/ { sub(/:.*/, ""); sub(/^ +/, ""); printf "%s ", $0 }' \
+	"$target/.github/workflows/workshop-update.yml" 2>/dev/null || true)"
+equals "workshop-update.yml starts on a schedule or by hand" "schedule workflow_dispatch " "$update_triggers"
+check "workshop-update.yml is there" test -f "$target/.github/workflows/workshop-update.yml"
+equals "workshop-update.yml never arms auto-merge" "" "$(grep -E 'pr merge|--auto' "$target/.github/workflows/workshop-update.yml" || true)"
+check "the update script can run" test -x "$target/.github/scripts/workshop_update.sh"
 check "the pre-push hook can run" test -x "$target/.github/hooks/pre-push"
 for seeded in .github/workflows/ci.yml .github/dependabot.yml .markdownlint-cli2.jsonc .yamllint.yml \
 	package.json pnpm-workspace.yaml pnpm-lock.yaml; do
@@ -239,8 +245,132 @@ equals "adds each project to the solution once" "1" \
 # name the branch and the skill that matches it must agree.
 for doc in ADOPTING.md factory/docs/workshop.md; do
 	contains "$doc names the reapply branch the retro matches" "chore/<issue>-reapply-workshop" "$(cat "$source_dir/$doc")"
+	contains "$doc says the update workflow opens the reapply" "workshop-update.yml" "$(cat "$source_dir/$doc")"
 done
 contains "the retro matches the reapply branch" "chore/<n>-reapply-workshop" "$(cat "$source_dir/.claude/skills/workshop/SKILL.md")"
+
+# --- Workshop update: a repository behind the latest Release opens its own issue and reapply pull request ----------
+
+# The Workshop at a Release: a clone of this checkout's commit, tagged, which the script clones in place of GitHub's.
+git clone -q "$source_dir" "$work/upstream"
+git -C "$work/upstream" tag v9.9.9
+export WORKSHOP_URL="$work/upstream"
+
+# A fake gh for the update, first on the PATH for its runs only. It logs each call; release view prints $work/upd-tag
+# (and fails when $work/upd-release-fails exists), pr list prints $work/upd-prs, issue list $work/upd-issues' JSON,
+# issue create prints issue 41's URL, and pr create copies its --body-file to $work/upd-body.
+mkdir -p "$work/update-bin"
+cat >"$work/update-bin/gh" <<FAKE
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$work/update-gh.log"
+case "\$1 \$2" in
+"release view")
+	[[ ! -e "$work/upd-release-fails" ]] || { echo "release not found" >&2; exit 1; }
+	cat "$work/upd-tag" ;;
+"pr list") cat "$work/upd-prs" 2>/dev/null ;;
+"issue list") cat "$work/upd-issues" 2>/dev/null || echo '[]' ;;
+"issue create") echo https://github.com/o/r/issues/41 ;;
+"pr create")
+	while (("\$#")); do
+		[[ "\$1" == --body-file ]] && cp "\$2" "$work/upd-body"
+		shift
+	done ;;
+"auth status") exit 1 ;;
+esac
+exit 0
+FAKE
+chmod +x "$work/update-bin/gh"
+update() { (cd "$1" && PATH="$work/update-bin:$PATH" "$source_dir/.github/scripts/workshop_update.sh") 2>&1; }
+update_log() { cat "$work/update-gh.log" 2>/dev/null || true; }
+
+# A repository the Workshop was applied to at v0.0.1, on main, with an origin to push to.
+target="$(fixture update)"
+apply "$target" >/dev/null
+git -C "$target" add -A && git -C "$target" commit -q -m apply
+git -C "$target" branch -q -f main HEAD && git -C "$target" switch -q main
+jq --tab '.version = "v0.0.1"' "$target/factory/workshop.json" >"$work/w.json" && mv "$work/w.json" "$target/factory/workshop.json"
+git -C "$target" commit -q -am old
+git init -q --bare "$work/origin.git"
+git -C "$target" remote add origin "$work/origin.git"
+git -C "$target" push -q origin main
+update_base="$(git -C "$target" rev-parse HEAD)"
+update_reset() {
+	git -C "$target" switch -q main
+	git -C "$target" reset -q --hard "$update_base"
+	git -C "$target" clean -fdq
+	git -C "$target" for-each-ref --format='%(refname:short)' refs/heads/chore | xargs -r git -C "$target" branch -q -D
+	rm -f "$work"/upd-* "$work/update-gh.log"
+	echo v9.9.9 >"$work/upd-tag"
+}
+on_origin() { git -C "$work/origin.git" rev-parse -q --verify "$1" >/dev/null; }
+
+plain="$work/plain" && git init -q "$plain"
+update_reset
+out="$(update "$plain")" || fail "update without workshop.json fails: $out"
+contains "update stops without workshop.json" "no factory/workshop.json" "$out"
+equals "update without workshop.json opens no issue" "" "$(update_log | grep '^issue create' || true)"
+
+update_reset
+echo v0.0.1 >"$work/upd-tag"
+contains "update stops when current" "on v0.0.1, the latest Release" "$(update "$target")"
+
+update_reset
+echo 12 >"$work/upd-prs"
+contains "update stops on an open reapply PR" "#12 is an open reapply pull request" "$(update "$target")"
+equals "update with an open reapply PR opens no issue" "" "$(update_log | grep '^issue create' || true)"
+
+update_reset
+touch "$work/upd-release-fails"
+refused "update fails when the release can't be read" "release" update "$target"
+
+update_reset
+out="$(update "$target")" || fail "update opens the reapply: it failed:"$'\n'"$out"
+log="$(update_log)"
+contains "update opens the issue" "issue create --title Reapply the Workshop v9.9.9 --label manual-run" "$log"
+check "update pushes the reapply branch" on_origin refs/heads/chore/41-reapply-workshop
+equals "update's branch is on the new version" "v9.9.9" \
+	"$(git -C "$work/origin.git" show chore/41-reapply-workshop:factory/workshop.json | jq -r '.version')"
+equals "update commits the reapply" "chore(workshop): Reapply the Workshop v9.9.9" \
+	"$(git -C "$work/origin.git" log -1 --format=%s chore/41-reapply-workshop)"
+contains "update opens the pull request" \
+	"pr create --base main --head chore/41-reapply-workshop --title chore(workshop): Reapply the Workshop v9.9.9" "$log"
+body="$(cat "$work/upd-body" 2>/dev/null || true)"
+contains "update's pull request closes the issue" "Closes #41." "$body"
+contains "update's pull request names both versions" "from v0.0.1 to v9.9.9" "$body"
+equals "update never arms auto-merge" "" "$(grep '^pr merge' <<<"$log" || true)"
+
+# A branch left on the origin by an earlier run (its pull request failed, or was closed) is the bot's: it's replaced.
+update_reset
+git -C "$target" switch -q -c leftover
+git -C "$target" commit -q --allow-empty -m leftover
+git -C "$target" push -q -f origin leftover:chore/41-reapply-workshop
+git -C "$target" switch -q main && git -C "$target" branch -q -D leftover
+update "$target" >/dev/null || fail "update replaces a leftover branch: it failed"
+equals "update replaces a leftover branch" "chore(workshop): Reapply the Workshop v9.9.9" \
+	"$(git -C "$work/origin.git" log -1 --format=%s chore/41-reapply-workshop)"
+
+# A closed issue for the tag means a person declined that Release: no new issue or pull request until the next one.
+update_reset
+printf '[{"number": 5, "title": "Reapply the Workshop v9.9.9", "state": "CLOSED"}]\n' >"$work/upd-issues"
+contains "update stops on a declined Release" "#5 was closed" "$(update "$target")"
+equals "update opens nothing for a declined Release" "" "$(update_log | grep -E '^(issue|pr) create' || true)"
+
+update_reset
+git -C "$work/origin.git" branch -q -D chore/41-reapply-workshop 2>/dev/null || true
+printf '[{"number": 4, "title": "Reapply the Workshop v9.9.8", "state": "OPEN"}, {"number": 7, "title": "Reapply the Workshop v9.9.9", "state": "OPEN"}]\n' >"$work/upd-issues"
+update "$target" >/dev/null || fail "update reuses an open issue: it failed"
+equals "update reuses an open issue" "" "$(update_log | grep '^issue create' || true)"
+check "update names the branch for the reused issue" on_origin refs/heads/chore/7-reapply-workshop
+
+update_reset
+touch "$target/stray.txt"
+refused "update fails when reapply.sh refuses" "uncommitted" update "$target"
+equals "update opens no pull request when reapply.sh refuses" "" "$(update_log | grep '^pr create' || true)"
+
+update_reset
+WORKSHOP_URL="$work/no-such-workshop" refused "update says why the clone failed" "no-such-workshop" update "$target"
+update_reset
+unset WORKSHOP_URL
 
 # --- Labels: the missing ones are created on the origin's repository, the rest left as they are --------------------
 

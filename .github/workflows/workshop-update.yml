@@ -1,0 +1,63 @@
+# yamllint disable rule:line-length
+---
+name: Workshop Update
+
+# Keeps the repository on the Workshop's latest Release. Daily, and by hand, it compares factory/workshop.json with the
+# latest Release of the Workshop's repository it names, and when this repository is behind and no reapply pull request
+# is open, opens the issue "Reapply the Workshop <tag>" and its pull request on chore/<issue>-reapply-workshop
+# (.github/scripts/workshop_update.sh). A reapply replaces the Gate that would judge it, so a person reviews and merges
+# the pull request: auto-merge is never armed. Where the Workshop isn't applied (its own repository) it does nothing.
+#
+# The issue, the push and the pull request are made with RELEASE_PR_PAT, since a pull request opened with GITHUB_TOKEN
+# starts no CI. It needs contents, issues, pull requests and workflows: write (a reapply changes workflow files).
+# Without it the run fails and says so. Closing a reapply's issue declines that Release: none is opened until the next.
+"on":
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: workshop-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Open the reapply of a newer Workshop
+    runs-on: ubuntu-latest
+    # The release environment holds RELEASE_PR_PAT and admits main only.
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Require RELEASE_PR_PAT
+        env:
+          HAS_PAT: ${{ secrets.RELEASE_PR_PAT != '' }}
+        run: |
+          if [[ "$HAS_PAT" != "true" ]]; then
+            echo "::error::RELEASE_PR_PAT is not set, so no reapply can be opened: a pull request opened with GITHUB_TOKEN starts no CI. Give the release environment RELEASE_PR_PAT with contents, issues, pull requests and workflows: write."
+            exit 1
+          fi
+
+      - name: Checkout main
+        # zizmor: ignore[artipacked] workshop_update.sh pushes the reapply branch with this credential.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ secrets.RELEASE_PR_PAT }}
+
+      # reapply.sh reads the solution with dotnet.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Open the reapply
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PR_PAT }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          .github/scripts/workshop_update.sh
