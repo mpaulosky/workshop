@@ -147,6 +147,7 @@ config="$target/factory/config.json"
 equals "code folders come from the solution" '["src/"]' "$(jq -c '.gate.codeFolders' "$config")"
 equals "test folders come from the solution" '["tests/","testutils/"]' "$(jq -c '.gate.testFolders' "$config")"
 equals "a person fills humanPaths" '[]' "$(jq -c '.humanPaths' "$config")"
+equals "the queue skips manual-run issues" '["manual-run"]' "$(jq -c '.labels.exclusive' "$config")"
 contains "the solution is protected" '"Demo.slnx"' "$(jq -c '.protectedPaths' "$config")"
 # Read each pattern whole: an unquoted $(jq ...) would expand it here, in whatever folder the test runs from.
 while IFS= read -r pattern; do
@@ -228,6 +229,13 @@ check "removes a file the Workshop no longer has" test ! -e "$target/factory/src
 check "removes a file retired.txt names" test ! -e "$target/factory/ADOPTING.md"
 equals "adds each project to the solution once" "1" \
 	"$(grep -c 'factory/src/Workshop/Workshop.csproj' "$target/Demo.slnx")"
+
+# A reapply is worked outside the manual track, and /workshop retro leaves one out by its branch name: the docs that
+# name the branch and the skill that matches it must agree.
+for doc in ADOPTING.md factory/docs/workshop.md; do
+	contains "$doc names the reapply branch the retro matches" "chore/<issue>-reapply-workshop" "$(cat "$source_dir/$doc")"
+done
+contains "the retro matches the reapply branch" "chore/<n>-reapply-workshop" "$(cat "$source_dir/.claude/skills/workshop/SKILL.md")"
 
 # --- Labels: the missing ones are created on the origin's repository, the rest left as they are --------------------
 

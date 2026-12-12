@@ -214,7 +214,15 @@ A job fails the gate if it modifies or deletes any of: `factory/**`, `.claude/**
 
 Work only a person may do, such as a change to protected paths, still goes through the pipeline, so it gets a spec,
 the checks, the reviewers and a pull request like any job. Its issue is labelled `manual-run`, not `workshop`, so the
-queue never picks it up: a person starts it.
+queue never picks it up: a person starts it. The seeded config lists `manual-run` in `labels.exclusive`, so
+`job.cs next`, and with it `/workshop run`, skips it even when both labels are on it. `/workshop retro` lists the ones
+closed without a job.
+
+A reapply of the Workshop is the exception: a person works it outside the manual track, on a branch
+`chore/<issue>-reapply-workshop` whose pull request closes its issue. It replaces the engine, the agents and the Gate,
+so a job would be checked by the version it's replacing (`gate.cs` runs the main checkout's `checks.sh`). The new
+version was reviewed in the Workshop's own repository before its Release; the reapply's review is its diff and the
+checks.
 
 1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
    Intake and Spec as for any job. The orchestrator tells intake and the spec-writer it's a manual job, outside the

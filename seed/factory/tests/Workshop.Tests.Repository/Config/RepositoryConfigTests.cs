@@ -54,6 +54,21 @@ public sealed class RepositoryConfigTests
 		outcome.ErrorCode.Should().BeNull();
 	}
 
+	// A manual-run issue is a person's to start with /workshop manual. Excluding its label keeps /workshop run from
+	// claiming it when it also carries the queue label, which would send the builder at protected paths.
+	[Fact]
+	public void Load_TheRepositorysConfig_KeepsManualRunIssuesOutOfTheQueue()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.Labels.ExcludedLabels.Should().Contain("manual-run");
+	}
+
 	// factory/docs/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.
 	[Fact]
 	public void Load_TheRepositorysConfig_AllowsTwoJobsAtOnce()

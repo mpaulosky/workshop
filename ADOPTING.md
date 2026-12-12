@@ -98,6 +98,11 @@ the Workshop: a person works it with `/workshop manual <n>`, which runs Intake a
 own worktree, and after `/workshop manual <n> ready` runs the Manual Gate, the reviewers and the approver, and escalates
 it for the person's go-ahead. `factory/docs/workshop.md` ("The manual track") has the details.
 
+The seeded `factory/config.json` lists `manual-run` in `labels.exclusive`, so `/workshop run` skips such an issue even
+when it also carries `workshop`. A repository applied before that keeps its own `config.json`: add it there by hand.
+`/workshop retro` lists the `manual-run` issues closed without a job, other than reapplies (below), so work done
+around the manual track shows.
+
 ## Keeping it current
 
 The owned files are the same bytes in every repository: change them in this repository, release, then reapply.
@@ -111,6 +116,11 @@ git -C ~/github/MyRepo switch -c chore/<issue>-reapply-workshop
 `reapply.sh` refuses a repository the Workshop was never applied to. It overwrites the owned files and removes the ones
 the Workshop no longer has (`retired.txt` names single files it once owned), seeds only files the repository is
 missing, and leaves its own files alone. Review the diff, run `checks.sh`, and merge it by hand like the first apply.
+
+A reapply is worked outside the manual track, not with `/workshop manual`, even when an issue labelled `manual-run`
+tracks it: it replaces the engine that would check it (`factory/docs/workshop.md`, "The manual track"). Keep the branch
+name `chore/<issue>-reapply-workshop` and close the issue from its pull request (`Closes #<issue>`): that's how
+`/workshop retro` tells a reapply from work done around the manual track.
 Since it leaves the repository's own files alone, a new term in the seeded `CONTEXT.md` (such as **Manual Gate**) or a
 new rule in the seeded `factory/triage.md` reaches an existing repository only when you copy it in.
 

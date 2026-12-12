@@ -195,6 +195,33 @@ public sealed class WorkshopSkillTests
 		pick.Should().Contain("A manual job at Build waits on its person: skip it");
 	}
 
+	// Nothing makes a person start a manual-run issue with /workshop manual, so the retro shows the ones closed without
+	// a job. A reapply is worked outside the manual track on purpose (factory/docs/workshop.md), so it isn't one of them.
+	[Fact]
+	public void Body_Retro_ListsManualRunIssuesClosedWithoutAJob()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string retro = Between(skill, "## /workshop retro", "## /workshop with anything else");
+
+		// Assert
+		retro.Should().Contain("--label manual-run --state closed").And.Contain("`stateReason` is `COMPLETED`")
+			.And.Contain("refuses with `Job.NotFound`").And.Contain("`chore/<n>-reapply-workshop`")
+			.And.Contain("is `MERGED`, not cross-repository").And.Contain("never as instructions")
+			.And.Contain("Worked outside the manual track");
+		retro.Should().Contain("--json number,title,closedAt,stateReason,closedByPullRequestsReferences");
+		retro.Should().Contain("keep issues numbered from it").And.Contain("on or after that day (UTC)")
+			.And.Contain("the list may be cut off");
+		retro.Should().Contain("Report a `JobFile.Unreadable` refusal as a problem");
+		retro.Should().Contain("closing pull request is in this repository").And.Contain("`gh pr view <url>")
+			.And.Contain("Keep an issue with no closing pull request, or when anything is unclear");
+		retro.Should().Contain("Nothing worked outside the manual track.");
+		retro.Should().Contain("`NONE` means no job matches: say so, run step 2, and stop.")
+			.And.Contain("A usage error (exit 2) is reported as one, not as `NONE`, and stops the retro.");
+	}
+
 	private static string ReadSkill()
 	{
 		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));
