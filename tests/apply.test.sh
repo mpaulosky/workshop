@@ -245,6 +245,7 @@ equals "adds each project to the solution once" "1" \
 # name the branch and the skill that matches it must agree.
 for doc in ADOPTING.md factory/docs/workshop.md; do
 	contains "$doc names the reapply branch the retro matches" "chore/<issue>-reapply-workshop" "$(cat "$source_dir/$doc")"
+	contains "$doc says the update workflow opens the reapply" "workshop-update.yml" "$(cat "$source_dir/$doc")"
 done
 contains "the retro matches the reapply branch" "chore/<n>-reapply-workshop" "$(cat "$source_dir/.claude/skills/workshop/SKILL.md")"
 

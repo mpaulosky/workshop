@@ -82,7 +82,8 @@ reads every page change instead.
    Give the `release` environment a `RELEASE_PR_PAT` secret: a fine-grained token for this repository with read and
    write access to contents, pull requests and workflows. Without it the blog pull request is opened with
    `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets `update-branches.yml` bring each pull
-   request with auto-merge armed up to date when `main` moves. An `ANTHROPIC_API_KEY` secret adds an AI summary to each
+   request with auto-merge armed up to date when `main` moves, and `workshop-update.yml` opens each reapply of a newer
+   Workshop with it, for which it also needs read and write access to issues. An `ANTHROPIC_API_KEY` secret adds an AI summary to each
    post. A `README.md` with `<!-- RELEASES_START -->` and `<!-- RELEASES_END -->` gets a table of the Releases; label a
    pull request `semver:minor` or `semver:major` to bump more than the patch number.
 6. **CodeQL**: `codeql.yml` scans C# and the workflows, so turn off CodeQL's default setup if it's on.
@@ -113,6 +114,16 @@ around the manual track shows.
 ## Keeping it current
 
 The owned files are the same bytes in every repository: change them in this repository, release, then reapply.
+
+`workshop-update.yml` does the reapply's legwork. Daily, and when started by hand, it compares `factory/workshop.json`
+with the Workshop's latest Release. When the repository is behind and no reapply pull request is open, it opens the
+issue `Reapply the Workshop <tag>` (labelled `manual-run`), runs `reapply.sh` from that tag on
+`chore/<issue>-reapply-workshop`, and opens its pull request, which closes the issue and carries what `reapply.sh`
+printed. Auto-merge is never armed: a person reviews the diff and merges it. It needs `RELEASE_PR_PAT` ("Set up GitHub",
+"Releases"); without it the run fails and says so. A repository applied before the workflow existed gets it at its next
+reapply, made by hand as below.
+
+To reapply by hand, as the workflow does:
 
 ```bash
 git -C ~/github/workshop fetch --tags && git -C ~/github/workshop checkout v<new>

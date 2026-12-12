@@ -17,7 +17,7 @@ Issue numbers in old commit messages point there.
 | `.claude/agents/workshop-*.md` | The agents |
 | `.claude/skills/workshop/`, `.claude/skills/triage/` | The `/workshop` orchestrator and `/triage` |
 | `factory/checks.sh` | The Checks, read from the repository's `.slnx` each run |
-| `.github/workflows/release.yml`, `backfill-blog-posts.yml`, `codeql.yml`, `.github/scripts/`, `.github/hooks/pre-push` | The CI process every repository runs the same: a Release and blog post per merge, CodeQL, and the hook that runs the Checks before a push. This repository runs them too |
+| `.github/workflows/release.yml`, `backfill-blog-posts.yml`, `codeql.yml`, `workshop-update.yml`, `.github/scripts/`, `.github/hooks/pre-push` | The CI process every repository runs the same: a Release and blog post per merge, CodeQL, a daily check that opens the reapply of a newer Workshop, and the hook that runs the Checks before a push. This repository runs them too |
 | `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md`, its `ci.yml` and `dependabot.yml`, and its linters' settings |
 | `owned.txt`, `retired.txt` | The files `apply.sh` copies over a repository's on every apply, and the single files it once owned, which it removes |
 | `ADOPTING.md` | How to apply the Workshop to a repository and keep it current |
@@ -74,8 +74,9 @@ job's), and almost every change here touches the Gate, the agents or the Checks.
    runs `factory/checks.sh`. CI runs the build, format check, engine tests, lints and `tests/apply.test.sh --full`.
 4. Merge the pull request. Unless its title carries `[skip-release]`, `release.yml` publishes a Release, and a blog
    pull request follows that merges itself.
-5. When the change released a new tag, bring each repository up to it: check out the tag here and run `reapply.sh` on
-   the repository (`ADOPTING.md`).
+5. When the change released a new tag, each repository's `workshop-update.yml` opens its reapply within a day, for a
+   person to review and merge. To do it sooner, start that workflow by hand, or check out the tag here and run
+   `reapply.sh` on the repository (`ADOPTING.md`).
 
 To try a change end to end before it's released, check out its branch here and `apply.sh` it to a throwaway
 repository, or to a branch of a real one that you won't merge, and run a `/workshop` job there. `apply.sh` records
