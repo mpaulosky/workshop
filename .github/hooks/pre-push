@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Pre-push: refuse a push to main and a dirty tree, then run factory/checks.sh on the checked-out commit, and refuse
-# the push if the checks changed the repository's config, branches, tags or worktrees.
+# the push if the checks changed the repository's config, branches, tags or worktrees. A push that only deletes
+# branches has nothing to check and goes straight through.
 # Turn it on once per clone: git config core.hooksPath .github/hooks
 set -euo pipefail
 
@@ -9,17 +10,23 @@ cd "$(git rev-parse --show-toplevel)"
 # git passes one line per ref: <local ref> <local sha> <remote ref> <remote sha>
 head="$(git rev-parse HEAD)"
 zero="0000000000000000000000000000000000000000"
+pushes_a_commit=false
 while read -r _ local_sha remote_ref _; do
 	if [[ "$remote_ref" == "refs/heads/main" ]]; then
 		echo "pre-push: pushes to main are refused; open a pull request from a feature/ or fix/ branch." >&2
 		exit 1
 	fi
 	# A deletion pushes no commit. Anything else must be the checked-out commit, which is what the checks see.
-	if [[ "$local_sha" != "$zero" && "$local_sha" != "$head" ]]; then
+	[[ "$local_sha" == "$zero" ]] && continue
+	pushes_a_commit=true
+	if [[ "$local_sha" != "$head" ]]; then
 		echo "pre-push: push from a checkout of the branch you're pushing; the checks run on the checked-out commit." >&2
 		exit 1
 	fi
 done
+
+# Only deletions: nothing reaches the remote for the checks to judge.
+[[ "$pushes_a_commit" == true ]] || exit 0
 
 # The checks run on the working tree, so it must be the commit being pushed.
 if [[ -n "$(git status --porcelain)" ]]; then
