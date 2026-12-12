@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-12 | [feat(update): Open each repository's reapply when the Workshop has a newer Release](2026-12-12-pr-38-feat-update-open-each-repository-s-reapply-when-the-workshop-has-a-newer-release.md) | release,automation |
 | 2026-12-12 | [feat(skill): Say who writes a manual job's change, and how a person can have it written](2026-12-12-pr-34-feat-skill-say-who-writes-a-manual-job-s-change-and-how-a-person-can-have-it-written.md) | release,automation |
 | 2026-12-12 | [docs(claude): Open pull requests here with auto-merge armed](2026-12-12-pr-35-docs-claude-open-pull-requests-here-with-auto-merge-armed.md) | release,automation |
 | 2026-12-12 | [fix(ci): Start a Release on the push a merge makes](2026-12-12-pr-32-fix-ci-start-a-release-on-the-push-a-merge-makes.md) | release,automation |

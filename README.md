@@ -94,6 +94,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.15](https://github.com/mpaulosky/workshop/releases/tag/v0.2.15) | 2026-12-12 | feat(update): Open each repository's reapply when the Workshop has a newer Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-38-feat-update-open-each-repository-s-reapply-when-the-workshop-has-a-newer-release.md) |
 | [v0.2.14](https://github.com/mpaulosky/workshop/releases/tag/v0.2.14) | 2026-12-12 | feat(skill): Say who writes a manual job's change, and how a person can have it written | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-34-feat-skill-say-who-writes-a-manual-job-s-change-and-how-a-person-can-have-it-written.md) |
 | [v0.2.13](https://github.com/mpaulosky/workshop/releases/tag/v0.2.13) | 2026-12-12 | docs(claude): Open pull requests here with auto-merge armed | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-35-docs-claude-open-pull-requests-here-with-auto-merge-armed.md) |
 | [v0.2.12](https://github.com/mpaulosky/workshop/releases/tag/v0.2.12) | 2026-12-12 | fix(ci): Start a Release on the push a merge makes | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-32-fix-ci-start-a-release-on-the-push-a-merge-makes.md) |
@@ -103,7 +104,6 @@ repository. A repository records the one it has applied.
 | [v0.2.8](https://github.com/mpaulosky/workshop/releases/tag/v0.2.8) | 2026-12-12 | docs(workshop): Describe the manual track and the Manual Gate | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-20-docs-workshop-describe-the-manual-track-and-the-manual-gate.md) |
 | [v0.2.7](https://github.com/mpaulosky/workshop/releases/tag/v0.2.7) | 2026-12-12 | docs(readme): Explain how to change the Workshop itself | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-19-docs-readme-explain-how-to-change-the-workshop-itself.md) |
 | [v0.2.6](https://github.com/mpaulosky/workshop/releases/tag/v0.2.6) | 2026-12-12 | feat(skill): Work a person's job through /workshop with /workshop manual | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-18-feat-skill-work-a-person-s-job-through-workshop-with-workshop-manual.md) |
-| [v0.2.5](https://github.com/mpaulosky/workshop/releases/tag/v0.2.5) | 2026-12-12 | feat(engine): Add a manual track and the Manual Gate for jobs a person builds | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-17-feat-engine-add-a-manual-track-and-the-manual-gate-for-jobs-a-person-builds.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
