@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-12 | [fix(update): Read the whole update script before reapply.sh replaces it](2026-12-12-pr-44-fix-update-read-the-whole-update-script-before-reapply-sh-replaces-it.md) | release,automation |
 | 2026-12-12 | [fix(update): Label the reapply's issue in its own step and fail when the label doesn't stick](2026-12-12-pr-42-fix-update-label-the-reapply-s-issue-in-its-own-step-and-fail-when-the-label-doesn-t-stick.md) | release,automation |
 | 2026-12-12 | [fix(hooks): Refuse a push when the checks change the repository](2026-12-12-pr-40-fix-hooks-refuse-a-push-when-the-checks-change-the-repository.md) | release,automation |
 | 2026-12-12 | [feat(update): Open each repository's reapply when the Workshop has a newer Release](2026-12-12-pr-38-feat-update-open-each-repository-s-reapply-when-the-workshop-has-a-newer-release.md) | release,automation |
