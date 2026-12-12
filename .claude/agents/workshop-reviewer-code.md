@@ -49,9 +49,9 @@ the other.
    async all the way, no `var`, XML docs that are true.
 2. **No redundant tests.** Each new test proves a behavior no other test proves, at any level. Near-identical cases
    belong in one `[Theory]`. A test the spec doesn't name has a reason in `build.md`. No tests of the framework.
-3. **Code smells**, from the `code-review` skill. Each is a judgement call, so name it as "possible Feature Envy" and so on. It is only
-   ever `advisory`, and a rule in `.claude/rules/` or `CLAUDE.md` always wins over it (the rules keep duplication
-   between slices on purpose, for example):
+3. **Code smells**, from the `code-review` skill. Each is a judgement call, so name it as "possible Feature Envy" and so
+   on. It is only ever `advisory`, and a rule in `.claude/rules/` or `CLAUDE.md` always wins over it (the rules keep
+   duplication between slices on purpose, for example):
    - **Mysterious Name**: a name that doesn't reveal what it does or holds. Rename it.
    - **Duplicated Code**: the same logic in more than one hunk or file of the change. Extract the shared shape.
    - **Feature Envy**: a method that uses another object's data more than its own. Move it onto that data.

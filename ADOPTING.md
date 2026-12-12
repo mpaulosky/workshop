@@ -81,12 +81,13 @@ reads every page change instead.
    ```
 
    Give the `release` environment a `RELEASE_PR_PAT` secret: a fine-grained token for this repository with read and
-   write access to contents, pull requests and workflows. Without it the blog pull request is opened with
+   write access to contents, issues, pull requests and workflows. Without it the blog pull request is opened with
    `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets `update-branches.yml` bring each pull
    request with auto-merge armed up to date when `main` moves, and `workshop-update.yml` opens each reapply of a newer
-   Workshop with it, for which it also needs read and write access to issues. An `ANTHROPIC_API_KEY` secret adds an AI summary to each
-   post. A `README.md` with `<!-- RELEASES_START -->` and `<!-- RELEASES_END -->` gets a table of the Releases; label a
-   pull request `semver:minor` or `semver:major` to bump more than the patch number.
+   Workshop with it. A token without issues can still open the reapply's issue but not label it, so the workflow's run
+   fails at its label step and names the missing access. An `ANTHROPIC_API_KEY` secret adds an AI summary to each
+   post. A `README.md` with `<!-- RELEASES_START -->` and `<!-- RELEASES_END -->` gets a table of the
+   Releases; label a pull request `semver:minor` or `semver:major` to bump more than the patch number.
 6. **CodeQL**: `codeql.yml` scans C# and the workflows, so turn off CodeQL's default setup if it's on.
 
 ## 5. Check it, then merge it
@@ -126,7 +127,10 @@ ruleset on `main` that requires `Checks`, or the pull request merges before its 
 ("Set up GitHub", "Releases"); without it the run fails and says so. A repository applied before the workflow existed
 gets it at its next reapply, made by hand as below; give its `RELEASE_PR_PAT` read and write access to issues first.
 Without it the workflow's first run fails: it can't open the issue, or GitHub drops the `manual-run` label without a
-word, which the run catches by reading the label back.
+word, which the run catches by reading the label back. The workflow runs the repository's own copy of
+`.github/scripts/workshop_update.sh`, so a Release that changes the script or the workflow reaches the repository only
+through the reapply that installs it: that run still uses the old copy. When the old copy fails before its reapply, a
+fix needs one more reapply by hand.
 
 To reapply by hand, as the workflow does:
 
