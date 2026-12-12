@@ -58,6 +58,7 @@ fixture() {
 		project tests/App.Tests.Integration/App.Tests.Integration.csproj "Testcontainers.MongoDb"
 		project tests/AppHost.Tests/AppHost.Tests.csproj "Aspire.Hosting.Testing"
 		project tests/App.Tests.E2E/App.Tests.E2E.csproj "Microsoft.Playwright"
+		project tests/App.Tests.Browser/App.Tests.Browser.csproj "Microsoft.Playwright Testcontainers.MongoDb"
 		cat >Demo.slnx <<-'EOF'
 			<Solution>
 			  <Folder Name="/src/">
@@ -70,6 +71,7 @@ fixture() {
 			    <Project Path="tests/App.Tests.Integration/App.Tests.Integration.csproj" />
 			    <Project Path="tests/AppHost.Tests/AppHost.Tests.csproj" />
 			    <Project Path="tests/App.Tests.E2E/App.Tests.E2E.csproj" />
+			    <Project Path="tests/App.Tests.Browser/App.Tests.Browser.csproj" />
 			  </Folder>
 			</Solution>
 		EOF
@@ -169,6 +171,7 @@ contains "a unit test project is fast" "fast	-	tests/App.Tests.Unit/App.Tests.Un
 contains "Testcontainers needs Docker" "fast	docker	tests/App.Tests.Integration/App.Tests.Integration.csproj" "$plan"
 contains "an AppHost test is slow" "slow	docker	tests/AppHost.Tests/AppHost.Tests.csproj" "$plan"
 contains "a browser test is slow and needs Chromium" "slow	chromium	tests/App.Tests.E2E/App.Tests.E2E.csproj" "$plan"
+contains "a browser test with a container needs both" "slow	chromium,docker	tests/App.Tests.Browser/App.Tests.Browser.csproj" "$plan"
 contains "the engine's tests run" "fast	-	factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj" "$plan"
 contains "test data isn't run" "solution	Demo.slnx" "$plan"
 check "test data isn't a test project" bash -c "! grep -q TestData <<<'$plan'"
