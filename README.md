@@ -93,6 +93,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.12](https://github.com/mpaulosky/workshop/releases/tag/v0.2.12) | 2026-12-12 | fix(ci): Start a Release on the push a merge makes | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-32-fix-ci-start-a-release-on-the-push-a-merge-makes.md) |
 | [v0.2.11](https://github.com/mpaulosky/workshop/releases/tag/v0.2.11) | 2026-12-12 | feat(workshop): Keep manual-run issues out of the queue and show ones worked without a job | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-28-feat-workshop-keep-manual-run-issues-out-of-the-queue-and-show-ones-worked-without-a-job.md) |
 | [v0.2.10](https://github.com/mpaulosky/workshop/releases/tag/v0.2.10) | 2026-12-12 | feat(ci): Bring pull requests with auto-merge armed up to date when main moves | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-26-feat-ci-bring-pull-requests-with-auto-merge-armed-up-to-date-when-main-moves.md) |
 | [v0.2.9](https://github.com/mpaulosky/workshop/releases/tag/v0.2.9) | 2026-12-12 | feat(jobs): Don't count a send-back for a conflict with main as a Round | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-23-feat-jobs-don-t-count-a-send-back-for-a-conflict-with-main-as-a-round.md) |
@@ -102,7 +103,6 @@ repository. A repository records the one it has applied.
 | [v0.2.5](https://github.com/mpaulosky/workshop/releases/tag/v0.2.5) | 2026-12-12 | feat(engine): Add a manual track and the Manual Gate for jobs a person builds | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-17-feat-engine-add-a-manual-track-and-the-manual-gate-for-jobs-a-person-builds.md) |
 | [v0.2.4](https://github.com/mpaulosky/workshop/releases/tag/v0.2.4) | 2026-12-12 | feat(apply): Create the Workshop's labels when it's applied | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-12-feat-apply-create-the-workshop-s-labels-when-it-s-applied.md) |
 | [v0.2.3](https://github.com/mpaulosky/workshop/releases/tag/v0.2.3) | 2026-12-12 | chore(deps): Watch the workshop's own dependencies with Dependabot | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-8-chore-deps-watch-the-workshop-s-own-dependencies-with-dependabot.md) |
-| [v0.2.2](https://github.com/mpaulosky/workshop/releases/tag/v0.2.2) | 2026-12-12 | feat(ci): Apply the CI process with the Workshop | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-5-feat-ci-apply-the-ci-process-with-the-workshop.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
