@@ -105,8 +105,9 @@
 - `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` and writes `route.json`: the spec-writer's model
   (`specWriter`, from `routing.spec` in `factory/config.json`, the first override matching the kind and risk or else the
   default), the builder's (`builder`, from `routing.builder` by risk, left out with no `routing.builder`) and the
-  reviewers with theirs. `Router` makes every choice; `RouteCli` refuses an intake without all three with
-  `Route.BadIntake`.
+  reviewers with theirs. Once `gate.json` exists, a protected path the branch changed or a `humanPaths` file it touched
+  adds the security reviewer, so `/workshop` runs it again at Review. `Router` makes every choice; `RouteCli`
+  refuses an intake without all three with `Route.BadIntake`.
 - The engine (`factory/src`, `factory/tests/Workshop.Tests.Unit`, `factory/bin`) is meant to be the same bytes in every
   repository that runs the Workshop: what differs between them goes in `factory/config.json`, and its files carry the
   header with `Solution Name : Workshop`. Don't name this app's paths or pages in it. A test that reads this
