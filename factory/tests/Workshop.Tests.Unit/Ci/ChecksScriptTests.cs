@@ -98,6 +98,39 @@ public sealed class ChecksScriptTests : IDisposable
 			step.StartsWith("skipped\t", StringComparison.Ordinal) && step.Contains("Line width"));
 	}
 
+	[Fact]
+	public async Task Checks_ShallowCloneThatFetchedOriginMain_SkipsTheLineWidthStep()
+	{
+		// Arrange: CI's one-commit checkout of the branch, where a build step then fetched origin, so origin/main
+		// resolves but shares no history with HEAD.
+		await RepositoryAsync(withOrigin: true, ("src/A.cs", "class A\n{\n}\n"));
+		await BranchAsync(("src/A.cs", $"class A\n{{\n{Long}\n}}\n"));
+		await GitAsync("push", "-q", "origin", "feature/1-test");
+		string shallow = Path.Combine(_scratch.Path, "shallow");
+		string origin = new Uri(Path.Combine(_scratch.Path, "origin.git")).AbsoluteUri;
+		(int cloned, string cloneOutput) = await RunAsync(
+			_scratch.Path, "git", "clone", "-q", "--depth", "1", "--branch", "feature/1-test", origin, shallow);
+		cloned.Should().Be(0, cloneOutput);
+		// actions/checkout's remote fetches every branch, unlike a single-branch clone's.
+		(int configured, string configOutput) = await RunAsync(
+			shallow, "git", "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+		configured.Should().Be(0, configOutput);
+		(int fetched, string fetchOutput) = await RunAsync(shallow, "git", "fetch", "-q", "origin");
+		fetched.Should().Be(0, fetchOutput);
+		(int resolved, string resolveOutput) = await RunAsync(shallow, "git", "rev-parse", "--verify", "origin/main");
+		resolved.Should().Be(0, resolveOutput);
+
+		// Act
+		(int exitCode, string output) = await ChecksAsync(shallow);
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		string[] steps = await File.ReadAllLinesAsync(
+			Path.Combine(shallow, "TestResults", "steps.tsv"), TestContext.Current.CancellationToken);
+		steps.Should().Contain(step =>
+			step.StartsWith("skipped\t", StringComparison.Ordinal) && step.Contains("Line width"));
+	}
+
 	// One column over the width.
 	private string Long => new('x', _width + 1);
 
@@ -142,9 +175,10 @@ public sealed class ChecksScriptTests : IDisposable
 		exitCode.Should().Be(0, output);
 	}
 
-	private Task<(int ExitCode, string Output)> ChecksAsync()
+	private Task<(int ExitCode, string Output)> ChecksAsync(string? tree = null)
 	{
-		return RunAsync(Tree, "bash", Path.Combine(_copy, "factory", "checks.sh"), "--in", Tree);
+		tree ??= Tree;
+		return RunAsync(tree, "bash", Path.Combine(_copy, "factory", "checks.sh"), "--in", tree);
 	}
 
 	private static async Task<(int ExitCode, string Output)> RunAsync(string folder, string program, params string[] args)

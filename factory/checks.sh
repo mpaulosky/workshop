@@ -22,8 +22,8 @@
 #
 # The last step fails a C# or Razor line the branch adds (origin/main...HEAD) over gate.maxLineWidth, as the Gate's
 # Gate.LongLine does, through this copy's factory/bin/gate.cs run from this copy's repository: under --in DIR the width
-# is this copy's, never DIR's. It's skipped where origin/main doesn't resolve, as in CI's shallow checkout, and under
-# --docs.
+# is this copy's, never DIR's. It's skipped where origin/main doesn't resolve, as in CI's shallow checkout, where the
+# branch shares no commit with it, as in that checkout after a build fetched origin, and under --docs.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
@@ -226,6 +226,12 @@ list_files() { git ls-files --cached --others --exclude-standard -- "$@" 2>/dev/
 line_width() {
 	if ! git rev-parse -q --verify 'origin/main^{commit}' >/dev/null; then
 		skip "Line width (no origin/main to compare the branch with)"
+		return 0
+	fi
+	# A shallow checkout can fetch origin/main later, as a build that runs git fetch does, and still share no commit with
+	# it, so there's nothing to diff from.
+	if ! git merge-base origin/main HEAD >/dev/null 2>&1; then
+		skip "Line width (the branch shares no history with origin/main, as in a shallow checkout)"
 		return 0
 	fi
 	need dotnet
