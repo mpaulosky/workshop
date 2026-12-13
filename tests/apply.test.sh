@@ -260,6 +260,10 @@ contains "the retro matches the reapply branch" "chore/<n>-reapply-workshop" "$(
 # apply.sh is what applies.
 pinned_source="$work/pinned-source"
 git clone -q "$source_dir" "$pinned_source"
+# A clone copies this checkout's tags, and --version fetches them again from origin: on a Release commit, git describe
+# would name that Release, not the test's tag. So the clone keeps no tags and no origin.
+git -C "$pinned_source" tag -l | xargs -r git -C "$pinned_source" tag -d >/dev/null
+git -C "$pinned_source" remote remove origin
 git -C "$pinned_source" tag v9.9.9
 cp "$source_dir/apply.sh" "$pinned_source/apply.sh"
 pinned_head="$(git -C "$pinned_source" rev-parse HEAD)"
@@ -275,6 +279,7 @@ refused "--version needs a tag" "--version needs" "$pinned_source/apply.sh" "$ta
 
 # The Workshop at a Release: a clone of this checkout's commit, tagged, which the script clones in place of GitHub's.
 git clone -q "$source_dir" "$work/upstream"
+git -C "$work/upstream" tag -l | xargs -r git -C "$work/upstream" tag -d >/dev/null
 git -C "$work/upstream" tag v9.9.9
 export WORKSHOP_URL="$work/upstream"
 
