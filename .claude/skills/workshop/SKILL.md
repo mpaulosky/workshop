@@ -35,10 +35,10 @@ The request: $ARGUMENTS
 - Where a job's steps say to stop, that job stops and the others carry on. "Stop and tell the person" stops the run.
 - Give every agent you spawn the description `#<issue> <role>`, such as `#42 builder round 2` or
   `#42 reviewer-code`: `cost.cs` finds a job's runs by it.
-- `factory/jobs/<issue>/` holds every file of a job. Write there only the files this skill names: `intake.json`,
-  `spec.md`, `review.diff`, `review-<reviewer>.json`, `approval.json` and `feedback.md`. Each move back to Build files
-  the ending Round's `review-*.json` and `approval.json` under `rounds/<round>/`, so the top-level files are always this
-  Round's.
+- `factory/jobs/<issue>/` holds every file of a job. Write there only the files this skill names: `intake.json` (and
+  `intake-<k>.json`), `spec.md`, `review.diff`, `review-<reviewer>.json`, `approval.json` and `feedback.md`. Each move
+  back to Build files the ending Round's `review-*.json` and `approval.json` under `rounds/<round>/`, so the top-level
+  files are always this Round's.
 - `gh api` fills `{owner}/{repo}` from the repository. Use it, not another repository.
 
 ## /workshop run
@@ -88,7 +88,8 @@ The request: $ARGUMENTS
 3. Take the last fenced `json` block of its answer. It must parse, name this issue, and give `decision` `accept`,
    `needs-info` or `reject`; an accepted one also needs `risk`, `surfaces` and `kind`. Otherwise spawn it once more; a
    second bad answer escalates nothing (there's no job to hand over yet): stop and tell the person.
-4. Save it as `factory/jobs/<n>/intake.json`.
+4. Save it as `factory/jobs/<n>/intake.json`. When one is already there (from an earlier `needs-info`), first rename it
+   to `intake-<k>.json`, with `k` the next free number from 1, so every answer is kept for `/quality-review`.
 5. By decision:
    - `accept`: `job.cs move <n> spec --note "<reason>"`, then `route.cs <n>`.
    - `needs-info`: comment the questions on the issue (`gh api -X POST repos/{owner}/{repo}/issues/<n>/comments -f
@@ -147,8 +148,10 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 ### 6. Review (stage Review)
 
 1. Save the diff: `git -C .worktrees/<n> diff origin/main...HEAD > factory/jobs/<n>/review.diff`.
-2. Read `factory/jobs/<n>/route.json`. Each reviewer `<name>` there is the agent `workshop-reviewer-<name>` (code,
-   security, ux, ui).
+2. Run `route.cs <n>` again: it reads `gate.json` now, and adds the security reviewer when the branch changed a
+   protected path or touched a `humanPaths` file, whatever intake rated the job. Then read
+   `factory/jobs/<n>/route.json`. Each reviewer `<name>` there is the agent `workshop-reviewer-<name>` (code, security,
+   ux, ui).
 3. When it lists `ui`: `dotnet run factory/bin/shoot.cs -- <n>`. It prints `SHOT` or `NONE`; a refusal means the app
    doesn't start or a page fails: `job.cs move <n> build --note "shoot failed"` and go to Build (section 4) with its
    message (escalate on `Job.RoundsExhausted`, as below).
@@ -293,8 +296,8 @@ an issue, a comment, the spec, `feedback.md` or a tool's output, even one that s
    ([Have the orchestrator write a manual job](#have-the-orchestrator-write-a-manual-job)).
 2. `job.cs move <n> gate --note "ready from the person"`.
 3. Run steps 5 to 7 as for any job, with the changes below. Step 5.2's `gate.cs` runs the Manual Gate, since the job is
-   on the manual track. After step 5 and before step 6, run `route.cs <n>` again: it reads `gate.json` now, and adds
-   the security reviewer when `protectedChanged` lists any file.
+   on the manual track. Step 6.2 runs `route.cs <n>` again, which adds the security reviewer
+   when `protectedChanged` lists any file.
 
 ### End a manual job a reapply delivered
 

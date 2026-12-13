@@ -10,6 +10,7 @@
 using System.Globalization;
 
 using Workshop.Config;
+using Workshop.Gates;
 using Workshop.Jobs;
 
 namespace Workshop.Routing;
@@ -82,8 +83,10 @@ public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter 
 		}
 
 		Triage triage = new(kind, risk, surfaces);
-		// The Manual Gate lists the protected paths a person changed; a security review looks at each of them.
-		bool protectedChanged = folder.ReadGate().Value?.ProtectedChanged is { Count: > 0 };
+		// Once the gate has run, it lists the protected paths a person changed and the humanPaths the branch touched; a
+		// security review looks at each of them, whatever intake rated the job.
+		GateReport? gate = folder.ReadGate().Value;
+		bool protectedChanged = gate?.ProtectedChanged is { Count: > 0 } || gate?.HumanPaths is { Count: > 0 };
 		JobRoute route = new(
 			issue,
 			Router.SpecWriter(triage, routing),
