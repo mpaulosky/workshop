@@ -59,6 +59,35 @@ public sealed class RouterTests
 			new ReviewerAssignment(Reviewer.Ui, "haiku"));
 	}
 
+	[Fact]
+	public void Assign_UiChangedWithoutTheSurface_AddsUxAndUi()
+	{
+		// Arrange
+		Triage triage = new(JobKind.Fix, Risk.Medium, []);
+
+		// Act
+		IReadOnlyList<ReviewerAssignment> reviewers = Router.Assign(triage, Routing, uiChanged: true);
+
+		// Assert
+		reviewers.Should().Equal(
+			new ReviewerAssignment(Reviewer.Code, "sonnet"),
+			new ReviewerAssignment(Reviewer.Ux, "sonnet"),
+			new ReviewerAssignment(Reviewer.Ui, "haiku"));
+	}
+
+	[Fact]
+	public void Assign_UiChangedAndTheSurface_AddsUxAndUiOnce()
+	{
+		// Arrange
+		Triage triage = new(JobKind.Fix, Risk.Low, [Surface.Ui]);
+
+		// Act
+		IReadOnlyList<ReviewerAssignment> reviewers = Router.Assign(triage, Routing, uiChanged: true);
+
+		// Assert
+		reviewers.Select(reviewer => reviewer.Reviewer).Should().Equal(Reviewer.Code, Reviewer.Ux, Reviewer.Ui);
+	}
+
 	[Theory]
 	[InlineData(JobKind.TestFix, Risk.Low, "sonnet")]
 	[InlineData(JobKind.Refactor, Risk.Low, "haiku")]

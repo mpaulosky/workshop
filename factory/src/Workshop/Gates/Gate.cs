@@ -31,6 +31,10 @@ namespace Workshop.Gates;
 /// <param name="folders">Where the jobs and <c>main</c>'s test count are kept.</param>
 /// <param name="time">The clock for the report.</param>
 /// <param name="settings">The line limit and the code and test folders; <see cref="GateSettings.Default" /> when left out.</param>
+/// <param name="uiPaths">
+///   The patterns of files a person sees, which the report lists so routing adds the UX and UI reviewers; none when
+///   left out.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -39,7 +43,8 @@ public sealed partial class Gate(
 	IReadOnlyList<string> humanPaths,
 	JobFolders folders,
 	TimeProvider time,
-	GateSettings? settings = null)
+	GateSettings? settings = null,
+	IReadOnlyList<string>? uiPaths = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 
@@ -89,7 +94,7 @@ public sealed partial class Gate(
 
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
-				result.ProtectedChanged, folder.ReadFlakyTests()),
+				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths),
 			result.Log,
 			folder.ReadChecksSummary());
 		GateRun run = new(issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null);
@@ -219,7 +224,8 @@ public sealed partial class Gate(
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
 		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve.
 		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanPaths, changed.Select(file => file.Path));
-		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests, forPerson, protectedChanged));
+		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], changed.Select(file => file.Path));
+		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests, forPerson, protectedChanged, seen));
 	}
 
 	private async Task<Outcome<TestBaseline>> CountMainAsync(string checkout, CancellationToken cancellationToken)

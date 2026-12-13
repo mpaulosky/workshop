@@ -84,13 +84,14 @@ public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter 
 
 		Triage triage = new(kind, risk, surfaces);
 		// Once the gate has run, it lists the protected paths a person changed and the humanPaths the branch touched; a
-		// security review looks at each of them, whatever intake rated the job.
+		// security review looks at each of them, whatever intake rated the job. The uiPaths it touched get the UX and UI
+		// reviewers the same way.
 		GateReport? gate = folder.ReadGate().Value;
 		bool protectedChanged = gate?.ProtectedChanged is { Count: > 0 } || gate?.HumanPaths is { Count: > 0 };
 		JobRoute route = new(
 			issue,
 			Router.SpecWriter(triage, routing),
-			Router.Assign(triage, routing, protectedChanged),
+			Router.Assign(triage, routing, protectedChanged, gate?.UiPaths is { Count: > 0 }),
 			Router.Builder(triage, routing));
 		folder.WriteRoute(route);
 		await WriteAsync(output, $"spec-writer\t{route.SpecWriter}", cancellationToken).ConfigureAwait(false);

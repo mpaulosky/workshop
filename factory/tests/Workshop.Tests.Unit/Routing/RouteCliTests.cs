@@ -95,6 +95,25 @@ public sealed class RouteCliTests : IDisposable
 			$"spec-writer\topus{Environment.NewLine}code\thaiku{Environment.NewLine}security\topus{Environment.NewLine}");
 	}
 
+	[Fact]
+	public async Task RunAsync_GateListsUiPaths_AddsTheUxAndUiReviewers()
+	{
+		// Arrange
+		await WriteIntakeAsync("""{ "decision": "accept", "kind": "fix", "risk": "low", "surfaces": [] }""");
+		new JobFolders(_root.Path).For(42).WriteGate(
+			new GateReport(42, "abc", true, FixedTime.Noon, [], [], UiPaths: ["src/Web/Components/Table.razor"]), "log",
+			null);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(
+			$"spec-writer\topus{Environment.NewLine}code\thaiku{Environment.NewLine}ux\tsonnet{Environment.NewLine}"
+			+ $"ui\thaiku{Environment.NewLine}");
+	}
+
 	[Theory]
 	[InlineData("""["security"]""", new[] { "factory/checks.sh" })]
 	[InlineData("[]", new string[0])]

@@ -31,6 +31,10 @@ namespace Workshop.Gates;
 ///   don't fail the gate; none when no test did, and <see langword="null" /> in a report written before the Gate listed
 ///   them.
 /// </param>
+/// <param name="UiPaths">
+///   The changed files that match <c>uiPaths</c> in <c>factory/config.json</c>, which add the UX and UI reviewers; none
+///   when no file does, and <see langword="null" /> in a report written before the Gate listed them.
+/// </param>
 public sealed record GateReport(
 	int Issue,
 	string Head,
@@ -39,4 +43,5 @@ public sealed record GateReport(
 	IReadOnlyList<GateFailure> Failures,
 	IReadOnlyList<string>? HumanPaths,
 	IReadOnlyList<string>? ProtectedChanged = null,
-	IReadOnlyList<string>? FlakyTests = null);
+	IReadOnlyList<string>? FlakyTests = null,
+	IReadOnlyList<string>? UiPaths = null);

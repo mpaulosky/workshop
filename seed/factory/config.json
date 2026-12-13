@@ -31,6 +31,7 @@
 		"**/Directory.*.targets"
 	],
 	"humanPaths": [],
+	"uiPaths": [],
 	"routing": {
 		"code": {
 			"low": "sonnet",

@@ -230,6 +230,7 @@ public sealed class WorkshopConfigTests : IDisposable
 			"labels": { "queue": "workshop", "inProgress": "workshop:in-progress", "needsInfo": "workshop:needs-info", "needsHuman": "workshop:needs-human" },
 			"protectedPaths": [ "factory/**", ".github/**" ],
 			"humanPaths": [ "src/UI/Security/**" ],
+			"uiPaths": [ "src/UI/Components/**" ],
 			"routing": {
 				"code": { "low": "haiku", "medium": "sonnet", "high": "sonnet" },
 				"security": "opus",
@@ -274,7 +275,8 @@ public sealed class WorkshopConfigTests : IDisposable
 				new SpecRouting("opus", [new SpecOverride("test-fix", "low", "sonnet")]),
 				new BuilderModels("opus", "opus", "fable")),
 			new BrowserSettings(5100, 10, ["blue", "rose"]),
-			Dashboard: new DashboardSettings(5091)));
+			Dashboard: new DashboardSettings(5091),
+			UiPaths: ["src/UI/Components/**"]));
 	}
 
 	[Theory]
@@ -308,6 +310,33 @@ public sealed class WorkshopConfigTests : IDisposable
 	}
 
 	[Fact]
+	public void Load_UiPaths_ReadsThem()
+	{
+		// Arrange
+		string path = Write(ValidJson);
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.UiPaths.Should().Equal("src/UI/Components/**");
+	}
+
+	[Fact]
+	public void Load_UiPathsLeftOut_ListsNone()
+	{
+		// Arrange
+		string path = Write(ValidJson.Replace("\"uiPaths\":", "\"unused14\":", StringComparison.Ordinal));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.UiPathRules.Should().BeEmpty();
+	}
+
+	[Fact]
 	public void Load_NoFile_FailsWithConfigMissing()
 	{
 		// Arrange
@@ -329,6 +358,8 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("\"protectedPaths\":", "\"unused2\":")]
 	[InlineData("\"humanPaths\":", "\"unused9\":")]
 	[InlineData("[ \"src/UI/Security/**\" ]", "[ \" \" ]")]
+	[InlineData("[ \"src/UI/Components/**\" ]", "[ \" \" ]")]
+	[InlineData("[ \"src/UI/Components/**\" ]", "[ null ]")]
 	[InlineData("\"routing\":", "\"unused3\":")]
 	[InlineData("\"code\": {", "\"unused4\": {")]
 	[InlineData("\"high\": \"sonnet\"", "\"unused5\": \"sonnet\"")]
