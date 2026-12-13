@@ -33,7 +33,7 @@
 	"humanPaths": [],
 	"routing": {
 		"code": {
-			"low": "haiku",
+			"low": "sonnet",
 			"medium": "sonnet",
 			"high": "sonnet"
 		},
