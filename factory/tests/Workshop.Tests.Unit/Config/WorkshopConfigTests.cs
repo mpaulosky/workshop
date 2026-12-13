@@ -235,7 +235,8 @@ public sealed class WorkshopConfigTests : IDisposable
 				"security": "opus",
 				"ux": "sonnet",
 				"ui": "haiku",
-				"spec": { "default": "opus", "overrides": [ { "kind": "test-fix", "risk": "low", "model": "sonnet" } ] }
+				"spec": { "default": "opus", "overrides": [ { "kind": "test-fix", "risk": "low", "model": "sonnet" } ] },
+				"builder": { "low": "opus", "medium": "opus", "high": "fable" }
 			},
 			"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue", "rose" ] },
 			"dashboard": { "port": 5091 }
@@ -270,7 +271,8 @@ public sealed class WorkshopConfigTests : IDisposable
 				"opus",
 				"sonnet",
 				"haiku",
-				new SpecRouting("opus", [new SpecOverride("test-fix", "low", "sonnet")])),
+				new SpecRouting("opus", [new SpecOverride("test-fix", "low", "sonnet")]),
+				new BuilderModels("opus", "opus", "fable")),
 			new BrowserSettings(5100, 10, ["blue", "rose"]),
 			Dashboard: new DashboardSettings(5091)));
 	}
@@ -289,6 +291,20 @@ public sealed class WorkshopConfigTests : IDisposable
 		// Assert
 		outcome.ErrorCode.Should().BeNull();
 		outcome.Value!.DashboardPort.Should().Be(port);
+	}
+
+	[Fact]
+	public void Load_BuilderLeftOut_LoadsWithoutBuilderRouting()
+	{
+		// Arrange
+		string path = Write(ValidJson.Replace("\"builder\":", "\"unused12\":", StringComparison.Ordinal));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.Routing.Builder.Should().BeNull();
 	}
 
 	[Fact]
@@ -324,6 +340,8 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("\"kind\": \"test-fix\"", "\"kind\": \"chore\"")]
 	[InlineData("\"risk\": \"low\"", "\"risk\": \"none\"")]
 	[InlineData("\"model\": \"sonnet\"", "\"model\": \"gpt\"")]
+	[InlineData("\"high\": \"fable\"", "\"high\": \"gpt\"")]
+	[InlineData("\"high\": \"fable\"", "\"unused13\": \"fable\"")]
 	[InlineData("\"browser\":", "\"unused6\":")]
 	[InlineData("\"portBase\": 5100", "\"portBase\": 80")]
 	[InlineData("\"portStride\": 10", "\"portStride\": 2")]

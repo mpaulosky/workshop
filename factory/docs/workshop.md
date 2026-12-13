@@ -72,13 +72,15 @@ The scripts are C# file-based apps (`dotnet run factory/bin/job.cs -- <args>`), 
 | `security` | | Opus | | |
 | `ui` | | | Sonnet | Haiku |
 
-Intake, builder and approver run on Opus. The spec-writer runs on Sonnet for a low-risk test-fix or refactor job, whose
-spec names tests that already exist or code whose behavior doesn't change, and on Opus for every other job.
+Intake and approver run on Opus. The builder runs on Fable for a high-risk job, where most rework Rounds and review
+send-backs happen, and on Opus for every other job. The spec-writer runs on Sonnet for a low-risk test-fix or refactor
+job, whose spec names tests that already exist or code whose behavior doesn't change, and on Opus for every other job.
 
 The table lives in `factory/config.json` under `routing`, as model aliases (`haiku`, `sonnet`, `opus`, `fable`); the
-spec-writer's models are under `routing.spec`, a `default` and `overrides` by kind and risk, the first match winning.
-`route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` from `factory/jobs/<issue>/intake.json` and writes the
-spec-writer's model (`specWriter`) and the reviewers to `route.json` beside it.
+spec-writer's models are under `routing.spec`, a `default` and `overrides` by kind and risk, the first match winning,
+and the builder's under `routing.builder`, by risk. Without `routing.builder` the builder runs on the model its agent
+file names. `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` from `factory/jobs/<issue>/intake.json` and
+writes the spec-writer's model (`specWriter`), the builder's (`builder`) and the reviewers to `route.json` beside it.
 
 Prices for the per-job cost figure (USD per million tokens, checked 2026-12-06 and again 2026-12-07 against
 [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing)). They live under `prices` in

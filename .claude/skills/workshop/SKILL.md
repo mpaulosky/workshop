@@ -110,8 +110,9 @@ The request: $ARGUMENTS
 
 A manual job never comes here: its person builds it ([What changes for a manual job](#what-changes-for-a-manual-job)).
 
-1. Spawn `workshop-builder` with the issue number and the round (`job.cs show <n>`). From round 2 on, add what sent the
-   job back: the gate's failures, the review findings, the approver's `mustFix`, or `feedback.md`.
+1. Spawn `workshop-builder` with the issue number and the round (`job.cs show <n>`), on the model
+   `factory/jobs/<n>/route.json` names as `builder` (with none there, on the agent's own). From round 2 on, add what
+   sent the job back: the gate's failures, the review findings, the approver's `mustFix`, or `feedback.md`.
    Once it answers with its `STATUS` line, stop it with `TaskStop` if its task is still running, so nothing it started
    outlives its round: a command it left behind can hold the main checkout's files, and the gate then refuses it.
 2. `STATUS: BLOCKED: <why>`: `job.cs move <n> escalated --note "<why>"` and stop.

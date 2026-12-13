@@ -13,7 +13,7 @@ using Workshop.Jobs;
 namespace Workshop.Routing;
 
 /// <summary>
-///   Picks a job's spec-writer model, and its reviewers and their models, from intake's triage.
+///   Picks a job's spec-writer and builder models, and its reviewers and their models, from intake's triage.
 /// </summary>
 public static class Router
 {
@@ -65,5 +65,26 @@ public static class Router
 			JobKinds.Parse(rule.Kind) == triage.Kind
 			&& string.Equals(rule.Risk, triage.Risk.ToString(), StringComparison.OrdinalIgnoreCase));
 		return match?.Model ?? routing.Spec.Default;
+	}
+
+	/// <summary>
+	///   The builder's model for the job's risk, or null when <c>routing.builder</c> is left out, so the builder keeps
+	///   the model its agent file names.
+	/// </summary>
+	/// <param name="triage">Intake's triage.</param>
+	/// <param name="routing">The routing table from <c>factory/config.json</c>.</param>
+	/// <returns>The model alias, or null.</returns>
+	public static string? Builder(Triage triage, ReviewRouting routing)
+	{
+		ArgumentNullException.ThrowIfNull(triage);
+		ArgumentNullException.ThrowIfNull(routing);
+		return routing.Builder is not BuilderModels builder
+			? null
+			: triage.Risk switch
+			{
+				Risk.Low => builder.Low,
+				Risk.Medium => builder.Medium,
+				_ => builder.High,
+			};
 	}
 }

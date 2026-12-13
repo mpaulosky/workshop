@@ -54,6 +54,11 @@
 					"model": "sonnet"
 				}
 			]
+		},
+		"builder": {
+			"low": "opus",
+			"medium": "opus",
+			"high": "fable"
 		}
 	},
 	"browser": {

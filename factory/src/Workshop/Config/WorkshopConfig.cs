@@ -139,12 +139,18 @@ public sealed record WorkshopConfig(
 		string?[] models = routing?.Code is null
 			? []
 			: [routing.Code.Low, routing.Code.Medium, routing.Code.High, routing.Security, routing.Ux, routing.Ui];
-		if (models.Length == 0 || models.Any(model => !ModelAliases.Contains(model)))
+		if (routing is null || models.Length == 0 || models.Any(model => !ModelAliases.Contains(model)))
 		{
 			return $"routing needs code (low, medium, high), security, ux and ui, each one of {string.Join(", ", ModelAliases)}";
 		}
 
-		return FindSpecProblem(routing?.Spec) ?? FindBrowserProblem(config.Browser)
+		if (routing.Builder is { } builder
+			&& !new[] { builder.Low, builder.Medium, builder.High }.All(model => ModelAliases.Contains(model)))
+		{
+			return $"routing.builder needs low, medium and high, each one of {string.Join(", ", ModelAliases)}";
+		}
+
+		return FindSpecProblem(routing.Spec) ?? FindBrowserProblem(config.Browser)
 			?? (config.Dashboard is { Port: < 1024 or > 65535 } ? "dashboard needs port (1024 to 65535)" : null);
 	}
 
