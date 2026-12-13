@@ -166,8 +166,12 @@ with the Workshop's latest Release. When the repository is behind and no reapply
 issue `Reapply the Workshop <tag>` (labelled `manual-run`), runs `reapply.sh` from that tag on
 `chore/<issue>-reapply-workshop`, and opens its pull request, which closes the issue and carries what `reapply.sh`
 printed, the doctor's report included (on CI it skips the clone's hook and baseline, and lists what the PAT can't read
-as `UNKNOWN`). It arms auto-merge, so the pull request merges itself once Checks pass. To decline a Release, close its
-pull request and its issue: nothing more is opened until the next one. The repository needs "Allow auto-merge" on, and a
+as `UNKNOWN`). It also closes each open `manual-run` issue that tracks the Workshop's issues, naming them as
+`mpaulosky/workshop#<n>` in its body, once that tag delivers every one: each closed as completed by a pull request
+merged at or before the tag. An issue naming one that's still open, closed as not planned, closed with no merged pull
+request or fixed later stays open for a person. It arms auto-merge, so the pull request merges itself once Checks
+pass. To decline a Release, close its pull request and its issue: nothing more is opened until the next one. The
+repository needs "Allow auto-merge" on, and a
 ruleset on `main` that requires `Checks`, or the pull request merges before its checks run. It needs `RELEASE_PR_PAT`
 ("Set up GitHub", "Secrets"); without it the run fails and says so. A repository applied before the workflow existed
 gets it at its next reapply, made by hand as below; give its `RELEASE_PR_PAT` read and write access to issues first.

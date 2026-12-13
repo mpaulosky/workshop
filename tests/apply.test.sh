@@ -280,10 +280,11 @@ export WORKSHOP_URL="$work/upstream"
 
 # A fake gh for the update, first on the PATH for its runs only. It logs each call; release view prints $work/upd-tag
 # as its tagName (and fails when $work/upd-release-fails exists), pr list prints $work/upd-prs' JSON, issue list
-# $work/upd-issues' JSON,
+# $work/upd-issues' JSON (and $work/upd-tracking's for --label manual-run),
 # issue create prints issue 41's URL, issue view prints the labels the issue keeps (none when $work/upd-label-dropped
 # exists, as GitHub drops a label a token can't set without a word), and pr create copies its --body-file to
-# $work/upd-body. A call with --jq runs, and is logged, without it, and its JSON goes through jq as gh's would.
+# $work/upd-body. With --repo, issue view <n> prints the Workshop's issue $work/upd-upstream-<n>, and pr view <n> its
+# pull request $work/upd-upstream-pr-<n>, failing when there's no such file. A call with --jq runs, and is logged, without it, and its JSON goes through jq as gh's would.
 mkdir -p "$work/update-bin"
 cat >"$work/update-bin/gh" <<FAKE
 #!/usr/bin/env bash
@@ -302,10 +303,14 @@ case "\$1 \$2" in
 	[[ ! -e "$work/upd-release-fails" ]] || { echo "release not found" >&2; exit 1; }
 	printf '{"tagName": "%s"}\n' "\$(cat "$work/upd-tag")" ;;
 "pr list") cat "$work/upd-prs" 2>/dev/null || echo '[]' ;;
-"issue list") cat "$work/upd-issues" 2>/dev/null || echo '[]' ;;
+"issue list")
+	if [[ " \$* " == *" --label manual-run "* ]]; then cat "$work/upd-tracking" 2>/dev/null || echo '[]'
+	else cat "$work/upd-issues" 2>/dev/null || echo '[]'; fi ;;
 "issue create") echo https://github.com/o/r/issues/41 ;;
 "issue view")
-	if [[ -e "$work/upd-label-dropped" ]]; then echo '{"labels": []}'; else echo '{"labels": [{"name": "manual-run"}]}'; fi ;;
+	if [[ " \$* " == *" --repo "* ]]; then cat "$work/upd-upstream-\$3" 2>/dev/null || { echo "no issue \$3" >&2; exit 1; }
+	elif [[ -e "$work/upd-label-dropped" ]]; then echo '{"labels": []}'; else echo '{"labels": [{"name": "manual-run"}]}'; fi ;;
+"pr view") cat "$work/upd-upstream-pr-\$3" 2>/dev/null || { echo "no pull request \$3" >&2; exit 1; } ;;
 "pr create")
 	while (("\$#")); do
 		[[ "\$1" == --body-file ]] && cp "\$2" "$work/upd-body"
@@ -379,6 +384,82 @@ contains "update's pull request closes the issue" "Closes #41." "$body"
 contains "update's pull request names both versions" "from v0.0.1 to v9.9.9" "$body"
 contains "update arms auto-merge" "pr merge chore/41-reapply-workshop --auto --squash" "$log"
 contains "update's pull request says it merges itself" "merges itself once Checks pass" "$body"
+contains "update looks only for open manual-run issues" "issue list --state open --label manual-run" "$log"
+equals "update with no tracking issue closes only its own" "1" "$(grep -c '^Closes #' <<<"$body")"
+
+# A manual-run issue that tracks the Workshop's issues is closed by the reapply that delivers every one of them: each
+# closed as completed by a pull request merged at or before the tag. The Workshop's issues: 50 and 55 fixed before the
+# tag, 51 open, 52 not planned, 53 closed with no pull request, 54 fixed by one merged after it, 56 by one GitHub
+# says is merged but that isn't on the Workshop's main.
+update_reset
+upstream="$(jq -r '.source' "$target/factory/workshop.json")"
+after_tag="$(git -C "$work/upstream" commit-tree -p 'v9.9.9^{commit}' -m after 'v9.9.9^{tree}')"
+git -C "$work/upstream" update-ref refs/heads/after "$after_tag"
+at_tag="$(git -C "$work/upstream" rev-parse 'v9.9.9^{commit}')"
+before_tag="$(git -C "$work/upstream" rev-parse 'v9.9.9^{commit}~1')"
+upstream_issue() { # <n> <state> <reason> [pull request...]
+	local n="$1" state="$2" reason="$3" prs="[]"
+	shift 3
+	(($#)) && prs="$(printf '%s\n' "$@" | jq -s --arg up "$upstream" \
+		'map({number: ., repository: {name: ($up | split("/")[1]), owner: {login: ($up | split("/")[0])}}})')"
+	jq -n --arg state "$state" --arg reason "$reason" --argjson prs "$prs" \
+		'{state: $state, stateReason: $reason, closedByPullRequestsReferences: $prs}' >"$work/upd-upstream-$n"
+}
+upstream_pr() { # <n> <state> <merge commit>
+	jq -n --arg state "$2" --arg oid "$3" '{state: $state, mergeCommit: (if $oid == "" then null else {oid: $oid} end)}' \
+		>"$work/upd-upstream-pr-$1"
+}
+upstream_issue 50 CLOSED COMPLETED 60
+upstream_pr 60 MERGED "$before_tag"
+upstream_issue 55 CLOSED COMPLETED 65 66
+upstream_pr 65 CLOSED ""
+upstream_pr 66 MERGED "$at_tag"
+upstream_issue 51 OPEN ""
+upstream_issue 52 CLOSED NOT_PLANNED 62
+upstream_pr 62 MERGED "$before_tag"
+upstream_issue 53 CLOSED COMPLETED
+upstream_issue 54 CLOSED COMPLETED 64
+upstream_pr 64 MERGED "$after_tag"
+upstream_issue 56 CLOSED COMPLETED 67
+upstream_pr 67 MERGED 0123456789012345678901234567890123456789
+tracking() { # <n> <labels, comma-separated> <body>
+	jq -n --argjson n "$1" --arg labels "$2" --arg body "$3" \
+		'{number: $n, body: $body, labels: ($labels | split(",") | map(select(. != "") | {name: .}))}'
+}
+{
+	tracking 424 manual-run "Once $upstream#50 is released, reapply at that version."
+	tracking 425 bug,manual-run "Tracks ${upstream^^}#50 and $upstream#55."
+	tracking 426 manual-run "Tracks $upstream#50 and $upstream#51."
+	tracking 427 manual-run "Tracks $upstream#52."
+	tracking 428 manual-run "Tracks $upstream#53."
+	tracking 429 manual-run "Tracks $upstream#54."
+	tracking 430 manual-run "Tracks $upstream#56."
+	tracking 431 manual-run "Tracks $upstream#57, which the Workshop doesn't have."
+	tracking 432 bug "Tracks $upstream#50, with no manual-run label."
+	tracking 433 manual-run "Tracks #50 here, and other/$upstream#50 and x$upstream#50 elsewhere."
+	tracking 434 manual-run ""
+	tracking 41 manual-run "The Workshop's Release v9.9.9 is out."
+} | jq -s . >"$work/upd-tracking"
+out="$(update "$target")" || fail "update closes the tracking issues: it failed:"$'\n'"$out"
+body="$(cat "$work/upd-body" 2>/dev/null || true)"
+contains "update closes a tracking issue the tag delivers" "Closes #424, which tracked $upstream#50." "$body"
+contains "update closes a tracking issue whose every upstream issue the tag delivers" \
+	"Closes #425, which tracked $upstream#50 and $upstream#55." "$body"
+equals "update closes only the delivered tracking issues" "Closes #41.,Closes #424,Closes #425" \
+	"$(grep -o '^- Closes #[0-9]*\|^Closes #[0-9]*\.' <<<"$body" | sed 's/^- //' | paste -sd,)"
+for n in 426 427 428 429 430 431 432 433 434; do
+	equals "update leaves #$n open" "" "$(grep "#$n\b" <<<"$body" || true)"
+done
+# Issues that can't be read cost the reapply nothing: it closes only its own issue.
+update_reset
+echo 'not json' >"$work/upd-tracking"
+out="$(update "$target")" || fail "update survives unreadable tracking issues: it failed:"$'\n'"$out"
+contains "update warns when it can't read the tracking issues" "::warning::couldn't read" "$out"
+equals "update with unreadable tracking issues closes only its own" "1" \
+	"$(grep -c 'Closes #' "$work/upd-body" 2>/dev/null || echo 0)"
+update_reset
+git -C "$work/upstream" update-ref -d refs/heads/after
+unset upstream
 
 # A branch left on the origin by an earlier run (its pull request failed, or was closed) is the bot's: it's replaced.
 update_reset
