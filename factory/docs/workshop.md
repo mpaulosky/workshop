@@ -67,10 +67,12 @@ The scripts are C# file-based apps (`dotnet run factory/bin/job.cs -- <args>`), 
 
 | Risk or surface | Code review | Security | UX | UI |
 | --- | --- | --- | --- | --- |
-| low | Haiku | | | |
-| medium, high | Sonnet | | | |
+| low, medium, high | Sonnet | | | |
 | `security` | | Opus | | |
 | `ui` | | | Sonnet | Haiku |
+
+Code review left Haiku for low risk after one repository's 98 Jobs: Haiku found nothing in 41% of its reviews, against
+11% for Sonnet, and gave the only answer without the required `json` block, so that Job escalated with no review.
 
 Intake and approver run on Opus. The builder runs on Fable for a high-risk job, where most rework Rounds and review
 send-backs happen, and on Opus for every other job. The spec-writer runs on Sonnet for a low-risk test-fix or refactor
