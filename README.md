@@ -96,6 +96,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.26](https://github.com/mpaulosky/workshop/releases/tag/v0.2.26) | 2026-12-13 | feat(doctor): Report seeded files still holding their placeholders | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-63-feat-doctor-report-seeded-files-still-holding-their-placeholders.md) |
 | [v0.2.25](https://github.com/mpaulosky/workshop/releases/tag/v0.2.25) | 2026-12-13 | feat(apply): Add the doctor, --setup-github and --version to adopting a repository | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-61-feat-apply-add-the-doctor-setup-github-and-version-to-adopting-a-repository.md) |
 | [v0.2.24](https://github.com/mpaulosky/workshop/releases/tag/v0.2.24) | 2026-12-12 | feat(checks): Rerun a failing test once before it fails the checks | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-59-feat-checks-rerun-a-failing-test-once-before-it-fails-the-checks.md) |
 | [v0.2.23](https://github.com/mpaulosky/workshop/releases/tag/v0.2.23) | 2026-12-12 | feat(reapply): Refuse a reapply while one is already open in the target | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-57-feat-reapply-refuse-a-reapply-while-one-is-already-open-in-the-target.md) |
@@ -105,7 +106,6 @@ repository. A repository records the one it has applied.
 | [v0.2.19](https://github.com/mpaulosky/workshop/releases/tag/v0.2.19) | 2026-12-12 | feat(update): Arm auto-merge on each reapply's pull request | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-46-feat-update-arm-auto-merge-on-each-reapply-s-pull-request.md) |
 | [v0.2.18](https://github.com/mpaulosky/workshop/releases/tag/v0.2.18) | 2026-12-12 | fix(update): Read the whole update script before reapply.sh replaces it | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-44-fix-update-read-the-whole-update-script-before-reapply-sh-replaces-it.md) |
 | [v0.2.17](https://github.com/mpaulosky/workshop/releases/tag/v0.2.17) | 2026-12-12 | fix(update): Label the reapply's issue in its own step and fail when the label doesn't stick | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-42-fix-update-label-the-reapply-s-issue-in-its-own-step-and-fail-when-the-label-doesn-t-stick.md) |
-| [v0.2.16](https://github.com/mpaulosky/workshop/releases/tag/v0.2.16) | 2026-12-12 | fix(hooks): Refuse a push when the checks change the repository | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-40-fix-hooks-refuse-a-push-when-the-checks-change-the-repository.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
