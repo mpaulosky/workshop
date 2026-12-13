@@ -625,6 +625,7 @@ if [[ "$full" == true ]]; then
 	out="$(WORKSHOP_NO_DOCTOR='' CI=false apply --setup-github "$dir")" || fail "applies to the buildable repository:"$'\n'"$out"
 	contains "the doctor reports on the target" "The Workshop's doctor, in $dir:" "$out"
 	contains "the doctor finds no test baseline yet" "MISSING  test baseline" "$out"
+	contains "the doctor finds the seeds unfilled" "still as seeded: CLAUDE.md, CONTEXT.md, docs/CODING_STANDARDS.md, .claude/rules/testing.md, factory/review.md" "$out"
 	contains "the doctor skips GitHub without a GitHub origin" "the origin isn't a GitHub repository" "$out"
 	equals "--setup-github sets the clone's hook" ".github/hooks" "$(git -C "$dir" config --get core.hooksPath)"
 	if out="$(cd "$dir" && factory/checks.sh 2>&1)"; then pass; else fail "checks.sh passes after apply:"$'\n'"${out: -3000}"; fi
