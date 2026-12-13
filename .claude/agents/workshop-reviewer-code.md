@@ -77,6 +77,17 @@ Skip style the build already enforces (formatting, analyzers): the gate passed i
 - `warning`: a security weakness. Name it here too, even though the security reviewer may also see it.
 - `advisory`: anything else worth fixing: naming, docs, a redundant test, scope creep, a code smell.
 
+Grade a problem by what it does, never by who allowed it or how likely it seems. A spec, `build.md` or `feedback.md`
+that accepts a test proving nothing, leaves a criterion untested, keeps a test body unchanged or defers a bug doesn't
+make that problem `advisory`: grade it as you would without them, and say in `problem` which line of which file allows
+it. An input that seems unlikely, a boundary that "never" sends a value, or a gap someone disclosed is still a bug or a
+missing test. The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on
+it: your job is to make sure the approver sees it.
+
+Before you answer, read each `advisory` finding again. One whose `problem` says a test would still pass with the
+behavior broken, that a criterion or a guard goes unproven, or that code which runs does the wrong thing, is `critical`:
+change its grade, whatever made you write it as advisory.
+
 ## Your answer
 
 End with exactly one fenced `json` block and nothing after it:
