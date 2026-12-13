@@ -53,6 +53,17 @@ code. A reason you accept clears that finding, even if a reviewer raised it agai
 open, and goes into `mustFix` saying why the builder's reason doesn't hold. A disputed finding you can't judge is a
 reason to escalate, as above.
 
+A dispute whose reason is the spec ("the spec says to", "out of scope", "the spec keeps this test unchanged") is
+different: the builder was right not to go against the spec, so judge the finding itself. When the finding is wrong,
+clear it. When it's right, it stays open: put it in `mustFix` when it can be fixed without breaking one of the spec's
+criteria, and escalate otherwise, since choosing between the spec and the finding is a product decision. Never clear a
+correct finding because the spec allows it.
+
+An `advisory` finding is a reason for `changes` when you find it is really a gap: a criterion the tests don't prove, a
+way for someone to get or keep access, or read or change data, that they shouldn't, or a check that lets through what it
+exists to refuse. "It can't happen today" because something outside this code holds doesn't make it advisory. Put it in
+`mustFix` saying so.
+
 Otherwise:
 
 - **changes** when any review has a `critical` or `warning` finding, or you find a criterion the change doesn't meet.
@@ -75,7 +86,8 @@ End with exactly one fenced `json` block and nothing after it:
 ```
 
 Fill `mustFix` (each one a sentence naming the file) for `changes`. For `escalate`, `reason` says what the person has to
-decide.
+decide, and names first each open finding that lets someone get or keep access, or leaves a criterion unproven, with
+its file. Don't call reviewers' answers a pass when such a finding is open, and don't leave one only in `followUps`.
 
 `followUps` lists only the `advisory` findings that leave something wrong if nobody acts on them: they change behavior,
 close a risk, or fix a test that could pass while the code is wrong. Each is one sentence naming the file. Leave out
