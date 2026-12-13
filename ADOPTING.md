@@ -36,10 +36,11 @@ none that it has. It ends by listing what's left, which is the rest of this guid
 ### The doctor
 
 `factory/bin/doctor.cs` checks what the Workshop needs beyond its files, one line each: the config and `humanPaths`, a
-job named `Checks`, the lock file, the clone's pre-push hook and test baseline, and on GitHub the labels, squash merging
-and auto-merge, `main`'s rules, CodeQL's default setup and the secrets (`RELEASE_PR_PAT`, and `TEST_ENV` when a
-workflow uses it). Each is `ok`, `MISSING` with what to do, `UNKNOWN` when the token may not read it, or `skipped`.
-Run it in the target as often as you like; it exits 1 while anything is missing:
+job named `Checks`, the lock file, the seeds still holding their `<!-- Seeded by` comment, the clone's pre-push hook and
+test baseline, and on GitHub the labels, squash merging and auto-merge, `main`'s rules, CodeQL's default setup and the
+secrets (`RELEASE_PR_PAT`, and `TEST_ENV` when a workflow uses it). Each is `ok`, `MISSING` with what to do, `UNKNOWN`
+when the token may not read it, or `skipped`. Run it in the target as often as you like; it exits 1 while anything is
+missing:
 
 ```bash
 dotnet run factory/bin/doctor.cs            # report
@@ -55,7 +56,8 @@ which also creates the `release` and `ci` environments. The GitHub settings need
 
 ## 3. Make the seeds the repository's own
 
-Each seeded file starts basic, with comments saying what goes there. Fill them in on the same branch:
+Each seeded file starts basic, with comments saying what goes there. Fill them in on the same branch, and remove each
+one's `<!-- Seeded by` comment when it's done: until then the doctor lists it as still as seeded.
 
 | File | What to fill in |
 | --- | --- |

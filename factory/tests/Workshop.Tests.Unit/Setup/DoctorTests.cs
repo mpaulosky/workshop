@@ -57,6 +57,7 @@ public sealed class DoctorTests : IDisposable
 		Write(".github/workflows/ci.yml", "name: CI\njobs:\n  checks:\n    name: Checks\n    runs-on: ubuntu-latest\n");
 		Write("factory/tests/Workshop.Tests.Repository/packages.lock.json", "{}");
 		Write("factory/jobs/main-tests.json", """{ "head": "abc", "tests": 12 }""");
+		Write("CONTEXT.md", "# App\n\nWhat the app is.\n");
 
 		_git.Answer($"-C {Root} remote get-url origin", "git@github.com:owner/app.git\n");
 		_git.Answer($"-C {Root} config --get core.hooksPath", ".github/hooks\n");
@@ -86,7 +87,7 @@ public sealed class DoctorTests : IDisposable
 		// Assert
 		findings.Should().OnlyContain(finding => finding.Status == DoctorStatus.Ok);
 		findings.Select(finding => finding.Check).Should().Equal(
-			"config", "humanPaths", "Checks job", "lock file", "pre-push hook", "test baseline",
+			"config", "humanPaths", "Checks job", "lock file", "seeds", "pre-push hook", "test baseline",
 			"labels", "merging", "main rules", "CodeQL", "RELEASE_PR_PAT");
 		_gh.Calls.Should().NotContain(call => call.Contains("-X", StringComparison.Ordinal) || call.StartsWith("label create", StringComparison.Ordinal));
 		_git.Ran($"-C {Root} config core.hooksPath").Should().BeFalse();
@@ -151,6 +152,54 @@ public sealed class DoctorTests : IDisposable
 		// Assert
 		finding.Status.Should().Be(DoctorStatus.Missing);
 		finding.Fix.Should().Contain("checks.sh");
+	}
+
+	[Theory]
+	[InlineData("CLAUDE.md")]
+	[InlineData("CONTEXT.md")]
+	[InlineData("docs/CODING_STANDARDS.md")]
+	[InlineData(".claude/rules/testing.md")]
+	[InlineData("factory/review.md")]
+	public async Task ExamineAsync_SeedStillHoldsItsPlaceholders_IsMissingNamingIt(string seeded)
+	{
+		// Arrange
+		Write(seeded, "# Title\n\n<!-- Seeded by the Workshop's apply.sh, and this repository's to edit. -->\n");
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "seeds");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Detail.Should().Contain(seeded);
+		finding.Fix.Should().Contain("Seeded by");
+	}
+
+	[Fact]
+	public async Task ExamineAsync_SeveralSeedsUnfilled_NamesEachOnce()
+	{
+		// Arrange
+		Write("CLAUDE.md", "<!-- Seeded by apply.sh -->\n<!-- Seeded by apply.sh -->\n");
+		Write("factory/review.md", "<!-- Seeded by apply.sh -->\n");
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(), "seeds");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Detail.Should().Be("still as seeded: CLAUDE.md, factory/review.md");
+	}
+
+	[Fact]
+	public async Task ExamineAsync_SeedMarkerOutsideAComment_IsFilledIn()
+	{
+		// Arrange
+		Write("CLAUDE.md", "# Notes\n\nThe files Seeded by apply.sh are ours to edit.\n");
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(), "seeds");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Ok);
 	}
 
 	[Fact]

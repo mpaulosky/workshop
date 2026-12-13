@@ -1,5 +1,8 @@
 # What the Workshop's agents check in this repository
 
+<!-- Seeded by mpaulosky/workshop's apply.sh, and this repository's to edit: fill in each section, and remove this
+     comment once done. -->
+
 The Workshop's agents are the same in every repository it serves. This file holds what's specific to this one: the
 agents read it, and it's this repository's to edit. Keep each section to what an agent can act on, and leave a section
 empty rather than guess.

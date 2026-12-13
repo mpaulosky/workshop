@@ -43,6 +43,12 @@ public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, IC
 	private const string HooksPath = ".github/hooks";
 	private const string ChecksJob = "Checks";
 	private const string LockFile = "factory/tests/Workshop.Tests.Repository/packages.lock.json";
+	private const string SeedMarker = "<!-- Seeded by";
+
+	// The seeded files a person fills in for this repository: each starts with a SeedMarker comment, which goes once
+	// it's filled in.
+	private static readonly string[] FilledSeeds =
+		["CLAUDE.md", "CONTEXT.md", "docs/CODING_STANDARDS.md", ".claude/rules/testing.md", "factory/review.md"];
 
 	private static readonly string[] GitHubChecks = ["labels", "merging", "main rules", "CodeQL", "RELEASE_PR_PAT"];
 
@@ -108,6 +114,7 @@ public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, IC
 			? Ok("lock file", LockFile + " is there")
 			: Missing("lock file", LockFile + " isn't there, so a locked restore fails",
 				"Run factory/checks.sh once and commit the lock file it writes."));
+		findings.Add(Seeds());
 
 		if (cloneChecks)
 		{
@@ -170,6 +177,20 @@ public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, IC
 		}
 
 		return Missing(Check, Unset, $"git config core.hooksPath {HooksPath}");
+	}
+
+	private DoctorFinding Seeds()
+	{
+		const string Check = "seeds";
+		string[] unfilled = [.. FilledSeeds.Where(seeded =>
+		{
+			string path = Path.Combine(repositoryRoot, seeded);
+			return File.Exists(path) && File.ReadAllText(path).Contains(SeedMarker, StringComparison.Ordinal);
+		})];
+		return unfilled.Length == 0
+			? Ok(Check, "no seeded file still holds its placeholders")
+			: Missing(Check, "still as seeded: " + string.Join(", ", unfilled),
+				"Replace each placeholder comment with what holds here, and remove the " + SeedMarker + " comment.");
 	}
 
 	private DoctorFinding Baseline()
