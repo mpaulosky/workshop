@@ -621,7 +621,8 @@ if [[ "$full" == true ]]; then
 		git add -A && git commit -q -m init && git switch -q -c feature/1-workshop
 	)
 	# The doctor runs at the end, and --setup-github makes what it can: here, with no GitHub origin, the clone's hook.
-	out="$(WORKSHOP_NO_DOCTOR='' apply --setup-github "$dir")" || fail "applies to the buildable repository:"$'\n'"$out"
+	# CI is off for it, since on CI the doctor skips the clone's hook and baseline.
+	out="$(WORKSHOP_NO_DOCTOR='' CI=false apply --setup-github "$dir")" || fail "applies to the buildable repository:"$'\n'"$out"
 	contains "the doctor reports on the target" "The Workshop's doctor, in $dir:" "$out"
 	contains "the doctor finds no test baseline yet" "MISSING  test baseline" "$out"
 	contains "the doctor skips GitHub without a GitHub origin" "the origin isn't a GitHub repository" "$out"
