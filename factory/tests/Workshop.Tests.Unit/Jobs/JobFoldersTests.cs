@@ -425,13 +425,26 @@ public sealed class JobFoldersTests : IDisposable
 	public void ReadApproval_ApproversAnswer_ReadsItsDecision()
 	{
 		// Arrange
-		WriteFile("approval.json", """{ "issue": 42, "decision": "escalate", "mustFix": [] }""");
+		WriteFile("approval.json", """{ "decision": "escalate", "risks": ["src/A.cs: keeps access", null] }""");
 
 		// Act
 		Outcome<Approval> outcome = Folders.For(42).ReadApproval();
 
 		// Assert
-		outcome.Value.Should().Be(new Approval("escalate"));
+		outcome.Value.Should().BeEquivalentTo(new Approval("escalate", ["src/A.cs: keeps access"]));
+	}
+
+	[Fact]
+	public void ReadApproval_AnswerWithoutRisks_ReadsThemAsEmpty()
+	{
+		// Arrange
+		WriteFile("approval.json", """{ "issue": 42, "decision": "approve", "mustFix": [] }""");
+
+		// Act
+		Outcome<Approval> outcome = Folders.For(42).ReadApproval();
+
+		// Assert
+		outcome.Value!.Risks.Should().BeEmpty();
 	}
 
 	[Fact]

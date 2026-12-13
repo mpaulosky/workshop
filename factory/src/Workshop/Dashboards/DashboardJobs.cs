@@ -36,7 +36,8 @@ public static class DashboardJobs
 			JobFolder folder = folders.For(job.Issue);
 			IReadOnlyList<JobFile> files = [.. folder.ReadTextFiles().Select(Cut)];
 			Outcome<JobCost> cost = folder.ReadCost();
-			jobs.Add(new DashboardJob(job, cost.Value, files, Answers(folder, cost)));
+			Outcome<Approval> approval = folder.ReadApproval();
+			jobs.Add(new DashboardJob(job, cost.Value, files, Answers(folder, approval, cost), approval.Value?.Risks ?? []));
 		}
 
 		return jobs;
@@ -49,7 +50,7 @@ public static class DashboardJobs
 
 	// Each saved answer in Pipeline order, then the cost. A file that isn't there yet has no answer; one that can't be
 	// read is an answer without a verdict, so the board shows it instead of hiding it.
-	private static List<JobAnswer> Answers(JobFolder folder, Outcome<JobCost> cost)
+	private static List<JobAnswer> Answers(JobFolder folder, Outcome<Approval> approval, Outcome<JobCost> cost)
 	{
 		List<JobAnswer> answers = [];
 		Outcome<GateReport> gate = folder.ReadGate();
@@ -63,7 +64,6 @@ public static class DashboardJobs
 			answers.Add(new JobAnswer($"review-{review.Reviewer}", review.Reviewer, review.Review.Value?.Verdict));
 		}
 
-		Outcome<Approval> approval = folder.ReadApproval();
 		if (approval.ErrorCode != "JobFile.Missing")
 		{
 			answers.Add(new JobAnswer("approval", "approver", approval.Value?.Decision));

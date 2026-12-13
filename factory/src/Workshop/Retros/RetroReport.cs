@@ -110,6 +110,27 @@ public static partial class RetroReport
 	{
 		Heading(report, "## Escalations");
 		WriteNotes(report, jobs, move => move.To == JobStage.Escalated);
+
+		// What each escalation left the person to weigh, so the retro can tell an access risk from a judgment call.
+		(int Issue, RoundApproval Approval)[] escalated =
+		[
+			.. jobs.SelectMany(job => job.Answers.Approvals
+				.Where(approval => approval.Decision == "escalate" && approval.Risks.Count > 0)
+				.Select(approval => (job.Job.Issue, approval))),
+		];
+		if (escalated.Length == 0)
+		{
+			return;
+		}
+
+		Heading(report, "### Risks the approver escalated");
+		foreach ((int issue, RoundApproval approval) in escalated)
+		{
+			foreach (string risk in approval.Risks)
+			{
+				report.AppendLine(Invariant($"- #{issue} round {approval.Round}: {OneLine(risk)}"));
+			}
+		}
 	}
 
 	private static void WriteNotes(StringBuilder report, IReadOnlyList<RetroJob> jobs, Func<JobEvent, bool> counts)

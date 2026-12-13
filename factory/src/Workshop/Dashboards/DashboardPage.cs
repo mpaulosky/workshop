@@ -98,6 +98,7 @@ public static class DashboardPage
 		.panel h4 { font-size: 0.8rem; color: var(--muted); margin: 1.25rem 0 0.5rem; }
 		ol.history { margin: 0; padding-left: 1.2rem; font: 0.75rem var(--mono); }
 		ol.history .note { color: var(--muted); }
+		ul.risks { margin: 0; padding-left: 1.2rem; font-size: 0.85rem; }
 		details { border: 1px solid var(--line); border-radius: 8px; margin: 0.5rem 0; background: var(--card); }
 		summary { cursor: pointer; padding: 0.4rem 0.75rem; font: 0.8rem var(--mono); }
 		pre { margin: 0; padding: 0.75rem; border-top: 1px solid var(--line); white-space: pre-wrap;
@@ -226,7 +227,7 @@ public static class DashboardPage
 		};
 		string flag = job.Stage switch
 		{
-			JobStage.Escalated => "<span class=\"flag\">your call</span>",
+			JobStage.Escalated => $"<span class=\"flag\">your call{Risks(dashboardJob.Risks.Count)}</span>",
 			JobStage.NeedsInfo => "<span class=\"flag\">asked author</span>",
 			JobStage.Rejected => "<span class=\"flag\">rejected</span>",
 			JobStage.Delivered => "<span class=\"flag\">delivered</span>",
@@ -255,6 +256,17 @@ public static class DashboardPage
 			""");
 	}
 
+	// How many open findings the approver left the person, so a card that needs a careful look says so.
+	private static string Risks(int count)
+	{
+		return count switch
+		{
+			0 => string.Empty,
+			1 => " · 1 risk",
+			_ => string.Create(CultureInfo.InvariantCulture, $" · {count} risks"),
+		};
+	}
+
 	// The loader lists the answers in the order they arrive: the gate, each reviewer, the approver.
 	private static IEnumerable<string> Verdicts(IReadOnlyList<JobAnswer> answers)
 	{
@@ -280,9 +292,20 @@ public static class DashboardPage
 			<p class="num">{Number(job)} · {job.Stage} · {Cost(dashboardJob)} · {Elapsed(job, now)}</p>
 			<h3>{Encode(job.Title)}</h3>
 			<a class="close" href="#" aria-label="Close">×</a>
-			<h4>History</h4>
 
 			""");
+		if (dashboardJob.Risks.Count > 0)
+		{
+			html.Append("<h4>Risks the approver escalated</h4>\n<ul class=\"risks\">\n");
+			foreach (string risk in dashboardJob.Risks)
+			{
+				html.Append(CultureInfo.InvariantCulture, $"<li>{Encode(risk)}</li>\n");
+			}
+
+			html.Append("</ul>\n");
+		}
+
+		html.Append("<h4>History</h4>\n");
 		if (job.History.Count == 0)
 		{
 			html.Append("<p class=\"empty\">No moves yet.</p>\n");

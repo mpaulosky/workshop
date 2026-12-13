@@ -90,6 +90,36 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
+	public void Render_EscalatedJobWithRisks_CountsThemOnItsCardAndListsThemInItsDrawer()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Escalated);
+		string[] risks = ["src/A.cs: a removed Admin keeps access", "tests/B.cs: <criterion 2> unproven"];
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(job, risks: risks)], s_start, live: false);
+
+		// Assert
+		html.Should().Contain("""<span class="flag">your call · 2 risks</span>""")
+			.And.Contain("<h4>Risks the approver escalated</h4>")
+			.And.Contain("<li>src/A.cs: a removed Admin keeps access</li>")
+			.And.Contain("<li>tests/B.cs: &lt;criterion 2&gt; unproven</li>");
+	}
+
+	[Fact]
+	public void Render_JobWithoutRisks_ShowsNoRisksHeading()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Escalated);
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(job)], s_start, live: false);
+
+		// Assert
+		html.Should().NotContain("Risks the approver escalated");
+	}
+
+	[Fact]
 	public void Render_DeliveredJob_IsDoneFlaggedDeliveredWithItsClockStopped()
 	{
 		// Arrange
@@ -324,9 +354,10 @@ public sealed class DashboardPageTests
 	}
 
 	private static DashboardJob Dashboard(
-		Job job, JobCost? cost = null, IReadOnlyList<JobFile>? files = null, IReadOnlyList<JobAnswer>? answers = null)
+		Job job, JobCost? cost = null, IReadOnlyList<JobFile>? files = null, IReadOnlyList<JobAnswer>? answers = null,
+		IReadOnlyList<string>? risks = null)
 	{
-		return new DashboardJob(job, cost, files ?? [], answers ?? []);
+		return new DashboardJob(job, cost, files ?? [], answers ?? [], risks ?? []);
 	}
 
 	// The column's markup, from its opening tag to the next column's.

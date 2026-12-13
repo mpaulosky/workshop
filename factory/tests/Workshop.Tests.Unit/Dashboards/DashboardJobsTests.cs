@@ -102,6 +102,20 @@ public sealed class DashboardJobsTests : IDisposable
 	}
 
 	[Fact]
+	public void Load_EscalationWithRisks_CarriesThemOnTheJob()
+	{
+		// Arrange
+		File.WriteAllText(
+			Path.Combine(Folder, "approval.json"), """{ "decision": "escalate", "risks": ["src/A.cs: keeps access"] }""");
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Risks.Should().Equal("src/A.cs: keeps access");
+	}
+
+	[Fact]
 	public void Load_UnreadableGate_IsAnAnswerWithoutAVerdict()
 	{
 		// Arrange

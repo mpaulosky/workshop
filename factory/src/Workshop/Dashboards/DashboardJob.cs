@@ -20,4 +20,6 @@ namespace Workshop.Dashboards;
 /// <param name="Cost">What its agents cost, or <see langword="null" /> before <c>cost.cs</c> runs.</param>
 /// <param name="Files">Its Markdown and JSON files, other than <c>job.json</c>.</param>
 /// <param name="Answers">The gate's, each reviewer's and the approver's saved answers, in Pipeline order.</param>
-public sealed record DashboardJob(Job Job, JobCost? Cost, IReadOnlyList<JobFile> Files, IReadOnlyList<JobAnswer> Answers);
+/// <param name="Risks">Each open finding the approver's escalation left for the person.</param>
+public sealed record DashboardJob(
+	Job Job, JobCost? Cost, IReadOnlyList<JobFile> Files, IReadOnlyList<JobAnswer> Answers, IReadOnlyList<string> Risks);
