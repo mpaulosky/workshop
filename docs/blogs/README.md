@@ -4,6 +4,8 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-13 | [feat(review): Grade a gap critical even when the spec allows it](2026-12-13-pr-82-feat-review-grade-a-gap-critical-even-when-the-spec-allows-it.md) | release,automation |
+| 2026-12-13 | [feat(spec): Name the change each criterion's test must fail for](2026-12-13-pr-83-feat-spec-name-the-change-each-criterion-s-test-must-fail-for.md) | release,automation |
 | 2026-12-13 | [feat(routing): Review low-risk Jobs' code on Sonnet, not Haiku](2026-12-13-pr-80-feat-routing-review-low-risk-jobs-code-on-sonnet-not-haiku.md) | release,automation |
 | 2026-12-13 | [feat(routing): Route the builder's model by risk, with Fable for high-risk jobs](2026-12-13-pr-78-feat-routing-route-the-builder-s-model-by-risk-with-fable-for-high-risk-jobs.md) | release,automation |
 | 2026-12-13 | [feat(jobs): End a manual job whose change a reapply delivered](2026-12-13-pr-76-feat-jobs-end-a-manual-job-whose-change-a-reapply-delivered.md) | release,automation |
