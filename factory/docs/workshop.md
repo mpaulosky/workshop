@@ -99,6 +99,11 @@ Prices for the per-job cost figure (USD per million tokens, checked 2026-12-06 a
 
 A model with no price logs a warning and counts as zero; it never stops a job.
 
+A routing change is a trial: `/quality-review <step> since <issue>` reviews the step again once enough jobs have run
+on it, against the same measures, and so does every other change to a step's agent. The skill measures one step across
+the jobs, finds what it gets wrong and why, replays a changed agent on past jobs before proposing it, and makes the fix
+once a person approves.
+
 ## Checks
 
 The aim is that nothing reaches GitHub that GitHub would reject: every lint and test CI runs, the Workshop runs first,

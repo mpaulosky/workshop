@@ -15,7 +15,7 @@ Issue numbers in old commit messages point there.
 | `factory/bin/` | The scripts each step runs (`job.cs`, `gate.cs`, `route.cs` and the rest) |
 | `factory/tests/Workshop.Tests.Unit/` | The engine's tests |
 | `.claude/agents/workshop-*.md` | The agents |
-| `.claude/skills/workshop/`, `.claude/skills/triage/` | The `/workshop` orchestrator and `/triage` |
+| `.claude/skills/workshop/`, `.claude/skills/triage/`, `.claude/skills/quality-review/` | The `/workshop` orchestrator, `/triage` and `/quality-review` |
 | `factory/checks.sh` | The Checks, read from the repository's `.slnx` each run |
 | `.github/workflows/release.yml`, `backfill-blog-posts.yml`, `codeql.yml`, `workshop-update.yml`, `.github/scripts/`, `.github/hooks/pre-push` | The CI process every repository runs the same: a Release and blog post per merge, CodeQL, a daily check that opens the reapply of a newer Workshop, and the hook that runs the Checks before a push. This repository runs them too |
 | `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md`, its `ci.yml` and `dependabot.yml`, and its linters' settings |
