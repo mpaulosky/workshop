@@ -39,4 +39,6 @@ internal sealed record FindingFile(string? Severity, string? Axis, string? File,
 /// </summary>
 /// <param name="Decision">The decision.</param>
 /// <param name="FollowUps">What the approver left for later, which only the retro reads.</param>
-internal sealed record ApprovalFile(string? Decision, IReadOnlyList<string?>? FollowUps = null);
+/// <param name="Risks">Each open finding an escalation leaves the person, which the board and the retro show.</param>
+internal sealed record ApprovalFile(
+	string? Decision, IReadOnlyList<string?>? FollowUps = null, IReadOnlyList<string?>? Risks = null);

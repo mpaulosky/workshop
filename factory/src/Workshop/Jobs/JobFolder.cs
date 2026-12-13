@@ -340,7 +340,7 @@ public sealed class JobFolder
 
 			if (JobJson.Read(approvalPath, WorkshopJson.Default.ApprovalFile).Value is { Decision: string decision } approval)
 			{
-				approvals.Add(new RoundApproval(round, decision, [.. (approval.FollowUps ?? []).OfType<string>()]));
+				approvals.Add(new RoundApproval(round, decision, Texts(approval.FollowUps), Texts(approval.Risks)));
 			}
 			else
 			{
@@ -360,7 +360,7 @@ public sealed class JobFolder
 		Outcome<ApprovalFile> read = JobJson.Read(ApprovalPath, WorkshopJson.Default.ApprovalFile);
 		return read.Value switch
 		{
-			{ Decision: string decision } => Outcome<Approval>.Ok(new Approval(decision)),
+			{ Decision: string decision } file => Outcome<Approval>.Ok(new Approval(decision, Texts(file.Risks))),
 			null => Outcome<Approval>.Fail(read.ErrorCode!, read.Message!), // A failed outcome always has both.
 			_ => JobJson.Fail<Approval>(ApprovalPath, "it has no decision"),
 		};
@@ -452,6 +452,12 @@ public sealed class JobFolder
 			null => Outcome<Review>.Fail(read.ErrorCode!, read.Message!), // A failed outcome always has both.
 			_ => JobJson.Fail<Review>(path, "it has no verdict"),
 		};
+	}
+
+	// A list the answer left out reads as empty, and an entry that isn't text is dropped.
+	private static string[] Texts(IReadOnlyList<string?>? texts)
+	{
+		return [.. (texts ?? []).OfType<string>()];
 	}
 
 	// Enum.TryParse also takes numbers and comma lists, so only a plain name is let through to it.

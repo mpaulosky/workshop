@@ -39,4 +39,6 @@ public sealed record ReviewFinding(int Round, string Reviewer, string Severity, 
 /// <param name="Round">The Round.</param>
 /// <param name="Decision">approve, changes or escalate.</param>
 /// <param name="FollowUps">What it left for later.</param>
-public sealed record RoundApproval(int Round, string Decision, IReadOnlyList<string> FollowUps);
+/// <param name="Risks">Each open finding it escalated for the person.</param>
+public sealed record RoundApproval(
+	int Round, string Decision, IReadOnlyList<string> FollowUps, IReadOnlyList<string> Risks);

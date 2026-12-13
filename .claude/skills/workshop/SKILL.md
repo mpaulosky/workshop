@@ -182,7 +182,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 2. `changes`: `job.cs move <n> build --note "approver: changes"` and go to step 4 with `mustFix` (escalate on
    `Job.RoundsExhausted`, as above).
 3. `escalate`: `job.cs move <n> escalated --note "<reason>"`, mark the pull request ready and comment the reason on
-   it. Stop. To mark it ready, run `gh pr ready <pr>`; in a cloud session, where GitHub's GraphQL is out of reach, run
+   it, followed by `approval.json`'s `risks`, when it has any, as a list under "Open risks".
+   Stop. To mark it ready, run `gh pr ready <pr>`; in a cloud session, where GitHub's GraphQL is out of reach, run
    `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/ready_for_review` instead (`job.cs merge` does the same).
 4. `approve`:
    1. Bring the branch up to date: `git fetch origin main`, refresh the baseline as in step 0, then

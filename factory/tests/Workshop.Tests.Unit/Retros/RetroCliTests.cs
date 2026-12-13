@@ -142,6 +142,47 @@ public sealed class RetroCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_EscalationWithRisks_ListsEachUnderItsJobAndRound()
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Spec, JobStage.Build, null),
+			(JobStage.Approve, JobStage.Escalated, "a removed Admin keeps access"));
+		WriteAnswer(1, "approval.json", """
+			{ "issue": 1, "decision": "escalate", "reason": "r", "mustFix": [], "followUps": [],
+			  "risks": ["src/A.cs: a removed Admin keeps access", "tests/B.cs: criterion 2 unproven"] }
+			""");
+		Job(2, "fix", (JobStage.Approve, JobStage.Merged, "merged"));
+		WriteAnswer(2, "approval.json", """
+			{ "issue": 2, "decision": "approve", "reason": "ok", "mustFix": [], "followUps": [] }
+			""");
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().ContainInOrder(
+			"### Risks the approver escalated",
+			"- #1 round 1: src/A.cs: a removed Admin keeps access",
+			"- #1 round 1: tests/B.cs: criterion 2 unproven");
+	}
+
+	[Fact]
+	public async Task RunAsync_EscalationsWithoutRisks_LeavesOutTheRisksHeading()
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Approve, JobStage.Escalated, "a product call"));
+		WriteAnswer(1, "approval.json", """
+			{ "issue": 1, "decision": "escalate", "reason": "r", "mustFix": [], "followUps": [] }
+			""");
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().NotContain("### Risks the approver escalated");
+	}
+
+	[Fact]
 	public async Task RunAsync_JobCosts_AddsThemUpByRoleWhateverItsSpacingAndByKind()
 	{
 		// Arrange

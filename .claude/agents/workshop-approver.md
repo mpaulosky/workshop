@@ -81,13 +81,15 @@ End with exactly one fenced `json` block and nothing after it:
   "decision": "approve",
   "reason": "One or two sentences on why.",
   "mustFix": [],
-  "followUps": []
+  "followUps": [],
+  "risks": []
 }
 ```
 
 Fill `mustFix` (each one a sentence naming the file) for `changes`. For `escalate`, `reason` says what the person has to
-decide, and names first each open finding that lets someone get or keep access, or leaves a criterion unproven, with
-its file. Don't call reviewers' answers a pass when such a finding is open, and don't leave one only in `followUps`.
+decide, and `risks` lists each open finding that lets someone get or keep access, or leaves a criterion unproven: one
+sentence each, naming the file, the worst first. Don't call reviewers' answers a pass when such a finding is open, and
+don't leave one only in `followUps`. `risks` stays empty for `approve` and `changes`, and for an escalation with none.
 
 `followUps` lists only the `advisory` findings that leave something wrong if nobody acts on them: they change behavior,
 close a risk, or fix a test that could pass while the code is wrong. Each is one sentence naming the file. Leave out
