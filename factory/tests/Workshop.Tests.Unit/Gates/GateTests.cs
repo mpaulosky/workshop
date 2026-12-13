@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Globalization;
+
 using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
@@ -932,6 +934,76 @@ public sealed class GateTests : IDisposable
 		// Assert
 		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.LowCoverage")
 			.Which.Message.Should().Be("Line coverage of these changed files is under 80%: app/Program.cs (25%).");
+	}
+
+	private const string TwoLongLines = "These added lines are over 120 columns, counting a tab as 2: "
+		+ "src/UI/A.cs:7 (121), src/UI/Pages/B.razor:3 (125).";
+
+	private const string TabbedLine = "These added lines are over 120 columns, counting a tab as 2: src/UI/A.cs:1 (121).";
+
+	// Each line is path:line:characters, with :tabs after for that many leading tabs. An empty expected message means no
+	// failure.
+	[Theory]
+	[InlineData(120, TwoLongLines, "src/UI/A.cs:7:121", "src/UI/Pages/B.razor:3:125")]
+	[InlineData(120, "", "src/UI/A.cs:8:120")]
+	[InlineData(120, TabbedLine, "src/UI/A.cs:1:1:60")]
+	[InlineData(120, "", "docs/plan.md:1:200")]
+	[InlineData(0, "", "src/UI/A.cs:7:300")]
+	public async Task LongLinesAsync_AddedLines_FailsExactlyAsGateJobAsyncDoes(
+		int width, string expected, params string[] lines)
+	{
+		// Arrange
+		Gate sut = WithSettings(new GateSettings(MaxLineWidth: width));
+		Added([.. lines.Select(ToAddedLine)]);
+		GateFailure[] failures = string.IsNullOrEmpty(expected) ? [] : [new GateFailure("Gate.LongLine", expected)];
+
+		// Act
+		Outcome<IReadOnlyList<GateFailure>> longLines = await sut.LongLinesAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<GateRun> gated = await sut.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		longLines.Value.Should().Equal(failures);
+		gated.Value!.Failures.Should().Equal(failures);
+	}
+
+	[Fact]
+	public async Task LongLinesAsync_DirtyWorktree_StillJudgesTheCommittedLines()
+	{
+		// Arrange
+		_changes = _changes with { Clean = false };
+		Added(new AddedLine("src/UI/A.cs", 7, new string('x', 121)));
+
+		// Act
+		Outcome<IReadOnlyList<GateFailure>> outcome = await _sut.LongLinesAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Equal(new GateFailure(
+			"Gate.LongLine", "These added lines are over 120 columns, counting a tab as 2: src/UI/A.cs:7 (121)."));
+	}
+
+	[Fact]
+	public async Task LongLinesAsync_BranchCannotBeRead_IsRefusedAsGitFailedWithItsError()
+	{
+		// Arrange
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<BranchChanges>.Fail("Git.Failed", "fatal: ambiguous argument 'origin/main'"));
+
+		// Act
+		Outcome<IReadOnlyList<GateFailure>> outcome = await _sut.LongLinesAsync(Worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new { ErrorCode = "Gate.GitFailed", Message = "fatal: ambiguous argument 'origin/main'" });
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+	}
+
+	private static AddedLine ToAddedLine(string spec)
+	{
+		string[] parts = spec.Split(':');
+		int tabs = parts.Length > 3 ? int.Parse(parts[3], CultureInfo.InvariantCulture) : 0;
+		return new AddedLine(
+			parts[0],
+			int.Parse(parts[1], CultureInfo.InvariantCulture),
+			new string('\t', tabs) + new string('x', int.Parse(parts[2], CultureInfo.InvariantCulture)));
 	}
 
 	private Gate WithSettings(GateSettings settings)
