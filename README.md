@@ -32,9 +32,10 @@ From a clone of this repository, with the target on a branch and its tree clean.
 temporary worktree, so the clone's own checkout never moves:
 
 ```bash
-~/github/workshop/apply.sh --version v0.2.1 --dry-run ~/github/MyRepo       # what it would do
-~/github/workshop/apply.sh --version v0.2.1 --setup-github ~/github/MyRepo  # do it, then review and commit
-~/github/workshop/reapply.sh --version v0.3.0 ~/github/MyRepo               # later: bring it up to a newer one
+tag=$(gh release view --repo mpaulosky/workshop --json tagName -q .tagName)   # the latest Release
+~/github/workshop/apply.sh --version "$tag" --dry-run ~/github/MyRepo       # what it would do
+~/github/workshop/apply.sh --version "$tag" --setup-github ~/github/MyRepo  # do it, then review and commit
+~/github/workshop/reapply.sh --version <newer tag> ~/github/MyRepo          # later: bring it up to a newer one
 ```
 
 - The files in `owned.txt` are the same bytes in every repository: `apply.sh` copies them over the target's and removes

@@ -1,7 +1,9 @@
 # Adopting the Workshop
 
-How to put the Workshop in a repository, and keep it current. `apply.sh` copies the engine, agents and skills, and
-seeds what each repository makes its own; this guide covers the rest, which only a person can do.
+How to put the Workshop in a repository, and keep it current. `apply.sh` copies the engine, agents and skills, seeds
+what each repository makes its own, and with `--setup-github` makes the GitHub settings it needs. The doctor
+(`factory/bin/doctor.cs`) then lists what's still missing. This guide covers the rest, which only a person can do, and
+says why each piece is there.
 
 It fits a .NET repository with one `.slnx` naming its projects and tests on Microsoft.Testing.Platform. The scripts are
 C# file-based apps, so they need the .NET SDK whatever else the repository builds.
@@ -10,8 +12,10 @@ C# file-based apps, so they need the .NET SDK whatever else the repository build
 
 - Claude Code, `git`, `jq`, the .NET SDK the target's `global.json` names, and `gh` signed in with write access to the
   target.
-- Admin access to the target on GitHub, for labels and branch protection.
-- A clone of this repository: `gh repo clone mpaulosky/workshop ~/github/workshop`.
+- Admin access to the target on GitHub, for its labels, merge settings, ruleset and CodeQL setting.
+- A clone of this repository at v0.2.25 or later, the first Release that knows `--version`:
+  `gh repo clone mpaulosky/workshop ~/github/workshop`, or `git -C ~/github/workshop pull` in an older one. `--version`
+  (below) then runs any later tag from it without moving its checkout.
 
 ## 2. Apply it
 
@@ -20,12 +24,14 @@ Put the target on a new branch with a clean tree, and name the Release you want 
 is working in it:
 
 ```bash
+tag=$(gh release view --repo mpaulosky/workshop --json tagName -q .tagName)   # the latest Release
 git -C ~/github/MyRepo switch -c chore/<issue>-apply-workshop
-~/github/workshop/apply.sh --version v0.2.1 --dry-run ~/github/MyRepo       # what it would do
-~/github/workshop/apply.sh --version v0.2.1 --setup-github ~/github/MyRepo  # do it
+~/github/workshop/apply.sh --version "$tag" --dry-run ~/github/MyRepo       # what it would do
+~/github/workshop/apply.sh --version "$tag" --setup-github ~/github/MyRepo  # do it
 ```
 
-Without `--version` it applies the clone as it's checked out.
+Without `--version` it applies the clone as it's checked out. A tag before v0.2.25 has no doctor and doesn't know
+`--setup-github`: apply such a tag without it, and make step 4's settings by hand.
 
 It reads the target's `.slnx` (name one with `--solution` when there are several) for the Gate's code and test
 folders, copies the files `owned.txt` lists, writes each `seed/` file the target doesn't have, adds the Workshop's
@@ -84,47 +90,54 @@ reads every page change instead.
 
 ## 4. Set up GitHub
 
-`apply.sh --setup-github` (or `dotnet run factory/bin/doctor.cs -- --fix` in the target) makes the labels, ruleset,
-merge settings, CodeQL setting and hook below; the secrets are yours to set, or `/add-secrets`'s. What it can't make,
-the doctor lists.
+`apply.sh --setup-github` (or `dotnet run factory/bin/doctor.cs -- --fix` in the target) makes the first five below and
+only adds; what it can't make, the doctor lists with what to do. Why each is there:
 
-1. **Labels**: `apply.sh` creates them on the `origin` repository: the four in `factory/config.json`'s `labels`, which
-   `job.cs` adds and removes, `manual-run`, `semver:minor`, `semver:major`, `docs-only`, and the ones the seeded
-   `dependabot.yml` puts on its pull requests. Without a GitHub `origin`, or with `gh` missing or signed out, it
-   creates none and lists the `gh label create` commands for you to run instead. After renaming one of `labels`,
-   create the new name yourself, or run `reapply.sh`.
+1. **Labels**: the four in `factory/config.json`'s `labels`, which `job.cs` adds and removes, `manual-run`,
+   `semver:minor`, `semver:major`, `docs-only`, and the ones the seeded `dependabot.yml` puts on its pull requests
+   (`factory/labels.tsv`). `apply.sh` creates the missing ones even without `--setup-github`; without a GitHub `origin`,
+   or with `gh` signed out, it lists the `gh label create` commands instead. After renaming one of `labels`, run the
+   doctor with `--fix` to create the new name.
+2. **A ruleset on `main`**: pull requests only, squash merges, a linear history, and `Checks` required on an up-to-date
+   branch. `job.cs merge` waits for every check on the head, but only the ruleset stops a person's push. `--fix` adds
+   one named `Workshop` when `main` lacks those rules. It never changes a ruleset that's there, so when the doctor says
+   `main`'s rules fall short and the repository has its own, change that one by hand.
+3. **Squash merging and auto-merge**: `job.cs merge` squash-merges, and the reapply pull requests (below) merge
+   themselves.
+4. **The pre-push hook**: `core.hooksPath` set to `.github/hooks` in each clone, so a push runs `factory/checks.sh`.
+   `gate.cs` pushes through it too. It also refuses the push when the checks changed the repository itself (its config,
+   branches, tags or worktrees), and lists what changed. `--fix` sets it only where it's unset.
+5. **CodeQL**: `codeql.yml` scans C# and the workflows, so CodeQL's default setup must be off, or GitHub refuses its
+   uploads.
 
-2. **A ruleset on `main`**: pull requests only, a linear history, and CI's checks required and up to date. `job.cs
-   merge` waits for every check on the head, but only the ruleset stops a person's push.
-3. **Squash merging**, since `job.cs merge` squash-merges.
-4. **The pre-push hook**: `git config core.hooksPath .github/hooks`, so a push runs `factory/checks.sh`. `gate.cs`
-   pushes through it too. It also refuses the push when the checks changed the repository itself (its config,
-   branches, tags or worktrees), and lists what changed.
-5. **Releases**: each merge to `main` runs `release.yml` on its push, which tags the next `vX.Y.Z`, publishes a Release
-   and opens a blog pull request (`docs/blogs/`) that merges itself. It releases every merged pull request owed one
-   since the newest Release, so until there is one, a merge releases nothing. Start the first Release by hand, naming
+What only a person does:
+
+1. **Secrets**: the `release` environment's `RELEASE_PR_PAT`, a fine-grained token for this repository with read and
+   write access to contents, issues, pull requests and workflows, and `ANTHROPIC_API_KEY` if you want each release
+   post's AI summary; the `ci` environment's `TEST_ENV` when `ci.yml` uses it. Set them by hand, or with `/add-secrets`
+   where you have that command, which also creates the environments. Without `RELEASE_PR_PAT` the blog pull request is
+   opened with `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets `update-branches.yml` bring
+   each pull request with auto-merge armed up to date when `main` moves, and `workshop-update.yml` opens each reapply
+   of a newer Workshop with it. A token without issues can still open the reapply's issue but not label it, so the
+   workflow's run fails at its label step and names the missing access.
+2. **The first Release**: each merge to `main` runs `release.yml` on its push, which tags the next `vX.Y.Z`, publishes
+   a Release and opens a blog pull request (`docs/blogs/`) that merges itself. It releases every merged pull request
+   owed one since the newest Release, so until there is one, a merge releases nothing. Start the first by hand, naming
    the merged pull request it releases; the merges after it are released on their own:
 
    ```bash
    gh workflow run release.yml --ref main -f pr_number=<n>
    ```
 
-   Give the `release` environment a `RELEASE_PR_PAT` secret: a fine-grained token for this repository with read and
-   write access to contents, issues, pull requests and workflows. Without it the blog pull request is opened with
-   `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets `update-branches.yml` bring each pull
-   request with auto-merge armed up to date when `main` moves, and `workshop-update.yml` opens each reapply of a newer
-   Workshop with it. A token without issues can still open the reapply's issue but not label it, so the workflow's run
-   fails at its label step and names the missing access. An `ANTHROPIC_API_KEY` secret adds an AI summary to each
-   post. A `README.md` with `<!-- RELEASES_START -->` and `<!-- RELEASES_END -->` gets a table of the
-   Releases; label a pull request `semver:minor` or `semver:major` to bump more than the patch number.
-6. **CodeQL**: `codeql.yml` scans C# and the workflows, so turn off CodeQL's default setup if it's on.
+   A `README.md` with `<!-- RELEASES_START -->` and `<!-- RELEASES_END -->` gets a table of the Releases; label a pull
+   request `semver:minor` or `semver:major` to bump more than the patch number.
 
 ## 5. Check it, then merge it
 
-1. The doctor finds nothing missing but the test baseline, which comes after the merge: `dotnet run
-   factory/bin/doctor.cs` in the target.
-2. `factory/checks.sh` and `factory/checks.sh --merge` pass. The first run writes `Workshop.Tests.Repository`'s
+1. `factory/checks.sh` and `factory/checks.sh --merge` pass. The first run writes `Workshop.Tests.Repository`'s
    `packages.lock.json`: commit it.
+2. The doctor finds nothing missing but the test baseline, which comes after the merge: `dotnet run
+   factory/bin/doctor.cs` in the target.
 3. Commit, push and open the pull request. Merge it by hand: every file in it is protected.
 4. On a clean `main`, `dotnet run factory/bin/gate.cs -- --baseline` records a test count above zero. Zero means
    `checks.sh` found no test projects in the solution. The doctor then finds nothing missing.
@@ -153,10 +166,10 @@ with the Workshop's latest Release. When the repository is behind and no reapply
 issue `Reapply the Workshop <tag>` (labelled `manual-run`), runs `reapply.sh` from that tag on
 `chore/<issue>-reapply-workshop`, and opens its pull request, which closes the issue and carries what `reapply.sh`
 printed, the doctor's report included (on CI it skips the clone's hook and baseline, and lists what the PAT can't read
-as `UNKNOWN`). It arms auto-merge, so the pull request merges itself once Checks pass. To decline a Release, close its pull
-request and its issue: nothing more is opened until the next one. The repository needs "Allow auto-merge" on, and a
+as `UNKNOWN`). It arms auto-merge, so the pull request merges itself once Checks pass. To decline a Release, close its
+pull request and its issue: nothing more is opened until the next one. The repository needs "Allow auto-merge" on, and a
 ruleset on `main` that requires `Checks`, or the pull request merges before its checks run. It needs `RELEASE_PR_PAT`
-("Set up GitHub", "Releases"); without it the run fails and says so. A repository applied before the workflow existed
+("Set up GitHub", "Secrets"); without it the run fails and says so. A repository applied before the workflow existed
 gets it at its next reapply, made by hand as below; give its `RELEASE_PR_PAT` read and write access to issues first.
 Without it the workflow's first run fails: it can't open the issue, or GitHub drops the `manual-run` label without a
 word, which the run catches by reading the label back. The workflow runs the repository's own copy of
@@ -164,7 +177,7 @@ word, which the run catches by reading the label back. The workflow runs the rep
 through the reapply that installs it: that run still uses the old copy. When the old copy fails before its reapply, a
 fix needs one more reapply by hand.
 
-To reapply by hand, as the workflow does:
+To reapply by hand, as the workflow does, from a Workshop clone at v0.2.25 or later (it knows `--version`):
 
 ```bash
 git -C ~/github/MyRepo switch -c chore/<issue>-reapply-workshop
@@ -174,9 +187,9 @@ git -C ~/github/MyRepo switch -c chore/<issue>-reapply-workshop
 `reapply.sh` refuses a repository the Workshop was never applied to, and one with an open reapply pull request (a
 branch `chore/<issue>-reapply-workshop`), before changing any file: it names that pull request, so merge or close it
 first, or pass `--force` to replace a stale one on purpose. When `gh` is missing or can't reach GitHub, it says it
-couldn't check and carries on. It overwrites the owned files and removes the ones
-the Workshop no longer has (`retired.txt` names single files it once owned), seeds only files the repository is
-missing, and leaves its own files alone. Review the diff, push it (the pre-push hook runs `checks.sh`), and open its
+couldn't check and carries on. It overwrites the owned files and removes the ones the Workshop no longer has
+(`retired.txt` names single files it once owned), seeds only files the repository is missing, leaves its own files
+alone, and ends with the doctor's report. Review the diff, push it (the pre-push hook runs `checks.sh`), and open its
 pull request with auto-merge armed, as the workflow does.
 
 A reapply is worked outside the manual track, not with `/workshop manual`, even when an issue labelled `manual-run`
