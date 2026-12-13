@@ -97,6 +97,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.28](https://github.com/mpaulosky/workshop/releases/tag/v0.2.28) | 2026-12-13 | feat(checks): Fail checks.sh on added C# lines over the Gate's width | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-69-feat-checks-fail-checks-sh-on-added-c-lines-over-the-gate-s-width.md) |
 | [v0.2.27](https://github.com/mpaulosky/workshop/releases/tag/v0.2.27) | 2026-12-13 | docs(adopting): Build the guide around --setup-github and the doctor | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-65-docs-adopting-build-the-guide-around-setup-github-and-the-doctor.md) |
 | [v0.2.26](https://github.com/mpaulosky/workshop/releases/tag/v0.2.26) | 2026-12-13 | feat(doctor): Report seeded files still holding their placeholders | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-63-feat-doctor-report-seeded-files-still-holding-their-placeholders.md) |
 | [v0.2.25](https://github.com/mpaulosky/workshop/releases/tag/v0.2.25) | 2026-12-13 | feat(apply): Add the doctor, --setup-github and --version to adopting a repository | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-61-feat-apply-add-the-doctor-setup-github-and-version-to-adopting-a-repository.md) |
@@ -106,7 +107,6 @@ repository. A repository records the one it has applied.
 | [v0.2.21](https://github.com/mpaulosky/workshop/releases/tag/v0.2.21) | 2026-12-12 | feat(next): Skip a workshop issue that names a protected path | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-53-feat-next-skip-a-workshop-issue-that-names-a-protected-path.md) |
 | [v0.2.20](https://github.com/mpaulosky/workshop/releases/tag/v0.2.20) | 2026-12-12 | chore(retro): Isolate the apply tests' git, skip checks on branch deletions, and lint docs at 120 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-48-chore-retro-isolate-the-apply-tests-git-skip-checks-on-branch-deletions-and-lint-docs-at-120.md) |
 | [v0.2.19](https://github.com/mpaulosky/workshop/releases/tag/v0.2.19) | 2026-12-12 | feat(update): Arm auto-merge on each reapply's pull request | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-46-feat-update-arm-auto-merge-on-each-reapply-s-pull-request.md) |
-| [v0.2.18](https://github.com/mpaulosky/workshop/releases/tag/v0.2.18) | 2026-12-12 | fix(update): Read the whole update script before reapply.sh replaces it | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-44-fix-update-read-the-whole-update-script-before-reapply-sh-replaces-it.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
