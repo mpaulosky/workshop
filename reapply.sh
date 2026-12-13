@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Brings a repository the Workshop was applied to up to this clone's version: reapply.sh [--dry-run] [--force] <target>
+# Brings a repository the Workshop was applied to up to this clone's version, or to --version's tag:
+#   reapply.sh [--dry-run] [--force] [--version <tag>] [--setup-github] <target>
 #
-# The same as apply.sh, which copies the owned files again and leaves the seeds the repository has, but it first
-# checks that the target has factory/workshop.json, and says which version it's moving from.
+# The same as apply.sh, which copies the owned files again, leaves the seeds the repository has and ends with the
+# doctor's report, but it first checks that the target has factory/workshop.json, and says which version it's moving
+# from. Every option but --force goes to apply.sh.
 #
 # It also refuses, before changing any file, while the target's repository has an open reapply pull request (a branch
 # chore/<issue>-reapply-workshop): two reapplies at once change the same files. --force reapplies anyway, for a stale
@@ -16,7 +18,7 @@ for arg in "$@"; do
 	if [[ "$arg" == --force ]]; then force=true; else args+=("$arg"); fi
 done
 if ((${#args[@]} == 0)); then
-	echo "usage: reapply.sh [--dry-run] [--force] <target>" >&2
+	echo "usage: reapply.sh [--dry-run] [--force] [--version <tag>] [--setup-github] <target>" >&2
 	exit 1
 fi
 target="${args[-1]}"

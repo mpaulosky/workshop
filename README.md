@@ -28,13 +28,13 @@ Issue numbers in old commit messages point there.
 
 The whole process, including what a person fills in and sets up afterwards, is in [ADOPTING.md](ADOPTING.md). In short:
 
-From a clone of this repository checked out at a Release tag, with the target on a branch and its tree clean:
+From a clone of this repository, with the target on a branch and its tree clean. `--version` runs that Release from a
+temporary worktree, so the clone's own checkout never moves:
 
 ```bash
-git -C ~/github/workshop checkout v0.2.1
-~/github/workshop/apply.sh --dry-run ~/github/MyRepo   # what it would do
-~/github/workshop/apply.sh ~/github/MyRepo             # do it, then review and commit on the branch
-~/github/workshop/reapply.sh ~/github/MyRepo           # later: bring it up to the checked-out version
+~/github/workshop/apply.sh --version v0.2.1 --dry-run ~/github/MyRepo       # what it would do
+~/github/workshop/apply.sh --version v0.2.1 --setup-github ~/github/MyRepo  # do it, then review and commit
+~/github/workshop/reapply.sh --version v0.3.0 ~/github/MyRepo               # later: bring it up to a newer one
 ```
 
 - The files in `owned.txt` are the same bytes in every repository: `apply.sh` copies them over the target's and removes
@@ -48,8 +48,10 @@ git -C ~/github/workshop checkout v0.2.1
 - `factory/workshop.json` records the version and commit applied. Only `apply.sh` writes it.
 
 `apply.sh` ends by listing what's left for a person: commit the result, fill `humanPaths` and `factory/review.md`, run
-`factory/checks.sh` once, and any labels it couldn't create. It creates the missing ones (`labels.tsv`) on the target's
-GitHub repository with `gh`, and never changes one that exists.
+`factory/checks.sh` once, and any labels it couldn't create. It creates the missing ones (`factory/labels.tsv`) on the
+target's GitHub repository with `gh`, and never changes one that exists. Then the doctor (`factory/bin/doctor.cs`)
+reports what the target still lacks, here and on GitHub; with `--setup-github` it first makes the GitHub settings it
+can. Run it in the target until it finds nothing missing: `dotnet run factory/bin/doctor.cs [-- --fix]`.
 
 ## Building and testing
 

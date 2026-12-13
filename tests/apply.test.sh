@@ -8,6 +8,8 @@ set -euo pipefail
 # Every case runs as on CI: no machine's own git config, and one identity for every commit the cases make.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
+# The doctor builds and runs the engine, so only the case for it, in --full, lets it run.
+export WORKSHOP_NO_DOCTOR=1
 
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 full=false
@@ -167,7 +169,7 @@ done
 for owned in .github/workflows/release.yml .github/workflows/backfill-blog-posts.yml .github/workflows/codeql.yml \
 	.github/workflows/update-branches.yml .github/workflows/workshop-update.yml .github/scripts/workshop_update.sh \
 	.github/scripts/release_post.cs .github/scripts/ReleasePost.cs .github/scripts/Directory.Packages.props \
-	.github/hooks/pre-push factory/release-docs-only.sh; do
+	.github/hooks/pre-push factory/release-docs-only.sh factory/labels.tsv factory/bin/doctor.cs; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
 done
 # GitHub blocks pull_request_target in public repositories by default, so a Release starts on the push a merge makes.
@@ -212,6 +214,7 @@ for line in /factory/jobs/ '!/factory/bin/' /.worktrees/; do
 	check ".gitignore gets $line" grep -qxF -- "$line" "$target/.gitignore"
 done
 contains "says what's left for a person" "humanPaths" "$out"
+contains "says to run the doctor" "factory/bin/doctor.cs" "$out"
 
 # checks.sh reads the solution: a project that starts the AppHost or drives a browser is slow, and Docker or
 # Chromium is named where a project needs it.
@@ -250,6 +253,23 @@ for doc in ADOPTING.md factory/docs/workshop.md; do
 	contains "$doc says the update workflow opens the reapply" "workshop-update.yml" "$(cat "$source_dir/$doc")"
 done
 contains "the retro matches the reapply branch" "chore/<n>-reapply-workshop" "$(cat "$source_dir/.claude/skills/workshop/SKILL.md")"
+
+# --- --version: that tag's apply.sh, from a worktree removed afterwards; the clone's checkout never moves -----------
+
+# A clone of this repository whose HEAD is tagged, holding this apply.sh as an uncommitted change: the tag's own
+# apply.sh is what applies.
+pinned_source="$work/pinned-source"
+git clone -q "$source_dir" "$pinned_source"
+git -C "$pinned_source" tag v9.9.9
+cp "$source_dir/apply.sh" "$pinned_source/apply.sh"
+pinned_head="$(git -C "$pinned_source" rev-parse HEAD)"
+target="$(fixture pinned)"
+out="$("$pinned_source/apply.sh" --version v9.9.9 "$target" 2>&1)" || fail "--version applies:"$'\n'"$out"
+equals "--version records the tag" "v9.9.9" "$(jq -r '.version' "$target/factory/workshop.json" 2>/dev/null)"
+equals "--version leaves the clone's checkout where it was" "$pinned_head" "$(git -C "$pinned_source" rev-parse HEAD)"
+equals "--version removes its worktree" "1" "$(git -C "$pinned_source" worktree list | wc -l)"
+refused "--version refuses an unknown tag" "no tag v0.0.404" "$pinned_source/apply.sh" --version v0.0.404 "$target"
+refused "--version needs a tag" "--version needs" "$pinned_source/apply.sh" "$target" --version
 
 # --- Workshop update: a repository behind the latest Release opens its own issue and reapply pull request ----------
 
@@ -600,7 +620,12 @@ if [[ "$full" == true ]]; then
 		printf 'bin/\nobj/\nTestResults/\n' >.gitignore
 		git add -A && git commit -q -m init && git switch -q -c feature/1-workshop
 	)
-	apply "$dir" >/dev/null || fail "applies to the buildable repository"
+	# The doctor runs at the end, and --setup-github makes what it can: here, with no GitHub origin, the clone's hook.
+	out="$(WORKSHOP_NO_DOCTOR='' apply --setup-github "$dir")" || fail "applies to the buildable repository:"$'\n'"$out"
+	contains "the doctor reports on the target" "The Workshop's doctor, in $dir:" "$out"
+	contains "the doctor finds no test baseline yet" "MISSING  test baseline" "$out"
+	contains "the doctor skips GitHub without a GitHub origin" "the origin isn't a GitHub repository" "$out"
+	equals "--setup-github sets the clone's hook" ".github/hooks" "$(git -C "$dir" config --get core.hooksPath)"
 	if out="$(cd "$dir" && factory/checks.sh 2>&1)"; then pass; else fail "checks.sh passes after apply:"$'\n'"${out: -3000}"; fi
 fi
 

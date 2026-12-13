@@ -17,6 +17,7 @@ factory/Directory.Build.props
 factory/Directory.Packages.props
 factory/checks.sh
 factory/release-docs-only.sh
+factory/labels.tsv
 .github/workflows/release.yml
 .github/workflows/backfill-blog-posts.yml
 .github/workflows/codeql.yml

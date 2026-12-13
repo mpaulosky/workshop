@@ -15,20 +15,43 @@ C# file-based apps, so they need the .NET SDK whatever else the repository build
 
 ## 2. Apply it
 
-Check out the Release you want, and the target on a new branch with a clean tree:
+Put the target on a new branch with a clean tree, and name the Release you want with `--version`. It runs that tag's
+`apply.sh` from a temporary worktree of your clone, so the clone's own checkout never moves, even when another session
+is working in it:
 
 ```bash
-git -C ~/github/workshop checkout v0.2.1
 git -C ~/github/MyRepo switch -c chore/<issue>-apply-workshop
-~/github/workshop/apply.sh --dry-run ~/github/MyRepo   # what it would do
-~/github/workshop/apply.sh ~/github/MyRepo             # do it
+~/github/workshop/apply.sh --version v0.2.1 --dry-run ~/github/MyRepo       # what it would do
+~/github/workshop/apply.sh --version v0.2.1 --setup-github ~/github/MyRepo  # do it
 ```
+
+Without `--version` it applies the clone as it's checked out.
 
 It reads the target's `.slnx` (name one with `--solution` when there are several) for the Gate's code and test
 folders, copies the files `owned.txt` lists, writes each `seed/` file the target doesn't have, adds the Workshop's
 projects to the solution and its lines to `.gitignore`, and records the version in `factory/workshop.json`. It creates
-each label the Workshop uses (`labels.tsv`) that the target's GitHub repository doesn't have yet, and changes none that
-it has. It ends by listing what's left, which is the rest of this guide.
+each label the Workshop uses (`factory/labels.tsv`) that the target's GitHub repository doesn't have yet, and changes
+none that it has. It ends by listing what's left, which is the rest of this guide, and with the doctor's first report.
+
+### The doctor
+
+`factory/bin/doctor.cs` checks what the Workshop needs beyond its files, one line each: the config and `humanPaths`, a
+job named `Checks`, the lock file, the clone's pre-push hook and test baseline, and on GitHub the labels, squash merging
+and auto-merge, `main`'s rules, CodeQL's default setup and the secrets (`RELEASE_PR_PAT`, and `TEST_ENV` when a
+workflow uses it). Each is `ok`, `MISSING` with what to do, `UNKNOWN` when the token may not read it, or `skipped`.
+Run it in the target as often as you like; it exits 1 while anything is missing:
+
+```bash
+dotnet run factory/bin/doctor.cs            # report
+dotnet run factory/bin/doctor.cs -- --fix   # also make what it can
+```
+
+`--fix` (and `apply.sh --setup-github`, which runs it) only adds: it creates the missing labels, turns squash merging
+and auto-merge on, adds a ruleset named `Workshop` on the default branch (pull requests only, squash merges, a linear
+history, `Checks` required on an up-to-date branch), turns CodeQL's default setup off, and sets `core.hooksPath` when
+the clone has none. It never changes a ruleset or hook path that's there, adds no rule requiring `Checks` until a job
+has that name, and never touches a secret: set those yourself, or with `/add-secrets` where you have that command,
+which also creates the `release` and `ci` environments. The GitHub settings need a repository admin's `gh` sign-in.
 
 ## 3. Make the seeds the repository's own
 
@@ -58,6 +81,10 @@ reviewer. Say in `factory/review.md` that the app has no `ui` Surface, so intake
 reads every page change instead.
 
 ## 4. Set up GitHub
+
+`apply.sh --setup-github` (or `dotnet run factory/bin/doctor.cs -- --fix` in the target) makes the labels, ruleset,
+merge settings, CodeQL setting and hook below; the secrets are yours to set, or `/add-secrets`'s. What it can't make,
+the doctor lists.
 
 1. **Labels**: `apply.sh` creates them on the `origin` repository: the four in `factory/config.json`'s `labels`, which
    `job.cs` adds and removes, `manual-run`, `semver:minor`, `semver:major`, `docs-only`, and the ones the seeded
@@ -92,13 +119,15 @@ reads every page change instead.
 
 ## 5. Check it, then merge it
 
-1. `factory/checks.sh` and `factory/checks.sh --merge` pass. The first run writes `Workshop.Tests.Repository`'s
+1. The doctor finds nothing missing but the test baseline, which comes after the merge: `dotnet run
+   factory/bin/doctor.cs` in the target.
+2. `factory/checks.sh` and `factory/checks.sh --merge` pass. The first run writes `Workshop.Tests.Repository`'s
    `packages.lock.json`: commit it.
-2. Commit, push and open the pull request. Merge it by hand: every file in it is protected.
-3. On a clean `main`, `dotnet run factory/bin/gate.cs -- --baseline` records a test count above zero. Zero means
-   `checks.sh` found no test projects in the solution.
-4. `dotnet run factory/bin/job.cs -- list` and `job.cs -- queue` run without a refusal.
-5. File a small, low-risk issue (a test-fix or a refactor), `/triage <issue>` it, add `workshop`, then `/workshop run`.
+3. Commit, push and open the pull request. Merge it by hand: every file in it is protected.
+4. On a clean `main`, `dotnet run factory/bin/gate.cs -- --baseline` records a test count above zero. Zero means
+   `checks.sh` found no test projects in the solution. The doctor then finds nothing missing.
+5. `dotnet run factory/bin/job.cs -- list` and `job.cs -- queue` run without a refusal.
+6. File a small, low-risk issue (a test-fix or a refactor), `/triage <issue>` it, add `workshop`, then `/workshop run`.
    Watch it to Merged before queueing anything larger, and run `/workshop retro` after a few jobs.
 
 ## Work only a person may do
@@ -121,7 +150,8 @@ The owned files are the same bytes in every repository: change them in this repo
 with the Workshop's latest Release. When the repository is behind and no reapply pull request is open, it opens the
 issue `Reapply the Workshop <tag>` (labelled `manual-run`), runs `reapply.sh` from that tag on
 `chore/<issue>-reapply-workshop`, and opens its pull request, which closes the issue and carries what `reapply.sh`
-printed. It arms auto-merge, so the pull request merges itself once Checks pass. To decline a Release, close its pull
+printed, the doctor's report included (on CI it skips the clone's hook and baseline, and lists what the PAT can't read
+as `UNKNOWN`). It arms auto-merge, so the pull request merges itself once Checks pass. To decline a Release, close its pull
 request and its issue: nothing more is opened until the next one. The repository needs "Allow auto-merge" on, and a
 ruleset on `main` that requires `Checks`, or the pull request merges before its checks run. It needs `RELEASE_PR_PAT`
 ("Set up GitHub", "Releases"); without it the run fails and says so. A repository applied before the workflow existed
@@ -135,9 +165,8 @@ fix needs one more reapply by hand.
 To reapply by hand, as the workflow does:
 
 ```bash
-git -C ~/github/workshop fetch --tags && git -C ~/github/workshop checkout v<new>
 git -C ~/github/MyRepo switch -c chore/<issue>-reapply-workshop
-~/github/workshop/reapply.sh ~/github/MyRepo
+~/github/workshop/reapply.sh --version v<new> ~/github/MyRepo
 ```
 
 `reapply.sh` refuses a repository the Workshop was never applied to, and one with an open reapply pull request (a

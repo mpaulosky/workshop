@@ -1,4 +1,5 @@
-# The GitHub labels the Workshop uses, which apply.sh creates on the target's origin when they're missing.
+# The GitHub labels the Workshop uses, which apply.sh creates on the target's origin when they're missing,
+# and factory/bin/doctor.cs checks for.
 # <name>	<color>	<description>, tab-separated. A name of labels.<key> is that key of factory/config.json's labels,
 # so a repository that renames one gets its own name.
 labels.queue	5319E7	Build this with the Workshop

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Applies the Workshop to a repository: apply.sh [--dry-run] [--solution <name>.slnx] <target>
+# Applies the Workshop to a repository:
+#   apply.sh [--dry-run] [--solution <name>.slnx] [--version <tag>] [--setup-github] <target>
 #
-# Run it from a clone of mpaulosky/workshop checked out at a Release tag. It:
+# Run it from a clone of mpaulosky/workshop: checked out at a Release tag, or anywhere with --version, which runs that
+# tag's apply.sh from a temporary worktree of the clone and leaves the clone's checkout alone. It:
 #
 #   - copies the owned files (owned.txt) over the target's, and removes the ones the Workshop no longer has (retired.txt);
 #   - writes each seed file (seed/) only where the target has none, so the target's own edits stay;
@@ -10,7 +12,11 @@
 #     test projects each time it runs, so nothing here needs updating when a project is added;
 #   - adds the Workshop's projects to the solution, the Workshop's lines to .gitignore, and records the version and
 #     commit in factory/workshop.json, which only this script writes;
-#   - creates each label in labels.tsv that the origin's GitHub repository lacks, with gh, and changes none it has.
+#   - creates each label in factory/labels.tsv that the origin's GitHub repository lacks, with gh, and changes none it
+#     has;
+#   - ends with the doctor (factory/bin/doctor.cs), which lists what the target still lacks: its config, the clone's
+#     hook, and on GitHub its labels, merge settings, main's rules, CodeQL and secrets. With --setup-github it also
+#     makes the GitHub settings it can, and only adds (doctor --fix). WORKSHOP_NO_DOCTOR=1 skips it, for the tests.
 #
 # It changes files and commits nothing: review the result with git status and commit it. A real run needs a clean
 # tree on a branch other than main; --dry-run only says what it would do.
@@ -18,32 +24,58 @@ set -euo pipefail
 
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dry_run=false
+setup_github=false
 solution=""
 target=""
+pinned_version=""
+forward=()
+usage="usage: apply.sh [--dry-run] [--solution <name>.slnx] [--version <tag>] [--setup-github] <target>"
 while (($# > 0)); do
 	case "$1" in
 	--dry-run) dry_run=true ;;
+	--setup-github) setup_github=true ;;
 	--solution)
 		solution="${2:?apply.sh: --solution needs a file name}"
+		forward+=("$1")
 		shift
 		;;
+	--version)
+		pinned_version="${2:?apply.sh: --version needs a Release tag}"
+		shift 2
+		continue
+		;;
 	-*)
-		echo "apply.sh: unknown option '$1' (only --dry-run and --solution <name>.slnx)" >&2
+		echo "apply.sh: unknown option '$1' ($usage)" >&2
 		exit 2
 		;;
 	*) target="$1" ;;
 	esac
+	forward+=("$1")
 	shift
 done
 if [[ -z "$target" ]]; then
-	echo "usage: apply.sh [--dry-run] [--solution <name>.slnx] <target>" >&2
+	echo "$usage" >&2
 	exit 2
 fi
-target="$(cd "$target" && pwd)"
 refuse() {
 	echo "apply.sh: $*" >&2
 	exit 1
 }
+
+# --version: that tag's apply.sh, from a worktree of this clone that's removed afterwards, so the clone's own checkout
+# never moves (another session may be working in it).
+if [[ -n "$pinned_version" ]]; then
+	git -C "$source_dir" fetch -q --tags origin 2>/dev/null ||
+		echo "apply.sh: couldn't fetch the tags, so it uses the ones this clone has" >&2
+	git -C "$source_dir" rev-parse -q --verify "refs/tags/$pinned_version" >/dev/null ||
+		refuse "there's no tag $pinned_version in $source_dir"
+	pinned="$(mktemp -d)"
+	trap 'git -C "$source_dir" worktree remove --force "$pinned/workshop" 2>/dev/null; rm -rf "$pinned"' EXIT
+	git -C "$source_dir" worktree add -q --detach "$pinned/workshop" "refs/tags/$pinned_version"
+	"$pinned/workshop/apply.sh" "${forward[@]}"
+	exit
+fi
+target="$(cd "$target" && pwd)"
 
 git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1 || refuse "$target isn't a git repository"
 [[ "$(git -C "$target" rev-parse --show-toplevel)" == "$target" ]] || refuse "$target isn't the repository's root"
@@ -118,8 +150,8 @@ printf 'test folders  %s\n' "$test_folders"
 printf 'owned files   %d\n' "${#owned[@]}"
 printf 'retired       %s\n' "${retired[*]:-none}"
 printf 'seeded        %s\n' "${missing_seeds[*]:-none (the target has each one)}"
-# The labels the Workshop uses (labels.tsv), as name, color and description, tab-separated. labels.<key> is that key of
-# the config's labels: the target's config when it has one, else the seed's.
+# The labels the Workshop uses (factory/labels.tsv), as name, color and description, tab-separated. labels.<key> is
+# that key of the config's labels: the target's config when it has one, else the seed's.
 workshop_labels() {
 	local config="$target/factory/config.json" name color description
 	[[ -f "$config" ]] || config="$source_dir/seed/factory/config.json"
@@ -130,7 +162,7 @@ workshop_labels() {
 			[[ -n "$name" ]] || continue
 		fi
 		printf '%s\t%s\t%s\n' "$name" "$color" "$description"
-	done <"$source_dir/labels.tsv"
+	done <"$source_dir/factory/labels.tsv"
 }
 printf 'labels        %s\n' "$(workshop_labels | cut -f1 | paste -sd' ')"
 if [[ "$dry_run" == true ]]; then
@@ -267,6 +299,10 @@ cat <<'DONE'
   - Flesh out the seeded CLAUDE.md, CONTEXT.md, docs/CODING_STANDARDS.md and .claude/rules/testing.md.
   - Run factory/checks.sh: its first restore writes Workshop.Tests.Repository's packages.lock.json.
   - When another repository's board already uses port 5090, set dashboard.port in factory/config.json.
+  - Set RELEASE_PR_PAT in the release environment, and TEST_ENV in ci when CI uses it (/add-secrets does both, where
+    that command is set up).
+  - Run the doctor until it finds nothing missing: dotnet run factory/bin/doctor.cs in the target (--fix makes the
+    GitHub settings it can). Its first report is below.
 DONE
 if ((${#pending[@]} > 0)); then
 	echo "  - Create the labels the Workshop uses:"
@@ -274,4 +310,14 @@ if ((${#pending[@]} > 0)); then
 		IFS=$'\t' read -r name color description <<<"$label"
 		printf '      gh label create %q%s --color %s --description %q\n' "$name" "${repo:+ --repo $repo}" "$color" "$description"
 	done
+fi
+
+# The doctor: what the target still lacks, and with --setup-github the GitHub settings it can make. It runs this clone's
+# copy, the same bytes as the target's, so its build output stays here. It never fails the apply.
+if [[ "${WORKSHOP_NO_DOCTOR:-}" != 1 ]]; then
+	doctor=(--repo "$target")
+	[[ "$setup_github" == true ]] && doctor+=(--fix)
+	echo
+	# It exits 1 while anything is missing, which is expected straight after an apply.
+	(cd "$source_dir" && dotnet run factory/bin/doctor.cs -- "${doctor[@]}") || true
 fi
