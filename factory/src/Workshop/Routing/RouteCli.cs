@@ -16,13 +16,14 @@ namespace Workshop.Routing;
 
 /// <summary>
 ///   The command of <c>factory/bin/route.cs</c>: reads intake's triage from the job's <c>intake.json</c>, and any
-///   protected paths the Manual Gate listed in its <c>gate.json</c>, and writes the job's spec-writer model and
-///   reviewers to <c>route.json</c> beside it.
+///   protected paths the Manual Gate listed in its <c>gate.json</c>, and writes the job's spec-writer and builder
+///   models and reviewers to <c>route.json</c> beside it.
 /// </summary>
 /// <param name="jobs">The Workshop's jobs.</param>
 /// <param name="routing">The routing table.</param>
 /// <param name="output">
-///   Where the route goes: a <c>spec-writer&lt;TAB&gt;model</c> line, then one <c>reviewer&lt;TAB&gt;model</c> line each.
+///   Where the route goes: a <c>spec-writer&lt;TAB&gt;model</c> line, a <c>builder&lt;TAB&gt;model</c> line when
+///   <c>routing.builder</c> names one, then one <c>reviewer&lt;TAB&gt;model</c> line each.
 /// </param>
 /// <param name="error">Where refusals and usage go.</param>
 public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter output, TextWriter error)
@@ -83,9 +84,18 @@ public sealed class RouteCli(JobFolders jobs, ReviewRouting routing, TextWriter 
 		Triage triage = new(kind, risk, surfaces);
 		// The Manual Gate lists the protected paths a person changed; a security review looks at each of them.
 		bool protectedChanged = folder.ReadGate().Value?.ProtectedChanged is { Count: > 0 };
-		JobRoute route = new(issue, Router.SpecWriter(triage, routing), Router.Assign(triage, routing, protectedChanged));
+		JobRoute route = new(
+			issue,
+			Router.SpecWriter(triage, routing),
+			Router.Assign(triage, routing, protectedChanged),
+			Router.Builder(triage, routing));
 		folder.WriteRoute(route);
 		await WriteAsync(output, $"spec-writer\t{route.SpecWriter}", cancellationToken).ConfigureAwait(false);
+		if (route.Builder is string builder)
+		{
+			await WriteAsync(output, $"builder\t{builder}", cancellationToken).ConfigureAwait(false);
+		}
+
 		foreach (ReviewerAssignment reviewer in route.Reviewers)
 		{
 			await WriteAsync(output, $"{Name(reviewer.Reviewer)}\t{reviewer.Model}", cancellationToken).ConfigureAwait(false);

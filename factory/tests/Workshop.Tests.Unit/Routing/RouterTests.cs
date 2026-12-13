@@ -23,7 +23,8 @@ public sealed class RouterTests
 			"haiku",
 			new SpecRouting(
 				"opus",
-				[new SpecOverride("test-fix", "low", "sonnet"), new SpecOverride("refactor", "low", "haiku")]));
+				[new SpecOverride("test-fix", "low", "sonnet"), new SpecOverride("refactor", "low", "haiku")]),
+			new BuilderModels("sonnet", "opus", "fable"));
 
 	[Theory]
 	[InlineData(Risk.Low, "haiku")]
@@ -75,5 +76,35 @@ public sealed class RouterTests
 
 		// Assert
 		specWriter.Should().Be(model);
+	}
+
+	[Theory]
+	[InlineData(Risk.Low, "sonnet")]
+	[InlineData(Risk.Medium, "opus")]
+	[InlineData(Risk.High, "fable")]
+	public void Builder_Risk_TakesTheModelForThatRisk(Risk risk, string model)
+	{
+		// Arrange
+		Triage triage = new(JobKind.Feature, risk, []);
+
+		// Act
+		string? builder = Router.Builder(triage, Routing);
+
+		// Assert
+		builder.Should().Be(model);
+	}
+
+	[Fact]
+	public void Builder_NoBuilderRouting_IsNullSoTheAgentKeepsItsOwnModel()
+	{
+		// Arrange
+		Triage triage = new(JobKind.Feature, Risk.High, []);
+		ReviewRouting routing = Routing with { Builder = null };
+
+		// Act
+		string? builder = Router.Builder(triage, routing);
+
+		// Assert
+		builder.Should().BeNull();
 	}
 }

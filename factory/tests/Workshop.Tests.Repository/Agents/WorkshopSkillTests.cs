@@ -106,6 +106,21 @@ public sealed class WorkshopSkillTests
 		blogWait.Should().Contain("gh pr list --state merged").And.NotContain("dotnet");
 	}
 
+	// routing.builder puts a job's builder on a model by risk; with none, the builder keeps its agent file's model.
+	[Fact]
+	public void Body_Build_SpawnsTheBuilderOnTheModelRouteJsonNames()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string build = Between(skill, "### 4. Build", "### 5. Gate");
+
+		// Assert
+		build.Should().Contain("`factory/jobs/<n>/route.json` names as `builder`")
+			.And.Contain("with none there, on the agent's own");
+	}
+
 	// A builder that answers while a command it started still runs leaves that command behind: in one repository, two
 	// polling loops outlived their job by hours and held the main checkout's git config locked.
 	[Fact]
