@@ -47,6 +47,11 @@ test-fix jobs, with a short kebab-case slug of the title. In later rounds, keep 
 
 A test the spec doesn't name needs a one-line reason in `build.md` (an edge case found while building, say).
 
+Each test must fail for the change on its criterion's `Fails if:` line: make that change, watch the test fail, undo it,
+and record the failure line in `build.md`. Before relying on a claim under the spec's "To confirm", prove it with a test
+or a probe and record what you found. When it's false, say so in `build.md`, and stop with `STATUS: BLOCKED` if a
+criterion can't be met without it.
+
 ## Waiting for a command
 
 Run a build or a test in the foreground, with a timeout long enough for it. A long one may run in the background
