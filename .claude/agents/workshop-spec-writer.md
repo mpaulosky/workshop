@@ -40,6 +40,7 @@ What changes and why, in a few sentences, in the domain terms of CONTEXT.md.
 
 1. <One observable behavior.>
    Test: `<Project>`, `<Namespace.Class>`, `<MethodUnderTest_Scenario_ExpectedResult>` (new)
+   Fails if: <a change to the code that breaks this behavior, and that this test must fail for>
 
 ## Existing tests this job may change
 
@@ -48,6 +49,11 @@ None. (Or, for change, fix and test-fix jobs: each test by project, class and me
 ## Files
 
 The files the builder is expected to add or change.
+
+## To confirm
+
+Each claim the spec makes about a library's, the SDK's or the framework's behavior that you didn't read in this
+repository's code or tests, for the builder to prove with a test before relying on it. Or "None."
 
 ## Out of scope
 
@@ -64,6 +70,19 @@ What this job doesn't do, including intake's follow-ups.
   job changes no file under `src/`. List every existing test a `change`, `fix` or `test-fix` job may touch, because the
   gate refuses any other.
 - A `fix` job's first criterion is a test that reproduces the bug.
+- The named test proves every part of its criterion. When an existing test proves only part of it, list that test
+  under "Existing tests this job may change" with the assertion it gains; never keep a test's body unchanged if the
+  criterion needs more from it. List too each existing test whose name or comment the change makes untrue.
+- `Fails if:` names a change to the code, not to the test: one that a test asserting less, or a looser value, would
+  miss. Pick the likeliest wrong change, such as an off-by-one bound, a dropped guard, the wrong comparer or a
+  substring that something else on the page also holds.
+- When you say how a test asserts, follow `.claude/rules/testing.md`, "What a test proves": the exact value, written as
+  a literal from the spec rather than read back from the code under test, on the one element or cell it's about. Leave
+  the assertion to the builder rather than spec a weak one.
+- Don't state how a library, the SDK or the framework behaves (a type's name or visibility, what an overload adds, a
+  size or a limit) as fact unless this repository's code or tests show it. Put it under "To confirm", and don't make a
+  criterion depend on it holding: each criterion, and the test that proves it, must still be right if the claim turns
+  out false. A criterion that only makes sense if the claim is true waits for a later job.
 - On a manual job (the orchestrator says so), a person builds it, so the Files may name `factory/`, `.claude/`,
   `.github/` and the other protected paths in `factory/config.json`; every other rule holds. For any other job, never
   spec a change to one. If that job can't be done without one, make `BLOCKED: <why>` the spec's only line.
