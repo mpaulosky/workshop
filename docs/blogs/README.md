@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-13 | [feat(approve): Judge a spec-cited dispute on the finding, and block on an advisory that is really a gap](2026-12-13-pr-89-feat-approve-judge-a-spec-cited-dispute-on-the-finding-and-block-on-an-advisory-that-is-really-a-gap.md) | release,automation |
 | 2026-12-13 | [feat(review): Grade a security weakness by what it allows, and check that access fails closed](2026-12-13-pr-87-feat-review-grade-a-security-weakness-by-what-it-allows-and-check-that-access-fails-closed.md) | release,automation |
 | 2026-12-13 | [feat(skills): Add /quality-review to review one pipeline step at a time](2026-12-13-pr-85-feat-skills-add-quality-review-to-review-one-pipeline-step-at-a-time.md) | release,automation |
 | 2026-12-13 | [feat(review): Grade a gap critical even when the spec allows it](2026-12-13-pr-82-feat-review-grade-a-gap-critical-even-when-the-spec-allows-it.md) | release,automation |
