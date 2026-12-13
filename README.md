@@ -97,6 +97,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.33](https://github.com/mpaulosky/workshop/releases/tag/v0.2.33) | 2026-12-13 | feat(routing): Review low-risk Jobs' code on Sonnet, not Haiku | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-80-feat-routing-review-low-risk-jobs-code-on-sonnet-not-haiku.md) |
 | [v0.2.32](https://github.com/mpaulosky/workshop/releases/tag/v0.2.32) | 2026-12-13 | feat(routing): Route the builder's model by risk, with Fable for high-risk jobs | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-78-feat-routing-route-the-builder-s-model-by-risk-with-fable-for-high-risk-jobs.md) |
 | [v0.2.31](https://github.com/mpaulosky/workshop/releases/tag/v0.2.31) | 2026-12-13 | feat(jobs): End a manual job whose change a reapply delivered | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-76-feat-jobs-end-a-manual-job-whose-change-a-reapply-delivered.md) |
 | [v0.2.30](https://github.com/mpaulosky/workshop/releases/tag/v0.2.30) | 2026-12-13 | fix(checks): Skip Line width where the branch shares no history with origin/main | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-73-fix-checks-skip-line-width-where-the-branch-shares-no-history-with-origin-main.md) |
@@ -106,7 +107,6 @@ repository. A repository records the one it has applied.
 | [v0.2.26](https://github.com/mpaulosky/workshop/releases/tag/v0.2.26) | 2026-12-13 | feat(doctor): Report seeded files still holding their placeholders | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-63-feat-doctor-report-seeded-files-still-holding-their-placeholders.md) |
 | [v0.2.25](https://github.com/mpaulosky/workshop/releases/tag/v0.2.25) | 2026-12-13 | feat(apply): Add the doctor, --setup-github and --version to adopting a repository | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-61-feat-apply-add-the-doctor-setup-github-and-version-to-adopting-a-repository.md) |
 | [v0.2.24](https://github.com/mpaulosky/workshop/releases/tag/v0.2.24) | 2026-12-12 | feat(checks): Rerun a failing test once before it fails the checks | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-59-feat-checks-rerun-a-failing-test-once-before-it-fails-the-checks.md) |
-| [v0.2.23](https://github.com/mpaulosky/workshop/releases/tag/v0.2.23) | 2026-12-12 | feat(reapply): Refuse a reapply while one is already open in the target | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-12-pr-57-feat-reapply-refuse-a-reapply-while-one-is-already-open-in-the-target.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
