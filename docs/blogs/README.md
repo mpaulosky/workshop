@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-13 | [feat(doctor): Report seeded files still holding their placeholders](2026-12-13-pr-63-feat-doctor-report-seeded-files-still-holding-their-placeholders.md) | release,automation |
 | 2026-12-13 | [feat(apply): Add the doctor, --setup-github and --version to adopting a repository](2026-12-13-pr-61-feat-apply-add-the-doctor-setup-github-and-version-to-adopting-a-repository.md) | release,automation |
 | 2026-12-12 | [feat(checks): Rerun a failing test once before it fails the checks](2026-12-12-pr-59-feat-checks-rerun-a-failing-test-once-before-it-fails-the-checks.md) | release,automation |
 | 2026-12-12 | [feat(reapply): Refuse a reapply while one is already open in the target](2026-12-12-pr-57-feat-reapply-refuse-a-reapply-while-one-is-already-open-in-the-target.md) | release,automation |
