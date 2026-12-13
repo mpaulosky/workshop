@@ -42,6 +42,14 @@ the other.
 2. **Tests follow the code** (factory/docs/workshop.md, "Tests follow the code"). No existing test was weakened, skipped,
    deleted or special-cased unless the job's kind and the spec's list allow it. No code branches only for a test.
 3. **Correctness.** Bugs the tests miss: wrong edge cases, null handling, culture, cancellation, disposal, races.
+   Two checks find what reading the tests doesn't:
+   - **Fakes.** For each fake, stub or handler the diff adds or changes, list every input the code sends it (each
+     argument, query parameter and header) and which of them it reads. One the code sets but the fake ignores, such as
+     a page size, a filter or an identifier, is an input no test can catch being wrong: name it, and grade it on the
+     criterion it leaves unproven.
+   - **Guards.** For each call the diff adds to a method that checks its input (a `ThrowIf…`, a precondition, a
+     validation), compare that check with the caller's own. Input the callee refuses but the caller lets through,
+     such as a whitespace string past an `IsNullOrEmpty`, throws where the caller should have returned.
 4. **Scope.** Nothing the spec didn't ask for.
 
 ### The `standards` axis: does it follow this repository's rules?
