@@ -31,6 +31,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		usage: job new <issue> <title> [--manual]
 		       job move <issue> <stage> [--note <text>]
 		       job move <issue> build --conflict [--note <text>]
+		       job move <issue> delivered --note <text>
 		       job show <issue>
 		       job list
 		       job queue

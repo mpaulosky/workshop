@@ -14,9 +14,9 @@ script, prompt and config file here is written from scratch, and none of its fil
 
 1. **Queue.** Open GitHub issues labelled `workshop`. Only people with triage or write access can add a label, so the
    label is the trust boundary. Starting a job swaps it for `workshop:in-progress`, which `workshop:needs-info` or
-   `workshop:needs-human` replaces while the job waits on someone; a merged or rejected job drops it. Job state lives in
-   `factory/jobs/`, not in the labels, so if that folder is lost, add `workshop` again to requeue an issue. An issue
-   gets one job, ever: one whose job was rejected isn't picked up again, so it's filed anew. An issue
+   `workshop:needs-human` replaces while the job waits on someone; a merged, rejected or delivered job drops it. Job
+   state lives in `factory/jobs/`, not in the labels, so if that folder is lost, add `workshop` again to requeue an
+   issue. An issue gets one job, ever: one whose job was rejected isn't picked up again, so it's filed anew. An issue
    that an open issue blocks, by GitHub's "blocked by" relationship, stays queued until the blocker closes; text such as
    "Blocked by #12" doesn't count.
 2. **Intake** (Opus). Decides ACCEPT, NEEDS-INFO or REJECT, rescopes an issue too big for one small PR, and rates risk
@@ -257,6 +257,14 @@ delivers every one: closed as completed by a pull request whose merge commit the
    for any job.
 4. **Merge.** The approver's verdict is advisory: on approve or escalate, the job escalates with its answer and the
    protected files changed, and merges only on a person's go-ahead.
+
+A manual job's change can belong upstream: the engine (`factory/src`, `factory/bin`,
+`factory/tests/Workshop.Tests.Unit`, `factory/checks.sh`) changes only in the Workshop's own repository, so the fix is
+made there and arrives in a reapply, and the job has nothing of its own to merge. Once the reapply's pull request has
+merged, `job.cs move <n> delivered --note "<what delivered it>"` ends the job at `Delivered`: from Build or Escalated,
+on the manual track only, and with a note. A Workshop job can't end that way, so it never skips its Gate or Review.
+The move clears the issue's label and frees the job's `concurrency` slot; `clean.cs` keeps its branch and worktree,
+which no pull request merged, for the person to remove. `/workshop retro` counts it as ended under Manual jobs.
 
 `/workshop run` skips a manual job parked at Build, as it skips an escalated one; it still counts against
 `concurrency`, since its branch is open.

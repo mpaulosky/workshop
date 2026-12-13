@@ -1,7 +1,7 @@
 # The Workshop's scripts
 
 - `job.cs queue`, `next`, `merge`, `sync` and the moves that change an issue's label (to or from NeedsInfo and Escalated,
-  and to Rejected or Merged) call GitHub through `gh api`, which
+  and to Rejected, Merged or Delivered) call GitHub through `gh api`, which
   fills `{owner}/{repo}` from the repository it runs in. `clean.cs` asks for a branch's pull requests through
   `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or `GitHub.BadResponse` through
   `GhCalls`. Tests substitute `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.

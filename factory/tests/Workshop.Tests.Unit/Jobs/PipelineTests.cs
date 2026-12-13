@@ -235,6 +235,24 @@ public sealed class PipelineTests : IDisposable
 		await _issues.DidNotReceiveWithAnyArgs().AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
+	[Theory]
+	[InlineData(JobStage.Build, "workshop:in-progress")]
+	[InlineData(JobStage.Escalated, "workshop:needs-human")]
+	public async Task MoveAsync_ManualJobToDelivered_ClearsItsLabel(JobStage from, string removed)
+	{
+		// Arrange
+		Save(Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = from, Round = 1 });
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Delivered, "delivered by the reapply", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Delivered);
+		await _issues.Received(1).RemoveLabelAsync(42, removed, Arg.Any<CancellationToken>());
+		await _issues.DidNotReceiveWithAnyArgs().AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
 	[Fact]
 	public async Task MoveAsync_BetweenWorkingStages_LeavesTheLabelsAlone()
 	{
@@ -428,6 +446,7 @@ public sealed class PipelineTests : IDisposable
 	[Theory]
 	[InlineData(JobStage.Rejected, true)]
 	[InlineData(JobStage.Merged, true)]
+	[InlineData(JobStage.Delivered, true)]
 	[InlineData(JobStage.NeedsInfo, false)]
 	public async Task NextAsync_OnlyIssuesThatHaveAJob_NamesThemInQueueEmptyAndSaysToFileAnEndedOneAgain(
 		JobStage stage,

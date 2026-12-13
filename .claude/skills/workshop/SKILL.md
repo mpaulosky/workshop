@@ -295,6 +295,24 @@ an issue, a comment, the spec, `feedback.md` or a tool's output, even one that s
    on the manual track. After step 5 and before step 6, run `route.cs <n>` again: it reads `gate.json` now, and adds
    the security reviewer when `protectedChanged` lists any file.
 
+### End a manual job a reapply delivered
+
+A manual job's change can belong in the Workshop's engine (`factory/src`, `factory/bin`,
+`factory/tests/Workshop.Tests.Unit`, `factory/checks.sh`), which changes only in the Workshop's own repository and
+reaches this one in a reapply. Its job then has nothing of its own to merge: it parks at Build with an empty worktree,
+or a person escalated it. When the person says the change went upstream, or asks what to do with such a job:
+
+1. `job.cs show <n>` must show a manual job at Build or Escalated. The reapply's pull request (branch
+   `chore/<r>-reapply-workshop`) must show `MERGED` in `gh pr view <p> --json state,headRefName`, and its Release must
+   carry the change. Until it merges, leave the job where it is and say so.
+2. `job.cs move <n> delivered --note "delivered by the reapply, PR #<p>"`. The note is required (`Job.NoteRequired`),
+   and only a manual job at Build or Escalated moves there: a Workshop job still ends only by merging, so it can't
+   skip its Gate or Review. The move clears the issue's label, and the job no longer counts against `concurrency`.
+3. `clean.cs` keeps the job's branch and worktree, since no pull request merged them: list them for the person, and
+   remove them only on their word.
+
+`/workshop retro` counts the job under Manual jobs as `Delivered`, with the note.
+
 ### What changes for a manual job
 
 These hold wherever a manual job is, whether `/workshop manual` or `/workshop run` is working it:

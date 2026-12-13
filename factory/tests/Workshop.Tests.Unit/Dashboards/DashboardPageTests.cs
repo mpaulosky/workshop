@@ -90,6 +90,22 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
+	public void Render_DeliveredJob_IsDoneFlaggedDeliveredWithItsClockStopped()
+	{
+		// Arrange
+		Job built = Reached(Job.Start(42, "Rotate the release token", JobTrack.Manual), JobStage.Build);
+		Job job = built.MoveTo(JobStage.Delivered, 3, built.History[^1].At, "delivered by the reapply").Value!;
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(job)], s_start.AddDays(3), live: false);
+
+		// Assert
+		Column(html, "done").Should().Contain("""data-job="42" """)
+			.And.Contain("""<span class="flag">delivered</span>""")
+			.And.Contain("""<span data-elapsed="42">5m</span>""");
+	}
+
+	[Fact]
 	public void Render_ManualJob_TagsItsCardAsManual()
 	{
 		// Arrange

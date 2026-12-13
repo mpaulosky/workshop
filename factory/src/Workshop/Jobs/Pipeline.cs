@@ -427,7 +427,7 @@ public sealed class Pipeline(
 		{
 			JobStage.NeedsInfo => config.Labels.NeedsInfo,
 			JobStage.Escalated => config.Labels.NeedsHuman,
-			JobStage.Rejected or JobStage.Merged => null,
+			JobStage.Rejected or JobStage.Merged or JobStage.Delivered => null,
 			_ => config.Labels.InProgress,
 		};
 	}
@@ -471,7 +471,7 @@ public sealed class Pipeline(
 				withJob.Select(job => string.Create(CultureInfo.InvariantCulture, $"#{job.Issue} {job.Stage}")));
 			string verb = withJob.Count == 1 ? "has" : "have";
 			message += string.Create(CultureInfo.InvariantCulture, $"; {withJob.Count} already {verb} a job ({named})");
-			if (withJob.Any(job => job.Stage is JobStage.Rejected or JobStage.Merged))
+			if (withJob.Any(job => job.Stage is JobStage.Rejected or JobStage.Merged or JobStage.Delivered))
 			{
 				message += ": an issue gets one job, so once its job has ended, file it again as a new issue";
 			}

@@ -36,7 +36,7 @@ public static class DashboardPage
 		new("review", "Review", "routed reviewers", [JobStage.Review]),
 		new("approve", "Approve", "approver · merge", [JobStage.Approve]),
 		new("human", "Needs a person", "you", [JobStage.Escalated]),
-		new("done", "Done", "merged · rejected", [JobStage.Merged, JobStage.Rejected]),
+		new("done", "Done", "merged · rejected · delivered", [JobStage.Merged, JobStage.Rejected, JobStage.Delivered]),
 	];
 
 	// Dark follows the palette of the board this page was modelled on; light is its counterpart. Every accent keeps
@@ -220,7 +220,7 @@ public static class DashboardPage
 		string state = job.Stage switch
 		{
 			JobStage.Escalated => " human",
-			JobStage.Merged or JobStage.Rejected => " finished",
+			JobStage.Merged or JobStage.Rejected or JobStage.Delivered => " finished",
 			JobStage.NeedsInfo => string.Empty,
 			_ => " live",
 		};
@@ -229,6 +229,7 @@ public static class DashboardPage
 			JobStage.Escalated => "<span class=\"flag\">your call</span>",
 			JobStage.NeedsInfo => "<span class=\"flag\">asked author</span>",
 			JobStage.Rejected => "<span class=\"flag\">rejected</span>",
+			JobStage.Delivered => "<span class=\"flag\">delivered</span>",
 			// Build and Gate share a column; the flag tells the builder's turn from the checks'.
 			JobStage.Gate => "<span class=\"flag\">in the gate</span>",
 			_ => string.Empty,
@@ -382,7 +383,9 @@ public static class DashboardPage
 			return None;
 		}
 
-		DateTimeOffset end = job.Stage is JobStage.Merged or JobStage.Rejected ? job.History[^1].At : now;
+		DateTimeOffset end = job.Stage is JobStage.Merged or JobStage.Rejected or JobStage.Delivered
+			? job.History[^1].At
+			: now;
 		int minutes = Math.Max(0, (int)(end - job.History[0].At).TotalMinutes);
 		return minutes >= 60
 			? string.Create(CultureInfo.InvariantCulture, $"{minutes / 60}h{minutes % 60:00}m")
