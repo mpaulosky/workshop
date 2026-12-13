@@ -18,13 +18,15 @@ namespace Workshop.Gates;
 /// <param name="Tests">The tests that ran, summed over every test project.</param>
 /// <param name="HumanPaths">The changed files a person decides on, from <c>humanPaths</c>.</param>
 /// <param name="ProtectedChanged">The protected paths a manual job changed, which don't fail it.</param>
+/// <param name="UiPaths">The changed files a person sees, from <c>uiPaths</c>.</param>
 public sealed record GateResult(
 	string Head,
 	IReadOnlyList<GateFailure> Failures,
 	string Log,
 	int Tests,
 	IReadOnlyList<string> HumanPaths,
-	IReadOnlyList<string> ProtectedChanged)
+	IReadOnlyList<string> ProtectedChanged,
+	IReadOnlyList<string> UiPaths)
 {
 	/// <summary>
 	///   Gets a value indicating whether every check passed.

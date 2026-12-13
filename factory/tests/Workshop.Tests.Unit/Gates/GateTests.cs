@@ -184,6 +184,36 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_UiPathsChanged_ListsThemInTheReportWithoutFailing()
+	{
+		// Arrange
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Components/Pager.cs\0A\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Commit("c1", "src/UI/Program.cs\0src/UI/Components/Pager.cs");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Components/Pager.cs", [1, 1]));
+		Gate gate = new(
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), uiPaths: ["src/UI/Components/**"]);
+
+		// Act
+		Outcome<GateRun> outcome = await gate.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEmpty();
+		Folder.ReadGate().Value!.UiPaths.Should().Equal("src/UI/Components/Pager.cs");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_NoUiPathsConfigured_ListsNoneInTheReport()
+	{
+		// Arrange
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.UiPaths.Should().BeEmpty();
+	}
+
+	[Fact]
 	public async Task GateJobAsync_ChecksRanFlakyTests_PassesAndListsThemInTheReport()
 	{
 		// Arrange

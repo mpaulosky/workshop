@@ -27,6 +27,10 @@ namespace Workshop.Config;
 /// <param name="Browser">Each job's ports and the Palettes of its screenshots.</param>
 /// <param name="Gate">The Gate's line limit and folders; left out, <see cref="GateSettings.Default" />.</param>
 /// <param name="Dashboard">The dashboard's port, when it isn't 5090; optional.</param>
+/// <param name="UiPaths">
+///   Globs of the paths a person sees, beyond the pages: a job that changes one gets the UX and UI reviewers, whatever
+///   intake said; optional.
+/// </param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
@@ -36,13 +40,17 @@ public sealed record WorkshopConfig(
 	ReviewRouting Routing,
 	BrowserSettings Browser,
 	GateSettings? Gate = null,
-	DashboardSettings? Dashboard = null)
+	DashboardSettings? Dashboard = null,
+	IReadOnlyList<string>? UiPaths = null)
 {
 	/// <summary>The port the dashboard serves on when <c>dashboard</c> sets none.</summary>
 	public const int DefaultDashboardPort = 5090;
 
 	/// <summary>The Gate's settings: <see cref="Gate" />, or <see cref="GateSettings.Default" /> when it's left out.</summary>
 	public GateSettings GateRules => Gate ?? GateSettings.Default;
+
+	/// <summary>The paths a person sees: <see cref="UiPaths" />, or none when it's left out.</summary>
+	public IReadOnlyList<string> UiPathRules => UiPaths ?? [];
 
 	// The aliases the agent runner accepts for a model.
 	private static readonly string[] ModelAliases = ["haiku", "sonnet", "opus", "fable"];
@@ -133,6 +141,11 @@ public sealed record WorkshopConfig(
 		if (config.HumanPaths is null || config.HumanPaths.Any(string.IsNullOrWhiteSpace))
 		{
 			return "humanPaths needs a list of non-empty globs";
+		}
+
+		if (config.UiPaths is { } uiPaths && uiPaths.Any(string.IsNullOrWhiteSpace))
+		{
+			return "uiPaths needs a list of non-empty globs";
 		}
 
 		ReviewRouting? routing = config.Routing;

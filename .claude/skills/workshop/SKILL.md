@@ -149,7 +149,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
 1. Save the diff: `git -C .worktrees/<n> diff origin/main...HEAD > factory/jobs/<n>/review.diff`.
 2. Run `route.cs <n>` again: it reads `gate.json` now, and adds the security reviewer when the branch changed a
-   protected path or touched a `humanPaths` file, whatever intake rated the job. Then read
+   protected path or touched a `humanPaths` file, and the UX and UI reviewers when it touched a `uiPaths` file,
+   whatever intake rated the job. Then read
    `factory/jobs/<n>/route.json`. Each reviewer `<name>` there is the agent `workshop-reviewer-<name>` (code, security,
    ux, ui).
 3. When it lists `ui`: `dotnet run factory/bin/shoot.cs -- <n>`. It prints `SHOT` or `NONE`; a refusal means the app

@@ -67,7 +67,7 @@ one's `<!-- Seeded by` comment when it's done: until then the doctor lists it as
 
 | File | What to fill in |
 | --- | --- |
-| `factory/config.json` | `humanPaths`: the security-critical files, whose change escalates a job to a person. Start small. `protectedPaths`: anything else only a person changes. `labels.exclusive`: labels that keep an issue out of the queue, such as another tool's. `dashboard.port`: a port no other repository's board uses. `browser`: below. |
+| `factory/config.json` | `humanPaths`: the security-critical files, whose change escalates a job to a person. Start small. `protectedPaths`: anything else only a person changes. `uiPaths`: the components, layouts and styles a person sees, whose change adds the UX and UI reviewers whatever intake said. `labels.exclusive`: labels that keep an issue out of the queue, such as another tool's. `dashboard.port`: a port no other repository's board uses. `browser`: below. |
 | `factory/review.md` | What the agents check in this app: requests that are out of scope, its security rules, its preview host, its styling rules. |
 | `factory/triage.md` | How `/triage` and `/workshop` file issues here: title, labels, blockers. |
 | `CLAUDE.md`, `CONTEXT.md` | What the app is, its commands and gotchas, and its domain words. Keep the seeded Workshop sections. |

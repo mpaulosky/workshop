@@ -27,7 +27,8 @@
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
-  failing; `/workshop` then escalates the job at Approve instead of spawning the approver.
+  failing; `/workshop` then escalates the job at Approve instead of spawning the approver. The ones that match
+  `uiPaths` go into `gate.json` as `uiPaths`, also without failing.
   Code and tests are the folders in `gate.codeFolders` and `gate.testFolders` (`src/` and `tests/` without them), and
   the line limit is `gate.maxLineWidth`.
   It reads the job's `kind` from `intake.json`: refactor and test-fix jobs skip test-first, a refactor may not touch
@@ -108,7 +109,8 @@
   (`specWriter`, from `routing.spec` in `factory/config.json`, the first override matching the kind and risk or else the
   default), the builder's (`builder`, from `routing.builder` by risk, left out with no `routing.builder`) and the
   reviewers with theirs. Once `gate.json` exists, a protected path the branch changed or a `humanPaths` file it touched
-  adds the security reviewer, so `/workshop` runs it again at Review. `Router` makes every choice; `RouteCli`
+  adds the security reviewer, and a `uiPaths` file adds the UX and UI reviewers, so `/workshop` runs it again at
+  Review. `Router` makes every choice; `RouteCli`
   refuses an intake without all three with `Route.BadIntake`.
 - The engine (`factory/src`, `factory/tests/Workshop.Tests.Unit`, `factory/bin`) is meant to be the same bytes in every
   repository that runs the Workshop: what differs between them goes in `factory/config.json`, and its files carry the

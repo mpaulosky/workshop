@@ -84,6 +84,9 @@ spec-writer's models are under `routing.spec`, a `default` and `overrides` by ki
 and the builder's under `routing.builder`, by risk. Without `routing.builder` the builder runs on the model its agent
 file names. `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` from `factory/jobs/<issue>/intake.json` and
 writes the spec-writer's model (`specWriter`), the builder's (`builder`) and the reviewers to `route.json` beside it.
+At Review it runs again on the Gate's `gate.json`, so routing follows what the branch touched as well as what intake
+expected: a protected path or a `humanPaths` file adds the security reviewer, and a file matching `uiPaths` (the
+components, layouts and styles a person sees) adds the UX and UI reviewers.
 
 Prices for the per-job cost figure (USD per million tokens, checked 2026-12-06 and again 2026-12-07 against
 [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing)). They live under `prices` in
