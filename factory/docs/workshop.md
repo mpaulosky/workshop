@@ -134,7 +134,8 @@ dotnet run factory/bin/gate.cs -- --long-lines .
   message naming any that's missing.
 - The linters skip what doesn't exist yet: no workflows means no actionlint run.
 - The line-width step runs last, so a long line never hides a failed build or test. It judges the commits from
-  `origin/main`, and is skipped where that doesn't resolve, as in CI's shallow checkout.
+  `origin/main`, and is skipped where that doesn't resolve, as in CI's shallow checkout, or where the branch shares no
+  commit with it, as in that checkout once a build step fetches `origin`.
 - The same configs (`.markdownlint-cli2.jsonc`, `.htmlvalidate.json`, `.yamllint.yml`, `.editorconfig`) drive the local
   run and CI, so a pass here is a pass there.
 
