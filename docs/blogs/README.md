@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-13 | [feat(routing): Route the builder's model by risk, with Fable for high-risk jobs](2026-12-13-pr-78-feat-routing-route-the-builder-s-model-by-risk-with-fable-for-high-risk-jobs.md) | release,automation |
 | 2026-12-13 | [feat(jobs): End a manual job whose change a reapply delivered](2026-12-13-pr-76-feat-jobs-end-a-manual-job-whose-change-a-reapply-delivered.md) | release,automation |
 | 2026-12-13 | [fix(checks): Skip Line width where the branch shares no history with origin/main](2026-12-13-pr-73-fix-checks-skip-line-width-where-the-branch-shares-no-history-with-origin-main.md) | release,automation |
 | 2026-12-13 | [feat(update): Close the tracking issues a reapply delivers in its pull request](2026-12-13-pr-71-feat-update-close-the-tracking-issues-a-reapply-delivers-in-its-pull-request.md) | release,automation |
