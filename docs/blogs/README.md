@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-13 | [fix(tests): Keep a Release tag on HEAD from failing apply.test.sh's version tests](2026-12-13-pr-94-fix-tests-keep-a-release-tag-on-head-from-failing-apply-test-sh-s-version-tests.md) | release,automation |
 | 2026-12-13 | [feat(route): Add the security reviewer when a branch touches a person-only file, and keep each intake answer](2026-12-13-pr-90-feat-route-add-the-security-reviewer-when-a-branch-touches-a-person-only-file-and-keep-each-intake-answer.md) | release,automation |
 | 2026-12-13 | [feat(intake): Check that the scope meets the issue's own reason, and rate access code high whatever its kind](2026-12-13-pr-92-feat-intake-check-that-the-scope-meets-the-issue-s-own-reason-and-rate-access-code-high-whatever-its-kind.md) | release,automation |
 | 2026-12-13 | [feat(approve): Judge a spec-cited dispute on the finding, and block on an advisory that is really a gap](2026-12-13-pr-89-feat-approve-judge-a-spec-cited-dispute-on-the-finding-and-block-on-an-advisory-that-is-really-a-gap.md) | release,automation |
