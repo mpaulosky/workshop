@@ -235,7 +235,8 @@ public sealed class GateCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(expectedExit);
-		_output.ToString().Should().Be(string.IsNullOrEmpty(expectedOutput) ? string.Empty : expectedOutput + Environment.NewLine);
+		string printed = string.IsNullOrEmpty(expectedOutput) ? string.Empty : expectedOutput + Environment.NewLine;
+		_output.ToString().Should().Be(printed);
 		_error.ToString().Should().BeEmpty();
 	}
 

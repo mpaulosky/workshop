@@ -20,6 +20,11 @@
 # html-validate, YAML when there's a .yamllint.yml, workflows when .github/workflows/ has any, and shell scripts when
 # git tracks any.
 #
+# The last step fails a C# or Razor line the branch adds (origin/main...HEAD) over gate.maxLineWidth, as the Gate's
+# Gate.LongLine does, through this copy's factory/bin/gate.cs run from this copy's repository: under --in DIR the width
+# is this copy's, never DIR's. It's skipped where origin/main doesn't resolve, as in CI's shallow checkout, and under
+# --docs.
+#
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
 #
@@ -31,6 +36,8 @@ set -euo pipefail
 tree="$(dirname "${BASH_SOURCE[0]}")/.."
 # This copy's summary.cs, like this copy's checks: --in DIR doesn't run DIR's own.
 summary_app="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bin/summary.cs"
+# This copy's repository, whose gate.cs and factory/config.json judge the line width.
+copy_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 merge=false
 docs=false
@@ -214,6 +221,19 @@ trap finish EXIT
 # Tracked and new (not ignored) files, so a check run before a commit sees new files too.
 list_files() { git ls-files --cached --others --exclude-standard -- "$@" 2>/dev/null; }
 
+# Added C# and Razor lines over the width fail, as the Gate's Gate.LongLine does. It runs last, so a long line never
+# hides a build or test failure.
+line_width() {
+	if ! git rev-parse -q --verify 'origin/main^{commit}' >/dev/null; then
+		skip "Line width (no origin/main to compare the branch with)"
+		return 0
+	fi
+	need dotnet
+	step "Line width"
+	local judged="$PWD"
+	(cd "$copy_root" && dotnet run factory/bin/gate.cs -- --long-lines "$judged")
+}
+
 # The repository's Node tools, when it has any.
 dev_dependency() { [[ -f package.json ]] && jq -e --arg name "$1" '.devDependencies[$name] // .dependencies[$name]' package.json >/dev/null; }
 
@@ -273,12 +293,14 @@ fi
 
 if [[ "$docs" == true ]]; then
 	skip ".NET restore, build, format and tests (--docs)"
+	skip "Line width (--docs)"
 	printf '\nAll checks passed.\n'
 	exit 0
 fi
 
 if [[ -z "$solution" ]]; then
 	skip ".NET restore, build, format and tests (no .slnx at the root yet)"
+	line_width
 	printf '\nAll checks passed.\n'
 	exit 0
 fi
@@ -416,5 +438,7 @@ elif grep -qs reportgenerator dotnet-tools.json .config/dotnet-tools.json; then
 else
 	skip "merged coverage (no reportgenerator in the tool manifest)"
 fi
+
+line_width
 
 printf '\nAll checks passed.\n'

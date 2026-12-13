@@ -27,13 +27,15 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 	private const string Usage = """
 		usage: gate <issue> [--merge] [--push]
 		       gate --baseline
+		       gate --long-lines <tree>
 		""";
 
 	/// <summary>
 	///   Runs the gate.
 	/// </summary>
 	/// <param name="args">
-	///   The issue number, then <c>--merge</c> to run the slow tier and <c>--push</c> to push on a pass; or <c>--baseline</c>.
+	///   The issue number, then <c>--merge</c> to run the slow tier and <c>--push</c> to push on a pass; or
+	///   <c>--baseline</c>; or <c>--long-lines</c> and a tree, whose added lines alone are judged against the line width.
 	/// </param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>0 when the job passed, 1 when it failed or couldn't be gated, 2 when the arguments were wrong.</returns>
@@ -43,6 +45,11 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 		if (args is ["--baseline"])
 		{
 			return await BaselineAsync(cancellationToken).ConfigureAwait(false);
+		}
+
+		if (args is ["--long-lines", string tree])
+		{
+			return await LongLinesAsync(tree, cancellationToken).ConfigureAwait(false);
 		}
 
 		(string? text, bool merge, bool push) = args switch
@@ -102,6 +109,24 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 			string.Create(CultureInfo.InvariantCulture, $"BASELINE {baseline.Tests} tests at {baseline.Head}"),
 			cancellationToken).ConfigureAwait(false);
 		return Passed;
+	}
+
+	private async Task<int> LongLinesAsync(string tree, CancellationToken cancellationToken)
+	{
+		Outcome<IReadOnlyList<GateFailure>> outcome =
+			await gate.LongLinesAsync(tree, cancellationToken).ConfigureAwait(false);
+		if (outcome.Value is not IReadOnlyList<GateFailure> failures)
+		{
+			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)
+				.ConfigureAwait(false);
+		}
+
+		foreach (GateFailure failure in failures)
+		{
+			await WriteAsync(output, $"{failure.Code}: {failure.Message}", cancellationToken).ConfigureAwait(false);
+		}
+
+		return failures.Count == 0 ? Passed : Failed;
 	}
 
 	private static Task WriteAsync(TextWriter writer, string line, CancellationToken cancellationToken)

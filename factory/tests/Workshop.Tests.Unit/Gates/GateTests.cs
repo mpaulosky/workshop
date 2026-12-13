@@ -958,8 +958,9 @@ public sealed class GateTests : IDisposable
 		GateFailure[] failures = string.IsNullOrEmpty(expected) ? [] : [new GateFailure("Gate.LongLine", expected)];
 
 		// Act
-		Outcome<IReadOnlyList<GateFailure>> longLines = await sut.LongLinesAsync(Worktree, TestContext.Current.CancellationToken);
-		Outcome<GateRun> gated = await sut.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		Outcome<IReadOnlyList<GateFailure>> longLines = await sut.LongLinesAsync(Worktree, cancellationToken);
+		Outcome<GateRun> gated = await sut.GateJobAsync(Issue, merge: false, push: false, cancellationToken);
 
 		// Assert
 		longLines.Value.Should().Equal(failures);
@@ -974,7 +975,8 @@ public sealed class GateTests : IDisposable
 		Added(new AddedLine("src/UI/A.cs", 7, new string('x', 121)));
 
 		// Act
-		Outcome<IReadOnlyList<GateFailure>> outcome = await _sut.LongLinesAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<IReadOnlyList<GateFailure>> outcome =
+			await _sut.LongLinesAsync(Worktree, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value.Should().Equal(new GateFailure(
@@ -989,10 +991,12 @@ public sealed class GateTests : IDisposable
 			.Returns(Outcome<BranchChanges>.Fail("Git.Failed", "fatal: ambiguous argument 'origin/main'"));
 
 		// Act
-		Outcome<IReadOnlyList<GateFailure>> outcome = await _sut.LongLinesAsync(Worktree, TestContext.Current.CancellationToken);
+		Outcome<IReadOnlyList<GateFailure>> outcome =
+			await _sut.LongLinesAsync(Worktree, TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Should().BeEquivalentTo(new { ErrorCode = "Gate.GitFailed", Message = "fatal: ambiguous argument 'origin/main'" });
+		outcome.Should().BeEquivalentTo(
+			new { ErrorCode = "Gate.GitFailed", Message = "fatal: ambiguous argument 'origin/main'" });
 		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 	}
 

@@ -94,7 +94,8 @@ public sealed class ChecksScriptTests : IDisposable
 		exitCode.Should().Be(0, output);
 		string[] steps = await File.ReadAllLinesAsync(
 			Path.Combine(Tree, "TestResults", "steps.tsv"), TestContext.Current.CancellationToken);
-		steps.Should().Contain(step => step.StartsWith("skipped\t", StringComparison.Ordinal) && step.Contains("Line width"));
+		steps.Should().Contain(step =>
+			step.StartsWith("skipped\t", StringComparison.Ordinal) && step.Contains("Line width"));
 	}
 
 	// One column over the width.
@@ -161,7 +162,8 @@ public sealed class ChecksScriptTests : IDisposable
 
 		// The scratch repository is the only one git may touch: drop any repository the test run inherited, and any user
 		// or system git config.
-		foreach (string name in start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.Ordinal)).ToList())
+		string[] inherited = [.. start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.Ordinal))];
+		foreach (string name in inherited)
 		{
 			start.Environment.Remove(name);
 		}
