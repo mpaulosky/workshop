@@ -388,15 +388,15 @@ contains "update looks only for open manual-run issues" "issue list --state open
 equals "update with no tracking issue closes only its own" "1" "$(grep -c '^Closes #' <<<"$body")"
 
 # A manual-run issue that tracks the Workshop's issues is closed by the reapply that delivers every one of them: each
-# closed as completed by a pull request merged at or before the tag. The Workshop's issues: 50 and 55 fixed before the
+# closed as completed by a pull request merged at or before the tag. The Workshop's issues: 50 and 55 fixed at the
 # tag, 51 open, 52 not planned, 53 closed with no pull request, 54 fixed by one merged after it, 56 by one GitHub
 # says is merged but that isn't on the Workshop's main.
 update_reset
 upstream="$(jq -r '.source' "$target/factory/workshop.json")"
 after_tag="$(git -C "$work/upstream" commit-tree -p 'v9.9.9^{commit}' -m after 'v9.9.9^{tree}')"
 git -C "$work/upstream" update-ref refs/heads/after "$after_tag"
+# The tagged commit is the only one a shallow checkout (CI's) is sure to have: it stands for every merge the tag has.
 at_tag="$(git -C "$work/upstream" rev-parse 'v9.9.9^{commit}')"
-before_tag="$(git -C "$work/upstream" rev-parse 'v9.9.9^{commit}~1')"
 upstream_issue() { # <n> <state> <reason> [pull request...]
 	local n="$1" state="$2" reason="$3" prs="[]"
 	shift 3
@@ -410,13 +410,13 @@ upstream_pr() { # <n> <state> <merge commit>
 		>"$work/upd-upstream-pr-$1"
 }
 upstream_issue 50 CLOSED COMPLETED 60
-upstream_pr 60 MERGED "$before_tag"
+upstream_pr 60 MERGED "$at_tag"
 upstream_issue 55 CLOSED COMPLETED 65 66
 upstream_pr 65 CLOSED ""
 upstream_pr 66 MERGED "$at_tag"
 upstream_issue 51 OPEN ""
 upstream_issue 52 CLOSED NOT_PLANNED 62
-upstream_pr 62 MERGED "$before_tag"
+upstream_pr 62 MERGED "$at_tag"
 upstream_issue 53 CLOSED COMPLETED
 upstream_issue 54 CLOSED COMPLETED 64
 upstream_pr 64 MERGED "$after_tag"
