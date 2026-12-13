@@ -48,6 +48,9 @@ public class JobTests
 		{ JobStage.Merged, JobStage.Build },
 		{ JobStage.Rejected, JobStage.Intake },
 		{ JobStage.Build, JobStage.Build },
+		{ JobStage.Build, JobStage.Delivered },
+		{ JobStage.Escalated, JobStage.Delivered },
+		{ JobStage.Delivered, JobStage.Build },
 	};
 
 	[Fact]
@@ -120,6 +123,60 @@ public class JobTests
 		// Assert
 		outcome.ErrorCode.Should().Be("Job.IllegalMove");
 		outcome.Value.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Escalated)]
+	public void MoveTo_DeliveredOnTheManualTrack_EndsTheJobAndRecordsWhy(JobStage from)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = from, Round = 1 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Delivered, MaxRounds, FixedTime.Noon, "delivered by the reapply");
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Delivered,
+			Round = 1,
+			IsActive = false,
+			History = new[] { new JobEvent(from, JobStage.Delivered, FixedTime.Noon, "delivered by the reapply") },
+		});
+	}
+
+	[Theory]
+	[InlineData(JobStage.Intake)]
+	[InlineData(JobStage.Spec)]
+	[InlineData(JobStage.Gate)]
+	[InlineData(JobStage.Review)]
+	[InlineData(JobStage.Approve)]
+	public void MoveTo_DeliveredOnTheManualTrackFromAnotherStage_IsRefused(JobStage from)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = from, Round = 1 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Delivered, MaxRounds, FixedTime.Noon, "delivered by the reapply");
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.IllegalMove");
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData(" ")]
+	public void MoveTo_DeliveredWithoutANote_IsRefusedSoTheHistorySaysWhatDeliveredIt(string? note)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Build, Round = 1 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Delivered, MaxRounds, FixedTime.Noon, note);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.NoteRequired");
 	}
 
 	[Theory]
@@ -252,6 +309,7 @@ public class JobTests
 	[InlineData(JobStage.NeedsInfo, false)]
 	[InlineData(JobStage.Rejected, false)]
 	[InlineData(JobStage.Merged, false)]
+	[InlineData(JobStage.Delivered, false)]
 	public void IsActive_Stage_CountsAgainstConcurrencyUnlessWaitingOnTheAuthorOrFinished(JobStage stage, bool expected)
 	{
 		// Arrange

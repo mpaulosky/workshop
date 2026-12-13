@@ -71,7 +71,9 @@ public static partial class RetroReport
 			int warning = Count(findings, "warning");
 			int advisory = Count(findings, "advisory");
 			string rounds = Plural(job.Job.Round, "round");
-			string ending = Invariant($"- #{job.Job.Issue} {KindName(job.Kind)}: {job.Job.Stage} after {rounds}; ");
+			// A delivered job's change merged elsewhere, so say what delivered it.
+			string why = job.Job.Stage == JobStage.Delivered ? Invariant($" ({job.Job.History[^1].Note})") : string.Empty;
+			string ending = Invariant($"- #{job.Job.Issue} {KindName(job.Kind)}: {job.Job.Stage} after {rounds}{why}; ");
 			report.Append(ending)
 				.AppendLine(Invariant($"{critical} critical, {warning} warning, {advisory} advisory findings"));
 		}

@@ -43,4 +43,10 @@ public enum JobStage
 
 	/// <summary>The job waits on a person.</summary>
 	Escalated,
+
+	/// <summary>
+	///   A manual job whose change reached <c>main</c> another way, such as a reapply of the Workshop, so nothing is left
+	///   for its own pull request to merge. Final.
+	/// </summary>
+	Delivered,
 }

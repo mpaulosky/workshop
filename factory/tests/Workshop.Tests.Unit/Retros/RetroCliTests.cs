@@ -205,6 +205,23 @@ public sealed class RetroCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_DeliveredManualJob_CountsItAsEndedWithWhatDeliveredIt()
+	{
+		// Arrange
+		Job(4, "change", (JobStage.Intake, JobStage.Spec, null), (JobStage.Spec, JobStage.Build, null),
+			(JobStage.Build, JobStage.Delivered, "delivered by the reapply"));
+		_jobs.For(4).WriteJob(_jobs.For(4).ReadJob().Value! with { Track = JobTrack.Manual });
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().ContainInOrder(
+			"## Manual jobs",
+			"- #4 change: Delivered after 1 round (delivered by the reapply); 0 critical, 0 warning, 0 advisory findings");
+	}
+
+	[Fact]
 	public async Task RunAsync_ReviewFindings_CountsEveryRoundsFindingsByReviewerAndSeverity()
 	{
 		// Arrange

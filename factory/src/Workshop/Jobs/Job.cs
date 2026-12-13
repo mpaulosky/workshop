@@ -49,7 +49,8 @@ public sealed record Job(
 	///   its branch is still open.
 	/// </summary>
 	[JsonIgnore]
-	public bool IsActive => Stage is not (JobStage.NeedsInfo or JobStage.Rejected or JobStage.Merged);
+	public bool IsActive =>
+		Stage is not (JobStage.NeedsInfo or JobStage.Rejected or JobStage.Merged or JobStage.Delivered);
 
 	/// <summary>
 	///   Starts a job for an issue, at intake.
@@ -78,7 +79,8 @@ public sealed record Job(
 
 	/// <summary>
 	///   Moves the job to <paramref name="to" /> when that's a legal move, starting a new build round on each move to
-	///   <see cref="JobStage.Build" />, except one for a conflict with <c>main</c>.
+	///   <see cref="JobStage.Build" />, except one for a conflict with <c>main</c>. Only a manual job at Build or
+	///   Escalated moves to <see cref="JobStage.Delivered" />, and only with a note saying what delivered its change.
 	/// </summary>
 	/// <param name="to">The stage to move to.</param>
 	/// <param name="maxBuildRounds">
@@ -91,10 +93,16 @@ public sealed record Job(
 	///   that keeps the round, since the builder's work wasn't wrong; <c>main</c> moved under it.
 	/// </param>
 	/// <returns>
-	///   The moved job, or <c>Job.IllegalMove</c>, <c>Job.RoundsExhausted</c> or <c>Job.ConflictsExhausted</c>.
+	///   The moved job, or <c>Job.IllegalMove</c>, <c>Job.RoundsExhausted</c>, <c>Job.ConflictsExhausted</c> or
+	///   <c>Job.NoteRequired</c>.
 	/// </returns>
 	public Outcome<Job> MoveTo(JobStage to, int maxBuildRounds, DateTimeOffset at, string? note, bool conflict = false)
 	{
+		if (to == JobStage.Delivered && !conflict)
+		{
+			return Deliver(at, note);
+		}
+
 		if (!s_legalMoves.TryGetValue(Stage, out JobStage[]? moves) || !moves.Contains(to))
 		{
 			return Outcome<Job>.Fail("Job.IllegalMove", $"Job {Issue} can't move from {Stage} to {to}.");
@@ -120,6 +128,32 @@ public sealed record Job(
 			Stage = to,
 			Round = to == JobStage.Build ? Round + 1 : Round,
 			History = [.. History, new JobEvent(Stage, to, at, note)],
+		});
+	}
+
+	// A manual job's change can reach main without its own pull request, as a reapply of the Workshop brings an engine
+	// change. A Workshop job can't skip its Gate and Review this way: it ends only by merging or at intake.
+	private Outcome<Job> Deliver(DateTimeOffset at, string? note)
+	{
+		if (Track != JobTrack.Manual || Stage is not (JobStage.Build or JobStage.Escalated))
+		{
+			return Outcome<Job>.Fail(
+				"Job.IllegalMove",
+				$"Job {Issue} can't move from {Stage} to {JobStage.Delivered}: "
+				+ "only a manual job at Build or Escalated is delivered.");
+		}
+
+		if (string.IsNullOrWhiteSpace(note))
+		{
+			return Outcome<Job>.Fail(
+				"Job.NoteRequired",
+				$"Say what delivered job {Issue}'s change, with --note, such as the pull request that merged it.");
+		}
+
+		return Outcome<Job>.Ok(this with
+		{
+			Stage = JobStage.Delivered,
+			History = [.. History, new JobEvent(Stage, JobStage.Delivered, at, note)],
 		});
 	}
 
