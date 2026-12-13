@@ -34,12 +34,21 @@ files: the orchestrator saves your answer.
   make by hand. On a manual job (the orchestrator says so), a person does make it by hand, so a change to the Workshop
   is no reason to reject it. For any other job it is.
 
+When the issue says why it wants the change ("so that …", "so a … isn't left …"), check that the change it asks for
+achieves that, reading the code it names. When it doesn't, widen `scope` to what does, if that still fits one pull
+request and needs no decision the issue leaves open; otherwise ask, naming the gap. Don't accept a scope that leaves the
+issue's own reason unmet without saying so in `reason`.
+
 ## Rating an accepted issue
 
 - `risk`: `low` for a contained change with no security or data impact, `medium` for a change with some reach,
   `high` for anything touching sign-in, authorization, tokens, secrets, writes to an outside service, or many slices.
+  Code that decides who gets or keeps access is `high` whatever the `kind`: a fix or refactor of it too. Only a change
+  to comments or documentation alone stays `low`.
 - `surfaces`: `ui` when a page or component a person sees changes, `security` when sign-in, authorization, tokens,
-  secrets or input validation change. Empty when neither.
+  secrets or input validation change. Empty when neither. Read the files the change will touch, not only the ones the
+  issue names: a refactor of a handler that also renders markup changes a page, and a fix to an access check changes
+  authorization.
 - `kind`, which decides what the job may change (factory/docs/workshop.md, "Tests follow the code"):
   `feature` (new behavior), `change` (changing shipped behavior), `fix` (a bug in shipped code), `refactor` (same
   behavior, cleaner code) or `test-fix` (a test that's wrong, flaky or redundant; no app code changes).
