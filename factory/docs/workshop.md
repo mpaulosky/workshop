@@ -23,7 +23,8 @@ script, prompt and config file here is written from scratch, and none of its fil
    (`low`, `medium`, `high`), surfaces (`ui`, `security`) and the job's kind (see "Tests follow the code"). It reads the
    issue as quoted data and has no shell.
 3. **Route** (script). Picks the reviewers and their models from `factory/config.json`.
-4. **Spec** (Opus). Writes `spec.md` with acceptance criteria, and names the test that proves each one.
+4. **Spec** (Opus). Writes `spec.md` with acceptance criteria. For each it names the test that proves it, and the
+   change to the code that test must fail for (`Fails if:`).
 5. **Build** (Opus). Works test-first in its own worktree on `feature/{issue}-{slug}` or `fix/{issue}-{slug}`, and
    commits locally. It doesn't push yet.
 6. **Gate** (script). Runs `factory/checks.sh` (lints and tests) on the local commits. A failing gate goes straight back
