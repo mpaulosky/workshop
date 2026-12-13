@@ -123,6 +123,9 @@ dotnet format Auth0Management.slnx --verify-no-changes --no-restore
 for p in Architecture.Tests Domain.Tests.Unit UI.Tests.Unit UI.Tests.Integration; do
   dotnet test --project "tests/$p/$p.csproj" -c Release --no-build --coverage
 done
+
+# Line width: C# and Razor lines the branch adds over gate.maxLineWidth, as the Gate's Gate.LongLine
+dotnet run factory/bin/gate.cs -- --long-lines .
 ```
 
 - markdownlint-cli2 and html-validate are root devDependencies, so their versions are pinned in `pnpm-lock.yaml`.
@@ -130,6 +133,8 @@ done
   yamllint, actionlint, zizmor, shellcheck and shfmt are installed on the machine; `checks.sh` stops with a clear
   message naming any that's missing.
 - The linters skip what doesn't exist yet: no workflows means no actionlint run.
+- The line-width step runs last, so a long line never hides a failed build or test. It judges the commits from
+  `origin/main`, and is skipped where that doesn't resolve, as in CI's shallow checkout.
 - The same configs (`.markdownlint-cli2.jsonc`, `.htmlvalidate.json`, `.yamllint.yml`, `.editorconfig`) drive the local
   run and CI, so a pass here is a pass there.
 

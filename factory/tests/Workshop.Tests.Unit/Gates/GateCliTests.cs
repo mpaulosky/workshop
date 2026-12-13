@@ -214,4 +214,45 @@ public sealed class GateCliTests : IDisposable
 		exitCode.Should().Be(2);
 		_error.ToString().Should().Contain("usage: gate");
 	}
+
+	[Theory]
+	[InlineData(121, 1, "Gate.LongLine: These added lines are over 120 columns, counting a tab as 2: src/A.cs:3 (121).")]
+	[InlineData(120, 0, "")]
+	public async Task RunAsync_LongLines_PrintsTheFailureAndExitsByIt(int width, int expectedExit, string expectedOutput)
+	{
+		// Arrange
+		IBranchChanges branches = Substitute.For<IBranchChanges>();
+		BranchChanges changes = new(
+			Head, Head, Clean: false, [], [], [new AddedLine("src/A.cs", 3, new string('x', width))]);
+		branches.ReadAsync("/work/tree", Arg.Any<CancellationToken>()).Returns(Outcome<BranchChanges>.Ok(changes));
+		GateCli cli = new(
+			new Gate(_git, branches, _checks, [], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon)),
+			_output,
+			_error);
+
+		// Act
+		int exitCode = await cli.RunAsync(["--long-lines", "/work/tree"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(expectedExit);
+		string printed = string.IsNullOrEmpty(expectedOutput) ? string.Empty : expectedOutput + Environment.NewLine;
+		_output.ToString().Should().Be(printed);
+		_error.ToString().Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("--long-lines")]
+	[InlineData("--long-lines", "/work/tree", "extra")]
+	[InlineData("--long-lines", "/work/tree", "--merge")]
+	public async Task RunAsync_LongLinesWithBadArguments_PrintsUsageAndExitsTwo(params string[] args)
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_error.ToString().Should().Contain("gate --long-lines <tree>");
+	}
 }

@@ -105,6 +105,29 @@ public sealed partial class Gate(
 	}
 
 	/// <summary>
+	///   Judges only the lines a tree's branch adds to C# and Razor files against the line width, by the same rule as
+	///   <see cref="GateJobAsync" />'s <c>Gate.LongLine</c>, so <c>checks.sh</c> fails what the gate would. A tree with
+	///   uncommitted or untracked files is judged by its commits, since a run before a push may have either.
+	/// </summary>
+	/// <param name="tree">The tree whose branch to read, against <c>origin/main</c>.</param>
+	/// <param name="cancellationToken">Stops the run.</param>
+	/// <returns>
+	///   The <c>Gate.LongLine</c> failure, or none; or <c>Gate.GitFailed</c> when the branch can't be read.
+	/// </returns>
+	public async Task<Outcome<IReadOnlyList<GateFailure>>> LongLinesAsync(
+		string tree, CancellationToken cancellationToken)
+	{
+		Outcome<BranchChanges> read = await branches.ReadAsync(tree, cancellationToken).ConfigureAwait(false);
+		if (read.Value is not BranchChanges branch)
+		{
+			return Outcome<IReadOnlyList<GateFailure>>.Fail("Gate.GitFailed", read.Message ?? string.Empty);
+		}
+
+		return Outcome<IReadOnlyList<GateFailure>>.Ok(
+			CheckLineLength(branch.Added, _settings.MaxLineWidth) is GateFailure longLines ? [longLines] : []);
+	}
+
+	/// <summary>
 	///   Counts the tests <c>checks.sh</c> runs on the main checkout, which must be clean and at <c>origin/main</c>, and
 	///   records the count for the test-count rule of later jobs. A refused count keeps the earlier one.
 	/// </summary>
