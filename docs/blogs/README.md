@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-13 | [feat(skills): Add /quality-review to review one pipeline step at a time](2026-12-13-pr-85-feat-skills-add-quality-review-to-review-one-pipeline-step-at-a-time.md) | release,automation |
 | 2026-12-13 | [feat(review): Grade a gap critical even when the spec allows it](2026-12-13-pr-82-feat-review-grade-a-gap-critical-even-when-the-spec-allows-it.md) | release,automation |
 | 2026-12-13 | [feat(spec): Name the change each criterion's test must fail for](2026-12-13-pr-83-feat-spec-name-the-change-each-criterion-s-test-must-fail-for.md) | release,automation |
 | 2026-12-13 | [feat(routing): Review low-risk Jobs' code on Sonnet, not Haiku](2026-12-13-pr-80-feat-routing-review-low-risk-jobs-code-on-sonnet-not-haiku.md) | release,automation |

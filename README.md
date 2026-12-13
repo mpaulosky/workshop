@@ -97,6 +97,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.36](https://github.com/mpaulosky/workshop/releases/tag/v0.2.36) | 2026-12-13 | feat(skills): Add /quality-review to review one pipeline step at a time | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-85-feat-skills-add-quality-review-to-review-one-pipeline-step-at-a-time.md) |
 | [v0.2.35](https://github.com/mpaulosky/workshop/releases/tag/v0.2.35) | 2026-12-13 | feat(review): Grade a gap critical even when the spec allows it | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-82-feat-review-grade-a-gap-critical-even-when-the-spec-allows-it.md) |
 | [v0.2.34](https://github.com/mpaulosky/workshop/releases/tag/v0.2.34) | 2026-12-13 | feat(spec): Name the change each criterion's test must fail for | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-83-feat-spec-name-the-change-each-criterion-s-test-must-fail-for.md) |
 | [v0.2.33](https://github.com/mpaulosky/workshop/releases/tag/v0.2.33) | 2026-12-13 | feat(routing): Review low-risk Jobs' code on Sonnet, not Haiku | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-80-feat-routing-review-low-risk-jobs-code-on-sonnet-not-haiku.md) |
@@ -106,7 +107,6 @@ repository. A repository records the one it has applied.
 | [v0.2.29](https://github.com/mpaulosky/workshop/releases/tag/v0.2.29) | 2026-12-13 | feat(update): Close the tracking issues a reapply delivers in its pull request | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-71-feat-update-close-the-tracking-issues-a-reapply-delivers-in-its-pull-request.md) |
 | [v0.2.28](https://github.com/mpaulosky/workshop/releases/tag/v0.2.28) | 2026-12-13 | feat(checks): Fail checks.sh on added C# lines over the Gate's width | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-69-feat-checks-fail-checks-sh-on-added-c-lines-over-the-gate-s-width.md) |
 | [v0.2.27](https://github.com/mpaulosky/workshop/releases/tag/v0.2.27) | 2026-12-13 | docs(adopting): Build the guide around --setup-github and the doctor | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-65-docs-adopting-build-the-guide-around-setup-github-and-the-doctor.md) |
-| [v0.2.26](https://github.com/mpaulosky/workshop/releases/tag/v0.2.26) | 2026-12-13 | feat(doctor): Report seeded files still holding their placeholders | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-63-feat-doctor-report-seeded-files-still-holding-their-placeholders.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
