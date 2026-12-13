@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-13 | [feat(update): Close the tracking issues a reapply delivers in its pull request](2026-12-13-pr-71-feat-update-close-the-tracking-issues-a-reapply-delivers-in-its-pull-request.md) | release,automation |
 | 2026-12-13 | [feat(checks): Fail checks.sh on added C# lines over the Gate's width](2026-12-13-pr-69-feat-checks-fail-checks-sh-on-added-c-lines-over-the-gate-s-width.md) | release,automation |
 | 2026-12-13 | [docs(adopting): Build the guide around --setup-github and the doctor](2026-12-13-pr-65-docs-adopting-build-the-guide-around-setup-github-and-the-doctor.md) | release,automation |
 | 2026-12-13 | [feat(doctor): Report seeded files still holding their placeholders](2026-12-13-pr-63-feat-doctor-report-seeded-files-still-holding-their-placeholders.md) | release,automation |
