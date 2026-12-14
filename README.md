@@ -97,6 +97,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.48](https://github.com/mpaulosky/workshop/releases/tag/v0.2.48) | 2026-12-14 | feat(jobs): Let a person reject an escalated job | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-110-feat-jobs-let-a-person-reject-an-escalated-job.md) |
 | [v0.2.47](https://github.com/mpaulosky/workshop/releases/tag/v0.2.47) | 2026-12-14 | fix(gate): Push a gated branch without rerunning the pre-push hook | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-106-fix-gate-push-a-gated-branch-without-rerunning-the-pre-push-hook.md) |
 | [v0.2.46](https://github.com/mpaulosky/workshop/releases/tag/v0.2.46) | 2026-12-14 | chore(checks): Lint Markdown before a push as CI does | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-103-chore-checks-lint-markdown-before-a-push-as-ci-does.md) |
 | [v0.2.45](https://github.com/mpaulosky/workshop/releases/tag/v0.2.45) | 2026-12-14 | feat(gate): Keep every gate run's report and name its failures in the history | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-102-feat-gate-keep-every-gate-run-s-report-and-name-its-failures-in-the-history.md) |
@@ -106,7 +107,6 @@ repository. A repository records the one it has applied.
 | [v0.2.41](https://github.com/mpaulosky/workshop/releases/tag/v0.2.41) | 2026-12-13 | fix(tests): Keep a Release tag on HEAD from failing apply.test.sh's version tests | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-94-fix-tests-keep-a-release-tag-on-head-from-failing-apply-test-sh-s-version-tests.md) |
 | [v0.2.40](https://github.com/mpaulosky/workshop/releases/tag/v0.2.40) | 2026-12-13 | feat(route): Add the security reviewer when a branch touches a person-only file, and keep each intake answer | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-90-feat-route-add-the-security-reviewer-when-a-branch-touches-a-person-only-file-and-keep-each-intake-answer.md) |
 | [v0.2.39](https://github.com/mpaulosky/workshop/releases/tag/v0.2.39) | 2026-12-13 | feat(intake): Check that the scope meets the issue's own reason, and rate access code high whatever its kind | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-92-feat-intake-check-that-the-scope-meets-the-issue-s-own-reason-and-rate-access-code-high-whatever-its-kind.md) |
-| [v0.2.38](https://github.com/mpaulosky/workshop/releases/tag/v0.2.38) | 2026-12-13 | feat(approve): Judge a spec-cited dispute on the finding, and block on an advisory that is really a gap | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-89-feat-approve-judge-a-spec-cited-dispute-on-the-finding-and-block-on-an-advisory-that-is-really-a-gap.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
