@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-14 | [feat(skills): Add /branch-review to run the Workshop's reviewers on a person's branch](2026-12-14-pr-122-feat-skills-add-branch-review-to-run-the-workshop-s-reviewers-on-a-person-s-branch.md) | release,automation |
 | 2026-12-14 | [fix(shots): Shoot every page narrow, and unscroll sideways regions first](2026-12-14-pr-119-fix-shots-shoot-every-page-narrow-and-unscroll-sideways-regions-first.md) | release,automation |
 | 2026-12-14 | [fix(hooks): Watch only the config and the checked-out branch before a push](2026-12-14-pr-117-fix-hooks-watch-only-the-config-and-the-checked-out-branch-before-a-push.md) | release,automation |
 | 2026-12-14 | [fix(seed): Match config paths against git's files, and drop a missing skill](2026-12-14-pr-115-fix-seed-match-config-paths-against-git-s-files-and-drop-a-missing-skill.md) | release,automation |

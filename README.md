@@ -98,6 +98,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.53](https://github.com/mpaulosky/workshop/releases/tag/v0.2.53) | 2026-12-14 | feat(skills): Add /branch-review to run the Workshop's reviewers on a person's branch | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-122-feat-skills-add-branch-review-to-run-the-workshop-s-reviewers-on-a-person-s-branch.md) |
 | [v0.2.52](https://github.com/mpaulosky/workshop/releases/tag/v0.2.52) | 2026-12-14 | fix(shots): Shoot every page narrow, and unscroll sideways regions first | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-119-fix-shots-shoot-every-page-narrow-and-unscroll-sideways-regions-first.md) |
 | [v0.2.51](https://github.com/mpaulosky/workshop/releases/tag/v0.2.51) | 2026-12-14 | fix(hooks): Watch only the config and the checked-out branch before a push | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-117-fix-hooks-watch-only-the-config-and-the-checked-out-branch-before-a-push.md) |
 | [v0.2.50](https://github.com/mpaulosky/workshop/releases/tag/v0.2.50) | 2026-12-14 | fix(seed): Match config paths against git's files, and drop a missing skill | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-115-fix-seed-match-config-paths-against-git-s-files-and-drop-a-missing-skill.md) |
@@ -107,7 +108,6 @@ repository. A repository records the one it has applied.
 | [v0.2.46](https://github.com/mpaulosky/workshop/releases/tag/v0.2.46) | 2026-12-14 | chore(checks): Lint Markdown before a push as CI does | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-103-chore-checks-lint-markdown-before-a-push-as-ci-does.md) |
 | [v0.2.45](https://github.com/mpaulosky/workshop/releases/tag/v0.2.45) | 2026-12-14 | feat(gate): Keep every gate run's report and name its failures in the history | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-102-feat-gate-keep-every-gate-run-s-report-and-name-its-failures-in-the-history.md) |
 | [v0.2.44](https://github.com/mpaulosky/workshop/releases/tag/v0.2.44) | 2026-12-13 | feat(routing): Add the UX and UI reviewers when a branch touches a uiPaths file | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-100-feat-routing-add-the-ux-and-ui-reviewers-when-a-branch-touches-a-uipaths-file.md) |
-| [v0.2.43](https://github.com/mpaulosky/workshop/releases/tag/v0.2.43) | 2026-12-13 | feat(approve): List an escalation's open risks apart from its follow-ups | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-98-feat-approve-list-an-escalation-s-open-risks-apart-from-its-follow-ups.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
