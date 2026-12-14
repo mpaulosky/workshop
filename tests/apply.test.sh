@@ -787,6 +787,40 @@ out="$(run_checks)" || fail "passing tests pass the checks:"$'\n'"${out: -3000}"
 equals "reruns nothing when the tests pass" "" "$(cat "$work/rerun.log")"
 rm "$work/tests-pass"
 
+# --- tests/reapplied.sh: what makes CI build the targets --------------------------------------------------------------
+
+reapplied() { printf '%s\n' "$@" | "$source_dir/tests/reapplied.sh" >/dev/null && echo yes || echo no; }
+equals "an engine file is reapplied" yes "$(reapplied docs/README.md factory/src/Workshop/Jobs/Job.cs)"
+equals "an owned file is reapplied" yes "$(reapplied factory/checks.sh)"
+equals "a file moved out of an owned folder is reapplied" yes "$(reapplied docs/Job.cs factory/src/Workshop/Job.cs)"
+equals "a template is reapplied" yes "$(reapplied templates/.github/workflows/ci.yml)"
+equals "owned.txt is reapplied" yes "$(reapplied owned.txt)"
+equals "the check's own script is" yes "$(reapplied tests/target.sh)"
+equals "docs alone aren't reapplied" no "$(reapplied README.md docs/README.md docs/blogs/2026-12-14-post.md)"
+equals "a file that only starts like an owned one isn't" no "$(reapplied factory/checks.sh.bak factory/srcs/x.cs)"
+equals "no change isn't reapplied" no "$(reapplied)"
+
+# --- tests/target.sh: a target the reapply refuses -----------------------------------------------------------------
+
+target="$(fixture target-refused)"
+out="$(apply "$target")" || fail "applies to the target fixture:"$'\n'"$out"
+git -C "$target" add -A && git -C "$target" commit -q -m workshop
+git -C "$target" rm -q Demo.slnx && git -C "$target" commit -q -m "no solution"
+git -C "$target" remote add origin https://github.com/acme/Demo.git
+: >"$work/gh.log"
+if out="$(GITHUB_ACTIONS=true "$source_dir/tests/target.sh" acme/Demo "$target" 2>&1)"; then
+	fail "target.sh fails on a target the reapply refuses"
+else
+	contains "target.sh names the target and the step" "acme/Demo failed at reapply" "$out"
+	contains "target.sh annotates the failure" "::error title=acme/Demo (reapply)::acme/Demo failed at reapply" "$out"
+	contains "target.sh repeats apply.sh's refusal" "  apply.sh: " "$out"
+	contains "target.sh annotates apply.sh's refusal" "::error title=acme/Demo (reapply)::apply.sh: " "$out"
+fi
+equals "target.sh removes the clone's origin" "" "$(git -C "$target" remote)"
+equals "target.sh calls no gh on the target's repository" "" "$(cat "$work/gh.log")"
+refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
+	"$source_dir/tests/target.sh" "acme/Demo; rm -rf ~"
+
 # --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
 
 if [[ "$full" == true ]]; then
@@ -812,6 +846,23 @@ if [[ "$full" == true ]]; then
 	contains "the doctor skips GitHub without a GitHub origin" "the origin isn't a GitHub repository" "$out"
 	equals "--setup-github sets the clone's hook" ".github/hooks" "$(git -C "$dir" config --get core.hooksPath)"
 	if out="$(cd "$dir" && factory/checks.sh 2>&1)"; then pass; else fail "checks.sh passes after apply:"$'\n'"${out: -3000}"; fi
+
+	# tests/target.sh on a target whose repository tests use a member the engine doesn't have, as #130's rename did.
+	clone="$work/full-target"
+	git -C "$dir" add -A && git -C "$dir" commit -q -m workshop
+	git clone -q "$dir" "$clone"
+	mkdir -p "$clone/factory/tests/Workshop.Tests.Repository/Config"
+	printf 'namespace Workshop.Tests.Repository.Config;\n\npublic static class Renamed\n{\n\tpublic static object Old(Workshop.Config.PreviewSettings preview) => preview.NoSuchMember;\n}\n' \
+		>"$clone/factory/tests/Workshop.Tests.Repository/Config/Renamed.cs"
+	git -C "$clone" add -A && git -C "$clone" commit -q -m "uses a member the engine renamed"
+	if out="$(GITHUB_ACTIONS=true "$source_dir/tests/target.sh" acme/Full "$clone" 2>&1)"; then
+		fail "target.sh fails on a target that uses a renamed member"
+	else
+		contains "target.sh fails at the build" "acme/Full failed at build" "$out"
+		contains "target.sh names the file and the error" \
+			"::error title=acme/Full (build)::factory/tests/Workshop.Tests.Repository/Config/Renamed.cs(5," "$out"
+		contains "target.sh names the missing member" "NoSuchMember" "$out"
+	fi
 fi
 
 printf '%d passed, %d failed\n' "$passes" "$failures"

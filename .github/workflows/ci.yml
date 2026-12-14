@@ -102,3 +102,101 @@ jobs:
 
       - name: Test apply.sh
         run: tests/apply.test.sh --full
+
+  # Whether a pull request changes what a reapply copies: the engine, an owned file, owned.txt or retired.txt, the
+  # templates, apply.sh or reapply.sh, or this check itself. A push to main or a run by hand never does: the targets'
+  # builds are other repositories' unreviewed code, so they run only in a pull request's own context, whose cache
+  # entries no other branch reads.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      reapplied: ${{ steps.diff.outputs.reapplied }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find what a reapply copies
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request || -z "$BASE" ]]; then
+            echo "reapplied=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Every path, old and new, of a renamed file; a failed diff fails the step.
+          changed="$(git diff --no-renames --name-only "$BASE" HEAD)"
+          if tests/reapplied.sh <<< "$changed"; then reapplied=true; else reapplied=false; fi
+          echo "reapplied=$reapplied" >> "$GITHUB_OUTPUT"
+
+  # Reapplies the branch to each repository that applies the Workshop and builds it with its repository tests, so a
+  # rename one of them uses fails here and not in its reapply pull request. The list is this repository's, not the
+  # engine's: add a repository here when it applies the Workshop. Each must be public.
+  target:
+    name: Target (${{ matrix.repository }})
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.reapplied == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # It runs the targets' own build and test code, so it gets no token scope at all.
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        repository:
+          - mpaulosky/Articles
+          - mpaulosky/Auth0-Management
+          - mpaulosky/Blazor-Server
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Clone the target
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+        run: git clone -q --depth 1 "https://github.com/$REPOSITORY.git" "$RUNNER_TEMP/target"
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ runner.temp }}/target/global.json
+
+      # target.sh installs a target's Node tools, as its own CI does: corepack installs the pnpm its package.json
+      # pins. Every target has one, so the step needn't look.
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Enable pnpm
+        run: corepack enable pnpm
+
+      # target.sh takes the clone the step above made, so the SDK and the build are the same commit.
+      - name: Reapply and build
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+        run: |
+          tests/target.sh "$REPOSITORY" "$RUNNER_TEMP/target"
+
+  # The one required check for the targets: it passes when every target did, or when none had to run.
+  targets:
+    name: Targets
+    needs: [changes, target]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Gather the targets
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          TARGET: ${{ needs.target.result }}
+        run: |
+          echo "changes: $CHANGES, targets: $TARGET"
+          [[ "$CHANGES" == success && ( "$TARGET" == success || "$TARGET" == skipped ) ]]
