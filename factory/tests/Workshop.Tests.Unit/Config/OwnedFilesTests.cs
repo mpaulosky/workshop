@@ -51,6 +51,21 @@ public sealed class OwnedFilesTests : IDisposable
 		owned.Should().Equal("factory/src/");
 	}
 
+	// A file another process holds open can't be read; it owns nothing rather than stopping the Gate.
+	[Fact]
+	public void Load_FileThatCantBeRead_OwnsNothing()
+	{
+		// Arrange
+		string path = Write("""{ "owned": ["factory/src/"] }""");
+		using FileStream held = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+		// Act
+		IReadOnlyList<string> owned = OwnedFiles.Load(path);
+
+		// Assert
+		owned.Should().BeEmpty();
+	}
+
 	[Fact]
 	public void ForRepository_RepositoryRoot_ReadsItsFactoryWorkshopJson()
 	{
