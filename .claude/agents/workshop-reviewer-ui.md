@@ -1,6 +1,6 @@
 ---
 name: workshop-reviewer-ui
-description: The Workshop's UI reviewer. Looks at one job's screenshots in each Theme and Palette against the styling rules, and answers with its findings. Only the /workshop skill starts it.
+description: The Workshop's UI reviewer. Looks at one job's screenshots in each Theme and Palette against the styling rules, and answers with its findings. Only the /workshop and /branch-review skills start it.
 model: haiku
 tools: Read, Grep, Glob
 ---

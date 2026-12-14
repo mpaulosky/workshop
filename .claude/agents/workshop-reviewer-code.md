@@ -1,6 +1,6 @@
 ---
 name: workshop-reviewer-code
-description: The Workshop's code reviewer. Reviews one job's diff against its spec, its kind and the repository's rules, and answers with its findings. Only the /workshop skill starts it.
+description: The Workshop's code reviewer. Reviews one job's diff against its spec, its kind and the repository's rules, and answers with its findings. Only the /workshop and /branch-review skills start it.
 model: sonnet
 tools: Read, Grep, Glob
 ---

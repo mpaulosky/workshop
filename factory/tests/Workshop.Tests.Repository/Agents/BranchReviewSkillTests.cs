@@ -1,0 +1,57 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     BranchReviewSkillTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Workshop
+// Project Name :  Workshop.Tests.Repository
+// =============================================
+
+namespace Workshop.Tests.Repository.Agents;
+
+// A branch review spawns agents, so only a person may start it, and it borrows a job's folder, so it must never touch a
+// real job's.
+public sealed class BranchReviewSkillTests
+{
+	private static readonly string SkillPath =
+		Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "branch-review", "SKILL.md");
+
+	[Fact]
+	public void Frontmatter_BranchReviewSkill_RunsOnlyWhenAPersonTypesIt()
+	{
+		// Arrange
+
+		// Act
+		Dictionary<string, string> frontmatter = Frontmatter.Read(SkillPath);
+
+		// Assert
+		frontmatter.Should().Contain("name", "branch-review").And.Contain("disable-model-invocation", "true");
+		frontmatter.Should().ContainKey("description").And.ContainKey("argument-hint");
+	}
+
+	// A job's folder holds its record; a branch review that wrote into it, or deleted it, would break the job.
+	[Fact]
+	public void Body_AFolderWithAJob_IsLeftToTheWorkshop()
+	{
+		// Arrange
+
+		// Act
+		string skill = File.ReadAllText(SkillPath);
+
+		// Assert
+		skill.Should().Contain("`factory/jobs/<n>/job.json` exists").And.Contain("Any other file: stop and ask");
+	}
+
+	// cost.cs prices a job's runs by their `#<issue> <role>` names, so a branch review's runs must not look like a job's.
+	[Fact]
+	public void Body_ReviewerRuns_AreNotNamedLikeAJobs()
+	{
+		// Arrange
+
+		// Act
+		string skill = File.ReadAllText(SkillPath);
+
+		// Assert
+		skill.Should().Contain("`branch-review <n> <reviewer>`").And.Contain("so `cost.cs` never counts it");
+	}
+}

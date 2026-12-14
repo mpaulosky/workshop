@@ -6,6 +6,7 @@ factory/bin/
 factory/docs/
 factory/tests/Workshop.Tests.Unit/
 factory/tests/Workshop.Tests.Repository/Agents/AgentFilesTests.cs
+factory/tests/Workshop.Tests.Repository/Agents/BranchReviewSkillTests.cs
 factory/tests/Workshop.Tests.Repository/Agents/Frontmatter.cs
 factory/tests/Workshop.Tests.Repository/Agents/QualityReviewSkillTests.cs
 factory/tests/Workshop.Tests.Repository/Agents/TriageSkillTests.cs
@@ -34,6 +35,7 @@ factory/labels.tsv
 .claude/agents/workshop-reviewer-ui.md
 .claude/agents/workshop-reviewer-ux.md
 .claude/agents/workshop-spec-writer.md
+.claude/skills/branch-review/
 .claude/skills/quality-review/
 .claude/skills/triage/
 .claude/skills/workshop/
