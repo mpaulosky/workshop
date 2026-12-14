@@ -16,7 +16,8 @@ script, prompt and config file here is written from scratch, and none of its fil
    label is the trust boundary. Starting a job swaps it for `workshop:in-progress`, which `workshop:needs-info` or
    `workshop:needs-human` replaces while the job waits on someone; a merged, rejected or delivered job drops it. Job
    state lives in `factory/jobs/`, not in the labels, so if that folder is lost, add `workshop` again to requeue an
-   issue. An issue gets one job, ever: one whose job was rejected isn't picked up again, so it's filed anew. An issue
+   issue. An issue gets one job, ever: one whose job was rejected isn't picked up again, so it's filed anew. A person
+   who drops an escalated job moves it to Rejected with a note saying why (`job.cs move <n> rejected --note`). An issue
    that an open issue blocks, by GitHub's "blocked by" relationship, stays queued until the blocker closes; text such as
    "Blocked by #12" doesn't count.
 2. **Intake** (Opus). Decides ACCEPT, NEEDS-INFO or REJECT, rescopes an issue too big for one small PR, and rates risk

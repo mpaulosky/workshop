@@ -1,6 +1,6 @@
 ---
 name: workshop
-description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, up to two jobs at once, from intake to a merged pull request. /workshop manual <issue> takes a job a person builds through the same pipeline. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback to an escalated job, or files an issue.
+description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, up to two jobs at once, from intake to a merged pull request. /workshop manual <issue> takes a job a person builds through the same pipeline. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback or go-ahead to an escalated job or drops it, or files an issue.
 argument-hint: run | manual <issue> [ready] | retro [since <issue or date>] | <question, feedback or new issue>
 disable-model-invocation: true
 ---
@@ -391,6 +391,10 @@ job and change no file.
 - **Changes asked for on an escalated job** ("use a Theory there"): save the person's words to
   `factory/jobs/<n>/feedback.md`, `job.cs move <n> build --note "feedback"`, then run the job from step 4. A manual job
   instead parks at Build for its person: stop there.
+- **Dropping an escalated job** ("drop #42", "reject it", "#42 is replaced by #43"): save the person's words to
+  `factory/jobs/<n>/feedback.md` and `job.cs move <n> rejected --note "<their reason>"`, which clears the issue's label
+  and frees the job's `concurrency` slot. Leave the issue, the pull request and the branch to the person: `clean.cs`
+  keeps a branch no pull request merged. `/workshop retro` lists the reason under "Dropped by a person".
 - **Cleaning up** branches and worktrees: `clean.cs --dry-run` to look, `clean.cs` to do it. Delete something it kept
   only when the person names it.
 - **A new issue**: file it following `factory/triage.md`, and add the `workshop` label only when the person asks for
