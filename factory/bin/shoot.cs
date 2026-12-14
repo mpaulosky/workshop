@@ -201,9 +201,9 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 		// The app runs in Development, where Blazor's hot-reload module fetches its settings and the browser never
 		// finishes that fetch, so the page would never reach network idle (#138). Hot reload has no place in a shot.
 		await context.RouteAsync(
-			DevelopmentRequests.HotReloadSettings,
-			route => DevelopmentRequests.IsAnsweredByTheCamera(new Uri(route.Request.Url))
-				? route.FulfillAsync(new RouteFulfillOptions { Status = 404, Body = string.Empty })
+			url => DevelopmentRequests.AnswerFor(new Uri(url)) is not null,
+			route => DevelopmentRequests.AnswerFor(new Uri(route.Request.Url)) is { } answer
+				? route.FulfillAsync(new RouteFulfillOptions { Status = answer.Status, Body = answer.Body })
 				: route.ContinueAsync()).ConfigureAwait(false);
 
 		IPage tab = await context.NewPageAsync().ConfigureAwait(false);

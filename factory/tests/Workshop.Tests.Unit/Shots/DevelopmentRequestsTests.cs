@@ -18,15 +18,16 @@ public sealed class DevelopmentRequestsTests
 	[Theory]
 	[InlineData("http://127.0.0.1:5442/_framework/dotnet-browser-tools/hot-reload-settings.json")]
 	[InlineData("http://127.0.0.1:5442/app/_framework/dotnet-browser-tools/hot-reload-settings.json")]
-	public void IsAnsweredByTheCamera_HotReloadSettings_IsTrue(string request)
+	[InlineData("http://127.0.0.1:5442/_framework/dotnet-browser-tools/hot-reload-settings.json?v=3")]
+	public void AnswerFor_HotReloadSettings_IsAnEmpty404(string request)
 	{
 		// Arrange
 
 		// Act
-		bool answered = DevelopmentRequests.IsAnsweredByTheCamera(new Uri(request));
+		CameraAnswer? answer = DevelopmentRequests.AnswerFor(new Uri(request));
 
 		// Assert
-		answered.Should().BeTrue();
+		answer.Should().Be(new CameraAnswer(404, string.Empty));
 	}
 
 	[Theory]
@@ -34,14 +35,14 @@ public sealed class DevelopmentRequestsTests
 	[InlineData("http://127.0.0.1:5442/_framework/blazor.web.js")]
 	[InlineData("http://127.0.0.1:5442/_framework/dotnet-browser-tools/other.json")]
 	[InlineData("http://127.0.0.1:5442/hot-reload-settings.json")]
-	public void IsAnsweredByTheCamera_TheAppsOwnRequest_IsFalse(string request)
+	public void AnswerFor_TheAppsOwnRequest_IsNone(string request)
 	{
 		// Arrange
 
 		// Act
-		bool answered = DevelopmentRequests.IsAnsweredByTheCamera(new Uri(request));
+		CameraAnswer? answer = DevelopmentRequests.AnswerFor(new Uri(request));
 
 		// Assert
-		answered.Should().BeFalse();
+		answer.Should().BeNull();
 	}
 }
