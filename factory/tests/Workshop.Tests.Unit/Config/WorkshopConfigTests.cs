@@ -162,7 +162,10 @@ public sealed class WorkshopConfigTests : IDisposable
 		// Arrange
 		string path = Write(ValidJson.Replace(
 			"\"palettes\":",
-			"\"preview\": { \"project\": \"preview/Web.Preview\", \"pagesFolder\": \"src/Web/\", \"alertRoutes\": [\"/admin\"] },\n\t\t\"palettes\":",
+			"\"preview\": { \"project\": \"preview/Web.Preview\", \"pagesFolder\": \"src/Web/\","
+				+ " \"alertRoutes\": [\"/admin\"],"
+				+ " \"alerts\": { \"changeFailed\": \"^Save$\", \"reloadFailed\": \"^Undo$\" } },"
+				+ "\n\t\t\"palettes\":",
 			StringComparison.Ordinal));
 
 		// Act
@@ -173,7 +176,8 @@ public sealed class WorkshopConfigTests : IDisposable
 		preview.Project.Should().Be("preview/Web.Preview");
 		preview.PagesFolder.Should().Be("src/Web/");
 		preview.FeaturesFolder.Should().BeNull();
-		preview.Alerts.Should().Equal("/admin");
+		preview.AlertPages.Should().Equal("/admin");
+		preview.Alerts.Should().Be(new AlertClicks("^Save$", "^Undo$"));
 	}
 
 	[Fact]
@@ -189,12 +193,19 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value!.Browser.Preview.Should().BeNull();
 	}
 
+	// A page with alerts and the buttons that bring them up, which these cases leave out or get wrong.
+	private const string AlertPage = "\"project\": \"p\", \"pagesFolder\": \"src/\", \"alertRoutes\": [\"/admin\"], ";
+
 	[Theory]
 	[InlineData("\"project\": \" \", \"pagesFolder\": \"src/Web/\"")]
 	[InlineData("\"project\": \"preview/Web.Preview\"")]
 	[InlineData("\"project\": \"preview/Web.Preview\", \"pagesFolder\": \"src/Web\"")]
 	[InlineData("\"project\": \"preview/Web.Preview\", \"pagesFolder\": \"src/Web/\", \"featuresFolder\": \"src/Web/Features\"")]
 	[InlineData("\"project\": \"preview/Web.Preview\", \"pagesFolder\": \"src/Web/\", \"alertRoutes\": [\"admin\"]")]
+	[InlineData("\"project\": \"preview/Web.Preview\", \"pagesFolder\": \"src/Web/\", \"alertRoutes\": [\"/admin\"]")]
+	[InlineData(AlertPage + "\"alerts\": { }")]
+	[InlineData(AlertPage + "\"alerts\": { \"changeFailed\": \" \" }")]
+	[InlineData(AlertPage + "\"alerts\": { \"reloadFailed\": \"(\" }")]
 	public void Load_BadBrowserPreview_FailsWithConfigInvalid(string preview)
 	{
 		// Arrange
