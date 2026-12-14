@@ -403,7 +403,14 @@ public sealed partial class Gate(
 		string report = Path.Combine(worktree, "TestResults", "coverage", "Cobertura.xml");
 		if (!File.Exists(report))
 		{
-			return new GateFailure("Gate.NoCoverage", "checks.sh passed but wrote no TestResults/coverage/Cobertura.xml.");
+			return new GateFailure(
+				"Gate.NoCoverage",
+				"checks.sh passed but wrote no TestResults/coverage/Cobertura.xml."
+					+ (HasReportGenerator(worktree)
+						? string.Empty
+						: " The tool manifest has no ReportGenerator, so checks.sh skipped the merged coverage: add "
+							+ "dotnet-reportgenerator-globaltool to .config/dotnet-tools.json (applying the Workshop "
+							+ "again adds it)."));
 		}
 
 		// A changed file missing from the report has no executable lines (an interface or a record, say), so there's
@@ -455,4 +462,10 @@ public sealed partial class Gate(
 	{
 		return git.RunAsync(["-C", worktree, .. args], cancellationToken);
 	}
+
+	// checks.sh merges the coverage only when either manifest names reportgenerator (it greps for it the same way).
+	private static bool HasReportGenerator(string worktree) =>
+		new[] { "dotnet-tools.json", Path.Combine(".config", "dotnet-tools.json") }
+			.Select(manifest => Path.Combine(worktree, manifest))
+			.Any(path => File.Exists(path) && File.ReadAllText(path).Contains("reportgenerator", StringComparison.Ordinal));
 }
