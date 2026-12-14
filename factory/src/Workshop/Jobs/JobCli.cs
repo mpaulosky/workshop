@@ -32,6 +32,8 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		       job move <issue> <stage> [--note <text>]
 		       job move <issue> build --conflict [--note <text>]
 		       job move <issue> delivered --note <text>
+		       job move <issue> approve --go-ahead <head> [--note <text>]
+		       job go-ahead <issue>
 		       job show <issue>
 		       job list
 		       job queue
@@ -63,6 +65,14 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 				await MoveAsync(number, "build", null, cancellationToken, conflict: true).ConfigureAwait(false),
 			["move", string issue, "build", "--conflict", "--note", string note] when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, "build", note, cancellationToken, conflict: true).ConfigureAwait(false),
+			["move", string issue, "approve", "--go-ahead", string head] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "approve", null, cancellationToken, goAhead: head).ConfigureAwait(false),
+			["move", string issue, "approve", "--go-ahead", string head, "--note", string note]
+				when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "approve", note, cancellationToken, goAhead: head).ConfigureAwait(false),
+			["go-ahead", string issue] when TryParseIssue(issue, out int number) =>
+				Print(pipeline.FindGoAhead(number), goAhead => string.Create(
+					CultureInfo.InvariantCulture, $"HOLDS {goAhead.GoAhead} {goAhead.At:O} {goAhead.Note}").TrimEnd()),
 			["show", string issue] when TryParseIssue(issue, out int number) =>
 				Print(pipeline.Find(number), job => JsonSerializer.Serialize(job, WorkshopJson.Default.Job)),
 			["list"] => Print(Outcome<IReadOnlyList<Job>>.Ok(pipeline.List()), ListLines),
@@ -87,7 +97,8 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		string stageName,
 		string? note,
 		CancellationToken cancellationToken,
-		bool conflict = false)
+		bool conflict = false,
+		string? goAhead = null)
 	{
 		// Enum.TryParse also accepts numbers, which would let "3" name a stage.
 		if (!Enum.TryParse(stageName, ignoreCase: true, out JobStage stage) || char.IsDigit(stageName[0]))
@@ -96,7 +107,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		}
 
 		return Print(
-			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict).ConfigureAwait(false),
+			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict, goAhead).ConfigureAwait(false),
 			_ => null);
 	}
 

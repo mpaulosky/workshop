@@ -53,6 +53,22 @@ public sealed record Job(
 		Stage is not (JobStage.NeedsInfo or JobStage.Rejected or JobStage.Merged or JobStage.Delivered);
 
 	/// <summary>
+	///   Gets the person's go-ahead to merge the job when it's green, while it holds: it's given on a move from
+	///   <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />, holds through merges of <c>main</c>,
+	///   failed checks and the rounds back through the Gate and Review, and lapses when the job escalates again, as it does
+	///   when a reviewer raises a new finding or a fix needs a person. Null when there's none.
+	/// </summary>
+	[JsonIgnore]
+	public JobEvent? GoAhead
+	{
+		get
+		{
+			int given = History.Select((move, index) => move.GoAhead is null ? -1 : index).Max(index => (int?)index) ?? -1;
+			return given < 0 || History.Skip(given + 1).Any(move => move.To == JobStage.Escalated) ? null : History[given];
+		}
+	}
+
+	/// <summary>
 	///   Starts a job for an issue, at intake.
 	/// </summary>
 	/// <param name="issue">The issue number.</param>
@@ -94,12 +110,36 @@ public sealed record Job(
 	///   The gate or the merge found the branch conflicts with <c>main</c>: a move back to Build from Gate or Approve
 	///   that keeps the round, since the builder's work wasn't wrong; <c>main</c> moved under it.
 	/// </param>
+	/// <param name="goAhead">
+	///   The branch's head when a person gave their go-ahead to merge the job when it's green, which holds until the job
+	///   escalates again: only on the move from <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />.
+	/// </param>
 	/// <returns>
-	///   The moved job, or <c>Job.IllegalMove</c>, <c>Job.RoundsExhausted</c>, <c>Job.ConflictsExhausted</c> or
-	///   <c>Job.NoteRequired</c>.
+	///   The moved job, or <c>Job.IllegalMove</c>, <c>Job.RoundsExhausted</c>, <c>Job.ConflictsExhausted</c>,
+	///   <c>Job.NoteRequired</c> or <c>Job.HeadRequired</c>.
 	/// </returns>
-	public Outcome<Job> MoveTo(JobStage to, int maxBuildRounds, DateTimeOffset at, string? note, bool conflict = false)
+	public Outcome<Job> MoveTo(
+		JobStage to,
+		int maxBuildRounds,
+		DateTimeOffset at,
+		string? note,
+		bool conflict = false,
+		string? goAhead = null)
 	{
+		if (goAhead is not null && (Stage != JobStage.Escalated || to != JobStage.Approve || conflict))
+		{
+			return Outcome<Job>.Fail(
+				"Job.IllegalMove",
+				$"Job {Issue} can't take a go-ahead moving from {Stage} to {to}: only an escalated job moving to Approve does.");
+		}
+
+		if (goAhead is not null && string.IsNullOrWhiteSpace(goAhead))
+		{
+			return Outcome<Job>.Fail(
+				"Job.HeadRequired",
+				$"Give the branch's head that job {Issue}'s go-ahead was given at.");
+		}
+
 		if (to == JobStage.Delivered && !conflict)
 		{
 			return Deliver(at, note);
@@ -137,7 +177,7 @@ public sealed record Job(
 		{
 			Stage = to,
 			Round = to == JobStage.Build ? Round + 1 : Round,
-			History = [.. History, new JobEvent(Stage, to, at, note)],
+			History = [.. History, new JobEvent(Stage, to, at, note, GoAhead: goAhead)],
 		});
 	}
 

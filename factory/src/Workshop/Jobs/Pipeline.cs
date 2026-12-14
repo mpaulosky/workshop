@@ -91,6 +91,26 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
+	///   Finds a job's go-ahead, while it holds (<see cref="Job.GoAhead" />).
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <returns>The move that gave it, or <c>Job.NoGoAhead</c>, <c>Job.NotFound</c> or <c>JobFile.Unreadable</c>.</returns>
+	public Outcome<JobEvent> FindGoAhead(int issue)
+	{
+		Outcome<Job> loaded = folders.For(issue).ReadJob();
+		if (loaded.Value is not Job job)
+		{
+			return Fail<JobEvent>(loaded.ErrorCode, loaded.Message);
+		}
+
+		return job.GoAhead is JobEvent goAhead
+			? Outcome<JobEvent>.Ok(goAhead)
+			: Outcome<JobEvent>.Fail(
+				"Job.NoGoAhead",
+				$"Job {issue} has no go-ahead that holds: none was given, or the job escalated since.");
+	}
+
+	/// <summary>
 	///   Lists every job.
 	/// </summary>
 	/// <returns>The jobs, in issue order.</returns>
@@ -107,13 +127,18 @@ public sealed class Pipeline(
 	/// <param name="note">Why, kept in the job's history.</param>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <param name="conflict">A move back to Build for a conflict with <c>main</c>, which keeps the round.</param>
+	/// <param name="goAhead">
+	///   The branch's head a person's go-ahead was given at, on the move from Escalated to Approve; it holds until the job
+	///   escalates again.
+	/// </param>
 	/// <returns>The moved job, or why it didn't move: the job left as it was.</returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
 		JobStage stage,
 		string? note,
 		CancellationToken cancellationToken,
-		bool conflict = false)
+		bool conflict = false,
+		string? goAhead = null)
 	{
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
 		if (loaded.Value is not Job job)
@@ -121,7 +146,7 @@ public sealed class Pipeline(
 			return loaded;
 		}
 
-		Outcome<Job> moved = job.MoveTo(stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict);
+		Outcome<Job> moved = job.MoveTo(stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict, goAhead);
 		if (moved.Value is not Job next)
 		{
 			return moved;
