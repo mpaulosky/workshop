@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Repository
 // =============================================
 
+using System.Diagnostics;
+
 using Workshop.Config;
 using Workshop.Costs;
 using Workshop.Gates;
@@ -18,18 +20,14 @@ namespace Workshop.Tests.Repository.Config;
 public sealed class RepositoryConfigTests
 {
 	// A pattern that matches no file protects nothing, which a typo or a moved folder would do silently. A pattern that
-	// starts with **/ guards files a job might add anywhere, so it needn't match one yet.
+	// starts with **/ guards files a job might add anywhere, so it needn't match one yet. Only git's files count, so a
+	// pattern can't pass on build output under bin/ or obj/.
 	[Fact]
 	public void Load_TheRepositorysConfig_EveryProtectedAndHumanPathMatchesAFile()
 	{
 		// Arrange
 		string root = RepositoryRoot.Find();
-		string[] files =
-		[
-			.. Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-				.Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'))
-				.Where(file => !file.StartsWith(".git/", StringComparison.Ordinal) && !file.Contains("node_modules/", StringComparison.Ordinal)),
-		];
+		string[] files = TrackedFiles(root);
 
 		// Act
 		WorkshopConfig config = WorkshopConfig.Load(Path.Combine(root, "factory", "config.json")).Value!;
@@ -39,6 +37,21 @@ public sealed class RepositoryConfigTests
 		{
 			ProtectedPaths.Touched([pattern], files).Should().NotBeEmpty($"{pattern} should match a file");
 		}
+	}
+
+	// The tracked files and the new ones git doesn't ignore, as paths from the root with forward slashes.
+	private static string[] TrackedFiles(string root)
+	{
+		ProcessStartInfo start = new("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+		{
+			WorkingDirectory = root,
+			RedirectStandardOutput = true,
+		};
+		using Process git = Process.Start(start) ?? throw new InvalidOperationException("git didn't start.");
+		string output = git.StandardOutput.ReadToEnd();
+		git.WaitForExit();
+		git.ExitCode.Should().Be(0, "git ls-files lists the tracked files");
+		return output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
 	}
 
 	[Fact]
