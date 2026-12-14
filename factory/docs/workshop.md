@@ -168,9 +168,12 @@ visual snapshots.
 - `checks.sh` records each step's outcome and time and each test project's TRX report, and as it exits writes
   `TestResults/summary.md` with `factory/bin/summary.cs`, whatever the outcome and without changing its exit code. CI
   shows that summary on the run's page, so CI stays one job running `checks.sh` and still shows each step's result.
-- A repository `pre-push` hook runs `checks.sh` for pushes made by hand too, so people and the Workshop are held to the
-  same bar. It refuses the push when the checks changed the repository's config, branches, tags or worktrees: a check
-  that runs git in a temp folder with the hook's `GIT_DIR` still set changes the repository instead of that folder.
+- A repository `pre-push` hook runs `checks.sh` for pushes made by hand, so people are held to the gate's bar. It
+  refuses the push when the checks changed the repository's config, branches, tags or worktrees: a check that runs git
+  in a temp folder with the hook's `GIT_DIR` still set changes the repository instead of that folder. `gate.cs --push`
+  skips the hook (`--no-verify`): it has just run the main checkout's `checks.sh` on the same commit, and with two jobs
+  at once the other job's builder commits during the hook's run, which the hook would take for its checks changing
+  the repository.
 
 ## Test-first
 
