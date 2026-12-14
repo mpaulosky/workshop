@@ -35,9 +35,11 @@ Without `--version` it applies the clone as it's checked out. A tag before v0.2.
 
 It reads the target's `.slnx` (name one with `--solution` when there are several) for the Gate's code and test
 folders, copies the files `owned.txt` lists, writes each `seed/` file the target doesn't have, adds the Workshop's
-projects to the solution and its lines to `.gitignore`, and records the version in `factory/workshop.json`. It creates
-each label the Workshop uses (`factory/labels.tsv`) that the target's GitHub repository doesn't have yet, and changes
-none that it has. It ends by listing what's left, which is the rest of this guide, and with the doctor's first report.
+projects to the solution and its lines to `.gitignore`, and records the version, the commit and `owned.txt`'s lines in
+`factory/workshop.json`. The line-width rule leaves those files out, so the Workshop's own long lines never fail the
+target's Checks. It creates each label the Workshop uses (`factory/labels.tsv`) that the target's GitHub repository
+doesn't have yet, and changes none that it has. It ends by listing what's left, which is the rest of this guide, and
+with the doctor's first report.
 
 ### The doctor
 

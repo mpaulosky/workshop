@@ -35,6 +35,10 @@ namespace Workshop.Gates;
 ///   The patterns of files a person sees, which the report lists so routing adds the UX and UI reviewers; none when
 ///   left out.
 /// </param>
+/// <param name="ownedFiles">
+///   The folders and files the Workshop owns here (<see cref="OwnedFiles" />), whose lines the line rule leaves to the
+///   Workshop; none when left out.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -44,9 +48,11 @@ public sealed partial class Gate(
 	JobFolders folders,
 	TimeProvider time,
 	GateSettings? settings = null,
-	IReadOnlyList<string>? uiPaths = null)
+	IReadOnlyList<string>? uiPaths = null,
+	IReadOnlyList<string>? ownedFiles = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
+	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
 
 	private const double MinimumLineCoverage = 0.8;
 	private const int TabWidth = 2;
@@ -110,9 +116,10 @@ public sealed partial class Gate(
 	}
 
 	/// <summary>
-	///   Judges only the lines a tree's branch adds to C# and Razor files against the line width, by the same rule as
-	///   <see cref="GateJobAsync" />'s <c>Gate.LongLine</c>, so <c>checks.sh</c> fails what the gate would. A tree with
-	///   uncommitted or untracked files is judged by its commits, since a run before a push may have either.
+	///   Judges only the lines a tree's branch adds to C# and Razor files the Workshop doesn't own against the line
+	///   width, by the same rule as <see cref="GateJobAsync" />'s <c>Gate.LongLine</c>, so <c>checks.sh</c> fails what
+	///   the gate would. A tree with uncommitted or untracked files is judged by its commits, since a run before a push
+	///   may have either.
 	/// </summary>
 	/// <param name="tree">The tree whose branch to read, against <c>origin/main</c>.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
@@ -129,7 +136,7 @@ public sealed partial class Gate(
 		}
 
 		return Outcome<IReadOnlyList<GateFailure>>.Ok(
-			CheckLineLength(branch.Added, _settings.MaxLineWidth) is GateFailure longLines ? [longLines] : []);
+			CheckLineLength(branch.Added, _settings.MaxLineWidth, _owned) is GateFailure longLines ? [longLines] : []);
 	}
 
 	/// <summary>
@@ -187,7 +194,7 @@ public sealed partial class Gate(
 
 		failures.AddRange(CheckSnapshots(changed, job.Ui));
 
-		if (CheckLineLength(branch.Added, _settings.MaxLineWidth) is GateFailure longLines)
+		if (CheckLineLength(branch.Added, _settings.MaxLineWidth, _owned) is GateFailure longLines)
 		{
 			failures.Add(longLines);
 		}
@@ -351,8 +358,10 @@ public sealed partial class Gate(
 	}
 
 	// .editorconfig shows a tab as 2 columns, and the repository's lines stop at 120. Only the lines a branch adds are
-	// judged, so a file already over the limit doesn't hold back a job that leaves those lines alone.
-	private static GateFailure? CheckLineLength(IReadOnlyList<AddedLine> added, int maxLineWidth)
+	// judged, so a file already over the limit doesn't hold back a job that leaves those lines alone. The Workshop's own
+	// files are left out: applying or updating it adds their lines, which the repository can't change.
+	private static GateFailure? CheckLineLength(
+		IReadOnlyList<AddedLine> added, int maxLineWidth, IReadOnlyList<string> owned)
 	{
 		if (maxLineWidth == 0)
 		{
@@ -360,7 +369,7 @@ public sealed partial class Gate(
 		}
 
 		string[] tooLong = [.. added
-			.Where(line => IsCSharp(line.Path))
+			.Where(line => IsCSharp(line.Path) && !OwnedFiles.Contains(owned, line.Path))
 			.Select(line => (Line: line, Width: line.Text.Sum(character => character == '\t' ? TabWidth : 1)))
 			.Where(measured => measured.Width > maxLineWidth)
 			.Select(measured => $"{measured.Line.Path}:{measured.Line.Line} ({measured.Width})")];

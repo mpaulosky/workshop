@@ -46,7 +46,8 @@ tag=$(gh release view --repo mpaulosky/workshop --json tagName -q .tagName)   # 
   folders (a project whose name contains `Test` is on the test side), and the solution file, which it protects.
   `checks.sh` reads the solution's test projects each run: one that starts the AppHost or drives a browser is in the
   slow tier, and one that uses Testcontainers or the Playwright image needs Docker.
-- `factory/workshop.json` records the version and commit applied. Only `apply.sh` writes it.
+- `factory/workshop.json` records the version and commit applied, and `owned.txt`'s lines, which the Gate's line rule
+  leaves out. Only `apply.sh` writes it.
 
 `apply.sh` ends by listing what's left for a person: commit the result, fill `humanPaths` and `factory/review.md`, run
 `factory/checks.sh` once, and any labels it couldn't create. It creates the missing ones (`factory/labels.tsv`) on the
@@ -97,6 +98,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.49](https://github.com/mpaulosky/workshop/releases/tag/v0.2.49) | 2026-12-14 | fix(gate): Leave the Workshop's own files out of the line-width rule | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-112-fix-gate-leave-the-workshop-s-own-files-out-of-the-line-width-rule.md) |
 | [v0.2.48](https://github.com/mpaulosky/workshop/releases/tag/v0.2.48) | 2026-12-14 | feat(jobs): Let a person reject an escalated job | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-110-feat-jobs-let-a-person-reject-an-escalated-job.md) |
 | [v0.2.47](https://github.com/mpaulosky/workshop/releases/tag/v0.2.47) | 2026-12-14 | fix(gate): Push a gated branch without rerunning the pre-push hook | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-106-fix-gate-push-a-gated-branch-without-rerunning-the-pre-push-hook.md) |
 | [v0.2.46](https://github.com/mpaulosky/workshop/releases/tag/v0.2.46) | 2026-12-14 | chore(checks): Lint Markdown before a push as CI does | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-103-chore-checks-lint-markdown-before-a-push-as-ci-does.md) |
@@ -106,7 +108,6 @@ repository. A repository records the one it has applied.
 | [v0.2.42](https://github.com/mpaulosky/workshop/releases/tag/v0.2.42) | 2026-12-13 | feat(review): Check each fake's ignored inputs and each guarded call's caller in the code review | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-96-feat-review-check-each-fake-s-ignored-inputs-and-each-guarded-call-s-caller-in-the-code-review.md) |
 | [v0.2.41](https://github.com/mpaulosky/workshop/releases/tag/v0.2.41) | 2026-12-13 | fix(tests): Keep a Release tag on HEAD from failing apply.test.sh's version tests | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-94-fix-tests-keep-a-release-tag-on-head-from-failing-apply-test-sh-s-version-tests.md) |
 | [v0.2.40](https://github.com/mpaulosky/workshop/releases/tag/v0.2.40) | 2026-12-13 | feat(route): Add the security reviewer when a branch touches a person-only file, and keep each intake answer | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-90-feat-route-add-the-security-reviewer-when-a-branch-touches-a-person-only-file-and-keep-each-intake-answer.md) |
-| [v0.2.39](https://github.com/mpaulosky/workshop/releases/tag/v0.2.39) | 2026-12-13 | feat(intake): Check that the scope meets the issue's own reason, and rate access code high whatever its kind | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-92-feat-intake-check-that-the-scope-meets-the-issue-s-own-reason-and-rate-access-code-high-whatever-its-kind.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->

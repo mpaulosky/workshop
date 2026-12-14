@@ -23,9 +23,10 @@
   starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). It fails a committed `*.received.*` snapshot, and
   a changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the branch adds that's
   over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file, line and width; lines already on `main`
-  don't count. `checks.sh` fails the same lines first, as its last step, so the Gate's rule is a backstop for a branch
-  pushed past the Checks. A protected or human path that starts with `**/` matches the root's file too, as in a
-  `.gitignore`.
+  don't count, nor do lines in the files `factory/workshop.json`'s `owned` lists (`OwnedFiles.ForRepository`, read
+  from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its last step, so the Gate's rule
+  is a backstop for a branch pushed past the Checks. A protected or human path that starts with `**/` matches the
+  root's file too, as in a `.gitignore`.
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
@@ -81,10 +82,11 @@
   `checks.sh` runs its own copy from its `EXIT` trap, also under `--in`, and only warns if it fails.
 - `checks.sh`'s last step, "Line width", runs `gate.cs --long-lines <tree>` (`Gate.LongLinesAsync`, the Gate's own
   line rule) from its own repository, so under `--in` the width is the running copy's `gate.maxLineWidth`, never the
-  tree's; with no `factory/config.json`, as in the Workshop's own repository, it's the Gate's default. It judges the
-  committed lines from `origin/main`, untracked files or not, and is skipped under `--docs`, where `origin/main`
-  doesn't resolve, as in CI's shallow checkout, and where the branch shares no commit with it, as in that checkout
-  after a build step fetched `origin`.
+  tree's; with no `factory/config.json`, as in the Workshop's own repository, it's the Gate's default. Lines in the
+  files `factory/workshop.json`'s `owned` lists aren't judged, since applying or updating the Workshop adds them. It
+  judges the committed lines from `origin/main`, untracked files or not, and is skipped under `--docs`, where
+  `origin/main` doesn't resolve, as in CI's shallow checkout, and where the branch shares no commit with it, as in that
+  checkout after a build step fetched `origin`.
   `summary.cs --failed <trx>` prints a TRX report's failed tests, one `Class.Method` a line, which `checks.sh` reruns
   once when a test project fails (`FailedTests`); a test that passes then goes into `flaky.tsv` and doesn't fail the
   checks.
