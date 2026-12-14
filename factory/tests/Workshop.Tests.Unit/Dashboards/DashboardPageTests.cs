@@ -15,6 +15,8 @@ namespace Workshop.Tests.Unit.Dashboards;
 
 public sealed class DashboardPageTests
 {
+	private const string GoAheadHead = "0123456789abcdef0123456789abcdef01234567";
+
 	private const string Repository = "Auth0-Management";
 
 	private static readonly string[] s_pipelineOrder = ["intake.json", "spec.md", "gate.json", "gate.md", "review-code.json", "cost.json"];
@@ -155,7 +157,7 @@ public sealed class DashboardPageTests
 	{
 		// Arrange
 		Job escalated = Reached(Job.Start(42, "Rotate the release token", JobTrack.Manual), JobStage.Escalated);
-		Job held = escalated.MoveTo(JobStage.Approve, 3, s_start, "go ahead", goAhead: "abc123").Value!;
+		Job held = escalated.MoveTo(JobStage.Approve, 3, s_start, "go ahead", goAhead: GoAheadHead).Value!;
 		Job other = Reached(Job.Start(7, "Add User search"), JobStage.Approve);
 
 		// Act

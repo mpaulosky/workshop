@@ -15,6 +15,8 @@ namespace Workshop.Tests.Unit.Jobs;
 
 public sealed class JobCliTests : IDisposable
 {
+	private const string GoAheadHead = "0123456789abcdef0123456789abcdef01234567";
+
 	private const string Head = "abc123";
 
 	private static readonly WorkshopConfig s_config = new(
@@ -63,7 +65,7 @@ public sealed class JobCliTests : IDisposable
 	[InlineData("queue", "all")]
 	[InlineData("go-ahead")]
 	[InlineData("go-ahead", "x")]
-	[InlineData("move", "42", "approve", "--note", "x", "--go-ahead", "abc123")]
+	[InlineData("move", "42", "approve", "--note", "x", "--go-ahead", GoAheadHead)]
 	[InlineData("move", "42", "approve", "--go-ahead")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
@@ -174,8 +176,8 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData("move", "42", "approve", "--go-ahead", "abc123")]
-	[InlineData("move", "42", "approve", "--go-ahead", "abc123", "--note", "merge it when green")]
+	[InlineData("move", "42", "approve", "--go-ahead", GoAheadHead)]
+	[InlineData("move", "42", "approve", "--go-ahead", GoAheadHead, "--note", "merge it when green")]
 	public async Task RunAsync_MoveToApproveWithAGoAhead_RecordsTheGoAhead(params string[] args)
 	{
 		// Arrange
@@ -189,7 +191,7 @@ public sealed class JobCliTests : IDisposable
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new
 		{
 			Stage = JobStage.Approve,
-			History = new[] { new { GoAhead = "abc123" } },
+			History = new[] { new { GoAhead = GoAheadHead } },
 		});
 	}
 
@@ -197,7 +199,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_GoAheadThatHolds_PrintsWhenAndWhyAndExitsZero()
 	{
 		// Arrange
-		JobEvent goAhead = new(JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: "abc123");
+		JobEvent goAhead = new(JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: GoAheadHead);
 		_jobs.For(42).WriteJob(new Job(42, "Rotate the release token", JobStage.Approve, 1, [goAhead], JobTrack.Manual));
 
 		// Act
@@ -205,7 +207,7 @@ public sealed class JobCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		_output.ToString().Trim().Should().Be($"HOLDS abc123 {FixedTime.Noon:O} merge it when green");
+		_output.ToString().Trim().Should().Be($"HOLDS {GoAheadHead} {FixedTime.Noon:O} merge it when green");
 	}
 
 	[Fact]
