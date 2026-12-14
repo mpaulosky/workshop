@@ -13,8 +13,10 @@ namespace Workshop.Tests.Unit.Shots;
 
 public sealed class ShotListTests
 {
+	// A page's narrow layout is where it breaks, and a shot after a click can show it scrolled, so each page is also shot
+	// narrow as it loads.
 	[Fact]
-	public void For_RoutesAndPalettes_ShootsEachRouteInBothThemesAndEveryPalette()
+	public void For_RoutesAndPalettes_ShootsEachRouteWideAndNarrowInBothThemesAndEveryPalette()
 	{
 		// Arrange
 
@@ -24,13 +26,21 @@ public sealed class ShotListTests
 		// Assert
 		shots.Should().Equal(
 			new Shot("/", "light", "blue", "home-light-blue.png"),
+			new Shot("/", "light", "blue", "home-narrow-light-blue.png", 390),
 			new Shot("/", "light", "rose", "home-light-rose.png"),
+			new Shot("/", "light", "rose", "home-narrow-light-rose.png", 390),
 			new Shot("/", "dark", "blue", "home-dark-blue.png"),
+			new Shot("/", "dark", "blue", "home-narrow-dark-blue.png", 390),
 			new Shot("/", "dark", "rose", "home-dark-rose.png"),
+			new Shot("/", "dark", "rose", "home-narrow-dark-rose.png", 390),
 			new Shot("/profile", "light", "blue", "profile-light-blue.png"),
+			new Shot("/profile", "light", "blue", "profile-narrow-light-blue.png", 390),
 			new Shot("/profile", "light", "rose", "profile-light-rose.png"),
+			new Shot("/profile", "light", "rose", "profile-narrow-light-rose.png", 390),
 			new Shot("/profile", "dark", "blue", "profile-dark-blue.png"),
-			new Shot("/profile", "dark", "rose", "profile-dark-rose.png"));
+			new Shot("/profile", "dark", "blue", "profile-narrow-dark-blue.png", 390),
+			new Shot("/profile", "dark", "rose", "profile-dark-rose.png"),
+			new Shot("/profile", "dark", "rose", "profile-narrow-dark-rose.png", 390));
 	}
 
 	// Each alert only shows after a click, and its row has broken on a narrow screen before. The clicks can change the preview's
@@ -46,9 +56,13 @@ public sealed class ShotListTests
 		// Assert
 		shots.Should().Equal(
 			new Shot("/admin/users", "light", "blue", "admin-users-light-blue.png"),
+			new Shot("/admin/users", "light", "blue", "admin-users-narrow-light-blue.png", 390),
 			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"),
+			new Shot("/admin/users", "dark", "blue", "admin-users-narrow-dark-blue.png", 390),
 			new Shot("/", "light", "blue", "home-light-blue.png"),
+			new Shot("/", "light", "blue", "home-narrow-light-blue.png", 390),
 			new Shot("/", "dark", "blue", "home-dark-blue.png"),
+			new Shot("/", "dark", "blue", "home-narrow-dark-blue.png", 390),
 			new Shot("/admin/users", "light", "blue", "admin-users-change-failed-light-blue.png", 1280, "change-failed"),
 			new Shot("/admin/users", "light", "blue", "admin-users-change-failed-narrow-light-blue.png", 390, "change-failed"),
 			new Shot("/admin/users", "dark", "blue", "admin-users-change-failed-dark-blue.png", 1280, "change-failed"),
@@ -71,7 +85,9 @@ public sealed class ShotListTests
 		// Assert
 		shots.Should().Equal(
 			new Shot("/admin/users", "light", "blue", "admin-users-light-blue.png"),
-			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"));
+			new Shot("/admin/users", "light", "blue", "admin-users-narrow-light-blue.png", 390),
+			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"),
+			new Shot("/admin/users", "dark", "blue", "admin-users-narrow-dark-blue.png", 390));
 	}
 
 }

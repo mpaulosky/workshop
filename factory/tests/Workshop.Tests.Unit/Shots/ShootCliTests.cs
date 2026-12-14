@@ -171,13 +171,15 @@ public sealed class ShootCliTests : IDisposable
 			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"),
 			Path.Combine(ShotsFolder, "admin-users-dark-blue.png"),
 			Arg.Any<CancellationToken>());
-		await _camera.Received(10).ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+		await _camera.Received(12)
+			.ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
 		await _running.Received(1).DisposeAsync();
 		ShotReport report = Folder.ReadShots().Value!; // The run passed, so it wrote shots.json.
-		report.Shots.Should().HaveCount(10);
+		report.Shots.Should().HaveCount(12);
 		report.Skipped.Should().Equal("/admin/users/{Id}");
 		_output.ToString().Should().Be(
-			$"SHOT 34: 10 shots in factory/jobs/34/shots{Environment.NewLine}SKIPPED /admin/users/{{Id}}{Environment.NewLine}");
+			$"SHOT 34: 12 shots in factory/jobs/34/shots{Environment.NewLine}"
+			+ $"SKIPPED /admin/users/{{Id}}{Environment.NewLine}");
 	}
 
 	[Fact]
@@ -229,7 +231,7 @@ public sealed class ShootCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		calls.Should().Equal(["start", .. Enumerable.Repeat("shoot", 10), "stop"]);
+		calls.Should().Equal(["start", .. Enumerable.Repeat("shoot", 12), "stop"]);
 		Folder.ReadShots().Value.Should().NotBeNull();
 	}
 
