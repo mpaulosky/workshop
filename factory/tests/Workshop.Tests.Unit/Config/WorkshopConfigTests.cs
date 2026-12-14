@@ -234,6 +234,92 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value!.GateRules.Should().Be(new GateSettings(MaxLineWidth: 120));
 	}
 
+	[Fact]
+	public void Load_Ci_ReadsIt()
+	{
+		// Arrange
+		string path = Write(WithCi(
+			"\"env\": { \"ASPIRE_ALLOW_UNSECURED_TRANSPORT\": \"true\" }, \"setup\": [ \"bash .github/ci/x.sh\" ], "
+				+ "\"prePull\": [ { \"image\": \"registry.example/app:v{tag}\", "
+				+ "\"tag\": { \"file\": \"tests/Versions.cs\", \"pattern\": \"Version = \\\"([^\\\"]+)\\\"\" } }, "
+				+ "{ \"image\": \"redis:8\" } ], \"prePullTimeoutMinutes\": 5"));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		CiSettings ci = outcome.Value!.Ci!;
+		ci.Env.Should().Equal(new Dictionary<string, string> { ["ASPIRE_ALLOW_UNSECURED_TRANSPORT"] = "true" });
+		ci.Setup.Should().Equal("bash .github/ci/x.sh");
+		ci.PrePull.Should().Equal(
+			new PrePullImage("registry.example/app:v{tag}", new ImageTag("tests/Versions.cs", "Version = \"([^\"]+)\"")),
+			new PrePullImage("redis:8"));
+		ci.PrePullTimeoutMinutes.Should().Be(5);
+	}
+
+	[Fact]
+	public void Load_NoCi_HasNone()
+	{
+		// Arrange
+		string path = Write(ValidJson);
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.Ci.Should().BeNull();
+	}
+
+	[Fact]
+	public void Load_EmptyCi_ReadsIt()
+	{
+		// Arrange
+		string path = Write(WithCi(""));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.Ci.Should().Be(new CiSettings());
+	}
+
+	[Theory]
+	[InlineData("\"env\": { \"1BAD\": \"x\" }")]
+	[InlineData("\"env\": { \"A-B\": \"x\" }")]
+	[InlineData("\"env\": { \"NAME\": \"two\\nlines\" }")]
+	[InlineData("\"env\": { \"NAME\": null }")]
+	[InlineData("\"setup\": [ \" \" ]")]
+	[InlineData("\"setup\": [ \"one\\ntwo\" ]")]
+	[InlineData("\"prePull\": [ { \"image\": \" \" } ]")]
+	[InlineData("\"prePull\": [ { \"image\": \"a b\" } ]")]
+	[InlineData("\"prePull\": [ null ]")]
+	[InlineData("\"prePull\": [ { \"image\": \"app:v{tag}\" } ]")]
+	[InlineData("\"prePull\": [ { \"image\": \"app:1\", \"tag\": { \"file\": \"v.txt\", \"pattern\": \"(.+)\" } } ]")]
+	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \" \", \"pattern\": \"(.+)\" } } ]")]
+	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"/etc/v\", \"pattern\": \"(.+)\" } } ]")]
+	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"../v\", \"pattern\": \"(.+)\" } } ]")]
+	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"v.txt\", \"pattern\": \".+\" } } ]")]
+	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"v.txt\", \"pattern\": \"((\" } } ]")]
+	[InlineData("\"prePullTimeoutMinutes\": 0")]
+	[InlineData("\"prePullTimeoutMinutes\": 61")]
+	public void Load_BadCi_FailsWithConfigInvalid(string ci)
+	{
+		// Arrange
+		string path = Write(WithCi(ci));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain("ci.");
+	}
+
+	private static string WithCi(string ci)
+	{
+		return ValidJson.Replace("\"dashboard\":", $"\"ci\": {{ {ci} }},\n\t\"dashboard\":", StringComparison.Ordinal);
+	}
+
 	private const string ValidJson = """
 		{
 			"concurrency": 1,
