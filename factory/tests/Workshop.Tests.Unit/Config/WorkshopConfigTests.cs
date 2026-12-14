@@ -242,7 +242,7 @@ public sealed class WorkshopConfigTests : IDisposable
 			"\"env\": { \"ASPIRE_ALLOW_UNSECURED_TRANSPORT\": \"true\" }, \"setup\": [ \"bash .github/ci/x.sh\" ], "
 				+ "\"prePull\": [ { \"image\": \"registry.example/app:v{tag}\", "
 				+ "\"tag\": { \"file\": \"tests/Versions.cs\", \"pattern\": \"Version = \\\"([^\\\"]+)\\\"\" } }, "
-				+ "{ \"image\": \"redis:8\" } ], \"prePullTimeoutMinutes\": 5"));
+				+ "{ \"image\": \"redis:8\" } ], \"prePullTimeoutMinutes\": 5, \"testEnv\": true"));
 
 		// Act
 		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
@@ -255,6 +255,7 @@ public sealed class WorkshopConfigTests : IDisposable
 			new PrePullImage("registry.example/app:v{tag}", new ImageTag("tests/Versions.cs", "Version = \"([^\"]+)\"")),
 			new PrePullImage("redis:8"));
 		ci.PrePullTimeoutMinutes.Should().Be(5);
+		ci.TestEnv.Should().BeTrue();
 	}
 
 	[Fact]
@@ -301,7 +302,7 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"v.txt\", \"pattern\": \".+\" } } ]")]
 	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"v.txt\", \"pattern\": \"((\" } } ]")]
 	[InlineData("\"prePullTimeoutMinutes\": 0")]
-	[InlineData("\"prePullTimeoutMinutes\": 61")]
+	[InlineData("\"prePullTimeoutMinutes\": 16")]
 	public void Load_BadCi_FailsWithConfigInvalid(string ci)
 	{
 		// Arrange

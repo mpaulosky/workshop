@@ -280,14 +280,29 @@ equals "a refused apply changes nothing" "" "$(git -C "$target" status --porcela
 mkdir -p "$target/factory"
 jq '. + {ci: {}}' "$source_dir/seed/factory/config.json" >"$target/factory/config.json"
 git -C "$target" add -A && git -C "$target" commit -q -m "ci section"
-out="$(apply "$target")" || fail "applies once the config has a ci section:"$'\n'"$out"
+out="$(apply "$target" 2>&1)" || fail "applies once the config has a ci section:"$'\n'"$out"
 check "replaces it once the config has a ci section" cmp -s "$source_dir/templates/.github/workflows/ci.yml" "$target/.github/workflows/ci.yml"
+contains "lists what it replaced, so a step the ci section misses isn't lost unseen" "ours.sh" "$out"
 
 target="$(fixture same-ci)"
 mkdir -p "$target/.github/workflows"
 cp "$source_dir/templates/.github/workflows/ci.yml" "$target/.github/workflows/ci.yml"
 git -C "$target" add -A && git -C "$target" commit -q -m "the template's ci"
 out="$(apply "$target")" || fail "applies over a ci.yml that is the template's:"$'\n'"$out"
+
+# The template's CI steps: the config is read, then the setup and the timed-out pull run, all before the checks.
+template_ci="$source_dir/templates/.github/workflows/ci.yml"
+step_line() { grep -n -- "- name: $1\$" "$template_ci" | cut -d: -f1; }
+read_config="$(step_line "Read the CI config")" setup_step="$(step_line "Set up for this repository")"
+pull_step="$(step_line "Pull images")" run_checks="$(step_line "Run checks")"
+check "ci.yml reads the config, sets up and pulls, in that order, before Run checks" \
+	test -n "$read_config" -a -n "$setup_step" -a -n "$pull_step" -a -n "$run_checks" \
+	-a "${read_config:-0}" -lt "${setup_step:-0}" -a "${setup_step:-0}" -lt "${pull_step:-0}" -a "${pull_step:-0}" -lt "${run_checks:-0}"
+pull_block="$(sed -n "${pull_step:-1},${run_checks:-1}p" "$template_ci")"
+contains "the pull step has its own timeout, from the config" "timeout-minutes: \${{ fromJSON(steps.ci.outputs.pull_timeout" "$pull_block"
+contains "the pull step pulls the config's images" "steps.ci.outputs.images" "$pull_block"
+contains "the setup step runs only with setup commands" "steps.ci.outputs.setup == 'true'" \
+	"$(sed -n "${setup_step:-1},${pull_step:-1}p" "$template_ci")"
 
 # --- --version: that tag's apply.sh, from a worktree removed afterwards; the clone's checkout never moves -----------
 
