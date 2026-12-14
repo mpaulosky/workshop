@@ -1,0 +1,11 @@
+---
+# Seeded by mpaulosky/workshop's apply.sh, and this repository's to edit.
+# pnpm 12 otherwise writes a two-document lockfile (the pnpm version first),
+# and GitHub's dependency graph reads only that first document. The pnpm
+# version stays pinned by packageManager in package.json.
+pmOnFail: ignore
+# markdownlint-cli2 pins smol-toml 1.8.0, which has a quadratic-time parse
+# (GHSA-r4xh-jqrq-34v2). Drop this once markdownlint-cli2 depends on a
+# fixed version.
+overrides:
+  smol-toml: ^1.9.0
