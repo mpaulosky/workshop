@@ -155,7 +155,7 @@ public sealed class DashboardPageTests
 	{
 		// Arrange
 		Job escalated = Reached(Job.Start(42, "Rotate the release token", JobTrack.Manual), JobStage.Escalated);
-		Job held = escalated.MoveTo(JobStage.Approve, 3, s_start, "go ahead", goAhead: true).Value!;
+		Job held = escalated.MoveTo(JobStage.Approve, 3, s_start, "go ahead", goAhead: "abc123").Value!;
 		Job other = Reached(Job.Start(7, "Add User search"), JobStage.Approve);
 
 		// Act

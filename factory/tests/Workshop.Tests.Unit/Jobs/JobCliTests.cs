@@ -63,7 +63,8 @@ public sealed class JobCliTests : IDisposable
 	[InlineData("queue", "all")]
 	[InlineData("go-ahead")]
 	[InlineData("go-ahead", "x")]
-	[InlineData("move", "42", "approve", "--note", "x", "--go-ahead")]
+	[InlineData("move", "42", "approve", "--note", "x", "--go-ahead", "abc123")]
+	[InlineData("move", "42", "approve", "--go-ahead")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange
@@ -173,8 +174,8 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData("move", "42", "approve", "--go-ahead")]
-	[InlineData("move", "42", "approve", "--go-ahead", "--note", "merge it when green")]
+	[InlineData("move", "42", "approve", "--go-ahead", "abc123")]
+	[InlineData("move", "42", "approve", "--go-ahead", "abc123", "--note", "merge it when green")]
 	public async Task RunAsync_MoveToApproveWithAGoAhead_RecordsTheGoAhead(params string[] args)
 	{
 		// Arrange
@@ -188,7 +189,7 @@ public sealed class JobCliTests : IDisposable
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new
 		{
 			Stage = JobStage.Approve,
-			History = new[] { new { GoAhead = true } },
+			History = new[] { new { GoAhead = "abc123" } },
 		});
 	}
 
@@ -196,7 +197,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_GoAheadThatHolds_PrintsWhenAndWhyAndExitsZero()
 	{
 		// Arrange
-		JobEvent goAhead = new(JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: true);
+		JobEvent goAhead = new(JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: "abc123");
 		_jobs.For(42).WriteJob(new Job(42, "Rotate the release token", JobStage.Approve, 1, [goAhead], JobTrack.Manual));
 
 		// Act
@@ -204,7 +205,7 @@ public sealed class JobCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		_output.ToString().Trim().Should().Be($"HOLDS {FixedTime.Noon:O} merge it when green");
+		_output.ToString().Trim().Should().Be($"HOLDS abc123 {FixedTime.Noon:O} merge it when green");
 	}
 
 	[Fact]

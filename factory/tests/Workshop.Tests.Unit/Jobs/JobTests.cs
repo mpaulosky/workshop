@@ -217,13 +217,16 @@ public class JobTests
 		Job job = Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Escalated, Round = 1 };
 
 		// Act
-		Outcome<Job> outcome = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: true);
+		Outcome<Job> outcome = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: "abc123");
 
 		// Assert
 		outcome.Value.Should().BeEquivalentTo(new
 		{
 			Stage = JobStage.Approve,
-			History = new[] { new JobEvent(JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: true) },
+			History = new[]
+			{
+				new JobEvent(JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: "abc123"),
+			},
 		});
 		outcome.Value!.GoAhead.Should().Be(outcome.Value.History[^1]);
 	}
@@ -238,7 +241,7 @@ public class JobTests
 		Job job = Job.Start(42, "Rotate the release token") with { Stage = from, Round = 1 };
 
 		// Act
-		Outcome<Job> outcome = job.MoveTo(to, MaxRounds, FixedTime.Noon, "go ahead", goAhead: true);
+		Outcome<Job> outcome = job.MoveTo(to, MaxRounds, FixedTime.Noon, "go ahead", goAhead: "abc123");
 
 		// Assert
 		outcome.ErrorCode.Should().Be("Job.IllegalMove");
@@ -249,7 +252,7 @@ public class JobTests
 	{
 		// Arrange: a go-ahead, then a failed check, a conflict with main and the round back through Gate and Review.
 		Job job = Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Escalated, Round = 1 };
-		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: true).Value!;
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: "abc123").Value!;
 		JobEvent goAhead = job.History[^1];
 
 		// Act
@@ -269,13 +272,28 @@ public class JobTests
 	{
 		// Arrange
 		Job job = Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Escalated, Round = 1 };
-		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: true).Value!;
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: "abc123").Value!;
 
 		// Act
 		job = job.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "go-ahead lapsed: a review finding").Value!;
 
 		// Assert
 		job.GoAhead.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("  ")]
+	public void MoveTo_GoAheadWithoutAHead_IsRefused(string head)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "go ahead", goAhead: head);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.HeadRequired");
 	}
 
 	[Fact]

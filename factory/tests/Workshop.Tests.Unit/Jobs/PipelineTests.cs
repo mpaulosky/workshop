@@ -295,11 +295,12 @@ public sealed class PipelineTests : IDisposable
 
 		// Act
 		Outcome<Job> moved = await _pipeline.MoveAsync(
-			42, JobStage.Approve, "go-ahead from the maintainer", TestContext.Current.CancellationToken, goAhead: true);
+			42, JobStage.Approve, "go-ahead from the maintainer", TestContext.Current.CancellationToken, goAhead: "abc123");
 
 		// Assert
 		moved.Value!.Stage.Should().Be(JobStage.Approve);
-		_pipeline.FindGoAhead(42).Value.Should().BeEquivalentTo(new { GoAhead = true, Note = "go-ahead from the maintainer" });
+		_pipeline.FindGoAhead(42).Value.Should().BeEquivalentTo(
+			new { GoAhead = "abc123", Note = "go-ahead from the maintainer" });
 	}
 
 	[Fact]
