@@ -69,6 +69,23 @@ public sealed class AgentFilesTests
 			.And.Contain("Never write your `STATUS` line while a command you started is still running");
 	}
 
+	// A To-confirm fallback once dropped the only case that ran a bug's path, so the fix's test passed without proving
+	// it; and a layout claim only the preview could check was left for the builder to find false after building.
+	[Fact]
+	public void Instructions_SpecWriter_KeepsTheBugsCaseAndMarksClaimsToCheckFirst()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = File.ReadAllText(path);
+
+		// Assert
+		text.Should().Contain("A To-confirm fallback never drops the case that reproduces the bug")
+			.And.Contain("names the case that still covers that path, or says the job escalates")
+			.And.Contain("**Check first:**");
+	}
+
 	// A person builds a manual job, so its spec may name the protected paths the builder may never touch. Every other
 	// job's spec still refuses them, and intake still rejects them.
 	[Theory]

@@ -53,7 +53,9 @@ The files the builder is expected to add or change.
 ## To confirm
 
 Each claim the spec makes about a library's, the SDK's or the framework's behavior that you didn't read in this
-repository's code or tests, for the builder to prove with a test before relying on it. Or "None."
+repository's code or tests, for the builder to prove with a test before relying on it, and what the builder does if it
+turns out false. Start a claim with **Check first:** when a criterion depends on it and only running something shows
+it. Or "None."
 
 ## Out of scope
 
@@ -83,6 +85,14 @@ What this job doesn't do, including intake's follow-ups.
   size or a limit) as fact unless this repository's code or tests show it. Put it under "To confirm", and don't make a
   criterion depend on it holding: each criterion, and the test that proves it, must still be right if the claim turns
   out false. A criterion that only makes sense if the claim is true waits for a later job.
+- A To-confirm fallback never drops the case that reproduces the bug (in a `fix` job) or runs the new path (in a
+  `feature` job). Before a fallback drops a case from a criterion, ask which path only that case runs, such as the one
+  status with no parsed description: the fallback names the case that still covers that path, or says the job escalates
+  instead.
+- When a criterion can't avoid depending on a claim that only running something can check (a layout at a width, what a
+  library does at run time), start the claim with **Check first:**. The builder checks it before writing any test or
+  code, and when it fails, stops with `STATUS: BLOCKED` and what it measured. Never give such a claim a fallback that
+  changes the criterion.
 - On a manual job (the orchestrator says so), a person builds it, so the Files may name `factory/`, `.claude/`,
   `.github/` and the other protected paths in `factory/config.json`; every other rule holds. For any other job, never
   spec a change to one. If that job can't be done without one, make `BLOCKED: <why>` the spec's only line.
