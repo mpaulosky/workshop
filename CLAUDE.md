@@ -21,3 +21,5 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   `.claude/skills/branch-review/SKILL.md` yourself, starting its reviewers as it says, though its frontmatter leaves
   the skill to a person. Fix or answer each finding before the push.
 - When working "the next open issue", skip one labelled `on-hold` or in the `Later` milestone: a person schedules those.
+  Take open `bug` issues first, oldest first, then the rest, oldest first.
+- When work on an issue starts, assign it to the user (`gh issue edit <n> --add-assignee @me`) so it shows as in work.
