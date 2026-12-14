@@ -19,17 +19,21 @@ namespace Workshop.Config;
 /// <param name="Setup">Shell commands run, in order, before the checks, such as a script that puts a tool on PATH.</param>
 /// <param name="PrePull">Docker images pulled in their own step, so a stuck registry fails there and not in a test.</param>
 /// <param name="PrePullTimeoutMinutes">How long that step may take; left out, <see cref="DefaultPrePullTimeoutMinutes" />.</param>
+/// <param name="TestEnv">
+///   Whether the tests need the <c>TEST_ENV</c> secret, so the doctor checks the <c>ci</c> environment has it.
+/// </param>
 public sealed record CiSettings(
 	IReadOnlyDictionary<string, string>? Env = null,
 	IReadOnlyList<string>? Setup = null,
 	IReadOnlyList<PrePullImage>? PrePull = null,
-	int? PrePullTimeoutMinutes = null)
+	int? PrePullTimeoutMinutes = null,
+	bool TestEnv = false)
 {
 	/// <summary>The pull step's timeout when <see cref="PrePullTimeoutMinutes" /> is left out.</summary>
 	public const int DefaultPrePullTimeoutMinutes = 10;
 
-	/// <summary>The longest the pull step may be given.</summary>
-	public const int MaxPrePullTimeoutMinutes = 60;
+	/// <summary>The longest the pull step may be given: half the Checks job's 30 minutes, leaving the rest to the checks.</summary>
+	public const int MaxPrePullTimeoutMinutes = 15;
 
 	/// <summary>The placeholder in <see cref="PrePullImage.Image" /> that its tag replaces.</summary>
 	public const string TagPlaceholder = "{tag}";

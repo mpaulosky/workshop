@@ -113,10 +113,11 @@
   `Checks` job, the repository tests' lock file, the seeded Markdown files still holding their `<!-- Seeded by` comment,
   the clone's `core.hooksPath` and test baseline (skipped when `CI` is `true`), and, when `origin` is on GitHub, the
   labels in `factory/labels.tsv`, squash merging and auto-merge, the default branch's rules, CodeQL's default setup and
-  the secrets. `--fix` only adds: labels, the merge settings, a `Workshop` ruleset when the branch has no such rules and
-  none has that name, CodeQL's default setup off, and an unset hook path. It exits 1 while anything is `MISSING`; a call
-  gh can't make is `UNKNOWN`. `Doctor` (`factory/src/Workshop/Setup/`) makes the checks and `DoctorCli` prints; its
-  tests script git and gh. `apply.sh` runs it from its own clone at the end (`--setup-github` adds `--fix`).
+  the secrets (`TEST_ENV` only when the `ci` section's `testEnv` says the tests need it). `--fix` only adds: labels, the
+  merge settings, a `Workshop` ruleset when the branch has no such rules and none has that name, CodeQL's default setup
+  off, and an unset hook path. It exits 1 while anything is `MISSING`; a call gh can't make is `UNKNOWN`. `Doctor`
+  (`factory/src/Workshop/Setup/`) makes the checks and `DoctorCli` prints; its tests script git and gh. `apply.sh` runs
+  it from its own clone at the end (`--setup-github` adds `--fix`).
 - `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` and writes `route.json`: the spec-writer's model
   (`specWriter`, from `routing.spec` in `factory/config.json`, the first override matching the kind and risk or else the
   default), the builder's (`builder`, from `routing.builder` by risk, left out with no `routing.builder`) and the

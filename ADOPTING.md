@@ -46,9 +46,9 @@ with the doctor's first report.
 `factory/bin/doctor.cs` checks what the Workshop needs beyond its files, one line each: the config and `humanPaths`, a
 job named `Checks`, the lock file, the seeds still holding their `<!-- Seeded by` comment, the clone's pre-push hook and
 test baseline, and on GitHub the labels, squash merging and auto-merge, `main`'s rules, CodeQL's default setup and the
-secrets (`RELEASE_PR_PAT`, and `TEST_ENV` when a workflow uses it). Each is `ok`, `MISSING` with what to do, `UNKNOWN`
-when the token may not read it, or `skipped`. Run it in the target as often as you like; it exits 1 while anything is
-missing:
+secrets (`RELEASE_PR_PAT`, and `TEST_ENV` when the `ci` section's `testEnv` is `true`, or with no `ci` section when a
+workflow uses it). Each is `ok`, `MISSING` with what to do, `UNKNOWN` when the token may not read it, or `skipped`. Run
+it in the target as often as you like; it exits 1 while anything is missing:
 
 ```bash
 dotnet run factory/bin/doctor.cs            # report
@@ -117,12 +117,14 @@ What only a person does:
 
 1. **Secrets**: the `release` environment's `RELEASE_PR_PAT`, a fine-grained token for this repository with read and
    write access to contents, issues, pull requests and workflows, and `ANTHROPIC_API_KEY` if you want each release
-   post's AI summary; the `ci` environment's `TEST_ENV` when the tests need settings. Set them by hand, or with `/add-secrets`
-   where you have that command, which also creates the environments. Without `RELEASE_PR_PAT` the blog pull request is
-   opened with `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets `update-branches.yml` bring
-   each pull request with auto-merge armed up to date when `main` moves, and `workshop-update.yml` opens each reapply
-   of a newer Workshop with it. A token without issues can still open the reapply's issue but not label it, so the
-   workflow's run fails at its label step and names the missing access.
+   post's AI summary; the `ci` environment's `TEST_ENV` when the tests need settings (with `"testEnv": true` in the `ci`
+   section, and branch rules on `ci` allowing only `main` and `refs/pull/*/merge`, which GitHub doesn't add when it
+   creates the environment on the first run). Set them by hand, or with `/add-secrets` where you have that command,
+   which also creates the environments. Without `RELEASE_PR_PAT` the blog pull request is opened with `GITHUB_TOKEN`,
+   which starts no CI, so it never merges. The same PAT lets `update-branches.yml` bring each pull request with
+   auto-merge armed up to date when `main` moves, and `workshop-update.yml` opens each reapply of a newer Workshop with
+   it. A token without issues can still open the reapply's issue but not label it, so the workflow's run fails at its
+   label step and names the missing access.
 2. **The first Release**: each merge to `main` runs `release.yml` on its push, which tags the next `vX.Y.Z`, publishes
    a Release and opens a blog pull request (`docs/blogs/`) that merges itself. It releases every merged pull request
    owed one since the newest Release, so until there is one, a merge releases nothing. Start the first by hand, naming

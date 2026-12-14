@@ -140,7 +140,8 @@ public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, IC
 		findings.Add(await RulesAsync(repo, hasChecksJob, fix, cancellationToken).ConfigureAwait(false));
 		findings.Add(await CodeQlAsync(repo, fix, cancellationToken).ConfigureAwait(false));
 		findings.Add(await SecretAsync(repo, "release", "RELEASE_PR_PAT", cancellationToken).ConfigureAwait(false));
-		if (workflows.Contains("secrets.TEST_ENV", StringComparison.Ordinal))
+		// The Workshop's ci.yml names TEST_ENV in every repository, so a ci section says whether the tests need it.
+		if (config?.Ci is { } ci ? ci.TestEnv : workflows.Contains("secrets.TEST_ENV", StringComparison.Ordinal))
 		{
 			findings.Add(await SecretAsync(repo, "ci", "TEST_ENV", cancellationToken).ConfigureAwait(false));
 		}

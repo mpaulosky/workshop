@@ -341,19 +341,24 @@ beyond it goes into the `ci` section of its `factory/config.json`, which `ci.cs`
 		{ "image": "mcr.microsoft.com/playwright:v{tag}-noble",
 		  "tag": { "file": "tests/UI.Tests.E2E/BrowserServer.cs", "pattern": "PlaywrightVersion = \"([^\"]+)\"" } }
 	],
-	"prePullTimeoutMinutes": 10
+	"prePullTimeoutMinutes": 10,
+	"testEnv": true
 }
 ```
 
 - `env`: variables every later step gets.
 - `setup`: commands run in order, in one `set -euo pipefail` script, before the checks.
-- `prePull`: images pulled in their own step under `prePullTimeoutMinutes` (10 when left out), so a stuck registry fails
-  there and says so, not as a test fixture's timeout. An image with `{tag}` reads it from the first group of `pattern`'s
-  first match in `file`, so it follows the version the tests use. What it reads must be a Docker tag (letters, digits,
-  `_`, `.` and `-`), and the file can't be reached through a symlink: the file may be one a job can change.
+- `prePull`: images pulled in their own step under `prePullTimeoutMinutes` (10 when left out, at most 15 of the job's
+  30), so a stuck registry fails there and says so, not as a test fixture's timeout. An image with `{tag}` reads it from
+  the first group of `pattern`'s first match in `file`, so it follows the version the tests use. What it reads must be a
+  Docker tag (letters, digits, `_`, `.` and `-`), and the file can't be reached through a symlink: the file may be one a
+  job can change.
+- `testEnv`: whether the tests need the `ci` environment's `TEST_ENV`, so `doctor.cs` checks it's set. The template
+  names `TEST_ENV` in every repository, so with a `ci` section the doctor goes by this and not by the workflow.
 
 A repository whose own `ci.yml` differs from the template keeps it until its config has a `ci` section, even `{}`:
 `apply.sh` refuses before then, printing how the two differ, so what that copy did is moved into the config and not lost.
+It prints the difference again when it does replace that copy, for whoever reads the reapply.
 Once `factory/workshop.json` lists the file, it's the Workshop's, and every apply overwrites it.
 
 ## GitHub environments

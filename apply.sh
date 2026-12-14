@@ -147,9 +147,10 @@ for template in "${templates[@]}"; do
 	[[ -e "$target/$template" ]] || continue
 	cmp -s "$source_dir/templates/$template" "$target/$template" && continue
 	grep -qxF -- "$template" <<<"$previously_owned" && continue
-	[[ "$has_ci" == true ]] && continue
+	# Listed even when the config lets it go ahead, so a step the ci section misses isn't lost unseen.
 	diff -u --label "$template (this repository's)" --label "$template (the Workshop's)" \
 		"$target/$template" "$source_dir/templates/$template" >&2 || true
+	[[ "$has_ci" == true ]] && continue
 	refuse "$template is this repository's own, and the Workshop's replaces it: put what it does beyond the Workshop's \
 into the ci section of factory/config.json (env, setup, prePull; factory/docs/workshop.md, \"CI\"), then apply again"
 done
