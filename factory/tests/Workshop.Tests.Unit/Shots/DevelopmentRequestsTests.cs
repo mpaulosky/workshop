@@ -45,4 +45,78 @@ public sealed class DevelopmentRequestsTests
 		// Assert
 		answer.Should().BeNull();
 	}
+
+	[Fact]
+	public void Routes_HotReloadSettings_IsTrue()
+	{
+		// Arrange
+
+		// Act
+		bool routed = DevelopmentRequests.Routes(
+			new Uri("http://127.0.0.1:5442/_framework/dotnet-browser-tools/hot-reload-settings.json"));
+
+		// Assert
+		routed.Should().BeTrue();
+	}
+
+	[Fact]
+	public void Routes_TheAppsOwnRequest_IsFalse()
+	{
+		// Arrange
+
+		// Act
+		bool routed = DevelopmentRequests.Routes(new Uri("http://127.0.0.1:5442/_framework/blazor.web.js"));
+
+		// Assert
+		routed.Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task HandleAsync_HotReloadSettings_FulfilsWithTheAnswer()
+	{
+		// Arrange
+		FakeRoute route = new("http://127.0.0.1:5442/_framework/dotnet-browser-tools/hot-reload-settings.json");
+
+		// Act
+		await DevelopmentRequests.HandleAsync(route);
+
+		// Assert
+		route.Fulfilled.Should().Be(new CameraAnswer(404, string.Empty));
+		route.Continued.Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task HandleAsync_TheAppsOwnRequest_Continues()
+	{
+		// Arrange
+		FakeRoute route = new("http://127.0.0.1:5442/_framework/blazor.web.js");
+
+		// Act
+		await DevelopmentRequests.HandleAsync(route);
+
+		// Assert
+		route.Continued.Should().BeTrue();
+		route.Fulfilled.Should().BeNull();
+	}
+
+	private sealed class FakeRoute(string url) : ICameraRoute
+	{
+		public Uri Url { get; } = new(url);
+
+		public CameraAnswer? Fulfilled { get; private set; }
+
+		public bool Continued { get; private set; }
+
+		public Task FulfillAsync(CameraAnswer answer)
+		{
+			Fulfilled = answer;
+			return Task.CompletedTask;
+		}
+
+		public Task ContinueAsync()
+		{
+			Continued = true;
+			return Task.CompletedTask;
+		}
+	}
 }
