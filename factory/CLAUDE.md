@@ -105,6 +105,10 @@
   Run `cost.cs` first for a job's cost to show. An escalated job's card counts the `risks` in its `approval.json`, and
   its panel lists them. `DashboardJobs` reads what the board shows through `JobFolder`, and
   `DashboardTabs` holds the 90-second and whose-board rules, so only `DashboardCli`'s tests need a port.
+- `ci.cs --env <file> --output <file> --setup <file>` is what `ci.yml` runs before `Run checks` (`CiCli`): it reads
+  the `ci` section of `factory/config.json` (`CiPlan`), appends its `env` to the `--env` file (`$GITHUB_ENV`), writes
+  its `setup` commands to the `--setup` script, and appends `setup`, `images` (each `{tag}` read from its file) and
+  `pull_timeout` to the `--output` file (`$GITHUB_OUTPUT`). A config it can't read, or a tag it can't find, fails it.
 - `doctor.cs [--fix] [--repo <path>]` checks what a repository needs beyond its files: config and `humanPaths`, a
   `Checks` job, the repository tests' lock file, the seeded Markdown files still holding their `<!-- Seeded by` comment,
   the clone's `core.hooksPath` and test baseline (skipped when `CI` is `true`), and, when `origin` is on GitHub, the

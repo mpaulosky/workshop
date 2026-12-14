@@ -6,12 +6,15 @@
 # tag's apply.sh from a temporary worktree of the clone and leaves the clone's checkout alone. It:
 #
 #   - copies the owned files (owned.txt) over the target's, and removes the ones the Workshop no longer has (retired.txt);
+#   - copies each template (templates/) over the target's file at the same path under the target's root: the owned files
+#     this repository runs differently, such as .github/workflows/ci.yml. It refuses, listing how they differ, to
+#     replace a target's own copy it never wrote until the target's factory/config.json has the ci section;
 #   - writes each seed file (seed/) only where the target has none, so the target's own edits stay;
 #   - reads the target's one .slnx for what's specific to it: the Gate's code and test folders (a project whose name
 #     contains Test is on the test side) and the solution itself, which it protects; checks.sh reads the solution's
 #     test projects each time it runs, so nothing here needs updating when a project is added;
 #   - adds the Workshop's projects to the solution, the Workshop's lines to .gitignore, and records the version,
-#     commit and owned.txt's lines in factory/workshop.json, which only this script writes;
+#     commit and owned.txt's lines, with the templates' paths, in factory/workshop.json, which only this script writes;
 #   - creates each label in factory/labels.tsv that the origin's GitHub repository lacks, with gh, and changes none it
 #     has;
 #   - ends with the doctor (factory/bin/doctor.cs), which lists what the target still lacks: its config, the clone's
@@ -134,6 +137,22 @@ mapfile -t retired < <(
 		[[ -e "$target/$file" ]] && printf '%s\n' "$file"
 	done
 )
+# The templates: owned files kept apart because this repository's own copy at that path differs, such as its CI.
+mapfile -t templates < <(git -C "$source_dir" ls-files --cached --others --exclude-standard -- templates | sed 's#^templates/##' | sort)
+# A template replaces a repository's own copy only once what that copy did is in its config: one it wrote before is
+# its, and one that's already the template's changes nothing.
+previously_owned="$(jq -r '.owned[]?' "$target/factory/workshop.json" 2>/dev/null || true)"
+has_ci="$(jq -r 'has("ci")' "$target/factory/config.json" 2>/dev/null || echo false)"
+for template in "${templates[@]}"; do
+	[[ -e "$target/$template" ]] || continue
+	cmp -s "$source_dir/templates/$template" "$target/$template" && continue
+	grep -qxF -- "$template" <<<"$previously_owned" && continue
+	[[ "$has_ci" == true ]] && continue
+	diff -u --label "$template (this repository's)" --label "$template (the Workshop's)" \
+		"$target/$template" "$source_dir/templates/$template" >&2 || true
+	refuse "$template is this repository's own, and the Workshop's replaces it: put what it does beyond the Workshop's \
+into the ci section of factory/config.json (env, setup, prePull; factory/docs/workshop.md, \"CI\"), then apply again"
+done
 mapfile -t seeds < <(cd "$source_dir/seed" && git -C "$source_dir" ls-files --cached --others --exclude-standard -- seed | sed 's#^seed/##' | sort)
 missing_seeds=()
 for seed in "${seeds[@]}"; do
@@ -148,6 +167,7 @@ printf 'solution      %s\n' "$solution"
 printf 'code folders  %s\n' "$code_folders"
 printf 'test folders  %s\n' "$test_folders"
 printf 'owned files   %d\n' "${#owned[@]}"
+printf 'templates     %s\n' "${templates[*]:-none}"
 printf 'retired       %s\n' "${retired[*]:-none}"
 printf 'seeded        %s\n' "${missing_seeds[*]:-none (the target has each one)}"
 # The labels the Workshop uses (factory/labels.tsv), as name, color and description, tab-separated. labels.<key> is
@@ -172,6 +192,9 @@ fi
 
 # Owned files: copied over, with their modes, and the retired ones removed.
 (cd "$source_dir" && printf '%s\0' "${owned[@]}" | xargs -0 cp --parents -p -t "$target")
+if ((${#templates[@]} > 0)); then
+	(cd "$source_dir/templates" && printf '%s\0' "${templates[@]}" | xargs -0 cp --parents -p -t "$target")
+fi
 for file in "${retired[@]}"; do
 	command rm -f -- "$target/$file"
 done
@@ -255,7 +278,7 @@ done
 # owned lists owned.txt's lines, so the Gate's line rule leaves the Workshop's own files to the Workshop.
 jq -n --tab --arg version "$version" --arg commit "$commit" \
 	'{source: "mpaulosky/workshop", version: $version, commit: $commit, owned: $ARGS.positional}' \
-	--args "${manifest[@]}" >"$target/factory/workshop.json"
+	--args "${manifest[@]}" "${templates[@]}" >"$target/factory/workshop.json"
 
 # Labels: each missing one is created on the origin's GitHub repository, and an existing one is never changed. Without
 # a GitHub origin, gh or a sign-in, they're left for a person.

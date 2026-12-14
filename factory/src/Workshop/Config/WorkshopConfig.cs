@@ -31,6 +31,7 @@ namespace Workshop.Config;
 ///   Globs of the paths a person sees, beyond the pages: a job that changes one gets the UX and UI reviewers, whatever
 ///   intake said; optional.
 /// </param>
+/// <param name="Ci">What this repository's CI needs beyond the Workshop's <c>ci.yml</c>; optional.</param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
@@ -41,7 +42,8 @@ public sealed record WorkshopConfig(
 	BrowserSettings Browser,
 	GateSettings? Gate = null,
 	DashboardSettings? Dashboard = null,
-	IReadOnlyList<string>? UiPaths = null)
+	IReadOnlyList<string>? UiPaths = null,
+	CiSettings? Ci = null)
 {
 	/// <summary>The port the dashboard serves on when <c>dashboard</c> sets none.</summary>
 	public const int DefaultDashboardPort = 5090;
@@ -164,7 +166,8 @@ public sealed record WorkshopConfig(
 		}
 
 		return FindSpecProblem(routing.Spec) ?? FindBrowserProblem(config.Browser)
-			?? (config.Dashboard is { Port: < 1024 or > 65535 } ? "dashboard needs port (1024 to 65535)" : null);
+			?? (config.Dashboard is { Port: < 1024 or > 65535 } ? "dashboard needs port (1024 to 65535)" : null)
+			?? config.Ci?.FindProblem();
 	}
 
 	// An empty list would switch the rules off, and a folder without its slash would also match src.old/ or tests-data/.

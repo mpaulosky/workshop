@@ -109,7 +109,7 @@ public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, IC
 		findings.Add(hasChecksJob
 			? Ok("Checks job", "a workflow runs the Checks job")
 			: Missing("Checks job", "no workflow has a job named Checks, which main's rules require",
-				"Name CI's job Checks (the seeded .github/workflows/ci.yml does), running factory/checks.sh --merge."));
+				"Name CI's job Checks (the Workshop's .github/workflows/ci.yml does), running factory/checks.sh --merge."));
 		findings.Add(File.Exists(Path.Combine(repositoryRoot, LockFile))
 			? Ok("lock file", LockFile + " is there")
 			: Missing("lock file", LockFile + " isn't there, so a locked restore fails",
