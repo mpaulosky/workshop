@@ -8,10 +8,12 @@
 // =============================================
 
 using System.Globalization;
+using System.Text.Json;
 
 using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
+using Workshop.Routing;
 
 namespace Workshop.Jobs;
 
@@ -91,6 +93,70 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
+	///   Finds a job's go-ahead, while it holds (<see cref="Job.GoAhead" />).
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <remarks>
+	///   Once the job has been through Review since the go-ahead, every reviewer's answer must pass: one with
+	///   <c>critical</c> or <c>warning</c> findings, or one that can't be read, ends it, whatever the builder disputed,
+	///   since the person never saw them.
+	/// </remarks>
+	/// <returns>
+	///   The move that gave it, or <c>Job.NoGoAhead</c>, <c>Job.GoAheadLapsed</c>, <c>Job.NotFound</c> or
+	///   <c>JobFile.Unreadable</c>.
+	/// </returns>
+	public Outcome<JobEvent> FindGoAhead(int issue)
+	{
+		JobFolder folder = folders.For(issue);
+		Outcome<Job> loaded = folder.ReadJob();
+		if (loaded.Value is not Job job)
+		{
+			return Fail<JobEvent>(loaded.ErrorCode, loaded.Message);
+		}
+
+		if (job.GoAhead is not JobEvent goAhead)
+		{
+			return Outcome<JobEvent>.Fail(
+				"Job.NoGoAhead",
+				$"Job {issue} has no go-ahead that holds: none was given, or the job escalated since.");
+		}
+
+		bool reviewedSince = job.History.SkipWhile(move => !ReferenceEquals(move, goAhead)).Skip(1)
+			.Any(move => move.From == JobStage.Review);
+		string[] notPassed = reviewedSince ? NotPassed(folder) : [];
+		return notPassed.Length == 0
+			? Outcome<JobEvent>.Ok(goAhead)
+			: Outcome<JobEvent>.Fail(
+				"Job.GoAheadLapsed",
+				$"Job {issue}'s go-ahead lapsed: since it, {string.Join(", ", notPassed)} didn't pass the branch.");
+	}
+
+	// The reviewers route.json lists that have no answer that passes, and those that answered without passing; with no
+	// route.json to say who should have answered, the review can't be trusted at all.
+	private static string[] NotPassed(JobFolder folder)
+	{
+		IReadOnlyList<ReviewAnswer> answers = folder.ReadReviews();
+		if (folder.ReadRoute().Value is not JobRoute route)
+		{
+			return ["route.json"];
+		}
+
+		// review-<name>.json names each reviewer as route.json does: code, security, ux, ui.
+		string[] listed =
+		[
+			.. route.Reviewers.Select(assignment => JsonNamingPolicy.CamelCase.ConvertName(assignment.Reviewer.ToString())),
+		];
+		return
+		[
+			.. listed
+				.Where(reviewer => !answers.Any(answer =>
+					string.Equals(answer.Reviewer, reviewer, StringComparison.OrdinalIgnoreCase)))
+				.Select(reviewer => reviewer + " (no answer)"),
+			.. answers.Where(answer => answer.Review.Value is not { Verdict: "pass" }).Select(answer => answer.Reviewer),
+		];
+	}
+
+	/// <summary>
 	///   Lists every job.
 	/// </summary>
 	/// <returns>The jobs, in issue order.</returns>
@@ -107,13 +173,18 @@ public sealed class Pipeline(
 	/// <param name="note">Why, kept in the job's history.</param>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <param name="conflict">A move back to Build for a conflict with <c>main</c>, which keeps the round.</param>
+	/// <param name="goAhead">
+	///   The branch's head a person's go-ahead was given at, on the move from Escalated to Approve; it holds until the
+	///   job escalates again.
+	/// </param>
 	/// <returns>The moved job, or why it didn't move: the job left as it was.</returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
 		JobStage stage,
 		string? note,
 		CancellationToken cancellationToken,
-		bool conflict = false)
+		bool conflict = false,
+		string? goAhead = null)
 	{
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
 		if (loaded.Value is not Job job)
@@ -121,7 +192,7 @@ public sealed class Pipeline(
 			return loaded;
 		}
 
-		Outcome<Job> moved = job.MoveTo(stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict);
+		Outcome<Job> moved = job.MoveTo(stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict, goAhead);
 		if (moved.Value is not Job next)
 		{
 			return moved;

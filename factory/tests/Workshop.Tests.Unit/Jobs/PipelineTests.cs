@@ -10,11 +10,14 @@
 using Workshop.Config;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Routing;
 
 namespace Workshop.Tests.Unit.Jobs;
 
 public sealed class PipelineTests : IDisposable
 {
+	private const string GoAheadHead = "0123456789abcdef0123456789abcdef01234567";
+
 	private static readonly WorkshopConfig s_config = new(
 		1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [], [],
 		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
@@ -285,6 +288,131 @@ public sealed class PipelineTests : IDisposable
 		moved.ErrorCode.Should().Be("Job.NoteRequired");
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Escalated });
 		_issues.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task MoveAsync_EscalatedJobToApproveWithAGoAhead_SavesTheGoAhead()
+	{
+		// Arrange
+		Save(Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Escalated, Round = 1 });
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42,
+			JobStage.Approve,
+			"go-ahead from the maintainer",
+			TestContext.Current.CancellationToken,
+			goAhead: GoAheadHead);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Approve);
+		_pipeline.FindGoAhead(42).Value.Should().BeEquivalentTo(
+			new { GoAhead = GoAheadHead, Note = "go-ahead from the maintainer" });
+	}
+
+	[Theory]
+	[InlineData("""{ "verdict": "changes" }""")]
+	[InlineData("""{ "findings": [] }""")]
+	[InlineData("not json")]
+	public async Task FindGoAhead_AReviewSinceTheGoAheadThatDoesntPass_IsRefusedAsLapsed(string answer)
+	{
+		// Arrange
+		Save(ReviewedSinceTheGoAhead());
+		SaveRoute(Reviewer.Code, Reviewer.Security);
+		await WriteReviewAsync("security", answer);
+		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
+		found.Message.Should().Contain("security");
+	}
+
+	[Fact]
+	public async Task FindGoAhead_EveryReviewSinceTheGoAheadPasses_Holds()
+	{
+		// Arrange
+		Save(ReviewedSinceTheGoAhead());
+		SaveRoute(Reviewer.Code);
+		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.Value.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
+	}
+
+	[Fact]
+	public async Task FindGoAhead_AListedReviewerWithNoAnswerSinceTheGoAhead_IsRefusedAsLapsed()
+	{
+		// Arrange
+		Save(ReviewedSinceTheGoAhead());
+		SaveRoute(Reviewer.Code, Reviewer.Security);
+		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
+		found.Message.Should().Contain("security");
+	}
+
+	[Fact]
+	public async Task FindGoAhead_NoRouteSinceTheGoAhead_IsRefusedAsLapsed()
+	{
+		// Arrange
+		Save(ReviewedSinceTheGoAhead());
+		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
+	}
+
+	[Fact]
+	public async Task FindGoAhead_TheReviewsThePersonGaveTheGoAheadOver_StillHolds()
+	{
+		// Arrange
+		Job escalated = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		Save(escalated.MoveTo(JobStage.Approve, 3, FixedTime.Noon, "go ahead", goAhead: GoAheadHead).Value!);
+		await WriteReviewAsync("security", """{ "verdict": "changes" }""");
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.Value.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
+	}
+
+	[Fact]
+	public void FindGoAhead_JobWithNone_IsRefusedWithNoGoAhead()
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Approve, Round = 1 });
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.NoGoAhead");
+	}
+
+	[Fact]
+	public void FindGoAhead_NoSuchJob_IsRefusedWithNotFound()
+	{
+		// Arrange
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.NotFound");
 	}
 
 	[Fact]
@@ -682,5 +810,32 @@ public sealed class PipelineTests : IDisposable
 	private void Save(Job job)
 	{
 		_jobs.For(job.Issue).WriteJob(job);
+	}
+
+	// An escalated job given a go-ahead, sent back to Build by a failed check, and through the Gate and Review again.
+	private static Job ReviewedSinceTheGoAhead()
+	{
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, 3, FixedTime.Noon, "go ahead", goAhead: GoAheadHead).Value!;
+		foreach (JobStage stage in new[] { JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve })
+		{
+			job = job.MoveTo(stage, 3, FixedTime.Noon, "checks failed").Value!;
+		}
+
+		return job;
+	}
+
+	private void SaveRoute(params Reviewer[] reviewers)
+	{
+		ReviewerAssignment[] assignments = [.. reviewers.Select(reviewer => new ReviewerAssignment(reviewer, "sonnet"))];
+		_jobs.For(42).WriteRoute(new JobRoute(42, "opus", assignments));
+	}
+
+	private async Task WriteReviewAsync(string reviewer, string answer)
+	{
+		string folder = Path.Combine(_folder.Path, "factory", "jobs", "42");
+		Directory.CreateDirectory(folder);
+		await File.WriteAllTextAsync(Path.Combine(folder, $"review-{reviewer}.json"), answer,
+			TestContext.Current.CancellationToken);
 	}
 }

@@ -81,6 +81,8 @@ public static class DashboardPage
 		.num { font: 0.75rem var(--mono); color: var(--muted); }
 		.track { margin-left: 0.4rem; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
 		  text-transform: uppercase; color: var(--muted); }
+		.go-ahead { margin-left: 0.4rem; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
+		  text-transform: uppercase; color: var(--good); }
 		.flag { margin-left: auto; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
 		  color: var(--warn); } .human .flag { color: var(--stop); }
 		.feature { display: block; font-size: 0.85rem; margin: 0.25rem 0 0.4rem; }
@@ -237,6 +239,12 @@ public static class DashboardPage
 		};
 		// A person builds a manual job, so its card says so: it parks at Build without the builder.
 		string track = job.Track == JobTrack.Manual ? "<span class=\"track\">manual</span>" : string.Empty;
+		// A go-ahead that holds lets the job merge once it's green without asking its person again.
+		if (job.GoAhead is not null && job.IsActive)
+		{
+			track += "<span class=\"go-ahead\">merge when green</span>";
+		}
+
 		html.Append(CultureInfo.InvariantCulture, $"""
 			<a class="card{state}" data-job="{job.Issue}" href="#job-{job.Issue}">
 			<span class="card-top"><span class="num">{Number(job)}</span>{track}{flag}</span>

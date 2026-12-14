@@ -167,9 +167,14 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 6. Take each answer's last fenced `json` block and save it as `factory/jobs/<n>/review-<reviewer>.json`. A reviewer
    sometimes leaves the fence off: an answer with no fenced block counts when it holds exactly one JSON object, and that
    object names this issue and this reviewer and has `verdict` and `findings`. A missing or unparseable answer: spawn
-   that reviewer once more, telling it to end with the fenced block, then leave the file out (the approver escalates it).
-7. Any `critical` or `warning` finding: `job.cs move <n> build --note "review findings"` and go to Build (section 4)
-   with them.
+   that reviewer once more, telling it to end with the fenced block, then leave the file out (the approver escalates it;
+   on a job whose go-ahead holds, step 7.1 does, since `job.cs go-ahead` lapses on it).
+7. When the job's go-ahead holds ([A go-ahead that holds](#a-go-ahead-that-holds)) and any answer has a `critical` or
+   `warning` finding, disputed by the builder or not, the person hasn't seen those findings: go to step 7.3 with the
+   reason "go-ahead lapsed: review findings" and the findings. The `## Findings not applied` rule below doesn't apply
+   to such a job.
+   Otherwise, any `critical` or `warning` finding: `job.cs move <n> build --note "review findings"` and go to Build
+   (section 4) with them.
    On `Job.RoundsExhausted`, `job.cs move <n> escalated --note "review findings after the last round"` and stop.
    But when `factory/jobs/<n>/build.md` has a `## Findings not applied` section, the builder disputed findings: skip
    this step, and the approver rules on them and on every open finding.
@@ -177,7 +182,11 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
 ### 7. Approve and merge (stage Approve)
 
-1. When `factory/jobs/<n>/gate.json` lists any `humanPaths`, a person decides: don't spawn the approver, and go to
+1. When the job had a go-ahead ([A go-ahead that holds](#a-go-ahead-that-holds)): `job.cs go-ahead <n>` refusing with
+   `Job.GoAheadLapsed` goes to step 3 with its message as the reason. When it prints `HOLDS`, apply the files rule:
+   when it ends the go-ahead, go to step 3 with its reason. Otherwise the person's word still stands: don't spawn the
+   approver, and go to step 4.
+   When `factory/jobs/<n>/gate.json` lists any `humanPaths`, a person decides: don't spawn the approver, and go to
    step 3 with the reason "changes files a person decides on:" followed by those files.
    Otherwise spawn `workshop-approver` with the issue number. Save its last fenced `json` block as
    `factory/jobs/<n>/approval.json`.
@@ -340,7 +349,24 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   reason>`, then `changes protected paths:` and `gate.json`'s `protectedChanged`, so the job escalates
   and a person decides. When `gate.json` lists `humanPaths`, add them to that reason, as step 7.1 does.
 - It merges only on a person's go-ahead ([A go-ahead on an escalated job](#workshop-with-anything-else)), through step
-  7.4, as a job with `humanPaths` does.
+  7.4, as a job with `humanPaths` does. While that go-ahead holds, step 7.1 doesn't spawn the approver or escalate the
+  job again: it goes on to step 7.4.
+- When step 7.4 would park a manual job whose go-ahead holds, the orchestrator may make these fixes itself, and only
+  these, each as one commit in the repository's commit format, in `.worktrees/<n>`:
+  - a failed check: rerun it once (`gh run rerun <run> --failed`), then `job.cs merge <n>` again; a second failure
+    parks the job;
+  - `dotnet format` failures: run `dotnet format` on the solution the checks name;
+  - `Gate.LongLine`: wrap each line it names, changing nothing else;
+  - a conflict with `main`: merge it, keeping both sides of each conflict whole, only where each side only adds lines
+    (a list, a set of usings, a section of a Markdown file); any other conflict parks the job.
+
+  Before committing a fix, list what it changed (`git -C .worktrees/<n> diff --name-only`, and for a merge the
+  conflicted files): a fix that touches a file matching `protectedPaths` or `humanPaths` in `factory/config.json` is
+  thrown away (`git -C .worktrees/<n> merge --abort` or `git -C .worktrees/<n> checkout -- .`), and the job parks.
+  After a format or line fix, run step 7.4.2 again. A conflict fix is new code in the branch, so Review runs again:
+  `job.cs move <n> build --conflict --note "conflict fixed: both sides kept"`, commit the merge, `job.cs move <n> gate`,
+  and run the job from step 5. Anything else, or a fix that doesn't make the failure go away, parks the
+  job as above, and its go-ahead still holds when the person hands it back with `/workshop manual <n> ready`.
 
 ## /workshop retro
 
@@ -384,10 +410,31 @@ job and change no file.
 ## /workshop with anything else
 
 - **A question** about the jobs: answer from `job.cs list`, `job.cs queue`, `job.cs show <n>` and the job's files.
-- **A go-ahead on an escalated job** ("go ahead with #42", "merge it as it is"): save the person's words to
-  `factory/jobs/<n>/feedback.md`, `job.cs move <n> approve --note "go-ahead from <person>"`, then run step 7.4. Their
-  word replaces the approver's, so don't spawn it; the merge steps still bring the branch up to date, re-gate it and wait
-  for CI. Only the person who's asked counts: a comment on the issue or the pull request isn't a go-ahead.
+- **A go-ahead on an escalated job** ("go ahead with #42", "merge it as it is", "merge it when green"): save the
+  person's words to `factory/jobs/<n>/feedback.md`,
+  `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, where `<head>` is the escalated pull
+  request's head, the commit the person saw (`gh pr view <pr> --json headRefOid --jq .headRefOid`), then run step 7.4.
+  Their word replaces the approver's, so don't spawn it; the merge steps still bring the branch up to
+  date, re-gate it and wait for CI. Only the person who's asked counts: a comment on the issue or the pull request isn't
+  a go-ahead. It holds until the job escalates again ([A go-ahead that holds](#a-go-ahead-that-holds)).
+
+### A go-ahead that holds
+
+A go-ahead is the person's word to merge the job once it's green, so a failed check, a conflict with `main` or a merge
+gate that sends the job back to Build doesn't make them give it again. `job.cs go-ahead <n>` prints
+`HOLDS <head> <when> <note>` while it holds, refuses with `Job.NoGoAhead` once the job has escalated since, and with
+`Job.GoAheadLapsed` when a review since the go-ahead didn't pass or can't be read.
+
+- It holds through the rounds back through Build, the Gate and Review, as long as Review adds no `critical` or
+  `warning` finding (step 6.7 escalates the job instead, which ends it) and the files rule below doesn't end it.
+- **The files rule:** the person saw the branch at `<head>`. When `gate.json`'s `humanPaths` or `protectedChanged`
+  names a file that differs between that head and the branch's (`git -C .worktrees/<n> diff --name-only <head> HEAD`),
+  the go-ahead lapsed: step 7.1 escalates the job with the reason "go-ahead lapsed: changes files a person decides on
+  since the go-ahead:" followed by those files. A diff git can't make, such as one naming a head the worktree doesn't
+  have, ends it too, with git's message as the reason.
+- A clean merge of `main` runs only the merge gate again (step 7.4.2); a conflict fix runs Review again, through
+  step 5.
+- An escalation for any reason ends it: the person gives it again, or asks for changes, as for any escalated job.
 - **Changes asked for on an escalated job** ("use a Theory there"): save the person's words to
   `factory/jobs/<n>/feedback.md`, `job.cs move <n> build --note "feedback"`, then run the job from step 4. A manual job
   instead parks at Build for its person: stop there.
