@@ -98,6 +98,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.50](https://github.com/mpaulosky/workshop/releases/tag/v0.2.50) | 2026-12-14 | fix(seed): Match config paths against git's files, and drop a missing skill | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-115-fix-seed-match-config-paths-against-git-s-files-and-drop-a-missing-skill.md) |
 | [v0.2.49](https://github.com/mpaulosky/workshop/releases/tag/v0.2.49) | 2026-12-14 | fix(gate): Leave the Workshop's own files out of the line-width rule | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-112-fix-gate-leave-the-workshop-s-own-files-out-of-the-line-width-rule.md) |
 | [v0.2.48](https://github.com/mpaulosky/workshop/releases/tag/v0.2.48) | 2026-12-14 | feat(jobs): Let a person reject an escalated job | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-110-feat-jobs-let-a-person-reject-an-escalated-job.md) |
 | [v0.2.47](https://github.com/mpaulosky/workshop/releases/tag/v0.2.47) | 2026-12-14 | fix(gate): Push a gated branch without rerunning the pre-push hook | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-106-fix-gate-push-a-gated-branch-without-rerunning-the-pre-push-hook.md) |
@@ -107,7 +108,6 @@ repository. A repository records the one it has applied.
 | [v0.2.43](https://github.com/mpaulosky/workshop/releases/tag/v0.2.43) | 2026-12-13 | feat(approve): List an escalation's open risks apart from its follow-ups | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-98-feat-approve-list-an-escalation-s-open-risks-apart-from-its-follow-ups.md) |
 | [v0.2.42](https://github.com/mpaulosky/workshop/releases/tag/v0.2.42) | 2026-12-13 | feat(review): Check each fake's ignored inputs and each guarded call's caller in the code review | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-96-feat-review-check-each-fake-s-ignored-inputs-and-each-guarded-call-s-caller-in-the-code-review.md) |
 | [v0.2.41](https://github.com/mpaulosky/workshop/releases/tag/v0.2.41) | 2026-12-13 | fix(tests): Keep a Release tag on HEAD from failing apply.test.sh's version tests | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-94-fix-tests-keep-a-release-tag-on-head-from-failing-apply-test-sh-s-version-tests.md) |
-| [v0.2.40](https://github.com/mpaulosky/workshop/releases/tag/v0.2.40) | 2026-12-13 | feat(route): Add the security reviewer when a branch touches a person-only file, and keep each intake answer | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-90-feat-route-add-the-security-reviewer-when-a-branch-touches-a-person-only-file-and-keep-each-intake-answer.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
