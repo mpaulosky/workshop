@@ -99,6 +99,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.58](https://github.com/mpaulosky/workshop/releases/tag/v0.2.58) | 2026-12-14 | feat(ci): Own each repository's ci.yml from templates/, configured by factory/config.json's ci section | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-142-feat-ci-own-each-repository-s-ci-yml-from-templates-configured-by-factory-config-json-s-ci-section.md) |
 | [v0.2.57](https://github.com/mpaulosky/workshop/releases/tag/v0.2.57) | 2026-12-14 | fix(ci): Count docs/README.md as a release's own file, so a release blog PR runs only the lints | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-133-fix-ci-count-docs-readme-md-as-a-release-s-own-file-so-a-release-blog-pr-runs-only-the-lints.md) |
 | [v0.2.56](https://github.com/mpaulosky/workshop/releases/tag/v0.2.56) | 2026-12-14 | fix(shoot): Read the button that brings up each alert from browser.preview.alerts | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-130-fix-shoot-read-the-button-that-brings-up-each-alert-from-browser-preview-alerts.md) |
 | [v0.2.55](https://github.com/mpaulosky/workshop/releases/tag/v0.2.55) | 2026-12-14 | feat(spec): Keep the bug's case under a To-confirm fallback, and check run-only claims first | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-128-feat-spec-keep-the-bug-s-case-under-a-to-confirm-fallback-and-check-run-only-claims-first.md) |
@@ -108,7 +109,6 @@ repository. A repository records the one it has applied.
 | [v0.2.51](https://github.com/mpaulosky/workshop/releases/tag/v0.2.51) | 2026-12-14 | fix(hooks): Watch only the config and the checked-out branch before a push | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-117-fix-hooks-watch-only-the-config-and-the-checked-out-branch-before-a-push.md) |
 | [v0.2.50](https://github.com/mpaulosky/workshop/releases/tag/v0.2.50) | 2026-12-14 | fix(seed): Match config paths against git's files, and drop a missing skill | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-115-fix-seed-match-config-paths-against-git-s-files-and-drop-a-missing-skill.md) |
 | [v0.2.49](https://github.com/mpaulosky/workshop/releases/tag/v0.2.49) | 2026-12-14 | fix(gate): Leave the Workshop's own files out of the line-width rule | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-112-fix-gate-leave-the-workshop-s-own-files-out-of-the-line-width-rule.md) |
-| [v0.2.48](https://github.com/mpaulosky/workshop/releases/tag/v0.2.48) | 2026-12-14 | feat(jobs): Let a person reject an escalated job | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-110-feat-jobs-let-a-person-reject-an-escalated-job.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
