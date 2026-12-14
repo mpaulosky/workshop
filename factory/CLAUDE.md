@@ -11,6 +11,10 @@
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and every check run on it finished green, marks a draft ready first,
   and squash-merges pinned to that head.
+- `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
+  head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
+  or refuses with `Job.NoGoAhead`. It holds until the job escalates again (`Job.GoAhead`), and the board's card shows
+  "merge when green" meanwhile. Only the move from Escalated to Approve takes one.
 - `job.cs sync` ends a job whose pull request was merged without `job.cs merge`: a pull request into `main` on the
   job's branch, merged after the job started, with none still open on it. It's the only way to `Merged` besides `merge`
   and the move from `Approve`: a pull request closed without merging doesn't count.

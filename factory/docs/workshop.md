@@ -280,7 +280,10 @@ delivers every one: closed as completed by a pull request whose merge commit the
    to the person instead, in `feedback.md`, and the job parks at Build again until the next `ready`. Rounds count as
    for any job.
 4. **Merge.** The approver's verdict is advisory: on approve or escalate, the job escalates with its answer and the
-   protected files changed, and merges only on a person's go-ahead.
+   protected files changed, and merges only on a person's go-ahead. The go-ahead holds until the job escalates again:
+   a failed check or a conflict with `main` after it goes back to the person, and once Gate and Review add no
+   `critical` or `warning` finding the job merges without asking again. Meanwhile the orchestrator may make only
+   mechanical fixes itself (a rerun, `dotnet format`, a wrapped line, both sides of an adding conflict).
 
 A manual job's change can belong upstream: the engine (`factory/src`, `factory/bin`,
 `factory/tests/Workshop.Tests.Unit`, `factory/checks.sh`) changes only in the Workshop's own repository, so the fix is
