@@ -49,17 +49,22 @@ run() {
 }
 
 run clone git clone -q --depth 1 "https://github.com/$repo.git" "$dir"
+# With no GitHub origin, apply.sh makes no labels or settings on the real repository, wherever gh is signed in.
+git -C "$dir" remote remove origin
 git -C "$dir" checkout -q -b workshop-target-check
-run reapply env WORKSHOP_NO_DOCTOR=1 "$source_dir/reapply.sh" --force "$dir"
-git -C "$dir" add -A
-git -C "$dir" -c user.name=workshop -c user.email=workshop@localhost commit -q -m "Reapply the Workshop" --allow-empty
+# From inside the clone, so the target's global.json picks the SDK, as it does in its own CI.
+cd "$dir"
+dir="$(pwd)"
+run reapply env WORKSHOP_NO_DOCTOR=1 "$source_dir/reapply.sh" --force .
+git add -A
+git -c user.name=workshop -c user.email=workshop@localhost commit -q -m "Reapply the Workshop" --allow-empty
 
-mapfile -t solutions < <(cd "$dir" && find . -maxdepth 1 -name '*.slnx' -printf '%f\n')
+mapfile -t solutions < <(find . -maxdepth 1 -name '*.slnx' -printf '%f\n')
 ((${#solutions[@]} == 1)) || {
 	echo "tests/target.sh: $repo has ${#solutions[@]} .slnx files at its root, not one" >&2
 	exit 1
 }
-run build dotnet build "$dir/${solutions[0]}"
-run "repository tests" dotnet test --project "$dir/factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj" \
+run build dotnet build "${solutions[0]}"
+run "repository tests" dotnet test --project "factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj" \
 	--no-build
 echo "==> $repo: builds and passes its repository tests with this Workshop"

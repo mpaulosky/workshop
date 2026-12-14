@@ -131,6 +131,8 @@ jobs:
           fi
           mapfile -t owned < <(grep -v '^\s*\(#\|$\)' owned.txt)
           owned+=(owned.txt retired.txt templates/ apply.sh reapply.sh tests/target.sh .github/workflows/ci.yml)
+          # Every path, old and new, of a renamed file, and a failed diff fails the step.
+          changed="$(git diff --no-renames --name-only "$BASE" HEAD)"
           reapplied=false
           while IFS= read -r file; do
             for path in "${owned[@]}"; do
@@ -139,7 +141,7 @@ jobs:
                 reapplied=true
               fi
             done
-          done < <(git diff --name-only "$BASE" HEAD)
+          done <<< "$changed"
           echo "reapplied=$reapplied" >> "$GITHUB_OUTPUT"
 
   # Reapplies the branch to each repository that applies the Workshop and builds it with its repository tests, so a
