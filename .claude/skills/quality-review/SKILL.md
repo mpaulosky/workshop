@@ -26,7 +26,7 @@ by model from `route.json`, since one step can run on several:
 | intake | `intake.json`, `job.json` history | accepted, needs-info and rejected; risk and kind against what the job turned out to need |
 | spec | `spec.md`, `build.md` | builder departures from the spec, tests the spec didn't name, criteria whose test proves only part |
 | builder | `build.md`, `gate.json`, `job.json` | Rounds per job, why each went back, `STATUS: BLOCKED` reasons |
-| gate | `gate.json`, `gate.log` | failures by check, and problems a reviewer later found that a check could have caught |
+| gate | `gates/<k>/`, `job.json` history | failures by check, from every run's `gate.json` and the history's codes, and problems a reviewer later found that a check could have caught |
 | code, security, ux, ui | `review-<name>.json`, `review.diff`, `shots/` | findings per review, by severity and axis; reviews with none; answers it couldn't read |
 | approver | `approval.json`, `feedback.md` | approve, changes and escalate; follow-ups filed for gaps a reviewer graded |
 | merge | `job.json` history | waits, conflicts, re-gates and CI failures after approval |

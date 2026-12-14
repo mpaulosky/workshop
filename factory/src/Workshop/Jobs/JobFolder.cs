@@ -70,6 +70,12 @@ public sealed class JobFolder
 
 	private string GatePath => System.IO.Path.Combine(Path, "gate.json");
 
+	/// <summary>
+	///   <c>factory/jobs/&lt;issue&gt;/gates/</c>: a copy of every gate run, each in a folder numbered from 1, so a later
+	///   run never hides why an earlier one failed.
+	/// </summary>
+	public string GateRunsFolder => System.IO.Path.Combine(Path, "gates");
+
 	private string RoutePath => System.IO.Path.Combine(Path, "route.json");
 
 	private string ApprovalPath => System.IO.Path.Combine(Path, "approval.json");
@@ -146,7 +152,8 @@ public sealed class JobFolder
 
 	/// <summary>
 	///   Records a gate run: its log, the checks' summary when they wrote one, and last its report, so a report is never
-	///   seen beside an older run's log.
+	///   seen beside an older run's log. It keeps a copy of all three in the next numbered folder under
+	///   <see cref="GateRunsFolder" />.
 	/// </summary>
 	/// <param name="report">The verdict.</param>
 	/// <param name="log">The run's output.</param>
@@ -161,6 +168,25 @@ public sealed class JobFolder
 		}
 
 		JobJson.Write(GatePath, report, WorkshopJson.Default.GateReport);
+		KeepGateRun(summary is not null);
+	}
+
+	private void KeepGateRun(bool withSummary)
+	{
+		int run = Directory.Exists(GateRunsFolder)
+			? Directory.EnumerateDirectories(GateRunsFolder)
+				.Select(System.IO.Path.GetFileName)
+				.Select(name => int.TryParse(name, out int number) ? number : 0)
+				.DefaultIfEmpty(0)
+				.Max() + 1
+			: 1;
+		string folder = System.IO.Path.Combine(GateRunsFolder, run.ToString(CultureInfo.InvariantCulture));
+		Directory.CreateDirectory(folder);
+		string[] files = withSummary ? [GateLogPath, GateSummaryPath, GatePath] : [GateLogPath, GatePath];
+		foreach (string file in files)
+		{
+			File.Copy(file, System.IO.Path.Combine(folder, System.IO.Path.GetFileName(file)));
+		}
 	}
 
 	/// <summary>
@@ -185,7 +211,8 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
-	///   Removes the last gate run's report and summary, so neither outlives a run that couldn't judge the job.
+	///   Removes the last gate run's report and summary, so neither outlives a run that couldn't judge the job. The
+	///   copies under <see cref="GateRunsFolder" /> stay.
 	/// </summary>
 	public void DeleteGate()
 	{
