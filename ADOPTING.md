@@ -1,9 +1,10 @@
 # Adopting the Workshop
 
 How to put the Workshop in a repository, and keep it current. `apply.sh` copies the engine, agents and skills, seeds
-what each repository makes its own, and with `--setup-github` makes the GitHub settings it needs. The doctor
-(`factory/bin/doctor.cs`) then lists what's still missing. This guide covers the rest, which only a person can do, and
-says why each piece is there.
+what each repository makes its own, adds ReportGenerator to its tool manifest (`dotnet-tools.json` or
+`.config/dotnet-tools.json`, created when it has none) for the Gate's coverage rule, and with `--setup-github` makes the
+GitHub settings it needs. The doctor (`factory/bin/doctor.cs`) then lists what's still missing. This guide covers the
+rest, which only a person can do, and says why each piece is there.
 
 It fits a .NET repository with one `.slnx` naming its projects and tests on Microsoft.Testing.Platform. The scripts are
 C# file-based apps, so they need the .NET SDK whatever else the repository builds.

@@ -213,6 +213,20 @@ for seed in "${missing_seeds[@]}"; do
 	fi
 done
 
+# The Gate's coverage rule needs ReportGenerator, which checks.sh runs from the tool manifest: added to the manifest the
+# repository has (dotnet-tools.json or .config/dotnet-tools.json), or to a new .config/dotnet-tools.json, keeping its
+# other tools.
+tool_manifest="$target/.config/dotnet-tools.json"
+[[ -f "$target/dotnet-tools.json" ]] && tool_manifest="$target/dotnet-tools.json"
+if ! grep -qs reportgenerator "$tool_manifest"; then
+	mkdir -p "$(dirname "$tool_manifest")"
+	[[ -f "$tool_manifest" ]] || printf '{ "version": 1, "isRoot": true, "tools": {} }\n' >"$tool_manifest"
+	jq --indent 2 '.tools["dotnet-reportgenerator-globaltool"] =
+		{ version: "5.6.3", commands: [ "reportgenerator" ], rollForward: false }' "$tool_manifest" >"$tool_manifest.new"
+	mv "$tool_manifest.new" "$tool_manifest"
+	printf 'tools         added reportgenerator to %s\n' "${tool_manifest#"$target/"}"
+fi
+
 # A protected path that matches no file protects nothing (RepositoryConfigTests checks it), so the seed's list keeps
 # only what this repository has. A **/ pattern guards files a job might add, so it stays.
 if [[ " ${missing_seeds[*]} " == *" factory/config.json "* ]]; then
