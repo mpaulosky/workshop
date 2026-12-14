@@ -8,10 +8,12 @@
 // =============================================
 
 using System.Globalization;
+using System.Text.Json;
 
 using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
+using Workshop.Routing;
 
 namespace Workshop.Jobs;
 
@@ -121,19 +123,37 @@ public sealed class Pipeline(
 
 		bool reviewedSince = job.History.SkipWhile(move => !ReferenceEquals(move, goAhead)).Skip(1)
 			.Any(move => move.From == JobStage.Review);
-		string[] notPassed = reviewedSince
-			?
-			[
-				.. folder.ReadReviews()
-					.Where(answer => answer.Review.Value is not { Verdict: "pass" })
-					.Select(answer => answer.Reviewer),
-			]
-			: [];
+		string[] notPassed = reviewedSince ? NotPassed(folder) : [];
 		return notPassed.Length == 0
 			? Outcome<JobEvent>.Ok(goAhead)
 			: Outcome<JobEvent>.Fail(
 				"Job.GoAheadLapsed",
 				$"Job {issue}'s go-ahead lapsed: since it, {string.Join(", ", notPassed)} didn't pass the branch.");
+	}
+
+	// The reviewers route.json lists that have no answer that passes, and those that answered without passing; with no
+	// route.json to say who should have answered, the review can't be trusted at all.
+	private static string[] NotPassed(JobFolder folder)
+	{
+		IReadOnlyList<ReviewAnswer> answers = folder.ReadReviews();
+		if (folder.ReadRoute().Value is not JobRoute route)
+		{
+			return ["route.json"];
+		}
+
+		// review-<name>.json names each reviewer as route.json does: code, security, ux, ui.
+		string[] listed =
+		[
+			.. route.Reviewers.Select(assignment => JsonNamingPolicy.CamelCase.ConvertName(assignment.Reviewer.ToString())),
+		];
+		return
+		[
+			.. listed
+				.Where(reviewer => !answers.Any(answer =>
+					string.Equals(answer.Reviewer, reviewer, StringComparison.OrdinalIgnoreCase)))
+				.Select(reviewer => reviewer + " (no answer)"),
+			.. answers.Where(answer => answer.Review.Value is not { Verdict: "pass" }).Select(answer => answer.Reviewer),
+		];
 	}
 
 	/// <summary>

@@ -823,7 +823,8 @@ public sealed class PipelineTests : IDisposable
 
 	private void SaveRoute(params Reviewer[] reviewers)
 	{
-		_jobs.For(42).WriteRoute(new JobRoute(42, "opus", [.. reviewers.Select(reviewer => new ReviewerAssignment(reviewer, "sonnet"))]));
+		ReviewerAssignment[] assignments = [.. reviewers.Select(reviewer => new ReviewerAssignment(reviewer, "sonnet"))];
+		_jobs.For(42).WriteRoute(new JobRoute(42, "opus", assignments));
 	}
 
 	private async Task WriteReviewAsync(string reviewer, string answer)

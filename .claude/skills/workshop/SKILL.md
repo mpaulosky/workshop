@@ -167,11 +167,12 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 6. Take each answer's last fenced `json` block and save it as `factory/jobs/<n>/review-<reviewer>.json`. A reviewer
    sometimes leaves the fence off: an answer with no fenced block counts when it holds exactly one JSON object, and that
    object names this issue and this reviewer and has `verdict` and `findings`. A missing or unparseable answer: spawn
-   that reviewer once more, telling it to end with the fenced block, then leave the file out (the approver escalates it).
+   that reviewer once more, telling it to end with the fenced block, then leave the file out (the approver escalates it;
+   on a job whose go-ahead holds, step 7.1 does, since `job.cs go-ahead` lapses on it).
 7. When the job's go-ahead holds ([A go-ahead that holds](#a-go-ahead-that-holds)) and any answer has a `critical` or
-   `warning` finding, disputed by the builder or not, the person hasn't seen those findings:
-   `job.cs move <n> escalated --note "go-ahead lapsed: review findings"` and do step 7.3 with that reason and the
-   findings. Stop.
+   `warning` finding, disputed by the builder or not, the person hasn't seen those findings: go to step 7.3 with the
+   reason "go-ahead lapsed: review findings" and the findings. The `## Findings not applied` rule below doesn't apply
+   to such a job.
    Otherwise, any `critical` or `warning` finding: `job.cs move <n> build --note "review findings"` and go to Build
    (section 4) with them.
    On `Job.RoundsExhausted`, `job.cs move <n> escalated --note "review findings after the last round"` and stop.
@@ -359,8 +360,12 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   - a conflict with `main`: merge it, keeping both sides of each conflict whole, only where each side only adds lines
     (a list, a set of usings, a section of a Markdown file); any other conflict parks the job.
 
-  After a format or line fix, run step 7.4.2 again. After a conflict fix, run the job from step 5 (Gate and Review),
-  since the merge is new code in the branch. Anything else, or a fix that doesn't make the failure go away, parks the
+  Before committing a fix, list what it changed (`git -C .worktrees/<n> diff --name-only`, and for a merge the
+  conflicted files): a fix that touches a file matching `protectedPaths` or `humanPaths` in `factory/config.json` is
+  thrown away (`git -C .worktrees/<n> merge --abort` or `git -C .worktrees/<n> checkout -- .`), and the job parks.
+  After a format or line fix, run step 7.4.2 again. A conflict fix is new code in the branch, so Review runs again:
+  `job.cs move <n> build --conflict --note "conflict fixed: both sides kept"`, commit the merge, `job.cs move <n> gate`,
+  and run the job from step 5. Anything else, or a fix that doesn't make the failure go away, parks the
   job as above, and its go-ahead still holds when the person hands it back with `/workshop manual <n> ready`.
 
 ## /workshop retro
