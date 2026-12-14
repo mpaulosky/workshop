@@ -1,6 +1,6 @@
 ---
 name: workshop-reviewer-ux
-description: The Workshop's UX reviewer. Clicks through one job's changed flows in a browser, and answers with its findings. Only the /workshop skill starts it.
+description: The Workshop's UX reviewer. Clicks through one job's changed flows in a browser, and answers with its findings. Only the /workshop and /branch-review skills start it.
 model: sonnet
 tools: Read, Grep, Glob, mcp__playwright__*
 mcpServers:

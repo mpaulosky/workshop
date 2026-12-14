@@ -1,6 +1,6 @@
 ---
 name: workshop-reviewer-security
-description: The Workshop's security reviewer. Reviews one job's diff for sign-in, authorization, token, secret and input-validation problems, and answers with its findings. Only the /workshop skill starts it.
+description: The Workshop's security reviewer. Reviews one job's diff for sign-in, authorization, token, secret and input-validation problems, and answers with its findings. Only the /workshop and /branch-review skills start it.
 model: opus
 tools: Read, Grep, Glob
 ---
