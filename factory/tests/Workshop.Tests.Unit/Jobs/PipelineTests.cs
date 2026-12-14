@@ -10,6 +10,7 @@
 using Workshop.Config;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Routing;
 
 namespace Workshop.Tests.Unit.Jobs;
 
@@ -313,6 +314,7 @@ public sealed class PipelineTests : IDisposable
 	{
 		// Arrange
 		Save(ReviewedSinceTheGoAhead());
+		SaveRoute(Reviewer.Code, Reviewer.Security);
 		await WriteReviewAsync("security", answer);
 		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
 
@@ -329,6 +331,7 @@ public sealed class PipelineTests : IDisposable
 	{
 		// Arrange
 		Save(ReviewedSinceTheGoAhead());
+		SaveRoute(Reviewer.Code);
 		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
 
 		// Act
@@ -336,6 +339,36 @@ public sealed class PipelineTests : IDisposable
 
 		// Assert
 		found.Value.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
+	}
+
+	[Fact]
+	public async Task FindGoAhead_AListedReviewerWithNoAnswerSinceTheGoAhead_IsRefusedAsLapsed()
+	{
+		// Arrange
+		Save(ReviewedSinceTheGoAhead());
+		SaveRoute(Reviewer.Code, Reviewer.Security);
+		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
+		found.Message.Should().Contain("security");
+	}
+
+	[Fact]
+	public async Task FindGoAhead_NoRouteSinceTheGoAhead_IsRefusedAsLapsed()
+	{
+		// Arrange
+		Save(ReviewedSinceTheGoAhead());
+		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
 	}
 
 	[Fact]
@@ -786,6 +819,11 @@ public sealed class PipelineTests : IDisposable
 		}
 
 		return job;
+	}
+
+	private void SaveRoute(params Reviewer[] reviewers)
+	{
+		_jobs.For(42).WriteRoute(new JobRoute(42, "opus", [.. reviewers.Select(reviewer => new ReviewerAssignment(reviewer, "sonnet"))]));
 	}
 
 	private async Task WriteReviewAsync(string reviewer, string answer)
