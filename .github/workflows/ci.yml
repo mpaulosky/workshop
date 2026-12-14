@@ -102,3 +102,95 @@ jobs:
 
       - name: Test apply.sh
         run: tests/apply.test.sh --full
+
+  # Whether a pull request changes what a reapply copies: the engine, an owned file, owned.txt or retired.txt, the
+  # templates, apply.sh or reapply.sh, or this check itself. A push to main or a run by hand always counts.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      reapplied: ${{ steps.diff.outputs.reapplied }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find what a reapply copies
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ -z "$BASE" ]]; then
+            echo "reapplied=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mapfile -t owned < <(grep -v '^\s*\(#\|$\)' owned.txt)
+          owned+=(owned.txt retired.txt templates/ apply.sh reapply.sh tests/target.sh .github/workflows/ci.yml)
+          reapplied=false
+          while IFS= read -r file; do
+            for path in "${owned[@]}"; do
+              if [[ "$file" == "$path" || ( "$path" == */ && "$file" == "$path"* ) ]]; then
+                echo "$file is reapplied"
+                reapplied=true
+              fi
+            done
+          done < <(git diff --name-only "$BASE" HEAD)
+          echo "reapplied=$reapplied" >> "$GITHUB_OUTPUT"
+
+  # Reapplies the branch to each repository that applies the Workshop and builds it with its repository tests, so a
+  # rename one of them uses fails here and not in its reapply pull request. The list is this repository's, not the
+  # engine's: add a repository here when it applies the Workshop. Each must be public.
+  target:
+    name: Target (${{ matrix.repository }})
+    needs: changes
+    if: needs.changes.outputs.reapplied == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        repository:
+          - mpaulosky/Articles
+          - mpaulosky/Auth0-Management
+          - mpaulosky/Blazor-Server
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Clone the target
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+        run: git clone -q --depth 1 "https://github.com/$REPOSITORY.git" "$RUNNER_TEMP/target"
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ runner.temp }}/target/global.json
+
+      - name: Reapply and build
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+        run: |
+          rm -rf "$RUNNER_TEMP/target"
+          tests/target.sh "$REPOSITORY" "$RUNNER_TEMP/target"
+
+  # The one required check for the targets: it passes when every target did, or when none had to run.
+  targets:
+    name: Targets
+    needs: [changes, target]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Gather the targets
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          TARGET: ${{ needs.target.result }}
+        run: |
+          echo "changes: $CHANGES, targets: $TARGET"
+          [[ "$CHANGES" == success && ( "$TARGET" == success || "$TARGET" == skipped ) ]]
