@@ -50,7 +50,10 @@ A test the spec doesn't name needs a one-line reason in `build.md` (an edge case
 Each test must fail for the change on its criterion's `Fails if:` line: make that change, watch the test fail, undo it,
 and record the failure line in `build.md`. Before relying on a claim under the spec's "To confirm", prove it with a test
 or a probe and record what you found. When it's false, say so in `build.md`, and stop with `STATUS: BLOCKED` if a
-criterion can't be met without it.
+criterion can't be met without it. A claim marked **Check first:** you check before writing any test or code, by
+running it (the preview at the width it names, a probe of the library); when it fails, stop with `STATUS: BLOCKED` and
+what you measured. A fallback never lets you drop the case that reproduces the bug or runs the new path: when it would,
+and the spec names no other case that covers that path, stop with `STATUS: BLOCKED`.
 
 ## Waiting for a command
 
