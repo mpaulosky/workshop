@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-14 | [feat(ci): Own each repository's ci.yml from templates/, configured by factory/config.json's ci section](2026-12-14-pr-142-feat-ci-own-each-repository-s-ci-yml-from-templates-configured-by-factory-config-json-s-ci-section.md) | release,automation |
 | 2026-12-14 | [fix(ci): Count docs/README.md as a release's own file, so a release blog PR runs only the lints](2026-12-14-pr-133-fix-ci-count-docs-readme-md-as-a-release-s-own-file-so-a-release-blog-pr-runs-only-the-lints.md) | release,automation |
 | 2026-12-14 | [fix(shoot): Read the button that brings up each alert from browser.preview.alerts](2026-12-14-pr-130-fix-shoot-read-the-button-that-brings-up-each-alert-from-browser-preview-alerts.md) | release,automation |
 | 2026-12-14 | [feat(spec): Keep the bug's case under a To-confirm fallback, and check run-only claims first](2026-12-14-pr-128-feat-spec-keep-the-bug-s-case-under-a-to-confirm-fallback-and-check-run-only-claims-first.md) | release,automation |
