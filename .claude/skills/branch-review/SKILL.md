@@ -69,8 +69,14 @@ sign-in, authorization, tokens, secrets, git hooks, CI workflows or the scripts 
 Only with `browser.preview` in `factory/config.json`, and only for the reviewers listed:
 
 1. The scripts find the branch at `.worktrees/<n>`. When there's no worktree there, add one at the branch's head:
-   `git worktree add --detach .worktrees/<n> HEAD`, and note that you made it. When one is there on another commit,
-   leave it, and drop `ux` and `ui`, saying why.
+   `git worktree add --detach .worktrees/<n> HEAD`, and note that you made it. When one is there already:
+   - One on a branch is a job's or a person's: leave it. On the branch's head, use it; on another commit, drop `ux`
+     and `ui`, saying why.
+   - A detached one with no uncommitted changes (`git -C .worktrees/<n> status --porcelain` prints nothing) is left
+     from an earlier branch review that was stopped: remove it with `git worktree remove .worktrees/<n>`, add yours,
+     and say so.
+   - With uncommitted changes, leave it, and drop `ux` and `ui`: the shots would show changes this review doesn't
+     cover. Tell the person it's there.
 2. `ui`: `dotnet run factory/bin/shoot.cs -- <n>`. `NONE` means no page changed: drop `ui`. A refusal: report it as the
    UI review's answer and drop `ui`.
 3. `ux`: start the preview host in the background on the UX port, as `/workshop` section 6 step 4 does, and wait until
