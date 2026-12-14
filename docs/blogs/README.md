@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-14 | [feat(workshop): Keep a go-ahead until the job escalates again, so a failed check doesn't need a second one](2026-12-14-pr-147-feat-workshop-keep-a-go-ahead-until-the-job-escalates-again-so-a-failed-check-doesn-t-need-a-second-one.md) | release,automation |
 | 2026-12-14 | [fix(gate): Give each target's tool manifest ReportGenerator, and name it when Gate.NoCoverage is missing it](2026-12-14-pr-145-fix-gate-give-each-target-s-tool-manifest-reportgenerator-and-name-it-when-gate-nocoverage-is-missing-it.md) | release,automation |
 | 2026-12-14 | [feat(ci): Own each repository's ci.yml from templates/, configured by factory/config.json's ci section](2026-12-14-pr-142-feat-ci-own-each-repository-s-ci-yml-from-templates-configured-by-factory-config-json-s-ci-section.md) | release,automation |
 | 2026-12-14 | [fix(ci): Count docs/README.md as a release's own file, so a release blog PR runs only the lints](2026-12-14-pr-133-fix-ci-count-docs-readme-md-as-a-release-s-own-file-so-a-release-blog-pr-runs-only-the-lints.md) | release,automation |
