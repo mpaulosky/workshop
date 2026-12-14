@@ -14,7 +14,7 @@ namespace Workshop.Tests.Repository.Hooks;
 // .github/hooks/pre-push runs factory/checks.sh. A check that runs git in a temp folder with the hook's GIT_DIR still
 // set changes the repository itself: a git init there flips core.bare to true and breaks the main checkout. Each test
 // copies the real hook into a scratch repository, with a stand-in checks.sh, and pushes from a linked worktree, where
-// that happens.
+// that happens. The hook watches only the shared config and the checked-out branch, so other sessions can work on.
 public sealed class PrePushTests
 {
 	// What such a check does: git init in a temp folder, with the hook's GIT_DIR and GIT_INDEX_FILE inherited.
@@ -63,17 +63,36 @@ public sealed class PrePushTests
 	}
 
 	[Fact]
-	public async Task PrePush_ChecksThatAddABranch_RefusesThePush()
+	public async Task PrePush_ChecksThatCommitOnTheCheckedOutBranch_RefusesThePush()
 	{
 		// Arrange
-		string checks = "git branch stray";
+		string checks = "git commit -q --allow-empty -m stray";
 
 		// Act
 		PushResult result = await PushAsync(checks);
 
 		// Assert
 		result.ExitCode.Should().NotBe(0);
-		result.Output.Should().Contain("refs/heads/stray");
+		result.Output.Should().Contain("+ HEAD refs/heads/feature/1-test");
+	}
+
+	// Another session in the same repository, with its own environment: it moves main, tags, adds a branch with
+	// tracking config and a worktree while this push's checks run. None of that is the checks' doing.
+	[Fact]
+	public async Task PrePush_AnotherSessionChangingOtherBranchesTagsAndWorktrees_Pushes()
+	{
+		// Arrange
+		string checks = """
+			(unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE; cd "$SCRATCH/main" && git commit -q --allow-empty -m other &&
+				git tag v9 && git worktree add -q ../wt2 -b feature/2-other && git config branch.feature/2-other.remote origin)
+			""";
+
+		// Act
+		PushResult result = await PushAsync(checks);
+
+		// Assert
+		result.ExitCode.Should().Be(0, result.Output);
+		result.RemoteHasBranch.Should().BeTrue();
 	}
 
 	[Fact]
