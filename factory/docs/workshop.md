@@ -192,7 +192,9 @@ Every job is built test-first, and the gate and reviewers check that it was.
    `build.md` that they fail, with the failure output. Then it writes the code that makes them pass.
 3. The gate checks the commit order: in a `feature`, `change` or `fix` job, a first code change with no test commit
    before it fails the gate.
-4. The gate fails when line coverage of the files the job changed is under 80%.
+4. The gate fails when line coverage of the files the job changed is under 80%. `checks.sh` merges the coverage with
+   ReportGenerator from the tool manifest, which `apply.sh` adds; without it the gate fails with `Gate.NoCoverage`,
+   naming the missing tool.
 5. The code reviewer checks that each criterion has a test that would catch a regression, that no test was weakened,
    skipped or special-cased to pass, and that tests follow `.claude/rules/testing.md`.
 6. A bug fix starts with a test that reproduces the bug.

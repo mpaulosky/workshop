@@ -381,8 +381,13 @@ public sealed class GateTests : IDisposable
 	[Fact]
 	public async Task GateJobAsync_NoCoverageReportAfterPassingChecks_FailsAsNoCoverage()
 	{
-		// Arrange
+		// Arrange: ReportGenerator is in the manifest, so its absence isn't the cause.
 		File.Delete(CoveragePath);
+		Directory.CreateDirectory(Path.Combine(Worktree, ".config"));
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, ".config", "dotnet-tools.json"),
+			"""{ "tools": { "dotnet-reportgenerator-globaltool": { "commands": [ "reportgenerator" ] } } }""",
+			TestContext.Current.CancellationToken);
 
 		// Act
 		Outcome<GateRun> outcome = await GateAsync();
@@ -390,6 +395,31 @@ public sealed class GateTests : IDisposable
 		// Assert
 		outcome.Value!.Failures.Should().Equal(new GateFailure(
 			"Gate.NoCoverage", "checks.sh passed but wrote no TestResults/coverage/Cobertura.xml."));
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData(".config/dotnet-tools.json")]
+	[InlineData("dotnet-tools.json")]
+	public async Task GateJobAsync_NoCoverageReportAndNoReportGenerator_NamesTheMissingTool(string? manifest)
+	{
+		// Arrange: a manifest without ReportGenerator, or none, so checks.sh skipped the merged coverage.
+		File.Delete(CoveragePath);
+		if (manifest is not null)
+		{
+			string path = Path.Combine(Worktree, manifest);
+			Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+			await File.WriteAllTextAsync(
+				path, """{ "version": 1, "isRoot": true, "tools": {} }""", TestContext.Current.CancellationToken);
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		GateFailure failure = outcome.Value!.Failures.Should().ContainSingle().Subject;
+		failure.Code.Should().Be("Gate.NoCoverage");
+		failure.Message.Should().Contain("dotnet-reportgenerator-globaltool").And.Contain(".config/dotnet-tools.json");
 	}
 
 	[Fact]
