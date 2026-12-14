@@ -37,4 +37,22 @@ public static class DevelopmentRequests
 			? new CameraAnswer(404, string.Empty)
 			: null;
 	}
+
+	/// <summary>
+	///   Tells whether the camera catches <paramref name="url" />: the filter <c>shoot.cs</c> routes with.
+	/// </summary>
+	/// <param name="url">The request's address.</param>
+	/// <returns><c>true</c> when <see cref="AnswerFor" /> has an answer for it.</returns>
+	public static bool Routes(Uri url) => AnswerFor(url) is not null;
+
+	/// <summary>
+	///   Answers a caught request with what <see cref="AnswerFor" /> says, or lets the app answer it.
+	/// </summary>
+	/// <param name="route">The caught request.</param>
+	/// <returns>A task that completes once the request is answered or has gone on.</returns>
+	public static Task HandleAsync(ICameraRoute route)
+	{
+		ArgumentNullException.ThrowIfNull(route);
+		return AnswerFor(route.Url) is { } answer ? route.FulfillAsync(answer) : route.ContinueAsync();
+	}
 }
