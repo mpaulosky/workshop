@@ -168,6 +168,16 @@ jobs:
         with:
           global-json-file: ${{ runner.temp }}/target/global.json
 
+      # A target's build runs pnpm for its web assets, as its own CI sets it up: corepack installs the pnpm its
+      # package.json pins. Every target has one, so the step needn't look.
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Enable pnpm
+        run: corepack enable pnpm
+
       # target.sh takes the clone the step above made, so the SDK and the build are the same commit.
       - name: Reapply and build
         env:
