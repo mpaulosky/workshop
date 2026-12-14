@@ -102,4 +102,42 @@ public sealed class CiPlanTests : IDisposable
 		outcome.ErrorCode.Should().Be("Ci.NoTag");
 		outcome.Message.Should().Contain("versions.txt").And.Contain("Version=(\\d+)");
 	}
+
+	[Theory]
+	[InlineData("1.0 attacker/img:latest")]
+	[InlineData("1.0\nsetup=true")]
+	[InlineData("-1.0")]
+	public void For_TagThatIsNoDockerTag_FailsWithCiBadTag(string tag)
+	{
+		// Arrange
+		File.WriteAllText(Path.Combine(_root.Path, "v.txt"), $"Version = \"{tag}\"\n");
+		CiSettings ci = new(PrePull: [new PrePullImage("app:{tag}", new ImageTag("v.txt", "Version = \"([^\"]+)\""))]);
+
+		// Act
+		Outcome<CiPlan> outcome = CiPlan.For(_root.Path, ci);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Ci.BadTag");
+		outcome.Message.Should().Contain("v.txt");
+	}
+
+	[Theory]
+	[InlineData("link.txt")]
+	[InlineData("linked/v.txt")]
+	public void For_TagFileThroughASymlink_FailsWithCiNoTagFile(string file)
+	{
+		// Arrange
+		using TempDirectory outside = new();
+		File.WriteAllText(Path.Combine(outside.Path, "v.txt"), "Version = \"1.0\"\n");
+		File.CreateSymbolicLink(Path.Combine(_root.Path, "link.txt"), Path.Combine(outside.Path, "v.txt"));
+		Directory.CreateSymbolicLink(Path.Combine(_root.Path, "linked"), outside.Path);
+		CiSettings ci = new(PrePull: [new PrePullImage("app:{tag}", new ImageTag(file, "Version = \"([^\"]+)\""))]);
+
+		// Act
+		Outcome<CiPlan> outcome = CiPlan.For(_root.Path, ci);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Ci.NoTagFile");
+		outcome.Message.Should().Contain("link");
+	}
 }
