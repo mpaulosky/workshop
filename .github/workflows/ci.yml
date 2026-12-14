@@ -129,19 +129,9 @@ jobs:
             echo "reapplied=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          mapfile -t owned < <(grep -v '^\s*\(#\|$\)' owned.txt)
-          owned+=(owned.txt retired.txt templates/ apply.sh reapply.sh tests/target.sh .github/workflows/ci.yml)
-          # Every path, old and new, of a renamed file, and a failed diff fails the step.
+          # Every path, old and new, of a renamed file; a failed diff fails the step.
           changed="$(git diff --no-renames --name-only "$BASE" HEAD)"
-          reapplied=false
-          while IFS= read -r file; do
-            for path in "${owned[@]}"; do
-              if [[ "$file" == "$path" || ( "$path" == */ && "$file" == "$path"* ) ]]; then
-                echo "$file is reapplied"
-                reapplied=true
-              fi
-            done
-          done <<< "$changed"
+          if tests/reapplied.sh <<< "$changed"; then reapplied=true; else reapplied=false; fi
           echo "reapplied=$reapplied" >> "$GITHUB_OUTPUT"
 
   # Reapplies the branch to each repository that applies the Workshop and builds it with its repository tests, so a
@@ -178,11 +168,11 @@ jobs:
         with:
           global-json-file: ${{ runner.temp }}/target/global.json
 
+      # target.sh takes the clone the step above made, so the SDK and the build are the same commit.
       - name: Reapply and build
         env:
           REPOSITORY: ${{ matrix.repository }}
         run: |
-          rm -rf "$RUNNER_TEMP/target"
           tests/target.sh "$REPOSITORY" "$RUNNER_TEMP/target"
 
   # The one required check for the targets: it passes when every target did, or when none had to run.

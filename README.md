@@ -25,6 +25,7 @@ Issue numbers in old commit messages point there.
 | `apply.sh`, `reapply.sh` | Apply the Workshop to a repository, or bring one up to this version |
 | `tests/apply.test.sh` | Their tests, on made-up repositories |
 | `tests/target.sh` | Reapplies this clone to a real repository that applies the Workshop and builds it, with its repository tests |
+| `tests/reapplied.sh` | Says whether a change touches what a reapply copies, so CI builds the targets only then |
 
 ## Applying it to a repository
 

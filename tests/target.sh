@@ -3,10 +3,11 @@
 # or owned.txt that breaks a target fails here before a Release, not in the target's reapply pull request:
 #   tests/target.sh <owner/repo> [<dir>]
 #
-# It clones the repository's main into <dir> (a new temporary folder by default), reapplies this clone onto a branch
-# there (reapply.sh --force, with no doctor), builds its .slnx and runs its Workshop.Tests.Repository, the target's
-# own tests that use the engine's API and its config. On a failure it names the repository and each compiler error,
-# as a GitHub annotation when it runs in Actions. The repository has to be public: it clones with no credentials.
+# It clones the repository's main into <dir> (a new temporary folder by default), or takes the clone already there,
+# reapplies this clone onto a branch in it (reapply.sh --force, with no doctor), builds its .slnx and runs its
+# Workshop.Tests.Repository, the target's own tests that use the engine's API and its config. It removes the clone's
+# origin first, so apply.sh makes no labels or settings on the real repository. On a failure it names the repository,
+# the step and each error line, as GitHub annotations when it runs in Actions. Cloning needs the repository public.
 set -euo pipefail
 
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,18 +19,23 @@ repo="$1"
 dir="${2:-$(mktemp -d)/target}"
 log="$(mktemp)"
 
-# Prints the repository and the step that failed, with each error line the step's output had, then exits 1.
+# Writes a line as an annotation when it runs in Actions. A target's output can't issue a workflow command through it.
+annotate() {
+	[[ "${GITHUB_ACTIONS:-}" == true ]] || return 0
+	local line="${2//::/: :}"
+	echo "::error title=$repo ($1)::${line//$'\n'/ }"
+}
+
+# Names the repository and the step that failed, with each error line the step's output had, then exits 1.
 fail() {
 	local step="$1" line
 	echo "tests/target.sh: $repo failed at $step" >&2
-	grep -E ': error [A-Z]+[0-9]+|error:|failed|refuse' "$log" | sed "s#$dir/##g" | sort -u | head -30 |
+	annotate "$step" "$repo failed at $step"
+	{ grep -E '^(apply|reapply)\.sh:|: error [A-Z]+[0-9]+|error:|failed|refuse' "$log" || true; } |
+		sed "s#$dir/##g" | sort -u | head -30 |
 		while IFS= read -r line; do
-			# A target's output can't issue a workflow command through the annotation.
-			line="${line//::/: :}"
-			echo "  $line" >&2
-			if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-				echo "::error title=$repo ($step)::${line//$'\n'/ }"
-			fi
+			echo "  ${line//::/: :}" >&2
+			annotate "$step" "$line"
 		done
 	exit 1
 }
@@ -48,22 +54,25 @@ run() {
 	}
 }
 
-run clone git clone -q --depth 1 "https://github.com/$repo.git" "$dir"
-# With no GitHub origin, apply.sh makes no labels or settings on the real repository, wherever gh is signed in.
-git -C "$dir" remote remove origin
-git -C "$dir" checkout -q -b workshop-target-check
+if [[ ! -d "$dir/.git" ]]; then
+	run clone git clone -q --depth 1 "https://github.com/$repo.git" "$dir"
+fi
 # From inside the clone, so the target's global.json picks the SDK, as it does in its own CI.
 cd "$dir"
 dir="$(pwd)"
+if git remote get-url origin >/dev/null 2>&1; then
+	git remote remove origin
+fi
+git checkout -q -b "workshop-target-check-$$"
 run reapply env WORKSHOP_NO_DOCTOR=1 "$source_dir/reapply.sh" --force .
 git add -A
 git -c user.name=workshop -c user.email=workshop@localhost commit -q -m "Reapply the Workshop" --allow-empty
 
 mapfile -t solutions < <(find . -maxdepth 1 -name '*.slnx' -printf '%f\n')
-((${#solutions[@]} == 1)) || {
-	echo "tests/target.sh: $repo has ${#solutions[@]} .slnx files at its root, not one" >&2
-	exit 1
-}
+if ((${#solutions[@]} != 1)); then
+	echo "error: $repo has ${#solutions[@]} .slnx files at its root, not one" >"$log"
+	fail solution
+fi
 run build dotnet build "${solutions[0]}"
 run "repository tests" dotnet test --project "factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj" \
 	--no-build
