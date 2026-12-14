@@ -98,6 +98,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.52](https://github.com/mpaulosky/workshop/releases/tag/v0.2.52) | 2026-12-14 | fix(shots): Shoot every page narrow, and unscroll sideways regions first | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-119-fix-shots-shoot-every-page-narrow-and-unscroll-sideways-regions-first.md) |
 | [v0.2.51](https://github.com/mpaulosky/workshop/releases/tag/v0.2.51) | 2026-12-14 | fix(hooks): Watch only the config and the checked-out branch before a push | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-117-fix-hooks-watch-only-the-config-and-the-checked-out-branch-before-a-push.md) |
 | [v0.2.50](https://github.com/mpaulosky/workshop/releases/tag/v0.2.50) | 2026-12-14 | fix(seed): Match config paths against git's files, and drop a missing skill | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-115-fix-seed-match-config-paths-against-git-s-files-and-drop-a-missing-skill.md) |
 | [v0.2.49](https://github.com/mpaulosky/workshop/releases/tag/v0.2.49) | 2026-12-14 | fix(gate): Leave the Workshop's own files out of the line-width rule | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-112-fix-gate-leave-the-workshop-s-own-files-out-of-the-line-width-rule.md) |
@@ -107,7 +108,6 @@ repository. A repository records the one it has applied.
 | [v0.2.45](https://github.com/mpaulosky/workshop/releases/tag/v0.2.45) | 2026-12-14 | feat(gate): Keep every gate run's report and name its failures in the history | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-102-feat-gate-keep-every-gate-run-s-report-and-name-its-failures-in-the-history.md) |
 | [v0.2.44](https://github.com/mpaulosky/workshop/releases/tag/v0.2.44) | 2026-12-13 | feat(routing): Add the UX and UI reviewers when a branch touches a uiPaths file | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-100-feat-routing-add-the-ux-and-ui-reviewers-when-a-branch-touches-a-uipaths-file.md) |
 | [v0.2.43](https://github.com/mpaulosky/workshop/releases/tag/v0.2.43) | 2026-12-13 | feat(approve): List an escalation's open risks apart from its follow-ups | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-98-feat-approve-list-an-escalation-s-open-risks-apart-from-its-follow-ups.md) |
-| [v0.2.42](https://github.com/mpaulosky/workshop/releases/tag/v0.2.42) | 2026-12-13 | feat(review): Check each fake's ignored inputs and each guarded call's caller in the code review | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-96-feat-review-check-each-fake-s-ignored-inputs-and-each-guarded-call-s-caller-in-the-code-review.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
