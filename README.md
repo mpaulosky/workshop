@@ -99,6 +99,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.60](https://github.com/mpaulosky/workshop/releases/tag/v0.2.60) | 2026-12-14 | feat(workshop): Keep a go-ahead until the job escalates again, so a failed check doesn't need a second one | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-147-feat-workshop-keep-a-go-ahead-until-the-job-escalates-again-so-a-failed-check-doesn-t-need-a-second-one.md) |
 | [v0.2.59](https://github.com/mpaulosky/workshop/releases/tag/v0.2.59) | 2026-12-14 | fix(gate): Give each target's tool manifest ReportGenerator, and name it when Gate.NoCoverage is missing it | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-145-fix-gate-give-each-target-s-tool-manifest-reportgenerator-and-name-it-when-gate-nocoverage-is-missing-it.md) |
 | [v0.2.58](https://github.com/mpaulosky/workshop/releases/tag/v0.2.58) | 2026-12-14 | feat(ci): Own each repository's ci.yml from templates/, configured by factory/config.json's ci section | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-142-feat-ci-own-each-repository-s-ci-yml-from-templates-configured-by-factory-config-json-s-ci-section.md) |
 | [v0.2.57](https://github.com/mpaulosky/workshop/releases/tag/v0.2.57) | 2026-12-14 | fix(ci): Count docs/README.md as a release's own file, so a release blog PR runs only the lints | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-133-fix-ci-count-docs-readme-md-as-a-release-s-own-file-so-a-release-blog-pr-runs-only-the-lints.md) |
@@ -108,7 +109,6 @@ repository. A repository records the one it has applied.
 | [v0.2.53](https://github.com/mpaulosky/workshop/releases/tag/v0.2.53) | 2026-12-14 | feat(skills): Add /branch-review to run the Workshop's reviewers on a person's branch | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-122-feat-skills-add-branch-review-to-run-the-workshop-s-reviewers-on-a-person-s-branch.md) |
 | [v0.2.52](https://github.com/mpaulosky/workshop/releases/tag/v0.2.52) | 2026-12-14 | fix(shots): Shoot every page narrow, and unscroll sideways regions first | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-119-fix-shots-shoot-every-page-narrow-and-unscroll-sideways-regions-first.md) |
 | [v0.2.51](https://github.com/mpaulosky/workshop/releases/tag/v0.2.51) | 2026-12-14 | fix(hooks): Watch only the config and the checked-out branch before a push | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-117-fix-hooks-watch-only-the-config-and-the-checked-out-branch-before-a-push.md) |
-| [v0.2.50](https://github.com/mpaulosky/workshop/releases/tag/v0.2.50) | 2026-12-14 | fix(seed): Match config paths against git's files, and drop a missing skill | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-115-fix-seed-match-config-paths-against-git-s-files-and-drop-a-missing-skill.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
