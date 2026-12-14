@@ -7,7 +7,7 @@ result=1
 while IFS= read -r file || [[ -n "$file" ]]; do
 	[[ -n "$file" ]] || continue
 	case "$file" in
-	README.md | docs/index.html) ;;
+	README.md | docs/README.md | docs/index.html) ;;
 	docs/blogs/*/*) exit 1 ;;
 	docs/blogs/*.md) ;;
 	*) exit 1 ;;
