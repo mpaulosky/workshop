@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-14 | [chore(checks): Lint Markdown before a push as CI does](2026-12-14-pr-103-chore-checks-lint-markdown-before-a-push-as-ci-does.md) | release,automation |
 | 2026-12-14 | [feat(gate): Keep every gate run's report and name its failures in the history](2026-12-14-pr-102-feat-gate-keep-every-gate-run-s-report-and-name-its-failures-in-the-history.md) | release,automation |
 | 2026-12-13 | [feat(routing): Add the UX and UI reviewers when a branch touches a uiPaths file](2026-12-13-pr-100-feat-routing-add-the-ux-and-ui-reviewers-when-a-branch-touches-a-uipaths-file.md) | release,automation |
 | 2026-12-13 | [feat(approve): List an escalation's open risks apart from its follow-ups](2026-12-13-pr-98-feat-approve-list-an-escalation-s-open-risks-apart-from-its-follow-ups.md) | release,automation |
