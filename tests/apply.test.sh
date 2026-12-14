@@ -159,6 +159,7 @@ while IFS= read -r pattern; do
 done < <(jq -r '.protectedPaths[] | select(startswith("**/") | not)' "$config")
 equals "workshop.json records the commit" "$(git -C "$source_dir" rev-parse HEAD)" "$(jq -r '.commit' "$target/factory/workshop.json")"
 check "workshop.json records a version" test -n "$(jq -r '.version // empty' "$target/factory/workshop.json")"
+equals "workshop.json records owned.txt's list" "$(grep -v '^\s*\(#\|$\)' "$source_dir/owned.txt" | jq -R . | jq -sc .)" "$(jq -c '.owned' "$target/factory/workshop.json")"
 for owned in factory/bin/job.cs factory/src/Workshop/Workshop.csproj factory/checks.sh factory/.editorconfig \
 	.claude/agents/workshop-builder.md .claude/skills/workshop/SKILL.md \
 	factory/tests/Workshop.Tests.Repository/Agents/AgentFilesTests.cs \

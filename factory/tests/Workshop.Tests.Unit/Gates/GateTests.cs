@@ -999,6 +999,30 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task LongLinesAsync_LongLinesInOwnedFiles_AreLeftOutAsGateJobAsyncLeavesThem()
+	{
+		// Arrange
+		Gate sut = new(
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon),
+			ownedFiles: ["factory/src/", ".github/scripts/ReleasePost.cs"]);
+		Added(
+			new AddedLine("factory/src/Workshop/Gates/Gate.cs", 1, new string('x', 200)),
+			new AddedLine(".github/scripts/ReleasePost.cs", 2, new string('x', 200)),
+			new AddedLine("src/UI/A.cs", 7, new string('x', 121)));
+		GateFailure expected = new(
+			"Gate.LongLine", "These added lines are over 120 columns, counting a tab as 2: src/UI/A.cs:7 (121).");
+
+		// Act
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		Outcome<IReadOnlyList<GateFailure>> longLines = await sut.LongLinesAsync(Worktree, cancellationToken);
+		Outcome<GateRun> gated = await sut.GateJobAsync(Issue, merge: false, push: false, cancellationToken);
+
+		// Assert
+		longLines.Value.Should().Equal(expected);
+		gated.Value!.Failures.Where(failure => failure.Code == "Gate.LongLine").Should().Equal(expected);
+	}
+
+	[Fact]
 	public async Task LongLinesAsync_DirtyWorktree_StillJudgesTheCommittedLines()
 	{
 		// Arrange
