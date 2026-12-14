@@ -107,8 +107,8 @@ only adds; what it can't make, the doctor lists with what to do. Why each is the
 3. **Squash merging and auto-merge**: `job.cs merge` squash-merges, and the reapply pull requests (below) merge
    themselves.
 4. **The pre-push hook**: `core.hooksPath` set to `.github/hooks` in each clone, so a push runs `factory/checks.sh`.
-   `gate.cs` pushes through it too. It also refuses the push when the checks changed the repository itself (its config,
-   branches, tags or worktrees), and lists what changed. `--fix` sets it only where it's unset.
+   `gate.cs` skips it, having just run the same checks. It also refuses the push when the checks changed the
+   repository itself (its config, or the branch checked out), and lists what changed. `--fix` sets it only where it's unset.
 5. **CodeQL**: `codeql.yml` scans C# and the workflows, so CodeQL's default setup must be off, or GitHub refuses its
    uploads.
 
