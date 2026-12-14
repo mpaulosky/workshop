@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-14 | [fix(hooks): Watch only the config and the checked-out branch before a push](2026-12-14-pr-117-fix-hooks-watch-only-the-config-and-the-checked-out-branch-before-a-push.md) | release,automation |
 | 2026-12-14 | [fix(seed): Match config paths against git's files, and drop a missing skill](2026-12-14-pr-115-fix-seed-match-config-paths-against-git-s-files-and-drop-a-missing-skill.md) | release,automation |
 | 2026-12-14 | [fix(gate): Leave the Workshop's own files out of the line-width rule](2026-12-14-pr-112-fix-gate-leave-the-workshop-s-own-files-out-of-the-line-width-rule.md) | release,automation |
 | 2026-12-14 | [feat(jobs): Let a person reject an escalated job](2026-12-14-pr-110-feat-jobs-let-a-person-reject-an-escalated-job.md) | release,automation |
