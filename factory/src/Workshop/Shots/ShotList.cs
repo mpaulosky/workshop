@@ -10,8 +10,8 @@
 namespace Workshop.Shots;
 
 /// <summary>
-///   Every screenshot a job needs: each page in Light and Dark and in each Palette, and for each page the repository
-///   names also the failed-change and reload-failure alerts, which only a click brings up, on a wide and a narrow screen.
+///   Every screenshot a job needs: each page in Light and Dark and in each Palette on a wide and a narrow screen, and
+///   for each page the repository names also the failed-change and reload-failure alerts, which only a click brings up.
 /// </summary>
 public static class ShotList
 {
@@ -39,7 +39,8 @@ public static class ShotList
 			.. from route in routes
 			from theme in Themes
 			from palette in palettes
-			select new Shot(route, theme, palette, $"{Slug(route)}-{theme}-{palette}.png"),
+			from screen in Screens
+			select new Shot(route, theme, palette, $"{Slug(route)}{screen.Suffix}-{theme}-{palette}.png", screen.Width),
 			.. from route in routes.Where(alertRoutes.Contains)
 			from state in UsersStates
 			from theme in Themes

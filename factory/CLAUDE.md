@@ -60,11 +60,13 @@
   UI port (`browser` in `factory/config.json`: each
   job gets `portBase + portStride * issue`, plus 0 for the builder, 1 for UX and 2 for UI) and shoots each changed page,
   each page that uses a changed component, and the pages of a feature whose other files changed (the home page when none
-  does), in Light and Dark and each configured Palette to `factory/jobs/<issue>/shots/`. Pages are the Razor files under
-  `pagesFolder`, and slices the folders under `featuresFolder`. For each page in `alertRoutes` it also clicks through to
-  the failed-change and reload-failure alerts and shoots each wide and narrow. Playwright installs its own
-  Chromium on first use; where it can't download one, set `WORKSHOP_CHROMIUM` to a Chromium on the machine. Playwright
-  for .NET needs reflection-based JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.
+  does), in Light and Dark and each configured Palette, wide (1280 px) and narrow (390 px), to
+  `factory/jobs/<issue>/shots/`. Pages are the Razor files under `pagesFolder`, and slices the folders under
+  `featuresFolder`. For each page in `alertRoutes` it also clicks through to the failed-change and reload-failure
+  alerts and shoots each wide and narrow. Before each shot it scrolls the page and every sideways region back to the
+  start, since a click leaves a narrow table scrolled to its button. Playwright installs its own Chromium on first
+  use; where it can't download one, set `WORKSHOP_CHROMIUM` to a Chromium on the machine. Playwright for .NET needs
+  reflection-based JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.
 - `cost.cs` prices the transcripts of the agent runs `/workshop` named `#<issue> <role>`, found under Claude Code's
   `projects/<repo path with every non-alphanumeric as ->/*/subagents/` (in `CLAUDE_CONFIG_DIR`, or `~/.claude`), with
   `prices` in `factory/config.json`. A model with no price counts as $0 and is listed as `UNPRICED`; add it there.
