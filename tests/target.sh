@@ -68,12 +68,9 @@ run reapply env WORKSHOP_NO_DOCTOR=1 "$source_dir/reapply.sh" --force .
 git add -A
 git -c user.name=workshop -c user.email=workshop@localhost commit -q -m "Reapply the Workshop" --allow-empty
 
+# apply.sh refused at the reapply unless the root has exactly one .slnx.
 mapfile -t solutions < <(find . -maxdepth 1 -name '*.slnx' -printf '%f\n')
-if ((${#solutions[@]} != 1)); then
-	echo "error: $repo has ${#solutions[@]} .slnx files at its root, not one" >"$log"
-	fail solution
-fi
 run build dotnet build "${solutions[0]}"
-run "repository tests" dotnet test --project "factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj" \
-	--no-build
+tests="factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj"
+run "repository tests" dotnet test --project "$tests" --no-build
 echo "==> $repo: builds and passes its repository tests with this Workshop"

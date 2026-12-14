@@ -787,8 +787,6 @@ out="$(run_checks)" || fail "passing tests pass the checks:"$'\n'"${out: -3000}"
 equals "reruns nothing when the tests pass" "" "$(cat "$work/rerun.log")"
 rm "$work/tests-pass"
 
-# --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
-
 # --- tests/reapplied.sh: what makes CI build the targets --------------------------------------------------------------
 
 reapplied() { printf '%s\n' "$@" | "$source_dir/tests/reapplied.sh" >/dev/null && echo yes || echo no; }
@@ -820,7 +818,10 @@ else
 fi
 equals "target.sh removes the clone's origin" "" "$(git -C "$target" remote)"
 equals "target.sh calls no gh on the target's repository" "" "$(cat "$work/gh.log")"
-refused "target.sh refuses a repository that isn't owner/repo" "usage:" "$source_dir/tests/target.sh" "acme/Demo; rm -rf ~"
+refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
+	"$source_dir/tests/target.sh" "acme/Demo; rm -rf ~"
+
+# --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
 
 if [[ "$full" == true ]]; then
 	dir="$work/full"
