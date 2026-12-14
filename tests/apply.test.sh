@@ -607,6 +607,18 @@ out="$(apply "$target")"
 equals "no GitHub origin: calls no gh" "" "$(cat "$work/gh.log")"
 contains "no GitHub origin: leaves the labels for a person" "gh label create manual-run" "$out"
 
+# --- release-docs-only.sh: a release blog pull request runs only the lints --------------------------------------------
+
+docs_only() { printf '%s\n' "$@" | bash "$source_dir/factory/release-docs-only.sh" && echo 0 || echo $?; }
+
+# The files a Release writes: the Releases table in both READMEs, the blog's index and one post, and the Pages site.
+equals "docs only: a release's files" "0" \
+	"$(docs_only README.md docs/README.md docs/blogs/README.md docs/blogs/2026-12-14-pr-1-fix.md docs/index.html)"
+equals "docs only: a code file too" "1" "$(docs_only README.md docs/README.md src/App/App.cs)"
+equals "docs only: another docs file" "1" "$(docs_only docs/CODING_STANDARDS.md)"
+equals "docs only: a file in a folder under the blog" "1" "$(docs_only docs/blogs/img/a.png)"
+equals "docs only: no files" "1" "$(docs_only)"
+
 # --- checks.sh reruns a failed test once ---------------------------------------------------------------------------
 
 # A fake dotnet for these runs only: the solution lists one test project, and the steps before the tests pass. A test
