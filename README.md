@@ -98,6 +98,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.54](https://github.com/mpaulosky/workshop/releases/tag/v0.2.54) | 2026-12-14 | fix(skills): Replace a stopped branch review's worktree, and skip shots of uncommitted changes | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-124-fix-skills-replace-a-stopped-branch-review-s-worktree-and-skip-shots-of-uncommitted-changes.md) |
 | [v0.2.53](https://github.com/mpaulosky/workshop/releases/tag/v0.2.53) | 2026-12-14 | feat(skills): Add /branch-review to run the Workshop's reviewers on a person's branch | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-122-feat-skills-add-branch-review-to-run-the-workshop-s-reviewers-on-a-person-s-branch.md) |
 | [v0.2.52](https://github.com/mpaulosky/workshop/releases/tag/v0.2.52) | 2026-12-14 | fix(shots): Shoot every page narrow, and unscroll sideways regions first | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-119-fix-shots-shoot-every-page-narrow-and-unscroll-sideways-regions-first.md) |
 | [v0.2.51](https://github.com/mpaulosky/workshop/releases/tag/v0.2.51) | 2026-12-14 | fix(hooks): Watch only the config and the checked-out branch before a push | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-117-fix-hooks-watch-only-the-config-and-the-checked-out-branch-before-a-push.md) |
@@ -107,7 +108,6 @@ repository. A repository records the one it has applied.
 | [v0.2.47](https://github.com/mpaulosky/workshop/releases/tag/v0.2.47) | 2026-12-14 | fix(gate): Push a gated branch without rerunning the pre-push hook | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-106-fix-gate-push-a-gated-branch-without-rerunning-the-pre-push-hook.md) |
 | [v0.2.46](https://github.com/mpaulosky/workshop/releases/tag/v0.2.46) | 2026-12-14 | chore(checks): Lint Markdown before a push as CI does | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-103-chore-checks-lint-markdown-before-a-push-as-ci-does.md) |
 | [v0.2.45](https://github.com/mpaulosky/workshop/releases/tag/v0.2.45) | 2026-12-14 | feat(gate): Keep every gate run's report and name its failures in the history | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-102-feat-gate-keep-every-gate-run-s-report-and-name-its-failures-in-the-history.md) |
-| [v0.2.44](https://github.com/mpaulosky/workshop/releases/tag/v0.2.44) | 2026-12-13 | feat(routing): Add the UX and UI reviewers when a branch touches a uiPaths file | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-100-feat-routing-add-the-ux-and-ui-reviewers-when-a-branch-touches-a-uipaths-file.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
