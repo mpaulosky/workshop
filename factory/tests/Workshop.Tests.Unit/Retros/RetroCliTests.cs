@@ -142,6 +142,42 @@ public sealed class RetroCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_EscalatedJobsAPersonDropped_ListsWhyUnderDropped()
+	{
+		// Arrange
+		Job(1, "fix", (JobStage.Build, JobStage.Escalated, "spec blocked"),
+			(JobStage.Escalated, JobStage.Rejected, "replaced by #3"));
+		Job(2, "feature", (JobStage.Intake, JobStage.Rejected, null));
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		string[] lines = Lines();
+		lines.Should().ContainInOrder(
+			"## How jobs ended",
+			"- Rejected: 2 (feature 1, fix 1)",
+			"## Escalations",
+			"- spec blocked: 1 (#1)",
+			"### Dropped by a person",
+			"- replaced by #3: 1 (#1)");
+		lines.Should().NotContain("- (no note): 1 (#2)");
+	}
+
+	[Fact]
+	public async Task RunAsync_EscalationsNoneDropped_LeavesOutTheDroppedHeading()
+	{
+		// Arrange
+		Job(1, "fix", (JobStage.Build, JobStage.Escalated, "spec blocked"));
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		Lines().Should().NotContain("### Dropped by a person");
+	}
+
+	[Fact]
 	public async Task RunAsync_EscalationWithRisks_ListsEachUnderItsJobAndRound()
 	{
 		// Arrange

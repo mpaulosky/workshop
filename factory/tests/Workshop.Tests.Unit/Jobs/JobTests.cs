@@ -36,6 +36,7 @@ public class JobTests
 		{ JobStage.Approve, JobStage.Build },
 		{ JobStage.Escalated, JobStage.Build },
 		{ JobStage.Escalated, JobStage.Approve },
+		{ JobStage.Escalated, JobStage.Rejected },
 	};
 
 	public static TheoryData<JobStage, JobStage> IllegalMoves => new()

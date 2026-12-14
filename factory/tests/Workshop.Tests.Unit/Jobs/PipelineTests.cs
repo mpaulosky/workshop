@@ -254,6 +254,40 @@ public sealed class PipelineTests : IDisposable
 	}
 
 	[Fact]
+	public async Task MoveAsync_EscalatedJobToRejected_EndsItAndClearsItsLabel()
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "replaced by #43", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value.Should().BeEquivalentTo(new { Stage = JobStage.Rejected, IsActive = false });
+		moved.Value!.History[^1].Note.Should().Be("replaced by #43");
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>());
+		await _issues.DidNotReceiveWithAnyArgs().AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("  ")]
+	public async Task MoveAsync_EscalatedJobToRejectedWithoutANote_IsRefusedAndStaysEscalated(string? note)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Rejected, note, TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.NoteRequired");
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Escalated });
+		_issues.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Fact]
 	public async Task MoveAsync_BetweenWorkingStages_LeavesTheLabelsAlone()
 	{
 		// Arrange
