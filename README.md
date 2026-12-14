@@ -18,7 +18,8 @@ Issue numbers in old commit messages point there.
 | `.claude/skills/workshop/`, `.claude/skills/triage/`, `.claude/skills/quality-review/`, `.claude/skills/branch-review/` | The `/workshop` orchestrator, `/triage`, `/quality-review` and `/branch-review` |
 | `factory/checks.sh` | The Checks, read from the repository's `.slnx` each run |
 | `.github/workflows/release.yml`, `backfill-blog-posts.yml`, `codeql.yml`, `workshop-update.yml`, `.github/scripts/`, `.github/hooks/pre-push` | The CI process every repository runs the same: a Release and blog post per merge, CodeQL, a daily check that opens the reapply of a newer Workshop, and the hook that runs the Checks before a push. This repository runs them too |
-| `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md`, its `ci.yml` and `dependabot.yml`, and its linters' settings |
+| `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md`, its `dependabot.yml`, and its linters' settings |
+| `templates/` | Owned files this repository runs its own way, copied to the same path in a repository on every apply: the `ci.yml` every repository's Checks run, which reads what each one needs from the `ci` section of its `factory/config.json` |
 | `owned.txt`, `retired.txt` | The files `apply.sh` copies over a repository's on every apply, and the single files it once owned, which it removes |
 | `ADOPTING.md` | How to apply the Workshop to a repository and keep it current |
 | `apply.sh`, `reapply.sh` | Apply the Workshop to a repository, or bring one up to this version |

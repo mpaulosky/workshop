@@ -21,7 +21,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
   NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
-  # The linters the seeded ci.yml pins, since apply.sh's full test runs a target's checks.sh with them.
+  # The linters templates/'s ci.yml pins, since apply.sh's full test runs a target's checks.sh with them.
   SHFMT_VERSION: "3.14.1"
   SHFMT_SHA256: 76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf
   ACTIONLINT_VERSION: "1.7.12"
@@ -78,7 +78,7 @@ jobs:
         run: git ls-files -z '*.md' ':!docs/blogs/**' | xargs -0 pnpm dlx markdownlint-cli2@0.24.2
 
       # shellcheck comes with the runner; shfmt doesn't.
-      # The linters a target's checks.sh needs, as the seeded ci.yml installs them. shellcheck comes with the runner.
+      # The linters a target's checks.sh needs, as templates/'s ci.yml installs them. shellcheck comes with the runner.
       - name: Install linters
         run: |
           pipx install yamllint==1.38.0
