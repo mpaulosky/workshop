@@ -51,7 +51,8 @@ public sealed class OwnedFilesTests : IDisposable
 		owned.Should().Equal("factory/src/");
 	}
 
-	// A file another process holds open can't be read; it owns nothing rather than stopping the Gate.
+	// A file another process holds open can't be read; it owns nothing rather than stopping the Gate. On Linux .NET
+	// enforces FileShare.None with an advisory flock, which conflicts within one process too.
 	[Fact]
 	public void Load_FileThatCantBeRead_OwnsNothing()
 	{
