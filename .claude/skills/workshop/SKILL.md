@@ -38,7 +38,7 @@ The request: $ARGUMENTS
 - `factory/jobs/<issue>/` holds every file of a job. Write there only the files this skill names: `intake.json` (and
   `intake-<k>.json`), `spec.md`, `review.diff`, `review-<reviewer>.json`, `approval.json` and `feedback.md`. Each move
   back to Build files the ending Round's `review-*.json` and `approval.json` under `rounds/<round>/`, so the top-level
-  files are always this Round's.
+  files are always this Round's. `gate.cs` keeps a copy of each of its runs under `gates/<k>/`.
 - `gh api` fills `{owner}/{repo}` from the repository. Use it, not another repository.
 
 ## /workshop run
@@ -128,7 +128,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `main` moved under it. When that move is refused with `Job.ConflictsExhausted`, `job.cs move <n> escalated --note
    "conflicts with main again"` and stop.
 2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass.
-3. `FAIL`: `job.cs move <n> build --note "gate failed"` and go to step 4 with `gate.json`'s failures. When that move is
+3. `FAIL`: `job.cs move <n> build --note "gate failed: <codes>"`, with `<codes>` the codes of `gate.json`'s failures,
+   separated by commas (such as `Gate.ChecksFailed, Gate.LongLine`), and go to step 4 with those failures. When that move is
    refused with `Job.RoundsExhausted`, `job.cs move <n> escalated --note "gate still failing after the last round"` and
    stop.
 4. `PASS` then `PUSHED`: open a draft pull request unless the branch already has one (an open pull request whose
@@ -192,7 +193,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1 (escalate on
       `Job.ConflictsExhausted`).
    2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). A failure:
-      `job.cs move <n> build --note "merge gate failed"` and go to step 4.
+      `job.cs move <n> build --note "merge gate failed: <codes>"`, as in step 5.3, and go to step 4.
    3. `job.cs merge <n>`. While it refuses with `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait
       in the background for the pull request's checks, and run it again once the wait exits, for up to 30 minutes
       from the first try:

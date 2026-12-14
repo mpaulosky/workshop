@@ -16,8 +16,9 @@
   and the move from `Approve`: a pull request closed without merging doesn't count.
 - `gate.cs` runs the main checkout's `checks.sh --in .worktrees/<issue>`, so a job can't weaken its own checks, and
   writes `gate.json` and `gate.log` to `factory/jobs/<issue>/`, with `gate.md`, a copy of the run's
-  `TestResults/summary.md`, whenever the checks wrote one. It deletes an earlier `gate.json` and `gate.md` first. Only
-  `job.cs` moves a job. It also fails a branch whose first change to code comes before a commit to tests, that leaves a
+  `TestResults/summary.md`, whenever the checks wrote one. It deletes an earlier `gate.json` and `gate.md` first, and
+  keeps a copy of each run's three files in `gates/<k>/`, numbered from 1, so a later run never hides an earlier
+  failure. Only `job.cs` moves a job. It also fails a branch whose first change to code comes before a commit to tests, that leaves a
   changed code file under 80% line coverage, or that runs fewer tests than `main` did where the branch starts
   (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). It fails a committed `*.received.*` snapshot, and a
   changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the branch adds that's
