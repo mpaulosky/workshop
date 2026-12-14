@@ -151,6 +151,22 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
+	public void Render_JobWithAGoAhead_SaysItMergesWhenGreen()
+	{
+		// Arrange
+		Job escalated = Reached(Job.Start(42, "Rotate the release token", JobTrack.Manual), JobStage.Escalated);
+		Job held = escalated.MoveTo(JobStage.Approve, 3, s_start, "go ahead", goAhead: true).Value!;
+		Job other = Reached(Job.Start(7, "Add User search"), JobStage.Approve);
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(held), Dashboard(other)], s_start, live: false);
+
+		// Assert
+		html.Should().Contain("""<span class="track">manual</span><span class="go-ahead">merge when green</span>""");
+		html.Split("class=\"go-ahead\"").Should().HaveCount(2, "only the job with a go-ahead says so");
+	}
+
+	[Fact]
 	public void Render_Answers_ShowTheGateAndEachReviewersVerdict()
 	{
 		// Arrange

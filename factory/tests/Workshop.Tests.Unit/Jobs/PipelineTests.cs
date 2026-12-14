@@ -288,6 +288,46 @@ public sealed class PipelineTests : IDisposable
 	}
 
 	[Fact]
+	public async Task MoveAsync_EscalatedJobToApproveWithAGoAhead_SavesTheGoAhead()
+	{
+		// Arrange
+		Save(Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Escalated, Round = 1 });
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Approve, "go-ahead from the maintainer", TestContext.Current.CancellationToken, goAhead: true);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Approve);
+		_pipeline.FindGoAhead(42).Value.Should().BeEquivalentTo(new { GoAhead = true, Note = "go-ahead from the maintainer" });
+	}
+
+	[Fact]
+	public void FindGoAhead_JobWithNone_IsRefusedWithNoGoAhead()
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Approve, Round = 1 });
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.NoGoAhead");
+	}
+
+	[Fact]
+	public void FindGoAhead_NoSuchJob_IsRefusedWithNotFound()
+	{
+		// Arrange
+
+		// Act
+		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.NotFound");
+	}
+
+	[Fact]
 	public async Task MoveAsync_BetweenWorkingStages_LeavesTheLabelsAlone()
 	{
 		// Arrange

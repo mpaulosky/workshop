@@ -61,6 +61,9 @@ public sealed class JobCliTests : IDisposable
 	[InlineData("merge", "42", "now")]
 	[InlineData("next", "7")]
 	[InlineData("queue", "all")]
+	[InlineData("go-ahead")]
+	[InlineData("go-ahead", "x")]
+	[InlineData("move", "42", "approve", "--note", "x", "--go-ahead")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange
@@ -167,6 +170,55 @@ public sealed class JobCliTests : IDisposable
 			Round = 2,
 			History = new[] { new { Conflict = true } },
 		});
+	}
+
+	[Theory]
+	[InlineData("move", "42", "approve", "--go-ahead")]
+	[InlineData("move", "42", "approve", "--go-ahead", "--note", "merge it when green")]
+	public async Task RunAsync_MoveToApproveWithAGoAhead_RecordsTheGoAhead(params string[] args)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Rotate the release token", JobStage.Escalated, 1, [], JobTrack.Manual));
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Approve,
+			History = new[] { new { GoAhead = true } },
+		});
+	}
+
+	[Fact]
+	public async Task RunAsync_GoAheadThatHolds_PrintsWhenAndWhyAndExitsZero()
+	{
+		// Arrange
+		JobEvent goAhead = new(JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: true);
+		_jobs.For(42).WriteJob(new Job(42, "Rotate the release token", JobStage.Approve, 1, [goAhead], JobTrack.Manual));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["go-ahead", "42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Trim().Should().Be($"HOLDS {FixedTime.Noon:O} merge it when green");
+	}
+
+	[Fact]
+	public async Task RunAsync_GoAheadThatDoesntHold_IsRefusedWithNoGoAhead()
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Rotate the release token", JobStage.Approve, 1, [], JobTrack.Manual));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["go-ahead", "42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("Job.NoGoAhead: ");
 	}
 
 	[Theory]
