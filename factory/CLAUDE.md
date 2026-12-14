@@ -71,7 +71,9 @@
   alerts and shoots each wide and narrow, clicking the button `alerts.changeFailed` or `alerts.reloadFailed` names (a
   regular expression of its accessible name). An alert with no button isn't shot, and `WorkshopConfig` refuses
   `alertRoutes` with none. Before each shot it scrolls the page and every sideways region back to the
-  start, since a click leaves a narrow table scrolled to its button. Playwright installs its own Chromium on first
+  start, since a click leaves a narrow table scrolled to its button. It answers the requests a page makes only in
+  Development (`DevelopmentRequests`, such as Blazor's hot-reload settings) with an empty 404, since the browser never
+  finishes them and a page would never reach network idle. Playwright installs its own Chromium on first
   use; where it can't download one, set `WORKSHOP_CHROMIUM` to a Chromium on the machine. Playwright for .NET needs
   reflection-based JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.
 - `cost.cs` prices the transcripts of the agent runs `/workshop` named `#<issue> <role>`, found under Claude Code's
