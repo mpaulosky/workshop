@@ -205,14 +205,25 @@ public sealed record WorkshopConfig(
 			return "browser needs palettes: one or more lowercase names, such as blue";
 		}
 
-		return browser.Preview is not { } preview
-			|| (!string.IsNullOrWhiteSpace(preview.Project)
-				&& preview.PagesFolder is not null
-				&& AreFolders([preview.PagesFolder])
-				&& (preview.FeaturesFolder is null || AreFolders([preview.FeaturesFolder]))
-				&& preview.Alerts.All(route => route is { Length: > 0 } && route[0] == '/'))
-			? null
-			: "browser.preview needs project, pagesFolder (ending in /), and featuresFolder ending in / and alertRoutes "
+		if (browser.Preview is not { } preview)
+		{
+			return null;
+		}
+
+		if (string.IsNullOrWhiteSpace(preview.Project)
+			|| preview.PagesFolder is null
+			|| !AreFolders([preview.PagesFolder])
+			|| (preview.FeaturesFolder is not null && !AreFolders([preview.FeaturesFolder]))
+			|| !preview.AlertPages.All(route => route is { Length: > 0 } && route[0] == '/'))
+		{
+			return "browser.preview needs project, pagesFolder (ending in /), and featuresFolder ending in / and alertRoutes "
 				+ "starting with / when they're given";
+		}
+
+		// The buttons are the repository's own, so a page with alerts and no button to bring one up can't be shot.
+		return preview.AlertPages.Count == 0 || preview.Clicks.IsValid()
+			? null
+			: "browser.preview with alertRoutes needs alerts: changeFailed or reloadFailed, or both, each the name of the "
+				+ "button that brings that alert up, as a regular expression";
 	}
 }

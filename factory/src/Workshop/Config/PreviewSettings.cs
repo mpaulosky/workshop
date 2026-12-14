@@ -25,12 +25,19 @@ namespace Workshop.Config;
 ///   The pages whose failed-change and reload-failure alerts are clicked through to and shot, wide and narrow. Left
 ///   out, none.
 /// </param>
+/// <param name="Alerts">
+///   The buttons that bring up each alert on those pages. Required with <paramref name="AlertRoutes" />.
+/// </param>
 public sealed record PreviewSettings(
 	string Project,
 	string PagesFolder,
 	string? FeaturesFolder = null,
-	IReadOnlyList<string>? AlertRoutes = null)
+	IReadOnlyList<string>? AlertRoutes = null,
+	AlertClicks? Alerts = null)
 {
 	/// <summary>The pages with alerts to shoot: <see cref="AlertRoutes" />, or none when it's left out.</summary>
-	public IReadOnlyList<string> Alerts => AlertRoutes ?? [];
+	public IReadOnlyList<string> AlertPages => AlertRoutes ?? [];
+
+	/// <summary>The buttons that bring up the alerts: <see cref="Alerts" />, or none when it's left out.</summary>
+	public AlertClicks Clicks => Alerts ?? new AlertClicks();
 }

@@ -208,9 +208,11 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 				string.Create(CultureInfo.InvariantCulture, $"{page} answered {response?.Status.ToString(CultureInfo.InvariantCulture) ?? "nothing"}."));
 		}
 
-		if (shot.State is { } state && !await BringUpAlertAsync(tab, state).ConfigureAwait(false))
+		if (shot is { State: { } state, Click: { } click } && !await BringUpAlertAsync(tab, click).ConfigureAwait(false))
 		{
-			return Outcome<bool>.Fail("Shoot.Failed", $"{page} showed no {state} alert after a click on a preview User's Role.");
+			return Outcome<bool>.Fail(
+				"Shoot.Failed",
+				$"{page} showed no {state} alert after a click on the button named {click} (browser.preview.alerts).");
 		}
 
 		// A click scrolls the page, which would leave the sticky header over the middle of it, and scrolls a sideways
@@ -222,21 +224,14 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 		return Outcome<bool>.Ok(true);
 	}
 
-	// The preview host's made-up Users (PreviewManagementApi): a Role change to the change-fails User is refused, and one to
-	// the reload-fails User saves, with the list load after it failing once. The latter's button says Assign or Remove
-	// depending on what an earlier shot left, and either one will do. A click before the page turns interactive does
-	// nothing, so it's repeated until the alert shows.
-	private static async Task<bool> BringUpAlertAsync(IPage tab, string state)
+	// Clicks the button the repository's config names for the alert (browser.preview.alerts), which its preview host's
+	// made-up data makes fail. A click before the page turns interactive does nothing, so it's repeated until the alert
+	// shows.
+	private static async Task<bool> BringUpAlertAsync(IPage tab, string click)
 	{
-		string name = state switch
-		{
-			Shot.ChangeFailed => "^Assign Editor to Margaret Hamilton$",
-			Shot.ReloadFailed => "^(Assign Editor to|Remove Editor from) Katherine Johnson$",
-			_ => throw new InvalidOperationException($"No click brings up the {state} state."),
-		};
 		ILocator button = tab.GetByRole(AriaRole.Button, new PageGetByRoleOptions
 		{
-			NameRegex = new Regex(name, RegexOptions.None, TimeSpan.FromSeconds(1)),
+			NameRegex = new Regex(click, RegexOptions.None, TimeSpan.FromSeconds(1)),
 		});
 		ILocator alert = tab.GetByRole(AriaRole.Alert);
 		for (int attempt = 0; attempt < 5; attempt++)
