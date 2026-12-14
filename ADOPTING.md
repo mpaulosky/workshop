@@ -46,9 +46,9 @@ with the doctor's first report.
 `factory/bin/doctor.cs` checks what the Workshop needs beyond its files, one line each: the config and `humanPaths`, a
 job named `Checks`, the lock file, the seeds still holding their `<!-- Seeded by` comment, the clone's pre-push hook and
 test baseline, and on GitHub the labels, squash merging and auto-merge, `main`'s rules, CodeQL's default setup and the
-secrets (`RELEASE_PR_PAT`, and `TEST_ENV` when a workflow uses it). Each is `ok`, `MISSING` with what to do, `UNKNOWN`
-when the token may not read it, or `skipped`. Run it in the target as often as you like; it exits 1 while anything is
-missing:
+secrets (`RELEASE_PR_PAT`, and `TEST_ENV` when the `ci` section's `testEnv` is `true`, or with no `ci` section when a
+workflow uses it). Each is `ok`, `MISSING` with what to do, `UNKNOWN` when the token may not read it, or `skipped`. Run
+it in the target as often as you like; it exits 1 while anything is missing:
 
 ```bash
 dotnet run factory/bin/doctor.cs            # report
@@ -69,13 +69,12 @@ one's `<!-- Seeded by` comment when it's done: until then the doctor lists it as
 
 | File | What to fill in |
 | --- | --- |
-| `factory/config.json` | `humanPaths`: the security-critical files, whose change escalates a job to a person. Start small. `protectedPaths`: anything else only a person changes. `uiPaths`: the components, layouts and styles a person sees, whose change adds the UX and UI reviewers whatever intake said. `labels.exclusive`: labels that keep an issue out of the queue, such as another tool's. `dashboard.port`: a port no other repository's board uses. `browser`: below. |
+| `factory/config.json` | `humanPaths`: the security-critical files, whose change escalates a job to a person. Start small. `protectedPaths`: anything else only a person changes. `uiPaths`: the components, layouts and styles a person sees, whose change adds the UX and UI reviewers whatever intake said. `labels.exclusive`: labels that keep an issue out of the queue, such as another tool's. `dashboard.port`: a port no other repository's board uses. `ci`: what CI needs beyond the Workshop's `ci.yml` (below). `browser`: below. |
 | `factory/review.md` | What the agents check in this app: requests that are out of scope, its security rules, its preview host, its styling rules. |
 | `factory/triage.md` | How `/triage` and `/workshop` file issues here: title, labels, blockers. |
 | `CLAUDE.md`, `CONTEXT.md` | What the app is, its commands and gotchas, and its domain words. Keep the seeded Workshop sections. |
 | `docs/CODING_STANDARDS.md`, `.claude/rules/` | The coding rules, one file per subject, each with the `paths` it applies to. The agents read `.claude/rules/testing.md`. |
 | `factory/tests/Workshop.Tests.Repository/` | Tests of this repository's own config, agents and hooks. Add one for each rule a test can hold. |
-| `.github/workflows/ci.yml` | The one Checks job, running `factory/checks.sh --merge`. Its secrets (`TEST_ENV` in the `ci` environment, or delete both when the tests need none), its tools and services. Keep the job's name, `Checks`. |
 | `.github/dependabot.yml` | Each package ecosystem and folder Dependabot watches. |
 | `package.json`, `pnpm-workspace.yaml`, `.markdownlint-cli2.jsonc`, `.yamllint.yml` | The linters `checks.sh` runs, and their rules. Add `html-validate` to lint HTML. Run `pnpm install` after a change. |
 
@@ -118,12 +117,14 @@ What only a person does:
 
 1. **Secrets**: the `release` environment's `RELEASE_PR_PAT`, a fine-grained token for this repository with read and
    write access to contents, issues, pull requests and workflows, and `ANTHROPIC_API_KEY` if you want each release
-   post's AI summary; the `ci` environment's `TEST_ENV` when `ci.yml` uses it. Set them by hand, or with `/add-secrets`
-   where you have that command, which also creates the environments. Without `RELEASE_PR_PAT` the blog pull request is
-   opened with `GITHUB_TOKEN`, which starts no CI, so it never merges. The same PAT lets `update-branches.yml` bring
-   each pull request with auto-merge armed up to date when `main` moves, and `workshop-update.yml` opens each reapply
-   of a newer Workshop with it. A token without issues can still open the reapply's issue but not label it, so the
-   workflow's run fails at its label step and names the missing access.
+   post's AI summary; the `ci` environment's `TEST_ENV` when the tests need settings (with `"testEnv": true` in the `ci`
+   section, and branch rules on `ci` allowing only `main` and `refs/pull/*/merge`, which GitHub doesn't add when it
+   creates the environment on the first run). Set them by hand, or with `/add-secrets` where you have that command,
+   which also creates the environments. Without `RELEASE_PR_PAT` the blog pull request is opened with `GITHUB_TOKEN`,
+   which starts no CI, so it never merges. The same PAT lets `update-branches.yml` bring each pull request with
+   auto-merge armed up to date when `main` moves, and `workshop-update.yml` opens each reapply of a newer Workshop with
+   it. A token without issues can still open the reapply's issue but not label it, so the workflow's run fails at its
+   label step and names the missing access.
 2. **The first Release**: each merge to `main` runs `release.yml` on its push, which tags the next `vX.Y.Z`, publishes
    a Release and opens a blog pull request (`docs/blogs/`) that merges itself. It releases every merged pull request
    owed one since the newest Release, so until there is one, a merge releases nothing. Start the first by hand, naming

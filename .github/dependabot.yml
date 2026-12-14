@@ -9,9 +9,12 @@
 version: 2
 updates:
 
-  # Maintain dependencies for GitHub Actions
+  # Maintain dependencies for GitHub Actions: this repository's, and the ci.yml in templates/ every repository runs,
+  # which Dependabot would miss outside .github/workflows/.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/templates/.github/workflows"
     target-branch: "main"
     schedule:
       interval: "weekly"

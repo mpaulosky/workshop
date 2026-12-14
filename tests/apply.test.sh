@@ -159,15 +159,20 @@ while IFS= read -r pattern; do
 done < <(jq -r '.protectedPaths[] | select(startswith("**/") | not)' "$config")
 equals "workshop.json records the commit" "$(git -C "$source_dir" rev-parse HEAD)" "$(jq -r '.commit' "$target/factory/workshop.json")"
 check "workshop.json records a version" test -n "$(jq -r '.version // empty' "$target/factory/workshop.json")"
-owned_list="$(grep -v '^\s*\(#\|$\)' "$source_dir/owned.txt" | jq -R . | jq -sc .)"
-equals "workshop.json records owned.txt's list" "$owned_list" "$(jq -c '.owned' "$target/factory/workshop.json")"
+owned_list="$({
+	grep -v '^\s*\(#\|$\)' "$source_dir/owned.txt"
+	git -C "$source_dir" ls-files templates | sed 's#^templates/##'
+} | jq -R . | jq -sc .)"
+equals "workshop.json records owned.txt's list and the templates" "$owned_list" "$(jq -c '.owned' "$target/factory/workshop.json")"
 for owned in factory/bin/job.cs factory/src/Workshop/Workshop.csproj factory/checks.sh factory/.editorconfig \
 	.claude/agents/workshop-builder.md .claude/skills/workshop/SKILL.md \
 	factory/tests/Workshop.Tests.Repository/Agents/AgentFilesTests.cs \
 	factory/tests/Workshop.Tests.Repository/Hooks/PrePushTests.cs; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
 done
-# The CI process: the parts every repository runs the same, owned; ci.yml and dependabot.yml, seeded below.
+# The CI process: the parts every repository runs the same, owned; dependabot.yml, seeded below. ci.yml comes from
+# templates/, since this repository's own CI is different.
+check "copies ci.yml from templates/" cmp -s "$source_dir/templates/.github/workflows/ci.yml" "$target/.github/workflows/ci.yml"
 for owned in .github/workflows/release.yml .github/workflows/backfill-blog-posts.yml .github/workflows/codeql.yml \
 	.github/workflows/update-branches.yml .github/workflows/workshop-update.yml .github/scripts/workshop_update.sh \
 	.github/scripts/release_post.cs .github/scripts/ReleasePost.cs .github/scripts/Directory.Packages.props \
@@ -185,7 +190,7 @@ equals "workshop-update.yml starts on a schedule or by hand" "schedule workflow_
 check "workshop-update.yml is there" test -f "$target/.github/workflows/workshop-update.yml"
 check "the update script can run" test -x "$target/.github/scripts/workshop_update.sh"
 check "the pre-push hook can run" test -x "$target/.github/hooks/pre-push"
-for seeded in .github/workflows/ci.yml .github/dependabot.yml .markdownlint-cli2.jsonc .yamllint.yml \
+for seeded in .github/dependabot.yml .markdownlint-cli2.jsonc .yamllint.yml \
 	package.json pnpm-workspace.yaml pnpm-lock.yaml; do
 	check "seeds $seeded" cmp -s "$source_dir/seed/$seeded" "$target/$seeded"
 done
@@ -255,6 +260,49 @@ for doc in ADOPTING.md factory/docs/workshop.md; do
 	contains "$doc says the update workflow opens the reapply" "workshop-update.yml" "$(cat "$source_dir/$doc")"
 done
 contains "the retro matches the reapply branch" "chore/<n>-reapply-workshop" "$(cat "$source_dir/.claude/skills/workshop/SKILL.md")"
+
+# A template the repository was given before is the Workshop's: a reapply puts it back, whatever the ci section.
+printf '# ours\n' >>"$target/.github/workflows/ci.yml"
+git -C "$target" add -A && git -C "$target" commit -q -m "ci: ours"
+"$source_dir/reapply.sh" "$target" >/dev/null 2>&1 || fail "reapply runs over a changed template"
+check "restores a template it gave before" cmp -s "$source_dir/templates/.github/workflows/ci.yml" "$target/.github/workflows/ci.yml"
+
+# --- Templates: a repository's own copy is replaced only once its needs are in the config --------------------------
+
+target="$(fixture own-ci)"
+mkdir -p "$target/.github/workflows"
+printf 'name: CI\njobs:\n  checks:\n    name: Checks\n    steps:\n      - run: ours.sh\n' >"$target/.github/workflows/ci.yml"
+git -C "$target" add -A && git -C "$target" commit -q -m "own ci"
+refused "refuses to replace a repository's own ci.yml" "ci section" apply "$target"
+refused "lists how its ci.yml differs" "ours.sh" apply "$target"
+refused "a dry run refuses it too" "ci section" apply --dry-run "$target"
+equals "a refused apply changes nothing" "" "$(git -C "$target" status --porcelain)"
+mkdir -p "$target/factory"
+jq '. + {ci: {}}' "$source_dir/seed/factory/config.json" >"$target/factory/config.json"
+git -C "$target" add -A && git -C "$target" commit -q -m "ci section"
+out="$(apply "$target" 2>&1)" || fail "applies once the config has a ci section:"$'\n'"$out"
+check "replaces it once the config has a ci section" cmp -s "$source_dir/templates/.github/workflows/ci.yml" "$target/.github/workflows/ci.yml"
+contains "lists what it replaced, so a step the ci section misses isn't lost unseen" "ours.sh" "$out"
+
+target="$(fixture same-ci)"
+mkdir -p "$target/.github/workflows"
+cp "$source_dir/templates/.github/workflows/ci.yml" "$target/.github/workflows/ci.yml"
+git -C "$target" add -A && git -C "$target" commit -q -m "the template's ci"
+out="$(apply "$target")" || fail "applies over a ci.yml that is the template's:"$'\n'"$out"
+
+# The template's CI steps: the config is read, then the setup and the timed-out pull run, all before the checks.
+template_ci="$source_dir/templates/.github/workflows/ci.yml"
+step_line() { grep -n -- "- name: $1\$" "$template_ci" | cut -d: -f1; }
+read_config="$(step_line "Read the CI config")" setup_step="$(step_line "Set up for this repository")"
+pull_step="$(step_line "Pull images")" run_checks="$(step_line "Run checks")"
+check "ci.yml reads the config, sets up and pulls, in that order, before Run checks" \
+	test -n "$read_config" -a -n "$setup_step" -a -n "$pull_step" -a -n "$run_checks" \
+	-a "${read_config:-0}" -lt "${setup_step:-0}" -a "${setup_step:-0}" -lt "${pull_step:-0}" -a "${pull_step:-0}" -lt "${run_checks:-0}"
+pull_block="$(sed -n "${pull_step:-1},${run_checks:-1}p" "$template_ci")"
+contains "the pull step has its own timeout, from the config" "timeout-minutes: \${{ fromJSON(steps.ci.outputs.pull_timeout" "$pull_block"
+contains "the pull step pulls the config's images" "steps.ci.outputs.images" "$pull_block"
+contains "the setup step runs only with setup commands" "steps.ci.outputs.setup == 'true'" \
+	"$(sed -n "${setup_step:-1},${pull_step:-1}p" "$template_ci")"
 
 # --- --version: that tag's apply.sh, from a worktree removed afterwards; the clone's checkout never moves -----------
 

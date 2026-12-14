@@ -517,6 +517,26 @@ public sealed class DoctorTests : IDisposable
 		Finding(findings, "TEST_ENV").Fix.Should().Contain("--env ci");
 	}
 
+	[Theory]
+	[InlineData("\"ci\": { \"testEnv\": true },", true)]
+	[InlineData("\"ci\": { },", false)]
+	[InlineData("\"ci\": { \"testEnv\": false },", false)]
+	public async Task ExamineAsync_CiSection_ChecksTestEnvOnlyWhenItSaysTheTestsNeedIt(string ci, bool checks)
+	{
+		// Arrange: the Workshop's ci.yml names TEST_ENV in every repository, needed or not.
+		Write("factory/config.json", ConfigJson.Replace("\"browser\":", ci + "\n\"browser\":", StringComparison.Ordinal));
+		Write(
+			".github/workflows/ci.yml",
+			"jobs:\n  checks:\n    name: Checks\n    environment: ci\n    env:\n      TEST_ENV: ${{ secrets.TEST_ENV }}\n");
+		_gh.Answer($"api repos/{Repo}/environments/ci/secrets", """{ "secrets": [] }""");
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await Examine();
+
+		// Assert
+		findings.Any(finding => finding.Check == "TEST_ENV").Should().Be(checks);
+	}
+
 	private Task<IReadOnlyList<DoctorFinding>> Examine(bool fix = false)
 	{
 		return new Doctor(Root, _git, _gh, cloneChecks: true).ExamineAsync(fix, TestContext.Current.CancellationToken);
