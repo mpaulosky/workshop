@@ -20,7 +20,15 @@ public sealed class ShootCliTests : IDisposable
 	private const string PagePath = "src/UI/Components/Features/Users/UsersPage.razor";
 
 	private static readonly BrowserSettings s_browser = new(
-		5100, 10, ["blue"], new PreviewSettings("preview/UI.Preview", "src/UI/", "src/UI/Components/Features/", ["/admin/users"]));
+		5100,
+		10,
+		["blue"],
+		new PreviewSettings(
+			"preview/UI.Preview",
+			"src/UI/",
+			"src/UI/Components/Features/",
+			["/admin/users"],
+			new AlertClicks("^Save$", "^Undo$")));
 
 	private readonly TempDirectory _root = new();
 	private readonly StringWriter _output = new();
@@ -180,6 +188,38 @@ public sealed class ShootCliTests : IDisposable
 		_output.ToString().Should().Be(
 			$"SHOT 34: 12 shots in factory/jobs/34/shots{Environment.NewLine}"
 			+ $"SKIPPED /admin/users/{{Id}}{Environment.NewLine}");
+	}
+
+	// The camera clicks the button the repository's config names to bring each alert up; shoot.cs names none itself.
+	[Fact]
+	public async Task RunAsync_AlertRouteChanged_HandsTheCameraEachAlertWithItsConfiguredClick()
+	{
+		// Arrange
+		await PageChangedAsync();
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		await _camera.Received(1).ShootAsync(
+			new Uri("http://127.0.0.1:5442/admin/users"),
+			new Shot(
+				"/admin/users", "dark", "blue", "admin-users-change-failed-dark-blue.png", 1280, "change-failed", "^Save$"),
+			Path.Combine(ShotsFolder, "admin-users-change-failed-dark-blue.png"),
+			Arg.Any<CancellationToken>());
+		await _camera.Received(1).ShootAsync(
+			new Uri("http://127.0.0.1:5442/admin/users"),
+			new Shot(
+				"/admin/users",
+				"light",
+				"blue",
+				"admin-users-reload-failed-narrow-light-blue.png",
+				390,
+				"reload-failed",
+				"^Undo$"),
+			Path.Combine(ShotsFolder, "admin-users-reload-failed-narrow-light-blue.png"),
+			Arg.Any<CancellationToken>());
 	}
 
 	[Fact]

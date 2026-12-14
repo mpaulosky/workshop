@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using Workshop.Config;
+
 namespace Workshop.Shots;
 
 /// <summary>
@@ -18,22 +20,24 @@ public static class ShotList
 	private static readonly string[] Themes = ["light", "dark"];
 	private static readonly (int Width, string Suffix)[] Screens = [(Shot.Wide, string.Empty), (Shot.Narrow, "-narrow")];
 
-	// A failed change comes first: it changes nothing, so its shots show the preview's Roles as they started.
-	private static readonly string[] UsersStates = [Shot.ChangeFailed, Shot.ReloadFailed];
-
 	/// <summary>
 	///   Lists the shots for <paramref name="routes" />: each page as it loads, then the states a click brings up.
 	/// </summary>
 	/// <param name="routes">The pages.</param>
 	/// <param name="palettes">The Palettes.</param>
-	/// <param name="alertRoutes">The pages whose alerts are clicked through to (<see cref="Config.PreviewSettings.Alerts" />).</param>
+	/// <param name="alertRoutes">
+	///   The pages whose alerts are clicked through to (<see cref="Config.PreviewSettings.AlertPages" />).
+	/// </param>
+	/// <param name="clicks">The button that brings up each alert; an alert with none isn't shot.</param>
 	/// <returns>The shots, each with its file name.</returns>
 	public static IReadOnlyList<Shot> For(
-		IReadOnlyList<string> routes, IReadOnlyList<string> palettes, IReadOnlyList<string> alertRoutes)
+		IReadOnlyList<string> routes, IReadOnlyList<string> palettes, IReadOnlyList<string> alertRoutes, AlertClicks clicks)
 	{
 		ArgumentNullException.ThrowIfNull(routes);
 		ArgumentNullException.ThrowIfNull(palettes);
 		ArgumentNullException.ThrowIfNull(alertRoutes);
+		ArgumentNullException.ThrowIfNull(clicks);
+		IReadOnlyList<AlertClick> alerts = clicks.InOrder();
 		return
 		[
 			.. from route in routes
@@ -42,7 +46,7 @@ public static class ShotList
 			from screen in Screens
 			select new Shot(route, theme, palette, $"{Slug(route)}{screen.Suffix}-{theme}-{palette}.png", screen.Width),
 			.. from route in routes.Where(alertRoutes.Contains)
-			from state in UsersStates
+			from alert in alerts
 			from theme in Themes
 			from palette in palettes
 			from screen in Screens
@@ -50,9 +54,10 @@ public static class ShotList
 				route,
 				theme,
 				palette,
-				$"{Slug(route)}-{state}{screen.Suffix}-{theme}-{palette}.png",
+				$"{Slug(route)}-{alert.State}{screen.Suffix}-{theme}-{palette}.png",
 				screen.Width,
-				state),
+				alert.State,
+				alert.Button),
 		];
 	}
 

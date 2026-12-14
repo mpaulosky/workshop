@@ -63,7 +63,9 @@
   does), in Light and Dark and each configured Palette, wide (1280 px) and narrow (390 px), to
   `factory/jobs/<issue>/shots/`. Pages are the Razor files under `pagesFolder`, and slices the folders under
   `featuresFolder`. For each page in `alertRoutes` it also clicks through to the failed-change and reload-failure
-  alerts and shoots each wide and narrow. Before each shot it scrolls the page and every sideways region back to the
+  alerts and shoots each wide and narrow, clicking the button `alerts.changeFailed` or `alerts.reloadFailed` names (a
+  regular expression of its accessible name). An alert with no button isn't shot, and `WorkshopConfig` refuses
+  `alertRoutes` with none. Before each shot it scrolls the page and every sideways region back to the
   start, since a click leaves a narrow table scrolled to its button. Playwright installs its own Chromium on first
   use; where it can't download one, set `WORKSHOP_CHROMIUM` to a Chromium on the machine. Playwright for .NET needs
   reflection-based JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.
