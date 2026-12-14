@@ -97,6 +97,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.46](https://github.com/mpaulosky/workshop/releases/tag/v0.2.46) | 2026-12-14 | chore(checks): Lint Markdown before a push as CI does | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-103-chore-checks-lint-markdown-before-a-push-as-ci-does.md) |
 | [v0.2.45](https://github.com/mpaulosky/workshop/releases/tag/v0.2.45) | 2026-12-14 | feat(gate): Keep every gate run's report and name its failures in the history | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-102-feat-gate-keep-every-gate-run-s-report-and-name-its-failures-in-the-history.md) |
 | [v0.2.44](https://github.com/mpaulosky/workshop/releases/tag/v0.2.44) | 2026-12-13 | feat(routing): Add the UX and UI reviewers when a branch touches a uiPaths file | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-100-feat-routing-add-the-ux-and-ui-reviewers-when-a-branch-touches-a-uipaths-file.md) |
 | [v0.2.43](https://github.com/mpaulosky/workshop/releases/tag/v0.2.43) | 2026-12-13 | feat(approve): List an escalation's open risks apart from its follow-ups | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-98-feat-approve-list-an-escalation-s-open-risks-apart-from-its-follow-ups.md) |
@@ -106,7 +107,6 @@ repository. A repository records the one it has applied.
 | [v0.2.39](https://github.com/mpaulosky/workshop/releases/tag/v0.2.39) | 2026-12-13 | feat(intake): Check that the scope meets the issue's own reason, and rate access code high whatever its kind | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-92-feat-intake-check-that-the-scope-meets-the-issue-s-own-reason-and-rate-access-code-high-whatever-its-kind.md) |
 | [v0.2.38](https://github.com/mpaulosky/workshop/releases/tag/v0.2.38) | 2026-12-13 | feat(approve): Judge a spec-cited dispute on the finding, and block on an advisory that is really a gap | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-89-feat-approve-judge-a-spec-cited-dispute-on-the-finding-and-block-on-an-advisory-that-is-really-a-gap.md) |
 | [v0.2.37](https://github.com/mpaulosky/workshop/releases/tag/v0.2.37) | 2026-12-13 | feat(review): Grade a security weakness by what it allows, and check that access fails closed | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-87-feat-review-grade-a-security-weakness-by-what-it-allows-and-check-that-access-fails-closed.md) |
-| [v0.2.36](https://github.com/mpaulosky/workshop/releases/tag/v0.2.36) | 2026-12-13 | feat(skills): Add /quality-review to review one pipeline step at a time | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-13-pr-85-feat-skills-add-quality-review-to-review-one-pipeline-step-at-a-time.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
