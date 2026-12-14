@@ -98,6 +98,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.56](https://github.com/mpaulosky/workshop/releases/tag/v0.2.56) | 2026-12-14 | fix(shoot): Read the button that brings up each alert from browser.preview.alerts | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-130-fix-shoot-read-the-button-that-brings-up-each-alert-from-browser-preview-alerts.md) |
 | [v0.2.55](https://github.com/mpaulosky/workshop/releases/tag/v0.2.55) | 2026-12-14 | feat(spec): Keep the bug's case under a To-confirm fallback, and check run-only claims first | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-128-feat-spec-keep-the-bug-s-case-under-a-to-confirm-fallback-and-check-run-only-claims-first.md) |
 | [v0.2.54](https://github.com/mpaulosky/workshop/releases/tag/v0.2.54) | 2026-12-14 | fix(skills): Replace a stopped branch review's worktree, and skip shots of uncommitted changes | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-124-fix-skills-replace-a-stopped-branch-review-s-worktree-and-skip-shots-of-uncommitted-changes.md) |
 | [v0.2.53](https://github.com/mpaulosky/workshop/releases/tag/v0.2.53) | 2026-12-14 | feat(skills): Add /branch-review to run the Workshop's reviewers on a person's branch | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-122-feat-skills-add-branch-review-to-run-the-workshop-s-reviewers-on-a-person-s-branch.md) |
@@ -107,7 +108,6 @@ repository. A repository records the one it has applied.
 | [v0.2.49](https://github.com/mpaulosky/workshop/releases/tag/v0.2.49) | 2026-12-14 | fix(gate): Leave the Workshop's own files out of the line-width rule | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-112-fix-gate-leave-the-workshop-s-own-files-out-of-the-line-width-rule.md) |
 | [v0.2.48](https://github.com/mpaulosky/workshop/releases/tag/v0.2.48) | 2026-12-14 | feat(jobs): Let a person reject an escalated job | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-110-feat-jobs-let-a-person-reject-an-escalated-job.md) |
 | [v0.2.47](https://github.com/mpaulosky/workshop/releases/tag/v0.2.47) | 2026-12-14 | fix(gate): Push a gated branch without rerunning the pre-push hook | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-106-fix-gate-push-a-gated-branch-without-rerunning-the-pre-push-hook.md) |
-| [v0.2.46](https://github.com/mpaulosky/workshop/releases/tag/v0.2.46) | 2026-12-14 | chore(checks): Lint Markdown before a push as CI does | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-103-chore-checks-lint-markdown-before-a-push-as-ci-does.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
