@@ -24,6 +24,8 @@ fail() {
 	echo "tests/target.sh: $repo failed at $step" >&2
 	grep -E ': error [A-Z]+[0-9]+|error:|failed|refuse' "$log" | sed "s#$dir/##g" | sort -u | head -30 |
 		while IFS= read -r line; do
+			# A target's output can't issue a workflow command through the annotation.
+			line="${line//::/: :}"
 			echo "  $line" >&2
 			if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
 				echo "::error title=$repo ($step)::${line//$'\n'/ }"
@@ -32,12 +34,16 @@ fail() {
 	exit 1
 }
 
+# The step's output is shown with workflow commands stopped, so a target's build can't issue one.
 run() {
-	local step="$1"
+	local step="$1" token
 	shift
 	echo "==> $repo: $step"
 	"$@" >"$log" 2>&1 || {
+		token="target-$RANDOM$RANDOM"
+		[[ "${GITHUB_ACTIONS:-}" == true ]] && echo "::stop-commands::$token"
 		cat "$log"
+		[[ "${GITHUB_ACTIONS:-}" == true ]] && echo "::$token::"
 		fail "$step"
 	}
 }

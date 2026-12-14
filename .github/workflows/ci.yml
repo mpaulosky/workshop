@@ -104,7 +104,9 @@ jobs:
         run: tests/apply.test.sh --full
 
   # Whether a pull request changes what a reapply copies: the engine, an owned file, owned.txt or retired.txt, the
-  # templates, apply.sh or reapply.sh, or this check itself. A push to main or a run by hand always counts.
+  # templates, apply.sh or reapply.sh, or this check itself. A push to main or a run by hand never does: the targets'
+  # builds are other repositories' unreviewed code, so they run only in a pull request's own context, whose cache
+  # entries no other branch reads.
   changes:
     name: Changes
     runs-on: ubuntu-latest
@@ -123,8 +125,8 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ -z "$BASE" ]]; then
-            echo "reapplied=true" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" != pull_request || -z "$BASE" ]]; then
+            echo "reapplied=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           mapfile -t owned < <(grep -v '^\s*\(#\|$\)' owned.txt)
@@ -146,9 +148,11 @@ jobs:
   target:
     name: Target (${{ matrix.repository }})
     needs: changes
-    if: needs.changes.outputs.reapplied == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.reapplied == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # It runs the targets' own build and test code, so it gets no token scope at all.
+    permissions: {}
     strategy:
       fail-fast: false
       matrix:
