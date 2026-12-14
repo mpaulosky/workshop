@@ -237,6 +237,40 @@ public sealed class JobFoldersTests : IDisposable
 	}
 
 	[Fact]
+	public void WriteGate_TwoRuns_KeepsEachRunInItsOwnNumberedFolder()
+	{
+		// Arrange
+		GateReport failed = new(42, "abc123", false, FixedTime.Noon, [new GateFailure("Gate.ChecksFailed", "exit 1")], []);
+		GateReport passed = new(42, "def456", true, FixedTime.Noon, [], []);
+
+		// Act
+		Folders.For(42).WriteGate(failed, "the first log", "## First\n");
+		Folders.For(42).WriteGate(passed, "the second log", summary: null);
+
+		// Assert
+		string runs = Path.Combine(JobsFolder, "42", "gates");
+		File.ReadAllText(Path.Combine(runs, "1", "gate.log")).Should().Be("the first log");
+		File.ReadAllText(Path.Combine(runs, "1", "gate.md")).Should().Be("## First\n");
+		File.ReadAllText(Path.Combine(runs, "1", "gate.json")).Should().Contain("Gate.ChecksFailed");
+		File.ReadAllText(Path.Combine(runs, "2", "gate.log")).Should().Be("the second log");
+		File.Exists(Path.Combine(runs, "2", "gate.md")).Should().BeFalse();
+		Folders.For(42).ReadGate().Value!.Head.Should().Be("def456");
+	}
+
+	[Fact]
+	public void DeleteGate_EarlierRuns_KeepsThem()
+	{
+		// Arrange
+		Folders.For(42).WriteGate(new GateReport(42, "abc123", false, FixedTime.Noon, [], []), "the log", null);
+
+		// Act
+		Folders.For(42).DeleteGate();
+
+		// Assert
+		File.Exists(Path.Combine(JobsFolder, "42", "gates", "1", "gate.json")).Should().BeTrue();
+	}
+
+	[Fact]
 	public void WriteGate_NoSummary_LeavesGateMdOut()
 	{
 		// Arrange
