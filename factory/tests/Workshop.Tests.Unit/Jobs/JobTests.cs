@@ -219,7 +219,8 @@ public class JobTests
 		Job job = Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Escalated, Round = 1 };
 
 		// Act
-		Outcome<Job> outcome = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead);
+		Outcome<Job> outcome = job.MoveTo(
+			JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead);
 
 		// Assert
 		outcome.Value.Should().BeEquivalentTo(new

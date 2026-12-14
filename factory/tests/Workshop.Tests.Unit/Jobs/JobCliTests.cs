@@ -199,7 +199,8 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_GoAheadThatHolds_PrintsWhenAndWhyAndExitsZero()
 	{
 		// Arrange
-		JobEvent goAhead = new(JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: GoAheadHead);
+		JobEvent goAhead = new(
+			JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: GoAheadHead);
 		_jobs.For(42).WriteJob(new Job(42, "Rotate the release token", JobStage.Approve, 1, [goAhead], JobTrack.Manual));
 
 		// Act

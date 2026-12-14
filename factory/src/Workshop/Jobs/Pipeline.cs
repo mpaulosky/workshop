@@ -174,8 +174,8 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <param name="conflict">A move back to Build for a conflict with <c>main</c>, which keeps the round.</param>
 	/// <param name="goAhead">
-	///   The branch's head a person's go-ahead was given at, on the move from Escalated to Approve; it holds until the job
-	///   escalates again.
+	///   The branch's head a person's go-ahead was given at, on the move from Escalated to Approve; it holds until the
+	///   job escalates again.
 	/// </param>
 	/// <returns>The moved job, or why it didn't move: the job left as it was.</returns>
 	public async Task<Outcome<Job>> MoveAsync(

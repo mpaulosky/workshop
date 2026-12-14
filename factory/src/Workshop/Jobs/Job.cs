@@ -55,8 +55,8 @@ public sealed record Job(
 	/// <summary>
 	///   Gets the person's go-ahead to merge the job when it's green, while it holds: it's given on a move from
 	///   <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />, holds through merges of <c>main</c>,
-	///   failed checks and the rounds back through the Gate and Review, and lapses when the job escalates again, as it does
-	///   when a reviewer raises a new finding or a fix needs a person. Null when there's none.
+	///   failed checks and the rounds back through the Gate and Review, and lapses when the job escalates again, as it
+	///   does when a reviewer raises a new finding or a fix needs a person. Null when there's none.
 	/// </summary>
 	[JsonIgnore]
 	public JobEvent? GoAhead
@@ -143,7 +143,8 @@ public sealed record Job(
 		{
 			return Outcome<Job>.Fail(
 				"Job.IllegalMove",
-				$"Job {Issue} can't take a go-ahead moving from {Stage} to {to}: only an escalated job moving to Approve does.");
+				$"Job {Issue} can't take a go-ahead moving from {Stage} to {to}: "
+				+ "only an escalated job moving to Approve does.");
 		}
 
 		if (goAhead is not null && !IsCommit(goAhead))
