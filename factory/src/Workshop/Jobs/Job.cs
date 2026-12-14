@@ -63,8 +63,21 @@ public sealed record Job(
 	{
 		get
 		{
-			int given = History.Select((move, index) => move.GoAhead is null ? -1 : index).Max(index => (int?)index) ?? -1;
-			return given < 0 || History.Skip(given + 1).Any(move => move.To == JobStage.Escalated) ? null : History[given];
+			// The latest go-ahead counts, unless the job escalated after it; an escalation ends every go-ahead before it.
+			for (int index = History.Count - 1; index >= 0; index--)
+			{
+				if (History[index].GoAhead is not null)
+				{
+					return History[index];
+				}
+
+				if (History[index].To == JobStage.Escalated)
+				{
+					return null;
+				}
+			}
+
+			return null;
 		}
 	}
 
