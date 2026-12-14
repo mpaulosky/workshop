@@ -287,6 +287,16 @@ before="$(cat "$target/dotnet-tools.json")"
 apply "$target" >/dev/null 2>&1 || fail "applies again"
 equals "leaves a manifest that has ReportGenerator alone" "$before" "$(cat "$target/dotnet-tools.json")"
 
+target="$(fixture split-tools)"
+mkdir -p "$target/.config"
+printf '{ "version": 1, "isRoot": true, "tools": {} }\n' >"$target/dotnet-tools.json"
+printf '{ "version": 1, "isRoot": true, "tools": { "dotnet-reportgenerator-globaltool": { "version": "5.6.3", "commands": [ "reportgenerator" ] } } }\n' \
+	>"$target/.config/dotnet-tools.json"
+git -C "$target" add -A && git -C "$target" commit -q -m "split tools"
+before="$(cat "$target/dotnet-tools.json")"
+apply "$target" >/dev/null 2>&1 || fail "applies over two manifests"
+equals "adds no second ReportGenerator when the other manifest has it" "$before" "$(cat "$target/dotnet-tools.json")"
+
 # --- Templates: a repository's own copy is replaced only once its needs are in the config --------------------------
 
 target="$(fixture own-ci)"
