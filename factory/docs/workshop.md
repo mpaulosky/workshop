@@ -349,7 +349,8 @@ beyond it goes into the `ci` section of its `factory/config.json`, which `ci.cs`
 - `setup`: commands run in order, in one `set -euo pipefail` script, before the checks.
 - `prePull`: images pulled in their own step under `prePullTimeoutMinutes` (10 when left out), so a stuck registry fails
   there and says so, not as a test fixture's timeout. An image with `{tag}` reads it from the first group of `pattern`'s
-  first match in `file`, so it follows the version the tests use.
+  first match in `file`, so it follows the version the tests use. What it reads must be a Docker tag (letters, digits,
+  `_`, `.` and `-`), and the file can't be reached through a symlink: the file may be one a job can change.
 
 A repository whose own `ci.yml` differs from the template keeps it until its config has a `ci` section, even `{}`:
 `apply.sh` refuses before then, printing how the two differ, so what that copy did is moved into the config and not lost.

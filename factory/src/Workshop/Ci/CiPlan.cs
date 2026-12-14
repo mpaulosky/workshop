@@ -27,12 +27,22 @@ public sealed record CiPlan(
 	IReadOnlyList<string> Images,
 	int PullTimeoutMinutes)
 {
+	// A Docker tag: what's read from a file a job may change can't add an image or a line to $GITHUB_OUTPUT.
+	private static readonly Regex DockerTag =
+		new("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", RegexOptions.None, TimeSpan.FromSeconds(1));
+
 	/// <summary>
 	///   Plans the steps for the repository at <paramref name="root" />.
 	/// </summary>
 	/// <param name="root">The repository's root, which each tag's file is relative to.</param>
-	/// <param name="ci">The <c>ci</c> section, already checked by <see cref="WorkshopConfig.Load" />; null plans nothing.</param>
-	/// <returns>The plan, or <c>Ci.NoTagFile</c> or <c>Ci.NoTag</c> when an image's tag can't be read.</returns>
+	/// <param name="ci">
+	///   The <c>ci</c> section, already checked by <see cref="WorkshopConfig.Load" />; null plans nothing.
+	/// </param>
+	/// <returns>
+	///   The plan; or <c>Ci.NoTagFile</c> when an image's tag file isn't a file in the repository (a symlink on the way
+	///   isn't), <c>Ci.NoTag</c> when the pattern finds nothing in it, and <c>Ci.BadTag</c> when what it finds isn't a
+	///   Docker tag.
+	/// </returns>
 	public static Outcome<CiPlan> For(string root, CiSettings? ci)
 	{
 		List<string> images = [];
@@ -45,10 +55,12 @@ public sealed record CiPlan(
 			}
 
 			string path = Path.Combine(root, tag.File);
-			if (!File.Exists(path))
+			if (!File.Exists(path) || PassesASymlink(root, tag.File))
 			{
 				return Outcome<CiPlan>.Fail(
-					"Ci.NoTagFile", $"ci.prePull reads {image.Image}'s tag from {tag.File}, which isn't there.");
+					"Ci.NoTagFile",
+					$"ci.prePull reads {image.Image}'s tag from {tag.File}, "
+						+ "which isn't a file in the repository (a symlink isn't).");
 			}
 
 			Match match = Regex.Match(File.ReadAllText(path), tag.Pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
@@ -56,6 +68,14 @@ public sealed record CiPlan(
 			{
 				return Outcome<CiPlan>.Fail(
 					"Ci.NoTag", $"ci.prePull found no tag for {image.Image} in {tag.File} with {tag.Pattern}.");
+			}
+
+			if (!DockerTag.IsMatch(match.Groups[1].Value))
+			{
+				return Outcome<CiPlan>.Fail(
+					"Ci.BadTag",
+					$"ci.prePull found a tag for {image.Image} in {tag.File} "
+						+ "that isn't a Docker tag (letters, digits, _, . and -).");
 			}
 
 			images.Add(image.Image.Replace(CiSettings.TagPlaceholder, match.Groups[1].Value, StringComparison.Ordinal));
@@ -66,5 +86,22 @@ public sealed record CiPlan(
 			[.. ci?.Setup ?? []],
 			images,
 			ci?.PrePullTimeoutMinutes ?? CiSettings.DefaultPrePullTimeoutMinutes));
+	}
+
+	// Whether the file, or a folder between the root and it, is a symlink, which could lead out of the repository.
+	private static bool PassesASymlink(string root, string file)
+	{
+		string path = root;
+		foreach (string part in file.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries))
+		{
+			path = Path.Combine(path, part);
+			FileSystemInfo entry = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+			if (entry.LinkTarget is not null)
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 }
