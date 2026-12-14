@@ -29,6 +29,7 @@ namespace Workshop;
 	WriteIndented = true,
 	UseStringEnumConverter = true)]
 [JsonSerializable(typeof(WorkshopConfig))]
+[JsonSerializable(typeof(WorkshopStamp))]
 [JsonSerializable(typeof(Job))]
 [JsonSerializable(typeof(GateReport))]
 [JsonSerializable(typeof(TestBaseline))]

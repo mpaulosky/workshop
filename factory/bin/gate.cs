@@ -50,6 +50,7 @@ Gate gate = new(
 	new JobFolders(rootPath),
 	TimeProvider.System,
 	settings?.GateRules,
-	settings?.UiPathRules);
+	settings?.UiPathRules,
+	root is null ? [] : OwnedFiles.Load(Path.Combine(rootPath, "factory", "workshop.json")));
 return await new GateCli(gate, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

@@ -10,8 +10,8 @@
 #   - reads the target's one .slnx for what's specific to it: the Gate's code and test folders (a project whose name
 #     contains Test is on the test side) and the solution itself, which it protects; checks.sh reads the solution's
 #     test projects each time it runs, so nothing here needs updating when a project is added;
-#   - adds the Workshop's projects to the solution, the Workshop's lines to .gitignore, and records the version and
-#     commit in factory/workshop.json, which only this script writes;
+#   - adds the Workshop's projects to the solution, the Workshop's lines to .gitignore, and records the version,
+#     commit and owned.txt's lines in factory/workshop.json, which only this script writes;
 #   - creates each label in factory/labels.tsv that the origin's GitHub repository lacks, with gh, and changes none it
 #     has;
 #   - ends with the doctor (factory/bin/doctor.cs), which lists what the target still lacks: its config, the clone's
@@ -252,8 +252,10 @@ for line in /factory/jobs/ '!/factory/bin/' /.worktrees/; do
 	fi
 done
 
+# owned lists owned.txt's lines, so the Gate's line rule leaves the Workshop's own files to the Workshop.
 jq -n --tab --arg version "$version" --arg commit "$commit" \
-	'{source: "mpaulosky/workshop", version: $version, commit: $commit}' >"$target/factory/workshop.json"
+	'{source: "mpaulosky/workshop", version: $version, commit: $commit, owned: $ARGS.positional}' \
+	--args "${manifest[@]}" >"$target/factory/workshop.json"
 
 # Labels: each missing one is created on the origin's GitHub repository, and an existing one is never changed. Without
 # a GitHub origin, gh or a sign-in, they're left for a person.

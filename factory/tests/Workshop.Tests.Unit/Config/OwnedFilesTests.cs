@@ -25,7 +25,10 @@ public sealed class OwnedFilesTests : IDisposable
 	{
 		// Arrange
 		string path = Write("""
-			{ "source": "mpaulosky/workshop", "version": "v1.2.3", "commit": "abc", "owned": ["factory/src/", "factory/checks.sh"] }
+			{
+				"source": "mpaulosky/workshop", "version": "v1.2.3", "commit": "abc",
+				"owned": ["factory/src/", "factory/checks.sh"]
+			}
 			""");
 
 		// Act

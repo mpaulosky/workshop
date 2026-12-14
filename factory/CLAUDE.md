@@ -81,10 +81,11 @@
   `checks.sh` runs its own copy from its `EXIT` trap, also under `--in`, and only warns if it fails.
 - `checks.sh`'s last step, "Line width", runs `gate.cs --long-lines <tree>` (`Gate.LongLinesAsync`, the Gate's own
   line rule) from its own repository, so under `--in` the width is the running copy's `gate.maxLineWidth`, never the
-  tree's; with no `factory/config.json`, as in the Workshop's own repository, it's the Gate's default. It judges the
-  committed lines from `origin/main`, untracked files or not, and is skipped under `--docs`, where `origin/main`
-  doesn't resolve, as in CI's shallow checkout, and where the branch shares no commit with it, as in that checkout
-  after a build step fetched `origin`.
+  tree's; with no `factory/config.json`, as in the Workshop's own repository, it's the Gate's default. Lines in the
+  files `factory/workshop.json`'s `owned` lists aren't judged, since applying or updating the Workshop adds them. It
+  judges the committed lines from `origin/main`, untracked files or not, and is skipped under `--docs`, where
+  `origin/main` doesn't resolve, as in CI's shallow checkout, and where the branch shares no commit with it, as in that
+  checkout after a build step fetched `origin`.
   `summary.cs --failed <trx>` prints a TRX report's failed tests, one `Class.Method` a line, which `checks.sh` reruns
   once when a test project fails (`FailedTests`); a test that passes then goes into `flaky.tsv` and doesn't fail the
   checks.
