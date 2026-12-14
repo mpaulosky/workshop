@@ -283,6 +283,22 @@ public class JobTests
 		job.GoAhead.Should().BeNull();
 	}
 
+	[Fact]
+	public void GoAhead_GivenAgainAfterOneLapsed_IsTheNewOne()
+	{
+		// Arrange
+		const string newHead = "fedcba9876543210fedcba9876543210fedcba98";
+		Job job = Job.Start(42, "Rotate the release token", JobTrack.Manual) with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		job = job.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "go-ahead lapsed: a review finding").Value!;
+
+		// Act
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "go ahead again", goAhead: newHead).Value!;
+
+		// Assert
+		job.GoAhead.Should().BeEquivalentTo(new { GoAhead = newHead, Note = "go ahead again" });
+	}
+
 	[Theory]
 	[InlineData("")]
 	[InlineData("  ")]

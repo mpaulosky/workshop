@@ -159,9 +159,13 @@ public sealed class DashboardPageTests
 		Job escalated = Reached(Job.Start(42, "Rotate the release token", JobTrack.Manual), JobStage.Escalated);
 		Job held = escalated.MoveTo(JobStage.Approve, 3, s_start, "go ahead", goAhead: GoAheadHead).Value!;
 		Job other = Reached(Job.Start(7, "Add User search"), JobStage.Approve);
+		Job merged = Reached(Job.Start(9, "Rotate the signing key", JobTrack.Manual), JobStage.Escalated);
+		merged = merged.MoveTo(JobStage.Approve, 3, s_start, "go ahead", goAhead: GoAheadHead).Value!;
+		merged = merged.MoveTo(JobStage.Merged, 3, s_start, null).Value!;
 
 		// Act
-		string html = DashboardPage.Render(Repository, [Dashboard(held), Dashboard(other)], s_start, live: false);
+		string html = DashboardPage.Render(
+			Repository, [Dashboard(held), Dashboard(other), Dashboard(merged)], s_start, live: false);
 
 		// Assert
 		html.Should().Contain("""<span class="track">manual</span><span class="go-ahead">merge when green</span>""");
