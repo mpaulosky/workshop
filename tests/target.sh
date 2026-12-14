@@ -31,7 +31,7 @@ fail() {
 	local step="$1" line
 	echo "tests/target.sh: $repo failed at $step" >&2
 	annotate "$step" "$repo failed at $step"
-	{ grep -E '^(apply|reapply)\.sh:|: error [A-Z]+[0-9]+|error:|failed|refuse' "$log" || true; } |
+	{ grep -E '^(apply|reapply)\.sh:|: error( [A-Z]+[0-9]+)? *:|error:|failed|refuse' "$log" || true; } |
 		sed "s#$dir/##g" | sort -u | head -30 |
 		while IFS= read -r line; do
 			echo "  ${line//::/: :}" >&2
@@ -70,6 +70,10 @@ git -c user.name=workshop -c user.email=workshop@localhost commit -q -m "Reapply
 
 # apply.sh refused at the reapply unless the root has exactly one .slnx.
 mapfile -t solutions < <(find . -maxdepth 1 -name '*.slnx' -printf '%f\n')
+# A repository with Node tools installs them first, as its checks.sh does: a build can run them, as for Tailwind.
+if [[ -f package.json ]]; then
+	run "pnpm install" pnpm install --frozen-lockfile
+fi
 run build dotnet build "${solutions[0]}"
 tests="factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj"
 run "repository tests" dotnet test --project "$tests" --no-build

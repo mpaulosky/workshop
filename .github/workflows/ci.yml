@@ -168,8 +168,8 @@ jobs:
         with:
           global-json-file: ${{ runner.temp }}/target/global.json
 
-      # A target's build runs pnpm for its web assets, as its own CI sets it up: corepack installs the pnpm its
-      # package.json pins. Every target has one, so the step needn't look.
+      # target.sh installs a target's Node tools, as its own CI does: corepack installs the pnpm its package.json
+      # pins. Every target has one, so the step needn't look.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
