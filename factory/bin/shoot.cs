@@ -213,8 +213,11 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 			return Outcome<bool>.Fail("Shoot.Failed", $"{page} showed no {state} alert after a click on a preview User's Role.");
 		}
 
-		// A click scrolls the page, which would leave the sticky header over the middle of it.
-		await tab.EvaluateAsync("window.scrollTo(0, 0)").ConfigureAwait(false);
+		// A click scrolls the page, which would leave the sticky header over the middle of it, and scrolls a sideways
+		// region, such as a table on a narrow screen, to the button, which would hide its first columns.
+		await tab.EvaluateAsync(
+			"window.scrollTo(0, 0); document.querySelectorAll('*').forEach(e => { if (e.scrollLeft) e.scrollLeft = 0; })")
+			.ConfigureAwait(false);
 		await tab.ScreenshotAsync(new PageScreenshotOptions { Path = path, FullPage = true }).ConfigureAwait(false);
 		return Outcome<bool>.Ok(true);
 	}
