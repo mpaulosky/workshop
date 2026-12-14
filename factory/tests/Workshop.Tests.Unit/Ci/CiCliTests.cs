@@ -82,7 +82,8 @@ public sealed class CiCliTests : IDisposable
 	{
 		// Arrange
 		WriteConfig(
-			"\"ci\": { \"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"v.txt\", \"pattern\": \"v(\\\\d+)\" } } ] }");
+			"\"ci\": { \"prePull\": [ { \"image\": \"app:{tag}\", "
+				+ "\"tag\": { \"file\": \"v.txt\", \"pattern\": \"v(\\\\d+)\" } } ] }");
 		await File.WriteAllTextAsync(Path.Combine(_root.Path, "v.txt"), "none\n", TestContext.Current.CancellationToken);
 
 		// Act

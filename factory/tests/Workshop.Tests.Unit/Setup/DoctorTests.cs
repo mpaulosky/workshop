@@ -525,7 +525,9 @@ public sealed class DoctorTests : IDisposable
 	{
 		// Arrange: the Workshop's ci.yml names TEST_ENV in every repository, needed or not.
 		Write("factory/config.json", ConfigJson.Replace("\"browser\":", ci + "\n\"browser\":", StringComparison.Ordinal));
-		Write(".github/workflows/ci.yml", "jobs:\n  checks:\n    name: Checks\n    environment: ci\n    env:\n      TEST_ENV: ${{ secrets.TEST_ENV }}\n");
+		Write(
+			".github/workflows/ci.yml",
+			"jobs:\n  checks:\n    name: Checks\n    environment: ci\n    env:\n      TEST_ENV: ${{ secrets.TEST_ENV }}\n");
 		_gh.Answer($"api repos/{Repo}/environments/ci/secrets", """{ "secrets": [] }""");
 
 		// Act

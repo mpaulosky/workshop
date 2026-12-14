@@ -33,7 +33,9 @@ public sealed class CiCli(TextWriter output, TextWriter error, string root)
 	/// </summary>
 	/// <param name="args"><c>--env</c>, <c>--output</c> and <c>--setup</c>, each with a file, in any order.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>0 when it wrote the plan, 1 when the config or a tag couldn't be read, 2 when the arguments were wrong.</returns>
+	/// <returns>
+	///   0 when it wrote the plan, 1 when the config or a tag couldn't be read, 2 when the arguments were wrong.
+	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
@@ -83,7 +85,9 @@ public sealed class CiCli(TextWriter output, TextWriter error, string root)
 		Dictionary<string, string> values = [];
 		for (int i = 0; i < args.Count; i += 2)
 		{
-			if (i + 1 >= args.Count || args[i] is not ("--env" or "--output" or "--setup") || !values.TryAdd(args[i], args[i + 1]))
+			if (i + 1 >= args.Count
+				|| args[i] is not ("--env" or "--output" or "--setup")
+				|| !values.TryAdd(args[i], args[i + 1]))
 			{
 				return null;
 			}

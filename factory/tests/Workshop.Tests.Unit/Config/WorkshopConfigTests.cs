@@ -300,7 +300,7 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData("\"prePull\": [ { \"image\": \"app:v{tag}\" } ]")]
 	[InlineData("\"prePull\": [ { \"image\": \"app:1\", \"tag\": { \"file\": \"v.txt\", \"pattern\": \"(.+)\" } } ]")]
 	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \" \", \"pattern\": \"(.+)\" } } ]")]
-	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"/etc/v\", \"pattern\": \"(.+)\" } } ]")]
+	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"/etc/v\", \"pattern\": \"(.)\" } } ]")]
 	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"../v\", \"pattern\": \"(.+)\" } } ]")]
 	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"v.txt\", \"pattern\": \".+\" } } ]")]
 	[InlineData("\"prePull\": [ { \"image\": \"app:{tag}\", \"tag\": { \"file\": \"v.txt\", \"pattern\": \"((\" } } ]")]

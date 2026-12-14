@@ -16,9 +16,15 @@ namespace Workshop.Config;
 ///   <c>ci.cs</c> reads it before <c>Run checks</c> (factory/docs/workshop.md, "CI").
 /// </summary>
 /// <param name="Env">Environment variables every later step gets, such as one a test host needs.</param>
-/// <param name="Setup">Shell commands run, in order, before the checks, such as a script that puts a tool on PATH.</param>
-/// <param name="PrePull">Docker images pulled in their own step, so a stuck registry fails there and not in a test.</param>
-/// <param name="PrePullTimeoutMinutes">How long that step may take; left out, <see cref="DefaultPrePullTimeoutMinutes" />.</param>
+/// <param name="Setup">
+///   Shell commands run, in order, before the checks, such as a script that puts a tool on PATH.
+/// </param>
+/// <param name="PrePull">
+///   Docker images pulled in their own step, so a stuck registry fails there and not in a test.
+/// </param>
+/// <param name="PrePullTimeoutMinutes">
+///   How long that step may take; left out, <see cref="DefaultPrePullTimeoutMinutes" />.
+/// </param>
 /// <param name="TestEnv">
 ///   Whether the tests need the <c>TEST_ENV</c> secret, so the doctor checks the <c>ci</c> environment has it.
 /// </param>
@@ -32,7 +38,9 @@ public sealed record CiSettings(
 	/// <summary>The pull step's timeout when <see cref="PrePullTimeoutMinutes" /> is left out.</summary>
 	public const int DefaultPrePullTimeoutMinutes = 10;
 
-	/// <summary>The longest the pull step may be given: half the Checks job's 30 minutes, leaving the rest to the checks.</summary>
+	/// <summary>
+	///   The longest the pull step may be given: half the Checks job's 30 minutes, leaving the rest to the checks.
+	/// </summary>
 	public const int MaxPrePullTimeoutMinutes = 15;
 
 	/// <summary>The placeholder in <see cref="PrePullImage.Image" /> that its tag replaces.</summary>
@@ -77,13 +85,16 @@ public sealed record CiSettings(
 		|| name.StartsWith("GITHUB_", StringComparison.OrdinalIgnoreCase)
 		|| name.StartsWith("RUNNER_", StringComparison.OrdinalIgnoreCase);
 
-	private static bool IsMultiline(string text) => text.Contains('\n', StringComparison.Ordinal) || text.Contains('\r', StringComparison.Ordinal);
+	private static bool IsMultiline(string text) =>
+		text.Contains('\n', StringComparison.Ordinal) || text.Contains('\r', StringComparison.Ordinal);
 }
 
 /// <summary>
 ///   A Docker image CI pulls before the checks.
 /// </summary>
-/// <param name="Image">The image, such as <c>redis:8</c>; with a <paramref name="Tag" />, <c>{tag}</c> marks where it goes.</param>
+/// <param name="Image">
+///   The image, such as <c>redis:8</c>; with a <paramref name="Tag" />, <c>{tag}</c> marks where it goes.
+/// </param>
 /// <param name="Tag">Where the tag is read from, so the image follows the version the tests use; optional.</param>
 public sealed record PrePullImage(string Image, ImageTag? Tag = null)
 {
