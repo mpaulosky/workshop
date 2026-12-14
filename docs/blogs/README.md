@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-14 | [fix(gate): Leave the Workshop's own files out of the line-width rule](2026-12-14-pr-112-fix-gate-leave-the-workshop-s-own-files-out-of-the-line-width-rule.md) | release,automation |
 | 2026-12-14 | [feat(jobs): Let a person reject an escalated job](2026-12-14-pr-110-feat-jobs-let-a-person-reject-an-escalated-job.md) | release,automation |
 | 2026-12-14 | [fix(gate): Push a gated branch without rerunning the pre-push hook](2026-12-14-pr-106-fix-gate-push-a-gated-branch-without-rerunning-the-pre-push-hook.md) | release,automation |
 | 2026-12-14 | [chore(checks): Lint Markdown before a push as CI does](2026-12-14-pr-103-chore-checks-lint-markdown-before-a-push-as-ci-does.md) | release,automation |
