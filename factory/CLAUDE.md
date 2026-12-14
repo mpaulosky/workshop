@@ -18,13 +18,14 @@
   writes `gate.json` and `gate.log` to `factory/jobs/<issue>/`, with `gate.md`, a copy of the run's
   `TestResults/summary.md`, whenever the checks wrote one. It deletes an earlier `gate.json` and `gate.md` first, and
   keeps a copy of each run's three files in `gates/<k>/`, numbered from 1, so a later run never hides an earlier
-  failure. Only `job.cs` moves a job. It also fails a branch whose first change to code comes before a commit to tests, that leaves a
-  changed code file under 80% line coverage, or that runs fewer tests than `main` did where the branch starts
-  (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). It fails a committed `*.received.*` snapshot, and a
-  changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the branch adds that's
+  failure. Only `job.cs` moves a job. It also fails a branch whose first change to code comes before a commit to tests,
+  that leaves a changed code file under 80% line coverage, or that runs fewer tests than `main` did where the branch
+  starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). It fails a committed `*.received.*` snapshot, and
+  a changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the branch adds that's
   over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file, line and width; lines already on `main`
   don't count. `checks.sh` fails the same lines first, as its last step, so the Gate's rule is a backstop for a branch
-  pushed past the Checks. A protected or human path that starts with `**/` matches the root's file too, as in a `.gitignore`.
+  pushed past the Checks. A protected or human path that starts with `**/` matches the root's file too, as in a
+  `.gitignore`.
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without

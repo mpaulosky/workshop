@@ -129,9 +129,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    "conflicts with main again"` and stop.
 2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass.
 3. `FAIL`: `job.cs move <n> build --note "gate failed: <codes>"`, with `<codes>` the codes of `gate.json`'s failures,
-   separated by commas (such as `Gate.ChecksFailed, Gate.LongLine`), and go to step 4 with those failures. When that move is
-   refused with `Job.RoundsExhausted`, `job.cs move <n> escalated --note "gate still failing after the last round"` and
-   stop.
+   separated by commas (such as `Gate.ChecksFailed, Gate.LongLine`), and go to step 4 with those failures. When that
+   move is refused with `Job.RoundsExhausted`, `job.cs move <n> escalated --note "gate still failing after the last
+   round"` and stop.
 4. `PASS` then `PUSHED`: open a draft pull request unless the branch already has one (an open pull request whose
    `head.ref` is the branch, from `gh api -X GET repos/{owner}/{repo}/pulls -f state=open`):
    `gh api repos/{owner}/{repo}/pulls -f title="<type>(<scope>): <Summary>" -f head=<branch> -f base=main -F draft=true
