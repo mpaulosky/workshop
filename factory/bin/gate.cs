@@ -3,8 +3,9 @@
 
 // The Workshop's gate: dotnet run factory/bin/gate.cs -- <issue>. The checks live in Workshop.Gates, where the tests
 // cover them; this file only finds the repository and wires them up. checks.sh runs its other form,
-// gate.cs -- --long-lines <tree>, from its own repository, so the width is that repository's gate.maxLineWidth; with no
-// factory/config.json above, as in the Workshop's own repository, that form judges by the Gate's default width.
+// gate.cs -- --long-lines <tree>, from its own repository, so the width is that repository's gate.maxLineWidth and the
+// files it leaves out are those its factory/workshop.json lists as owned; with no factory/config.json above, as in the
+// Workshop's own repository, that form judges every file by the Gate's default width.
 using Workshop;
 using Workshop.Config;
 using Workshop.Gates;
@@ -50,6 +51,7 @@ Gate gate = new(
 	new JobFolders(rootPath),
 	TimeProvider.System,
 	settings?.GateRules,
-	settings?.UiPathRules);
+	settings?.UiPathRules,
+	OwnedFiles.ForRepository(root?.FullName));
 return await new GateCli(gate, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

@@ -14,7 +14,8 @@ namespace Workshop.Config;
 ///   <see cref="Default" />.
 /// </summary>
 /// <param name="MaxLineWidth">
-///   The widest a C# or Razor line a branch adds may be, counting a tab as 2 columns; 0 turns the rule off.
+///   The widest a C# or Razor line a branch adds may be, counting a tab as 2 columns; 0 turns the rule off. Lines in
+///   the files the Workshop owns (<see cref="OwnedFiles" />) aren't judged.
 /// </param>
 /// <param name="CodeFolders">
 ///   The folders holding the app's code, each ending in <c>/</c>: the test-first, coverage and test-fix rules judge

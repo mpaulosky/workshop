@@ -46,7 +46,8 @@ tag=$(gh release view --repo mpaulosky/workshop --json tagName -q .tagName)   # 
   folders (a project whose name contains `Test` is on the test side), and the solution file, which it protects.
   `checks.sh` reads the solution's test projects each run: one that starts the AppHost or drives a browser is in the
   slow tier, and one that uses Testcontainers or the Playwright image needs Docker.
-- `factory/workshop.json` records the version and commit applied. Only `apply.sh` writes it.
+- `factory/workshop.json` records the version and commit applied, and `owned.txt`'s lines, which the Gate's line rule
+  leaves out. Only `apply.sh` writes it.
 
 `apply.sh` ends by listing what's left for a person: commit the result, fill `humanPaths` and `factory/review.md`, run
 `factory/checks.sh` once, and any labels it couldn't create. It creates the missing ones (`factory/labels.tsv`) on the

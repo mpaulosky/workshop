@@ -159,6 +159,8 @@ while IFS= read -r pattern; do
 done < <(jq -r '.protectedPaths[] | select(startswith("**/") | not)' "$config")
 equals "workshop.json records the commit" "$(git -C "$source_dir" rev-parse HEAD)" "$(jq -r '.commit' "$target/factory/workshop.json")"
 check "workshop.json records a version" test -n "$(jq -r '.version // empty' "$target/factory/workshop.json")"
+owned_list="$(grep -v '^\s*\(#\|$\)' "$source_dir/owned.txt" | jq -R . | jq -sc .)"
+equals "workshop.json records owned.txt's list" "$owned_list" "$(jq -c '.owned' "$target/factory/workshop.json")"
 for owned in factory/bin/job.cs factory/src/Workshop/Workshop.csproj factory/checks.sh factory/.editorconfig \
 	.claude/agents/workshop-builder.md .claude/skills/workshop/SKILL.md \
 	factory/tests/Workshop.Tests.Repository/Agents/AgentFilesTests.cs \
@@ -571,6 +573,11 @@ contains "creates the semver labels" "label create semver:minor --repo acme/Demo
 equals "leaves an existing label alone" "" "$(grep -E '^label create (workshop|nuget) ' "$work/gh.log" || true)"
 equals "creates each missing label once" "11" "$(grep -c '^label create' "$work/gh.log")"
 contains "reports what it created" "Created 11 labels" "$out"
+# A second apply, as an update does, replaces the list whole: no entry the last one recorded is kept.
+jq --tab '.owned = ["stale/"]' "$target/factory/workshop.json" >"$work/stamp" && mv "$work/stamp" "$target/factory/workshop.json"
+git -C "$target" add -A && git -C "$target" commit -q -m applied
+apply "$target" >/dev/null
+equals "a second apply records only owned.txt's list" "$owned_list" "$(jq -c '.owned' "$target/factory/workshop.json")"
 
 target="$(fixture renamed)"
 git -C "$target" remote add origin git@github.com:acme/Renamed.git
