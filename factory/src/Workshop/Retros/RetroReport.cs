@@ -111,6 +111,14 @@ public static partial class RetroReport
 		Heading(report, "## Escalations");
 		WriteNotes(report, jobs, move => move.To == JobStage.Escalated);
 
+		// Why a person ended an escalated job rather than send it on, such as a new issue with another approach.
+		static bool Dropped(JobEvent move) => move.From == JobStage.Escalated && move.To == JobStage.Rejected;
+		if (jobs.Any(job => job.Job.History.Any(Dropped)))
+		{
+			Heading(report, "### Dropped by a person");
+			WriteNotes(report, jobs, Dropped);
+		}
+
 		// What each escalation left the person to weigh, so the retro can tell an access risk from a judgment call.
 		(int Issue, RoundApproval Approval)[] escalated =
 		[

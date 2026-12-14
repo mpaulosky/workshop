@@ -40,7 +40,7 @@ public sealed record Job(
 		[JobStage.Gate] = [JobStage.Review, JobStage.Build, JobStage.Escalated],
 		[JobStage.Review] = [JobStage.Approve, JobStage.Build, JobStage.Escalated],
 		[JobStage.Approve] = [JobStage.Merged, JobStage.Escalated, JobStage.Build],
-		[JobStage.Escalated] = [JobStage.Build, JobStage.Approve],
+		[JobStage.Escalated] = [JobStage.Build, JobStage.Approve, JobStage.Rejected],
 	}.ToFrozenDictionary();
 
 	/// <summary>
@@ -80,7 +80,9 @@ public sealed record Job(
 	/// <summary>
 	///   Moves the job to <paramref name="to" /> when that's a legal move, starting a new build round on each move to
 	///   <see cref="JobStage.Build" />, except one for a conflict with <c>main</c>. Only a manual job at Build or
-	///   Escalated moves to <see cref="JobStage.Delivered" />, and only with a note saying what delivered its change.
+	///   Escalated moves to <see cref="JobStage.Delivered" />, and only with a note saying what delivered its change. A
+	///   person drops an escalated job by moving it to <see cref="JobStage.Rejected" />, also only with a note saying
+	///   why.
 	/// </summary>
 	/// <param name="to">The stage to move to.</param>
 	/// <param name="maxBuildRounds">
@@ -111,6 +113,14 @@ public sealed record Job(
 		if (conflict)
 		{
 			return MoveBackForAConflict(to, maxBuildRounds, at, note);
+		}
+
+		// Intake rejects with its reasons in intake.json; a person dropping an escalated job leaves only this note.
+		if (Stage == JobStage.Escalated && to == JobStage.Rejected && string.IsNullOrWhiteSpace(note))
+		{
+			return Outcome<Job>.Fail(
+				"Job.NoteRequired",
+				$"Say why job {Issue} is dropped, with --note, such as the issue that replaces it.");
 		}
 
 		// A gate, reviewer or approver sending the job back is an automatic round, and those are capped; a person
