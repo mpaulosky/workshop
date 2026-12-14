@@ -14,7 +14,8 @@
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
   or refuses with `Job.NoGoAhead`. It holds until the job escalates again (`Job.GoAhead`), and the board's card shows
-  "merge when green" meanwhile. Only the move from Escalated to Approve takes one.
+  "merge when green" meanwhile. Only the move from Escalated to Approve takes one, and only with a full commit as its
+  head. A review since the go-ahead that doesn't pass, or can't be read, ends it with `Job.GoAheadLapsed`.
 - `job.cs sync` ends a job whose pull request was merged without `job.cs merge`: a pull request into `main` on the
   job's branch, merged after the job started, with none still open on it. It's the only way to `Merged` besides `merge`
   and the move from `Approve`: a pull request closed without merging doesn't count.

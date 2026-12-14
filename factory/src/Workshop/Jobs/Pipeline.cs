@@ -94,20 +94,46 @@ public sealed class Pipeline(
 	///   Finds a job's go-ahead, while it holds (<see cref="Job.GoAhead" />).
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
-	/// <returns>The move that gave it, or <c>Job.NoGoAhead</c>, <c>Job.NotFound</c> or <c>JobFile.Unreadable</c>.</returns>
+	/// <remarks>
+	///   Once the job has been through Review since the go-ahead, every reviewer's answer must pass: one with
+	///   <c>critical</c> or <c>warning</c> findings, or one that can't be read, ends it, whatever the builder disputed,
+	///   since the person never saw them.
+	/// </remarks>
+	/// <returns>
+	///   The move that gave it, or <c>Job.NoGoAhead</c>, <c>Job.GoAheadLapsed</c>, <c>Job.NotFound</c> or
+	///   <c>JobFile.Unreadable</c>.
+	/// </returns>
 	public Outcome<JobEvent> FindGoAhead(int issue)
 	{
-		Outcome<Job> loaded = folders.For(issue).ReadJob();
+		JobFolder folder = folders.For(issue);
+		Outcome<Job> loaded = folder.ReadJob();
 		if (loaded.Value is not Job job)
 		{
 			return Fail<JobEvent>(loaded.ErrorCode, loaded.Message);
 		}
 
-		return job.GoAhead is JobEvent goAhead
-			? Outcome<JobEvent>.Ok(goAhead)
-			: Outcome<JobEvent>.Fail(
+		if (job.GoAhead is not JobEvent goAhead)
+		{
+			return Outcome<JobEvent>.Fail(
 				"Job.NoGoAhead",
 				$"Job {issue} has no go-ahead that holds: none was given, or the job escalated since.");
+		}
+
+		bool reviewedSince = job.History.SkipWhile(move => !ReferenceEquals(move, goAhead)).Skip(1)
+			.Any(move => move.From == JobStage.Review);
+		string[] notPassed = reviewedSince
+			?
+			[
+				.. folder.ReadReviews()
+					.Where(answer => answer.Review.Value is not { Verdict: "pass" })
+					.Select(answer => answer.Reviewer),
+			]
+			: [];
+		return notPassed.Length == 0
+			? Outcome<JobEvent>.Ok(goAhead)
+			: Outcome<JobEvent>.Fail(
+				"Job.GoAheadLapsed",
+				$"Job {issue}'s go-ahead lapsed: since it, {string.Join(", ", notPassed)} didn't pass the branch.");
 	}
 
 	/// <summary>

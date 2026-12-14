@@ -133,11 +133,11 @@ public sealed record Job(
 				$"Job {Issue} can't take a go-ahead moving from {Stage} to {to}: only an escalated job moving to Approve does.");
 		}
 
-		if (goAhead is not null && string.IsNullOrWhiteSpace(goAhead))
+		if (goAhead is not null && !IsCommit(goAhead))
 		{
 			return Outcome<Job>.Fail(
 				"Job.HeadRequired",
-				$"Give the branch's head that job {Issue}'s go-ahead was given at.");
+				$"Give the full commit job {Issue}'s go-ahead was given at, the pull request's head the person saw.");
 		}
 
 		if (to == JobStage.Delivered && !conflict)
@@ -179,6 +179,12 @@ public sealed record Job(
 			Round = to == JobStage.Build ? Round + 1 : Round,
 			History = [.. History, new JobEvent(Stage, to, at, note, GoAhead: goAhead)],
 		});
+	}
+
+	// A full commit name, SHA-1 or SHA-256, in git's lowercase hex: never a ref or a short name that can move.
+	private static bool IsCommit(string head)
+	{
+		return head.Length is 40 or 64 && head.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
 	}
 
 	// A manual job's change can reach main without its own pull request, as a reapply of the Workshop brings an engine
