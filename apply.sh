@@ -218,7 +218,7 @@ done
 # other tools.
 tool_manifest="$target/.config/dotnet-tools.json"
 [[ -f "$target/dotnet-tools.json" ]] && tool_manifest="$target/dotnet-tools.json"
-if ! grep -qs reportgenerator "$tool_manifest"; then
+if ! grep -qs reportgenerator "$target/dotnet-tools.json" "$target/.config/dotnet-tools.json"; then
 	mkdir -p "$(dirname "$tool_manifest")"
 	[[ -f "$tool_manifest" ]] || printf '{ "version": 1, "isRoot": true, "tools": {} }\n' >"$tool_manifest"
 	jq --indent 2 '.tools["dotnet-reportgenerator-globaltool"] =
