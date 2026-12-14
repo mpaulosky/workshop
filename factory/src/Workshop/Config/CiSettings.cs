@@ -51,6 +51,11 @@ public sealed record CiSettings(
 			return "ci.env needs names of letters, digits and _ (not starting with a digit), each with a one-line value";
 		}
 
+		if (Env is not null && Env.Keys.Any(IsRunnersOwn))
+		{
+			return "ci.env can't set NODE_OPTIONS or a GITHUB_ or RUNNER_ name: the runner refuses or ignores them";
+		}
+
 		if (Setup is not null && Setup.Any(command => string.IsNullOrWhiteSpace(command) || IsMultiline(command)))
 		{
 			return "ci.setup needs a list of one-line commands";
@@ -66,6 +71,11 @@ public sealed record CiSettings(
 			? $"ci.prePullTimeoutMinutes must be 1 to {MaxPrePullTimeoutMinutes}"
 			: null;
 	}
+
+	private static bool IsRunnersOwn(string name) =>
+		name.Equals("NODE_OPTIONS", StringComparison.OrdinalIgnoreCase)
+		|| name.StartsWith("GITHUB_", StringComparison.OrdinalIgnoreCase)
+		|| name.StartsWith("RUNNER_", StringComparison.OrdinalIgnoreCase);
 
 	private static bool IsMultiline(string text) => text.Contains('\n', StringComparison.Ordinal) || text.Contains('\r', StringComparison.Ordinal);
 }

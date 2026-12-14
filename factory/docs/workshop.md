@@ -346,7 +346,8 @@ beyond it goes into the `ci` section of its `factory/config.json`, which `ci.cs`
 }
 ```
 
-- `env`: variables every later step gets.
+- `env`: variables every later step gets. `NODE_OPTIONS` and `GITHUB_` and `RUNNER_` names are refused, since the
+  runner refuses or ignores them.
 - `setup`: commands run in order, in one `set -euo pipefail` script, before the checks.
 - `prePull`: images pulled in their own step under `prePullTimeoutMinutes` (10 when left out, at most 15 of the job's
   30), so a stuck registry fails there and says so, not as a test fixture's timeout. An image with `{tag}` reads it from

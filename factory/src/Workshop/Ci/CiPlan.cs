@@ -63,8 +63,8 @@ public sealed record CiPlan(
 						+ "which isn't a file in the repository (a symlink isn't).");
 			}
 
-			Match match = Regex.Match(File.ReadAllText(path), tag.Pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
-			if (!match.Success || match.Groups[1].Value.Length == 0)
+			Match? match = FindTag(File.ReadAllText(path), tag.Pattern);
+			if (match is null || !match.Success || match.Groups[1].Value.Length == 0)
 			{
 				return Outcome<CiPlan>.Fail(
 					"Ci.NoTag", $"ci.prePull found no tag for {image.Image} in {tag.File} with {tag.Pattern}.");
@@ -89,6 +89,19 @@ public sealed record CiPlan(
 	}
 
 	// Whether the file, or a folder between the root and it, is a symlink, which could lead out of the repository.
+	// A pattern that backtracks past the timeout finds no tag, so CI fails with its code and not a stack trace.
+	private static Match? FindTag(string text, string pattern)
+	{
+		try
+		{
+			return Regex.Match(text, pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
+		}
+		catch (RegexMatchTimeoutException)
+		{
+			return null;
+		}
+	}
+
 	private static bool PassesASymlink(string root, string file)
 	{
 		string path = root;
