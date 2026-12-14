@@ -166,6 +166,9 @@ around the manual track shows.
 ## Keeping it current
 
 The owned files are the same bytes in every repository: change them in this repository, release, then reapply.
+Add the repository to the `target` matrix in this repository's `.github/workflows/ci.yml`, so a Workshop change
+that would break its build or its repository tests fails the Workshop's `Targets` check before it's released. It
+has to be public: the check clones it with no credentials.
 
 `workshop-update.yml` does the reapply's legwork. Daily, and when started by hand, it compares `factory/workshop.json`
 with the Workshop's latest Release. When the repository is behind and no reapply pull request is open, it opens the

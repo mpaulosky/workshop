@@ -16,7 +16,9 @@ the notes on each script, and `factory/docs/workshop.md` the design.
 - The repo uses pnpm for Node tooling; npm is refused.
 - Commit subjects are `<type>(<scope>): <Summary>`.
 - Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`): the `main` ruleset merges it
-  once `Checks` passes on an up-to-date branch, and the merge publishes its Release. Review the branch before the push.
+  once `Checks` and `Targets` pass on an up-to-date branch, and the merge publishes its Release. `Targets` reapplies
+  the branch to each repository in `ci.yml`'s `target` matrix and builds it, when the change touches what a reapply
+  copies. Review the branch before the push.
 - That review includes the Workshop's own reviewers, so a branch isn't judged only by the session that wrote it: follow
   `.claude/skills/branch-review/SKILL.md` yourself, starting its reviewers as it says, though its frontmatter leaves
   the skill to a person. Fix or answer each finding before the push.

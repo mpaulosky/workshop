@@ -24,6 +24,8 @@ Issue numbers in old commit messages point there.
 | `ADOPTING.md` | How to apply the Workshop to a repository and keep it current |
 | `apply.sh`, `reapply.sh` | Apply the Workshop to a repository, or bring one up to this version |
 | `tests/apply.test.sh` | Their tests, on made-up repositories |
+| `tests/target.sh` | Reapplies this clone to a real repository that applies the Workshop and builds it, with its repository tests |
+| `tests/reapplied.sh` | Says whether a change touches what a reapply copies, so CI builds the targets only then |
 
 ## Applying it to a repository
 
@@ -77,6 +79,10 @@ job's), and almost every change here touches the Gate, the agents or the Checks.
    the Workshop on itself: it applies it to made-up repositories.
 3. Review the branch's diff, then push. With `git config core.hooksPath .github/hooks` set once per clone, the push
    runs `factory/checks.sh`. CI runs the build, format check, engine tests, lints and `tests/apply.test.sh --full`.
+   When the branch changes what a reapply copies (the engine, an owned file, `owned.txt`, the templates or the
+   scripts), CI's `Targets` check also runs `tests/target.sh` on each repository in `ci.yml`'s `target` matrix, so a
+   rename one of them uses fails here, naming the repository and the file, and not in its reapply. Fix the target
+   first, or keep the old name. Add a repository to that matrix when it applies the Workshop.
 4. Merge the pull request. Unless its title carries `[skip-release]`, `release.yml` publishes a Release, and a blog
    pull request follows that merges itself.
 5. When the change released a new tag, each repository's `workshop-update.yml` opens its reapply within a day, which
