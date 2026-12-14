@@ -194,6 +194,9 @@ for seeded in .github/dependabot.yml .markdownlint-cli2.jsonc .yamllint.yml \
 	package.json pnpm-workspace.yaml pnpm-lock.yaml; do
 	check "seeds $seeded" cmp -s "$source_dir/seed/$seeded" "$target/$seeded"
 done
+# The Gate's coverage rule needs ReportGenerator, which checks.sh runs from the tool manifest.
+equals "gives a repository with no tool manifest one with ReportGenerator" "reportgenerator" \
+	"$(jq -r '.tools["dotnet-reportgenerator-globaltool"].commands[0]' "$target/.config/dotnet-tools.json" 2>/dev/null)"
 for seeded in factory/triage.md factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj \
 	factory/tests/Workshop.Tests.Repository/Config/RepositoryConfigTests.cs; do
 	check "seeds $seeded" test -f "$target/$seeded"
@@ -266,6 +269,23 @@ printf '# ours\n' >>"$target/.github/workflows/ci.yml"
 git -C "$target" add -A && git -C "$target" commit -q -m "ci: ours"
 "$source_dir/reapply.sh" "$target" >/dev/null 2>&1 || fail "reapply runs over a changed template"
 check "restores a template it gave before" cmp -s "$source_dir/templates/.github/workflows/ci.yml" "$target/.github/workflows/ci.yml"
+
+# --- The tool manifest: ReportGenerator added where it's missing, the repository's other tools kept ----------------
+
+target="$(fixture own-tools)"
+printf '{\n  "version": 1,\n  "isRoot": true,\n  "tools": {\n    "csharpier": { "version": "1.0.0", "commands": [ "csharpier" ] }\n  }\n}\n' \
+	>"$target/dotnet-tools.json"
+git -C "$target" add -A && git -C "$target" commit -q -m "own tools"
+out="$(apply "$target" 2>&1)" || fail "applies over a tool manifest without ReportGenerator:"$'\n'"$out"
+equals "adds ReportGenerator to the manifest the repository has" "reportgenerator" \
+	"$(jq -r '.tools["dotnet-reportgenerator-globaltool"].commands[0]' "$target/dotnet-tools.json")"
+equals "keeps the repository's own tools" "1.0.0" "$(jq -r '.tools.csharpier.version' "$target/dotnet-tools.json")"
+check "writes no second manifest" test ! -e "$target/.config/dotnet-tools.json"
+contains "says it added ReportGenerator" "reportgenerator" "$out"
+git -C "$target" add -A && git -C "$target" commit -q -m "applied"
+before="$(cat "$target/dotnet-tools.json")"
+apply "$target" >/dev/null 2>&1 || fail "applies again"
+equals "leaves a manifest that has ReportGenerator alone" "$before" "$(cat "$target/dotnet-tools.json")"
 
 # --- Templates: a repository's own copy is replaced only once its needs are in the config --------------------------
 
