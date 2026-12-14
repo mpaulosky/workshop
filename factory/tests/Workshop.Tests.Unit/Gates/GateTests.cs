@@ -515,7 +515,7 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
-	public async Task GateJobAsync_PushAfterAPass_PushesTheBranchToOrigin()
+	public async Task GateJobAsync_PushAfterAPass_PushesTheBranchToOriginWithoutTheHook()
 	{
 		// Arrange
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
@@ -526,7 +526,8 @@ public sealed class GateTests : IDisposable
 		// Assert
 		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, ErrorCode = (string?)null });
 		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[] { "-C", Worktree, "push", "-u", "origin", "HEAD" })),
+			Arg.Is<IReadOnlyList<string>>(args =>
+				args.SequenceEqual(new[] { "-C", Worktree, "push", "--no-verify", "-u", "origin", "HEAD" })),
 			Arg.Any<CancellationToken>());
 	}
 
