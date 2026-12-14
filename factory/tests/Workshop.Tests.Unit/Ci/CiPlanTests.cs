@@ -103,6 +103,21 @@ public sealed class CiPlanTests : IDisposable
 		outcome.Message.Should().Contain("versions.txt").And.Contain("Version=(\\d+)");
 	}
 
+	[Fact]
+	public void For_PatternTimesOut_FailsWithCiNoTag()
+	{
+		// Arrange: a pattern that backtracks past the match timeout.
+		File.WriteAllText(Path.Combine(_root.Path, "v.txt"), new string('a', 40_000) + "!");
+		CiSettings ci = new(PrePull: [new PrePullImage("app:{tag}", new ImageTag("v.txt", "^((a+)+)$"))]);
+
+		// Act
+		Outcome<CiPlan> outcome = CiPlan.For(_root.Path, ci);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Ci.NoTag");
+		outcome.Message.Should().Contain("v.txt").And.Contain("^((a+)+)$");
+	}
+
 	[Theory]
 	[InlineData("1.0 attacker/img:latest")]
 	[InlineData("1.0\nsetup=true")]
