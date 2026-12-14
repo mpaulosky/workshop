@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-14 | [feat(spec): Keep the bug's case under a To-confirm fallback, and check run-only claims first](2026-12-14-pr-128-feat-spec-keep-the-bug-s-case-under-a-to-confirm-fallback-and-check-run-only-claims-first.md) | release,automation |
 | 2026-12-14 | [fix(skills): Replace a stopped branch review's worktree, and skip shots of uncommitted changes](2026-12-14-pr-124-fix-skills-replace-a-stopped-branch-review-s-worktree-and-skip-shots-of-uncommitted-changes.md) | release,automation |
 | 2026-12-14 | [feat(skills): Add /branch-review to run the Workshop's reviewers on a person's branch](2026-12-14-pr-122-feat-skills-add-branch-review-to-run-the-workshop-s-reviewers-on-a-person-s-branch.md) | release,automation |
 | 2026-12-14 | [fix(shots): Shoot every page narrow, and unscroll sideways regions first](2026-12-14-pr-119-fix-shots-shoot-every-page-narrow-and-unscroll-sideways-regions-first.md) | release,automation |
