@@ -38,6 +38,48 @@ public sealed class OwnedFilesTests : IDisposable
 		owned.Should().Equal("factory/src/", "factory/checks.sh");
 	}
 
+	[Fact]
+	public void Load_OwnedListWithEmptyEntries_LeavesThemOut()
+	{
+		// Arrange
+		string path = Write("""{ "owned": [null, "", "factory/src/"] }""");
+
+		// Act
+		IReadOnlyList<string> owned = OwnedFiles.Load(path);
+
+		// Assert
+		owned.Should().Equal("factory/src/");
+	}
+
+	[Fact]
+	public void ForRepository_RepositoryRoot_ReadsItsFactoryWorkshopJson()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_folder.Path, "factory"));
+		File.WriteAllText(Path.Combine(_folder.Path, "factory", "workshop.json"), """{ "owned": ["factory/src/"] }""");
+
+		// Act
+		IReadOnlyList<string> owned = OwnedFiles.ForRepository(_folder.Path);
+
+		// Assert
+		owned.Should().Equal("factory/src/");
+	}
+
+	// gate.cs passes null when no factory/config.json is above it, as in the Workshop's own repository, where every
+	// line is judged.
+	[Fact]
+	public void ForRepository_NoRepository_OwnsNothing()
+	{
+		// Arrange
+		File.WriteAllText(Path.Combine(_folder.Path, "workshop.json"), """{ "owned": ["factory/src/"] }""");
+
+		// Act
+		IReadOnlyList<string> owned = OwnedFiles.ForRepository(null);
+
+		// Assert
+		owned.Should().BeEmpty();
+	}
+
 	// No file is the Workshop's own repository; no owned is a repository last applied before apply.sh recorded it; a
 	// file that isn't JSON can't say what's owned. Each judges every line, the stricter rule.
 	[Theory]

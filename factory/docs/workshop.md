@@ -147,7 +147,9 @@ dotnet run factory/bin/gate.cs -- --long-lines .
   message naming any that's missing.
 - The linters skip what doesn't exist yet: no workflows means no actionlint run.
 - The line-width step leaves out the Workshop's own files, which `factory/workshop.json`'s `owned` lists: applying or
-  updating the Workshop adds their lines, which the repository can't change.
+  updating the Workshop adds their lines, which the repository can't change. An update's PR carries its new list, and
+  the Checks on that PR read it from the PR's own checkout. A job's Gate reads the main checkout's list, and a job
+  never applies the Workshop.
 - The line-width step runs last, so a long line never hides a failed build or test. It judges the commits from
   `origin/main`, and is skipped where that doesn't resolve, as in CI's shallow checkout, or where the branch shares no
   commit with it, as in that checkout once a build step fetches `origin`.

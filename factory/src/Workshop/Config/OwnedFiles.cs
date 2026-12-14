@@ -18,12 +18,25 @@ namespace Workshop.Config;
 public static class OwnedFiles
 {
 	/// <summary>
+	///   Reads the <c>owned</c> list of the repository <c>gate.cs</c> found, from its <c>factory/workshop.json</c>. With
+	///   none found (no <c>factory/config.json</c> above, as in the Workshop's own repository), nothing is owned.
+	///   <c>checks.sh</c> runs <c>gate.cs</c> from its own copy, so under <c>--in</c> the list is the copy's.
+	/// </summary>
+	/// <param name="root">The repository's root, or null when there's none.</param>
+	/// <returns>The owned folders and files, or none.</returns>
+	public static IReadOnlyList<string> ForRepository(string? root)
+	{
+		return root is null ? [] : Load(Path.Combine(root, "factory", "workshop.json"));
+	}
+
+	/// <summary>
 	///   Reads the <c>owned</c> list from a <c>factory/workshop.json</c>. A missing file (the Workshop's own
-	///   repository), a file without the list (one applied before <c>apply.sh</c> recorded it) or one that isn't JSON
-	///   owns nothing, so every line is judged: the stricter rule.
+	///   repository), a file without the list (one applied before <c>apply.sh</c> recorded it), one that isn't JSON or
+	///   one that can't be read owns nothing, so every line is judged: the stricter rule. An empty entry, which only a
+	///   hand edit writes, is left out.
 	/// </summary>
 	/// <param name="path">The path of <c>factory/workshop.json</c>.</param>
-	/// <returns>The Owned folders and files, or none.</returns>
+	/// <returns>The owned folders and files, or none.</returns>
 	public static IReadOnlyList<string> Load(string path)
 	{
 		if (!File.Exists(path))
@@ -33,9 +46,11 @@ public static class OwnedFiles
 
 		try
 		{
-			return JsonSerializer.Deserialize(File.ReadAllText(path), WorkshopJson.Default.WorkshopStamp)?.Owned ?? [];
+			IReadOnlyList<string?> owned =
+				JsonSerializer.Deserialize(File.ReadAllText(path), WorkshopJson.Default.WorkshopStamp)?.Owned ?? [];
+			return [.. owned.OfType<string>().Where(entry => entry.Length > 0)];
 		}
-		catch (JsonException)
+		catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
 		{
 			return [];
 		}
@@ -44,7 +59,7 @@ public static class OwnedFiles
 	/// <summary>
 	///   Whether <paramref name="path" /> is one of <paramref name="owned" />'s files or under one of its folders.
 	/// </summary>
-	/// <param name="owned">The Owned folders, each ending in <c>/</c>, and files.</param>
+	/// <param name="owned">The owned folders, each ending in <c>/</c>, and files.</param>
 	/// <param name="path">A path from the repository's root, with <c>/</c> between its parts.</param>
 	/// <returns><see langword="true" /> when the Workshop owns the path.</returns>
 	public static bool Contains(IReadOnlyList<string> owned, string path)
@@ -59,4 +74,4 @@ public static class OwnedFiles
 /// <param name="Owned">
 ///   The lines of <c>owned.txt</c> that <c>apply.sh</c> copied, or null before it recorded them.
 /// </param>
-public sealed record WorkshopStamp(IReadOnlyList<string>? Owned);
+public sealed record WorkshopStamp(IReadOnlyList<string?>? Owned);

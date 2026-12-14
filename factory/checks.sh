@@ -22,8 +22,9 @@
 #
 # The last step fails a C# or Razor line the branch adds (origin/main...HEAD) over gate.maxLineWidth, outside the files
 # factory/workshop.json's owned lists, as the Gate's Gate.LongLine does, through this copy's factory/bin/gate.cs run
-# from this copy's repository: under --in DIR the width and the owned list are this copy's, never DIR's. It's skipped where origin/main doesn't resolve, as in CI's shallow checkout, where the
-# branch shares no commit with it, as in that checkout after a build fetched origin, and under --docs.
+# from this copy's repository: under --in DIR the width and the owned list are this copy's, never DIR's. It's skipped
+# where origin/main doesn't resolve, as in CI's shallow checkout, where the branch shares no commit with it, as in that
+# checkout after a build fetched origin, and under --docs.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
