@@ -94,5 +94,6 @@ What this job doesn't do, including intake's follow-ups.
   code, and when it fails, stops with `STATUS: BLOCKED` and what it measured. Never give such a claim a fallback that
   changes the criterion.
 - On a manual job (the orchestrator says so), a person builds it, so the Files may name `factory/`, `.claude/`,
-  `.github/` and the other protected paths in `factory/config.json`; every other rule holds. For any other job, never
-  spec a change to one. If that job can't be done without one, make `BLOCKED: <why>` the spec's only line.
+  `.github/` and the other protected paths in `factory/config.json`; every other rule holds. For any other job, the
+  Files name every file in `intake.json`'s `protectedFiles`, each marked `(protected)`, and no other protected path.
+  If that job can't be done without another one, make `BLOCKED: <why>` the spec's only line.

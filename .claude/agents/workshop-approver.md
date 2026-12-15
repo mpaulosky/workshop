@@ -39,7 +39,8 @@ human"):
   files that hold these are
   `humanPaths` in `factory/config.json`, and a job that changes one never reaches you; escalate any other change to
   them that you find;
-- `.github/` or another protected path in `factory/config.json` (the gate should have failed it: say so);
+- `.github/` or another protected path in `factory/config.json`, unless it's in `gate.json`'s `protectedChanged` and the
+  orchestrator says a person gave the go-ahead on those changes: the gate should have failed any other, so say so;
 - a new package in `Directory.Packages.props`;
 - a snapshot baseline (`*.verified.png`) the spec didn't ask for;
 - an assumption in the spec that's really a product decision;

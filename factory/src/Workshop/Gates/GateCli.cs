@@ -26,6 +26,7 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 	private const int BadArguments = 2;
 	private const string Usage = """
 		usage: gate <issue> [--merge] [--push]
+		       gate <issue> --release
 		       gate --baseline
 		       gate --long-lines <tree>
 		""";
@@ -34,8 +35,9 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 	///   Runs the gate.
 	/// </summary>
 	/// <param name="args">
-	///   The issue number, then <c>--merge</c> to run the slow tier and <c>--push</c> to push on a pass; or
-	///   <c>--baseline</c>; or <c>--long-lines</c> and a tree, whose added lines alone are judged against the line width.
+	///   The issue number, then <c>--merge</c> to run the slow tier and <c>--push</c> to push on a pass, or
+	///   <c>--release</c> to push a held job a person gave the go-ahead; or <c>--baseline</c>; or <c>--long-lines</c> and
+	///   a tree, whose added lines alone are judged against the line width.
 	/// </param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>0 when the job passed, 1 when it failed or couldn't be gated, 2 when the arguments were wrong.</returns>
@@ -52,6 +54,11 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 			return await LongLinesAsync(tree, cancellationToken).ConfigureAwait(false);
 		}
 
+		if (args is [string held, "--release"])
+		{
+			return await ReleaseAsync(held, cancellationToken).ConfigureAwait(false);
+		}
+
 		(string? text, bool merge, bool push) = args switch
 		{
 			[string only] => (only, false, false),
@@ -60,9 +67,7 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 			[string first, "--merge", "--push"] => (first, true, true),
 			_ => ((string?)null, false, false),
 		};
-		if (text is null
-			|| !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int issue)
-			|| issue <= 0)
+		if (ParseIssue(text) is not int issue)
 		{
 			await error.WriteLineAsync(Usage.AsMemory(), cancellationToken).ConfigureAwait(false);
 			return BadArguments;
@@ -92,7 +97,41 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 			await WriteAsync(output, $"PUSHED {issue}", cancellationToken).ConfigureAwait(false);
 		}
 
+		// A held pass is still a pass: the job goes on to Review, and a person decides on the push.
+		if (run.Held)
+		{
+			await WriteAsync(output, $"HELD {issue}", cancellationToken).ConfigureAwait(false);
+		}
+
 		return run.Passed ? Passed : Failed;
+	}
+
+	private static int? ParseIssue(string? text)
+	{
+		return text is not null
+			&& int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int issue)
+			&& issue > 0
+				? issue
+				: null;
+	}
+
+	private async Task<int> ReleaseAsync(string text, CancellationToken cancellationToken)
+	{
+		if (ParseIssue(text) is not int issue)
+		{
+			await error.WriteLineAsync(Usage.AsMemory(), cancellationToken).ConfigureAwait(false);
+			return BadArguments;
+		}
+
+		Outcome<GateRun> outcome = await gate.ReleaseAsync(issue, cancellationToken).ConfigureAwait(false);
+		if (outcome.Value is not GateRun run)
+		{
+			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)
+				.ConfigureAwait(false);
+		}
+
+		await WriteAsync(output, $"PUSHED {issue} at {run.Head}", cancellationToken).ConfigureAwait(false);
+		return Passed;
 	}
 
 	private async Task<int> BaselineAsync(CancellationToken cancellationToken)

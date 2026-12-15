@@ -71,8 +71,10 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 				when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, "approve", note, cancellationToken, goAhead: head).ConfigureAwait(false),
 			["go-ahead", string issue] when TryParseIssue(issue, out int number) =>
-				Print(pipeline.FindGoAhead(number), goAhead => string.Create(
-					CultureInfo.InvariantCulture, $"HOLDS {goAhead.GoAhead} {goAhead.At:O} {goAhead.Note}").TrimEnd()),
+				Print(
+					await pipeline.FindGoAheadAsync(number, cancellationToken).ConfigureAwait(false),
+					goAhead => string.Create(
+						CultureInfo.InvariantCulture, $"HOLDS {goAhead.GoAhead} {goAhead.At:O} {goAhead.Note}").TrimEnd()),
 			["show", string issue] when TryParseIssue(issue, out int number) =>
 				Print(pipeline.Find(number), job => JsonSerializer.Serialize(job, WorkshopJson.Default.Job)),
 			["list"] => Print(Outcome<IReadOnlyList<Job>>.Ok(pipeline.List()), ListLines),

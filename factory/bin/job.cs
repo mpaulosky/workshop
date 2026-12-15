@@ -5,6 +5,7 @@
 // JobCli parses and prints, where the tests cover them; this file only finds the repository and wires them up.
 using Workshop;
 using Workshop.Config;
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -31,5 +32,7 @@ JobFolders folders = new(root.FullName);
 ProcessCommandRunner gh = new("gh");
 GhIssueTracker issues = new(gh);
 GhPullRequests pulls = new(gh);
-return await new JobCli(new Pipeline(folders, settings, issues, pulls, TimeProvider.System), Console.Out, Console.Error)
+Pipeline pipeline = new(
+	folders, settings, issues, pulls, TimeProvider.System, new GitProtectedPatch(new ProcessCommandRunner("git")));
+return await new JobCli(pipeline, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

@@ -52,6 +52,7 @@ Gate gate = new(
 	TimeProvider.System,
 	settings?.GateRules,
 	settings?.UiPathRules,
-	OwnedFiles.ForRepository(root?.FullName));
+	OwnedFiles.ForRepository(root?.FullName),
+	new GitProtectedPatch(git));
 return await new GateCli(gate, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

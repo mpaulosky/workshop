@@ -19,4 +19,9 @@ namespace Workshop.Jobs;
 /// <param name="Surfaces">
 ///   The surfaces it touches, or <see langword="null" /> when intake listed none or listed one it doesn't know.
 /// </param>
-public sealed record Intake(JobKind? Kind, Risk? Risk, IReadOnlyList<Surface>? Surfaces);
+/// <param name="ProtectedFiles">
+///   The protected files the issue's body names as exact paths, which a Workshop job's builder may change and no other;
+///   none when intake listed none.
+/// </param>
+public sealed record Intake(
+	JobKind? Kind, Risk? Risk, IReadOnlyList<Surface>? Surfaces, IReadOnlyList<string>? ProtectedFiles = null);

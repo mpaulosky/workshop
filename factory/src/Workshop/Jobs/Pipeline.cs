@@ -56,12 +56,17 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 /// <param name="issues">The repository's issues: the queue and the jobs' labels.</param>
 /// <param name="pulls">The repository's pull requests, for merging and syncing.</param>
 /// <param name="time">The clock for the history.</param>
+/// <param name="protectedPatch">
+///   Reads the id of a branch's protected changes, which a go-ahead on a held job records and must still match; with
+///   none, a go-ahead on a held job can't be given.
+/// </param>
 public sealed class Pipeline(
 	JobFolders folders,
 	WorkshopConfig config,
 	IIssueTracker issues,
 	IPullRequests pulls,
-	TimeProvider time)
+	TimeProvider time,
+	IProtectedPatch? protectedPatch = null)
 {
 	/// <summary>
 	///   Starts a job for an issue at Intake.
@@ -99,13 +104,15 @@ public sealed class Pipeline(
 	/// <remarks>
 	///   Once the job has been through Review since the go-ahead, every reviewer's answer must pass: one with
 	///   <c>critical</c> or <c>warning</c> findings, or one that can't be read, ends it, whatever the builder disputed,
-	///   since the person never saw them.
+	///   since the person never saw them. A go-ahead on protected changes also ends once the branch's protected changes
+	///   aren't the ones the person saw (<see cref="JobEvent.ProtectedPatch" />), or can't be read.
 	/// </remarks>
+	/// <param name="cancellationToken">Stops the read of the branch's protected changes.</param>
 	/// <returns>
 	///   The move that gave it, or <c>Job.NoGoAhead</c>, <c>Job.GoAheadLapsed</c>, <c>Job.NotFound</c> or
 	///   <c>JobFile.Unreadable</c>.
 	/// </returns>
-	public Outcome<JobEvent> FindGoAhead(int issue)
+	public async Task<Outcome<JobEvent>> FindGoAheadAsync(int issue, CancellationToken cancellationToken)
 	{
 		JobFolder folder = folders.For(issue);
 		Outcome<Job> loaded = folder.ReadJob();
@@ -124,11 +131,40 @@ public sealed class Pipeline(
 		bool reviewedSince = job.History.SkipWhile(move => !ReferenceEquals(move, goAhead)).Skip(1)
 			.Any(move => move.From == JobStage.Review);
 		string[] notPassed = reviewedSince ? NotPassed(folder) : [];
-		return notPassed.Length == 0
+		if (notPassed.Length > 0)
+		{
+			return Outcome<JobEvent>.Fail(
+				"Job.GoAheadLapsed",
+				$"Job {issue}'s go-ahead lapsed: since it, {string.Join(", ", notPassed)} didn't pass the branch.");
+		}
+
+		if (goAhead.ProtectedPatch is not string approved)
+		{
+			return Outcome<JobEvent>.Ok(goAhead);
+		}
+
+		// A clean merge of main keeps the protected changes' id; a change to a protected file the person didn't see ends
+		// it.
+		Outcome<string> current = await ReadProtectedPatchAsync(folder, "HEAD", cancellationToken).ConfigureAwait(false);
+		return current.Value == approved
 			? Outcome<JobEvent>.Ok(goAhead)
 			: Outcome<JobEvent>.Fail(
 				"Job.GoAheadLapsed",
-				$"Job {issue}'s go-ahead lapsed: since it, {string.Join(", ", notPassed)} didn't pass the branch.");
+				$"Job {issue}'s go-ahead lapsed: the branch's protected changes aren't the ones the person approved"
+				+ (current.Message is null ? "." : $" ({current.Message})."));
+	}
+
+	// The id of the protected changes at a commit, over the files intake listed.
+	private async Task<Outcome<string>> ReadProtectedPatchAsync(
+		JobFolder folder, string head, CancellationToken cancellationToken)
+	{
+		if (protectedPatch is null)
+		{
+			return Outcome<string>.Fail("Gate.GitFailed", "No reader for the branch's protected changes was given.");
+		}
+
+		IReadOnlyList<string> files = folder.ReadIntake().Value?.ProtectedFiles ?? [];
+		return await protectedPatch.ReadAsync(folder.Worktree, head, files, cancellationToken).ConfigureAwait(false);
 	}
 
 	// The reviewers route.json lists that have no answer that passes, and those that answered without passing; with no
@@ -175,7 +211,8 @@ public sealed class Pipeline(
 	/// <param name="conflict">A move back to Build for a conflict with <c>main</c>, which keeps the round.</param>
 	/// <param name="goAhead">
 	///   The branch's head a person's go-ahead was given at, on the move from Escalated to Approve; it holds until the
-	///   job escalates again.
+	///   job escalates again. On a Workshop job whose Gate listed <c>protectedChanged</c>, it also records the id of the
+	///   protected changes at that head, which the push and the go-ahead then check.
 	/// </param>
 	/// <returns>The moved job, or why it didn't move: the job left as it was.</returns>
 	public async Task<Outcome<Job>> MoveAsync(
@@ -196,6 +233,23 @@ public sealed class Pipeline(
 		if (moved.Value is not Job next)
 		{
 			return moved;
+		}
+
+		// A held job's go-ahead is on its protected changes as the person saw them.
+		JobFolder folder = folders.For(issue);
+		if (goAhead is not null && next.Track == JobTrack.Workshop
+			&& folder.ReadGate().Value?.ProtectedChanged is { Count: > 0 })
+		{
+			Outcome<string> patch = await ReadProtectedPatchAsync(folder, goAhead, cancellationToken).ConfigureAwait(false);
+			if (patch.Value is not string id || id.Length == 0)
+			{
+				return Fail<Job>(
+					patch.ErrorCode ?? "Gate.GitFailed",
+					patch.Message ?? $"The branch has no protected changes at {goAhead} to give the go-ahead on.");
+			}
+
+			next = next with { History = [.. next.History.SkipLast(1), next.History[^1] with { ProtectedPatch = id }] };
+			moved = Outcome<Job>.Ok(next);
 		}
 
 		// The labels change before the job is saved, so a failed GitHub call leaves the job where it was and the move
@@ -267,21 +321,11 @@ public sealed class Pipeline(
 		List<QueuedIssue> unstarted = [.. queue.Where(issue => !started.ContainsKey(issue.Number))];
 		int skipped = unstarted.RemoveAll(issue => issue.Carries(exclusive));
 
-		// Intake rejects a job whose issue changes a protected path, and an issue gets one job, ever, so one whose own text
-		// names such a path would lose its job; intake stays the judge of the rest.
-		List<(int Issue, IReadOnlyList<string> Paths)> protectedIssues =
-		[
-			.. unstarted
-				.Select(issue => (
-					issue.Number,
-					Paths: ProtectedPaths.NamedIn(config.ProtectedPaths, $"{issue.Title}\n{issue.Body}")))
-				.Where(named => named.Paths.Count > 0),
-		];
-		unstarted.RemoveAll(issue => protectedIssues.Any(named => named.Issue == issue.Number));
+		// An issue that names a protected path is intake's to judge: it accepts the protected files a trusted author names.
 		if (unstarted.FirstOrDefault(issue => !issue.IsBlocked) is not QueuedIssue oldest)
 		{
 			return Outcome<Job>.Fail(
-				"Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count, skipped, protectedIssues));
+				"Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count, skipped));
 		}
 
 		// Added before the queue label is removed, so a failure between the two never leaves the issue with neither. No
@@ -509,8 +553,7 @@ public sealed class Pipeline(
 		IReadOnlyList<QueuedIssue> queue,
 		Dictionary<int, Job> started,
 		int blocked,
-		int skipped,
-		List<(int Issue, IReadOnlyList<string> Paths)> protectedIssues)
+		int skipped)
 	{
 		List<Job> withJob = [.. queue.Where(issue => started.ContainsKey(issue.Number)).Select(issue => started[issue.Number])];
 		string message = string.Create(
@@ -521,18 +564,6 @@ public sealed class Pipeline(
 			message += string.Create(
 				CultureInfo.InvariantCulture,
 				$"; {skipped} skipped for carrying {string.Join(" or ", config.Labels.ExcludedLabels)}");
-		}
-
-		if (protectedIssues.Count > 0)
-		{
-			string named = string.Join(
-				"; ",
-				protectedIssues.Select(issue =>
-					string.Create(CultureInfo.InvariantCulture, $"#{issue.Issue}: {string.Join(", ", issue.Paths)}")));
-			message += string.Create(
-				CultureInfo.InvariantCulture,
-				$"; {protectedIssues.Count} skipped for naming a protected path ({named}): label each manual-run instead of "
-				+ $"{config.Labels.Queue}, or edit it so it names none");
 		}
 
 		if (withJob.Count > 0)

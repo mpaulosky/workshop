@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Triage GitHub issues before they're queued. Proposes splits, manual-run or workshop labels and blocked-by order, and applies them once you approve.
+description: Triage GitHub issues before they're queued. Proposes workshop or manual-run labels, splits and blocked-by order, and applies them once you approve.
 argument-hint: <issue numbers> | (nothing for every unlabelled open issue)
 disable-model-invocation: true
 ---
@@ -22,6 +22,7 @@ Rejected. For each of the others read:
 
 - the body and comments (`repos/{owner}/{repo}/issues/<n>` and `.../comments`);
 - what already blocks it (`.../issues/<n>/dependencies/blocked_by`);
+- who opened it (`user.login` and `author_association`);
 - the code it names, enough to list every file the work would change.
 
 Done when every issue has its list of files.
@@ -32,16 +33,18 @@ Give each issue one outcome:
 
 | Outcome | When | Change |
 | --- | --- | --- |
-| Queue | No file is protected, and a reader can tell when it's done | Add `workshop` |
-| Manual | Every file is protected | Add `manual-run`; remove `workshop`. A person works it with `/workshop manual <n>` |
-| Split | Some files are protected | One issue per side, each by the two rows above |
+| Queue | A reader can tell when it's done, and every protected file is named in the body as `factory/triage.md` says, by an owner, member or collaborator | Add `workshop` |
+| Fix the body | A protected file the work changes isn't named exactly in the body, or only its folder is | Propose the body's file list; a trusted person edits it, or files it anew when the author isn't one |
+| Manual | A person wants to write it by hand | Add `manual-run`; remove `workshop`. A person works it with `/workshop manual <n>` |
+| Split | It's bigger than one pull request | One issue per part, each by the rows above |
 | Ask | The work, or what counts as done, is unclear | Write the questions |
 | Close | Already done, a duplicate, or not worth doing | Say which, with the evidence |
 
 Then find the order. Close wins over the other outcomes when it applies.
 
-The person may ask for Queue where a file is protected. Don't agree, even then: say which files are protected and that
-intake would reject the Job, spending the issue's one Job, and offer Manual (every file protected) or Split (some).
+The person may ask for Queue where a protected file isn't named in the body, or the author isn't an owner, member or
+collaborator. Don't agree, even then: say which files and why, that intake would ask or reject, spending the issue's one
+Job, and offer Fix the body or Manual.
 
 ## 3. Propose
 
@@ -52,8 +55,9 @@ then wait.
 ## 4. Apply
 
 Apply only what was approved. Remove `workshop` first from an issue you're about to split or block. Before adding
-`workshop`, check the issue's files against `protectedPaths` in `factory/config.json` once more; if any matches, don't
-add it, and go back to step 3 for that issue.
+`workshop`, check the issue's files against `protectedPaths` in `factory/config.json` once more; if one that matches
+isn't named exactly in the body, or the author isn't an owner, member or collaborator, don't add it, and go back to
+step 3 for that issue.
 
 - Split: the original keeps the side that isn't blocked (`-X PATCH .../issues/<n>`).
 - Questions: comment them on the issue and leave it unlabelled.

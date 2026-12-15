@@ -27,6 +27,7 @@ public sealed class GateTests : IDisposable
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
 	private readonly IBranchChanges _branches = Substitute.For<IBranchChanges>();
+	private readonly IProtectedPatch _patch = Substitute.For<IProtectedPatch>();
 	private BranchChanges _changes = new(
 		Head,
 		Base,
@@ -43,10 +44,15 @@ public sealed class GateTests : IDisposable
 	public GateTests()
 	{
 		_folders = new JobFolders(_root.Path);
-		_sut = new Gate(_git, _branches, _checks, ["factory/**", "global.json"], ["src/UI/Security/**"], _folders, new FixedTime(FixedTime.Noon));
+		_sut = new Gate(
+			_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
+			new FixedTime(FixedTime.Noon), ownedFiles: ["factory/bin/"], protectedPatch: _patch);
 		Directory.CreateDirectory(Worktree);
 		Baseline(new TestBaseline(Base, 10));
 		Git("status", new CommandResult(0, string.Empty, string.Empty));
+		// The main checkout sets no core.hooksPath, so the push runs git's own hooks folder.
+		Git("config", new CommandResult(1, string.Empty, string.Empty));
+		Git("rev-parse", new CommandResult(0, GitCommonDir + "\n", string.Empty));
 		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(_ => Outcome<BranchChanges>.Ok(_changes));
 		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]));
@@ -55,6 +61,8 @@ public sealed class GateTests : IDisposable
 	}
 
 	private JobFolder Folder => _folders.For(Issue);
+
+	private string GitCommonDir => Path.Combine(_root.Path, ".git");
 
 	private string Worktree => Folder.Worktree;
 
@@ -118,7 +126,10 @@ public sealed class GateTests : IDisposable
 
 		// Assert
 		outcome.Value!.Failures.Should().Equal(
-			new GateFailure("Gate.ProtectedPath", "The job changed protected paths: factory/checks.sh, global.json."));
+			new GateFailure(
+				"Gate.ProtectedPath",
+				"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: "
+				+ "factory/checks.sh, global.json."));
 		await _checks.ReceivedWithAnyArgs(1).RunAsync(default!, TestContext.Current.CancellationToken);
 	}
 
@@ -557,8 +568,265 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, ErrorCode = (string?)null });
 		await _git.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args =>
-				args.SequenceEqual(new[] { "-C", Worktree, "push", "--no-verify", "-u", "origin", "HEAD" })),
+				args.SequenceEqual(new[]
+				{
+					"-C", Worktree, "-c", $"core.hooksPath={Path.Combine(GitCommonDir, "hooks")}", "push", "--no-verify", "-u",
+					"origin", "HEAD",
+				})),
 			Arg.Any<CancellationToken>());
+	}
+
+	// A Workshop job may change the protected files its trusted issue named; a person sees them before the push.
+	[Fact]
+	public async Task GateJobAsync_WorkshopJobChangingTheProtectedFilesIntakeListed_PassesAndListsThem()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEmpty();
+		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal(".github/workflows/ci.yml");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_WorkshopJobChangingAProtectedFileIntakeDidntList_FailsNamingOnlyThatOne()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0.github/workflows/release.yml\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.ProtectedPath")
+			.Which.Message.Should().EndWith(": .github/workflows/release.yml.");
+		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal(".github/workflows/ci.yml");
+	}
+
+	// Intake names exact files: a folder in its list doesn't let the job change what's under it.
+	[Fact]
+	public async Task GateJobAsync_WorkshopJobChangingAFileUnderAFolderIntakeListed_FailsNamingIt()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/", ".github/workflows");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.ProtectedPath")
+			.Which.Message.Should().EndWith(": .github/workflows/ci.yml.");
+		Folder.ReadGate().Value!.ProtectedChanged.Should().BeEmpty();
+	}
+
+	// The Workshop's own files stay out of every job's reach, whatever intake listed.
+	[Fact]
+	public async Task GateJobAsync_WorkshopJobChangingAnOwnedFileIntakeListed_FailsNamingIt()
+	{
+		// Arrange
+		await ProtectedFilesAsync("factory/bin/gate.cs");
+		Diff("M\0factory/bin/gate.cs\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.ProtectedPath")
+			.Which.Message.Should().EndWith(": factory/bin/gate.cs.");
+		Folder.ReadGate().Value!.ProtectedChanged.Should().BeEmpty();
+	}
+
+	// CI runs the branch's own workflows with the repository's secrets, so protected changes wait for a person.
+	[Fact]
+	public async Task GateJobAsync_PushAfterAPassWithProtectedChanges_HoldsItAndPushesNothing()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, Held = true });
+		Folder.ReadGate().Value!.Held.Should().BeTrue();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// A manual job's person wrote its protected changes, so the Manual Gate lists them for the reviewers and pushes.
+	[Fact]
+	public async Task GateJobAsync_PushOfAManualJobWithProtectedChanges_PushesItWithoutHolding()
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, Held = false });
+		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal(".github/workflows/ci.yml");
+		await _patch.DidNotReceiveWithAnyArgs()
+			.ReadAsync(default!, default!, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_PushWithAGoAheadOnTheSameProtectedChanges_PushesIt()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		GoAhead(Head, "patch-1");
+		Patch("patch-1");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, Held = false });
+		await _patch.Received(1).ReadAsync(
+			Worktree,
+			Head,
+			Arg.Is<IReadOnlyList<string>>(files => files.Count == 1 && files[0] == ".github/workflows/ci.yml"),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("patch-2")]
+	[InlineData("")]
+	public async Task GateJobAsync_PushWithAGoAheadOnOtherProtectedChanges_HoldsIt(string current)
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		GoAhead(Head, "patch-1");
+		Patch(current);
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, Held = true });
+	}
+
+	// A relative core.hooksPath names the branch's own hooks inside a worktree, so the push runs the main checkout's.
+	[Fact]
+	public async Task GateJobAsync_PushWithARelativeHooksPath_RunsTheMainCheckoutsHooks()
+	{
+		// Arrange
+		Git("config", new CommandResult(0, ".githooks\n", string.Empty));
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value!.Pushed.Should().BeTrue();
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args =>
+				args.Count > 4 && args[3] == $"core.hooksPath={Path.Combine(_root.Path, ".githooks")}" && args[4] == "push"),
+			Arg.Any<CancellationToken>());
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args =>
+				args.SequenceEqual(new[] { "-C", _root.Path, "config", "--type=path", "--get", "core.hooksPath" })),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_HooksPathUnreadable_KeepsThePassAndPushesNothing()
+	{
+		// Arrange
+		Git("config", new CommandResult(3, string.Empty, "error: bad config line 4\n"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = false, ErrorCode = "Gate.GitFailed", Message = "error: bad config line 4" });
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// After a person's go-ahead the approved head is pushed as it is, without judging it again.
+	[Fact]
+	public async Task ReleaseAsync_GoAheadOnTheGatesPassedHead_PushesWithoutRunningTheChecks()
+	{
+		// Arrange
+		GoAhead(Head, "patch-1");
+		Gated(Head, passed: true);
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Head, Pushed = true });
+		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task ReleaseAsync_NoGoAheadOnProtectedChanges_IsRefused()
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Pin the CI image"));
+		Gated(Head, passed: true);
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.NoGoAhead");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData(false, Head)]
+	[InlineData(true, Base)]
+	public async Task ReleaseAsync_GateDidntPassTheGoAheadsHead_IsRefused(bool passed, string gated)
+	{
+		// Arrange
+		GoAhead(Head, "patch-1");
+		Gated(gated, passed);
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.NotPassed");
+	}
+
+	[Theory]
+	[InlineData(false, Head)]
+	[InlineData(true, Base)]
+	public async Task ReleaseAsync_WorktreeNotCleanAtTheGoAheadsHead_IsRefused(bool clean, string head)
+	{
+		// Arrange
+		GoAhead(Head, "patch-1");
+		Gated(Head, passed: true);
+		_changes = _changes with { Clean = clean, Head = head };
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.HeadMoved");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
 	}
 
 	[Fact]
@@ -1183,7 +1451,51 @@ public sealed class GateTests : IDisposable
 
 	private void Git(string command, CommandResult result)
 	{
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Count > 2 && args[2] == command), Arg.Any<CancellationToken>())
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == command), Arg.Any<CancellationToken>())
 			.Returns(result);
+	}
+
+	// The git command after its -C and -c options.
+	private static string? CommandOf(IReadOnlyList<string> args)
+	{
+		int index = 0;
+		while (index + 1 < args.Count && args[index] is "-C" or "-c")
+		{
+			index += 2;
+		}
+
+		return index < args.Count ? args[index] : null;
+	}
+
+	// A Workshop job whose intake lists the protected files it may change.
+	private Task ProtectedFilesAsync(params string[] files)
+	{
+		Folder.WriteJob(Job.Start(Issue, "Pin the CI image"));
+		string listed = string.Join(", ", files.Select(file => $"\"{file}\""));
+		return IntakeAsync($$"""{ "kind": "change", "protectedFiles": [{{listed}}] }""");
+	}
+
+	// A person's go-ahead at the head, on protected changes with the given id.
+	private void GoAhead(string head, string patch)
+	{
+		Job started = Job.Start(Issue, "Pin the CI image");
+		JobEvent given = new(
+			JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "go-ahead", GoAhead: head, ProtectedPatch: patch);
+		Folder.WriteJob(started with { Stage = JobStage.Approve, History = [.. started.History, given] });
+	}
+
+	// The Gate's report on a branch with a protected change, as a run before the go-ahead wrote it.
+	private void Gated(string head, bool passed)
+	{
+		Folder.WriteGate(
+			new GateReport(Issue, head, passed, FixedTime.Noon, [], [], [".github/workflows/ci.yml"], Held: passed),
+			"log",
+			null);
+	}
+
+	private void Patch(string id)
+	{
+		_patch.ReadAsync(Worktree, Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok(id));
 	}
 }

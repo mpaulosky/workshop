@@ -8,6 +8,7 @@
 // =============================================
 
 using Workshop.Config;
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 using Workshop.Routing;
@@ -25,6 +26,7 @@ public sealed class PipelineTests : IDisposable
 
 	private readonly TempDirectory _folder = new();
 	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
+	private readonly IProtectedPatch _patch = Substitute.For<IProtectedPatch>();
 	private readonly JobFolders _jobs;
 	private readonly Pipeline _pipeline;
 
@@ -34,7 +36,8 @@ public sealed class PipelineTests : IDisposable
 		_issues.AddLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
-		_pipeline = new Pipeline(_jobs, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		_pipeline = new Pipeline(
+			_jobs, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon), _patch);
 	}
 
 	public void Dispose()
@@ -306,8 +309,106 @@ public sealed class PipelineTests : IDisposable
 
 		// Assert
 		moved.Value!.Stage.Should().Be(JobStage.Approve);
-		_pipeline.FindGoAhead(42).Value.Should().BeEquivalentTo(
+		(await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken)).Value.Should().BeEquivalentTo(
 			new { GoAhead = GoAheadHead, Note = "go-ahead from the maintainer" });
+	}
+
+	// The go-ahead on a held job is on the protected changes the person saw, so the push and the go-ahead can check them.
+	[Fact]
+	public async Task MoveAsync_GoAheadOnAHeldJob_RecordsItsProtectedChangesAtTheHead()
+	{
+		// Arrange
+		HeldJob();
+		Patch(GoAheadHead, "patch-1");
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+
+		// Assert
+		moved.Value!.History[^1].ProtectedPatch.Should().Be("patch-1");
+		_jobs.For(42).ReadJob().Value!.GoAhead.Should()
+			.BeEquivalentTo(new { GoAhead = GoAheadHead, ProtectedPatch = "patch-1" });
+		await _patch.Received(1).ReadAsync(
+			_jobs.For(42).Worktree,
+			GoAheadHead,
+			Arg.Is<IReadOnlyList<string>>(files => files.Count == 1 && files[0] == ".github/workflows/ci.yml"),
+			Arg.Any<CancellationToken>());
+	}
+
+	// A manual job's person wrote its protected changes, so its go-ahead holds no patch to check.
+	[Fact]
+	public async Task MoveAsync_GoAheadOnAManualJobWithProtectedChanges_RecordsNoProtectedPatch()
+	{
+		// Arrange
+		HeldJob(JobTrack.Manual);
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Approve);
+		moved.Value.History[^1].ProtectedPatch.Should().BeNull();
+		await _patch.DidNotReceiveWithAnyArgs()
+			.ReadAsync(default!, default!, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task MoveAsync_GoAheadOnAHeldJobWhoseProtectedChangesCantBeRead_LeavesItEscalated()
+	{
+		// Arrange
+		HeldJob();
+		_patch.ReadAsync(
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Fail("Gate.GitFailed", "bad"));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Gate.GitFailed");
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Escalated);
+		_issues.ReceivedCalls().Should().BeEmpty();
+	}
+
+	// A clean merge of main keeps the protected changes the person saw, so the go-ahead holds.
+	[Fact]
+	public async Task FindGoAhead_ProtectedChangesStillTheApprovedOnes_Holds()
+	{
+		// Arrange
+		HeldJob();
+		Patch(GoAheadHead, "patch-1");
+		await _pipeline.MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+		Patch("HEAD", "patch-1");
+
+		// Act
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		found.Value.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
+	}
+
+	[Theory]
+	[InlineData("patch-2")]
+	[InlineData(null)]
+	public async Task FindGoAhead_ProtectedChangesNotTheApprovedOnes_IsRefusedAsLapsed(string? current)
+	{
+		// Arrange
+		HeldJob();
+		Patch(GoAheadHead, "patch-1");
+		await _pipeline.MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+		_patch.ReadAsync(Arg.Any<string>(), "HEAD", Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(current is null ? Outcome<string>.Fail("Gate.GitFailed", "bad") : Outcome<string>.Ok(current));
+
+		// Act
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
 	}
 
 	[Theory]
@@ -323,7 +424,7 @@ public sealed class PipelineTests : IDisposable
 		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
 
 		// Act
-		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
 		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
@@ -339,7 +440,7 @@ public sealed class PipelineTests : IDisposable
 		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
 
 		// Act
-		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
 		found.Value.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
@@ -354,7 +455,7 @@ public sealed class PipelineTests : IDisposable
 		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
 
 		// Act
-		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
 		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
@@ -369,7 +470,7 @@ public sealed class PipelineTests : IDisposable
 		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
 
 		// Act
-		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
 		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
@@ -384,32 +485,32 @@ public sealed class PipelineTests : IDisposable
 		await WriteReviewAsync("security", """{ "verdict": "changes" }""");
 
 		// Act
-		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
 		found.Value.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
 	}
 
 	[Fact]
-	public void FindGoAhead_JobWithNone_IsRefusedWithNoGoAhead()
+	public async Task FindGoAhead_JobWithNone_IsRefusedWithNoGoAhead()
 	{
 		// Arrange
 		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Approve, Round = 1 });
 
 		// Act
-		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
 		found.ErrorCode.Should().Be("Job.NoGoAhead");
 	}
 
 	[Fact]
-	public void FindGoAhead_NoSuchJob_IsRefusedWithNotFound()
+	public async Task FindGoAhead_NoSuchJob_IsRefusedWithNotFound()
 	{
 		// Arrange
 
 		// Act
-		Outcome<JobEvent> found = _pipeline.FindGoAhead(42);
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
 		found.ErrorCode.Should().Be("Job.NotFound");
@@ -735,57 +836,13 @@ public sealed class PipelineTests : IDisposable
 		next.Message.Should().NotContain("skipped");
 	}
 
-	// Intake rejects a job whose issue names a protected path, and an issue gets one job, ever: don't spend it.
+	// Intake decides on an issue that names a protected path: a trusted author's goes on with its protectedFiles.
 	[Fact]
-	public async Task NextAsync_OldestIssueNamesAProtectedPath_StartsTheNextOne()
+	public async Task NextAsync_OldestIssueNamesAProtectedPath_StartsIt()
 	{
 		// Arrange
 		Pipeline sut = Protecting("factory/**", ".github/**");
-		Queue(
-			new QueuedIssue(7, "Fix sign-out", Body: "Change `factory/checks.sh`."),
-			new QueuedIssue(12, "Add User search", Body: "Add a search box to src/UI/Users.razor."));
-
-		// Act
-		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
-
-		// Assert
-		next.Value.Should().BeEquivalentTo(new { Issue = 12 });
-		_jobs.For(7).ReadJob().ErrorCode.Should().Be("Job.NotFound");
-		await _issues.DidNotReceive().AddLabelAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>());
-	}
-
-	[Fact]
-	public async Task NextAsync_EveryIssueNamesAProtectedPath_NamesEachWithItsPathsInQueueEmpty()
-	{
-		// Arrange
-		Pipeline sut = Protecting("factory/**", ".github/**");
-		Queue(
-			new QueuedIssue(7, "Fix factory/checks.sh", Body: """
-				```yaml
-				# .github/workflows/ci.yml
-				```
-				"""),
-			new QueuedIssue(12, "Add User search", IsBlocked: true, Body: "See `.github/labels.yml`."));
-
-		// Act
-		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
-
-		// Assert
-		next.ErrorCode.Should().Be("Queue.Empty");
-		next.Message.Should().Contain("0 blocked")
-			.And.Contain("2 skipped for naming a protected path (#7: factory/checks.sh, .github/workflows/ci.yml; "
-				+ "#12: .github/labels.yml)")
-			.And.Contain("manual-run");
-		_jobs.ListJobs().Should().BeEmpty();
-		await _issues.DidNotReceive().AddLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
-	}
-
-	[Fact]
-	public async Task NextAsync_IssueNamesNoProtectedPath_StartsItAndSaysNothingWasSkipped()
-	{
-		// Arrange
-		Pipeline sut = Protecting("factory/**");
-		Queue(new QueuedIssue(7, "Fix sign-out", Body: "The factory's sign-out is in `src/UI/SignOut.razor`."));
+		Queue(new QueuedIssue(7, "Change .github/workflows/ci.yml"), new QueuedIssue(12, "Add User search"));
 
 		// Act
 		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
@@ -810,6 +867,27 @@ public sealed class PipelineTests : IDisposable
 	private void Save(Job job)
 	{
 		_jobs.For(job.Issue).WriteJob(job);
+	}
+
+	// An escalated Workshop job whose Gate held its push on the protected file intake listed.
+	private void HeldJob(JobTrack track = JobTrack.Workshop)
+	{
+		Save(Job.Start(42, "Pin the CI image", track) with { Stage = JobStage.Escalated, Round = 1 });
+		JobFolder folder = _jobs.For(42);
+		Directory.CreateDirectory(folder.Path);
+		File.WriteAllText(
+			Path.Combine(folder.Path, "intake.json"),
+			"""{ "kind": "change", "protectedFiles": [".github/workflows/ci.yml"] }""");
+		folder.WriteGate(
+			new GateReport(42, GoAheadHead, true, FixedTime.Noon, [], [], [".github/workflows/ci.yml"], Held: true),
+			"log",
+			null);
+	}
+
+	private void Patch(string head, string id)
+	{
+		_patch.ReadAsync(Arg.Any<string>(), head, Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok(id));
 	}
 
 	// An escalated job given a go-ahead, sent back to Build by a failed check, and through the Gate and Review again.

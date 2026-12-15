@@ -17,7 +17,9 @@ namespace Workshop.Gates;
 /// <param name="Log">The checks' output.</param>
 /// <param name="Tests">The tests that ran, summed over every test project.</param>
 /// <param name="HumanPaths">The changed files a person decides on, from <c>humanPaths</c>.</param>
-/// <param name="ProtectedChanged">The protected paths a manual job changed, which don't fail it.</param>
+/// <param name="ProtectedChanged">
+///   The protected paths a manual job changed, or the ones a Workshop job changed that intake listed: neither fails it.
+/// </param>
 /// <param name="UiPaths">The changed files a person sees, from <c>uiPaths</c>.</param>
 public sealed record GateResult(
 	string Head,

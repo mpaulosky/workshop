@@ -43,6 +43,20 @@ public sealed class ProcessCommandRunnerTests
 	}
 
 	[Fact]
+	public async Task RunAsync_Input_HandsItToTheProgramAndEndsIt()
+	{
+		// Arrange
+		ProcessCommandRunner sut = new("sh");
+
+		// Act
+		CommandResult result = await sut.RunAsync(
+			["-c", "cat; printf '|end'"], "line one\nline two\n", TestContext.Current.CancellationToken);
+
+		// Assert
+		result.Should().Be(new CommandResult(0, "line one\nline two\n|end", string.Empty));
+	}
+
+	[Fact]
 	public async Task RunAsync_MissingProgram_ReturnsAFailureNamingIt()
 	{
 		// Arrange

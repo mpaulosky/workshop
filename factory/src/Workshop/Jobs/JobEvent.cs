@@ -27,10 +27,18 @@ namespace Workshop.Jobs;
 ///   <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />. It holds until the job escalates again
 ///   (<see cref="Job.GoAhead" />). Left out of the file when there's none.
 /// </param>
+/// <param name="ProtectedPatch">
+///   On a go-ahead for a Workshop job whose Gate listed <c>protectedChanged</c>, the <c>git patch-id --verbatim</c> of
+///   <c>git diff origin/main...&lt;head&gt; -- &lt;protectedFiles&gt;</c>, joined with a hash of those files' blobs at
+///   the head: the protected changes the person saw.
+///   The go-ahead holds only while the branch's protected changes still have it. Left out of the file when there's
+///   none.
+/// </param>
 public sealed record JobEvent(
 	JobStage From,
 	JobStage To,
 	DateTimeOffset At,
 	string? Note,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Conflict = false,
-	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? GoAhead = null);
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? GoAhead = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? ProtectedPatch = null);

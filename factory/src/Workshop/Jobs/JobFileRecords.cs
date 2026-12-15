@@ -16,7 +16,9 @@ namespace Workshop.Jobs;
 /// <param name="Kind">The kind's name.</param>
 /// <param name="Risk">The risk's name.</param>
 /// <param name="Surfaces">The surfaces' names.</param>
-internal sealed record IntakeFile(string? Kind, string? Risk, IReadOnlyList<string?>? Surfaces);
+/// <param name="ProtectedFiles">The protected files the issue names, as exact paths.</param>
+internal sealed record IntakeFile(
+	string? Kind, string? Risk, IReadOnlyList<string?>? Surfaces, IReadOnlyList<string?>? ProtectedFiles = null);
 
 /// <summary>
 ///   A <c>review-&lt;reviewer&gt;.json</c> as the orchestrator saved it.

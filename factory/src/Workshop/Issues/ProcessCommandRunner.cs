@@ -16,16 +16,30 @@ namespace Workshop.Issues;
 ///   Runs one program as a child process, with no shell in between, so no argument is ever split or expanded.
 /// </summary>
 /// <param name="program">The program's name on <c>PATH</c>, or its path.</param>
-public sealed class ProcessCommandRunner(string program) : ICommandRunner
+public sealed class ProcessCommandRunner(string program) : IInputCommandRunner
 {
 	private const int NotStarted = 127;
 
 	/// <inheritdoc />
-	public async Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+	public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+	{
+		return RunCoreAsync(args, null, cancellationToken);
+	}
+
+	/// <inheritdoc />
+	public Task<CommandResult> RunAsync(IReadOnlyList<string> args, string input, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(input);
+		return RunCoreAsync(args, input, cancellationToken);
+	}
+
+	private async Task<CommandResult> RunCoreAsync(
+		IReadOnlyList<string> args, string? input, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
 		ProcessStartInfo startInfo = new(program)
 		{
+			RedirectStandardInput = input is not null,
 			RedirectStandardOutput = true,
 			RedirectStandardError = true,
 			UseShellExecute = false,
@@ -56,6 +70,13 @@ public sealed class ProcessCommandRunner(string program) : ICommandRunner
 			// Both streams are read at once: a child that fills one pipe while we wait on the other would hang.
 			Task<string> output = process.StandardOutput.ReadToEndAsync(cancellationToken);
 			Task<string> error = process.StandardError.ReadToEndAsync(cancellationToken);
+			if (input is not null)
+			{
+				// Written while both streams are read, and closed, so the program sees the end of its input.
+				await process.StandardInput.WriteAsync(input.AsMemory(), cancellationToken).ConfigureAwait(false);
+				process.StandardInput.Close();
+			}
+
 			await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
 			return new CommandResult(
 				process.ExitCode, await output.ConfigureAwait(false), await error.ConfigureAwait(false));

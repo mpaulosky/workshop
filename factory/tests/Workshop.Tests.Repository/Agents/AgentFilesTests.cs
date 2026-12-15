@@ -86,21 +86,54 @@ public sealed class AgentFilesTests
 			.And.Contain("**Check first:**");
 	}
 
-	// A person builds a manual job, so its spec may name the protected paths the builder may never touch. Every other
-	// job's spec still refuses them, and intake still rejects them.
-	[Theory]
-	[InlineData("workshop-intake")]
-	[InlineData("workshop-spec-writer")]
-	public void Instructions_TriageAgent_AllowsProtectedPathsOnlyOnAManualJob(string name)
+	// Intake decides which protected files the builder may change, so it takes them only from a trusted author's issue
+	// body, by exact path, and lists them for the Gate as protectedFiles.
+	[Fact]
+	public void Instructions_Intake_AcceptsProtectedFilesOnlyByExactPathFromATrustedAuthorsBody()
 	{
 		// Arrange
-		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-intake.md");
 
 		// Act
 		string text = File.ReadAllText(path);
 
 		// Assert
-		text.Should().Contain("manual job").And.Contain("the orchestrator says so").And.Contain("For any other job");
+		text.Should().Contain("Only the issue body names protected files")
+			.And.Contain("isn't `OWNER`, `MEMBER`").And.Contain("Reject an issue whose change needs a protected path")
+			.And.Contain("exact path").And.Contain("Ask (needs-info) when the body names only a folder")
+			.And.Contain("\"protectedFiles\": [").And.Contain("`owned` in `factory/workshop.json`");
+		text.Should().Contain("On a manual job (the orchestrator says so)");
+	}
+
+	// The spec carries intake's protected files to the builder, which may change those and no other protected path.
+	[Theory]
+	[InlineData("workshop-spec-writer", "`protectedFiles`, each marked `(protected)`, and no other protected path")]
+	[InlineData("workshop-builder", "but the ones the\n  spec's Files mark `(protected)`")]
+	public void Instructions_SpecAndBuild_ChangeOnlyTheProtectedFilesIntakeNamed(string name, string rule)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
+
+		// Act
+		string text = File.ReadAllText(path).ReplaceLineEndings("\n");
+
+		// Assert
+		text.Should().Contain(rule);
+	}
+
+	// A person read the held job's protected changes before the push, so the approver doesn't escalate them again.
+	[Fact]
+	public void Instructions_Approver_TakesTheGoAheadOnProtectedChanges()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-approver.md");
+
+		// Act
+		string text = File.ReadAllText(path).ReplaceLineEndings("\n");
+
+		// Assert
+		text.Should().Contain("unless it's in `gate.json`'s `protectedChanged` and the")
+			.And.Contain("orchestrator says a person gave the go-ahead on those changes");
 	}
 
 	// The UX reviewer clicks through the job's app, so it gets a browser and nothing else: its own pinned Playwright MCP
