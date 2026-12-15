@@ -506,11 +506,15 @@ public sealed class GateTests : IDisposable
 		outcome.Value!.Failures.Select(failure => failure.Code).Should().Equal("Gate.ChecksFailed");
 	}
 
-	[Fact]
-	public async Task BaselineAsync_CleanMain_CountsItsTestsAtItsHead()
+	[Theory]
+	[InlineData("")]
+	[InlineData("?? .bashrc\n?? .mcp.json\n M README.md\n")]
+	public async Task BaselineAsync_WhateverTheMainCheckoutHolds_CountsOriginMainInItsOwnWorktree(string status)
 	{
 		// Arrange
-		Git("rev-parse", new CommandResult(0, Head + "\n" + Head + "\n", string.Empty));
+		Git("status", new CommandResult(0, status, string.Empty));
+		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
+		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
 		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
@@ -518,41 +522,86 @@ public sealed class GateTests : IDisposable
 		// Assert
 		outcome.Value.Should().Be(new TestBaseline(Head, 10));
 		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Head, 10));
-		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[] { "-C", _root.Path, "rev-parse", "HEAD", "origin/main" })),
+		string worktree = _folders.BaselineWorktree;
+		Received.InOrder(() =>
+		{
+			_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args.SequenceEqual(new[] { "-C", _root.Path, "rev-parse", "--verify", "origin/main^{commit}" })),
+				Arg.Any<CancellationToken>());
+			_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "add", "--force", "--detach", worktree, Head })),
+				Arg.Any<CancellationToken>());
+			_checks.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[] { "--in", worktree })),
+				Arg.Any<CancellationToken>());
+			_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "remove", "--force", worktree })),
+				Arg.Any<CancellationToken>());
+		});
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "status"), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task BaselineAsync_LeftoverWorktree_RemovesItBeforeCounting()
+	{
+		// Arrange
+		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
+		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+		Directory.CreateDirectory(_folders.BaselineWorktree);
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new TestBaseline(Head, 10));
+		await _git.Received(2).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args =>
+				args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "remove", "--force", _folders.BaselineWorktree })),
 			Arg.Any<CancellationToken>());
 	}
 
 	[Fact]
-	public async Task BaselineAsync_CheckoutNotAtOriginMain_IsRefused()
+	public async Task BaselineAsync_ChecksFail_IsRefusedAndStillRemovesTheWorktree()
 	{
 		// Arrange
-		Git("rev-parse", new CommandResult(0, Head + "\n" + Base + "\n", string.Empty));
+		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
+		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, PassingChecks(6, 4), string.Empty));
 
 		// Act
 		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.ErrorCode.Should().Be("Gate.NotOnMain");
+		outcome.ErrorCode.Should().Be("Gate.ChecksFailed");
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("remove") && args.Contains(_folders.BaselineWorktree)),
+			Arg.Any<CancellationToken>());
 	}
 
 	[Theory]
-	[InlineData(" M README.md\n", 0, "Gate.DirtyWorktree")]
-	[InlineData("", 1, "Gate.ChecksFailed")]
-	public async Task BaselineAsync_DirtyOrFailing_IsRefused(string status, int checksExitCode, string errorCode)
+	[InlineData("rev-parse")]
+	[InlineData("worktree")]
+	public async Task BaselineAsync_GitFails_IsRefusedWithoutRunningTheChecks(string failing)
 	{
 		// Arrange
-		Git("status", new CommandResult(0, status, string.Empty));
-		Git("rev-parse", new CommandResult(0, Head + "\n" + Head + "\n", string.Empty));
-		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(checksExitCode, PassingChecks(6, 4), string.Empty));
+		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
+		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+		Git(failing, new CommandResult(128, string.Empty, "fatal: no\n"));
 
 		// Act
 		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.ErrorCode.Should().Be(errorCode);
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Message.Should().Be("fatal: no");
 		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 	}
 
 	[Fact]
