@@ -1493,7 +1493,7 @@ public sealed class GateTests : IDisposable
 	{
 		return [.. _git.ReceivedCalls()
 			.Select(call => (IReadOnlyList<string>)call.GetArguments()[0]!)
-			.Where(args => args.Count > 4 && args[3] == "worktree" && args[4] == "add")
+			.Where(args => args.Count > 3 && args[2] == "worktree" && args[3] == "add")
 			.Select(args => args[^2])];
 	}
 

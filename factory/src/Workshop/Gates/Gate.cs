@@ -46,6 +46,9 @@ namespace Workshop.Gates;
 ///   Reads the id of a branch's protected changes, which a person's go-ahead must still match for a push with them to
 ///   go ahead; with none, every such push is held.
 /// </param>
+/// <param name="scripts">
+///   Runs a script by its path, as the baseline runs <c>origin/main</c>'s own <c>checks.sh</c>; bash when left out.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -57,7 +60,8 @@ public sealed partial class Gate(
 	GateSettings? settings = null,
 	IReadOnlyList<string>? uiPaths = null,
 	IReadOnlyList<string>? ownedFiles = null,
-	IProtectedPatch? protectedPatch = null)
+	IProtectedPatch? protectedPatch = null,
+	ICommandRunner? scripts = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
@@ -212,17 +216,13 @@ public sealed partial class Gate(
 	}
 
 	/// <summary>
-	///   Counts the tests <c>checks.sh</c> runs on <c>origin/main</c>, in a temporary worktree of its own
-	///   (<see cref="JobFolders.BaselineWorktree" />), and records the count for the test-count rule of later jobs. The
-	///   main checkout's own <c>checks.sh</c> runs the count, so its files must be <c>origin/main</c>'s; its branch
-	///   doesn't matter, and empty untracked files, such as a sandbox's placeholders, are let through. A refused count
-	///   keeps the earlier one.
+	///   Counts the tests <c>checks.sh</c> runs on <c>origin/main</c> and records the count for the test-count rule of
+	///   later jobs. It counts in a worktree of <c>origin/main</c> in a new temporary folder outside the repository, with
+	///   that worktree's own <c>checks.sh</c>, so nothing in the main checkout, its branch, its untracked or ignored
+	///   files, nor another count running, changes it. A refused count keeps the earlier one.
 	/// </summary>
 	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>
-	///   The count, or <c>Gate.NotOnMain</c> (a tracked file differs from <c>origin/main</c>), <c>Gate.DirtyWorktree</c>
-	///   (an untracked file with content), <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.
-	/// </returns>
+	/// <returns>The count, or <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.</returns>
 	public async Task<Outcome<TestBaseline>> BaselineAsync(CancellationToken cancellationToken)
 	{
 		Outcome<TestBaseline> counted = await CountMainAsync(cancellationToken).ConfigureAwait(false);
@@ -329,59 +329,22 @@ public sealed partial class Gate(
 		}
 
 		string head = main.Output.Trim();
-		if (await CheckLikeMainAsync(root, head, cancellationToken).ConfigureAwait(false) is { } unlike)
-		{
-			return Outcome<TestBaseline>.Fail(unlike.Code, unlike.Message);
-		}
-
-		// The worktree has one fixed path, so one count at a time: the lock goes when its process does.
-		using FileStream? held = HoldBaselineLock();
-		if (held is null)
-		{
-			return Outcome<TestBaseline>.Fail(
-				"Gate.BaselineBusy", "Another gate.cs --baseline is counting main's tests; wait for it to finish.");
-		}
-
-		return await CountInWorktreeAsync(root, head, cancellationToken).ConfigureAwait(false);
-	}
-
-	// Opens the baseline's lock for this process alone, or answers null while another count holds it.
-	private FileStream? HoldBaselineLock()
-	{
-		Directory.CreateDirectory(folders.Root);
+		// A folder of its own outside the repository: no file in the main checkout, ignored ones included, sits above
+		// it for the build to pick up, and two counts never share one.
+		string worktree = Directory.CreateTempSubdirectory("workshop-main-tests-").FullName;
 		try
 		{
-			return new FileStream(folders.BaselineLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-		}
-		catch (IOException)
-		{
-			return null;
-		}
-	}
+			CommandResult added = await GitAsync(root, ["worktree", "add", "--detach", worktree, head], cancellationToken)
+				.ConfigureAwait(false);
+			if (added.ExitCode != 0)
+			{
+				return Outcome<TestBaseline>.Fail("Gate.GitFailed", added.Error.Trim());
+			}
 
-	private async Task<Outcome<TestBaseline>> CountInWorktreeAsync(
-		string root, string head, CancellationToken cancellationToken)
-	{
-		string worktree = folders.BaselineWorktree;
-		// A process killed mid-count leaves the worktree behind, or a folder git no longer knows; either goes first.
-		// --force on the add replaces one git still lists whose folder is gone.
-		if (Directory.Exists(worktree) && !await RemoveWorktreeAsync(root, worktree).ConfigureAwait(false))
-		{
-			return Outcome<TestBaseline>.Fail(
-				"Gate.GitFailed", $"Couldn't remove what an earlier count left at {worktree}; remove it, then count again.");
-		}
-
-		CommandResult added = await GitAsync(
-				root, ["worktree", "add", "--force", "--detach", worktree, head], cancellationToken)
-			.ConfigureAwait(false);
-		if (added.ExitCode != 0)
-		{
-			return Outcome<TestBaseline>.Fail("Gate.GitFailed", added.Error.Trim());
-		}
-
-		try
-		{
-			CommandResult checkRun = await checks.RunAsync(["--in", worktree], cancellationToken).ConfigureAwait(false);
+			// origin/main's own checks.sh, which checks its own tree: what main runs, whatever the main checkout's copy.
+			CommandResult checkRun = await (scripts ?? new ProcessCommandRunner("bash"))
+				.RunAsync([Path.Combine(worktree, "factory", "checks.sh")], cancellationToken)
+				.ConfigureAwait(false);
 			return checkRun.ExitCode == 0
 				? Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)))
 				: Outcome<TestBaseline>.Fail(
@@ -389,14 +352,14 @@ public sealed partial class Gate(
 		}
 		finally
 		{
-			// Removed when the checks fail or the run is stopped too; what this leaves, the next count removes.
+			// Removed when the checks fail or the run is stopped too; a killed process leaves its temporary folder.
 			await RemoveWorktreeAsync(root, worktree).ConfigureAwait(false);
 		}
 	}
 
-	// Removes the worktree, even a locked one, then any folder left there that git no longer knows, and git's record of
-	// it. Answers whether the path is clear. It never stops partway, as it runs after a stopped count too.
-	private async Task<bool> RemoveWorktreeAsync(string root, string worktree)
+	// Removes the worktree, even a locked one, then the folder if git left it, and git's record of it. It never stops
+	// partway, as it runs after a stopped count too, and what it can't delete stays in the temporary folder.
+	private async Task RemoveWorktreeAsync(string root, string worktree)
 	{
 		await GitAsync(root, ["worktree", "remove", "--force", "--force", worktree], CancellationToken.None)
 			.ConfigureAwait(false);
@@ -409,55 +372,10 @@ public sealed partial class Gate(
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 		{
-			return false;
+			// Left for the system to clear with the rest of its temporary files.
 		}
 
 		await GitAsync(root, ["worktree", "prune"], CancellationToken.None).ConfigureAwait(false);
-		return true;
-	}
-
-	// The count runs the main checkout's own checks.sh, which builds with what's beside it, so that checkout must hold
-	// main's files: a tracked change, or an untracked file that could change a build (a Directory.Build.props or a
-	// nuget.config), refuses it. Only empty untracked files are let through, such as the placeholders a sandbox puts in.
-	private async Task<GateFailure?> CheckLikeMainAsync(string root, string head, CancellationToken cancellationToken)
-	{
-		CommandResult diff = await GitAsync(root, ["diff", "--quiet", head, "--"], cancellationToken).ConfigureAwait(false);
-		if (diff.ExitCode == 1)
-		{
-			return new GateFailure(
-				"Gate.NotOnMain",
-				"The main checkout's files differ from origin/main, and its checks.sh counts main's tests; commit or "
-				+ "stash the change, or switch to main and pull, first.");
-		}
-
-		if (diff.ExitCode != 0)
-		{
-			return new GateFailure("Gate.GitFailed", diff.Error.Trim());
-		}
-
-		CommandResult others = await GitAsync(
-				root, ["ls-files", "-z", "--others", "--exclude-standard"], cancellationToken)
-			.ConfigureAwait(false);
-		if (others.ExitCode != 0)
-		{
-			return new GateFailure("Gate.GitFailed", others.Error.Trim());
-		}
-
-		string[] untracked = [.. others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-			.Where(path => !IsEmptyFile(Path.Combine(root, path)))];
-		return untracked.Length == 0
-			? null
-			: new GateFailure(
-				"Gate.DirtyWorktree",
-				"The main checkout has untracked files with content, which could change how its checks build: "
-				+ $"{string.Join(", ", untracked)}. Commit them or move them out first.");
-	}
-
-	// An empty file, or a link to /dev/null.
-	private static bool IsEmptyFile(string path)
-	{
-		FileInfo file = new(path);
-		return file.LinkTarget is string target ? target == "/dev/null" : file.Exists && file.Length == 0;
 	}
 
 	// Whether a go-ahead still holds for these protected changes: one a person gave on them, whose patch id the head's

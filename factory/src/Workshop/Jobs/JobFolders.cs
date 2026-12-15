@@ -38,17 +38,6 @@ public sealed class JobFolders(string repositoryRoot)
 	/// </summary>
 	public string BaselinePath => Path.Combine(Root, "main-tests.json");
 
-	/// <summary>
-	///   Gets the temporary worktree at <c>origin/main</c> where <c>gate.cs --baseline</c> counts its tests,
-	///   <c>.worktrees/main-tests</c>: a name no job's worktree, named by its issue number, can take.
-	/// </summary>
-	public string BaselineWorktree => Path.Combine(WorktreesFolder, "main-tests");
-
-	/// <summary>
-	///   Gets the lock <c>gate.cs --baseline</c> holds while it counts, so a second count can't remove the first one's
-	///   worktree.
-	/// </summary>
-	public string BaselineLockPath => Path.Combine(Root, "main-tests.lock");
 
 	/// <summary>
 	///   Gets the path of the board <c>dashboard.cs</c> writes.

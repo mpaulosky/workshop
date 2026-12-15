@@ -54,12 +54,10 @@
   from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its last step, so the Gate's rule
   is a backstop for a branch pushed past the Checks. A protected or human path that starts with `**/` matches the
   root's file too, as in a `.gitignore`.
-  `gate.cs --baseline` counts `origin/main` in a temporary worktree, `.worktrees/main-tests`, removed afterwards, with
-  the main checkout's `checks.sh`. So it refuses that checkout when a tracked file differs from `origin/main`
-  (`Gate.NotOnMain`) or an untracked one isn't empty or a link to `/dev/null` (`Gate.DirtyWorktree`, naming them),
-  which could change how its checks build; a sandbox's placeholders never hold it up. It holds
-  `factory/jobs/main-tests.lock` while it counts, so a second count is refused with `Gate.BaselineBusy`, and first
-  clears what a killed count left there, a locked worktree or a folder git no longer knows.
+  `gate.cs --baseline` counts `origin/main` with that commit's own `checks.sh`, the one `main` trusts, in a worktree in
+  a new temporary folder outside the repository, removed afterwards (`Gate.BaselineAsync`). So the main checkout's
+  branch and files, ignored ones above a worktree included, never change the count, and two counts never share a
+  folder.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same

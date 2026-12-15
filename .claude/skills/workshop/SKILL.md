@@ -73,10 +73,9 @@ last thing the person reads is what they're asked. Their answer counts only from
   Suggest the one the evidence supports: a go-ahead when the gate passed and only a person's call is left (`humanPaths`,
   protected changes, a manual job the approver approved), changes when a finding needs code, a drop when the issue is
   replaced or no longer wanted.
-- **A dirty or diverged main checkout** (step 0.1, a `git pull --ff-only` that fails, or `Gate.NotOnMain` or
-  `Gate.DirtyWorktree` from `gate.cs --baseline`): what's in the way: the branch, the files `git status --porcelain`
-  lists, leaving out the empty untracked ones, and the commits `git log --oneline origin/main..HEAD` and
-  `HEAD..origin/main` list. Then the options:
+- **A dirty or diverged main checkout** (step 0.1, or a `git pull --ff-only` that fails): what's in the way: the
+  branch, the files `git status --porcelain` lists, leaving out the empty untracked ones, and the commits
+  `git log --oneline origin/main..HEAD` and `HEAD..origin/main` list. Then the options:
   - the person resets to `origin/main` themselves (`git switch main && git reset --hard origin/main`), losing the
     changes and commits listed. Never run it yourself;
   - the person commits the files, or moves them out of the checkout, then runs `/workshop run` again.
@@ -100,11 +99,9 @@ last thing the person reads is what they're asked. Their answer counts only from
    isn't a failure, and you never delete a kept branch or worktree yourself.
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
-   It counts `origin/main` in a temporary worktree of its own, `.worktrees/main-tests`, with the main checkout's
-   `checks.sh`, so it refuses that checkout when a tracked file differs from `origin/main` (`Gate.NotOnMain`) or an
-   untracked one isn't empty (`Gate.DirtyWorktree`): stop and ask, as in step 0.1. On `Gate.ChecksFailed`, `main`
-   fails its own checks: stop and tell the person. On `Gate.BaselineBusy`, another count is running: wait for it, then
-   read `main-tests.json` again.
+   It counts `origin/main` with its own `checks.sh`, in a temporary worktree outside the repository, so the main
+   checkout's state never stops it. On `Gate.ChecksFailed`, `main` fails its own checks, and on `Gate.GitFailed`, git
+   couldn't read or check out `origin/main`: stop and tell the person.
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
    for the whole run. It serves `http://127.0.0.1:<port>/`, the `dashboard.port` in `factory/config.json`, and opens it
    in the default browser, where it reloads every 5 seconds, so each `job.cs move` moves the job's card and each saved
