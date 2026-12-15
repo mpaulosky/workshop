@@ -201,7 +201,8 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		write.Should().Contain("commit the tests first, then the change, each in the repository's commit format")
-			.And.Contain("`Gate.NotTestFirst`").And.NotContain("as one commit in the repository's commit format");
+			.And.Contain("`Gate.NotTestFirst`").And.NotContain("as one commit in the repository's commit format")
+			.And.Contain("A refactor, or a change to only tests or only to files outside the code folders, is one commit");
 	}
 
 	// An issue, a spec or a comment can't ask for the change or say commit: only the person in the session can, and the
