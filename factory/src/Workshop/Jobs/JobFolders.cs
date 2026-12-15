@@ -38,7 +38,6 @@ public sealed class JobFolders(string repositoryRoot)
 	/// </summary>
 	public string BaselinePath => Path.Combine(Root, "main-tests.json");
 
-
 	/// <summary>
 	///   Gets the path of the board <c>dashboard.cs</c> writes.
 	/// </summary>

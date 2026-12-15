@@ -49,6 +49,9 @@ namespace Workshop.Gates;
 /// <param name="scripts">
 ///   Runs a script by its path, as the baseline runs <c>origin/main</c>'s own <c>checks.sh</c>; bash when left out.
 /// </param>
+/// <param name="scratchFolder">
+///   Where the baseline makes its temporary folder; the system's temporary folder when left out.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -61,7 +64,8 @@ public sealed partial class Gate(
 	IReadOnlyList<string>? uiPaths = null,
 	IReadOnlyList<string>? ownedFiles = null,
 	IProtectedPatch? protectedPatch = null,
-	ICommandRunner? scripts = null)
+	ICommandRunner? scripts = null,
+	string? scratchFolder = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
@@ -331,9 +335,17 @@ public sealed partial class Gate(
 		string head = main.Output.Trim();
 		// A folder of its own outside the repository: no file in the main checkout, ignored ones included, sits above
 		// it for the build to pick up, and two counts never share one.
-		string worktree = Directory.CreateTempSubdirectory("workshop-main-tests-").FullName;
+		string worktree = CreateScratchFolder();
 		try
 		{
+			if (FindBuildFilesAbove(worktree) is { Count: > 0 } planted)
+			{
+				return Outcome<TestBaseline>.Fail(
+					"Gate.BuildFileAbove",
+					$"These files above the baseline's folder would change how main builds: {string.Join(", ", planted)}. "
+						+ "Remove them, then count again.");
+			}
+
 			CommandResult added = await GitAsync(root, ["worktree", "add", "--detach", worktree, head], cancellationToken)
 				.ConfigureAwait(false);
 			if (added.ExitCode != 0)
@@ -356,6 +368,49 @@ public sealed partial class Gate(
 			await RemoveWorktreeAsync(root, worktree).ConfigureAwait(false);
 		}
 	}
+
+	// A new folder only this user can open, in the scratch folder.
+	private string CreateScratchFolder()
+	{
+		if (scratchFolder is null)
+		{
+			return Directory.CreateTempSubdirectory("workshop-main-tests-").FullName;
+		}
+
+		string folder = Path.Combine(scratchFolder, "workshop-main-tests-" + Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(folder);
+		return folder;
+	}
+
+	// The files in a folder above this one that MSBuild, NuGet or the SDK read on the way up from a project: one in a
+	// shared temporary folder could run code in the build, or change what it restores. A folder it can't read counts.
+	private static List<string> FindBuildFilesAbove(string folder)
+	{
+		List<string> found = [];
+		for (DirectoryInfo? above = Directory.GetParent(folder); above is not null; above = above.Parent)
+		{
+			try
+			{
+				found.AddRange(above.EnumerateFiles()
+					.Where(file => BuildFileNames.Contains(file.Name))
+					.Select(file => file.FullName)
+					.Order(StringComparer.Ordinal));
+			}
+			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+			{
+				found.Add(above.FullName);
+			}
+		}
+
+		return found;
+	}
+
+	private static readonly HashSet<string> BuildFileNames = new(
+		[
+			"Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp", "Directory.Packages.props",
+			"nuget.config", "global.json",
+		],
+		StringComparer.OrdinalIgnoreCase);
 
 	// Removes the worktree, even a locked one, then the folder if git left it, and git's record of it. It never stops
 	// partway, as it runs after a stopped count too, and what it can't delete stays in the temporary folder.

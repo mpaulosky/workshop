@@ -57,7 +57,9 @@
   `gate.cs --baseline` counts `origin/main` with that commit's own `checks.sh`, the one `main` trusts, in a worktree in
   a new temporary folder outside the repository, removed afterwards (`Gate.BaselineAsync`). So the main checkout's
   branch and files, ignored ones above a worktree included, never change the count, and two counts never share a
-  folder.
+  folder. A build file that MSBuild, NuGet or the SDK reads from a folder above it (`Directory.Build.*`,
+  `Directory.Packages.props`, `nuget.config` or `global.json`, in any case) refuses the count with
+  `Gate.BuildFileAbove`, naming it, since a shared temporary folder can hold one.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same
