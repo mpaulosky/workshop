@@ -28,7 +28,8 @@ public sealed class ShootCliTests : IDisposable
 			"src/UI/",
 			"src/UI/Components/Features/",
 			["/admin/users"],
-			new AlertClicks("^Save$", "^Undo$")));
+			new AlertClicks("^Save$", "^Undo$"),
+			[new OpenState("/admin/users", "filter-menu", "^Filters$", 390)]));
 
 	private readonly TempDirectory _root = new();
 	private readonly StringWriter _output = new();
@@ -179,14 +180,14 @@ public sealed class ShootCliTests : IDisposable
 			new Shot("/admin/users", "dark", "blue", "admin-users-dark-blue.png"),
 			Path.Combine(ShotsFolder, "admin-users-dark-blue.png"),
 			Arg.Any<CancellationToken>());
-		await _camera.Received(12)
+		await _camera.Received(14)
 			.ShootAsync(Arg.Any<Uri>(), Arg.Any<Shot>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
 		await _running.Received(1).DisposeAsync();
 		ShotReport report = Folder.ReadShots().Value!; // The run passed, so it wrote shots.json.
-		report.Shots.Should().HaveCount(12);
+		report.Shots.Should().HaveCount(14);
 		report.Skipped.Should().Equal("/admin/users/{Id}");
 		_output.ToString().Should().Be(
-			$"SHOT 34: 12 shots in factory/jobs/34/shots{Environment.NewLine}"
+			$"SHOT 34: 14 shots in factory/jobs/34/shots{Environment.NewLine}"
 			+ $"SKIPPED /admin/users/{{Id}}{Environment.NewLine}");
 	}
 
@@ -220,6 +221,50 @@ public sealed class ShootCliTests : IDisposable
 				"^Undo$"),
 			Path.Combine(ShotsFolder, "admin-users-reload-failed-narrow-light-blue.png"),
 			Arg.Any<CancellationToken>());
+	}
+
+	// A state only a click opens, such as a menu, is shot in each Theme and Palette at the width the config names, with
+	// the control to click; the camera opens it rather than waiting for an alert.
+	[Fact]
+	public async Task RunAsync_OpenStateRouteChanged_HandsTheCameraEachOpenStateWithItsControlAndWidth()
+	{
+		// Arrange
+		await PageChangedAsync();
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		await _camera.Received(1).ShootAsync(
+			new Uri("http://127.0.0.1:5442/admin/users"),
+			new Shot(
+				"/admin/users", "dark", "blue", "admin-users-filter-menu-dark-blue.png", 390, "filter-menu", "^Filters$", true),
+			Path.Combine(ShotsFolder, "admin-users-filter-menu-dark-blue.png"),
+			Arg.Any<CancellationToken>());
+		await _camera.Received(2).ShootAsync(
+			Arg.Any<Uri>(), Arg.Is<Shot>(shot => shot.Opens), Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	// A control that isn't on the page fails the shoot with a code naming the page and the control, as a missing alert
+	// button does, and stops the app.
+	[Fact]
+	public async Task RunAsync_OpenStateControlMissing_FailsWithNoControlNamingThePageAndTheControl()
+	{
+		// Arrange
+		await PageChangedAsync();
+		_camera.ShootAsync(Arg.Any<Uri>(), Arg.Is<Shot>(shot => shot.Opens), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(call => call.Arg<Shot>().ControlMissing(call.Arg<Uri>()));
+
+		// Act
+		int exitCode = await _cli.RunAsync(["34"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("Shoot.NoControl: ").And.Contain("http://127.0.0.1:5442/admin/users")
+			.And.Contain("^Filters$");
+		await _running.Received(1).DisposeAsync();
+		Folder.ReadShots().ErrorCode.Should().Be("JobFile.Missing");
 	}
 
 	[Fact]
@@ -271,7 +316,7 @@ public sealed class ShootCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		calls.Should().Equal(["start", .. Enumerable.Repeat("shoot", 12), "stop"]);
+		calls.Should().Equal(["start", .. Enumerable.Repeat("shoot", 14), "stop"]);
 		Folder.ReadShots().Value.Should().NotBeNull();
 	}
 

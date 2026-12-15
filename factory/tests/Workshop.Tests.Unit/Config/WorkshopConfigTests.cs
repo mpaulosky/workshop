@@ -181,6 +181,25 @@ public sealed class WorkshopConfigTests : IDisposable
 	}
 
 	[Fact]
+	public void Load_BrowserPreviewOpenStates_ReadsThem()
+	{
+		// Arrange
+		string path = Write(ValidJson.Replace(
+			"\"palettes\":",
+			"\"preview\": { \"project\": \"p\", \"pagesFolder\": \"src/\","
+				+ " \"openStates\": [ { \"route\": \"/\", \"state\": \"mobile-menu\", \"control\": \"^Menu$\","
+				+ " \"width\": 390 } ] },"
+				+ "\n\t\t\"palettes\":",
+			StringComparison.Ordinal));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.Browser.Preview!.Opens.Should().Equal(new OpenState("/", "mobile-menu", "^Menu$", 390));
+	}
+
+	[Fact]
 	public void Load_NoBrowserPreview_HasNone()
 	{
 		// Arrange
@@ -194,6 +213,9 @@ public sealed class WorkshopConfigTests : IDisposable
 	}
 
 	// A page with alerts and the buttons that bring them up, which these cases leave out or get wrong.
+	// A page whose open states these cases leave out or get wrong: the control, the route, the state or the width.
+	private const string OpenPage = "\"project\": \"p\", \"pagesFolder\": \"src/\", \"openStates\": [ ";
+
 	private const string AlertPage = "\"project\": \"p\", \"pagesFolder\": \"src/\", \"alertRoutes\": [\"/admin\"], ";
 
 	[Theory]
@@ -206,6 +228,18 @@ public sealed class WorkshopConfigTests : IDisposable
 	[InlineData(AlertPage + "\"alerts\": { }")]
 	[InlineData(AlertPage + "\"alerts\": { \"changeFailed\": \" \" }")]
 	[InlineData(AlertPage + "\"alerts\": { \"reloadFailed\": \"(\" }")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"state\": \"menu\", \"width\": 390 } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"state\": \"menu\", \"control\": \" \", \"width\": 390 } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"state\": \"menu\", \"control\": \"(\", \"width\": 390 } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"home\", \"state\": \"menu\", \"control\": \"^Menu$\", \"width\": 390 } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"control\": \"^Menu$\", \"width\": 390 } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"state\": \"Menu!\", \"control\": \"^Menu$\", \"width\": 390 } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"state\": \"narrow\", \"control\": \"^Menu$\", \"width\": 390 } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"state\": \"change-failed\", \"control\": \"^Menu$\", \"width\": 390 } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"state\": \"menu\", \"control\": \"^Menu$\" } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"state\": \"menu\", \"control\": \"^Menu$\", \"width\": 100 } ]")]
+	[InlineData(OpenPage + "{ \"route\": \"/\", \"state\": \"menu\", \"control\": \"^Menu$\", \"width\": 390 },"
+		+ " { \"route\": \"/\", \"state\": \"menu\", \"control\": \"^Nav$\", \"width\": 1280 } ]")]
 	public void Load_BadBrowserPreview_FailsWithConfigInvalid(string preview)
 	{
 		// Arrange

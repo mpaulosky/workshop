@@ -110,4 +110,54 @@ public sealed class ShotListTests
 			new Shot("/cart", "dark", "blue", "cart-change-failed-dark-blue.png", 1280, "change-failed", "^Save$"),
 			new Shot("/cart", "dark", "blue", "cart-change-failed-narrow-dark-blue.png", 390, "change-failed", "^Save$"));
 	}
+
+	// A menu or a drawer shows only after a click, so the repository names the control that opens it and the width it
+	// shows at. Each is shot once per Theme and Palette, after every page as it loads, with the control to click. An
+	// entry for a page the branch didn't change is left out, as its page is.
+	[Fact]
+	public void For_OpenState_ShootsItInEachThemeAndPaletteAtItsWidthAfterEveryPage()
+	{
+		// Arrange
+		OpenState[] opens =
+		[
+			new("/", "palette-menu", "^Palette$", 1280),
+			new("/", "mobile-menu", "^Menu$", 390),
+			new("/profile", "avatar-menu", "^Account$", 1280),
+		];
+
+		// Act
+		IReadOnlyList<Shot> shots = ShotList.For(["/"], ["blue", "rose"], alertRoutes: [], s_clicks, opens);
+
+		// Assert
+		shots.Should().HaveCount(16);
+		shots.Skip(8).Should().Equal(
+			Open("home-palette-menu-light-blue.png", "light", "blue", 1280, "palette-menu", "^Palette$"),
+			Open("home-palette-menu-light-rose.png", "light", "rose", 1280, "palette-menu", "^Palette$"),
+			Open("home-palette-menu-dark-blue.png", "dark", "blue", 1280, "palette-menu", "^Palette$"),
+			Open("home-palette-menu-dark-rose.png", "dark", "rose", 1280, "palette-menu", "^Palette$"),
+			Open("home-mobile-menu-light-blue.png", "light", "blue", 390, "mobile-menu", "^Menu$"),
+			Open("home-mobile-menu-light-rose.png", "light", "rose", 390, "mobile-menu", "^Menu$"),
+			Open("home-mobile-menu-dark-blue.png", "dark", "blue", 390, "mobile-menu", "^Menu$"),
+			Open("home-mobile-menu-dark-rose.png", "dark", "rose", 390, "mobile-menu", "^Menu$"));
+	}
+
+	// A control that isn't on the page fails the shoot with a code naming the page and the control, as a missing alert
+	// button does, so the repository fixes its config instead of the reviewer missing the state.
+	[Fact]
+	public void ControlMissing_OpenShot_FailsWithNoControlNamingThePageAndTheControl()
+	{
+		// Arrange
+		Shot shot = Open("home-palette-menu-light-blue.png", "light", "blue", 1280, "palette-menu", "^Palette$");
+
+		// Act
+		Outcome<bool> outcome = shot.ControlMissing(new Uri("http://127.0.0.1:5442/"));
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Shoot.NoControl");
+		outcome.Message.Should().Contain("http://127.0.0.1:5442/").And.Contain("^Palette$").And.Contain("palette-menu")
+			.And.Contain("browser.preview.openStates");
+	}
+
+	private static Shot Open(string file, string theme, string palette, int width, string state, string control) =>
+		new("/", theme, palette, file, width, state, control, Opens: true);
 }
