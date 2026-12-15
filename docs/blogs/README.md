@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-15 | [feat(workshop): Trust protected files only from an author with write access](2026-12-15-pr-156-feat-workshop-trust-protected-files-only-from-an-author-with-write-access.md) | release,automation |
 | 2026-12-15 | [feat(workshop): Build protected changes with a person's review before the push](2026-12-15-pr-153-feat-workshop-build-protected-changes-with-a-person-s-review-before-the-push.md) | release,automation |
 | 2026-12-14 | [fix(shoot): Answer Blazor's hot-reload settings fetch, so each shot reaches network idle](2026-12-14-pr-150-fix-shoot-answer-blazor-s-hot-reload-settings-fetch-so-each-shot-reaches-network-idle.md) | release,automation |
 | 2026-12-14 | [feat(ci): Build each target with the branch's Workshop before a Release](2026-12-14-pr-149-feat-ci-build-each-target-with-the-branch-s-workshop-before-a-release.md) | release,automation |
