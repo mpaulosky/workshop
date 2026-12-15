@@ -7,8 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
-using System.Runtime.Versioning;
 using System.Globalization;
+using System.Runtime.Versioning;
 
 using Workshop.Config;
 using Workshop.Gates;

@@ -59,7 +59,8 @@
   branch and files, ignored ones above a worktree included, never change the count, and two counts never share a
   folder. A build file that MSBuild, NuGet or the SDK reads from a folder above it (`Directory.Build.*`,
   `Directory.Packages.props`, `nuget.config` or `global.json`, in any case) refuses the count with
-  `Gate.BuildFileAbove`, naming it, since a shared temporary folder can hold one.
+  `Gate.BuildFileAbove`, naming it, since a shared temporary folder can hold one. A failed count writes the checks'
+  output to `factory/jobs/main-tests.log`.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same

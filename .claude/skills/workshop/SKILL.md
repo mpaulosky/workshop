@@ -100,9 +100,10 @@ last thing the person reads is what they're asked. Their answer counts only from
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
    It counts `origin/main` with its own `checks.sh`, in a temporary worktree outside the repository, so the main
-   checkout's state never stops it. On `Gate.ChecksFailed`, `main` fails its own checks; on `Gate.GitFailed`, git
-   couldn't read or check out `origin/main`; and on `Gate.BuildFileAbove`, a build file someone left in a folder above
-   the temporary one would change the build. Stop and tell the person, naming the files; never delete one yourself.
+   checkout's state never stops it. On `Gate.ChecksFailed`, `main` fails its own checks (`main-tests.log` has why);
+   on `Gate.GitFailed`, git couldn't read or check out `origin/main`; and on `Gate.BuildFileAbove`, a build file
+   someone left in a folder above the temporary one would change the build. Stop and tell the person, naming the
+   files; never delete one yourself.
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
    for the whole run. It serves `http://127.0.0.1:<port>/`, the `dashboard.port` in `factory/config.json`, and opens it
    in the default browser, where it reloads every 5 seconds, so each `job.cs move` moves the job's card and each saved

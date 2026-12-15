@@ -357,10 +357,19 @@ public sealed partial class Gate(
 			CommandResult checkRun = await (scripts ?? new ProcessCommandRunner("bash"))
 				.RunAsync([Path.Combine(worktree, "factory", "checks.sh")], cancellationToken)
 				.ConfigureAwait(false);
-			return checkRun.ExitCode == 0
-				? Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)))
-				: Outcome<TestBaseline>.Fail(
-					"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode} on main; fix main first.");
+			if (checkRun.ExitCode == 0)
+			{
+				return Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)));
+			}
+
+			// The worktree goes with its test results, so the run's output is kept for the person to read.
+			string log = Path.Combine(folders.Root, "main-tests.log");
+			Directory.CreateDirectory(folders.Root);
+			await File.WriteAllTextAsync(log, checkRun.Output + checkRun.Error, CancellationToken.None)
+				.ConfigureAwait(false);
+			return Outcome<TestBaseline>.Fail(
+				"Gate.ChecksFailed",
+				$"factory/checks.sh exited with {checkRun.ExitCode} on main, as {log} shows; fix main first.");
 		}
 		finally
 		{
