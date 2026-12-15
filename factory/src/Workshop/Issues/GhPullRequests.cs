@@ -96,9 +96,53 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			["api", "-X", "GET", $"repos/{{owner}}/{{repo}}/commits/{Uri.EscapeDataString(sha)}/check-runs", "-f", PageSize],
 			WorkshopJson.Default.GitHubCheckRuns,
 			cancellationToken).ConfigureAwait(false);
-		return listed.Value is GitHubCheckRuns runs
-			? Outcome<IReadOnlyList<CheckRun>>.Ok(runs.CheckRuns)
-			: GhCalls.Carry<GitHubCheckRuns, IReadOnlyList<CheckRun>>(listed);
+		if (listed.Value is not GitHubCheckRuns runs)
+		{
+			return GhCalls.Carry<GitHubCheckRuns, IReadOnlyList<CheckRun>>(listed);
+		}
+
+		// A workflow run again on the same head leaves its earlier runs listed, so a merge judges each check's newest
+		// run. Only runs of one source replace each other: when a name repeats within an app, the workflow files tell
+		// GitHub Actions' runs apart, so another workflow's job of the same name never hides a failure.
+		Dictionary<long, string> workflows = [];
+		bool repeats = runs.CheckRuns
+			.GroupBy(run => (run.App?.Id, run.Name))
+			.Any(named => named.Count() > 1);
+		if (repeats)
+		{
+			Outcome<GitHubWorkflowRuns> read = await GhCalls.GetAsync(
+				gh,
+				["api", "-X", "GET", "repos/{owner}/{repo}/actions/runs", "-f", $"head_sha={sha}", "-f", PageSize],
+				WorkshopJson.Default.GitHubWorkflowRuns,
+				cancellationToken).ConfigureAwait(false);
+			if (read.Value is not GitHubWorkflowRuns workflowRuns)
+			{
+				return GhCalls.Carry<GitHubWorkflowRuns, IReadOnlyList<CheckRun>>(read);
+			}
+
+			foreach (GitHubWorkflowRun run in workflowRuns.WorkflowRuns)
+			{
+				workflows[run.CheckSuiteId] = run.Path;
+			}
+		}
+
+		return Outcome<IReadOnlyList<CheckRun>>.Ok(
+		[
+			.. runs.CheckRuns.Select(run => new CheckRun(run.Name, run.Status, run.Conclusion, run.Id, SourceOf(run, workflows))),
+		]);
+	}
+
+	private static string? SourceOf(GitHubCheckRun run, Dictionary<long, string> workflows)
+	{
+		if (run.App is not GitHubId app || run.CheckSuite is not GitHubId suite)
+		{
+			return null;
+		}
+
+		string from = app.Id.ToString(CultureInfo.InvariantCulture);
+		return workflows.TryGetValue(suite.Id, out string? path)
+			? $"app {from}, workflow {path}"
+			: $"app {from}, suite {suite.Id.ToString(CultureInfo.InvariantCulture)}";
 	}
 
 	/// <inheritdoc />

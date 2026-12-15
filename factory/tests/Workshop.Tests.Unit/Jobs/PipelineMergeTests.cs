@@ -192,7 +192,7 @@ public sealed class PipelineMergeTests : IDisposable
 		// Arrange
 		AtApprove();
 		Open(new PullRequest(7, "feature/42-add-search", Head, false));
-		Checks(new CheckRun("Checks", "completed", "success", 20), new CheckRun("Checks", "completed", "failure", 10));
+		Checks(new CheckRun("Checks", "completed", "success", 20, Ci), new CheckRun("Checks", "completed", "failure", 10, Ci));
 
 		// Act
 		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
@@ -208,7 +208,35 @@ public sealed class PipelineMergeTests : IDisposable
 		// Arrange
 		AtApprove();
 		Open(new PullRequest(7, "feature/42-add-search", Head, false));
-		Checks(new CheckRun("Checks", "completed", "success", 10), new CheckRun("Checks", "completed", "failure", 20));
+		Checks(new CheckRun("Checks", "completed", "success", 10, Ci), new CheckRun("Checks", "completed", "failure", 20, Ci));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.ChecksFailed");
+		await _pulls.DidNotReceive().SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	public static TheoryData<CheckRun[]> FailuresALaterRunMayNotHide => new()
+	{
+		// Another workflow's job of the same name.
+		{ [new CheckRun("Checks", "completed", "failure", 10, Ci), new CheckRun("Checks", "completed", "success", 20, Other)] },
+		// Runs whose workflow or id GitHub didn't give.
+		{ [new CheckRun("Checks", "completed", "failure", 10), new CheckRun("Checks", "completed", "success", 20)] },
+		{ [new CheckRun("Checks", "completed", "failure", 0, Ci), new CheckRun("Checks", "completed", "success", 0, Ci)] },
+		{ [new CheckRun("Checks", "completed", "success", 0, Ci), new CheckRun("Checks", "completed", "failure", 0, Ci)] },
+	};
+
+	[Theory]
+	[MemberData(nameof(FailuresALaterRunMayNotHide))]
+	public async Task MergeAsync_ALaterRunOfTheNameFromAnotherSourceOrWithoutAnId_RefusesWithMergeChecksFailed(
+		CheckRun[] runs)
+	{
+		// Arrange
+		AtApprove();
+		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Checks(runs);
 
 		// Act
 		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
@@ -287,6 +315,10 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(pulls));
 	}
+
+	private const string Ci = "app 15368, workflow .github/workflows/ci.yml";
+
+	private const string Other = "app 15368, workflow .github/workflows/other.yml";
 
 	private void Checks(params CheckRun[] runs)
 	{

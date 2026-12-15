@@ -650,11 +650,19 @@ public sealed class Pipeline(
 
 	// A merge rests on GitHub's checks as well as the local gate, so every check's newest run must have finished green.
 	// A workflow that runs again on the same head, such as Checks when a pull request gets its milestone, leaves its
-	// earlier run listed, so only the run with the largest id of each name counts. Skipped and neutral runs count as
-	// green: GitHub's own required-check rule treats them so.
+	// earlier run listed, so of the runs of one name from one source (an app's workflow) only the one with the largest
+	// id counts. Runs whose source or id GitHub didn't give all count, so a later run can only hide a failure of its
+	// own workflow. Skipped and neutral runs count as green: GitHub's own required-check rule treats them so.
 	private static (string Code, string Message)? JudgeChecks(IReadOnlyList<CheckRun> listed, PullRequest pull)
 	{
-		List<CheckRun> runs = [.. listed.GroupBy(run => run.Name).Select(named => named.MaxBy(run => run.Id)!)];
+		List<CheckRun> runs =
+		[
+			.. listed
+				.GroupBy(run => (run.Source, run.Name))
+				.SelectMany<IGrouping<(string?, string), CheckRun>, CheckRun>(same => same.Key.Item1 is null || same.Any(run => run.Id == 0)
+					? same
+					: [same.MaxBy(run => run.Id)!]),
+		];
 		if (runs.Count == 0)
 		{
 			return ("Merge.NoChecks", $"No check has run on {pull.HeadSha} (PR #{pull.Number}) yet.");
