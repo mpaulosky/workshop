@@ -55,6 +55,25 @@ try
 	Check("a merge Release's post is its PR's",
 			!own.Contains("## Before you reapply") && own.Contains("## PR description"));
 
+	// With an API key, the summary's prompt has every PR's changes, and the summary leads the post.
+	var prompts = new List<string>();
+	byte[] Answer(SummaryRequest request, int timeout)
+	{
+		prompts.Add(JsonNode.Parse(request.Data)!["messages"]![0]!["content"]!.GetValue<string>());
+		return """{"content": [{"type": "text", "text": "The milestone in brief."}]}"""u8.ToArray();
+	}
+	var summed = Path.Combine(root, "summed");
+	ReleasePost.WritePost(gh, 12, "v0.3.0", summed, apiKey: "key", urlopen: Answer, log: log);
+	Check("the summary's prompt has every PR's changes", prompts.Count == 1
+			&& prompts[0].Contains("+patch of 10") && prompts[0].Contains("+patch of 11") && prompts[0].Contains("+patch of 12"));
+	Check("the post has the AI summary", File.ReadAllText(Directory.GetFiles(Path.Combine(summed, "docs", "blogs"),
+			"*-pr-12-*.md").Single()).Contains("The milestone in brief."));
+
+	// The Releases table names a milestone's Release by its title.
+	ReleasePost.UpdateTables("o/r", gh, root, log: log);
+	Check("the Releases table titles a milestone's Release with it",
+			File.ReadAllText(Path.Combine(root, "README.md")).Contains("Release v0.3.0: First milestone"));
+
 	Check("IncludedPrsOf reads the line",
 			string.Join(",", ReleasePost.IncludedPrsOf(gh.Releases()[0])) == "10,11,12");
 	Check("IncludedPrsOf is empty without one", ReleasePost.IncludedPrsOf(gh.Releases()[2]).Count == 0);
@@ -106,6 +125,7 @@ sealed class FakeGitHub : IReleaseGitHub
 		new JsonObject
 		{
 			["filename"] = $"src/only{number}.cs", ["status"] = "added", ["additions"] = 1, ["deletions"] = 0,
+			["patch"] = $"+patch of {number}",
 		},
 	];
 

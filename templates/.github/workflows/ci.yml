@@ -60,7 +60,8 @@ jobs:
             || ("$HEAD_REF" == chore/*-reapply-workshop && "$HEAD_REPO" == "$REPOSITORY") ]]; then
             exit 0
           fi
-          echo "::error::This pull request has no milestone. Set the one whose close releases it."
+          # A new title doesn't rerun the Checks, so one given [skip-release] after this fails needs a push.
+          echo "::error::This pull request has no milestone. Set the one whose close releases it, or add [skip-release] to its title and push again."
           exit 1
 
       - name: Checkout code

@@ -37,8 +37,10 @@ env:
 # dispatch from a branch) gets a group of its own, so it can't replace a
 # pending release run and then do nothing; so does a push or a milestone's
 # close that the cadence doesn't release on, so it can't replace a pending
-# milestone release. The condition is the plan job's `if`; keep the two in
-# step.
+# milestone release. With the milestone cadence, a milestone's close that
+# replaces a pending run by hand releases only when a closed milestone holds a
+# PR owed a release: otherwise start the run by hand again. The condition is
+# the plan job's `if`; keep the two in step.
 concurrency:
   group: >-
     ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch'
@@ -93,7 +95,6 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           CADENCE: ${{ vars.RELEASE_CADENCE }}
           EVENT: ${{ github.event_name }}
-          MILESTONE_NUMBER: ${{ github.event.milestone.number }}
         run: |
           # A push releases every merged PR owed a release since the newest
           # published Release, oldest merge first. Before the first Release
@@ -114,19 +115,28 @@ jobs:
           PRS=$(dotnet run --no-build --file .github/scripts/release_queue.cs -- --repo "$REPOSITORY" "${PR_ARGS[@]}")
           if [[ "$CADENCE" == milestone ]]; then
             MATRIX=$(jq -c 'if length > 0 then [last] else [] end' <<< "$PRS")
-            # A milestone's close releases only when it holds a PR owed a
-            # release, so closing Later or an empty milestone releases nothing.
+            # A milestone's close releases only when a PR owed a release is in
+            # a closed milestone, so closing Later or an empty milestone
+            # releases nothing. Any closed milestone counts, not just this
+            # event's, so a run that replaced a pending one still releases
+            # the milestone that one was started for.
             if [[ "$EVENT" == milestone ]]; then
               HELD=false
+              OTHERS=()
               for PR in $(jq -r '.[]' <<< "$PRS"); do
-                PR_MILESTONE=$(gh api "repos/${REPOSITORY}/pulls/${PR}" --jq '.milestone.number // ""')
-                if [[ "$PR_MILESTONE" == "$MILESTONE_NUMBER" ]]; then
+                PR_MILESTONE=$(gh api "repos/${REPOSITORY}/pulls/${PR}" --jq '.milestone.state // ""')
+                if [[ "$PR_MILESTONE" == closed ]]; then
                   HELD=true
-                  break
+                else
+                  OTHERS+=("#${PR}")
                 fi
               done
+              # A Release holds every PR merged since the last one, so say which go out without a closed milestone.
+              if [[ "$HELD" == true && ${#OTHERS[@]} -gt 0 ]]; then
+                echo "::warning::Also released, though their milestone is open or unset: ${OTHERS[*]}."
+              fi
               if [[ "$HELD" != true ]]; then
-                echo "::notice::The closed milestone holds no PR owed a release, so nothing is released."
+                echo "::notice::No PR owed a release is in a closed milestone, so nothing is released."
                 PRS='[]'
                 MATRIX='[]'
               fi

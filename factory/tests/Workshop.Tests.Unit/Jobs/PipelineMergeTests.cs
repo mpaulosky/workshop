@@ -187,6 +187,38 @@ public sealed class PipelineMergeTests : IDisposable
 	}
 
 	[Fact]
+	public async Task MergeAsync_ACheckThatFailedThenPassedInALaterRun_JudgesOnlyTheLaterRun()
+	{
+		// Arrange
+		AtApprove();
+		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Checks(new CheckRun("Checks", "completed", "success", 20), new CheckRun("Checks", "completed", "failure", 10));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().BeNull();
+		await _pulls.Received(1).SquashMergeAsync(7, Head, Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task MergeAsync_ACheckThatPassedThenFailedInALaterRun_RefusesWithMergeChecksFailed()
+	{
+		// Arrange
+		AtApprove();
+		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Checks(new CheckRun("Checks", "completed", "success", 10), new CheckRun("Checks", "completed", "failure", 20));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.ChecksFailed");
+		await _pulls.DidNotReceive().SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
 	public async Task MergeAsync_ThatGitHubRefuses_FailsAndLeavesTheJobAtApprove()
 	{
 		// Arrange

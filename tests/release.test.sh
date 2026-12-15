@@ -56,9 +56,30 @@ done
 
 # --- release.yml's plan: what a run releases -------------------------------------------------------------------------
 
+# What the plan job and the release job run on, read from the workflow, since the concurrency group repeats the
+# plan's condition and a test of one would pass without the other.
+python3 - "$source_dir/.github/workflows/release.yml" >"$work/jobs.txt" <<'PY'
+import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+print(" ".join(jobs["plan"]["if"].split()))
+print(jobs["release"]["strategy"]["matrix"]["pr"])
+print(jobs["docs"]["steps"][[s.get("name") for s in jobs["docs"]["steps"]].index("Write missing blog posts and release tables")]["env"].get("QUEUE", ""))
+PY
+plan_if="$(sed -n 1p "$work/jobs.txt")"
+for condition in "(github.event_name == 'push' && vars.RELEASE_CADENCE != 'milestone')" \
+	"(github.event_name == 'milestone' && vars.RELEASE_CADENCE == 'milestone')" "github.event_name == 'workflow_dispatch'"; do
+	equals "the plan job runs on $condition" 1 "$(grep -cF "$condition" <<<"$plan_if")"
+done
+# shellcheck disable=SC2016 # GitHub expressions, compared as written.
+equals "the release job releases the plan's matrix" '${{ fromJSON(needs.plan.outputs.matrix) }}' "$(sed -n 2p "$work/jobs.txt")"
+# shellcheck disable=SC2016
+equals "the docs job writes a post for each Release the run published" '${{ needs.plan.outputs.matrix }}' \
+	"$(sed -n 3p "$work/jobs.txt")"
+
 step_script "$source_dir/.github/workflows/release.yml" queue >"$work/queue.sh"
 mkdir -p "$work/bin"
-# release_queue.cs answers with QUEUE; gh answers a PR's milestone number from MILESTONE_OF_<pr>, or fails with GH_FAILS.
+# release_queue.cs answers with QUEUE. `gh api .../pulls/<n> --jq <filter>` applies the filter to PULL_<n>, a pull
+# request's JSON ({} without one), as gh does; GH_FAILS makes every call fail.
 cat >"$work/bin/dotnet" <<'SH'
 #!/usr/bin/env bash
 echo "$QUEUE"
@@ -66,18 +87,23 @@ SH
 cat >"$work/bin/gh" <<'SH'
 #!/usr/bin/env bash
 [[ -n "${GH_FAILS:-}" ]] && exit 1
+[[ "$1" == api ]] || exit 1
 pr="${2##*/}"
-var="MILESTONE_OF_${pr}"
-echo "${!var:-}"
+var="PULL_${pr}"
+[[ "$3" == --jq ]] || exit 1
+jq -r "$4" <<<"${!var:-{\}}"
 SH
 chmod +x "$work/bin/dotnet" "$work/bin/gh"
+
+closed='{"milestone": {"number": 7, "state": "closed"}}'
+open_='{"milestone": {"number": 8, "state": "open"}}'
 
 # Prints the run's prs and matrix outputs, or "failed".
 plan() {
 	local output="$work/output"
 	: >"$output"
 	if env -i PATH="$work/bin:$PATH" GITHUB_OUTPUT="$output" REPOSITORY=o/r INPUT_PR_NUMBER= "$@" \
-		bash -e "$work/queue.sh" >/dev/null 2>&1; then
+		bash -e "$work/queue.sh" >"$work/plan.log" 2>&1; then
 		grep -E '^(prs|matrix)=' "$output" | tr '\n' ' '
 	else
 		echo failed
@@ -88,14 +114,43 @@ equals "with no cadence, a push releases each PR" "prs=[4,5] matrix=[4,5] " \
 	"$(plan QUEUE='[4,5]' CADENCE= EVENT=push)"
 equals "with the milestone cadence, a run by hand releases every PR as one" "prs=[4,5] matrix=[5] " \
 	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=workflow_dispatch)"
-equals "a milestone's close that holds a PR owed a release releases them all as one" "prs=[4,5] matrix=[5] " \
-	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=milestone MILESTONE_NUMBER=7 MILESTONE_OF_4=7)"
-equals "a milestone's close that holds none of them releases nothing" "prs=[] matrix=[] " \
-	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=milestone MILESTONE_NUMBER=7 MILESTONE_OF_4=3)"
+equals "a milestone's close releases every PR as one when one is in a closed milestone" "prs=[4,5] matrix=[5] " \
+	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=milestone PULL_4="$closed" PULL_5="$open_")"
+equals "a milestone's close warns of the PRs it releases without a closed milestone" \
+	"::warning::Also released, though their milestone is open or unset: #5." "$(grep '^::warning::' "$work/plan.log")"
+equals "a milestone's close releases nothing when no PR is in a closed milestone" "prs=[] matrix=[] " \
+	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=milestone PULL_4="$open_")"
 equals "a milestone's close with nothing owed releases nothing" "prs=[] matrix=[] " \
-	"$(plan QUEUE='[]' CADENCE=milestone EVENT=milestone MILESTONE_NUMBER=7)"
+	"$(plan QUEUE='[]' CADENCE=milestone EVENT=milestone)"
 equals "a milestone that gh can't read stops the run" failed \
-	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=milestone MILESTONE_NUMBER=7 GH_FAILS=1)"
+	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=milestone GH_FAILS=1)"
+
+# --- release.yml's "Reserve release tag": the bump -----------------------------------------------------------------
+
+step_script "$source_dir/.github/workflows/release.yml" "Reserve release tag" >"$work/reserve.sh"
+
+# Runs the step in a clone whose origin has v1.1.0, and prints its bump and tag.
+reserve() {
+	local repo="$work/reserve-$1"
+	shift
+	git init --quiet --bare "$repo/origin.git"
+	git init --quiet "$repo/clone"
+	git -C "$repo/clone" -c user.name=T -c user.email=t@example.com commit --quiet --allow-empty -m one
+	git -C "$repo/clone" -c user.name=T -c user.email=t@example.com tag -a v1.1.0 -m v1.1.0
+	git -C "$repo/clone" remote add origin "$repo/origin.git"
+	git -C "$repo/clone" push --quiet origin HEAD:main --tags
+	: >"$repo/output"
+	(cd "$repo/clone" && env -i PATH="$work/bin:$PATH" HOME="$repo" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+		GITHUB_OUTPUT="$repo/output" REPOSITORY=o/r PR_NUMBER=5 MERGE_SHA="$(git rev-parse HEAD)" "$@" \
+		bash -e "$work/reserve.sh" >/dev/null 2>&1) || echo failed
+	grep -E '^(bump|tag)=' "$repo/output" | tr '\n' ' '
+}
+
+minor='{"labels": [{"name": "semver:minor"}]}'
+equals "a milestone Release takes the largest bump of all its PRs" "bump=minor tag=v1.2.0 " \
+	"$(reserve milestone CADENCE=milestone QUEUE_JSON='[4,5]' LABELS_JSON='["bug"]' PULL_4="$minor")"
+equals "a milestone Release of patches is a patch" "bump=patch tag=v1.1.1 " \
+	"$(reserve patch CADENCE=milestone QUEUE_JSON='[4,5]' LABELS_JSON='[]' PULL_4='{"labels": []}')"
 
 # --- release.yml's "Create release": the Release's title and notes ------------------------------------------------
 

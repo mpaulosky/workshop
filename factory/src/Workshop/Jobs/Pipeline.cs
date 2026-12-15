@@ -648,10 +648,13 @@ public sealed class Pipeline(
 			|| branch.StartsWith($"fix/{number}-", StringComparison.Ordinal);
 	}
 
-	// A merge rests on GitHub's checks as well as the local gate, so every run must have finished green. Skipped and
-	// neutral runs count as green: GitHub's own required-check rule treats them so.
-	private static (string Code, string Message)? JudgeChecks(IReadOnlyList<CheckRun> runs, PullRequest pull)
+	// A merge rests on GitHub's checks as well as the local gate, so every check's newest run must have finished green.
+	// A workflow that runs again on the same head, such as Checks when a pull request gets its milestone, leaves its
+	// earlier run listed, so only the run with the largest id of each name counts. Skipped and neutral runs count as
+	// green: GitHub's own required-check rule treats them so.
+	private static (string Code, string Message)? JudgeChecks(IReadOnlyList<CheckRun> listed, PullRequest pull)
 	{
+		List<CheckRun> runs = [.. listed.GroupBy(run => run.Name).Select(named => named.MaxBy(run => run.Id)!)];
 		if (runs.Count == 0)
 		{
 			return ("Merge.NoChecks", $"No check has run on {pull.HeadSha} (PR #{pull.Number}) yet.");

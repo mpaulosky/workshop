@@ -141,7 +141,8 @@ What only a person does:
    `milestone` (`gh variable set RELEASE_CADENCE --body milestone`). Then a merge releases nothing, and closing a
    milestone publishes one Release of every pull request merged since the newest Release, its bump the largest
    `semver:*` label among them, with one blog post that lists them and gathers their Merge Danger under "Before you
-   reapply". A milestone that holds none of them, such as one for later work, releases nothing when it closes. `Checks`
+   reapply". Closing a milestone releases only when one of them is in a closed milestone, so one for later work
+   releases nothing, and the Release names any it ships from an open milestone or none. `Checks`
    fails on a person's pull request without a milestone. A hotfix goes out at once with the run by
    hand above, as one Release of everything merged so far. Delete the variable to release on each merge again.
 

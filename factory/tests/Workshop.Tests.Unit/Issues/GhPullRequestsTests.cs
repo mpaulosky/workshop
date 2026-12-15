@@ -112,8 +112,8 @@ public sealed class GhPullRequestsTests
 			{
 			  "total_count": 2,
 			  "check_runs": [
-			    { "name": "Checks", "status": "completed", "conclusion": "success" },
-			    { "name": "CodeQL", "status": "in_progress", "conclusion": null }
+			    { "id": 11, "name": "Checks", "status": "completed", "conclusion": "success" },
+			    { "id": 12, "name": "CodeQL", "status": "in_progress", "conclusion": null }
 			  ]
 			}
 			""", string.Empty));
@@ -124,8 +124,8 @@ public sealed class GhPullRequestsTests
 
 		// Assert
 		outcome.Value.Should().Equal(
-			new CheckRun("Checks", "completed", "success"),
-			new CheckRun("CodeQL", "in_progress", null));
+			new CheckRun("Checks", "completed", "success", 11),
+			new CheckRun("CodeQL", "in_progress", null, 12));
 		await _gh.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(ChecksArgs)),
 			Arg.Any<CancellationToken>());

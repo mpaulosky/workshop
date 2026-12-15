@@ -192,7 +192,7 @@ contains "release.yml releases on a milestone's close with the milestone cadence
 	"(github.event_name == 'milestone' && vars.RELEASE_CADENCE == 'milestone')" "$(cat "$target/.github/workflows/release.yml")"
 contains "Checks asks for a milestone with the milestone cadence" "vars.RELEASE_CADENCE == 'milestone'" \
 	"$(cat "$target/.github/workflows/ci.yml")"
-contains "release.yml releases only for a milestone that holds a PR owed a release" "\$PR_MILESTONE\" == \"\$MILESTONE_NUMBER" \
+contains "release.yml releases only when a PR owed a release is in a closed milestone" "\$PR_MILESTONE\" == closed" \
 	"$(cat "$target/.github/workflows/release.yml")"
 contains "Checks exempts a reapply only from the repository's own branch" "\"\$HEAD_REPO\" == \"\$REPOSITORY\"" \
 	"$(cat "$target/.github/workflows/ci.yml")"
