@@ -283,15 +283,25 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 	}
 }
 
-// The control the repository's config names to open a state (browser.preview.openStates): a visible button by its
-// accessible name, or a visible <details>'s <summary>, which Playwright gives no role, by its aria-label or else its
-// text with the whitespace collapsed (not aria-labelledby, an image's alt or a title). It's held once found, so a toggle that renames itself when open ("Open menu" to
-// "Close menu") is still the one checked, and found again only when the page has replaced it, as Blazor can when the
-// page turns interactive.
+// The control the repository's config names to open a state (browser.preview.openStates): a visible button, or a
+// visible <details>'s <summary>, which Playwright gives no role, by its accessible name. It's held once found, so a
+// toggle that renames itself when open ("Open menu" to "Close menu") is still the one checked, and found again only
+// when the page has replaced it, as Blazor can when the page turns interactive.
 internal sealed class PlaywrightOpenControl(IPage tab, string control) : IOpenControl
 {
-	private const string SummaryName =
-		"e => (e.getAttribute('aria-label') ?? e.textContent ?? '').replace(/\\s+/g, ' ').trim()";
+	// A summary's accessible name, as a browser works it out: aria-labelledby, then aria-label, then its text with each
+	// image's alt, then its title.
+	private const string SummaryName = """
+		e => {
+			const tidy = s => (s ?? '').replace(/\s+/g, ' ').trim();
+			const byIds = (e.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(id => id)
+				.map(id => document.getElementById(id)?.textContent ?? '').join(' ');
+			const content = e.cloneNode(true);
+			content.querySelectorAll('img[alt]').forEach(img => img.replaceWith(img.alt));
+			return [byIds, e.getAttribute('aria-label'), content.textContent, e.getAttribute('title')]
+				.map(tidy).find(name => name) ?? '';
+		}
+		""";
 
 	private readonly Regex _name = new(control, RegexOptions.None, TimeSpan.FromSeconds(1));
 	private IElementHandle? _element;
