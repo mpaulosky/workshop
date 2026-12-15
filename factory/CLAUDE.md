@@ -54,6 +54,8 @@
   from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its last step, so the Gate's rule
   is a backstop for a branch pushed past the Checks. A protected or human path that starts with `**/` matches the
   root's file too, as in a `.gitignore`.
+  `gate.cs --baseline` counts `origin/main` in a temporary worktree, `.worktrees/main-tests`, removed afterwards, so
+  the main checkout's branch and files, a sandbox's placeholders included, never hold the count up.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same

@@ -212,16 +212,16 @@ public sealed partial class Gate(
 	}
 
 	/// <summary>
-	///   Counts the tests <c>checks.sh</c> runs on the main checkout, which must be clean and at <c>origin/main</c>, and
-	///   records the count for the test-count rule of later jobs. A refused count keeps the earlier one.
+	///   Counts the tests <c>checks.sh</c> runs on <c>origin/main</c>, in a temporary worktree of its own
+	///   (<see cref="JobFolders.BaselineWorktree" />), and records the count for the test-count rule of later jobs. The
+	///   main checkout's branch and files don't matter, so a sandbox's placeholders there never hold the count up. A
+	///   refused count keeps the earlier one.
 	/// </summary>
 	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>
-	///   The count, or <c>Gate.DirtyWorktree</c>, <c>Gate.NotOnMain</c>, <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.
-	/// </returns>
+	/// <returns>The count, or <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.</returns>
 	public async Task<Outcome<TestBaseline>> BaselineAsync(CancellationToken cancellationToken)
 	{
-		Outcome<TestBaseline> counted = await CountMainAsync(folders.RepositoryRoot, cancellationToken).ConfigureAwait(false);
+		Outcome<TestBaseline> counted = await CountMainAsync(cancellationToken).ConfigureAwait(false);
 		if (counted.Value is TestBaseline baseline)
 		{
 			folders.WriteBaseline(baseline);
@@ -314,33 +314,51 @@ public sealed partial class Gate(
 		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests, forPerson, protectedChanged, seen));
 	}
 
-	private async Task<Outcome<TestBaseline>> CountMainAsync(string checkout, CancellationToken cancellationToken)
+	private async Task<Outcome<TestBaseline>> CountMainAsync(CancellationToken cancellationToken)
 	{
-		Outcome<bool> clean = await CheckCleanAsync(checkout, cancellationToken).ConfigureAwait(false);
-		if (clean.ErrorCode is not null)
-		{
-			return Outcome<TestBaseline>.Fail(clean.ErrorCode, clean.Message ?? string.Empty);
-		}
-
-		CommandResult heads = await GitAsync(checkout, ["rev-parse", "HEAD", "origin/main"], cancellationToken)
+		string root = folders.RepositoryRoot;
+		CommandResult main = await GitAsync(root, ["rev-parse", "--verify", "origin/main^{commit}"], cancellationToken)
 			.ConfigureAwait(false);
-		if (heads.ExitCode != 0)
+		if (main.ExitCode != 0)
 		{
-			return Outcome<TestBaseline>.Fail("Gate.GitFailed", heads.Error.Trim());
+			return Outcome<TestBaseline>.Fail("Gate.GitFailed", main.Error.Trim());
 		}
 
-		string[] commits = heads.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-		if (commits is not [string head, string main] || head != main)
+		string head = main.Output.Trim();
+		string worktree = folders.BaselineWorktree;
+		// A count stopped before its clean-up leaves the worktree behind; --force replaces one git still lists but whose
+		// folder is gone.
+		if (Directory.Exists(worktree))
 		{
-			return Outcome<TestBaseline>.Fail(
-				"Gate.NotOnMain", "The checkout isn't at origin/main; check out main and pull before counting its tests.");
+			await RemoveWorktreeAsync(root, worktree, cancellationToken).ConfigureAwait(false);
 		}
 
-		CommandResult checkRun = await checks.RunAsync(["--in", checkout], cancellationToken).ConfigureAwait(false);
-		return checkRun.ExitCode == 0
-			? Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)))
-			: Outcome<TestBaseline>.Fail(
-				"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode} on main; fix main first.");
+		CommandResult added = await GitAsync(
+				root, ["worktree", "add", "--force", "--detach", worktree, head], cancellationToken)
+			.ConfigureAwait(false);
+		if (added.ExitCode != 0)
+		{
+			return Outcome<TestBaseline>.Fail("Gate.GitFailed", added.Error.Trim());
+		}
+
+		try
+		{
+			CommandResult checkRun = await checks.RunAsync(["--in", worktree], cancellationToken).ConfigureAwait(false);
+			return checkRun.ExitCode == 0
+				? Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)))
+				: Outcome<TestBaseline>.Fail(
+					"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode} on main; fix main first.");
+		}
+		finally
+		{
+			// Removed even when the run is stopped; one left behind is removed by the next count.
+			await RemoveWorktreeAsync(root, worktree, CancellationToken.None).ConfigureAwait(false);
+		}
+	}
+
+	private Task<CommandResult> RemoveWorktreeAsync(string root, string worktree, CancellationToken cancellationToken)
+	{
+		return GitAsync(root, ["worktree", "remove", "--force", worktree], cancellationToken);
 	}
 
 	// Whether a go-ahead still holds for these protected changes: one a person gave on them, whose patch id the head's
@@ -429,20 +447,6 @@ public sealed partial class Gate(
 					CultureInfo.InvariantCulture,
 					$"{tests} tests ran, but main ran {baseline.Tests} at {baseline.Head}; a job never removes tests."))
 			: null;
-	}
-
-	private async Task<Outcome<bool>> CheckCleanAsync(string worktree, CancellationToken cancellationToken)
-	{
-		CommandResult status = await GitAsync(worktree, ["status", "--porcelain"], cancellationToken).ConfigureAwait(false);
-		if (status.ExitCode != 0)
-		{
-			return Outcome<bool>.Fail("Gate.GitFailed", status.Error.Trim());
-		}
-
-		return status.Output.Length > 0
-			? Outcome<bool>.Fail(
-				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.")
-			: Outcome<bool>.Ok(true);
 	}
 
 	private GateFailure? CheckKind(JobKind? kind, IReadOnlyList<ChangedFile> changed)

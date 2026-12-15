@@ -19,7 +19,7 @@ namespace Workshop.Jobs;
 public sealed class JobFolders(string repositoryRoot)
 {
 	/// <summary>
-	///   Gets the main checkout, where <c>main</c>'s tests are counted.
+	///   Gets the main checkout, whose <c>origin/main</c> has its tests counted.
 	/// </summary>
 	public string RepositoryRoot { get; } = repositoryRoot;
 
@@ -37,6 +37,12 @@ public sealed class JobFolders(string repositoryRoot)
 	///   Gets the path of <c>main</c>'s test count, which <c>gate.cs --baseline</c> records.
 	/// </summary>
 	public string BaselinePath => Path.Combine(Root, "main-tests.json");
+
+	/// <summary>
+	///   Gets the temporary worktree at <c>origin/main</c> where <c>gate.cs --baseline</c> counts its tests,
+	///   <c>.worktrees/main-tests</c>, apart from any job's.
+	/// </summary>
+	public string BaselineWorktree => Path.Combine(WorktreesFolder, "main-tests");
 
 	/// <summary>
 	///   Gets the path of the board <c>dashboard.cs</c> writes.
