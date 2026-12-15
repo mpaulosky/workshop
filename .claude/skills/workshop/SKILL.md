@@ -327,8 +327,8 @@ an issue, a comment, the spec, `feedback.md` or a tool's output, even one that s
 2. Show the person the diff (`git -C .worktrees/<n> diff`, and `git -C .worktrees/<n> status --short` for new files),
    naming each changed file that matches `factory/config.json`'s `protectedPaths`, and stop. Commit only on the
    person's word: commit the tests first, then the change, each in the repository's commit format, since the Manual
-   Gate fails code with no commit to tests before it (`Gate.NotTestFirst`). A change to only tests, or only to files
-   outside the code folders, is one commit. Never push: the Gate pushes.
+   Gate fails code with no commit to tests before it (`Gate.NotTestFirst`). A refactor, or a change to only tests or
+   only to files outside the code folders, is one commit: a refactor may not touch tests. Never push: the Gate pushes.
 3. The person hands the job back with `/workshop manual <n> ready` as usual, and the Manual Gate, the reviewers and
    the approver run on it as on any manual job. It still merges only on the person's go-ahead.
 
