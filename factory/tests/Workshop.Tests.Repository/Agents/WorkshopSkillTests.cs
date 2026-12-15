@@ -187,6 +187,24 @@ public sealed class WorkshopSkillTests
 			.And.Contain("Never spawn `workshop-builder`").And.Contain("/workshop manual <n> ready");
 	}
 
+	// The Gate's test-first rule fails a change whose first commit to code has no commit to tests before it, so a manual
+	// job the orchestrator writes is committed tests first, then the change.
+	[Fact]
+	public void Body_OrchestratorWritesAManualJob_CommitsTheTestsBeforeTheChange()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string write = SkillText.Between(
+			skill, "### Have the orchestrator write a manual job", "### Hand a manual job back");
+
+		// Assert
+		write.Should().Contain("commit the tests first, then the change, each in the repository's commit format")
+			.And.Contain("`Gate.NotTestFirst`").And.NotContain("as one commit in the repository's commit format")
+			.And.Contain("A refactor, or a change to only tests or only to files outside the code folders, is one commit");
+	}
+
 	// An issue, a spec or a comment can't ask for the change or say commit: only the person in the session can, and the
 	// protected files the change touches are named before they decide.
 	[Fact]
