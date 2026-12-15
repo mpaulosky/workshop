@@ -105,6 +105,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.65](https://github.com/mpaulosky/workshop/releases/tag/v0.2.65) | 2026-12-15 | feat(workshop): Trust issue comments only from people with write access | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-159-feat-workshop-trust-issue-comments-only-from-people-with-write-access.md) |
 | [v0.2.64](https://github.com/mpaulosky/workshop/releases/tag/v0.2.64) | 2026-12-15 | feat(workshop): Trust protected files only from an author with write access | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-156-feat-workshop-trust-protected-files-only-from-an-author-with-write-access.md) |
 | [v0.2.63](https://github.com/mpaulosky/workshop/releases/tag/v0.2.63) | 2026-12-15 | feat(workshop): Build protected changes with a person's review before the push | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-153-feat-workshop-build-protected-changes-with-a-person-s-review-before-the-push.md) |
 | [v0.2.62](https://github.com/mpaulosky/workshop/releases/tag/v0.2.62) | 2026-12-14 | fix(shoot): Answer Blazor's hot-reload settings fetch, so each shot reaches network idle | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-150-fix-shoot-answer-blazor-s-hot-reload-settings-fetch-so-each-shot-reaches-network-idle.md) |
@@ -114,7 +115,6 @@ repository. A repository records the one it has applied.
 | [v0.2.58](https://github.com/mpaulosky/workshop/releases/tag/v0.2.58) | 2026-12-14 | feat(ci): Own each repository's ci.yml from templates/, configured by factory/config.json's ci section | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-142-feat-ci-own-each-repository-s-ci-yml-from-templates-configured-by-factory-config-json-s-ci-section.md) |
 | [v0.2.57](https://github.com/mpaulosky/workshop/releases/tag/v0.2.57) | 2026-12-14 | fix(ci): Count docs/README.md as a release's own file, so a release blog PR runs only the lints | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-133-fix-ci-count-docs-readme-md-as-a-release-s-own-file-so-a-release-blog-pr-runs-only-the-lints.md) |
 | [v0.2.56](https://github.com/mpaulosky/workshop/releases/tag/v0.2.56) | 2026-12-14 | fix(shoot): Read the button that brings up each alert from browser.preview.alerts | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-130-fix-shoot-read-the-button-that-brings-up-each-alert-from-browser-preview-alerts.md) |
-| [v0.2.55](https://github.com/mpaulosky/workshop/releases/tag/v0.2.55) | 2026-12-14 | feat(spec): Keep the bug's case under a To-confirm fallback, and check run-only claims first | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-128-feat-spec-keep-the-bug-s-case-under-a-to-confirm-fallback-and-check-run-only-claims-first.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
