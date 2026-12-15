@@ -6,6 +6,7 @@
 // Solution Name : Workshop
 // Project Name :  Workshop.Tests.Repository
 // =============================================
+using System.Text.RegularExpressions;
 
 namespace Workshop.Tests.Repository.Agents;
 
@@ -13,7 +14,7 @@ namespace Workshop.Tests.Repository.Agents;
 // issue text, and the reviewers and approver read a diff built from it, so none of them may gain a shell or a way to
 // write files: the orchestrator saves their answers. The spec-writer runs in the main checkout, whose checks.sh the Gate
 // runs, so a Write there could change the checks a job is judged by.
-public sealed class AgentFilesTests
+public sealed partial class AgentFilesTests
 {
 	[Theory]
 	[InlineData("workshop-intake", "opus", "Read, Grep, Glob")]
@@ -84,6 +85,43 @@ public sealed class AgentFilesTests
 		text.Should().Contain("A To-confirm fallback never drops the case that reproduces the bug")
 			.And.Contain("names the case that still covers that path, or says the job escalates")
 			.And.Contain("**Check first:**");
+	}
+
+	// Write access decides whose issue text the Workshop trusts; GitHub's association would trust an organisation's
+	// read-only members too. The skill may name author_association only to say it doesn't decide. A repository's own
+	// files, such as its factory/triage.md, are its own to word: seed/ holds the Workshop's start of them.
+	[Fact]
+	public void AgentsSkillsAndDocs_TrustedText_IsNeverDecidedByAnAuthorAssociation()
+	{
+		// Arrange
+		string root = RepositoryRoot.Find();
+		IEnumerable<string> files = Directory.EnumerateFiles(Path.Combine(root, ".claude", "agents"), "*.md")
+			.Concat(Directory.EnumerateFiles(
+				Path.Combine(root, ".claude", "skills"), "SKILL.md", SearchOption.AllDirectories))
+			.Concat(new[] { Path.Combine(root, "factory", "docs"), Path.Combine(root, "seed") }
+				.Where(Directory.Exists)
+				.SelectMany(folder => Directory.EnumerateFiles(folder, "*.md", SearchOption.AllDirectories)))
+			.Append(Path.Combine(root, "factory", "CLAUDE.md"));
+
+		string workshopSkill = Path.Combine(root, ".claude", "skills", "workshop", "SKILL.md");
+
+		// Act
+		string[] trusting = [.. files.Where(file =>
+		{
+			string text = File.ReadAllText(file);
+			if (file == workshopSkill)
+			{
+				text = text.Replace("`author_association` doesn't decide it", string.Empty, StringComparison.Ordinal);
+			}
+
+			return text.Contains("author_association", StringComparison.OrdinalIgnoreCase)
+				|| AssociationValue().IsMatch(text)
+				|| text.Contains("owners, members", StringComparison.OrdinalIgnoreCase)
+				|| text.Contains("owner, member", StringComparison.OrdinalIgnoreCase);
+		}).Select(file => Path.GetRelativePath(root, file))];
+
+		// Assert
+		trusting.Should().BeEmpty();
 	}
 
 	// Intake decides which protected files the builder may change, so it takes them only from a trusted author's issue
@@ -158,4 +196,8 @@ public sealed class AgentFilesTests
 		// Its default is Google Chrome, which a machine may not have; Chromium is the browser Playwright installs itself.
 		text.Should().Contain("\"--browser\", \"chromium\"");
 	}
+
+	// GitHub's author_association values, as whole words.
+	[GeneratedRegex(@"\b(OWNER|MEMBER|COLLABORATOR)\b")]
+	private static partial Regex AssociationValue();
 }
