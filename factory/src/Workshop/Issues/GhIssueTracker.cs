@@ -71,6 +71,44 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 		return done ? Outcome<bool>.Ok(true) : GhCalls.Failed<bool>(result);
 	}
 
+	/// <inheritdoc />
+	public async Task<Outcome<IssueAuthor>> ReadAuthorAsync(int issue, CancellationToken cancellationToken)
+	{
+		CommandResult opened = await gh.RunAsync(
+			["api", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/issues/{issue}"),
+				"--jq", ".user.login"],
+			cancellationToken).ConfigureAwait(false);
+		if (opened.ExitCode != 0)
+		{
+			return GhCalls.Failed<IssueAuthor>(opened);
+		}
+
+		string login = opened.Output.Trim();
+		if (login.Length == 0)
+		{
+			return Outcome<IssueAuthor>.Fail(
+				"GitHub.BadResponse", string.Create(CultureInfo.InvariantCulture, $"GitHub named no author for #{issue}."));
+		}
+
+		CommandResult permission = await gh.RunAsync(
+			["api", $"repos/{{owner}}/{{repo}}/collaborators/{Uri.EscapeDataString(login)}/permission",
+				"--jq", ".permission"],
+			cancellationToken).ConfigureAwait(false);
+
+		// GitHub answers 404 for someone who isn't a collaborator, who has no permission of their own.
+		if (permission.ExitCode != 0)
+		{
+			return permission.Error.Contains("(HTTP 404)", StringComparison.Ordinal)
+				? Outcome<IssueAuthor>.Ok(new IssueAuthor(login, "none"))
+				: GhCalls.Failed<IssueAuthor>(permission);
+		}
+
+		string value = permission.Output.Trim();
+		return value.Length == 0
+			? Outcome<IssueAuthor>.Fail("GitHub.BadResponse", $"GitHub gave no permission for {login}.")
+			: Outcome<IssueAuthor>.Ok(new IssueAuthor(login, value));
+	}
+
 	// A title comes from whoever opened the issue; a tab or newline in it would break job.cs's one-line-per-issue output.
 	private static string Clean(string title)
 	{

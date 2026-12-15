@@ -334,8 +334,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain("A usage error (exit 2) is reported as one, not as `NONE`, and stops the retro.");
 	}
 
-	// Intake trusts only GitHub's author_association, and the Gate trusts intake's protectedFiles, so the orchestrator
-	// hands intake the author and checks the list itself before saving it.
+	// Intake trusts only the author's permission on the repository, which an organisation's read-only member lacks, and
+	// the Gate trusts intake's protectedFiles, so the orchestrator hands intake the author and checks the list itself.
 	[Fact]
 	public void Body_Intake_PassesTheAuthorAndChecksProtectedFiles()
 	{
@@ -346,7 +346,10 @@ public sealed class WorkshopSkillTests
 		string intake = Between(skill, "### 2. Intake", "### 3. Spec");
 
 		// Assert
-		intake.Should().Contain("`Opened by <login>, author_association <value>`")
+		intake.Should().Contain("`Opened by <login>, permission <value>`")
+			.And.Contain("collaborators/<login>/permission --jq .permission")
+			.And.Contain("the author's permission must be `admin` or `write`")
+			.And.Contain("refuses with `Job.UntrustedAuthor`")
 			.And.Contain("Check `protectedFiles` yourself")
 			.And.Contain("each entry must appear in the issue body as written");
 	}

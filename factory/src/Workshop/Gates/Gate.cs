@@ -97,9 +97,11 @@ public sealed partial class Gate(
 
 		// A missing or unreadable baseline is the same as none: the job then fails with Gate.NoBaseline.
 		TestBaseline? baseline = folders.ReadBaseline().Value;
-		// A job.json that's missing or can't be read is held to the Gate, never the Manual Gate's laxer rule.
-		bool manual = folder.ReadJob().Value?.Track == JobTrack.Manual;
-		IReadOnlyList<string> protectedFiles = intake.Value?.ProtectedFiles ?? [];
+		// A job.json that's missing or can't be read is held to the Gate, never the Manual Gate's laxer rule, and lets it
+		// change no protected file.
+		Job? read = folder.ReadJob().Value;
+		bool manual = read?.Track == JobTrack.Manual;
+		IReadOnlyList<string> protectedFiles = read?.TrustedProtectedFiles(intake.Value?.ProtectedFiles ?? []) ?? [];
 		GateJob job = new(
 			intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles);
 		Outcome<GateResult> judged = await JudgeAsync(folder.Worktree, baseline, job, cancellationToken).ConfigureAwait(false);

@@ -153,8 +153,8 @@ What only a person does:
 
 ## Work only a person may do
 
-An issue that changes protected paths is labelled `workshop` like any other when its author is an owner, member or
-collaborator and its body names each protected file exactly. The builder changes them, the Gate holds the push, and a
+An issue that changes protected paths is labelled `workshop` like any other when its author has write access to the
+repository and its body names each protected file exactly. The builder changes them, the Gate holds the push, and a
 person reviews the diff and gives the go-ahead before anything reaches GitHub (`factory/docs/workshop.md`, "Protected
 paths").
 

@@ -82,6 +82,24 @@ public sealed record Job(
 	}
 
 	/// <summary>
+	///   Narrows the protected files intake lists to the ones this job may change: on a Workshop job, only those its last
+	///   move to <see cref="JobStage.Spec" /> checked the author may name (<see cref="JobEvent.ProtectedFiles" />), so a
+	///   list written or changed after the check counts for nothing. A manual job's person names them.
+	/// </summary>
+	/// <param name="listed">The protected files <c>intake.json</c> lists now.</param>
+	/// <returns>The ones the job may change.</returns>
+	public IReadOnlyList<string> TrustedProtectedFiles(IReadOnlyList<string> listed)
+	{
+		if (Track == JobTrack.Manual)
+		{
+			return listed;
+		}
+
+		IReadOnlyList<string> checkedFiles = History.LastOrDefault(move => move.To == JobStage.Spec)?.ProtectedFiles ?? [];
+		return [.. listed.Where(file => checkedFiles.Contains(file, StringComparer.Ordinal))];
+	}
+
+	/// <summary>
 	///   Starts a job for an issue, at intake.
 	/// </summary>
 	/// <param name="issue">The issue number.</param>

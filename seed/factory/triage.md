@@ -8,9 +8,9 @@ Followed by `/triage` and by the Workshop when it files an issue.
   unprotected work; every protected path (`protectedPaths` in `factory/config.json`) is an exact file, new ones
   included, and marked as protected.
 - **Protected paths:** an issue that names protected files is labelled `workshop` like any other, and isn't split or
-  sent to `manual-run`, as long as its author is an owner, member or collaborator. The builder changes them, and a
+  sent to `manual-run`, as long as its author has write access to the repository. The builder changes them, and a
   person reads the diff before anything is pushed. Only the issue body names protected files: a comment can't add
-  one, so a trusted person edits the body or files a new issue.
+  one, so a person with write access edits the body or files a new issue.
 - **Human paths** (`humanPaths` in `factory/config.json`): when the work changes one of these sign-in, access or
   settings files, the issue body says so, since the job will stop at Approve for a person.
 - **`manual-run`** stays for work a person wants to write by hand, as a manual job they start with

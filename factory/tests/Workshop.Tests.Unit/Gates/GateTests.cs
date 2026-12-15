@@ -592,6 +592,26 @@ public sealed class GateTests : IDisposable
 		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal(".github/workflows/ci.yml");
 	}
 
+	// The move to Spec checked who listed the protected files; a list written or changed after it names none.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task GateJobAsync_ProtectedFileListedAfterTheMoveToSpec_FailsItAsUnlisted(bool checkedOthers)
+	{
+		// Arrange
+		await ProtectedFilesAsync(checkedOthers ? ["global.json"] : []);
+		await IntakeAsync("""{ "kind": "change", "protectedFiles": [".github/workflows/ci.yml", "global.json"] }""");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.ProtectedPath")
+			.Which.Message.Should().Contain(".github/workflows/ci.yml");
+		Folder.ReadGate().Value!.ProtectedChanged.Should().BeEmpty();
+	}
+
 	[Fact]
 	public async Task GateJobAsync_WorkshopJobChangingAProtectedFileIntakeDidntList_FailsNamingOnlyThatOne()
 	{
@@ -1467,10 +1487,12 @@ public sealed class GateTests : IDisposable
 		return index < args.Count ? args[index] : null;
 	}
 
-	// A Workshop job whose intake lists the protected files it may change.
+	// A Workshop job whose intake lists the protected files it may change, as its move to Spec checked them.
 	private Task ProtectedFilesAsync(params string[] files)
 	{
-		Folder.WriteJob(Job.Start(Issue, "Pin the CI image"));
+		Job started = Job.Start(Issue, "Pin the CI image");
+		JobEvent spec = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted", ProtectedFiles: files);
+		Folder.WriteJob(started with { Stage = JobStage.Spec, History = [.. started.History, spec] });
 		string listed = string.Join(", ", files.Select(file => $"\"{file}\""));
 		return IntakeAsync($$"""{ "kind": "change", "protectedFiles": [{{listed}}] }""");
 	}
@@ -1478,10 +1500,10 @@ public sealed class GateTests : IDisposable
 	// A person's go-ahead at the head, on protected changes with the given id.
 	private void GoAhead(string head, string patch)
 	{
-		Job started = Job.Start(Issue, "Pin the CI image");
+		Job checkedAtSpec = Folder.ReadJob().Value ?? Job.Start(Issue, "Pin the CI image");
 		JobEvent given = new(
 			JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "go-ahead", GoAhead: head, ProtectedPatch: patch);
-		Folder.WriteJob(started with { Stage = JobStage.Approve, History = [.. started.History, given] });
+		Folder.WriteJob(checkedAtSpec with { Stage = JobStage.Approve, History = [.. checkedAtSpec.History, given] });
 	}
 
 	// The Gate's report on a branch with a protected change, as a run before the go-ahead wrote it.

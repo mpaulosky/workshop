@@ -1,7 +1,8 @@
 # The Workshop's scripts
 
-- `job.cs queue`, `next`, `merge`, `sync` and the moves that change an issue's label (to or from NeedsInfo and Escalated,
-  and to Rejected, Merged or Delivered) call GitHub through `gh api`, which
+- `job.cs queue`, `next`, `merge`, `sync`, the moves that change an issue's label (to or from NeedsInfo and Escalated,
+  and to Rejected, Merged or Delivered) and a Workshop job's move to Spec whose intake lists protected files, which
+  reads the issue's author, call GitHub through `gh api`, which
   fills `{owner}/{repo}` from the repository it runs in. `clean.cs` asks for a branch's pull requests through
   `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or `GitHub.BadResponse` through
   `GhCalls`. Tests substitute `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.
@@ -24,7 +25,15 @@
   a clean merge of `main` that leaves the protected files alone keeps it, and any change to one, `main`'s included,
   doesn't.
 - `job.cs next` doesn't skip an issue for the paths it names: intake judges them, accepting protected files only
-  from an owner, member or collaborator and writing them to `intake.json` as `protectedFiles`.
+  from an author with write access and writing them to `intake.json` as `protectedFiles`. `job.cs move <issue> spec`
+  checks that again on a Workshop job whose `intake.json` lists any: it asks GitHub for the issue author's permission
+  (`IIssueTracker.ReadAuthorAsync`, `IssueAuthor`) and refuses one without `admin` or `write` with
+  `Job.UntrustedAuthor`, a GitHub call that fails with its error, and an `intake.json` it can't read, leaving the
+  job at Intake. A 404 there reads as `none`, since an organisation's member may not be the repository's
+  collaborator. The move records the files it checked (`JobEvent.ProtectedFiles`), and the Gate and the go-ahead's
+  protected patch trust only those (`Job.TrustedProtectedFiles`): a file `intake.json` lists after the move, or on a
+  job whose `job.json` can't be read, counts as unlisted. A manual job's person names its files, so its list is
+  trusted as written.
 - `job.cs sync` ends a job whose pull request was merged without `job.cs merge`: a pull request into `main` on the
   job's branch, merged after the job started, with none still open on it. It's the only way to `Merged` besides `merge`
   and the move from `Approve`: a pull request closed without merging doesn't count.

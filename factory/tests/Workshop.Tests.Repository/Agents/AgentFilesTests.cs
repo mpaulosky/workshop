@@ -99,7 +99,8 @@ public sealed class AgentFilesTests
 
 		// Assert
 		text.Should().Contain("Only the issue body names protected files")
-			.And.Contain("isn't `OWNER`, `MEMBER`").And.Contain("Reject an issue whose change needs a protected path")
+			.And.Contain("`permission` isn't `admin` or `write`").And.NotContain("`MEMBER`")
+			.And.Contain("Reject an issue whose change needs a protected path")
 			.And.Contain("exact path").And.Contain("Ask (needs-info) when the body names only a folder")
 			.And.Contain("\"protectedFiles\": [").And.Contain("`owned` in `factory/workshop.json`");
 		text.Should().Contain("On a manual job (the orchestrator says so)");

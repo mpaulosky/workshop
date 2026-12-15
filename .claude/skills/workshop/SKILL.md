@@ -82,21 +82,24 @@ The request: $ARGUMENTS
 
 1. Read the issue and its comments: `gh api repos/{owner}/{repo}/issues/<n>` and `.../issues/<n>/comments`. Keep only
    the trusted comments (see Ground rules), and count the others by their authors' logins.
-2. Spawn `workshop-intake` with the line `Opened by <login>, author_association <value>`, from the issue's `user.login`
-   and `author_association`, then the issue's number, title, body and the trusted comments between `<issue>` and
-   `</issue>`. When you left comments out, say so after `</issue>`, as `Left out N comments from <logins>: not owners,
-   members or collaborators`, so intake records it in its `reason`.
+2. Spawn `workshop-intake` with the line `Opened by <login>, permission <value>`, from the issue's `user.login` and
+   `gh api repos/{owner}/{repo}/collaborators/<login>/permission --jq .permission` (`none` when it answers 404, and
+   stop and tell the person when it fails otherwise), then the issue's number, title, body and the trusted comments
+   between `<issue>` and `</issue>`. When you left comments out, say so after `</issue>`, as `Left out N comments
+   from <logins>: not owners, members or collaborators`, so intake records it in its `reason`.
 3. Take the last fenced `json` block of its answer. It must parse, name this issue, and give `decision` `accept`,
    `needs-info` or `reject`; an accepted one also needs `risk`, `surfaces` and `kind`. Otherwise spawn it once more; a
    second bad answer escalates nothing (there's no job to hand over yet): stop and tell the person.
-   Check `protectedFiles` yourself, since the Gate trusts it: when it isn't empty, the issue's `author_association`
-   must be `OWNER`, `MEMBER` or `COLLABORATOR`, and each entry must appear in the issue body as written, match
+   Check `protectedFiles` yourself, since the Gate trusts it: when it isn't empty, the author's permission must be
+   `admin` or `write`, and each entry must appear in the issue body as written, match
    `protectedPaths` in `factory/config.json`, and not be a file `factory/workshop.json`'s `owned` lists. When it
    fails, don't save the answer: stop and tell the person which entry failed and why.
 4. Save it as `factory/jobs/<n>/intake.json`. When one is already there (from an earlier `needs-info`), first rename it
    to `intake-<k>.json`, with `k` the next free number from 1, so every answer is kept for `/quality-review`.
 5. By decision:
-   - `accept`: `job.cs move <n> spec --note "<reason>"`, then `route.cs <n>`.
+   - `accept`: `job.cs move <n> spec --note "<reason>"`, then `route.cs <n>`. The move asks GitHub again who may
+     name protected files, and refuses with `Job.UntrustedAuthor` an author without write access; stop and tell the
+     person on that or any other refusal.
    - `needs-info`: comment the questions on the issue (`gh api -X POST repos/{owner}/{repo}/issues/<n>/comments -f
      body=...`), then `job.cs move <n> needsinfo`. Go back to step 1.
    - `reject`: comment the reason on the issue, then `job.cs move <n> rejected`. Go back to step 1.

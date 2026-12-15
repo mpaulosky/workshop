@@ -40,4 +40,13 @@ public interface IIssueTracker
 	/// <param name="cancellationToken">Cancels the call.</param>
 	/// <returns><see langword="true" />, or <c>GitHub.Failed</c>.</returns>
 	Task<Outcome<bool>> RemoveLabelAsync(int issue, string label, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Reads who opened the issue and their permission on the repository, which only the repository's own settings
+	///   give, unlike an organisation membership.
+	/// </summary>
+	/// <param name="issue">The issue number.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>The author, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	Task<Outcome<IssueAuthor>> ReadAuthorAsync(int issue, CancellationToken cancellationToken);
 }

@@ -29,6 +29,13 @@ public sealed class GhIssueTrackerTests
 		"api", "-X", "DELETE", "repos/{owner}/{repo}/issues/42/labels/workshop%3Aneeds-info",
 	];
 
+	private static readonly string[] AuthorArgs = ["api", "repos/{owner}/{repo}/issues/42", "--jq", ".user.login"];
+
+	private static readonly string[] BotPermissionArgs =
+	[
+		"api", "repos/{owner}/{repo}/collaborators/dependabot%5Bbot%5D/permission", "--jq", ".permission",
+	];
+
 	private readonly ICommandRunner _gh = Substitute.For<ICommandRunner>();
 	private readonly GhIssueTracker _sut;
 
@@ -212,6 +219,102 @@ public sealed class GhIssueTrackerTests
 
 		// Assert
 		outcome.ErrorCode.Should().Be("GitHub.Failed");
+	}
+
+	[Theory]
+	[InlineData("write", true)]
+	[InlineData("admin", true)]
+	[InlineData("read", false)]
+	[InlineData("none", false)]
+	public async Task ReadAuthorAsync_Collaborator_ReadsTheirPermissionOnTheRepository(string permission, bool canWrite)
+	{
+		// Arrange
+		Author(new CommandResult(0, "octo-cat\n", string.Empty), new CommandResult(0, permission + "\n", string.Empty));
+
+		// Act
+		Outcome<IssueAuthor> outcome = await _sut.ReadAuthorAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new IssueAuthor("octo-cat", permission));
+		outcome.Value!.CanWrite.Should().Be(canWrite);
+	}
+
+	// An organisation's member who isn't the repository's collaborator gets a 404, not a permission.
+	[Fact]
+	public async Task ReadAuthorAsync_NotACollaborator_HasNoPermission()
+	{
+		// Arrange
+		Author(
+			new CommandResult(0, "octo-cat\n", string.Empty),
+			new CommandResult(1, string.Empty, "gh: Not Found (HTTP 404)"));
+
+		// Act
+		Outcome<IssueAuthor> outcome = await _sut.ReadAuthorAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new IssueAuthor("octo-cat", "none"));
+	}
+
+	[Theory]
+	[InlineData(1, "", "gh: Bad credentials (HTTP 401)", "GitHub.Failed")]
+	[InlineData(0, "\n", "", "GitHub.BadResponse")]
+	public async Task ReadAuthorAsync_PermissionGitHubCantGive_Fails(
+		int exitCode, string output, string error, string code)
+	{
+		// Arrange
+		Author(new CommandResult(0, "octo-cat\n", string.Empty), new CommandResult(exitCode, output, error));
+
+		// Act
+		Outcome<IssueAuthor> outcome = await _sut.ReadAuthorAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(code);
+	}
+
+	[Theory]
+	[InlineData(1, "gh: Not Found (HTTP 404)", "GitHub.Failed")]
+	[InlineData(0, "", "GitHub.BadResponse")]
+	public async Task ReadAuthorAsync_IssueGitHubCantRead_FailsWithoutAskingThePermission(
+		int exitCode, string error, string code)
+	{
+		// Arrange
+		Author(new CommandResult(exitCode, string.Empty, error), new CommandResult(0, "write", string.Empty));
+
+		// Act
+		Outcome<IssueAuthor> outcome = await _sut.ReadAuthorAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(code);
+		await _gh.Received(1).RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+	}
+
+	// The login comes from GitHub, but it's still escaped into the path.
+	[Fact]
+	public async Task ReadAuthorAsync_Login_AsksForThatCollaboratorsPermission()
+	{
+		// Arrange
+		Author(new CommandResult(0, "dependabot[bot]\n", string.Empty), new CommandResult(0, "none", string.Empty));
+
+		// Act
+		await _sut.ReadAuthorAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(BotPermissionArgs)),
+			Arg.Any<CancellationToken>());
+	}
+
+	private void Author(CommandResult issue, CommandResult permission)
+	{
+		_gh.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(AuthorArgs)),
+				Arg.Any<CancellationToken>())
+			.Returns(issue);
+		_gh.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(
+					args => args.Count > 1 && args[1].EndsWith("/permission", StringComparison.Ordinal)),
+				Arg.Any<CancellationToken>())
+			.Returns(permission);
 	}
 
 	private void Answer(CommandResult result)

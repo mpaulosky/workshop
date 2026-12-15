@@ -270,6 +270,39 @@ public class JobTests
 		job.GoAhead.Should().Be(goAhead);
 	}
 
+	// A Workshop job may change only the protected files its move to Spec checked; a manual job's person names them.
+	[Theory]
+	[InlineData(JobTrack.Workshop, new[] { ".github/workflows/ci.yml" })]
+	[InlineData(JobTrack.Manual, new[] { ".github/workflows/ci.yml", "global.json" })]
+	public void TrustedProtectedFiles_ListedBesideTheCheckedOnes_KeepsTheOnesTheTrackAllows(
+		JobTrack track, string[] trusted)
+	{
+		// Arrange
+		Job started = Job.Start(42, "Pin the CI image", track);
+		JobEvent spec = new(
+			JobStage.Intake, JobStage.Spec, FixedTime.Noon, null, ProtectedFiles: [".github/workflows/ci.yml"]);
+		Job job = started with { Stage = JobStage.Spec, History = [.. started.History, spec] };
+
+		// Act
+		IReadOnlyList<string> files = job.TrustedProtectedFiles([".github/workflows/ci.yml", "global.json"]);
+
+		// Assert
+		files.Should().Equal(trusted);
+	}
+
+	[Fact]
+	public void TrustedProtectedFiles_WorkshopJobNeverCheckedAtSpec_HasNone()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Pin the CI image") with { Stage = JobStage.Build };
+
+		// Act
+		IReadOnlyList<string> files = job.TrustedProtectedFiles([".github/workflows/ci.yml"]);
+
+		// Assert
+		files.Should().BeEmpty();
+	}
+
 	[Fact]
 	public void GoAhead_AfterTheJobEscalatesAgain_HasLapsed()
 	{

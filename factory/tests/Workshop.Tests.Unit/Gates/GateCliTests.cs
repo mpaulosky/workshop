@@ -221,7 +221,9 @@ public sealed class GateCliTests : IDisposable
 		GateCli cli = WithBranch();
 		JobFolders folders = new(_root.Path);
 		folders.WriteBaseline(new TestBaseline(Head, 5));
-		folders.For(42).WriteJob(Job.Start(42, "Pin the CI image"));
+		Job started = Job.Start(42, "Pin the CI image");
+		JobEvent spec = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, null, ProtectedFiles: ["factory/ci.yml"]);
+		folders.For(42).WriteJob(started with { History = [.. started.History, spec] });
 		await File.WriteAllTextAsync(
 			Path.Combine(JobFolder, "intake.json"),
 			"""{ "kind": "change", "protectedFiles": ["factory/ci.yml"] }""",
