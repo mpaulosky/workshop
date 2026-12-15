@@ -237,7 +237,7 @@ public sealed record WorkshopConfig(
 			&& preview.Opens.DistinctBy(open => (open.Route, open.State)).Count() == preview.Opens.Count
 			? null
 			: "browser.preview.openStates needs, in each entry, a route starting with /, a state of lowercase words joined by "
-				+ "hyphens (not narrow, change-failed or reload-failed), the control that opens it as a regular expression, "
+				+ "hyphens, the control that opens it as a regular expression, "
 				+ $"and a width from {OpenState.MinWidth} to {OpenState.MaxWidth}; no two entries name the same route and state";
 	}
 }

@@ -217,7 +217,9 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 		if (shot is { Opens: true, Click: { } control })
 		{
 			// The state is open, so the page is shot as it stands: a scroll could close a menu that watches for one.
-			Outcome<bool> opened = await OpenAsync(tab, page, shot, control).ConfigureAwait(false);
+			Outcome<bool> opened = await new StateOpener()
+				.OpenAsync(new PlaywrightOpenControl(tab, control), page, shot, CancellationToken.None)
+				.ConfigureAwait(false);
 			if (opened.ErrorCode is not null)
 			{
 				return opened;
@@ -270,57 +272,7 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 		return false;
 	}
 
-		// Clicks the control the repository's config names to open the state (browser.preview.openStates), such as a menu.
-	// A page without it fails the shoot, naming the page and the control. A click before the page turns interactive
-	// does nothing, so when the control says whether it's open (aria-expanded), the click is repeated until it says so;
-	// a control that doesn't say gets one click and a moment for the state to draw.
-	private static async Task<Outcome<bool>> OpenAsync(IPage tab, Uri page, Shot shot, string control)
-	{
-		ILocator button = tab.GetByRole(AriaRole.Button, new PageGetByRoleOptions
-		{
-			NameRegex = new Regex(control, RegexOptions.None, TimeSpan.FromSeconds(1)),
-		}).First;
-		try
-		{
-			await button.WaitForAsync(new LocatorWaitForOptions { Timeout = 5000 }).ConfigureAwait(false);
-		}
-		catch (TimeoutException)
-		{
-			return shot.ControlMissing(page);
-		}
-
-		for (int attempt = 0; attempt < 5; attempt++)
-		{
-			try
-			{
-				await button.ClickAsync(new LocatorClickOptions { Timeout = 5000 }).ConfigureAwait(false);
-				if (await button.GetAttributeAsync("aria-expanded").ConfigureAwait(false) is null)
-				{
-					await tab.WaitForTimeoutAsync(500).ConfigureAwait(false);
-					return Outcome<bool>.Ok(true);
-				}
-
-				for (int check = 0; check < 10; check++)
-				{
-					await tab.WaitForTimeoutAsync(300).ConfigureAwait(false);
-					if (await button.GetAttributeAsync("aria-expanded").ConfigureAwait(false) == "true")
-					{
-						return Outcome<bool>.Ok(true);
-					}
-				}
-			}
-			catch (Exception exception) when (exception is TimeoutException or PlaywrightException)
-			{
-				// Not interactive yet, so the click didn't open it.
-			}
-		}
-
-		return Outcome<bool>.Fail(
-			"Shoot.Failed",
-			$"{page} didn't open {shot.State} after a click on the control named {control} (browser.preview.openStates).");
-	}
-
-	public async ValueTask DisposeAsync()
+		public async ValueTask DisposeAsync()
 	{
 		if (_browser is not null)
 		{
@@ -329,6 +281,60 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 
 		_playwright?.Dispose();
 	}
+}
+
+// The control the repository's config names to open a state (browser.preview.openStates): a button, or a <details>'s
+// <summary>, which Playwright gives no role, by its accessible name. It's held once found, so a toggle that renames
+// itself when open ("Open menu" to "Close menu") is still the one checked.
+internal sealed class PlaywrightOpenControl(IPage tab, string control) : IOpenControl
+{
+	private IElementHandle? _element;
+
+	public async Task<bool> FindAsync(CancellationToken cancellationToken)
+	{
+		Regex name = new(control, RegexOptions.None, TimeSpan.FromSeconds(1));
+		ILocator found = tab.GetByRole(AriaRole.Button, new PageGetByRoleOptions { NameRegex = name })
+			.Or(tab.Locator("summary").Filter(new LocatorFilterOptions { HasTextRegex = name }))
+			.First;
+		try
+		{
+			await found.WaitForAsync(new LocatorWaitForOptions { Timeout = 5000 }).ConfigureAwait(false);
+			_element = await found.ElementHandleAsync().ConfigureAwait(false);
+			return true;
+		}
+		catch (TimeoutException)
+		{
+			return false;
+		}
+	}
+
+	public async Task ClickAsync(CancellationToken cancellationToken)
+	{
+		try
+		{
+			await Element.ClickAsync(new ElementHandleClickOptions { Timeout = 5000 }).ConfigureAwait(false);
+		}
+		catch (Exception exception) when (exception is TimeoutException or PlaywrightException)
+		{
+			// Not ready for a click yet: StateOpener clicks again while the control says it's closed.
+		}
+	}
+
+	public async Task<bool?> IsOpenAsync(CancellationToken cancellationToken)
+	{
+		string? open = await Element.EvaluateAsync<string?>(
+			"e => e.tagName === 'SUMMARY' && e.parentElement?.tagName === 'DETAILS'"
+				+ " ? String(e.parentElement.open) : e.getAttribute('aria-expanded')").ConfigureAwait(false);
+		return open switch
+		{
+			"true" => true,
+			"false" => false,
+			_ => null,
+		};
+	}
+
+	private IElementHandle Element =>
+		_element ?? throw new InvalidOperationException("FindAsync hasn't found the control.");
 }
 
 // Playwright's route as the camera's, so DevelopmentRequests decides what it answers.

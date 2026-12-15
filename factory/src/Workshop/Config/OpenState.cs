@@ -17,7 +17,8 @@ namespace Workshop.Config;
 /// </summary>
 /// <param name="Route">The page, such as <c>/</c>.</param>
 /// <param name="State">
-///   The state's name in the shot's file, such as <c>mobile-menu</c>: lowercase words joined by hyphens.
+///   The state's name in the shot's file, such as <c>mobile-menu</c>: lowercase words joined by hyphens. The file
+///   joins it to the page's name with <c>_</c>, which no page's name has, so it never takes another shot's file.
 /// </param>
 /// <param name="Control">
 ///   The accessible name, as a regular expression, of the button that opens the state, such as <c>^Menu$</c>.
@@ -32,8 +33,8 @@ public sealed record OpenState(string Route, string State, string Control, int W
 	public const int MaxWidth = 3840;
 
 	/// <summary>
-	///   Whether the entry can be shot: a route starting with <c>/</c>, a state name that can't be taken for another
-	///   shot's, a control that is a regular expression and isn't blank, and a width from <see cref="MinWidth" /> to
+	///   Whether the entry can be shot: a route starting with <c>/</c>, a state of lowercase words joined by hyphens, a
+	///   control that is a regular expression and isn't blank, and a width from <see cref="MinWidth" /> to
 	///   <see cref="MaxWidth" />.
 	/// </summary>
 	/// <returns><c>true</c> when the entry can be used.</returns>
@@ -43,12 +44,6 @@ public sealed record OpenState(string Route, string State, string Control, int W
 		&& AlertClicks.IsPattern(Control)
 		&& Width is >= MinWidth and <= MaxWidth;
 
-	// A state's name goes into its file name between the page and the Theme, where "narrow" marks a narrow shot and the
-	// alerts have their own names, so it can be neither.
 	private static bool IsStateName(string? state) =>
-		state is not null
-		&& Regex.IsMatch(state, "^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.None, TimeSpan.FromSeconds(1))
-		&& !state.Split('-').Contains("narrow")
-		&& !new[] { Shots.Shot.ChangeFailed, Shots.Shot.ReloadFailed }
-			.Any(alert => state == alert || state.StartsWith(alert + "-", StringComparison.Ordinal));
+		state is not null && Regex.IsMatch(state, "^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.None, TimeSpan.FromSeconds(1));
 }

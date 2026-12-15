@@ -74,7 +74,7 @@ public static class ShotList
 				open.Route,
 				theme,
 				palette,
-				$"{Slug(open.Route)}-{open.State}-{theme}-{palette}.png",
+				$"{Slug(open.Route)}_{open.State}-{theme}-{palette}.png",
 				open.Width,
 				open.State,
 				open.Control,
