@@ -7,6 +7,7 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Runtime.Versioning;
 using System.Globalization;
 
 using Workshop.Config;
@@ -624,17 +625,74 @@ public sealed class GateTests : IDisposable
 		// Arrange
 		MainCheckout();
 		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(1, PassingChecks(6, 4), string.Empty));
+			.Returns(new CommandResult(1, "Test run summary: Failed!\n", "error CS1002: ; expected\n"));
 
 		// Act
 		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.ErrorCode.Should().Be("Gate.ChecksFailed");
+		string log = Path.Combine(_folders.Root, "main-tests.log");
+		outcome.Message.Should().Contain(log);
+		(await File.ReadAllTextAsync(log, TestContext.Current.CancellationToken))
+			.Should().Contain("Test run summary: Failed!").And.Contain("error CS1002: ; expected");
 		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
 		Directory.Exists(AddedWorktrees().Single()).Should().BeFalse();
 		await _git.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("remove")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task BaselineAsync_NoScriptRunnerGiven_RunsOriginMainsChecksWithBash()
+	{
+		// Arrange
+		MainCheckout();
+		WorktreeAddWrites("factory/checks.sh", "[[ -n \"$BASH_VERSION\" ]] && printf '  total: 5\\n'\n");
+		Gate gate = new(
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), scratchFolder: _scratch.Path);
+
+		// Act
+		Outcome<TestBaseline> outcome = await gate.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new TestBaseline(Head, 5));
+	}
+
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task BaselineAsync_FolderCantBeDeleted_StillRecordsTheCountAndPrunes()
+	{
+		// Arrange
+		MainCheckout();
+		string? locked = null;
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("add")), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				locked = Path.Combine(((IReadOnlyList<string>)call[0])[^2], "TestResults");
+				Directory.CreateDirectory(locked);
+				File.WriteAllText(Path.Combine(locked, "results.trx"), "<TestRun />");
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+				return new CommandResult(0, string.Empty, string.Empty);
+			});
+
+		try
+		{
+			// Act
+			Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.Value.Should().Be(new TestBaseline(Head, 10));
+			_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Head, 10));
+			await _git.Received(1).RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("prune")), Arg.Any<CancellationToken>());
+		}
+		finally
+		{
+			if (locked is not null && Directory.Exists(locked))
+			{
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
 	}
 
 	[Theory]
@@ -1515,6 +1573,19 @@ public sealed class GateTests : IDisposable
 
 		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
 		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+	}
+
+	// Makes git's worktree add write this file into the new worktree, as the checkout of origin/main would.
+	private void WorktreeAddWrites(string path, string content)
+	{
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("add")), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				string file = Path.Combine(((IReadOnlyList<string>)call[0])[^2], path);
+				Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+				File.WriteAllText(file, content);
+				return new CommandResult(0, string.Empty, string.Empty);
+			});
 	}
 
 	// The folders the baseline added a worktree at, in order.
