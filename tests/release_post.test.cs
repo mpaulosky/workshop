@@ -65,7 +65,8 @@ try
 	var summed = Path.Combine(root, "summed");
 	ReleasePost.WritePost(gh, 12, "v0.3.0", summed, apiKey: "key", urlopen: Answer, log: log);
 	Check("the summary's prompt has every PR's changes", prompts.Count == 1
-			&& prompts[0].Contains("+patch of 10") && prompts[0].Contains("+patch of 11") && prompts[0].Contains("+patch of 12"));
+			&& prompts[0].Contains("+patch of 10") && prompts[0].Contains("+patch of 11")
+			&& prompts[0].Contains("+patch of 12"));
 	Check("the post has the AI summary", File.ReadAllText(Directory.GetFiles(Path.Combine(summed, "docs", "blogs"),
 			"*-pr-12-*.md").Single()).Contains("The milestone in brief."));
 

@@ -172,8 +172,10 @@ public sealed class GhPullRequestsTests
 
 		// Assert
 		outcome.Value.Should().Equal(
-			new CheckRun("Checks", "completed", "success", 21, "app 15368, workflow .github/workflows/ci.yml on pull_request", 601),
-			new CheckRun("Checks", "completed", "success", 22, "app 15368, workflow .github/workflows/other.yml on workflow_dispatch",
+			new CheckRun(
+				"Checks", "completed", "success", 21, "app 15368, workflow .github/workflows/ci.yml on pull_request", 601),
+			new CheckRun(
+				"Checks", "completed", "success", 22, "app 15368, workflow .github/workflows/other.yml on workflow_dispatch",
 				602),
 			new CheckRun("Checks", "completed", "failure", 23, "app 15368, suite 603", 603));
 	}

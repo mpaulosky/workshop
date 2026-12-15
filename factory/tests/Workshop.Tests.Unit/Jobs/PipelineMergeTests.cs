@@ -211,7 +211,8 @@ public sealed class PipelineMergeTests : IDisposable
 		// Arrange
 		AtApprove();
 		Open(new PullRequest(7, "feature/42-add-search", Head, false));
-		Checks(new CheckRun("Checks", "completed", "success", 10, Ci), new CheckRun("Checks", "completed", "failure", 20, Ci));
+		Checks(
+			new CheckRun("Checks", "completed", "success", 10, Ci), new CheckRun("Checks", "completed", "failure", 20, Ci));
 
 		// Act
 		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
@@ -224,11 +225,17 @@ public sealed class PipelineMergeTests : IDisposable
 	public static TheoryData<CheckRun[]> FailuresALaterRunMayNotHide => new()
 	{
 		// Another workflow's job of the same name.
-		{ [new CheckRun("Checks", "completed", "failure", 10, Ci, 1), new CheckRun("Checks", "completed", "success", 20, Other, 2)] },
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+				new CheckRun("Checks", "completed", "success", 20, Other, 2),
+			]
+		},
 		// Two jobs of one name in the newest run of the workflow.
 		{
 			[
-				new CheckRun("Checks", "completed", "failure", 10, Ci, 1), new CheckRun("Checks", "completed", "failure", 20, Ci, 2),
+				new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+				new CheckRun("Checks", "completed", "failure", 20, Ci, 2),
 				new CheckRun("Checks", "completed", "success", 21, Ci, 2),
 			]
 		},
@@ -240,9 +247,24 @@ public sealed class PipelineMergeTests : IDisposable
 			]
 		},
 		// Runs whose workflow or id GitHub didn't give.
-		{ [new CheckRun("Checks", "completed", "failure", 10, null, 1), new CheckRun("Checks", "completed", "success", 20, null, 2)] },
-		{ [new CheckRun("Checks", "completed", "failure", 0, Ci, 1), new CheckRun("Checks", "completed", "success", 20, Ci, 2)] },
-		{ [new CheckRun("Checks", "completed", "failure", 10, Ci, 1), new CheckRun("Checks", "completed", "success", 20, Ci, 0)] },
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, null, 1),
+				new CheckRun("Checks", "completed", "success", 20, null, 2),
+			]
+		},
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 0, Ci, 1),
+				new CheckRun("Checks", "completed", "success", 20, Ci, 2),
+			]
+		},
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+				new CheckRun("Checks", "completed", "success", 20, Ci, 0),
+			]
+		},
 	};
 
 	[Theory]

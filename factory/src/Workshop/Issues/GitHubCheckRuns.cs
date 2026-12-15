@@ -15,7 +15,8 @@ namespace Workshop.Issues;
 ///   GitHub's check-runs answer for one commit.
 /// </summary>
 /// <param name="CheckRuns">The runs.</param>
-internal sealed record GitHubCheckRuns([property: JsonPropertyName("check_runs")] IReadOnlyList<GitHubCheckRun> CheckRuns);
+internal sealed record GitHubCheckRuns(
+	[property: JsonPropertyName("check_runs")] IReadOnlyList<GitHubCheckRun> CheckRuns);
 
 /// <summary>
 ///   One check run as GitHub gives it.
