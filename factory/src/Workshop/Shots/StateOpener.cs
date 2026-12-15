@@ -14,7 +14,9 @@ namespace Workshop.Shots;
 ///   open. Only a control that says so is clicked: one that doesn't can't be told from one whose click did nothing yet,
 ///   and a second click on an open toggle would close it.
 /// </summary>
-/// <param name="delay">Waits between checks; <see cref="Task.Delay(TimeSpan, CancellationToken)" /> outside tests.</param>
+/// <param name="delay">
+///   Waits between checks; <see cref="Task.Delay(TimeSpan, CancellationToken)" /> outside tests.
+/// </param>
 public sealed class StateOpener(Func<TimeSpan, CancellationToken, Task> delay)
 {
 	private const int Clicks = 5;
@@ -27,7 +29,9 @@ public sealed class StateOpener(Func<TimeSpan, CancellationToken, Task> delay)
 	{
 	}
 
-	/// <summary>Opens <paramref name="shot" />'s state on <paramref name="page" /> with <paramref name="control" />.</summary>
+	/// <summary>
+	///   Opens <paramref name="shot" />'s state on <paramref name="page" /> with <paramref name="control" />.
+	/// </summary>
 	/// <param name="control">The control that opens it.</param>
 	/// <param name="page">The page's address, for a failure's message.</param>
 	/// <param name="shot">The open-state shot.</param>

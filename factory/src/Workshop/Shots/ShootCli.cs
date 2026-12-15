@@ -102,7 +102,8 @@ public sealed class ShootCli(
 				.ConfigureAwait(false);
 		}
 
-		IReadOnlyList<Shot> shots = ShotList.For(pages.Routes, settings.Palettes, preview.AlertPages, preview.Clicks, preview.Opens);
+		IReadOnlyList<Shot> shots =
+			ShotList.For(pages.Routes, settings.Palettes, preview.AlertPages, preview.Clicks, preview.Opens);
 		await using (running.ConfigureAwait(false))
 		{
 			Uri site = new(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port.Value}"));

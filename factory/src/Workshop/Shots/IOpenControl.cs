@@ -15,7 +15,9 @@ namespace Workshop.Shots;
 /// </summary>
 public interface IOpenControl
 {
-	/// <summary>Waits for the control and holds on to it, so a control that renames itself once open is still it.</summary>
+	/// <summary>
+	///   Waits for the control and holds on to it, so a control that renames itself once open is still it.
+	/// </summary>
 	/// <param name="cancellationToken">Stops the wait.</param>
 	/// <returns><c>true</c> once it's on the page; <c>false</c> when it never shows.</returns>
 	Task<bool> FindAsync(CancellationToken cancellationToken);

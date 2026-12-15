@@ -27,7 +27,8 @@ namespace Workshop.Shots;
 ///   <c>null</c> for the page as it loads.
 /// </param>
 /// <param name="Opens">
-///   Whether <paramref name="Click" /> opens <paramref name="State" />, such as a menu, rather than bringing up an alert.
+///   Whether <paramref name="Click" /> opens <paramref name="State" />, such as a menu, rather than bringing up an
+///   alert.
 /// </param>
 public sealed record Shot(
 	string Route,

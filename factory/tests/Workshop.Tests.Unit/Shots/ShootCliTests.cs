@@ -253,7 +253,8 @@ public sealed class ShootCliTests : IDisposable
 	{
 		// Arrange
 		await PageChangedAsync();
-		_camera.ShootAsync(Arg.Any<Uri>(), Arg.Is<Shot>(shot => shot.Opens), Arg.Any<string>(), Arg.Any<CancellationToken>())
+		_camera.ShootAsync(
+				Arg.Any<Uri>(), Arg.Is<Shot>(shot => shot.Opens), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(call => call.Arg<Shot>().ControlMissing(call.Arg<Uri>()));
 
 		// Act
