@@ -506,15 +506,11 @@ public sealed class GateTests : IDisposable
 		outcome.Value!.Failures.Select(failure => failure.Code).Should().Equal("Gate.ChecksFailed");
 	}
 
-	[Theory]
-	[InlineData("")]
-	[InlineData("?? .bashrc\n?? .mcp.json\n M README.md\n")]
-	public async Task BaselineAsync_WhateverTheMainCheckoutHolds_CountsOriginMainInItsOwnWorktree(string status)
+	[Fact]
+	public async Task BaselineAsync_MainCheckoutWithPlaceholders_CountsOriginMainInItsOwnWorktree()
 	{
 		// Arrange
-		Git("status", new CommandResult(0, status, string.Empty));
-		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
-		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+		MainCheckout((".bashrc", string.Empty), (".claude/settings.json", string.Empty), (".mcp.json", null));
 
 		// Act
 		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
@@ -531,6 +527,14 @@ public sealed class GateTests : IDisposable
 				Arg.Any<CancellationToken>());
 			_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args =>
+					args.SequenceEqual(new[] { "-C", _root.Path, "diff", "--quiet", Head, "--" })),
+				Arg.Any<CancellationToken>());
+			_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args.SequenceEqual(new[] { "-C", _root.Path, "ls-files", "-z", "--others", "--exclude-standard" })),
+				Arg.Any<CancellationToken>());
+			_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
 					args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "add", "--force", "--detach", worktree, Head })),
 				Arg.Any<CancellationToken>());
 			_checks.RunAsync(
@@ -541,16 +545,44 @@ public sealed class GateTests : IDisposable
 					args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "remove", "--force", worktree })),
 				Arg.Any<CancellationToken>());
 		});
-		await _git.DidNotReceive().RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "status"), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task BaselineAsync_MainCheckoutsFilesDifferFromOriginMain_IsRefusedAsNotOnMain()
+	{
+		// Arrange
+		MainCheckout();
+		Git("diff", new CommandResult(1, string.Empty, string.Empty));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.NotOnMain");
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task BaselineAsync_UntrackedFileWithContent_IsRefusedAsDirtyNamingIt()
+	{
+		// Arrange
+		MainCheckout((".bashrc", string.Empty), ("factory/bin/Directory.Build.props", "<Project />"));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.DirtyWorktree");
+		outcome.Message.Should().Contain("factory/bin/Directory.Build.props").And.NotContain(".bashrc");
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 	}
 
 	[Fact]
 	public async Task BaselineAsync_LeftoverWorktree_RemovesItBeforeCounting()
 	{
 		// Arrange
-		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
-		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+		MainCheckout();
 		Directory.CreateDirectory(_folders.BaselineWorktree);
 
 		// Act
@@ -568,8 +600,7 @@ public sealed class GateTests : IDisposable
 	public async Task BaselineAsync_ChecksFail_IsRefusedAndStillRemovesTheWorktree()
 	{
 		// Arrange
-		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
-		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+		MainCheckout();
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(1, PassingChecks(6, 4), string.Empty));
 
@@ -586,12 +617,13 @@ public sealed class GateTests : IDisposable
 
 	[Theory]
 	[InlineData("rev-parse")]
+	[InlineData("diff")]
+	[InlineData("ls-files")]
 	[InlineData("worktree")]
 	public async Task BaselineAsync_GitFails_IsRefusedWithoutRunningTheChecks(string failing)
 	{
 		// Arrange
-		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
-		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+		MainCheckout();
 		Git(failing, new CommandResult(128, string.Empty, "fatal: no\n"));
 
 		// Act
@@ -1441,6 +1473,30 @@ public sealed class GateTests : IDisposable
 	private Task<Outcome<GateRun>> GateAsync(bool merge = false, bool push = false)
 	{
 		return _sut.GateJobAsync(Issue, merge, push, TestContext.Current.CancellationToken);
+	}
+
+	// The main checkout at origin/main's files, with these untracked files beside them: each with its content, or a
+	// link to /dev/null for none.
+	private void MainCheckout(params (string Path, string? Content)[] untracked)
+	{
+		foreach ((string path, string? content) in untracked)
+		{
+			string file = Path.Combine(_root.Path, path);
+			Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+			if (content is null)
+			{
+				File.CreateSymbolicLink(file, "/dev/null");
+			}
+			else
+			{
+				File.WriteAllText(file, content);
+			}
+		}
+
+		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
+		Git("diff", new CommandResult(0, string.Empty, string.Empty));
+		Git("ls-files", new CommandResult(0, string.Concat(untracked.Select(file => file.Path + "\0")), string.Empty));
+		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
 	}
 
 	// Records main's test count, or removes it to leave none.
