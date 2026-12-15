@@ -24,6 +24,7 @@ public sealed class GateTests : IDisposable
 	private const int Issue = 42;
 
 	private readonly TempDirectory _root = new();
+	private readonly TempDirectory _scratch = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _scripts = Substitute.For<ICommandRunner>();
@@ -47,7 +48,8 @@ public sealed class GateTests : IDisposable
 		_folders = new JobFolders(_root.Path);
 		_sut = new Gate(
 			_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
-			new FixedTime(FixedTime.Noon), ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts);
+			new FixedTime(FixedTime.Noon), ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
+			scratchFolder: _scratch.Path);
 		Directory.CreateDirectory(Worktree);
 		Baseline(new TestBaseline(Base, 10));
 		Git("status", new CommandResult(0, string.Empty, string.Empty));
@@ -72,6 +74,7 @@ public sealed class GateTests : IDisposable
 	public void Dispose()
 	{
 		_root.Dispose();
+		_scratch.Dispose();
 	}
 
 	[Fact]
@@ -524,7 +527,7 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().Be(new TestBaseline(Head, 10));
 		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Head, 10));
 		string worktree = AddedWorktrees().Single();
-		Path.GetRelativePath(_root.Path, worktree).Should().StartWith("..", "nothing in the repository sits above it");
+		Path.GetDirectoryName(worktree).Should().Be(_scratch.Path, "nothing in the repository sits above it");
 		Directory.Exists(worktree).Should().BeFalse("the count removes its folder");
 		Received.InOrder(() =>
 		{
@@ -549,6 +552,32 @@ public sealed class GateTests : IDisposable
 				Arg.Any<CancellationToken>());
 		});
 		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("Directory.Build.targets")]
+	[InlineData("directory.build.props")]
+	[InlineData("Directory.Packages.props")]
+	[InlineData("Directory.Build.rsp")]
+	[InlineData("NuGet.Config")]
+	[InlineData("global.json")]
+	public async Task BaselineAsync_BuildFileAboveTheWorktree_IsRefusedNamingItWithoutRunningTheChecks(string name)
+	{
+		// Arrange
+		MainCheckout();
+		string planted = Path.Combine(_scratch.Path, name);
+		await File.WriteAllTextAsync(planted, "<Project />", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(planted);
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+		await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		AddedWorktrees().Should().BeEmpty();
+		Directory.EnumerateDirectories(_scratch.Path).Should().BeEmpty("the count removes its folder");
 	}
 
 	[Fact]
