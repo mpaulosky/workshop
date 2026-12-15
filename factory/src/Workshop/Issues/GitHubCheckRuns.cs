@@ -52,6 +52,8 @@ internal sealed record GitHubWorkflowRuns(
 /// </summary>
 /// <param name="Path">The workflow file, such as <c>.github/workflows/ci.yml</c>.</param>
 /// <param name="CheckSuiteId">Its check suite.</param>
+/// <param name="Event">What started it, such as <c>pull_request</c> or <c>workflow_dispatch</c>.</param>
 internal sealed record GitHubWorkflowRun(
 	string Path,
-	[property: JsonPropertyName("check_suite_id")] long CheckSuiteId);
+	[property: JsonPropertyName("check_suite_id")] long CheckSuiteId,
+	string? Event);

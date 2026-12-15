@@ -131,8 +131,8 @@ public sealed class GhPullRequestsTests
 
 		// Assert
 		outcome.Value.Should().Equal(
-			new CheckRun("Checks", "completed", "success", 11, "app 15368, suite 501"),
-			new CheckRun("CodeQL", "in_progress", null, 12, "app 57789, suite 502"));
+			new CheckRun("Checks", "completed", "success", 11, "app 15368, suite 501", 501),
+			new CheckRun("CodeQL", "in_progress", null, 12, "app 57789, suite 502", 502));
 		await _gh.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(ChecksArgs)),
 			Arg.Any<CancellationToken>());
@@ -160,8 +160,8 @@ public sealed class GhPullRequestsTests
 		Answer(WorkflowRunsArgs, new CommandResult(0, """
 			{
 			  "workflow_runs": [
-			    { "path": ".github/workflows/ci.yml", "check_suite_id": 601 },
-			    { "path": ".github/workflows/other.yml", "check_suite_id": 602 }
+			    { "path": ".github/workflows/ci.yml", "check_suite_id": 601, "event": "pull_request" },
+			    { "path": ".github/workflows/other.yml", "check_suite_id": 602, "event": "workflow_dispatch" }
 			  ]
 			}
 			""", string.Empty));
@@ -172,9 +172,10 @@ public sealed class GhPullRequestsTests
 
 		// Assert
 		outcome.Value.Should().Equal(
-			new CheckRun("Checks", "completed", "success", 21, "app 15368, workflow .github/workflows/ci.yml"),
-			new CheckRun("Checks", "completed", "success", 22, "app 15368, workflow .github/workflows/other.yml"),
-			new CheckRun("Checks", "completed", "failure", 23, "app 15368, suite 603"));
+			new CheckRun("Checks", "completed", "success", 21, "app 15368, workflow .github/workflows/ci.yml on pull_request", 601),
+			new CheckRun("Checks", "completed", "success", 22, "app 15368, workflow .github/workflows/other.yml on workflow_dispatch",
+				602),
+			new CheckRun("Checks", "completed", "failure", 23, "app 15368, suite 603", 603));
 	}
 
 	[Fact]

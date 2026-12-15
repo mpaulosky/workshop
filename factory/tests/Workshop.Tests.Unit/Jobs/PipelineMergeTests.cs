@@ -192,7 +192,10 @@ public sealed class PipelineMergeTests : IDisposable
 		// Arrange
 		AtApprove();
 		Open(new PullRequest(7, "feature/42-add-search", Head, false));
-		Checks(new CheckRun("Checks", "completed", "success", 20, Ci), new CheckRun("Checks", "completed", "failure", 10, Ci));
+		Checks(
+			new CheckRun("Checks", "completed", "success", 20, Ci, 2),
+			new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+			new CheckRun("Lint", "completed", "success", 12, Ci, 1));
 
 		// Act
 		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
@@ -222,6 +225,15 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		// Another workflow's job of the same name.
 		{ [new CheckRun("Checks", "completed", "failure", 10, Ci), new CheckRun("Checks", "completed", "success", 20, Other)] },
+		// Two jobs of one name in the newest run of the workflow.
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, Ci, 1), new CheckRun("Checks", "completed", "failure", 20, Ci, 2),
+				new CheckRun("Checks", "completed", "success", 21, Ci, 2),
+			]
+		},
+		// A run of the workflow from another event, such as one started by hand.
+		{ [new CheckRun("Checks", "completed", "failure", 10, Ci), new CheckRun("Checks", "completed", "success", 20, CiByHand)] },
 		// Runs whose workflow or id GitHub didn't give.
 		{ [new CheckRun("Checks", "completed", "failure", 10), new CheckRun("Checks", "completed", "success", 20)] },
 		{ [new CheckRun("Checks", "completed", "failure", 0, Ci), new CheckRun("Checks", "completed", "success", 0, Ci)] },
@@ -316,9 +328,11 @@ public sealed class PipelineMergeTests : IDisposable
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(pulls));
 	}
 
-	private const string Ci = "app 15368, workflow .github/workflows/ci.yml";
+	private const string Ci = "app 15368, workflow .github/workflows/ci.yml on pull_request";
 
-	private const string Other = "app 15368, workflow .github/workflows/other.yml";
+	private const string CiByHand = "app 15368, workflow .github/workflows/ci.yml on workflow_dispatch";
+
+	private const string Other = "app 15368, workflow .github/workflows/other.yml on pull_request";
 
 	private void Checks(params CheckRun[] runs)
 	{

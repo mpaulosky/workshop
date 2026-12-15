@@ -102,8 +102,9 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 		}
 
 		// A workflow run again on the same head leaves its earlier runs listed, so a merge judges each check's newest
-		// run. Only runs of one source replace each other: when a name repeats within an app, the workflow files tell
-		// GitHub Actions' runs apart, so another workflow's job of the same name never hides a failure.
+		// run. Only runs of one source replace each other: when a name repeats within an app, the workflow files and the
+		// events that started them tell GitHub Actions' runs apart, so neither another workflow's job of the same name
+		// nor a run started by hand hides a failure.
 		Dictionary<long, string> workflows = [];
 		bool repeats = runs.CheckRuns
 			.GroupBy(run => (run.App?.Id, run.Name))
@@ -122,13 +123,14 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 
 			foreach (GitHubWorkflowRun run in workflowRuns.WorkflowRuns)
 			{
-				workflows[run.CheckSuiteId] = run.Path;
+				workflows[run.CheckSuiteId] = $"{run.Path} on {run.Event}";
 			}
 		}
 
 		return Outcome<IReadOnlyList<CheckRun>>.Ok(
 		[
-			.. runs.CheckRuns.Select(run => new CheckRun(run.Name, run.Status, run.Conclusion, run.Id, SourceOf(run, workflows))),
+			.. runs.CheckRuns.Select(run => new CheckRun(
+				run.Name, run.Status, run.Conclusion, run.Id, SourceOf(run, workflows), run.CheckSuite?.Id ?? 0)),
 		]);
 	}
 
