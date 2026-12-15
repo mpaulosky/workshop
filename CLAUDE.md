@@ -11,8 +11,9 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md` start basic, with comments saying what each repository
   fills in.
 - `apply.sh` reads a target only from its `.slnx` and its files: never hard-code a repository's paths or projects.
-- Run `dotnet build Workshop.slnx`, `dotnet format Workshop.slnx --verify-no-changes`, the engine's tests and
-  `tests/apply.test.sh` before a push; CI runs the same, with `--full`.
+- Run `dotnet build Workshop.slnx`, `dotnet format Workshop.slnx --verify-no-changes`, the engine's tests,
+  `tests/apply.test.sh` and, when the release workflows or scripts change, `tests/release.test.sh` before a push; CI
+  runs the same, `apply.test.sh` with `--full`.
 - The repo uses pnpm for Node tooling; npm is refused.
 - Commit subjects are `<type>(<scope>): <Summary>`.
 - Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`) and a milestone, which

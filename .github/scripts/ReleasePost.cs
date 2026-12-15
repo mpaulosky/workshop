@@ -1774,7 +1774,7 @@ static class ReleasePost
 
 	static string PullLink(JsonNode? pr) => $"[#{Str(Get(pr, "number"))}]({Text(Get(pr, "html_url")) ?? ""})";
 
-	// The post for a Release of several PRs: their list, then each one's Merge Danger under "Before you reapply", so a repository applying
+	// The post for a Release of the milestone cadence: its PRs' list, then each one's Merge Danger under "Before you reapply", so a repository applying
 	// the Workshop reads what its reapply needs in one place, then their commits and changed files together.
 	public static string RenderReleasePost(IReadOnlyList<JsonNode?> pulls, string titleLine, string tag, string mergedDate,
 			IReadOnlyList<JsonNode?> commits, IReadOnlyList<JsonNode?> files, string? summary, string model)
@@ -1797,7 +1797,8 @@ static class ReleasePost
 			$"  - release:{PyLower(tag)}",
 			"  - automation",
 			$"ai_note: \"{aiNote}\"",
-			$"summary: \"Release notes seed for {tag} from PRs {numbers}.\"",
+			// Not a seed line, so a blog card without an AI summary still has an excerpt.
+			$"summary: \"{tag} releases {numbers}.\"",
 			$"post_date: \"{mergedDate}\"",
 			"---",
 			"",
@@ -2071,8 +2072,8 @@ static class ReleasePost
 
 	const string IncludedPrs = "Included PRs:";
 
-	// The PRs a Release's "Included PRs: #a, #b" line names, in its order, or an empty list. release.yml writes the line on a Release the
-	// milestone cadence publishes for several PRs; its Source PR is the newest of them. Numbers are read as SourcePrOf reads them.
+	// The PRs a Release's "Included PRs: #a, #b" line names, in its order, or an empty list. release.yml writes the line on every Release the
+	// milestone cadence publishes; its Source PR is the newest of them. Numbers are read as SourcePrOf reads them.
 	public static List<BigInteger> IncludedPrsOf(JsonNode? release)
 	{
 		foreach (var line in Universal(Text(Get(release, "body")) ?? "").Split('\n'))
@@ -2121,8 +2122,8 @@ static class ReleasePost
 				Tag = TagName(release),
 				Date = Py.Head(Text(Get(release, "published_at")) ?? "", 10),
 				Pr = sourcePr is { } pr && !pr.IsZero ? pr.ToString(CultureInfo.InvariantCulture) : "",
-				// A Release of several PRs is named for all of them, not its newest PR's title.
-				Title = IncludedPrsOf(release).Count > 1 ? Text(Get(release, "name")) ?? "" : "",
+				// A Release of the milestone cadence is named for its PRs, not its newest PR's title.
+				Title = IncludedPrsOf(release).Count > 0 ? Text(Get(release, "name")) ?? "" : "",
 				Name = Text(Get(release, "name")) is { Length: > 0 } name ? name : TagName(release),
 			});
 		}
@@ -2571,8 +2572,9 @@ static class ReleasePost
 	{
 		log ??= Console.Out;
 		var release = gh.Releases().FirstOrDefault(listed => Text(Get(listed, "tag_name")) == tag);
+		// Only the milestone cadence writes "Included PRs:", so its post lists them even when there's one.
 		var included = IncludedPrsOf(release);
-		if (included.Count > 1)
+		if (included.Count > 0)
 			return WriteReleasePost(gh, prNumber, tag, release, included, root, apiKey, model, urlopen, log);
 
 		var pr = gh.Pull(prNumber);
@@ -2599,7 +2601,7 @@ static class ReleasePost
 		return (mergedDate, titleLine);
 	}
 
-	// The post for a Release of several PRs (IncludedPrsOf), named and dated for its Source PR, the newest, so the tables and HasPost find
+	// The post for a Release of the milestone cadence (IncludedPrsOf), named and dated for its Source PR, the newest, so the tables and HasPost find
 	// it as they find any other.
 	static (string MergedDate, string TitleLine) WriteReleasePost(IReleaseGitHub gh, long prNumber, string tag, JsonNode? release,
 			List<BigInteger> included, string root, string? apiKey, string model, UrlOpen? urlopen, TextWriter log)
@@ -2608,8 +2610,8 @@ static class ReleasePost
 			included = [.. included, prNumber];
 		var pulls = included.Select(number => gh.Pull((long)number)).ToList();
 		var commits = included.SelectMany(number => gh.Commits((long)number)).ToList();
-		// A file more than one PR changed is listed once, as the newest left it.
-		var files = included.SelectMany(number => gh.Files((long)number)).GroupBy(FileName).Select(changes => changes.Last()).ToList();
+		var changes = included.SelectMany(number => gh.Files((long)number)).ToList();
+		var files = MergeFiles(changes);
 
 		var titleLine = Py.Strip(Text(Get(release, "name")) ?? "");
 		if (titleLine.Length == 0)
@@ -2620,7 +2622,7 @@ static class ReleasePost
 
 		string? summary = null;
 		if (!string.IsNullOrEmpty(apiKey))
-			summary = RequestSummary(apiKey, model, BuildReleasePrompt(pulls, commits, BuildDiff(files)), urlopen, log);
+			summary = RequestSummary(apiKey, model, BuildReleasePrompt(pulls, commits, BuildDiff(changes)), urlopen, log);
 		else
 			Log(log, "::notice::ANTHROPIC_API_KEY is not set; writing the post without an AI summary.");
 
@@ -2628,6 +2630,19 @@ static class ReleasePost
 		SavePost(root, prNumber, mergedDate, titleLine, post, log);
 		return (mergedDate, titleLine);
 	}
+
+	// One entry per file the PRs changed, its additions and deletions summed over them.
+	public static List<JsonNode?> MergeFiles(IEnumerable<JsonNode?> changes) =>
+			[.. changes.GroupBy(FileName).Select(file => (JsonNode?)new JsonObject
+			{
+				["filename"] = file.Key,
+				["additions"] = file.Sum(change => Count(change, "additions")),
+				["deletions"] = file.Sum(change => Count(change, "deletions")),
+			})];
+
+	static long Count(JsonNode? change, string key) =>
+			change is JsonObject o && o[key] is JsonValue value
+					&& long.TryParse(value.ToJsonString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) ? count : 0;
 
 	static void SavePost(string root, long prNumber, string mergedDate, string titleLine, string post, TextWriter log)
 	{

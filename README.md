@@ -24,6 +24,7 @@ Issue numbers in old commit messages point there.
 | `ADOPTING.md` | How to apply the Workshop to a repository and keep it current |
 | `apply.sh`, `reapply.sh` | Apply the Workshop to a repository, or bring one up to this version |
 | `tests/apply.test.sh` | Their tests, on made-up repositories |
+| `tests/release.test.sh` | Tests the release cadence: `release.yml`'s and the Checks' steps on stand-ins for `gh`, and the blog post |
 | `tests/target.sh` | Reapplies this clone to a real repository that applies the Workshop and builds it, with its repository tests |
 | `tests/reapplied.sh` | Says whether a change touches what a reapply copies, so CI builds the targets only then |
 
@@ -65,6 +66,7 @@ dotnet build Workshop.slnx
 dotnet format Workshop.slnx --verify-no-changes
 dotnet test --project factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj
 tests/apply.test.sh          # apply.sh on made-up repositories; --full also runs their checks.sh (minutes)
+tests/release.test.sh        # the release cadence's workflow steps and blog post
 ```
 
 ## Changing the Workshop
@@ -75,10 +77,10 @@ job's), and almost every change here touches the Gate, the agents or the Checks.
 
 1. Branch off `main` and make the change. Nothing in the engine, agents, skills or `owned.txt` files may name one
    repository; what one needs goes into its `factory/config.json` or `factory/review.md`.
-2. Run the build, format check, engine tests and `tests/apply.test.sh` (above). `apply.test.sh` stands in for running
-   the Workshop on itself: it applies it to made-up repositories.
+2. Run the build, format check, engine tests, `tests/apply.test.sh` and `tests/release.test.sh` (above).
+   `apply.test.sh` stands in for running the Workshop on itself: it applies it to made-up repositories.
 3. Review the branch's diff, then push. With `git config core.hooksPath .github/hooks` set once per clone, the push
-   runs `factory/checks.sh`. CI runs the build, format check, engine tests, lints and `tests/apply.test.sh --full`.
+   runs `factory/checks.sh`. CI runs the build, format check, engine tests, lints, `tests/apply.test.sh --full` and `tests/release.test.sh`.
    When the branch changes what a reapply copies (the engine, an owned file, `owned.txt`, the templates or the
    scripts), CI's `Targets` check also runs `tests/target.sh` on each repository in `ci.yml`'s `target` matrix, so a
    rename one of them uses fails here, naming the repository and the file, and not in its reapply. Fix the target

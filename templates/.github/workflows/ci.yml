@@ -52,9 +52,12 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
           HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
         run: |
+          # A reapply's branch counts only from this repository, not a fork's.
           if [[ -n "$MILESTONE" || "$AUTHOR_TYPE" == Bot || "$TITLE" == *"[skip-release]"* \
-            || "$HEAD_REF" == chore/*-reapply-workshop ]]; then
+            || ("$HEAD_REF" == chore/*-reapply-workshop && "$HEAD_REPO" == "$REPOSITORY") ]]; then
             exit 0
           fi
           echo "::error::This pull request has no milestone. Set the one whose close releases it."

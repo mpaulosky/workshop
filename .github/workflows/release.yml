@@ -92,6 +92,8 @@ jobs:
           INPUT_PR_NUMBER: ${{ inputs.pr_number }}
           REPOSITORY: ${{ github.repository }}
           CADENCE: ${{ vars.RELEASE_CADENCE }}
+          EVENT: ${{ github.event_name }}
+          MILESTONE_NUMBER: ${{ github.event.milestone.number }}
         run: |
           # A push releases every merged PR owed a release since the newest
           # published Release, oldest merge first. Before the first Release
@@ -112,6 +114,23 @@ jobs:
           PRS=$(dotnet run --no-build --file .github/scripts/release_queue.cs -- --repo "$REPOSITORY" "${PR_ARGS[@]}")
           if [[ "$CADENCE" == milestone ]]; then
             MATRIX=$(jq -c 'if length > 0 then [last] else [] end' <<< "$PRS")
+            # A milestone's close releases only when it holds a PR owed a
+            # release, so closing Later or an empty milestone releases nothing.
+            if [[ "$EVENT" == milestone ]]; then
+              HELD=false
+              for PR in $(jq -r '.[]' <<< "$PRS"); do
+                PR_MILESTONE=$(gh api "repos/${REPOSITORY}/pulls/${PR}" --jq '.milestone.number // ""')
+                if [[ "$PR_MILESTONE" == "$MILESTONE_NUMBER" ]]; then
+                  HELD=true
+                  break
+                fi
+              done
+              if [[ "$HELD" != true ]]; then
+                echo "::notice::The closed milestone holds no PR owed a release, so nothing is released."
+                PRS='[]'
+                MATRIX='[]'
+              fi
+            fi
             echo "Releasing as one Release: ${PRS}"
           else
             MATRIX="$PRS"

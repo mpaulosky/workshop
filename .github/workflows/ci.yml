@@ -44,9 +44,12 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
           HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
         run: |
+          # A reapply's branch counts only from this repository, not a fork's.
           if [[ -n "$MILESTONE" || "$AUTHOR_TYPE" == Bot || "$TITLE" == *"[skip-release]"* \
-            || "$HEAD_REF" == chore/*-reapply-workshop ]]; then
+            || ("$HEAD_REF" == chore/*-reapply-workshop && "$HEAD_REPO" == "$REPOSITORY") ]]; then
             exit 0
           fi
           echo "::error::This pull request has no milestone. Set the one whose close releases it."
@@ -121,6 +124,9 @@ jobs:
 
       - name: Test apply.sh
         run: tests/apply.test.sh --full
+
+      - name: Test the release cadence
+        run: tests/release.test.sh
 
   # Whether a pull request changes what a reapply copies: the engine, an owned file, owned.txt or retired.txt, the
   # templates, apply.sh or reapply.sh, or this check itself. A push to main or a run by hand never does: the targets'
