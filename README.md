@@ -105,6 +105,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.63](https://github.com/mpaulosky/workshop/releases/tag/v0.2.63) | 2026-12-15 | feat(workshop): Build protected changes with a person's review before the push | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-153-feat-workshop-build-protected-changes-with-a-person-s-review-before-the-push.md) |
 | [v0.2.62](https://github.com/mpaulosky/workshop/releases/tag/v0.2.62) | 2026-12-14 | fix(shoot): Answer Blazor's hot-reload settings fetch, so each shot reaches network idle | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-150-fix-shoot-answer-blazor-s-hot-reload-settings-fetch-so-each-shot-reaches-network-idle.md) |
 | [v0.2.61](https://github.com/mpaulosky/workshop/releases/tag/v0.2.61) | 2026-12-14 | feat(ci): Build each target with the branch's Workshop before a Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-149-feat-ci-build-each-target-with-the-branch-s-workshop-before-a-release.md) |
 | [v0.2.60](https://github.com/mpaulosky/workshop/releases/tag/v0.2.60) | 2026-12-14 | feat(workshop): Keep a go-ahead until the job escalates again, so a failed check doesn't need a second one | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-147-feat-workshop-keep-a-go-ahead-until-the-job-escalates-again-so-a-failed-check-doesn-t-need-a-second-one.md) |
@@ -114,7 +115,6 @@ repository. A repository records the one it has applied.
 | [v0.2.56](https://github.com/mpaulosky/workshop/releases/tag/v0.2.56) | 2026-12-14 | fix(shoot): Read the button that brings up each alert from browser.preview.alerts | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-130-fix-shoot-read-the-button-that-brings-up-each-alert-from-browser-preview-alerts.md) |
 | [v0.2.55](https://github.com/mpaulosky/workshop/releases/tag/v0.2.55) | 2026-12-14 | feat(spec): Keep the bug's case under a To-confirm fallback, and check run-only claims first | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-128-feat-spec-keep-the-bug-s-case-under-a-to-confirm-fallback-and-check-run-only-claims-first.md) |
 | [v0.2.54](https://github.com/mpaulosky/workshop/releases/tag/v0.2.54) | 2026-12-14 | fix(skills): Replace a stopped branch review's worktree, and skip shots of uncommitted changes | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-124-fix-skills-replace-a-stopped-branch-review-s-worktree-and-skip-shots-of-uncommitted-changes.md) |
-| [v0.2.53](https://github.com/mpaulosky/workshop/releases/tag/v0.2.53) | 2026-12-14 | feat(skills): Add /branch-review to run the Workshop's reviewers on a person's branch | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-122-feat-skills-add-branch-review-to-run-the-workshop-s-reviewers-on-a-person-s-branch.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
