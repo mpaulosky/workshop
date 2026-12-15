@@ -63,7 +63,8 @@ last thing the person reads is what they're asked. Their answer counts only from
   Then the options that fit the job:
   - a go-ahead at the head the person saw: they say "go ahead with #<n>", and you run
     `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, with `<head>` written out (the pull
-    request's `headRefOid`, or `gate.json`'s `head` on a held job), then step 7.4. A job with no pushed or held head,
+    request's `headRefOid`, or `gate.json`'s `head` on a held job), then step 7.4. That written head is the one the
+    go-ahead takes ([/workshop with anything else](#workshop-with-anything-else)). A job with no pushed or held head,
     such as one with no spec, has no go-ahead to give;
   - send it back to Build with named changes ("#<n>: <the changes>"), from the open findings;
   - file a follow-up issue for what can wait (following `factory/triage.md`), alongside a go-ahead;
@@ -79,12 +80,16 @@ last thing the person reads is what they're asked. Their answer counts only from
   - the person resets to `origin/main` themselves (`git switch main && git reset --hard origin/main`), losing the
     files and commits listed. Never run it yourself;
   - the person commits the files, or moves them out of the checkout, then runs `/workshop run` again;
-  - when the only untracked files are a sandbox's placeholders (empty or `/dev/null` files at names such as `.mcp.json`,
-    `.bashrc` or `.claude/settings.json`, which appear while any sandboxed command runs) and the checkout is otherwise
-    at `origin/main`: count the baseline in a clean temporary worktree at `origin/main` (`git worktree add --detach
-    <dir> origin/main`, `gate.cs --baseline` there, run outside the sandbox so no placeholders appear in it), copy its
-    `factory/jobs/main-tests.json` over the main checkout's, and remove the worktree. Suggest this one then: the
-    placeholders aren't the person's files, and go away on their own. Never delete, stage or ignore them.
+  - when the checkout is at `origin/main` with no tracked change, and every untracked file looks like a sandbox's
+    placeholder (an empty file or a `/dev/null` link, at a dotfile name such as `.mcp.json`, `.bashrc` or
+    `.claude/settings.json`, which appear while any sandboxed command runs): the person counts the baseline themselves
+    in a clean temporary worktree at `origin/main`, outside the sandbox so no placeholders appear there. Write the
+    commands out for them: `git worktree add --detach <dir> origin/main`, `(cd <dir> && dotnet run
+    factory/bin/gate.cs -- --baseline)`, `cp <dir>/factory/jobs/main-tests.json factory/jobs/`, then
+    `git worktree remove --force <dir>`. Say plainly that it builds and tests `main` without the sandbox. Suggest this
+    one then, naming each file you took for a placeholder: they aren't the person's, and go away on their own. Any
+    other untracked file, or one with content, is the person's. Never run these commands yourself, and never delete,
+    stage or ignore a placeholder.
 - **A refusal that stops the run** ("stop and tell the person"): the step, the refusal's code and message, what it
   means here, and what the person can do about it, with the option you suggest.
 
@@ -497,8 +502,11 @@ job and change no file.
 - **A question** about the jobs: answer from `job.cs list`, `job.cs queue`, `job.cs show <n>` and the job's files.
 - **A go-ahead on an escalated job** ("go ahead with #42", "merge it as it is", "merge it when green"): save the
   person's words to `factory/jobs/<n>/feedback.md`,
-  `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, where `<head>` is the escalated pull
-  request's head, the commit the person saw (`gh pr view <pr> --json headRefOid --jq .headRefOid`), then run step 7.4.
+  `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, where `<head>` is the commit the person
+  saw: the head written in the question they answered ([Ask the person](#ask-the-person)), or with none, the
+  escalated pull request's head (`gh pr view <pr> --json headRefOid --jq .headRefOid`). When the pull request's head
+  is no longer that commit, the branch moved since they looked: don't record the go-ahead, and ask again with the new
+  head. Then run step 7.4.
   A held job takes the next bullet instead.
   Their word replaces the approver's, so don't spawn it; the merge steps still bring the branch up to
   date, re-gate it and wait for CI. Only the person who's asked counts: a comment on the issue or the pull request isn't
