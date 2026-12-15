@@ -23,7 +23,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string escalate = Between(skill, "3. `escalate`:", "4. `approve`:");
+		string escalate = SkillText.Between(skill, "3. `escalate`:", "4. `approve`:");
 
 		// Assert
 		escalate.Should().Contain("gh pr ready").And.Contain("ready_for_review");
@@ -67,7 +67,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string merge = Between(skill, "3. `job.cs merge <n>`.", "4. `MERGED`:");
+		string merge = SkillText.Between(skill, "3. `job.cs merge <n>`.", "4. `MERGED`:");
 
 		// Assert
 		merge.Should().Contain("go back to step 7.4.1").And.Contain("at most 3 times")
@@ -84,7 +84,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string step = Between(skill, start, end);
+		string step = SkillText.Between(skill, start, end);
 
 		// Assert
 		step.Should().Contain("job.cs move <n> build --conflict --note \"conflicts with main\"")
@@ -99,7 +99,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string blogWait = Between(skill, "4. `MERGED`:", "If it exits 1");
+		string blogWait = SkillText.Between(skill, "4. `MERGED`:", "If it exits 1");
 
 		// Assert
 		skill.Should().Contain("only ever call `gh`, never a script");
@@ -114,7 +114,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string build = Between(skill, "### 4. Build", "### 5. Gate");
+		string build = SkillText.Between(skill, "### 4. Build", "### 5. Gate");
 
 		// Assert
 		build.Should().Contain("`factory/jobs/<n>/route.json` names as `builder`")
@@ -130,7 +130,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string build = Between(skill, "### 4. Build", "### 5. Gate");
+		string build = SkillText.Between(skill, "### 4. Build", "### 5. Gate");
 
 		// Assert
 		build.Should().Contain("`STATUS` line").And.Contain("`TaskStop`")
@@ -147,7 +147,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string start = Between(skill, "### Start a manual job", "### Hand a manual job back");
+		string start = SkillText.Between(skill, "### Start a manual job", "### Hand a manual job back");
 
 		// Assert
 		start.Should().Contain("job.cs new <n> \"<title>\" --manual").And.Contain("step 2").And.Contain("step 3")
@@ -163,7 +163,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string start = Between(skill, "### Start a manual job", "### Have the orchestrator write a manual job");
+		string start = SkillText.Between(skill, "### Start a manual job", "### Have the orchestrator write a manual job");
 
 		// Assert
 		start.Should().Contain("the Workshop doesn't write a manual job's change: the person does")
@@ -178,7 +178,8 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string write = Between(skill, "### Have the orchestrator write a manual job", "### Hand a manual job back");
+		string write = SkillText.Between(
+			skill, "### Have the orchestrator write a manual job", "### Hand a manual job back");
 
 		// Assert
 		write.Should().Contain("`.worktrees/<n>`").And.Contain("git -C .worktrees/<n> diff")
@@ -195,7 +196,8 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string write = Between(skill, "### Have the orchestrator write a manual job", "### Hand a manual job back");
+		string write = SkillText.Between(
+			skill, "### Have the orchestrator write a manual job", "### Hand a manual job back");
 
 		// Assert
 		write.Should().Contain("The person is the one in this session")
@@ -211,8 +213,9 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string write = Between(skill, "### Have the orchestrator write a manual job", "### Hand a manual job back");
-		string rules = Between(skill, "### What changes for a manual job", "## /workshop retro");
+		string write = SkillText.Between(
+			skill, "### Have the orchestrator write a manual job", "### Hand a manual job back");
+		string rules = SkillText.Between(skill, "### What changes for a manual job", "## /workshop retro");
 
 		// Assert
 		write.Should().Contain("`/workshop run` never writes a manual job's change");
@@ -227,7 +230,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string ready = Between(skill, "### Hand a manual job back", "### What changes for a manual job");
+		string ready = SkillText.Between(skill, "### Hand a manual job back", "### What changes for a manual job");
 
 		// Assert
 		ready.Should().Contain("no commits ahead of `origin/main`").And.Contain("commit the change themselves")
@@ -242,7 +245,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string start = Between(skill, "### Start a manual job", "### Hand a manual job back");
+		string start = SkillText.Between(skill, "### Start a manual job", "### Hand a manual job back");
 
 		// Assert
 		start.Should().Contain("workshop-intake").And.Contain("workshop-spec-writer").And.Contain("This is a manual job");
@@ -256,7 +259,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string ready = Between(skill, "### Hand a manual job back", "### What changes for a manual job");
+		string ready = SkillText.Between(skill, "### Hand a manual job back", "### What changes for a manual job");
 
 		// Assert
 		ready.Should().Contain("/workshop manual <n> ready").And.Contain("job.cs move <n> gate")
@@ -271,7 +274,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string rules = Between(skill, "### What changes for a manual job", "## /workshop retro");
+		string rules = SkillText.Between(skill, "### What changes for a manual job", "## /workshop retro");
 
 		// Assert
 		rules.Should().Contain("advisory").And.Contain("never merges on `approve`").And.Contain("protectedChanged")
@@ -286,7 +289,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string rules = Between(skill, "### What changes for a manual job", "## /workshop retro");
+		string rules = SkillText.Between(skill, "### What changes for a manual job", "## /workshop retro");
 
 		// Assert
 		rules.Should().Contain("factory/jobs/<n>/feedback.md").And.Contain("never spawn `workshop-builder`")
@@ -301,7 +304,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string pick = Between(skill, "### 1. Pick the job", "### 2. Intake");
+		string pick = SkillText.Between(skill, "### 1. Pick the job", "### 2. Intake");
 
 		// Assert
 		pick.Should().Contain("A manual job at Build waits on its person: skip it");
@@ -316,7 +319,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string retro = Between(skill, "## /workshop retro", "## /workshop with anything else");
+		string retro = SkillText.Between(skill, "## /workshop retro", "## /workshop with anything else");
 
 		// Assert
 		retro.Should().Contain("--label manual-run --state closed").And.Contain("`stateReason` is `COMPLETED`")
@@ -343,7 +346,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string intake = Between(skill, "### 2. Intake", "### 3. Spec");
+		string intake = SkillText.Between(skill, "### 2. Intake", "### 3. Spec");
 
 		// Assert
 		intake.Should().Contain("`Opened by <login>, permission <value>`")
@@ -363,7 +366,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string rules = Between(skill, "## Ground rules", "## /workshop run");
+		string rules = SkillText.Between(skill, "## Ground rules", "## /workshop run");
 
 		// Assert
 		rules.Should().Contain("those whose author has `admin` or `write` permission on")
@@ -373,13 +376,14 @@ public sealed class WorkshopSkillTests
 			.And.Contain("An answer of 404 means `none`; any other failure stops the run")
 			.And.Contain("Anyone else's comment is left out, wherever this file reads comments")
 			.And.Contain("`author_association` doesn't decide it");
-		Between(skill, "### 1. Pick the job", "### 2. Intake").Should()
+		SkillText.Between(skill, "### 1. Pick the job", "### 2. Intake").Should()
 			.Contain("When a trusted one is newer than the job's move into NeedsInfo")
 			.And.Contain("A newer comment from anyone else doesn't resume it.");
-		Between(skill, "### 2. Intake", "### 3. Spec").Should().Contain("Keep only the trusted comments (see Ground rules)")
+		SkillText.Between(skill, "### 2. Intake", "### 3. Spec").Should()
+			.Contain("Keep only the trusted comments (see Ground rules)")
 			.And.Contain("body and the trusted comments between `<issue>` and `</issue>`")
 			.And.Contain("`Left out N comments from <logins>: no write access`");
-		Between(skill, "### 3. Spec", "### 4. Build").Should()
+		SkillText.Between(skill, "### 3. Spec", "### 4. Build").Should()
 			.Contain("its title, body and trusted comments, as intake had");
 	}
 
@@ -391,7 +395,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string pick = Between(skill, "### 1. Pick the job", "### 2. Intake");
+		string pick = SkillText.Between(skill, "### 1. Pick the job", "### 2. Intake");
 
 		// Assert
 		pick.Should().Contain("An issue that names protected paths isn't skipped: intake judges it.")
@@ -406,7 +410,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string gate = Between(skill, "### 5. Gate and push", "### 6. Review");
+		string gate = SkillText.Between(skill, "### 5. Gate and push", "### 6. Review");
 
 		// Assert
 		gate.Should().Contain("`PASS` then `HELD`").And.Contain("so open no pull request");
@@ -421,7 +425,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string review = Between(skill, "### 6. Review", "### 7. Approve");
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
 
 		// Assert
 		review.Should().Contain("A held job is reviewed on this local diff alone")
@@ -439,8 +443,8 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string goAhead = Between(skill, "**A go-ahead on a held job**", "### A go-ahead that holds");
-		string generic = Between(skill, "**A go-ahead on an escalated job**", "**A go-ahead on a held job**");
+		string goAhead = SkillText.Between(skill, "**A go-ahead on a held job**", "### A go-ahead that holds");
+		string generic = SkillText.Between(skill, "**A go-ahead on an escalated job**", "**A go-ahead on a held job**");
 
 		// Assert
 		goAhead.Should().Contain("(`gate.json` has `held`, whether a pull request is open or not)")
@@ -457,7 +461,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string approve = Between(skill, "### 7. Approve and merge", "2. `changes`");
+		string approve = SkillText.Between(skill, "### 7. Approve and merge", "2. `changes`");
 
 		// Assert
 		approve.Should().Contain("a go-ahead on a held job that was just released covers only the protected changes")
@@ -472,7 +476,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string mergeGate = Between(skill, "2. `gate.cs <n> --merge --push`", "3. `job.cs merge <n>`");
+		string mergeGate = SkillText.Between(skill, "2. `gate.cs <n> --merge --push`", "3. `job.cs merge <n>`");
 
 		// Assert
 		mergeGate.Should().Contain("`PASS` then `HELD`").And.Contain("don't run `job.cs merge`")
@@ -483,15 +487,5 @@ public sealed class WorkshopSkillTests
 	{
 		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));
 		return Regex.Replace(text, @"\s+", " ");
-	}
-
-	// The text from the first <start> to the next <end> after it, so an assertion holds for one step, not the file.
-	private static string Between(string text, string start, string end)
-	{
-		int from = text.IndexOf(start, StringComparison.Ordinal);
-		from.Should().BeGreaterThanOrEqualTo(0, $"the skill should have {start}");
-		int to = text.IndexOf(end, from, StringComparison.Ordinal);
-		to.Should().BeGreaterThan(from, $"the skill should have {end} after {start}");
-		return text[from..to];
 	}
 }
