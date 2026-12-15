@@ -44,7 +44,12 @@ public sealed record AlertClicks(string? ChangeFailed = null, string? ReloadFail
 	public bool IsValid() =>
 		InOrder() is { Count: > 0 } clicks && clicks.All(click => IsPattern(click.Button));
 
-	private static bool IsPattern(string? pattern)
+	/// <summary>
+	///   Whether <paramref name="pattern" /> is a regular expression that isn't blank.
+	/// </summary>
+	/// <param name="pattern">An accessible name's pattern.</param>
+	/// <returns><c>true</c> when it can be matched.</returns>
+	internal static bool IsPattern(string? pattern)
 	{
 		if (string.IsNullOrWhiteSpace(pattern))
 		{

@@ -13,7 +13,8 @@ namespace Workshop.Shots;
 
 /// <summary>
 ///   Every screenshot a job needs: each page in Light and Dark and in each Palette on a wide and a narrow screen, and
-///   for each page the repository names also the failed-change and reload-failure alerts, which only a click brings up.
+///   for each page the repository names also the failed-change and reload-failure alerts and the states, such as an
+///   opened menu, which only a click brings up.
 /// </summary>
 public static class ShotList
 {
@@ -29,9 +30,17 @@ public static class ShotList
 	///   The pages whose alerts are clicked through to (<see cref="Config.PreviewSettings.AlertPages" />).
 	/// </param>
 	/// <param name="clicks">The button that brings up each alert; an alert with none isn't shot.</param>
+	/// <param name="opens">
+	///   The states a click opens (<see cref="Config.PreviewSettings.Opens" />), each shot at its own width. Left out,
+	///   none.
+	/// </param>
 	/// <returns>The shots, each with its file name.</returns>
 	public static IReadOnlyList<Shot> For(
-		IReadOnlyList<string> routes, IReadOnlyList<string> palettes, IReadOnlyList<string> alertRoutes, AlertClicks clicks)
+		IReadOnlyList<string> routes,
+		IReadOnlyList<string> palettes,
+		IReadOnlyList<string> alertRoutes,
+		AlertClicks clicks,
+		IReadOnlyList<OpenState>? opens = null)
 	{
 		ArgumentNullException.ThrowIfNull(routes);
 		ArgumentNullException.ThrowIfNull(palettes);
@@ -58,6 +67,18 @@ public static class ShotList
 				screen.Width,
 				alert.State,
 				alert.Button),
+			.. from open in (opens ?? []).Where(open => routes.Contains(open.Route))
+			from theme in Themes
+			from palette in palettes
+			select new Shot(
+				open.Route,
+				theme,
+				palette,
+				$"{Slug(open.Route)}_{open.State}-{theme}-{palette}.png",
+				open.Width,
+				open.State,
+				open.Control,
+				Opens: true),
 		];
 	}
 

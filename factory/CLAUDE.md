@@ -101,8 +101,15 @@
   `featuresFolder`. For each page in `alertRoutes` it also clicks through to the failed-change and reload-failure
   alerts and shoots each wide and narrow, clicking the button `alerts.changeFailed` or `alerts.reloadFailed` names (a
   regular expression of its accessible name). An alert with no button isn't shot, and `WorkshopConfig` refuses
-  `alertRoutes` with none. Before each shot it scrolls the page and every sideways region back to the
-  start, since a click leaves a narrow table scrolled to its button. It answers the requests a page makes only in
+  `alertRoutes` with none. Before each alert shot it scrolls the page and every sideways region back to the
+  start, since a click leaves a narrow table scrolled to its button. Each entry in `openStates` (`route`, `state`,
+  `control`, `width`) is a state only a click opens, such as a menu. For a changed page it finds the visible button or
+  `<summary>` `control` names (a regular expression of its accessible name), holds on to it, and `StateOpener` clicks it
+  until it says it's open (`aria-expanded`, or `<details open>`); then the page is shot unscrolled once per Theme and
+  Palette at `width`, as `<page>_<state>-<theme>-<palette>.png`. A page without that control fails the shoot with
+  `Shoot.NoControl`, naming the page and the control, and a control that never says it's open, or says nothing about it,
+  with `Shoot.Failed`. `WorkshopConfig` refuses an entry without a control, a route starting with `/`, a hyphenated
+  lowercase `state` or a width from 320 to 3840. It answers the requests a page makes only in
   Development (`DevelopmentRequests`, such as Blazor's hot-reload settings) with an empty 404, since the browser never
   finishes them and a page would never reach network idle. Playwright installs its own Chromium on first
   use; where it can't download one, set `WORKSHOP_CHROMIUM` to a Chromium on the machine. Playwright for .NET needs

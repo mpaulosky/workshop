@@ -226,9 +226,18 @@ public sealed record WorkshopConfig(
 		}
 
 		// The buttons are the repository's own, so a page with alerts and no button to bring one up can't be shot.
-		return preview.AlertPages.Count == 0 || preview.Clicks.IsValid()
+		if (preview.AlertPages.Count > 0 && !preview.Clicks.IsValid())
+		{
+			return "browser.preview with alertRoutes needs alerts: changeFailed or reloadFailed, or both, each the name of "
+				+ "the button that brings that alert up, as a regular expression";
+		}
+
+		// Each state names its page, its own file name and the control that opens it, which the Workshop can't guess.
+		return preview.Opens.All(open => open is not null && open.IsValid())
+			&& preview.Opens.DistinctBy(open => (open.Route, open.State)).Count() == preview.Opens.Count
 			? null
-			: "browser.preview with alertRoutes needs alerts: changeFailed or reloadFailed, or both, each the name of the "
-				+ "button that brings that alert up, as a regular expression";
+			: "browser.preview.openStates needs, in each entry, a route starting with /, a state of lowercase words "
+				+ "joined by hyphens, the control that opens it as a regular expression, and a width from "
+				+ $"{OpenState.MinWidth} to {OpenState.MaxWidth}; no two entries name the same route and state";
 	}
 }

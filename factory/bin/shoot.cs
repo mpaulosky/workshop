@@ -214,6 +214,21 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 				string.Create(CultureInfo.InvariantCulture, $"{page} answered {response?.Status.ToString(CultureInfo.InvariantCulture) ?? "nothing"}."));
 		}
 
+		if (shot is { Opens: true, Click: { } control })
+		{
+			// The state is open, so the page is shot as it stands: a scroll could close a menu that watches for one.
+			Outcome<bool> opened = await new StateOpener()
+				.OpenAsync(new PlaywrightOpenControl(tab, control), page, shot, CancellationToken.None)
+				.ConfigureAwait(false);
+			if (opened.ErrorCode is not null)
+			{
+				return opened;
+			}
+
+			await tab.ScreenshotAsync(new PageScreenshotOptions { Path = path, FullPage = true }).ConfigureAwait(false);
+			return Outcome<bool>.Ok(true);
+		}
+
 		if (shot is { State: { } state, Click: { } click } && !await BringUpAlertAsync(tab, click).ConfigureAwait(false))
 		{
 			return Outcome<bool>.Fail(
@@ -265,6 +280,105 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 		}
 
 		_playwright?.Dispose();
+	}
+}
+
+// The control the repository's config names to open a state (browser.preview.openStates): a visible button, or a
+// visible <details>'s <summary>, which Playwright gives no role, by its accessible name. It's held once found, so a
+// toggle that renames itself when open ("Open menu" to "Close menu") is still the one checked, and found again only
+// when the page has replaced it, as Blazor can when the page turns interactive.
+internal sealed class PlaywrightOpenControl(IPage tab, string control) : IOpenControl
+{
+	private readonly Regex _name = new(control, RegexOptions.None, TimeSpan.FromSeconds(1));
+	private IElementHandle? _element;
+
+	public async Task<bool> FindAsync(CancellationToken cancellationToken)
+	{
+		for (int look = 0; look < 10 && _element is null; look++)
+		{
+			if (look > 0)
+			{
+				await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+			}
+
+			_element = await LookAsync().ConfigureAwait(false);
+		}
+
+		return _element is not null;
+	}
+
+	public async Task ClickAsync(CancellationToken cancellationToken)
+	{
+		try
+		{
+			IElementHandle? element = await ElementAsync().ConfigureAwait(false);
+			if (element is not null)
+			{
+				await element.ClickAsync(new ElementHandleClickOptions { Timeout = 5000 }).ConfigureAwait(false);
+			}
+		}
+		catch (Exception exception) when (exception is TimeoutException or PlaywrightException)
+		{
+			// Not ready for a click yet: StateOpener clicks again while the control says it's closed.
+		}
+	}
+
+	public async Task<bool?> IsOpenAsync(CancellationToken cancellationToken)
+	{
+		IElementHandle? element = await ElementAsync().ConfigureAwait(false);
+		if (element is null)
+		{
+			return false;
+		}
+
+		string? open = await element.EvaluateAsync<string?>(
+			"e => e.tagName === 'SUMMARY' && e.parentElement?.tagName === 'DETAILS'"
+				+ " ? String(e.parentElement.open) : e.getAttribute('aria-expanded')").ConfigureAwait(false);
+		return open switch
+		{
+			"true" => true,
+			"false" => false,
+			_ => null,
+		};
+	}
+
+	// The held control, or the one now on the page when the page has replaced it; none while it has none.
+	private async Task<IElementHandle?> ElementAsync()
+	{
+		if (_element is not null && await _element.EvaluateAsync<bool>("e => e.isConnected").ConfigureAwait(false))
+		{
+			return _element;
+		}
+
+		_element = await LookAsync().ConfigureAwait(false);
+		return _element;
+	}
+
+	private async Task<IElementHandle?> LookAsync()
+	{
+		ILocator buttons = tab.GetByRole(AriaRole.Button, new PageGetByRoleOptions { NameRegex = _name });
+		if (await buttons.CountAsync().ConfigureAwait(false) > 0)
+		{
+			return await buttons.First.ElementHandleAsync().ConfigureAwait(false);
+		}
+
+		foreach (ILocator summary in await tab.Locator("summary").Filter(new LocatorFilterOptions { Visible = true })
+			.AllAsync().ConfigureAwait(false))
+		{
+			// Playwright works out the summary's accessible name as it does a button's; a mismatch throws.
+			try
+			{
+				await Assertions.Expect(summary).ToHaveAccessibleNameAsync(
+					_name, new LocatorAssertionsToHaveAccessibleNameOptions { Timeout = 100 }).ConfigureAwait(false);
+				return await summary.ElementHandleAsync().ConfigureAwait(false);
+			}
+			catch (PlaywrightException)
+			{
+				// Another summary.
+			}
+		}
+
+		return null;
 	}
 }
 
