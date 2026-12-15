@@ -39,7 +39,9 @@ public sealed class GateCliTests : IDisposable
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, "  total: 5\n", string.Empty));
 		_cli = new GateCli(
-			new Gate(_git, new GitBranchChanges(_git), _checks, ["factory/**"], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon)),
+			new Gate(
+				_git, new GitBranchChanges(_git), _checks, ["factory/**"], [], new JobFolders(_root.Path),
+				new FixedTime(FixedTime.Noon), scripts: _checks),
 			_output,
 			_error);
 	}
@@ -142,7 +144,7 @@ public sealed class GateCliTests : IDisposable
 			.Should().Contain("\"tests\": 5").And.Contain(Head);
 		await _checks.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args =>
-				args.SequenceEqual(new[] { "--in", new JobFolders(_root.Path).BaselineWorktree })),
+				args.Count == 1 && args[0].EndsWith(Path.Combine("factory", "checks.sh"), StringComparison.Ordinal)),
 			Arg.Any<CancellationToken>());
 	}
 
