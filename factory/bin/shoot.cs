@@ -272,7 +272,7 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 		return false;
 	}
 
-		public async ValueTask DisposeAsync()
+	public async ValueTask DisposeAsync()
 	{
 		if (_browser is not null)
 		{
@@ -283,36 +283,43 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 	}
 }
 
-// The control the repository's config names to open a state (browser.preview.openStates): a button, or a <details>'s
-// <summary>, which Playwright gives no role, by its accessible name. It's held once found, so a toggle that renames
-// itself when open ("Open menu" to "Close menu") is still the one checked.
+// The control the repository's config names to open a state (browser.preview.openStates): a visible button by its
+// accessible name, or a visible <details>'s <summary>, which Playwright gives no role, by its aria-label or else its
+// text with the whitespace collapsed. It's held once found, so a toggle that renames itself when open ("Open menu" to
+// "Close menu") is still the one checked, and found again only when the page has replaced it, as Blazor can when the
+// page turns interactive.
 internal sealed class PlaywrightOpenControl(IPage tab, string control) : IOpenControl
 {
+	private const string SummaryName =
+		"e => (e.getAttribute('aria-label') ?? e.textContent ?? '').replace(/\\s+/g, ' ').trim()";
+
+	private readonly Regex _name = new(control, RegexOptions.None, TimeSpan.FromSeconds(1));
 	private IElementHandle? _element;
 
 	public async Task<bool> FindAsync(CancellationToken cancellationToken)
 	{
-		Regex name = new(control, RegexOptions.None, TimeSpan.FromSeconds(1));
-		ILocator found = tab.GetByRole(AriaRole.Button, new PageGetByRoleOptions { NameRegex = name })
-			.Or(tab.Locator("summary").Filter(new LocatorFilterOptions { HasTextRegex = name }))
-			.First;
-		try
+		for (int look = 0; look < 10 && _element is null; look++)
 		{
-			await found.WaitForAsync(new LocatorWaitForOptions { Timeout = 5000 }).ConfigureAwait(false);
-			_element = await found.ElementHandleAsync().ConfigureAwait(false);
-			return true;
+			if (look > 0)
+			{
+				await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+			}
+
+			_element = await LookAsync().ConfigureAwait(false);
 		}
-		catch (TimeoutException)
-		{
-			return false;
-		}
+
+		return _element is not null;
 	}
 
 	public async Task ClickAsync(CancellationToken cancellationToken)
 	{
 		try
 		{
-			await Element.ClickAsync(new ElementHandleClickOptions { Timeout = 5000 }).ConfigureAwait(false);
+			IElementHandle? element = await ElementAsync().ConfigureAwait(false);
+			if (element is not null)
+			{
+				await element.ClickAsync(new ElementHandleClickOptions { Timeout = 5000 }).ConfigureAwait(false);
+			}
 		}
 		catch (Exception exception) when (exception is TimeoutException or PlaywrightException)
 		{
@@ -322,7 +329,13 @@ internal sealed class PlaywrightOpenControl(IPage tab, string control) : IOpenCo
 
 	public async Task<bool?> IsOpenAsync(CancellationToken cancellationToken)
 	{
-		string? open = await Element.EvaluateAsync<string?>(
+		IElementHandle? element = await ElementAsync().ConfigureAwait(false);
+		if (element is null)
+		{
+			return false;
+		}
+
+		string? open = await element.EvaluateAsync<string?>(
 			"e => e.tagName === 'SUMMARY' && e.parentElement?.tagName === 'DETAILS'"
 				+ " ? String(e.parentElement.open) : e.getAttribute('aria-expanded')").ConfigureAwait(false);
 		return open switch
@@ -333,8 +346,37 @@ internal sealed class PlaywrightOpenControl(IPage tab, string control) : IOpenCo
 		};
 	}
 
-	private IElementHandle Element =>
-		_element ?? throw new InvalidOperationException("FindAsync hasn't found the control.");
+	// The held control, or the one now on the page when the page has replaced it; none while it has none.
+	private async Task<IElementHandle?> ElementAsync()
+	{
+		if (_element is not null && await _element.EvaluateAsync<bool>("e => e.isConnected").ConfigureAwait(false))
+		{
+			return _element;
+		}
+
+		_element = await LookAsync().ConfigureAwait(false);
+		return _element;
+	}
+
+	private async Task<IElementHandle?> LookAsync()
+	{
+		ILocator buttons = tab.GetByRole(AriaRole.Button, new PageGetByRoleOptions { NameRegex = _name });
+		if (await buttons.CountAsync().ConfigureAwait(false) > 0)
+		{
+			return await buttons.First.ElementHandleAsync().ConfigureAwait(false);
+		}
+
+		foreach (ILocator summary in await tab.Locator("summary").Filter(new LocatorFilterOptions { Visible = true })
+			.AllAsync().ConfigureAwait(false))
+		{
+			if (_name.IsMatch(await summary.EvaluateAsync<string>(SummaryName).ConfigureAwait(false)))
+			{
+				return await summary.ElementHandleAsync().ConfigureAwait(false);
+			}
+		}
+
+		return null;
+	}
 }
 
 // Playwright's route as the camera's, so DevelopmentRequests decides what it answers.
