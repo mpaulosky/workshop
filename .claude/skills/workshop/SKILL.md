@@ -61,14 +61,14 @@ last thing the person reads is what they're asked. Their answer counts only from
   and what's open behind it: the reviews' `critical` and `warning` findings, `approval.json`'s `risks` and
   `mustFix`, `gate.json`'s failures, `protectedChanged` or `humanPaths`, or the spec's `BLOCKED:` line.
   Then the options that fit the job:
-  - a go-ahead at the head the person saw: they say "go ahead with #<n>", and you run
+  - a go-ahead at the head the person saw: they say `go ahead with #<n>`, and you run
     `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, with `<head>` written out (the pull
     request's `headRefOid`, or `gate.json`'s `head` on a held job), then step 7.4. That written head is the one the
     go-ahead takes ([/workshop with anything else](#workshop-with-anything-else)). A job with no pushed or held head,
     such as one with no spec, has no go-ahead to give;
-  - send it back to Build with named changes ("#<n>: <the changes>"), from the open findings;
+  - send it back to Build with named changes (`#<n>: <the changes>`), from the open findings;
   - file a follow-up issue for what can wait (following `factory/triage.md`), alongside a go-ahead;
-  - drop it ("drop #<n>, <reason>"), which moves it to Rejected.
+  - drop it (`drop #<n>, <reason>`), which moves it to Rejected.
 
   Suggest the one the evidence supports: a go-ahead when the gate passed and only a person's call is left (`humanPaths`,
   protected changes, a manual job the approver approved), changes when a finding needs code, a drop when the issue is
