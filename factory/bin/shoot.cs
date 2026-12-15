@@ -285,7 +285,7 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 
 // The control the repository's config names to open a state (browser.preview.openStates): a visible button by its
 // accessible name, or a visible <details>'s <summary>, which Playwright gives no role, by its aria-label or else its
-// text with the whitespace collapsed. It's held once found, so a toggle that renames itself when open ("Open menu" to
+// text with the whitespace collapsed (not aria-labelledby, an image's alt or a title). It's held once found, so a toggle that renames itself when open ("Open menu" to
 // "Close menu") is still the one checked, and found again only when the page has replaced it, as Blazor can when the
 // page turns interactive.
 internal sealed class PlaywrightOpenControl(IPage tab, string control) : IOpenControl

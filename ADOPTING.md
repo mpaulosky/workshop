@@ -90,8 +90,9 @@ only. With one, set `browser.preview` (`project`, `pagesFolder`, `featuresFolder
 the button whose click the preview's made-up data makes fail, as a regular expression (`^Cancel order 1042$`, say). A
 state only a click opens, such as a menu, goes in `openStates`: one entry per state, with its `route`, a `state` name
 for the shot's file (`mobile-menu`), the `control` that opens it as a regular expression (`^Menu$`) and the `width` it
-shows at (390 for a phone's menu, 1280 for a desktop one). The control is a button with `aria-expanded`, or a
-`<details>`'s `<summary>`: `shoot.cs` clicks it until it says it's open, and fails on one that never says.
+shows at (390 for a phone's menu, 1280 for a desktop one). The control is a button with `aria-expanded`, matched by its
+accessible name, or a `<details>`'s `<summary>`, matched by its `aria-label` or else its text: `shoot.cs` clicks it
+until it says it's open, and fails on one that never says.
 Without a preview host, leave `browser.preview` out: `shoot.cs` prints `NONE` and `/workshop` skips the UX reviewer. Say
 in `factory/review.md` that the app has no `ui` Surface, so intake never flags it and the code reviewer reads every page
 change instead.
