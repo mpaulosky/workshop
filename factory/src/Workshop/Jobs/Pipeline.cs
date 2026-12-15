@@ -53,7 +53,10 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 /// </summary>
 /// <param name="folders">Where the jobs are kept.</param>
 /// <param name="config">The Workshop's settings.</param>
-/// <param name="issues">The repository's issues: the queue and the jobs' labels.</param>
+/// <param name="issues">
+///   The repository's issues: the queue, the jobs' labels, and an issue's author and their permission on the
+///   repository.
+/// </param>
 /// <param name="pulls">The repository's pull requests, for merging and syncing.</param>
 /// <param name="time">The clock for the history.</param>
 /// <param name="protectedPatch">
@@ -145,7 +148,8 @@ public sealed class Pipeline(
 
 		// A clean merge of main keeps the protected changes' id; a change to a protected file the person didn't see ends
 		// it.
-		Outcome<string> current = await ReadProtectedPatchAsync(folder, "HEAD", cancellationToken).ConfigureAwait(false);
+		Outcome<string> current = await ReadProtectedPatchAsync(folder, job, "HEAD", cancellationToken)
+			.ConfigureAwait(false);
 		return current.Value == approved
 			? Outcome<JobEvent>.Ok(goAhead)
 			: Outcome<JobEvent>.Fail(
@@ -156,15 +160,50 @@ public sealed class Pipeline(
 
 	// The id of the protected changes at a commit, over the files intake listed.
 	private async Task<Outcome<string>> ReadProtectedPatchAsync(
-		JobFolder folder, string head, CancellationToken cancellationToken)
+		JobFolder folder, Job job, string head, CancellationToken cancellationToken)
 	{
 		if (protectedPatch is null)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", "No reader for the branch's protected changes was given.");
 		}
 
-		IReadOnlyList<string> files = folder.ReadIntake().Value?.ProtectedFiles ?? [];
+		IReadOnlyList<string> files = job.TrustedProtectedFiles(folder.ReadIntake().Value?.ProtectedFiles ?? []);
 		return await protectedPatch.ReadAsync(folder.Worktree, head, files, cancellationToken).ConfigureAwait(false);
+	}
+
+	// The protected files intake listed, once the issue's author is known to be able to push them; none when it listed
+	// none. An intake.json that can't be read, or an author GitHub can't tell about, fails closed.
+	private async Task<Outcome<IReadOnlyList<string>>> CheckProtectedAuthorAsync(
+		JobFolder folder, int issue, CancellationToken cancellationToken)
+	{
+		Outcome<Intake> intake = folder.ReadIntake();
+		if (intake.ErrorCode == "JobFile.Missing")
+		{
+			return Outcome<IReadOnlyList<string>>.Ok([]);
+		}
+
+		if (intake.Value is not Intake read)
+		{
+			return Fail<IReadOnlyList<string>>(intake.ErrorCode, intake.Message);
+		}
+
+		if (read.ProtectedFiles is not { Count: > 0 } listed)
+		{
+			return Outcome<IReadOnlyList<string>>.Ok([]);
+		}
+
+		Outcome<IssueAuthor> author = await issues.ReadAuthorAsync(issue, cancellationToken).ConfigureAwait(false);
+		if (author.Value is not IssueAuthor known)
+		{
+			return Fail<IReadOnlyList<string>>(author.ErrorCode, author.Message);
+		}
+
+		return known.CanWrite
+			? Outcome<IReadOnlyList<string>>.Ok(listed)
+			: Fail<IReadOnlyList<string>>(
+				"Job.UntrustedAuthor",
+				$"Only an author with write access may name protected files: {known.Login} has {known.Permission} "
+				+ "permission on the repository.");
 	}
 
 	// The reviewers route.json lists that have no answer that passes, and those that answered without passing; with no
@@ -235,12 +274,32 @@ public sealed class Pipeline(
 			return moved;
 		}
 
-		// A held job's go-ahead is on its protected changes as the person saw them.
+		// The Gate lets a Workshop job change the protected files intake listed, so only an author who could push them
+		// may have them listed; an organisation's read-only members can't. The move records the list it checked, and
+		// the Gate trusts no other.
 		JobFolder folder = folders.For(issue);
+		if (next.Stage == JobStage.Spec && next.Track == JobTrack.Workshop)
+		{
+			Outcome<IReadOnlyList<string>> trusted = await CheckProtectedAuthorAsync(folder, issue, cancellationToken)
+				.ConfigureAwait(false);
+			if (trusted.Value is not IReadOnlyList<string> files)
+			{
+				return Fail<Job>(trusted.ErrorCode, trusted.Message);
+			}
+
+			if (files.Count > 0)
+			{
+				next = next with { History = [.. next.History.SkipLast(1), next.History[^1] with { ProtectedFiles = files }] };
+				moved = Outcome<Job>.Ok(next);
+			}
+		}
+
+		// A held job's go-ahead is on its protected changes as the person saw them.
 		if (goAhead is not null && next.Track == JobTrack.Workshop
 			&& folder.ReadGate().Value?.ProtectedChanged is { Count: > 0 })
 		{
-			Outcome<string> patch = await ReadProtectedPatchAsync(folder, goAhead, cancellationToken).ConfigureAwait(false);
+			Outcome<string> patch = await ReadProtectedPatchAsync(folder, next, goAhead, cancellationToken)
+				.ConfigureAwait(false);
 			if (patch.Value is not string id || id.Length == 0)
 			{
 				return Fail<Job>(

@@ -105,7 +105,8 @@ public sealed class PipelineTests : IDisposable
 		_pipeline.Start(42, "Add User search");
 
 		// Act
-		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
 
 		// Assert
 		moved.Value.Should().BeEquivalentTo(new { Stage = JobStage.Spec });
@@ -291,6 +292,123 @@ public sealed class PipelineTests : IDisposable
 		moved.ErrorCode.Should().Be("Job.NoteRequired");
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Escalated });
 		_issues.ReceivedCalls().Should().BeEmpty();
+	}
+
+	// The Gate lets a job change the protected files intake listed, so only an author who could push them may list them.
+	[Theory]
+	[InlineData("write")]
+	[InlineData("admin")]
+	public async Task MoveAsync_ToSpecWithProtectedFilesFromAnAuthorWhoCanWrite_MovesItAndRecordsTheCheckedFiles(
+		string permission)
+	{
+		// Arrange
+		IntakeWithProtectedFiles();
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", permission)));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Spec);
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.History[^1].ProtectedFiles.Should().Equal(".github/workflows/ci.yml");
+		saved.TrustedProtectedFiles([".github/workflows/ci.yml", "global.json"]).Should().Equal(".github/workflows/ci.yml");
+	}
+
+	// An organisation's read-only member has MEMBER as author_association, but no write access.
+	[Theory]
+	[InlineData("read")]
+	[InlineData("none")]
+	public async Task MoveAsync_ToSpecWithProtectedFilesFromAnAuthorWhoCantWrite_IsRefusedAndStaysAtIntake(
+		string permission)
+	{
+		// Arrange
+		IntakeWithProtectedFiles();
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", permission)));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.UntrustedAuthor");
+		moved.Message.Should().Contain($"octo-cat has {permission} permission");
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Intake);
+	}
+
+	// A person writes a manual job's change, so its protected files don't depend on who opened the issue.
+	[Fact]
+	public async Task MoveAsync_ManualJobToSpecWithProtectedFiles_DoesntAskWhoOpenedTheIssue()
+	{
+		// Arrange
+		IntakeWithProtectedFiles(JobTrack.Manual);
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", "read")));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Spec);
+		await _issues.DidNotReceiveWithAnyArgs().ReadAuthorAsync(default, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task MoveAsync_ToSpecWithProtectedFilesWhenGitHubCantTellTheAuthor_IsRefused()
+	{
+		// Arrange
+		IntakeWithProtectedFiles();
+		Author(Outcome<IssueAuthor>.Fail("GitHub.Failed", "gh: Bad credentials (HTTP 401)"));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("GitHub.Failed");
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Intake);
+	}
+
+	[Fact]
+	public async Task MoveAsync_ToSpecWithAnIntakeThatCantBeRead_IsRefused()
+	{
+		// Arrange
+		Save(Job.Start(42, "Pin the CI image"));
+		await File.WriteAllTextAsync(
+			Path.Combine(_jobs.For(42).Path, "intake.json"), "not json", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("JobFile.Unreadable");
+		await _issues.DidNotReceiveWithAnyArgs().ReadAuthorAsync(default, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData("""{ "kind": "change" }""")]
+	[InlineData("""{ "kind": "change", "protectedFiles": [] }""")]
+	[InlineData(null)]
+	public async Task MoveAsync_ToSpecWithNoProtectedFiles_DoesntAskWhoOpenedTheIssue(string? intake)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search"));
+		if (intake is not null)
+		{
+			await File.WriteAllTextAsync(
+				Path.Combine(_jobs.For(42).Path, "intake.json"), intake, TestContext.Current.CancellationToken);
+		}
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Spec);
+		moved.Value.History[^1].ProtectedFiles.Should().BeNull();
+		await _issues.DidNotReceiveWithAnyArgs().ReadAuthorAsync(default, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -869,10 +987,27 @@ public sealed class PipelineTests : IDisposable
 		_jobs.For(job.Issue).WriteJob(job);
 	}
 
+	// A job at Intake whose intake.json lists a protected file.
+	private void IntakeWithProtectedFiles(JobTrack track = JobTrack.Workshop)
+	{
+		Save(Job.Start(42, "Pin the CI image", track));
+		File.WriteAllText(
+			Path.Combine(_jobs.For(42).Path, "intake.json"),
+			"""{ "kind": "change", "protectedFiles": [".github/workflows/ci.yml"] }""");
+	}
+
+	private void Author(Outcome<IssueAuthor> author)
+	{
+		_issues.ReadAuthorAsync(42, Arg.Any<CancellationToken>()).Returns(author);
+	}
+
 	// An escalated Workshop job whose Gate held its push on the protected file intake listed.
 	private void HeldJob(JobTrack track = JobTrack.Workshop)
 	{
-		Save(Job.Start(42, "Pin the CI image", track) with { Stage = JobStage.Escalated, Round = 1 });
+		Job started = Job.Start(42, "Pin the CI image", track);
+		JobEvent spec = new(
+			JobStage.Intake, JobStage.Spec, FixedTime.Noon, null, ProtectedFiles: [".github/workflows/ci.yml"]);
+		Save(started with { Stage = JobStage.Escalated, Round = 1, History = [.. started.History, spec] });
 		JobFolder folder = _jobs.For(42);
 		Directory.CreateDirectory(folder.Path);
 		File.WriteAllText(

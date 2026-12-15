@@ -34,6 +34,11 @@ namespace Workshop.Jobs;
 ///   The go-ahead holds only while the branch's protected changes still have it. Left out of the file when there's
 ///   none.
 /// </param>
+/// <param name="ProtectedFiles">
+///   On the move to <see cref="JobStage.Spec" />, the protected files intake listed, which the move checked the issue's
+///   author may name. The Gate trusts only these, whatever <c>intake.json</c> lists later. Left out of the file when
+///   there are none.
+/// </param>
 public sealed record JobEvent(
 	JobStage From,
 	JobStage To,
@@ -41,4 +46,6 @@ public sealed record JobEvent(
 	string? Note,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Conflict = false,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? GoAhead = null,
-	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? ProtectedPatch = null);
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? ProtectedPatch = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	IReadOnlyList<string>? ProtectedFiles = null);

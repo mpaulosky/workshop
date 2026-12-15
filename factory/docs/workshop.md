@@ -246,13 +246,17 @@ More tests aren't better tests. Each test must prove a behavior no other test pr
 
 The protected paths are `factory/**`, `.claude/**`, `.github/**`, `global.json`, `.editorconfig`,
 `Directory.Build.props` and `NuGet.config` (`protectedPaths` in `factory/config.json`). The builder works from issue
-text, so it changes one only when a trusted person's issue names it, and a person reads the change before it's pushed:
+text, so it changes one only when the issue of an author with write access names it, and a person reads the change
+before it's pushed:
 
 1. **The issue names them.** Only the issue body names protected files, each as an exact path, new files included, and
-   marked as protected; a comment can't add one. Intake accepts such an issue only when its author's
-   `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, rejects anyone else's, and sends a list that's
-   incomplete or names only a folder to NeedsInfo. It writes the paths to `protectedFiles` in `intake.json`.
-   `job.cs next` doesn't judge the paths an issue names: intake does.
+   marked as protected; a comment can't add one. Intake accepts such an issue only when its author has write access
+   to the repository (GitHub's `permission` `admin` or `write`, not an organisation's membership, which may be
+   read-only), rejects anyone else's, and sends a list that's incomplete or names only a folder to NeedsInfo. It
+   writes the paths to `protectedFiles` in `intake.json`, and `job.cs move <n> spec` asks GitHub again, refusing an
+   author without write access with `Job.UntrustedAuthor`. The move records the files it checked in the job's
+   history, and the Gate trusts only those, so a list written or changed after the move names none. `job.cs next`
+   doesn't judge the paths an issue names: intake does.
 2. **The spec and the build.** The spec-writer repeats `protectedFiles` in the spec's Files section, marked as
    protected, and the builder may change those files and no other protected one.
 3. **The Gate.** A protected file the branch changes that `protectedFiles` doesn't name fails the gate with
@@ -285,11 +289,11 @@ push and not after.
 
 ## The manual track
 
-Work a person wants to write by hand still goes through the pipeline, so it gets a spec, the checks, the reviewers
-and a pull request like any job. No path requires it: a protected change a trusted person files goes through the
-builder (above). Its issue is labelled `manual-run`, not `workshop`, so the queue never picks it up: a person starts
-it. The seeded config lists `manual-run` in `labels.exclusive`, so `job.cs next`, and with it `/workshop run`, skips it
-even when both labels are on it. `/workshop retro` lists the ones closed without a job.
+Work a person wants to write by hand still goes through the pipeline, so it gets a spec, the checks, the reviewers and a
+pull request like any job. No path requires it: a protected change an author with write access files goes through the
+builder (above). Its issue is labelled `manual-run`, not `workshop`, so the queue never picks it up: a person starts it.
+The seeded config lists `manual-run` in `labels.exclusive`, so `job.cs next`, and with it `/workshop run`, skips it even
+when both labels are on it. `/workshop retro` lists the ones closed without a job.
 
 A reapply of the Workshop is the exception: a person works it outside the manual track, on a branch
 `chore/<issue>-reapply-workshop` whose pull request closes its issue. It replaces the engine, the agents and the Gate,
@@ -332,11 +336,11 @@ which no pull request merged, for the person to remove. `/workshop retro` counts
 
 **The Manual Gate** is the Gate on a manual job: every rule but protected paths. The protected-paths rule keeps the
 builder, which works from issue text, out of the files that decide how jobs are checked, reviewed and merged, but the
-ones a trusted person's issue names. A person changing them on purpose is the reason for the job, so failing it would
-only send the work outside the Workshop. Instead the Manual Gate lists those files in `gate.json` as `protectedChanged`:
-routing adds the security reviewer whenever it lists any, and the escalation names them, so the person deciding the
-merge sees exactly what changed. Test-first, coverage, the test count and the kind's rules still apply. `retro.cs`
-counts manual jobs apart, so a person's rounds don't skew the builder's numbers.
+ones an issue by an author with write access names. A person changing them on purpose is the reason for the job, so
+failing it would only send the work outside the Workshop. Instead the Manual Gate lists those files in `gate.json` as
+`protectedChanged`: routing adds the security reviewer whenever it lists any, and the escalation names them, so the
+person deciding the merge sees exactly what changed. Test-first, coverage, the test count and the kind's rules still
+apply. `retro.cs` counts manual jobs apart, so a person's rounds don't skew the builder's numbers.
 
 ## Visual snapshots
 
