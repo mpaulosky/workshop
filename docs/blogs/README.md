@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-15 | [Release v0.2.68: Milestone releases](2026-12-15-pr-167-release-v0-2-68-milestone-releases.md) | release,automation |
 | 2026-12-15 | [feat(release): Release on a milestone's close instead of on every merge](2026-12-15-pr-164-feat-release-release-on-a-milestone-s-close-instead-of-on-every-merge.md) | release,automation |
 | 2026-12-15 | [feat(triage): Mark comments from people without write access in the proposal](2026-12-15-pr-162-feat-triage-mark-comments-from-people-without-write-access-in-the-proposal.md) | release,automation |
 | 2026-12-15 | [feat(workshop): Trust issue comments only from people with write access](2026-12-15-pr-159-feat-workshop-trust-issue-comments-only-from-people-with-write-access.md) | release,automation |

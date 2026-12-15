@@ -110,6 +110,7 @@ has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.68](https://github.com/mpaulosky/workshop/releases/tag/v0.2.68) | 2026-12-15 | Release v0.2.68: Milestone releases | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-167-release-v0-2-68-milestone-releases.md) |
 | [v0.2.67](https://github.com/mpaulosky/workshop/releases/tag/v0.2.67) | 2026-12-15 | feat(release): Release on a milestone's close instead of on every merge | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-164-feat-release-release-on-a-milestone-s-close-instead-of-on-every-merge.md) |
 | [v0.2.66](https://github.com/mpaulosky/workshop/releases/tag/v0.2.66) | 2026-12-15 | feat(triage): Mark comments from people without write access in the proposal | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-162-feat-triage-mark-comments-from-people-without-write-access-in-the-proposal.md) |
 | [v0.2.65](https://github.com/mpaulosky/workshop/releases/tag/v0.2.65) | 2026-12-15 | feat(workshop): Trust issue comments only from people with write access | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-159-feat-workshop-trust-issue-comments-only-from-people-with-write-access.md) |
@@ -119,7 +120,6 @@ has applied.
 | [v0.2.61](https://github.com/mpaulosky/workshop/releases/tag/v0.2.61) | 2026-12-14 | feat(ci): Build each target with the branch's Workshop before a Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-149-feat-ci-build-each-target-with-the-branch-s-workshop-before-a-release.md) |
 | [v0.2.60](https://github.com/mpaulosky/workshop/releases/tag/v0.2.60) | 2026-12-14 | feat(workshop): Keep a go-ahead until the job escalates again, so a failed check doesn't need a second one | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-147-feat-workshop-keep-a-go-ahead-until-the-job-escalates-again-so-a-failed-check-doesn-t-need-a-second-one.md) |
 | [v0.2.59](https://github.com/mpaulosky/workshop/releases/tag/v0.2.59) | 2026-12-14 | fix(gate): Give each target's tool manifest ReportGenerator, and name it when Gate.NoCoverage is missing it | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-145-fix-gate-give-each-target-s-tool-manifest-reportgenerator-and-name-it-when-gate-nocoverage-is-missing-it.md) |
-| [v0.2.58](https://github.com/mpaulosky/workshop/releases/tag/v0.2.58) | 2026-12-14 | feat(ci): Own each repository's ci.yml from templates/, configured by factory/config.json's ci section | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-142-feat-ci-own-each-repository-s-ci-yml-from-templates-configured-by-factory-config-json-s-ci-section.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
