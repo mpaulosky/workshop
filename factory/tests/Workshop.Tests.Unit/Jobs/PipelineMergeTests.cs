@@ -224,7 +224,7 @@ public sealed class PipelineMergeTests : IDisposable
 	public static TheoryData<CheckRun[]> FailuresALaterRunMayNotHide => new()
 	{
 		// Another workflow's job of the same name.
-		{ [new CheckRun("Checks", "completed", "failure", 10, Ci), new CheckRun("Checks", "completed", "success", 20, Other)] },
+		{ [new CheckRun("Checks", "completed", "failure", 10, Ci, 1), new CheckRun("Checks", "completed", "success", 20, Other, 2)] },
 		// Two jobs of one name in the newest run of the workflow.
 		{
 			[
@@ -233,11 +233,16 @@ public sealed class PipelineMergeTests : IDisposable
 			]
 		},
 		// A run of the workflow from another event, such as one started by hand.
-		{ [new CheckRun("Checks", "completed", "failure", 10, Ci), new CheckRun("Checks", "completed", "success", 20, CiByHand)] },
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+				new CheckRun("Checks", "completed", "success", 20, CiByHand, 2),
+			]
+		},
 		// Runs whose workflow or id GitHub didn't give.
-		{ [new CheckRun("Checks", "completed", "failure", 10), new CheckRun("Checks", "completed", "success", 20)] },
-		{ [new CheckRun("Checks", "completed", "failure", 0, Ci), new CheckRun("Checks", "completed", "success", 0, Ci)] },
-		{ [new CheckRun("Checks", "completed", "success", 0, Ci), new CheckRun("Checks", "completed", "failure", 0, Ci)] },
+		{ [new CheckRun("Checks", "completed", "failure", 10, null, 1), new CheckRun("Checks", "completed", "success", 20, null, 2)] },
+		{ [new CheckRun("Checks", "completed", "failure", 0, Ci, 1), new CheckRun("Checks", "completed", "success", 20, Ci, 2)] },
+		{ [new CheckRun("Checks", "completed", "failure", 10, Ci, 1), new CheckRun("Checks", "completed", "success", 20, Ci, 0)] },
 	};
 
 	[Theory]
