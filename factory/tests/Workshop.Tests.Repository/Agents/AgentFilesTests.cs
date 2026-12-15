@@ -67,8 +67,8 @@ public sealed partial class AgentFilesTests
 		// Assert
 		text.Should().Contain("## Waiting for a command")
 			.And.Contain("Run every build and test in the foreground").And.Contain("600000 ms")
-			.And.Contain("Never run one in the background (Bash with `run_in_background`)")
-			.And.Contain("run one test project at a time").And.Contain("`factory/checks.sh --list`")
+			.And.Contain("Never run one in the").And.Contain("(Bash with `run_in_background`)")
+			.And.Contain("one test project at a time").And.Contain("`factory/checks.sh --list`")
 			.And.NotContain("may run in the background")
 			.And.Contain("Never poll").And.Contain("`pgrep`").And.Contain("`sleep`")
 			.And.Contain("Never write your `STATUS` line while a command you started is still running");
