@@ -50,6 +50,22 @@ public sealed class StateOpenerTests
 		control.Clicks.Should().Be(3);
 	}
 
+	// A control can take a moment to say it's open, so the opener waits after a click rather than clicking again, which
+	// would close a toggle that was opening.
+	[Fact]
+	public async Task OpenAsync_ControlSaysOpenOnlyAfterSomeChecks_ClicksItOnce()
+	{
+		// Arrange
+		FakeControl control = new(opensAfterClicks: 1, checksToOpen: 6);
+
+		// Act
+		Outcome<bool> outcome = await _opener.OpenAsync(control, s_page, s_shot, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeTrue();
+		control.Clicks.Should().Be(1);
+	}
+
 	[Fact]
 	public async Task OpenAsync_ControlAlreadyOpen_DoesNotClickIt()
 	{
@@ -112,10 +128,13 @@ public sealed class StateOpenerTests
 		control.Clicks.Should().Be(0);
 	}
 
-	// A control that opens after a number of clicks, reporting through aria-expanded or <details open> unless it says
-	// nothing.
-	private sealed class FakeControl(int opensAfterClicks, bool found = true, bool says = true) : IOpenControl
+	// A control that opens after a number of clicks, and says so only after a number of checks since the last click,
+	// reporting through aria-expanded or <details open> unless it says nothing.
+	private sealed class FakeControl(int opensAfterClicks, bool found = true, bool says = true, int checksToOpen = 0)
+		: IOpenControl
 	{
+		private int _checksSinceClick;
+
 		public int Clicks { get; private set; }
 
 		public Task<bool> FindAsync(CancellationToken cancellationToken) => Task.FromResult(found);
@@ -123,10 +142,19 @@ public sealed class StateOpenerTests
 		public Task ClickAsync(CancellationToken cancellationToken)
 		{
 			Clicks++;
+			_checksSinceClick = 0;
 			return Task.CompletedTask;
 		}
 
-		public Task<bool?> IsOpenAsync(CancellationToken cancellationToken) =>
-			Task.FromResult<bool?>(says ? Clicks >= opensAfterClicks : null);
+		public Task<bool?> IsOpenAsync(CancellationToken cancellationToken)
+		{
+			if (!says)
+			{
+				return Task.FromResult<bool?>(null);
+			}
+
+			bool shows = Clicks > 0 && ++_checksSinceClick > checksToOpen;
+			return Task.FromResult<bool?>(Clicks >= opensAfterClicks && (Clicks == 0 || shows));
+		}
 	}
 }
