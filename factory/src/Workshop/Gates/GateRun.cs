@@ -20,6 +20,9 @@ namespace Workshop.Gates;
 /// <param name="Pushed">Whether the branch was pushed to <c>origin</c>.</param>
 /// <param name="ErrorCode">The push's error code, such as <c>Gate.PushFailed</c>, or <see langword="null" />.</param>
 /// <param name="Message">The push's error, or <see langword="null" />.</param>
+/// <param name="Held">
+///   Whether a pass with protected changes kept the branch local for a person's go-ahead, instead of pushing it.
+/// </param>
 public sealed record GateRun(
 	int Issue,
 	string Head,
@@ -27,7 +30,8 @@ public sealed record GateRun(
 	int Tests,
 	bool Pushed,
 	string? ErrorCode,
-	string? Message)
+	string? Message,
+	bool Held = false)
 {
 	/// <summary>
 	///   Gets a value indicating whether the commits broke no rule.

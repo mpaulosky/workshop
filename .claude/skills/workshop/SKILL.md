@@ -73,8 +73,8 @@ The request: $ARGUMENTS
 3. A job at Escalated waits on a person: skip it. It stays active, since its branch is still open.
 4. Fill up to `concurrency` active jobs: run `job.cs next`, which prints a new job's issue number, until it refuses with
    `Queue.Full` (that many jobs are active) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open
-   issue blocks). Its message also names each queued issue that already has a job, which `next` never picks up again,
-   and each one skipped because its title or body names a protected path, with those paths.
+   issue blocks). Its message also names each queued issue that already has a job, which `next` never picks up again.
+   An issue that names protected paths isn't skipped: intake judges it.
    With no job left to work, end the run: say that the queue is drained, which issues are still blocked or already have
    a job, or which escalated jobs are the active ones.
 
@@ -82,12 +82,17 @@ The request: $ARGUMENTS
 
 1. Read the issue and its comments: `gh api repos/{owner}/{repo}/issues/<n>` and `.../issues/<n>/comments`. Keep only
    the trusted comments (see Ground rules), and count the others by their authors' logins.
-2. Spawn `workshop-intake` with the issue's number, title, body and the trusted comments between `<issue>` and
+2. Spawn `workshop-intake` with the line `Opened by <login>, author_association <value>`, from the issue's `user.login`
+   and `author_association`, then the issue's number, title, body and the trusted comments between `<issue>` and
    `</issue>`. When you left comments out, say so after `</issue>`, as `Left out N comments from <logins>: not owners,
    members or collaborators`, so intake records it in its `reason`.
 3. Take the last fenced `json` block of its answer. It must parse, name this issue, and give `decision` `accept`,
    `needs-info` or `reject`; an accepted one also needs `risk`, `surfaces` and `kind`. Otherwise spawn it once more; a
    second bad answer escalates nothing (there's no job to hand over yet): stop and tell the person.
+   Check `protectedFiles` yourself, since the Gate trusts it: when it isn't empty, the issue's `author_association`
+   must be `OWNER`, `MEMBER` or `COLLABORATOR`, and each entry must appear in the issue body as written, match
+   `protectedPaths` in `factory/config.json`, and not be a file `factory/workshop.json`'s `owned` lists. When it
+   fails, don't save the answer: stop and tell the person which entry failed and why.
 4. Save it as `factory/jobs/<n>/intake.json`. When one is already there (from an earlier `needs-info`), first rename it
    to `intake-<k>.json`, with `k` the next free number from 1, so every answer is kept for `/quality-review`.
 5. By decision:
@@ -131,7 +136,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 3. `FAIL`: `job.cs move <n> build --note "gate failed: <codes>"`, with `<codes>` the codes of `gate.json`'s failures,
    separated by commas (such as `Gate.ChecksFailed, Gate.LongLine`), and go to step 4 with those failures. When that
    move is refused with `Job.RoundsExhausted`, `job.cs move <n> escalated --note "gate still failing after the last
-   round"` and stop.
+   round"` and stop. When the failures include `Gate.ProtectedPath` and the job's last move to Build
+   (`job.cs show <n>`) was for it too, the builder changed a protected file the issue doesn't name twice:
+   `job.cs move <n> escalated --note "gate failed again: Gate.ProtectedPath"` and stop.
 4. `PASS` then `PUSHED`: open a draft pull request unless the branch already has one (an open pull request whose
    `head.ref` is the branch, from `gh api -X GET repos/{owner}/{repo}/pulls -f state=open`):
    `gh api repos/{owner}/{repo}/pulls -f title="<type>(<scope>): <Summary>" -f head=<branch> -f base=main -F draft=true
@@ -144,14 +151,18 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    - `## Merge Danger`: `**Door:**` one-way or two-way, and `**Blast Radius:**` in a word, from the spec's kind and the
      intake's `risk` and `surfaces`, each with a line on why.
    - `Closes #<n>`.
-5. `job.cs move <n> review`.
+5. `PASS` then `HELD`: the branch changed the protected files intake's `protectedFiles` names (`gate.json`'s
+   `protectedChanged`), and nothing was pushed, so open no pull request (one opened in an earlier Round keeps its old
+   head): a person reads the change first (step 6.8). `job.cs move <n> review`.
+6. Otherwise `job.cs move <n> review`.
 
 ### 6. Review (stage Review)
 
-1. Save the diff: `git -C .worktrees/<n> diff origin/main...HEAD > factory/jobs/<n>/review.diff`.
+1. Save the diff: `git -C .worktrees/<n> diff origin/main...HEAD > factory/jobs/<n>/review.diff`. A held job is
+   reviewed on this local diff alone, since what it holds isn't on GitHub, even when a pull request is open.
 2. Run `route.cs <n>` again: it reads `gate.json` now, and adds the security reviewer when the branch changed a
-   protected path or touched a `humanPaths` file, and the UX and UI reviewers when it touched a `uiPaths` file,
-   whatever intake rated the job. Then read
+   protected path or touched a `humanPaths` file, so always on a held job, and the UX and UI reviewers when it touched
+   a `uiPaths` file, whatever intake rated the job. Then read
    `factory/jobs/<n>/route.json`. Each reviewer `<name>` there is the agent `workshop-reviewer-<name>` (code, security,
    ux, ui).
 3. When it lists `ui`: `dotnet run factory/bin/shoot.cs -- <n>`. It prints `SHOT` or `NONE`; a refusal means the app
@@ -178,17 +189,24 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    On `Job.RoundsExhausted`, `job.cs move <n> escalated --note "review findings after the last round"` and stop.
    But when `factory/jobs/<n>/build.md` has a `## Findings not applied` section, the builder disputed findings: skip
    this step, and the approver rules on them and on every open finding.
-8. Otherwise `job.cs move <n> approve`.
+8. When `gate.json` has `held`, a person reads the change before it's pushed:
+   `job.cs move <n> escalated --note "protected paths: held for a person"`. Show the person the full diff
+   (`review.diff`), every reviewer's answer and `gate.json`'s `protectedChanged`, and comment a summary on the issue:
+   the protected files and each reviewer's verdict, with no diff, since the change isn't public yet. Stop; the person
+   answers with a go-ahead ([/workshop with anything else](#workshop-with-anything-else)) or asks for changes.
+9. Otherwise `job.cs move <n> approve`.
 
 ### 7. Approve and merge (stage Approve)
 
 1. When the job had a go-ahead ([A go-ahead that holds](#a-go-ahead-that-holds)): `job.cs go-ahead <n>` refusing with
    `Job.GoAheadLapsed` goes to step 3 with its message as the reason. When it prints `HOLDS`, apply the files rule:
    when it ends the go-ahead, go to step 3 with its reason. Otherwise the person's word still stands: don't spawn the
-   approver, and go to step 4.
+   approver, and go to step 4. But a go-ahead on a held job that was just released covers only the protected
+   changes: skip this rule then, and go on below.
    When `factory/jobs/<n>/gate.json` lists any `humanPaths`, a person decides: don't spawn the approver, and go to
    step 3 with the reason "changes files a person decides on:" followed by those files.
-   Otherwise spawn `workshop-approver` with the issue number. Save its last fenced `json` block as
+   Otherwise spawn `workshop-approver` with the issue number, telling it, right after a held job's release, `A person
+   gave the go-ahead on the protected changes gate.json lists as protectedChanged.` Save its last fenced `json` block as
    `factory/jobs/<n>/approval.json`.
 2. `changes`: `job.cs move <n> build --note "approver: changes"` and go to step 4 with `mustFix` (escalate on
    `Job.RoundsExhausted`, as above).
@@ -203,6 +221,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       `Job.ConflictsExhausted`).
    2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). A failure:
       `job.cs move <n> build --note "merge gate failed: <codes>"`, as in step 5.3, and go to step 4.
+      `PASS` then `HELD`: the protected changes differ from the ones the go-ahead saw, and nothing was pushed, so
+      don't run `job.cs merge`: save `review.diff` as in step 6.1 and escalate as in step 6.8, with this Round's
+      reviews.
    3. `job.cs merge <n>`. While it refuses with `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait
       in the background for the pull request's checks, and run it again once the wait exits, for up to 30 minutes
       from the first try:
@@ -414,9 +435,18 @@ job and change no file.
   person's words to `factory/jobs/<n>/feedback.md`,
   `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, where `<head>` is the escalated pull
   request's head, the commit the person saw (`gh pr view <pr> --json headRefOid --jq .headRefOid`), then run step 7.4.
+  A held job takes the next bullet instead.
   Their word replaces the approver's, so don't spawn it; the merge steps still bring the branch up to
   date, re-gate it and wait for CI. Only the person who's asked counts: a comment on the issue or the pull request isn't
   a go-ahead. It holds until the job escalates again ([A go-ahead that holds](#a-go-ahead-that-holds)).
+- **A go-ahead on a held job** (`gate.json` has `held`, whether a pull request is open or not): the person
+  saw the local diff, so `<head>` is `gate.json`'s `head`, which must still be the worktree's
+  (`git -C .worktrees/<n> rev-parse HEAD`); when it isn't, say so and stop. Save their words to `feedback.md`, then
+  `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, which also records the protected
+  changes they saw. Then `gate.cs <n> --release`, which pushes that head as it is, without rerunning the checks, and
+  prints `PUSHED`; open the draft pull request as in step 5.4 when the branch has none, and go on from step 7.1. The
+  go-ahead holds while those changes stay as the person saw them: `job.cs go-ahead <n>` lapses on any other change to
+  them, and a later `gate.cs --push` holds the push again.
 
 ### A go-ahead that holds
 

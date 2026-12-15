@@ -20,4 +20,9 @@ namespace Workshop.Gates;
 /// <param name="Manual">
 ///   Whether a person builds the job, which holds it to the Manual Gate: every rule but the protected paths.
 /// </param>
-internal sealed record GateJob(JobKind? Kind, bool Ui, bool Merge, bool Manual = false);
+/// <param name="ProtectedFiles">
+///   The protected files intake listed (<c>protectedFiles</c>), the only ones a Workshop job may change; none when left
+///   out.
+/// </param>
+internal sealed record GateJob(
+	JobKind? Kind, bool Ui, bool Merge, bool Manual = false, IReadOnlyList<string>? ProtectedFiles = null);

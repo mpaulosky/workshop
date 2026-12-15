@@ -68,8 +68,8 @@ The Gate with the Checks' slow tier, run just before a Job merges.
 _Avoid_: Final check, slow gate
 
 **Manual track**:
-How a Job a person builds goes through the Pipeline, for work only a person may do, such as a change to protected
-paths. `/workshop manual <issue>` starts it and parks it at Build for the person, and `/workshop manual <issue> ready`
+How a Job a person builds goes through the Pipeline, for work a person wants to write by hand.
+`/workshop manual <issue>` starts it and parks it at Build for the person, and `/workshop manual <issue> ready`
 hands it back for the Gate, Review and Approve. Only a person's go-ahead merges it.
 _Avoid_: Manual run (the label, `manual-run`, marks its issue), by hand
 

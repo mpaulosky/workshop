@@ -153,10 +153,15 @@ What only a person does:
 
 ## Work only a person may do
 
-An issue that changes protected paths is still labelled `manual-run` and kept out of the queue, but it no longer leaves
-the Workshop: a person works it with `/workshop manual <n>`, which runs Intake and Spec, parks the job at Build in its
-own worktree, and after `/workshop manual <n> ready` runs the Manual Gate, the reviewers and the approver, and escalates
-it for the person's go-ahead. `factory/docs/workshop.md` ("The manual track") has the details.
+An issue that changes protected paths is labelled `workshop` like any other when its author is an owner, member or
+collaborator and its body names each protected file exactly. The builder changes them, the Gate holds the push, and a
+person reviews the diff and gives the go-ahead before anything reaches GitHub (`factory/docs/workshop.md`, "Protected
+paths").
+
+Work a person wants to write by hand is labelled `manual-run` and kept out of the queue, but it doesn't leave the
+Workshop: a person works it with `/workshop manual <n>`, which runs Intake and Spec, parks the job at Build in its own
+worktree, and after `/workshop manual <n> ready` runs the Manual Gate, the reviewers and the approver, and escalates it
+for the person's go-ahead. `factory/docs/workshop.md` ("The manual track") has the details.
 
 The seeded `factory/config.json` lists `manual-run` in `labels.exclusive`, so `/workshop run` skips such an issue even
 when it also carries `workshop`. A repository applied before that keeps its own `config.json`: add it there by hand.

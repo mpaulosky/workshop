@@ -19,7 +19,9 @@ namespace Workshop.Config;
 /// <param name="Concurrency">How many jobs may be active at once.</param>
 /// <param name="MaxBuildRounds">How many build rounds a job gets before a person is asked.</param>
 /// <param name="Labels">The issue labels.</param>
-/// <param name="ProtectedPaths">Globs of the paths no job may change.</param>
+/// <param name="ProtectedPaths">
+///   Globs of the paths a job changes only when intake names the file, and then only after a person's review.
+/// </param>
 /// <param name="HumanPaths">
 ///   Globs of the paths whose change a person decides on: a job that changes one is escalated at Approve.
 /// </param>

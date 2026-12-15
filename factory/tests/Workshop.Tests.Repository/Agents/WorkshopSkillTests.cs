@@ -334,6 +334,119 @@ public sealed class WorkshopSkillTests
 			.And.Contain("A usage error (exit 2) is reported as one, not as `NONE`, and stops the retro.");
 	}
 
+	// Intake trusts only GitHub's author_association, and the Gate trusts intake's protectedFiles, so the orchestrator
+	// hands intake the author and checks the list itself before saving it.
+	[Fact]
+	public void Body_Intake_PassesTheAuthorAndChecksProtectedFiles()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string intake = Between(skill, "### 2. Intake", "### 3. Spec");
+
+		// Assert
+		intake.Should().Contain("`Opened by <login>, author_association <value>`")
+			.And.Contain("Check `protectedFiles` yourself")
+			.And.Contain("each entry must appear in the issue body as written");
+	}
+
+	// The queue no longer sends protected work around the Workshop: intake judges it.
+	[Fact]
+	public void Body_PickingAJob_DoesntSkipAnIssueForItsProtectedPaths()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string pick = Between(skill, "### 1. Pick the job", "### 2. Intake");
+
+		// Assert
+		pick.Should().Contain("An issue that names protected paths isn't skipped: intake judges it.")
+			.And.NotContain("skipped because its title or body names a protected path");
+	}
+
+	// A held push opens no pull request, and a builder that strays into an unnamed protected file twice goes to a person.
+	[Fact]
+	public void Body_Gate_HeldPushOpensNoPullRequestAndARepeatedProtectedPathEscalates()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string gate = Between(skill, "### 5. Gate and push", "### 6. Review");
+
+		// Assert
+		gate.Should().Contain("`PASS` then `HELD`").And.Contain("so open no pull request");
+		gate.Should().Contain("was for it too").And.Contain("\"gate failed again: Gate.ProtectedPath\"");
+	}
+
+	// A person reads a held job's change, with every review, before anything reaches GitHub; the issue gets no diff.
+	[Fact]
+	public void Body_Review_EscalatesAHeldJobForAPerson()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = Between(skill, "### 6. Review", "### 7. Approve");
+
+		// Assert
+		review.Should().Contain("A held job is reviewed on this local diff alone")
+			.And.Contain("so always on a held job")
+			.And.Contain("`job.cs move <n> escalated --note \"protected paths: held for a person\"`")
+			.And.Contain("with no diff, since the change isn't public yet");
+	}
+
+	// The go-ahead on a held job pushes the head the person read, as it is, pull request or not, then the job goes
+	// through step 7.1, so humanPaths still escalate and the approver still answers.
+	[Fact]
+	public void Body_GoAheadOnAHeldJob_ReleasesTheHeadThePersonSaw()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string goAhead = Between(skill, "**A go-ahead on a held job**", "### A go-ahead that holds");
+		string generic = Between(skill, "**A go-ahead on an escalated job**", "**A go-ahead on a held job**");
+
+		// Assert
+		goAhead.Should().Contain("(`gate.json` has `held`, whether a pull request is open or not)")
+			.And.Contain("`<head>` is `gate.json`'s `head`").And.Contain("`gate.cs <n> --release`")
+			.And.Contain("when the branch has none, and go on from step 7.1");
+		generic.Should().Contain("A held job takes the next bullet instead.");
+	}
+
+	// Right after a held job's release, the go-ahead covers only the protected changes: the approver still answers.
+	[Fact]
+	public void Body_Approve_AReleasedHeldJobStillMeetsTheApprover()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string approve = Between(skill, "### 7. Approve and merge", "2. `changes`");
+
+		// Assert
+		approve.Should().Contain("a go-ahead on a held job that was just released covers only the protected changes")
+			.And.Contain("A person gave the go-ahead on the protected changes gate.json lists as protectedChanged.");
+	}
+
+	// A merge gate that holds pushed nothing, so merging then would merge the old head: a person reads it instead.
+	[Fact]
+	public void Body_MergeGate_HeldEscalatesInsteadOfMerging()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string mergeGate = Between(skill, "2. `gate.cs <n> --merge --push`", "3. `job.cs merge <n>`");
+
+		// Assert
+		mergeGate.Should().Contain("`PASS` then `HELD`").And.Contain("don't run `job.cs merge`")
+			.And.Contain("escalate as in step 6.8");
+	}
+
 	private static string ReadSkill()
 	{
 		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));

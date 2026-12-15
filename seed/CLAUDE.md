@@ -44,8 +44,8 @@ dotnet run factory/bin/dashboard.cs -- --serve --open   # the board of jobs, in 
 ## Git workflow
 
 - Every change starts from an issue. Branches are `feature/{issue}-{slug}` or `fix/{issue}-{slug}`.
-- A person changes the protected paths (`protectedPaths` in `factory/config.json`). When filing an issue, split that
-  work into its own issue, labelled `manual-run` and without `workshop`, and work it with `/workshop manual <n>`. A
-  reapply of the Workshop is the exception: it's worked outside the manual track (`factory/docs/workshop.md`).
+- A Workshop job changes a protected path (`protectedPaths` in `factory/config.json`) only when an owner, member or
+  collaborator names the file in the issue body, and a person reads the diff before anything is pushed
+  (`factory/triage.md`). A reapply of the Workshop is worked outside the pipeline (`factory/docs/workshop.md`).
 - Pull requests target `main` and include tests for what they change.
 - Commit subjects are `<type>(<scope>): <Summary>`, for example `feat(orders): Add Order search`.

@@ -189,7 +189,24 @@ public sealed class JobFoldersTests : IDisposable
 		Outcome<Intake> outcome = Folders.For(42).ReadIntake();
 
 		// Assert
-		outcome.Value.Should().BeEquivalentTo(new Intake(JobKind.Refactor, Risk.High, [Surface.Ui, Surface.Security]));
+		outcome.Value.Should().BeEquivalentTo(new Intake(JobKind.Refactor, Risk.High, [Surface.Ui, Surface.Security], []));
+	}
+
+	// The Gate lets a Workshop job change only the protected files intake listed, so a blank entry must allow nothing.
+	[Fact]
+	public void ReadIntake_ProtectedFiles_ReadsTheExactPathsAndDropsBlankOnes()
+	{
+		// Arrange
+		WriteFile("intake.json", """
+			{ "kind": "change", "risk": "high", "surfaces": [],
+			  "protectedFiles": [".github/workflows/ci.yml", "", null, "global.json"] }
+			""");
+
+		// Act
+		Intake intake = Folders.For(42).ReadIntake().Value!;
+
+		// Assert
+		intake.ProtectedFiles.Should().Equal(".github/workflows/ci.yml", "global.json");
 	}
 
 	[Theory]

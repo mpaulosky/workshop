@@ -45,8 +45,7 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 					issue.Number,
 					Clean(issue.Title),
 					issue.Dependencies?.BlockedBy > 0,
-					[.. (issue.Labels ?? []).Select(label => label.Name)],
-					issue.Body))]);
+					[.. (issue.Labels ?? []).Select(label => label.Name)]))]);
 	}
 
 	/// <inheritdoc />

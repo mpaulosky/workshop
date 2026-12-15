@@ -44,6 +44,26 @@ public sealed class GateCliTests : IDisposable
 			_error);
 	}
 
+	// A CLI over a branch that changes factory/ci.yml, a protected file, with its tests first.
+	private GateCli WithBranch()
+	{
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		Directory.CreateDirectory(JobFolder);
+		IBranchChanges branches = Substitute.For<IBranchChanges>();
+		BranchChanges changes = new(
+			Head,
+			Head,
+			Clean: true,
+			GitDiff.ParseNameStatus("M\0factory/ci.yml\0"),
+			[new BranchCommit("c1", ["factory/ci.yml"])],
+			[]);
+		branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<BranchChanges>.Ok(changes));
+		return new GateCli(
+			new Gate(_git, branches, _checks, ["factory/**"], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon)),
+			_output,
+			_error);
+	}
+
 	private string JobFolder => Path.Combine(_root.Path, "factory", "jobs", "42");
 
 	private string BaselinePath => Path.Combine(_root.Path, "factory", "jobs", "main-tests.json");
@@ -194,6 +214,67 @@ public sealed class GateCliTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(checkArgs => checkArgs.Contains("--merge")), Arg.Any<CancellationToken>());
 	}
 
+	[Fact]
+	public async Task RunAsync_PushHeldForProtectedChanges_PrintsHeldAndExitsZero()
+	{
+		// Arrange
+		GateCli cli = WithBranch();
+		JobFolders folders = new(_root.Path);
+		folders.WriteBaseline(new TestBaseline(Head, 5));
+		folders.For(42).WriteJob(Job.Start(42, "Pin the CI image"));
+		await File.WriteAllTextAsync(
+			Path.Combine(JobFolder, "intake.json"),
+			"""{ "kind": "change", "protectedFiles": ["factory/ci.yml"] }""",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await cli.RunAsync(["42", "--push"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"PASS 42 at {Head}{Environment.NewLine}HELD 42{Environment.NewLine}");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task RunAsync_ReleaseAfterAGoAhead_PushesTheApprovedHead()
+	{
+		// Arrange
+		GateCli cli = WithBranch();
+		JobFolder folder = new JobFolders(_root.Path).For(42);
+		Job started = Job.Start(42, "Pin the CI image");
+		JobEvent given = new(
+			JobStage.Escalated, JobStage.Approve, FixedTime.Noon, null, GoAhead: Head, ProtectedPatch: "p1");
+		folder.WriteJob(started with { Stage = JobStage.Approve, History = [.. started.History, given] });
+		folder.WriteGate(
+			new GateReport(42, Head, true, FixedTime.Noon, [], [], ["factory/ci.yml"], Held: true), "log", null);
+
+		// Act
+		int exitCode = await cli.RunAsync(["42", "--release"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"PUSHED 42 at {Head}{Environment.NewLine}");
+		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task RunAsync_ReleaseWithNoGoAhead_ExitsOneWithItsError()
+	{
+		// Arrange
+		GateCli cli = WithBranch();
+		new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Pin the CI image"));
+
+		// Act
+		int exitCode = await cli.RunAsync(["42", "--release"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("Gate.NoGoAhead: ");
+		_output.ToString().Should().BeEmpty();
+	}
+
 	[Theory]
 	[InlineData()]
 	[InlineData("x")]
@@ -203,6 +284,9 @@ public sealed class GateCliTests : IDisposable
 	[InlineData("--baseline", "42")]
 	[InlineData("42", "--push", "--merge")]
 	[InlineData("42", "--merge", "--merge")]
+	[InlineData("42", "--release", "--push")]
+	[InlineData("--release", "42")]
+	[InlineData("x", "--release")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange

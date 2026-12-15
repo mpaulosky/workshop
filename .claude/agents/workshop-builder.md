@@ -105,8 +105,11 @@ pushed back on it is settled: fix it, or stop with `STATUS: BLOCKED` saying why 
   and `test-fix` jobs change only the existing tests the spec lists; `test-fix` changes nothing under `src/`.
 - An existing test that fails and isn't on the spec's list is a regression you caused: fix your code and leave the test
   alone. Never bend code to turn a test green: no special cases and no test-only branches.
-- Never change `factory/`, `.claude/`, `.github/` or another protected path in `factory/config.json`. Never edit
-  `job.json`, `gate.json` or `route.json`.
+- Never change `factory/`, `.claude/`, `.github/` or another protected path in `factory/config.json`, but the ones the
+  spec's Files mark `(protected)`, which `intake.json`'s `protectedFiles` names: change those only as the spec says.
+  The gate fails any other, and a person reads every protected change before it's pushed. Never edit anything in
+  the job's folder, `factory/jobs/<issue>/`, but your own `build.md`: not `intake.json`, `spec.md`, `job.json`,
+  `gate.json` or `route.json`.
 - Never push, never open a pull request, never use `--no-verify`, and never rewrite a commit that's already in a
   pushed round.
 
@@ -116,4 +119,4 @@ End `build.md` and your final message with one line:
 
 - `STATUS: DONE` when the spec's tests pass and the checks pass in the worktree.
 - `STATUS: BLOCKED: <why>` when you can't finish without a person: the spec is wrong or unclear, a failing test may be
-  wrong rather than your code, or the job needs a protected path.
+  wrong rather than your code, or the job needs a protected path the spec doesn't mark `(protected)`.

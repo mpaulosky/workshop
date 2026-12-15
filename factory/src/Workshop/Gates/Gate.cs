@@ -24,7 +24,10 @@ namespace Workshop.Gates;
 /// <param name="git">Runs <c>git</c> for the baseline and the push.</param>
 /// <param name="branches">Reads what a job's branch changed, which every rule judges.</param>
 /// <param name="checks">Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to.</param>
-/// <param name="protectedPaths">The patterns no job may change.</param>
+/// <param name="protectedPaths">
+///   The patterns a Workshop job may change only in the files intake's <c>protectedFiles</c> names, and only with a
+///   person's go-ahead before the push.
+/// </param>
 /// <param name="humanPaths">
 ///   The patterns whose change a person decides on, which the report lists without failing the job.
 /// </param>
@@ -37,7 +40,11 @@ namespace Workshop.Gates;
 /// </param>
 /// <param name="ownedFiles">
 ///   The folders and files the Workshop owns here (<see cref="OwnedFiles" />), whose lines the line rule leaves to the
-///   Workshop; none when left out.
+///   Workshop and which no Workshop job may change, even when intake lists them; none when left out.
+/// </param>
+/// <param name="protectedPatch">
+///   Reads the id of a branch's protected changes, which a person's go-ahead must still match for a push with them to
+///   go ahead; with none, every such push is held.
 /// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
@@ -49,7 +56,8 @@ public sealed partial class Gate(
 	TimeProvider time,
 	GateSettings? settings = null,
 	IReadOnlyList<string>? uiPaths = null,
-	IReadOnlyList<string>? ownedFiles = null)
+	IReadOnlyList<string>? ownedFiles = null,
+	IProtectedPatch? protectedPatch = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
@@ -91,20 +99,27 @@ public sealed partial class Gate(
 		TestBaseline? baseline = folders.ReadBaseline().Value;
 		// A job.json that's missing or can't be read is held to the Gate, never the Manual Gate's laxer rule.
 		bool manual = folder.ReadJob().Value?.Track == JobTrack.Manual;
-		GateJob job = new(intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual);
+		IReadOnlyList<string> protectedFiles = intake.Value?.ProtectedFiles ?? [];
+		GateJob job = new(
+			intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles);
 		Outcome<GateResult> judged = await JudgeAsync(folder.Worktree, baseline, job, cancellationToken).ConfigureAwait(false);
 		if (judged.Value is not GateResult result)
 		{
 			return Outcome<GateRun>.Fail(judged.ErrorCode ?? "Gate.Unknown", judged.Message ?? string.Empty);
 		}
 
+		// A Workshop job's protected changes are pushed only once a person has seen them: CI runs the branch's own
+		// workflows with the repository's secrets. A go-ahead whose protected changes still match lets the push go on.
+		bool held = push && result.Passed && !manual && result.ProtectedChanged.Count > 0
+			&& !await GoAheadCoversAsync(folder, result.Head, protectedFiles, cancellationToken).ConfigureAwait(false);
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
-				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths),
+				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held),
 			result.Log,
 			folder.ReadChecksSummary());
-		GateRun run = new(issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null);
-		if (!push || !result.Passed)
+		GateRun run = new(
+			issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null, held);
+		if (!push || !result.Passed || held)
 		{
 			return Outcome<GateRun>.Ok(run);
 		}
@@ -113,6 +128,61 @@ public sealed partial class Gate(
 		return Outcome<GateRun>.Ok(pushed.ErrorCode is null
 			? run with { Pushed = true }
 			: run with { ErrorCode = pushed.ErrorCode, Message = pushed.Message });
+	}
+
+	/// <summary>
+	///   Pushes a held job once a person gave it the go-ahead, as it is and without judging it again: the commit the Gate
+	///   passed, the person saw and the go-ahead names must be the worktree's head, with nothing uncommitted.
+	/// </summary>
+	/// <param name="issue">The job's issue number.</param>
+	/// <param name="cancellationToken">Stops the push.</param>
+	/// <returns>
+	///   The pushed run, or <c>Gate.NoWorktree</c>; <c>Gate.NoGoAhead</c> when no go-ahead on protected changes holds;
+	///   <c>Gate.NotPassed</c> when <c>gate.json</c> didn't pass that head; <c>Gate.HeadMoved</c> when the worktree
+	///   isn't clean at it; <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
+	/// </returns>
+	public async Task<Outcome<GateRun>> ReleaseAsync(int issue, CancellationToken cancellationToken)
+	{
+		JobFolder folder = folders.For(issue);
+		if (!Directory.Exists(folder.Worktree))
+		{
+			return Outcome<GateRun>.Fail("Gate.NoWorktree", $"There's no worktree at {folder.Worktree}.");
+		}
+
+		Job? job = folder.ReadJob().Value;
+		if (job?.Track != JobTrack.Workshop || job.GoAhead is not { GoAhead: string head, ProtectedPatch: not null })
+		{
+			return Outcome<GateRun>.Fail(
+				"Gate.NoGoAhead",
+				$"Job #{issue} has no go-ahead on protected changes; a person gives one with "
+				+ $"job.cs move {issue} approve --go-ahead <head>.");
+		}
+
+		GateReport? report = folder.ReadGate().Value;
+		if (report is not { Passed: true } || report.Head != head)
+		{
+			return Outcome<GateRun>.Fail(
+				"Gate.NotPassed", $"gate.json doesn't pass {head}, the go-ahead's head; run gate.cs {issue} --push instead.");
+		}
+
+		Outcome<BranchChanges> read = await branches.ReadAsync(folder.Worktree, cancellationToken).ConfigureAwait(false);
+		if (read.Value is not BranchChanges branch)
+		{
+			return Outcome<GateRun>.Fail("Gate.GitFailed", read.Message ?? string.Empty);
+		}
+
+		if (!branch.Clean || branch.Head != head)
+		{
+			return Outcome<GateRun>.Fail(
+				"Gate.HeadMoved",
+				$"The worktree isn't clean at {head}, the head the person approved; it's at {branch.Head}.");
+		}
+
+		GateRun run = new(issue, head, [], 0, Pushed: false, ErrorCode: null, Message: null);
+		Outcome<bool> pushed = await PushAsync(folder.Worktree, cancellationToken).ConfigureAwait(false);
+		return pushed.ErrorCode is null
+			? Outcome<GateRun>.Ok(run with { Pushed = true })
+			: Outcome<GateRun>.Fail(pushed.ErrorCode, pushed.Message ?? string.Empty);
 	}
 
 	/// <summary>
@@ -179,12 +249,19 @@ public sealed partial class Gate(
 		List<GateFailure> failures = [];
 		IReadOnlyList<ChangedFile> changed = branch.Changed;
 		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedPaths, changed.Select(file => file.Path));
-		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead.
-		IReadOnlyList<string> protectedChanged = job.Manual ? touched : [];
-		if (touched.Count > 0 && !job.Manual)
+		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead. A
+		// Workshop job may change the ones intake listed, exactly, and never a file the Workshop owns.
+		IReadOnlyList<string> protectedChanged = job.Manual
+			? touched
+			: [.. touched.Where(path =>
+				(job.ProtectedFiles ?? []).Contains(path, StringComparer.Ordinal) && !OwnedFiles.Contains(_owned, path))];
+		string[] refused = [.. touched.Except(protectedChanged, StringComparer.Ordinal)];
+		if (refused.Length > 0)
 		{
 			failures.Add(new GateFailure(
-				"Gate.ProtectedPath", $"The job changed protected paths: {string.Join(", ", touched)}."));
+				"Gate.ProtectedPath",
+				"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: "
+				+ $"{string.Join(", ", refused)}."));
 		}
 
 		if (CheckKind(kind, changed) is GateFailure kindViolation)
@@ -264,14 +341,64 @@ public sealed partial class Gate(
 				"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode} on main; fix main first.");
 	}
 
+	// Whether a go-ahead still holds for these protected changes: one a person gave on them, whose patch id the head's
+	// protected changes still have. Anything it can't read holds the push.
+	private async Task<bool> GoAheadCoversAsync(
+		JobFolder folder, string head, IReadOnlyList<string> protectedFiles, CancellationToken cancellationToken)
+	{
+		if (protectedPatch is null || folder.ReadJob().Value?.GoAhead?.ProtectedPatch is not string approved)
+		{
+			return false;
+		}
+
+		Outcome<string> current = await protectedPatch.ReadAsync(folder.Worktree, head, protectedFiles, cancellationToken)
+			.ConfigureAwait(false);
+		return current.Value is string patch && patch.Length > 0 && patch == approved;
+	}
+
 	// Call it only after the gate passed at the same head. The gate has just run the main checkout's checks.sh on that
 	// commit, so the pre-push hook would only run them again. It also refuses a push when any branch moved during its
-	// run, which another job's builder committing does.
+	// run, which another job's builder committing does. Git still runs other hooks on a push, so it runs the main
+	// checkout's: a relative core.hooksPath would otherwise name the branch's own hooks in its worktree.
 	private async Task<Outcome<bool>> PushAsync(string worktree, CancellationToken cancellationToken)
 	{
-		CommandResult push = await GitAsync(worktree, ["push", "--no-verify", "-u", "origin", "HEAD"], cancellationToken)
-			.ConfigureAwait(false);
+		Outcome<string> hooks = await ReadHooksFolderAsync(cancellationToken).ConfigureAwait(false);
+		if (hooks.Value is not string hooksFolder)
+		{
+			return Outcome<bool>.Fail(hooks.ErrorCode ?? "Gate.GitFailed", hooks.Message ?? string.Empty);
+		}
+
+		CommandResult push = await git.RunAsync(
+			["-C", worktree, "-c", $"core.hooksPath={hooksFolder}", "push", "--no-verify", "-u", "origin", "HEAD"],
+			cancellationToken).ConfigureAwait(false);
 		return push.ExitCode == 0 ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("Gate.PushFailed", push.Error.Trim());
+	}
+
+	// The main checkout's hooks folder as an absolute path: its core.hooksPath read from the checkout's root, or git's
+	// own hooks folder when it sets none.
+	private async Task<Outcome<string>> ReadHooksFolderAsync(CancellationToken cancellationToken)
+	{
+		string root = folders.RepositoryRoot;
+		// --type=path expands a leading ~, as git does for the setting itself.
+		CommandResult configured = await GitAsync(
+			root, ["config", "--type=path", "--get", "core.hooksPath"], cancellationToken).ConfigureAwait(false);
+		string value = configured.Output.Trim();
+		if (configured.ExitCode == 0 && value.Length > 0)
+		{
+			return Outcome<string>.Ok(Path.GetFullPath(value, root));
+		}
+
+		// git config exits 1 for a key that isn't set; anything else is an error.
+		if (configured.ExitCode is not (0 or 1))
+		{
+			return Outcome<string>.Fail("Gate.GitFailed", configured.Error.Trim());
+		}
+
+		CommandResult common = await GitAsync(
+			root, ["rev-parse", "--path-format=absolute", "--git-common-dir"], cancellationToken).ConfigureAwait(false);
+		return common.ExitCode == 0 && common.Output.Trim().Length > 0
+			? Outcome<string>.Ok(Path.Combine(common.Output.Trim(), "hooks"))
+			: Outcome<string>.Fail("Gate.GitFailed", common.Error.Trim());
 	}
 
 	// Microsoft.Testing.Platform ends each test project's run with a summary holding "total: <n>".

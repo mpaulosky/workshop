@@ -137,8 +137,10 @@ public sealed class JobFolder
 			surfaces!.Add(surface); // Set above whenever the file lists surfaces.
 		}
 
+		// A blank entry names no file, so it allows none.
+		string[] protectedFiles = [.. (file.ProtectedFiles ?? []).OfType<string>().Where(path => path.Length > 0)];
 		return Outcome<Intake>.Ok(new Intake(
-			JobKinds.Parse(file.Kind), TryParse(file.Risk, out Risk risk) ? risk : null, surfaces));
+			JobKinds.Parse(file.Kind), TryParse(file.Risk, out Risk risk) ? risk : null, surfaces, protectedFiles));
 	}
 
 	/// <summary>

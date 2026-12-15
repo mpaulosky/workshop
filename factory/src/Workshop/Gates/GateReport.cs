@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using System.Text.Json.Serialization;
+
 namespace Workshop.Gates;
 
 /// <summary>
@@ -22,9 +24,9 @@ namespace Workshop.Gates;
 ///   no file does, and <see langword="null" /> in a report written before the Gate listed them.
 /// </param>
 /// <param name="ProtectedChanged">
-///   The protected paths a manual job changed, which the Manual Gate lists instead of failing it; none on a
-///   <see cref="Jobs.JobTrack.Workshop" /> job, whose Gate fails them, and <see langword="null" /> in a report written
-///   before the Gate listed them.
+///   The protected paths a manual job changed, which the Manual Gate lists instead of failing it, or on a
+///   <see cref="Jobs.JobTrack.Workshop" /> job the ones intake's <c>protectedFiles</c> names, which hold its push for a
+///   person; <see langword="null" /> in a report written before the Gate listed them.
 /// </param>
 /// <param name="FlakyTests">
 ///   The tests that failed and then passed when <c>checks.sh</c> reran them, as <c>Project: Class.Method</c>, which
@@ -35,6 +37,10 @@ namespace Workshop.Gates;
 ///   The changed files that match <c>uiPaths</c> in <c>factory/config.json</c>, which add the UX and UI reviewers; none
 ///   when no file does, and <see langword="null" /> in a report written before the Gate listed them.
 /// </param>
+/// <param name="Held">
+///   Whether the Gate passed a Workshop job with <paramref name="ProtectedChanged" /> and, asked to push, held the push
+///   for a person's go-ahead instead.
+/// </param>
 public sealed record GateReport(
 	int Issue,
 	string Head,
@@ -44,4 +50,5 @@ public sealed record GateReport(
 	IReadOnlyList<string>? HumanPaths,
 	IReadOnlyList<string>? ProtectedChanged = null,
 	IReadOnlyList<string>? FlakyTests = null,
-	IReadOnlyList<string>? UiPaths = null);
+	IReadOnlyList<string>? UiPaths = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Held = false);

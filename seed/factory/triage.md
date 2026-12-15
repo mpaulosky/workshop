@@ -4,15 +4,22 @@ Followed by `/triage` and by the Workshop when it files an issue.
 
 ## Rules
 
-- **Protected paths** (`protectedPaths` in `factory/config.json`): a person does that work, as a manual job they
-  start with `/workshop manual <n>`. Its issue is labelled `manual-run`, without `workshop`. List every file the work would change, including tests, docs and agent
-  instructions; when only some are protected, file one issue per side, and each body names the other.
+- **Files:** an issue lists every file and folder it targets, and what changes in each. Folders are fine for
+  unprotected work; every protected path (`protectedPaths` in `factory/config.json`) is an exact file, new ones
+  included, and marked as protected.
+- **Protected paths:** an issue that names protected files is labelled `workshop` like any other, and isn't split or
+  sent to `manual-run`, as long as its author is an owner, member or collaborator. The builder changes them, and a
+  person reads the diff before anything is pushed. Only the issue body names protected files: a comment can't add
+  one, so a trusted person edits the body or files a new issue.
+- **Human paths** (`humanPaths` in `factory/config.json`): when the work changes one of these sign-in, access or
+  settings files, the issue body says so, since the job will stop at Approve for a person.
+- **`manual-run`** stays for work a person wants to write by hand, as a manual job they start with
+  `/workshop manual <n>`, labelled `manual-run` without `workshop`. No path requires it.
 - **Order:** an issue is blocked when its work can't be built or checked until another open issue merges, as with the
   two sides of a split. Record it as GitHub's "blocked by" relationship: the queue reads nothing else.
-- **`workshop`** leads to code being built and merged, so only a person decides to add it. It never goes on an issue
-  that lists a protected file, even when a person asks: intake must reject that Job, and an issue gets only one Job,
-  so the issue would have to be filed again. Say so, and offer `manual-run` (a manual job) when every file is
-  protected, or a split when only some are.
+- **`workshop`** leads to code being built and merged, so only a person decides to add it.
+
+<!-- Rules only this repository follows go below. -->
 
 ## Commands
 
