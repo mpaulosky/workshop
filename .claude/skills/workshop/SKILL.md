@@ -103,7 +103,8 @@ last thing the person reads is what they're asked. Their answer counts only from
    It counts `origin/main` in a temporary worktree of its own, `.worktrees/main-tests`, with the main checkout's
    `checks.sh`, so it refuses that checkout when a tracked file differs from `origin/main` (`Gate.NotOnMain`) or an
    untracked one isn't empty (`Gate.DirtyWorktree`): stop and ask, as in step 0.1. On `Gate.ChecksFailed`, `main`
-   fails its own checks: stop and tell the person.
+   fails its own checks: stop and tell the person. On `Gate.BaselineBusy`, another count is running: wait for it, then
+   read `main-tests.json` again.
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
    for the whole run. It serves `http://127.0.0.1:<port>/`, the `dashboard.port` in `factory/config.json`, and opens it
    in the default browser, where it reloads every 5 seconds, so each `job.cs move` moves the job's card and each saved

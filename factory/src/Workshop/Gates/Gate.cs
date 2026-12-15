@@ -334,12 +334,41 @@ public sealed partial class Gate(
 			return Outcome<TestBaseline>.Fail(unlike.Code, unlike.Message);
 		}
 
-		string worktree = folders.BaselineWorktree;
-		// A count stopped before its clean-up leaves the worktree behind; --force replaces one git still lists but whose
-		// folder is gone.
-		if (Directory.Exists(worktree))
+		// The worktree has one fixed path, so one count at a time: the lock goes when its process does.
+		using FileStream? held = HoldBaselineLock();
+		if (held is null)
 		{
-			await RemoveWorktreeAsync(root, worktree, cancellationToken).ConfigureAwait(false);
+			return Outcome<TestBaseline>.Fail(
+				"Gate.BaselineBusy", "Another gate.cs --baseline is counting main's tests; wait for it to finish.");
+		}
+
+		return await CountInWorktreeAsync(root, head, cancellationToken).ConfigureAwait(false);
+	}
+
+	// Opens the baseline's lock for this process alone, or answers null while another count holds it.
+	private FileStream? HoldBaselineLock()
+	{
+		Directory.CreateDirectory(folders.Root);
+		try
+		{
+			return new FileStream(folders.BaselineLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+		}
+		catch (IOException)
+		{
+			return null;
+		}
+	}
+
+	private async Task<Outcome<TestBaseline>> CountInWorktreeAsync(
+		string root, string head, CancellationToken cancellationToken)
+	{
+		string worktree = folders.BaselineWorktree;
+		// A process killed mid-count leaves the worktree behind, or a folder git no longer knows; either goes first.
+		// --force on the add replaces one git still lists whose folder is gone.
+		if (Directory.Exists(worktree) && !await RemoveWorktreeAsync(root, worktree).ConfigureAwait(false))
+		{
+			return Outcome<TestBaseline>.Fail(
+				"Gate.GitFailed", $"Couldn't remove what an earlier count left at {worktree}; remove it, then count again.");
 		}
 
 		CommandResult added = await GitAsync(
@@ -360,9 +389,31 @@ public sealed partial class Gate(
 		}
 		finally
 		{
-			// Removed even when the run is stopped; one left behind is removed by the next count.
-			await RemoveWorktreeAsync(root, worktree, CancellationToken.None).ConfigureAwait(false);
+			// Removed when the checks fail or the run is stopped too; what this leaves, the next count removes.
+			await RemoveWorktreeAsync(root, worktree).ConfigureAwait(false);
 		}
+	}
+
+	// Removes the worktree, even a locked one, then any folder left there that git no longer knows, and git's record of
+	// it. Answers whether the path is clear. It never stops partway, as it runs after a stopped count too.
+	private async Task<bool> RemoveWorktreeAsync(string root, string worktree)
+	{
+		await GitAsync(root, ["worktree", "remove", "--force", "--force", worktree], CancellationToken.None)
+			.ConfigureAwait(false);
+		try
+		{
+			if (Directory.Exists(worktree))
+			{
+				Directory.Delete(worktree, recursive: true);
+			}
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return false;
+		}
+
+		await GitAsync(root, ["worktree", "prune"], CancellationToken.None).ConfigureAwait(false);
+		return true;
 	}
 
 	// The count runs the main checkout's own checks.sh, which builds with what's beside it, so that checkout must hold
@@ -407,11 +458,6 @@ public sealed partial class Gate(
 	{
 		FileInfo file = new(path);
 		return file.LinkTarget is string target ? target == "/dev/null" : file.Exists && file.Length == 0;
-	}
-
-	private Task<CommandResult> RemoveWorktreeAsync(string root, string worktree, CancellationToken cancellationToken)
-	{
-		return GitAsync(root, ["worktree", "remove", "--force", worktree], cancellationToken);
 	}
 
 	// Whether a go-ahead still holds for these protected changes: one a person gave on them, whose patch id the head's

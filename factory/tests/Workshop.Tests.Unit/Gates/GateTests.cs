@@ -607,6 +607,7 @@ public sealed class GateTests : IDisposable
 			_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("add")), Arg.Any<CancellationToken>());
 			_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 			_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("remove")), Arg.Any<CancellationToken>());
+			_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("prune")), Arg.Any<CancellationToken>());
 		});
 	}
 

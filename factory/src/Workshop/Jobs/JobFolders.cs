@@ -45,6 +45,12 @@ public sealed class JobFolders(string repositoryRoot)
 	public string BaselineWorktree => Path.Combine(WorktreesFolder, "main-tests");
 
 	/// <summary>
+	///   Gets the lock <c>gate.cs --baseline</c> holds while it counts, so a second count can't remove the first one's
+	///   worktree.
+	/// </summary>
+	public string BaselineLockPath => Path.Combine(Root, "main-tests.lock");
+
+	/// <summary>
 	///   Gets the path of the board <c>dashboard.cs</c> writes.
 	/// </summary>
 	public string DashboardPath => Path.Combine(Root, "dashboard.html");
