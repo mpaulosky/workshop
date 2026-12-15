@@ -40,7 +40,7 @@ public sealed class JobFolders(string repositoryRoot)
 
 	/// <summary>
 	///   Gets the temporary worktree at <c>origin/main</c> where <c>gate.cs --baseline</c> counts its tests,
-	///   <c>.worktrees/main-tests</c>, apart from any job's.
+	///   <c>.worktrees/main-tests</c>: a name no job's worktree, named by its issue number, can take.
 	/// </summary>
 	public string BaselineWorktree => Path.Combine(WorktreesFolder, "main-tests");
 

@@ -73,16 +73,17 @@ last thing the person reads is what they're asked. Their answer counts only from
   Suggest the one the evidence supports: a go-ahead when the gate passed and only a person's call is left (`humanPaths`,
   protected changes, a manual job the approver approved), changes when a finding needs code, a drop when the issue is
   replaced or no longer wanted.
-- **A dirty or diverged main checkout** (step 0.1, or a `git pull --ff-only` that fails): what's in the way: the
-  branch, the changes `git status --porcelain --untracked-files=no` lists, any untracked file the pull names, and the
-  commits `git log --oneline origin/main..HEAD` and `HEAD..origin/main` list. Then the options:
+- **A dirty or diverged main checkout** (step 0.1, a `git pull --ff-only` that fails, or `Gate.NotOnMain` or
+  `Gate.DirtyWorktree` from `gate.cs --baseline`): what's in the way: the branch, the files `git status --porcelain`
+  lists, leaving out the empty untracked ones, and the commits `git log --oneline origin/main..HEAD` and
+  `HEAD..origin/main` list. Then the options:
   - the person resets to `origin/main` themselves (`git switch main && git reset --hard origin/main`), losing the
     changes and commits listed. Never run it yourself;
-  - the person commits the changes, or moves them out of the checkout, then runs `/workshop run` again.
+  - the person commits the files, or moves them out of the checkout, then runs `/workshop run` again.
 
-  Untracked files alone never stop a run, so never ask about them: a sandbox's placeholders (empty files or
-  `/dev/null` links at names such as `.mcp.json`, `.bashrc` or `.claude/settings.json`) appear while any sandboxed
-  command runs, and every job and the test baseline work in worktrees of their own. Never delete, stage or ignore one.
+  Empty untracked files, and links to `/dev/null`, never stop a run, so never ask about them: they're the placeholders
+  a sandbox puts in while any sandboxed command runs, at names such as `.mcp.json`, `.bashrc` or
+  `.claude/settings.json`. Never delete, stage or ignore one.
 - **A refusal that stops the run** ("stop and tell the person"): the step, the refusal's code and message, what it
   means here, and what the person can do about it, with the option you suggest.
 
@@ -90,18 +91,19 @@ last thing the person reads is what they're asked. Their answer counts only from
 
 ### 0. Start
 
-1. `git status --porcelain --untracked-files=no` must be empty and the branch `main`; otherwise stop and ask the person
-   about the checkout ([Ask the person](#ask-the-person)). Untracked files don't count: a pull that would overwrite one
-   fails in step 0.2.
+1. The branch must be `main`, and `git status --porcelain --untracked-files=all` may list only untracked files that are
+   empty or links to `/dev/null`, a sandbox's placeholders; otherwise stop and ask the person about the checkout
+   ([Ask the person](#ask-the-person)).
 2. `git fetch origin main`, then `git pull --ff-only`; when the pull fails, the checkout has diverged: stop and ask, as
    in step 0.1. Then `dotnet run factory/bin/clean.cs`, which removes what merged
    pull requests left behind, including ones a person merged. It deletes only what GitHub says merged; a `KEPT` line
    isn't a failure, and you never delete a kept branch or worktree yourself.
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
-   It counts `origin/main` in a temporary worktree of its own, `.worktrees/main-tests`, whatever the main checkout
-   holds. When it refuses (`Gate.ChecksFailed`: `main` fails its own checks; `Gate.GitFailed`), stop and tell the
-   person ([Ask the person](#ask-the-person)).
+   It counts `origin/main` in a temporary worktree of its own, `.worktrees/main-tests`, with the main checkout's
+   `checks.sh`, so it refuses that checkout when a tracked file differs from `origin/main` (`Gate.NotOnMain`) or an
+   untracked one isn't empty (`Gate.DirtyWorktree`): stop and ask, as in step 0.1. On `Gate.ChecksFailed`, `main`
+   fails its own checks: stop and tell the person.
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
    for the whole run. It serves `http://127.0.0.1:<port>/`, the `dashboard.port` in `factory/config.json`, and opens it
    in the default browser, where it reloads every 5 seconds, so each `job.cs move` moves the job's card and each saved

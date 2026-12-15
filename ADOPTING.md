@@ -158,7 +158,7 @@ What only a person does:
 2. The doctor finds nothing missing but the test baseline, which comes after the merge: `dotnet run
    factory/bin/doctor.cs` in the target.
 3. Commit, push and open the pull request. Merge it by hand: every file in it is protected.
-4. After `git fetch`, `dotnet run factory/bin/gate.cs -- --baseline` records a test count above zero. Zero means
+4. On a clean `main`, `dotnet run factory/bin/gate.cs -- --baseline` records a test count above zero. Zero means
    `checks.sh` found no test projects in the solution. The doctor then finds nothing missing.
 5. `dotnet run factory/bin/job.cs -- list` and `job.cs -- queue` run without a refusal.
 6. File a small, low-risk issue (a test-fix or a refactor), `/triage <issue>` it, add `workshop`, then `/workshop run`.

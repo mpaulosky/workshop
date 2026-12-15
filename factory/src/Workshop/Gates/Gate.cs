@@ -214,11 +214,15 @@ public sealed partial class Gate(
 	/// <summary>
 	///   Counts the tests <c>checks.sh</c> runs on <c>origin/main</c>, in a temporary worktree of its own
 	///   (<see cref="JobFolders.BaselineWorktree" />), and records the count for the test-count rule of later jobs. The
-	///   main checkout's branch and files don't matter, so a sandbox's placeholders there never hold the count up. A
-	///   refused count keeps the earlier one.
+	///   main checkout's own <c>checks.sh</c> runs the count, so its files must be <c>origin/main</c>'s; its branch
+	///   doesn't matter, and empty untracked files, such as a sandbox's placeholders, are let through. A refused count
+	///   keeps the earlier one.
 	/// </summary>
 	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>The count, or <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.</returns>
+	/// <returns>
+	///   The count, or <c>Gate.NotOnMain</c> (a tracked file differs from <c>origin/main</c>), <c>Gate.DirtyWorktree</c>
+	///   (an untracked file with content), <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.
+	/// </returns>
 	public async Task<Outcome<TestBaseline>> BaselineAsync(CancellationToken cancellationToken)
 	{
 		Outcome<TestBaseline> counted = await CountMainAsync(cancellationToken).ConfigureAwait(false);
@@ -325,6 +329,11 @@ public sealed partial class Gate(
 		}
 
 		string head = main.Output.Trim();
+		if (await CheckLikeMainAsync(root, head, cancellationToken).ConfigureAwait(false) is { } unlike)
+		{
+			return Outcome<TestBaseline>.Fail(unlike.Code, unlike.Message);
+		}
+
 		string worktree = folders.BaselineWorktree;
 		// A count stopped before its clean-up leaves the worktree behind; --force replaces one git still lists but whose
 		// folder is gone.
@@ -354,6 +363,50 @@ public sealed partial class Gate(
 			// Removed even when the run is stopped; one left behind is removed by the next count.
 			await RemoveWorktreeAsync(root, worktree, CancellationToken.None).ConfigureAwait(false);
 		}
+	}
+
+	// The count runs the main checkout's own checks.sh, which builds with what's beside it, so that checkout must hold
+	// main's files: a tracked change, or an untracked file that could change a build (a Directory.Build.props or a
+	// nuget.config), refuses it. Only empty untracked files are let through, such as the placeholders a sandbox puts in.
+	private async Task<GateFailure?> CheckLikeMainAsync(string root, string head, CancellationToken cancellationToken)
+	{
+		CommandResult diff = await GitAsync(root, ["diff", "--quiet", head, "--"], cancellationToken).ConfigureAwait(false);
+		if (diff.ExitCode == 1)
+		{
+			return new GateFailure(
+				"Gate.NotOnMain",
+				"The main checkout's files differ from origin/main, and its checks.sh counts main's tests; commit or "
+				+ "stash the change, or switch to main and pull, first.");
+		}
+
+		if (diff.ExitCode != 0)
+		{
+			return new GateFailure("Gate.GitFailed", diff.Error.Trim());
+		}
+
+		CommandResult others = await GitAsync(
+				root, ["ls-files", "-z", "--others", "--exclude-standard"], cancellationToken)
+			.ConfigureAwait(false);
+		if (others.ExitCode != 0)
+		{
+			return new GateFailure("Gate.GitFailed", others.Error.Trim());
+		}
+
+		string[] untracked = [.. others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+			.Where(path => !IsEmptyFile(Path.Combine(root, path)))];
+		return untracked.Length == 0
+			? null
+			: new GateFailure(
+				"Gate.DirtyWorktree",
+				"The main checkout has untracked files with content, which could change how its checks build: "
+				+ $"{string.Join(", ", untracked)}. Commit them or move them out first.");
+	}
+
+	// An empty file, or a link to /dev/null.
+	private static bool IsEmptyFile(string path)
+	{
+		FileInfo file = new(path);
+		return file.LinkTarget is string target ? target == "/dev/null" : file.Exists && file.Length == 0;
 	}
 
 	private Task<CommandResult> RemoveWorktreeAsync(string root, string worktree, CancellationToken cancellationToken)
