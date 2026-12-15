@@ -68,6 +68,10 @@ jobs:
       # The release job's matrix: each of prs with the merge cadence; with the
       # milestone cadence the newest alone, whose Release includes the rest.
       matrix: ${{ steps.queue.outputs.matrix }}
+      # The closed milestones that hold the PRs a milestone's close releases,
+      # joined with ", ", for the Release's title: not the event's, which may
+      # hold none of them.
+      milestones: ${{ steps.queue.outputs.milestones }}
     steps:
       - name: Checkout main
         # zizmor: ignore[artipacked] release_queue.cs fetches main again with this read-only credential.
@@ -123,10 +127,16 @@ jobs:
             if [[ "$EVENT" == milestone ]]; then
               HELD=false
               OTHERS=()
+              CLOSED=()
               for PR in $(jq -r '.[]' <<< "$PRS"); do
-                PR_MILESTONE=$(gh api "repos/${REPOSITORY}/pulls/${PR}" --jq '.milestone.state // ""')
-                if [[ "$PR_MILESTONE" == closed ]]; then
+                # A closed milestone's title, on one line, or nothing.
+                CLOSED_TITLE=$(gh api "repos/${REPOSITORY}/pulls/${PR}" \
+                  --jq 'if .milestone.state == "closed" then .milestone.title | gsub("[\\r\\n]+"; " ") else "" end')
+                if [[ -n "$CLOSED_TITLE" ]]; then
                   HELD=true
+                  if ! grep -qxF -- "$CLOSED_TITLE" <<< "$(printf '%s\n' "${CLOSED[@]}")"; then
+                    CLOSED+=("$CLOSED_TITLE")
+                  fi
                 else
                   OTHERS+=("#${PR}")
                 fi
@@ -146,9 +156,17 @@ jobs:
             MATRIX="$PRS"
             echo "Releasing, in order: ${PRS}"
           fi
+          MILESTONES=""
+          if [[ ${#CLOSED[@]} -gt 0 && "$PRS" != '[]' ]]; then
+            MILESTONES="${CLOSED[0]}"
+            for TITLE in "${CLOSED[@]:1}"; do
+              MILESTONES+=", ${TITLE}"
+            done
+          fi
           {
             echo "prs=${PRS}"
             echo "matrix=${MATRIX}"
+            echo "milestones=${MILESTONES}"
           } >> "$GITHUB_OUTPUT"
 
   release:
@@ -415,7 +433,7 @@ jobs:
           BASE_VERSION: ${{ steps.version.outputs.base_version }}
           QUEUE_JSON: ${{ needs.plan.outputs.prs }}
           CADENCE: ${{ vars.RELEASE_CADENCE }}
-          MILESTONE: ${{ github.event.milestone.title }}
+          MILESTONE: ${{ needs.plan.outputs.milestones }}
         run: |
           # "Reserve release tag" already pushed the tag at the merge commit.
           EXTRA_NOTES=$(cat <<EOF

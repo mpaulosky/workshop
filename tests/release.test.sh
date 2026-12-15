@@ -95,35 +95,51 @@ jq -r "$4" <<<"${!var:-{\}}"
 SH
 chmod +x "$work/bin/dotnet" "$work/bin/gh"
 
-closed='{"milestone": {"number": 7, "state": "closed"}}'
-open_='{"milestone": {"number": 8, "state": "open"}}'
+closed='{"milestone": {"number": 7, "state": "closed", "title": "First milestone"}}'
+also_closed='{"milestone": {"number": 6, "state": "closed", "title": "Earlier, still owed"}}'
+open_='{"milestone": {"number": 8, "state": "open", "title": "Later"}}'
 
-# Prints the run's prs and matrix outputs, or "failed".
+# Prints the run's prs, matrix and milestones outputs, or "failed".
 plan() {
 	local output="$work/output"
 	: >"$output"
 	if env -i PATH="$work/bin:$PATH" GITHUB_OUTPUT="$output" REPOSITORY=o/r INPUT_PR_NUMBER= "$@" \
 		bash -e "$work/queue.sh" >"$work/plan.log" 2>&1; then
-		grep -E '^(prs|matrix)=' "$output" | tr '\n' ' '
+		grep -E '^(prs|matrix|milestones)=' "$output" | tr '\n' ' '
 	else
 		echo failed
 	fi
 }
 
-equals "with no cadence, a push releases each PR" "prs=[4,5] matrix=[4,5] " \
+equals "with no cadence, a push releases each PR" "prs=[4,5] matrix=[4,5] milestones= " \
 	"$(plan QUEUE='[4,5]' CADENCE= EVENT=push)"
-equals "with the milestone cadence, a run by hand releases every PR as one" "prs=[4,5] matrix=[5] " \
+equals "with the milestone cadence, a run by hand releases every PR as one" "prs=[4,5] matrix=[5] milestones= " \
 	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=workflow_dispatch)"
-equals "a milestone's close releases every PR as one when one is in a closed milestone" "prs=[4,5] matrix=[5] " \
+equals "a milestone's close releases every PR as one when one is in a closed milestone" \
+	"prs=[4,5] matrix=[5] milestones=First milestone " \
 	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=milestone PULL_4="$closed" PULL_5="$open_")"
 equals "a milestone's close warns of the PRs it releases without a closed milestone" \
 	"::warning::Also released, though their milestone is open or unset: #5." "$(grep '^::warning::' "$work/plan.log")"
-equals "a milestone's close releases nothing when no PR is in a closed milestone" "prs=[] matrix=[] " \
+# The close of Later, say, that replaced the pending run of First milestone's close: the Release is First milestone's.
+equals "a Release is named for the closed milestones that hold its PRs, not the event's" \
+	"prs=[3,4,5] matrix=[5] milestones=Earlier, still owed, First milestone " \
+	"$(plan QUEUE='[3,4,5]' CADENCE=milestone EVENT=milestone PULL_3="$also_closed" PULL_4="$closed" PULL_5="$closed")"
+equals "a milestone's close releases nothing when no PR is in a closed milestone" "prs=[] matrix=[] milestones= " \
 	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=milestone PULL_4="$open_")"
-equals "a milestone's close with nothing owed releases nothing" "prs=[] matrix=[] " \
+equals "a milestone's close with nothing owed releases nothing" "prs=[] matrix=[] milestones= " \
 	"$(plan QUEUE='[]' CADENCE=milestone EVENT=milestone)"
 equals "a milestone that gh can't read stops the run" failed \
 	"$(plan QUEUE='[4,5]' CADENCE=milestone EVENT=milestone GH_FAILS=1)"
+plan_yaml_env="$(
+	python3 - "$source_dir/.github/workflows/release.yml" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["release"]["steps"]
+print(next(s for s in steps if s.get("name") == "Create release")["env"]["MILESTONE"])
+PY
+)"
+# shellcheck disable=SC2016 # A GitHub expression, compared as written.
+equals "Create release titles the Release with the plan's milestones" '${{ needs.plan.outputs.milestones }}' \
+	"$plan_yaml_env"
 
 # --- release.yml's "Reserve release tag": the bump -----------------------------------------------------------------
 
