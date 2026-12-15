@@ -57,13 +57,20 @@ and the spec names no other case that covers that path, stop with `STATUS: BLOCK
 
 ## Waiting for a command
 
-Run a build or a test in the foreground, with a timeout long enough for it. A long one may run in the background
-(Bash with `run_in_background`); then wait for the harness's notification that it ended, and read its output once it
-has. Never poll: no `until` or `while` loop around `pgrep`, `ps` or `sleep`. `pgrep -f` matches the loop's own command
+Run every build and test in the foreground, with a timeout long enough for it, up to 600000 ms. Never run one in the
+background (Bash with `run_in_background`): a builder waiting on its own background command often never wakes up, and
+the job stalls without your `STATUS` line.
+
+When a run takes longer than that, split it instead: run one test project at a time (`dotnet test --project <test
+project> -c Release`), each in its own command. For `factory/checks.sh`, run its parts one at a time: `dotnet build`
+and `dotnet format --verify-no-changes` on the solution `factory/checks.sh --list` names, then each test project it
+lists. The Gate still runs `checks.sh` whole.
+
+Never poll: no `until` or `while` loop around `pgrep`, `ps` or `sleep`. `pgrep -f` matches the loop's own command
 line, so such a loop never ends, and it outlives the job.
 
-Never write your `STATUS` line while a command you started is still running: wait for each one's notification first.
-The orchestrator stops you once you answer, and with you anything still running.
+Never write your `STATUS` line while a command you started is still running. The orchestrator stops you once you
+answer, and with you anything still running.
 
 ## Fix jobs
 

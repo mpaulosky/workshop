@@ -52,10 +52,11 @@ public sealed partial class AgentFilesTests
 		text.Should().Contain("`factory/jobs/<issue>/shots/shots.json`");
 	}
 
-	// A loop waiting on `pgrep -f` matches its own command line and never ends, so the builder waits only for the
-	// harness's notification, and never answers while a command it started still runs.
+	// A loop waiting on `pgrep -f` matches its own command line and never ends, and a builder waiting on its own
+	// background command often never wakes up, so the builder runs every build and test in the foreground, splits a
+	// run too long for the timeout, and never answers while a command it started still runs.
 	[Fact]
-	public void Instructions_Builder_ForbidsPollingLoopsAndSaysHowToWait()
+	public void Instructions_Builder_RunsInTheForegroundAndForbidsPollingLoops()
 	{
 		// Arrange
 		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
@@ -65,7 +66,10 @@ public sealed partial class AgentFilesTests
 
 		// Assert
 		text.Should().Contain("## Waiting for a command")
-			.And.Contain("in the foreground").And.Contain("`run_in_background`").And.Contain("notification")
+			.And.Contain("Run every build and test in the foreground").And.Contain("600000 ms")
+			.And.Contain("Never run one in the").And.Contain("(Bash with `run_in_background`)")
+			.And.Contain("one test project at a time").And.Contain("`factory/checks.sh --list`")
+			.And.NotContain("may run in the background")
 			.And.Contain("Never poll").And.Contain("`pgrep`").And.Contain("`sleep`")
 			.And.Contain("Never write your `STATUS` line while a command you started is still running");
 	}
