@@ -131,14 +131,30 @@ public sealed class ShotListTests
 		// Assert
 		shots.Should().HaveCount(16);
 		shots.Skip(8).Should().Equal(
-			Open("home-palette-menu-light-blue.png", "light", "blue", 1280, "palette-menu", "^Palette$"),
-			Open("home-palette-menu-light-rose.png", "light", "rose", 1280, "palette-menu", "^Palette$"),
-			Open("home-palette-menu-dark-blue.png", "dark", "blue", 1280, "palette-menu", "^Palette$"),
-			Open("home-palette-menu-dark-rose.png", "dark", "rose", 1280, "palette-menu", "^Palette$"),
-			Open("home-mobile-menu-light-blue.png", "light", "blue", 390, "mobile-menu", "^Menu$"),
-			Open("home-mobile-menu-light-rose.png", "light", "rose", 390, "mobile-menu", "^Menu$"),
-			Open("home-mobile-menu-dark-blue.png", "dark", "blue", 390, "mobile-menu", "^Menu$"),
-			Open("home-mobile-menu-dark-rose.png", "dark", "rose", 390, "mobile-menu", "^Menu$"));
+			Open("home_palette-menu-light-blue.png", "light", "blue", 1280, "palette-menu", "^Palette$"),
+			Open("home_palette-menu-light-rose.png", "light", "rose", 1280, "palette-menu", "^Palette$"),
+			Open("home_palette-menu-dark-blue.png", "dark", "blue", 1280, "palette-menu", "^Palette$"),
+			Open("home_palette-menu-dark-rose.png", "dark", "rose", 1280, "palette-menu", "^Palette$"),
+			Open("home_mobile-menu-light-blue.png", "light", "blue", 390, "mobile-menu", "^Menu$"),
+			Open("home_mobile-menu-light-rose.png", "light", "rose", 390, "mobile-menu", "^Menu$"),
+			Open("home_mobile-menu-dark-blue.png", "dark", "blue", 390, "mobile-menu", "^Menu$"),
+			Open("home_mobile-menu-dark-rose.png", "dark", "rose", 390, "mobile-menu", "^Menu$"));
+	}
+
+	// A state's name joins its page's with "_", which no page's name has, so a state never takes a page's file: the
+	// settings state of /profile isn't the page /profile/settings.
+	[Fact]
+	public void For_OpenStateNamedLikeASubpage_WritesItsOwnFile()
+	{
+		// Arrange
+		OpenState[] opens = [new("/profile", "settings", "^Settings$", 1280)];
+
+		// Act
+		IReadOnlyList<Shot> shots = ShotList.For(["/profile", "/profile/settings"], ["blue"], [], s_clicks, opens);
+
+		// Assert
+		shots.Select(shot => shot.File).Should().OnlyHaveUniqueItems()
+			.And.Contain("profile_settings-light-blue.png").And.Contain("profile-settings-light-blue.png");
 	}
 
 	// A control that isn't on the page fails the shoot with a code naming the page and the control, as a missing alert
@@ -147,7 +163,7 @@ public sealed class ShotListTests
 	public void ControlMissing_OpenShot_FailsWithNoControlNamingThePageAndTheControl()
 	{
 		// Arrange
-		Shot shot = Open("home-palette-menu-light-blue.png", "light", "blue", 1280, "palette-menu", "^Palette$");
+		Shot shot = Open("home_palette-menu-light-blue.png", "light", "blue", 1280, "palette-menu", "^Palette$");
 
 		// Act
 		Outcome<bool> outcome = shot.ControlMissing(new Uri("http://127.0.0.1:5442/"));

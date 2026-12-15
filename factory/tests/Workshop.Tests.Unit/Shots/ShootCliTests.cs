@@ -239,8 +239,8 @@ public sealed class ShootCliTests : IDisposable
 		await _camera.Received(1).ShootAsync(
 			new Uri("http://127.0.0.1:5442/admin/users"),
 			new Shot(
-				"/admin/users", "dark", "blue", "admin-users-filter-menu-dark-blue.png", 390, "filter-menu", "^Filters$", true),
-			Path.Combine(ShotsFolder, "admin-users-filter-menu-dark-blue.png"),
+				"/admin/users", "dark", "blue", "admin-users_filter-menu-dark-blue.png", 390, "filter-menu", "^Filters$", true),
+			Path.Combine(ShotsFolder, "admin-users_filter-menu-dark-blue.png"),
 			Arg.Any<CancellationToken>());
 		await _camera.Received(2).ShootAsync(
 			Arg.Any<Uri>(), Arg.Is<Shot>(shot => shot.Opens), Arg.Any<string>(), Arg.Any<CancellationToken>());
