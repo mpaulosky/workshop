@@ -441,6 +441,11 @@ Management API token files) escalates at Approve without running the approver: t
 policy, the Management API's scopes or token handling elsewhere, `.github/`, a new package, a snapshot baseline the spec
 didn't ask for, or a spec assumption that's really a product decision.
 
+An escalation, like any other wait on a person (a dirty or diverged main checkout, or a refusal that stops the run),
+ends with questions in the terminal, not only a comment on the pull request: numbered, each with its options spelled
+out as the words or commands that carry them out (a go-ahead at the head the person saw, changes for Build, a follow-up
+issue, a drop), and the one the orchestrator suggests, with why. The other jobs carry on meanwhile.
+
 ## Before the first run
 
 - Create the GitHub repository (`mpaulosky/Auth0-Management`) and push `main`.
