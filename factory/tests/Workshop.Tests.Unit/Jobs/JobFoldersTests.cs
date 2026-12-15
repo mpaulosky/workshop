@@ -63,6 +63,7 @@ public sealed class JobFoldersTests : IDisposable
 			WorktreesFolder = Path.Combine(_root.Path, ".worktrees"),
 			BaselinePath = Path.Combine(JobsFolder, "main-tests.json"),
 			BaselineWorktree = Path.Combine(_root.Path, ".worktrees", "main-tests"),
+			BaselineLockPath = Path.Combine(JobsFolder, "main-tests.lock"),
 			DashboardPath = Path.Combine(JobsFolder, "dashboard.html"),
 		});
 	}

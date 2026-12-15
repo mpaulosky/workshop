@@ -542,7 +542,7 @@ public sealed class GateTests : IDisposable
 				Arg.Any<CancellationToken>());
 			_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args =>
-					args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "remove", "--force", worktree })),
+					args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "remove", "--force", "--force", worktree })),
 				Arg.Any<CancellationToken>());
 		});
 	}
@@ -579,21 +579,77 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
-	public async Task BaselineAsync_LeftoverWorktree_RemovesItBeforeCounting()
+	public async Task BaselineAsync_LeftoverFolderGitNoLongerKnows_DeletesItBeforeAddingTheWorktree()
 	{
 		// Arrange
 		MainCheckout();
-		Directory.CreateDirectory(_folders.BaselineWorktree);
+		string worktree = _folders.BaselineWorktree;
+		Directory.CreateDirectory(Path.Combine(worktree, "bin"));
+		await File.WriteAllTextAsync(Path.Combine(worktree, "bin", "app.dll"), "x", TestContext.Current.CancellationToken);
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("remove")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(128, string.Empty, "fatal: not a working tree\n"));
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				Directory.Exists(worktree).Should().BeFalse("the leftover is gone before the worktree is added");
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
 
 		// Act
 		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value.Should().Be(new TestBaseline(Head, 10));
-		await _git.Received(2).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args =>
-				args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "remove", "--force", _folders.BaselineWorktree })),
-			Arg.Any<CancellationToken>());
+		Received.InOrder(() =>
+		{
+			_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("remove")), Arg.Any<CancellationToken>());
+			_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("prune")), Arg.Any<CancellationToken>());
+			_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("add")), Arg.Any<CancellationToken>());
+			_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+			_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("remove")), Arg.Any<CancellationToken>());
+		});
+	}
+
+	[Fact]
+	public async Task BaselineAsync_Stopped_StillRemovesTheWorktree()
+	{
+		// Arrange
+		MainCheckout();
+		using CancellationTokenSource stop = new();
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns<CommandResult>(_ =>
+			{
+				stop.Cancel();
+				throw new OperationCanceledException(stop.Token);
+			});
+
+		// Act
+		Func<Task> act = () => _sut.BaselineAsync(stop.Token);
+
+		// Assert
+		await act.Should().ThrowAsync<OperationCanceledException>();
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("remove")),
+			Arg.Is<CancellationToken>(token => !token.IsCancellationRequested));
+	}
+
+	[Fact]
+	public async Task BaselineAsync_AnotherCountRunning_IsRefusedAsBusy()
+	{
+		// Arrange
+		MainCheckout();
+		Directory.CreateDirectory(_folders.Root);
+		await using FileStream held = new(
+			_folders.BaselineLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BaselineBusy");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("worktree")), Arg.Any<CancellationToken>());
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 	}
 
 	[Fact]
