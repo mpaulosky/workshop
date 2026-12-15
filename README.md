@@ -105,6 +105,7 @@ repository. A repository records the one it has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.66](https://github.com/mpaulosky/workshop/releases/tag/v0.2.66) | 2026-12-15 | feat(triage): Mark comments from people without write access in the proposal | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-162-feat-triage-mark-comments-from-people-without-write-access-in-the-proposal.md) |
 | [v0.2.65](https://github.com/mpaulosky/workshop/releases/tag/v0.2.65) | 2026-12-15 | feat(workshop): Trust issue comments only from people with write access | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-159-feat-workshop-trust-issue-comments-only-from-people-with-write-access.md) |
 | [v0.2.64](https://github.com/mpaulosky/workshop/releases/tag/v0.2.64) | 2026-12-15 | feat(workshop): Trust protected files only from an author with write access | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-156-feat-workshop-trust-protected-files-only-from-an-author-with-write-access.md) |
 | [v0.2.63](https://github.com/mpaulosky/workshop/releases/tag/v0.2.63) | 2026-12-15 | feat(workshop): Build protected changes with a person's review before the push | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-153-feat-workshop-build-protected-changes-with-a-person-s-review-before-the-push.md) |
@@ -114,7 +115,6 @@ repository. A repository records the one it has applied.
 | [v0.2.59](https://github.com/mpaulosky/workshop/releases/tag/v0.2.59) | 2026-12-14 | fix(gate): Give each target's tool manifest ReportGenerator, and name it when Gate.NoCoverage is missing it | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-145-fix-gate-give-each-target-s-tool-manifest-reportgenerator-and-name-it-when-gate-nocoverage-is-missing-it.md) |
 | [v0.2.58](https://github.com/mpaulosky/workshop/releases/tag/v0.2.58) | 2026-12-14 | feat(ci): Own each repository's ci.yml from templates/, configured by factory/config.json's ci section | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-142-feat-ci-own-each-repository-s-ci-yml-from-templates-configured-by-factory-config-json-s-ci-section.md) |
 | [v0.2.57](https://github.com/mpaulosky/workshop/releases/tag/v0.2.57) | 2026-12-14 | fix(ci): Count docs/README.md as a release's own file, so a release blog PR runs only the lints | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-133-fix-ci-count-docs-readme-md-as-a-release-s-own-file-so-a-release-blog-pr-runs-only-the-lints.md) |
-| [v0.2.56](https://github.com/mpaulosky/workshop/releases/tag/v0.2.56) | 2026-12-14 | fix(shoot): Read the button that brings up each alert from browser.preview.alerts | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-130-fix-shoot-read-the-button-that-brings-up-each-alert-from-browser-preview-alerts.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->

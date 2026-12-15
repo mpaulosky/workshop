@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-15 | [feat(triage): Mark comments from people without write access in the proposal](2026-12-15-pr-162-feat-triage-mark-comments-from-people-without-write-access-in-the-proposal.md) | release,automation |
 | 2026-12-15 | [feat(workshop): Trust issue comments only from people with write access](2026-12-15-pr-159-feat-workshop-trust-issue-comments-only-from-people-with-write-access.md) | release,automation |
 | 2026-12-15 | [feat(workshop): Trust protected files only from an author with write access](2026-12-15-pr-156-feat-workshop-trust-protected-files-only-from-an-author-with-write-access.md) | release,automation |
 | 2026-12-15 | [feat(workshop): Build protected changes with a person's review before the push](2026-12-15-pr-153-feat-workshop-build-protected-changes-with-a-person-s-review-before-the-push.md) | release,automation |
