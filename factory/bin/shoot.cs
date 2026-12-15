@@ -214,6 +214,19 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 				string.Create(CultureInfo.InvariantCulture, $"{page} answered {response?.Status.ToString(CultureInfo.InvariantCulture) ?? "nothing"}."));
 		}
 
+		if (shot is { Opens: true, Click: { } control })
+		{
+			// The state is open, so the page is shot as it stands: a scroll could close a menu that watches for one.
+			Outcome<bool> opened = await OpenAsync(tab, page, shot, control).ConfigureAwait(false);
+			if (opened.ErrorCode is not null)
+			{
+				return opened;
+			}
+
+			await tab.ScreenshotAsync(new PageScreenshotOptions { Path = path, FullPage = true }).ConfigureAwait(false);
+			return Outcome<bool>.Ok(true);
+		}
+
 		if (shot is { State: { } state, Click: { } click } && !await BringUpAlertAsync(tab, click).ConfigureAwait(false))
 		{
 			return Outcome<bool>.Fail(
@@ -255,6 +268,56 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 		}
 
 		return false;
+	}
+
+		// Clicks the control the repository's config names to open the state (browser.preview.openStates), such as a menu.
+	// A page without it fails the shoot, naming the page and the control. A click before the page turns interactive
+	// does nothing, so when the control says whether it's open (aria-expanded), the click is repeated until it says so;
+	// a control that doesn't say gets one click and a moment for the state to draw.
+	private static async Task<Outcome<bool>> OpenAsync(IPage tab, Uri page, Shot shot, string control)
+	{
+		ILocator button = tab.GetByRole(AriaRole.Button, new PageGetByRoleOptions
+		{
+			NameRegex = new Regex(control, RegexOptions.None, TimeSpan.FromSeconds(1)),
+		}).First;
+		try
+		{
+			await button.WaitForAsync(new LocatorWaitForOptions { Timeout = 5000 }).ConfigureAwait(false);
+		}
+		catch (TimeoutException)
+		{
+			return shot.ControlMissing(page);
+		}
+
+		for (int attempt = 0; attempt < 5; attempt++)
+		{
+			try
+			{
+				await button.ClickAsync(new LocatorClickOptions { Timeout = 5000 }).ConfigureAwait(false);
+				if (await button.GetAttributeAsync("aria-expanded").ConfigureAwait(false) is null)
+				{
+					await tab.WaitForTimeoutAsync(500).ConfigureAwait(false);
+					return Outcome<bool>.Ok(true);
+				}
+
+				for (int check = 0; check < 10; check++)
+				{
+					await tab.WaitForTimeoutAsync(300).ConfigureAwait(false);
+					if (await button.GetAttributeAsync("aria-expanded").ConfigureAwait(false) == "true")
+					{
+						return Outcome<bool>.Ok(true);
+					}
+				}
+			}
+			catch (Exception exception) when (exception is TimeoutException or PlaywrightException)
+			{
+				// Not interactive yet, so the click didn't open it.
+			}
+		}
+
+		return Outcome<bool>.Fail(
+			"Shoot.Failed",
+			$"{page} didn't open {shot.State} after a click on the control named {control} (browser.preview.openStates).");
 	}
 
 	public async ValueTask DisposeAsync()

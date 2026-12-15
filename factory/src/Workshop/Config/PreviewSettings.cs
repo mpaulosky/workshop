@@ -28,16 +28,24 @@ namespace Workshop.Config;
 /// <param name="Alerts">
 ///   The buttons that bring up each alert on those pages. Required with <paramref name="AlertRoutes" />.
 /// </param>
+/// <param name="OpenStates">
+///   The states a page shows only after a click, such as an opened menu, each shot once per Theme and Palette at its
+///   width. Left out, none.
+/// </param>
 public sealed record PreviewSettings(
 	string Project,
 	string PagesFolder,
 	string? FeaturesFolder = null,
 	IReadOnlyList<string>? AlertRoutes = null,
-	AlertClicks? Alerts = null)
+	AlertClicks? Alerts = null,
+	IReadOnlyList<OpenState>? OpenStates = null)
 {
 	/// <summary>The pages with alerts to shoot: <see cref="AlertRoutes" />, or none when it's left out.</summary>
 	public IReadOnlyList<string> AlertPages => AlertRoutes ?? [];
 
 	/// <summary>The buttons that bring up the alerts: <see cref="Alerts" />, or none when it's left out.</summary>
 	public AlertClicks Clicks => Alerts ?? new AlertClicks();
+
+	/// <summary>The states a click opens: <see cref="OpenStates" />, or none when it's left out.</summary>
+	public IReadOnlyList<OpenState> Opens => OpenStates ?? [];
 }

@@ -87,7 +87,10 @@ and `docs/CODING_STANDARDS.md` rather than copying them.
 The UI and UX reviewers run a preview host: the app with made-up users and data, signing in whoever asks, on loopback
 only. With one, set `browser.preview` (`project`, `pagesFolder`, `featuresFolder`, `alertRoutes`) and
 `browser.palettes`. A page in `alertRoutes` also needs `alerts`: for `changeFailed`, `reloadFailed` or both, the name of
-the button whose click the preview's made-up data makes fail, as a regular expression (`^Cancel order 1042$`, say).
+the button whose click the preview's made-up data makes fail, as a regular expression (`^Cancel order 1042$`, say). A
+state only a click opens, such as a menu, goes in `openStates`: one entry per state, with its `route`, a `state` name
+for the shot's file (`mobile-menu`), the `control` that opens it as a regular expression (`^Menu$`) and the `width` it
+shows at (390 for a phone's menu, 1280 for a desktop one).
 Without a preview host, leave `browser.preview` out: `shoot.cs` prints `NONE` and `/workshop` skips the UX reviewer. Say
 in `factory/review.md` that the app has no `ui` Surface, so intake never flags it and the code reviewer reads every page
 change instead.
