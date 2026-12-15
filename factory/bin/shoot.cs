@@ -289,20 +289,6 @@ internal sealed class PlaywrightCamera : IPageCamera, IAsyncDisposable
 // when the page has replaced it, as Blazor can when the page turns interactive.
 internal sealed class PlaywrightOpenControl(IPage tab, string control) : IOpenControl
 {
-	// A summary's accessible name, as a browser works it out: aria-labelledby, then aria-label, then its text with each
-	// image's alt, then its title.
-	private const string SummaryName = """
-		e => {
-			const tidy = s => (s ?? '').replace(/\s+/g, ' ').trim();
-			const byIds = (e.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(id => id)
-				.map(id => document.getElementById(id)?.textContent ?? '').join(' ');
-			const content = e.cloneNode(true);
-			content.querySelectorAll('img[alt]').forEach(img => img.replaceWith(img.alt));
-			return [byIds, e.getAttribute('aria-label'), content.textContent, e.getAttribute('title')]
-				.map(tidy).find(name => name) ?? '';
-		}
-		""";
-
 	private readonly Regex _name = new(control, RegexOptions.None, TimeSpan.FromSeconds(1));
 	private IElementHandle? _element;
 
@@ -379,9 +365,16 @@ internal sealed class PlaywrightOpenControl(IPage tab, string control) : IOpenCo
 		foreach (ILocator summary in await tab.Locator("summary").Filter(new LocatorFilterOptions { Visible = true })
 			.AllAsync().ConfigureAwait(false))
 		{
-			if (_name.IsMatch(await summary.EvaluateAsync<string>(SummaryName).ConfigureAwait(false)))
+			// Playwright works out the summary's accessible name as it does a button's; a mismatch throws.
+			try
 			{
+				await Assertions.Expect(summary).ToHaveAccessibleNameAsync(
+					_name, new LocatorAssertionsToHaveAccessibleNameOptions { Timeout = 100 }).ConfigureAwait(false);
 				return await summary.ElementHandleAsync().ConfigureAwait(false);
+			}
+			catch (PlaywrightException)
+			{
+				// Another summary.
 			}
 		}
 
