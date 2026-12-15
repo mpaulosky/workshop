@@ -10,8 +10,12 @@
   sync) and answers with an `Outcome` and its stable code; `JobCli` only parses the arguments and prints. Test the rules
   through `Pipeline`, and only parsing and output through `JobCli`.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
-  once the pull request shows its branch's head and every check run on it finished green, marks a draft ready first,
-  and squash-merges pinned to that head.
+  once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
+  ready first, and squash-merges pinned to that head. A workflow run again on the same head leaves its earlier runs
+  listed, so only runs of one name from one source (`CheckRun.Source`: the app and, when a name repeats, the workflow
+  file and event from the commit's workflow runs) replace each other: those in the newest check suite, the one with
+  the largest id, all count. A run without a source, id or suite keeps every run of its name judged, so neither
+  another workflow's job of the same name nor a run started by hand hides a failure.
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
   or refuses with `Job.NoGoAhead`. It holds until the job escalates again (`Job.GoAhead`), and the board's card shows

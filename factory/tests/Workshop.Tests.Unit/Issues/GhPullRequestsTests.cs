@@ -29,6 +29,11 @@ public sealed class GhPullRequestsTests
 		"api", "-X", "GET", "repos/{owner}/{repo}/commits/abc123/check-runs", "-f", "per_page=100",
 	];
 
+	private static readonly string[] WorkflowRunsArgs =
+	[
+		"api", "-X", "GET", "repos/{owner}/{repo}/actions/runs", "-f", "head_sha=abc123", "-f", "per_page=100",
+	];
+
 	private static readonly string[] BranchHeadArgs =
 	[
 		"api", "-X", "GET", "repos/{owner}/{repo}/git/ref/heads/fix/42-a%23b",
@@ -112,8 +117,10 @@ public sealed class GhPullRequestsTests
 			{
 			  "total_count": 2,
 			  "check_runs": [
-			    { "name": "Checks", "status": "completed", "conclusion": "success" },
-			    { "name": "CodeQL", "status": "in_progress", "conclusion": null }
+			    { "id": 11, "name": "Checks", "status": "completed", "conclusion": "success",
+			      "app": { "id": 15368 }, "check_suite": { "id": 501 } },
+			    { "id": 12, "name": "CodeQL", "status": "in_progress", "conclusion": null,
+			      "app": { "id": 57789 }, "check_suite": { "id": 502 } }
 			  ]
 			}
 			""", string.Empty));
@@ -124,11 +131,77 @@ public sealed class GhPullRequestsTests
 
 		// Assert
 		outcome.Value.Should().Equal(
-			new CheckRun("Checks", "completed", "success"),
-			new CheckRun("CodeQL", "in_progress", null));
+			new CheckRun("Checks", "completed", "success", 11, "app 15368, suite 501", 501),
+			new CheckRun("CodeQL", "in_progress", null, 12, "app 57789, suite 502", 502));
 		await _gh.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(ChecksArgs)),
 			Arg.Any<CancellationToken>());
+		await _gh.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(WorkflowRunsArgs)),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task ListCheckRunsAsync_ANameRunTwiceByOneApp_NamesEachRunsWorkflow()
+	{
+		// Arrange
+		Answer(ChecksArgs, new CommandResult(0, """
+			{
+			  "check_runs": [
+			    { "id": 21, "name": "Checks", "status": "completed", "conclusion": "success",
+			      "app": { "id": 15368 }, "check_suite": { "id": 601 } },
+			    { "id": 22, "name": "Checks", "status": "completed", "conclusion": "success",
+			      "app": { "id": 15368 }, "check_suite": { "id": 602 } },
+			    { "id": 23, "name": "Checks", "status": "completed", "conclusion": "failure",
+			      "app": { "id": 15368 }, "check_suite": { "id": 603 } }
+			  ]
+			}
+			""", string.Empty));
+		Answer(WorkflowRunsArgs, new CommandResult(0, """
+			{
+			  "workflow_runs": [
+			    { "path": ".github/workflows/ci.yml", "check_suite_id": 601, "event": "pull_request" },
+			    { "path": ".github/workflows/other.yml", "check_suite_id": 602, "event": "workflow_dispatch" }
+			  ]
+			}
+			""", string.Empty));
+
+		// Act
+		Outcome<IReadOnlyList<CheckRun>> outcome =
+			await _sut.ListCheckRunsAsync("abc123", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Equal(
+			new CheckRun(
+				"Checks", "completed", "success", 21, "app 15368, workflow .github/workflows/ci.yml on pull_request", 601),
+			new CheckRun(
+				"Checks", "completed", "success", 22, "app 15368, workflow .github/workflows/other.yml on workflow_dispatch",
+				602),
+			new CheckRun("Checks", "completed", "failure", 23, "app 15368, suite 603", 603));
+	}
+
+	[Fact]
+	public async Task ListCheckRunsAsync_WorkflowRunsThatFail_ReturnsGitHubFailed()
+	{
+		// Arrange
+		Answer(ChecksArgs, new CommandResult(0, """
+			{
+			  "check_runs": [
+			    { "id": 21, "name": "Checks", "status": "completed", "conclusion": "failure",
+			      "app": { "id": 15368 }, "check_suite": { "id": 601 } },
+			    { "id": 22, "name": "Checks", "status": "completed", "conclusion": "success",
+			      "app": { "id": 15368 }, "check_suite": { "id": 602 } }
+			  ]
+			}
+			""", string.Empty));
+		Answer(WorkflowRunsArgs, new CommandResult(1, string.Empty, "HTTP 502"));
+
+		// Act
+		Outcome<IReadOnlyList<CheckRun>> outcome =
+			await _sut.ListCheckRunsAsync("abc123", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("GitHub.Failed");
 	}
 
 	[Fact]

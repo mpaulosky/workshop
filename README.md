@@ -24,6 +24,7 @@ Issue numbers in old commit messages point there.
 | `ADOPTING.md` | How to apply the Workshop to a repository and keep it current |
 | `apply.sh`, `reapply.sh` | Apply the Workshop to a repository, or bring one up to this version |
 | `tests/apply.test.sh` | Their tests, on made-up repositories |
+| `tests/release.test.sh` | Tests the release cadence: `release.yml`'s and the Checks' steps on stand-ins for `gh`, and the blog post |
 | `tests/target.sh` | Reapplies this clone to a real repository that applies the Workshop and builds it, with its repository tests |
 | `tests/reapplied.sh` | Says whether a change touches what a reapply copies, so CI builds the targets only then |
 
@@ -65,6 +66,7 @@ dotnet build Workshop.slnx
 dotnet format Workshop.slnx --verify-no-changes
 dotnet test --project factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj
 tests/apply.test.sh          # apply.sh on made-up repositories; --full also runs their checks.sh (minutes)
+tests/release.test.sh        # the release cadence's workflow steps and blog post
 ```
 
 ## Changing the Workshop
@@ -75,16 +77,18 @@ job's), and almost every change here touches the Gate, the agents or the Checks.
 
 1. Branch off `main` and make the change. Nothing in the engine, agents, skills or `owned.txt` files may name one
    repository; what one needs goes into its `factory/config.json` or `factory/review.md`.
-2. Run the build, format check, engine tests and `tests/apply.test.sh` (above). `apply.test.sh` stands in for running
-   the Workshop on itself: it applies it to made-up repositories.
+2. Run the build, format check, engine tests, `tests/apply.test.sh` and `tests/release.test.sh` (above).
+   `apply.test.sh` stands in for running the Workshop on itself: it applies it to made-up repositories.
 3. Review the branch's diff, then push. With `git config core.hooksPath .github/hooks` set once per clone, the push
-   runs `factory/checks.sh`. CI runs the build, format check, engine tests, lints and `tests/apply.test.sh --full`.
+   runs `factory/checks.sh`. CI runs the build, format check, engine tests, lints, `tests/apply.test.sh --full` and `tests/release.test.sh`.
    When the branch changes what a reapply copies (the engine, an owned file, `owned.txt`, the templates or the
    scripts), CI's `Targets` check also runs `tests/target.sh` on each repository in `ci.yml`'s `target` matrix, so a
    rename one of them uses fails here, naming the repository and the file, and not in its reapply. Fix the target
    first, or keep the old name. Add a repository to that matrix when it applies the Workshop.
-4. Merge the pull request. Unless its title carries `[skip-release]`, `release.yml` publishes a Release, and a blog
-   pull request follows that merges itself.
+4. Set the pull request's milestone, which `Checks` asks for, and merge it. The Workshop releases when a milestone
+   closes (the `RELEASE_CADENCE` variable, `ADOPTING.md`): `release.yml` then publishes one Release of every pull
+   request merged since the last, unless its title carries `[skip-release]`, and a blog pull request follows that
+   merges itself. A hotfix goes out at once with `gh workflow run release.yml --ref main -f pr_number=<n>`.
 5. When the change released a new tag, each repository's `workshop-update.yml` opens its reapply within a day, which
    merges itself once its checks pass. To do it sooner, start that workflow by hand, or check out the tag here and run
    `reapply.sh` on the repository (`ADOPTING.md`).
@@ -96,8 +100,9 @@ before merging anything built on it.
 
 ## Releases
 
-Each merge to `main` publishes a Release, tagged `vX.Y.Z`, through the same `release.yml` the Workshop gives every
-repository. A repository records the one it has applied.
+Each milestone's close publishes a Release, tagged `vX.Y.Z`, through the same `release.yml` the Workshop gives every
+repository, where a repository without `RELEASE_CADENCE` set releases on each merge. A repository records the one it
+has applied.
 
 <!-- The release workflow writes this table from PR titles, which Markdown lint can reject. -->
 <!-- markdownlint-disable -->

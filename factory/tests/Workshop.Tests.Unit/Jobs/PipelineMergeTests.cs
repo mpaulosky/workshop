@@ -187,6 +187,105 @@ public sealed class PipelineMergeTests : IDisposable
 	}
 
 	[Fact]
+	public async Task MergeAsync_ACheckThatFailedThenPassedInALaterRun_JudgesOnlyTheLaterRun()
+	{
+		// Arrange
+		AtApprove();
+		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Checks(
+			new CheckRun("Checks", "completed", "success", 20, Ci, 2),
+			new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+			new CheckRun("Lint", "completed", "success", 12, Ci, 1));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().BeNull();
+		await _pulls.Received(1).SquashMergeAsync(7, Head, Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task MergeAsync_ACheckThatPassedThenFailedInALaterRun_RefusesWithMergeChecksFailed()
+	{
+		// Arrange
+		AtApprove();
+		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Checks(
+			new CheckRun("Checks", "completed", "success", 10, Ci), new CheckRun("Checks", "completed", "failure", 20, Ci));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.ChecksFailed");
+		await _pulls.DidNotReceive().SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	public static TheoryData<CheckRun[]> FailuresALaterRunMayNotHide => new()
+	{
+		// Another workflow's job of the same name.
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+				new CheckRun("Checks", "completed", "success", 20, Other, 2),
+			]
+		},
+		// Two jobs of one name in the newest run of the workflow.
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+				new CheckRun("Checks", "completed", "failure", 20, Ci, 2),
+				new CheckRun("Checks", "completed", "success", 21, Ci, 2),
+			]
+		},
+		// A run of the workflow from another event, such as one started by hand.
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+				new CheckRun("Checks", "completed", "success", 20, CiByHand, 2),
+			]
+		},
+		// Runs whose workflow or id GitHub didn't give.
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, null, 1),
+				new CheckRun("Checks", "completed", "success", 20, null, 2),
+			]
+		},
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 0, Ci, 1),
+				new CheckRun("Checks", "completed", "success", 20, Ci, 2),
+			]
+		},
+		{
+			[
+				new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
+				new CheckRun("Checks", "completed", "success", 20, Ci, 0),
+			]
+		},
+	};
+
+	[Theory]
+	[MemberData(nameof(FailuresALaterRunMayNotHide))]
+	public async Task MergeAsync_ALaterRunOfTheNameFromAnotherSourceOrWithoutAnId_RefusesWithMergeChecksFailed(
+		CheckRun[] runs)
+	{
+		// Arrange
+		AtApprove();
+		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Checks(runs);
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.ChecksFailed");
+		await _pulls.DidNotReceive().SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
 	public async Task MergeAsync_ThatGitHubRefuses_FailsAndLeavesTheJobAtApprove()
 	{
 		// Arrange
@@ -255,6 +354,12 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(pulls));
 	}
+
+	private const string Ci = "app 15368, workflow .github/workflows/ci.yml on pull_request";
+
+	private const string CiByHand = "app 15368, workflow .github/workflows/ci.yml on workflow_dispatch";
+
+	private const string Other = "app 15368, workflow .github/workflows/other.yml on pull_request";
 
 	private void Checks(params CheckRun[] runs)
 	{

@@ -137,6 +137,14 @@ What only a person does:
 
    A `README.md` with `<!-- RELEASES_START -->` and `<!-- RELEASES_END -->` gets a table of the Releases; label a pull
    request `semver:minor` or `semver:major` to bump more than the patch number.
+3. **The cadence**, when a Release per merge is too often: set the repository variable `RELEASE_CADENCE` to
+   `milestone` (`gh variable set RELEASE_CADENCE --body milestone`). Then a merge releases nothing, and closing a
+   milestone publishes one Release of every pull request merged since the newest Release, its bump the largest
+   `semver:*` label among them, with one blog post that lists them and gathers their Merge Danger under "Before you
+   reapply". Closing a milestone releases only when one of them is in a closed milestone, so one for later work
+   releases nothing, and the Release names any it ships from an open milestone or none. `Checks`
+   fails on a person's pull request without a milestone. A hotfix goes out at once with the run by
+   hand above, as one Release of everything merged so far. Delete the variable to release on each merge again.
 
 ## 5. Check it, then merge it
 
