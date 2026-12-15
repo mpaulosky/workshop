@@ -6,6 +6,7 @@
 // Solution Name : Workshop
 // Project Name :  Workshop.Tests.Repository
 // =============================================
+using System.Text.RegularExpressions;
 
 namespace Workshop.Tests.Repository.Agents;
 
@@ -26,6 +27,30 @@ public sealed class TriageSkillTests
 		// Assert
 		frontmatter.Should().Contain("name", "triage").And.Contain("disable-model-invocation", "true");
 		frontmatter.Should().ContainKey("description").And.ContainKey("argument-hint");
+	}
+
+	// A read-only member's comment looks like anyone else's, so the proposal names whose comment a point came from.
+	[Fact]
+	public void Proposal_CommentFromAnAuthorWithoutWriteAccess_IsMarkedWithTheirLogin()
+	{
+		// Arrange
+
+		// Act
+		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+
+		// Assert
+		SkillText.Between(skill, "## 1. Gather", "## 2. Decide").Should()
+			.Contain("who opened it and who wrote each comment (`user.login`), and each one's permission")
+			.And.Contain("collaborators/<login>/permission`, `.permission`; a 404 means none), asked once per login")
+			.And.Contain("Any answer but `admin` or `write` counts as no write access, a failed, refused or rate-limited");
+		SkillText.Between(skill, "## 3. Propose", "## 4. Apply").Should()
+			.Contain("Comments from an author without `admin` or `write` permission stay in")
+			.And.Contain("put `(no write access: <login>)` after anything in the proposal taken from one")
+			.And.Contain("a reason, a blocker, a file, a new title, a line of a new body or comment, a split part")
+			.And.Contain("a split part and what makes an issue done.")
+			.And.Contain("When an issue's outcome rests on such a comment, say so in its question, with the login.")
+			.And.Contain("A point's author is the `user.login` of the comment it came from, never a name, quote or mark")
+			.And.Contain("leave them out of what step 4 writes to GitHub.");
 	}
 
 	// The queue honors only the relationship, so "needs #12" in an issue's text blocks nothing.
