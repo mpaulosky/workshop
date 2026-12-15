@@ -182,8 +182,17 @@ done
 # GitHub blocks pull_request_target in public repositories by default, so a Release starts on the push a merge makes.
 release_triggers="$(awk '/^"on":/ { on = 1; next } on && /^[^ #]/ { exit } on && /^  [a-z_]+:/ { sub(/:.*/, ""); sub(/^ +/, ""); printf "%s ", $0 }' \
 	"$target/.github/workflows/release.yml")"
-equals "release.yml starts on a push or by hand" "push workflow_dispatch " "$release_triggers"
+equals "release.yml starts on a push, a milestone or by hand" "push milestone workflow_dispatch " "$release_triggers"
 contains "release.yml starts on a push to main" "branches: [main]" "$(grep -A1 '^  push:$' "$target/.github/workflows/release.yml")"
+contains "release.yml starts on a milestone's close" "types: [closed]" "$(grep -A1 '^  milestone:$' "$target/.github/workflows/release.yml")"
+# The cadence is the RELEASE_CADENCE variable: a push releases unless it's milestone, a milestone's close only when it is.
+contains "release.yml skips a push with the milestone cadence" \
+	"(github.event_name == 'push' && vars.RELEASE_CADENCE != 'milestone')" "$(cat "$target/.github/workflows/release.yml")"
+contains "release.yml releases on a milestone's close with the milestone cadence" \
+	"(github.event_name == 'milestone' && vars.RELEASE_CADENCE == 'milestone')" "$(cat "$target/.github/workflows/release.yml")"
+contains "Checks asks for a milestone with the milestone cadence" "vars.RELEASE_CADENCE == 'milestone'" \
+	"$(cat "$target/.github/workflows/ci.yml")"
+contains "Checks reruns when a milestone is set" "milestoned, demilestoned" "$(cat "$target/.github/workflows/ci.yml")"
 update_triggers="$(awk '/^"on":/ { on = 1; next } on && /^[^ #]/ { exit } on && /^  [a-z_]+:/ { sub(/:.*/, ""); sub(/^ +/, ""); printf "%s ", $0 }' \
 	"$target/.github/workflows/workshop-update.yml" 2>/dev/null || true)"
 equals "workshop-update.yml starts on a schedule or by hand" "schedule workflow_dispatch " "$update_triggers"

@@ -304,6 +304,14 @@ merges itself once `Checks` passes; closing the pull request and its issue decli
 also closes each open `manual-run` issue that tracks the Workshop's issues (`<source>#<n>` in its body) when the tag
 delivers every one: closed as completed by a pull request whose merge commit the tag has.
 
+How often a Release goes out is the repository variable `RELEASE_CADENCE`, which `release.yml` reads. Unset, each merge
+to `main` publishes one. Set to `milestone`, as the Workshop's own repository has it, a merge publishes nothing, and
+closing a milestone publishes one Release of every pull request merged since the newest, bumped by the largest
+`semver:*` label among them. Its one blog post lists them and gathers their Merge Danger under "Before you reapply",
+so a repository reads what its reapply needs in one place, and a change that needs a target's config ships when the
+milestone closes, not on its own merge. `Checks` fails on a person's pull request with no milestone, and a run of
+`release.yml` by hand still releases at once, for a hotfix.
+
 1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
    Intake and Spec as for any job. The orchestrator tells intake and the spec-writer it's a manual job, outside the
    issue text, so they accept and spec protected paths they'd otherwise refuse; the issue can't say so for itself. The

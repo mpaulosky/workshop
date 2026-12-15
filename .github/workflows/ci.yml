@@ -8,6 +8,7 @@ name: CI
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, milestoned, demilestoned]
   workflow_dispatch:
 
 permissions:
@@ -33,6 +34,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # With the milestone cadence (the RELEASE_CADENCE variable, read by release.yml), closing a milestone publishes
+      # the next Release, so a person's pull request names the milestone it ships in. A bot's, a [skip-release] one
+      # and a reapply of the Workshop need none. Rerun on milestoned and demilestoned, so setting it clears the check.
+      - name: Check the milestone
+        if: github.event_name == 'pull_request' && vars.RELEASE_CADENCE == 'milestone'
+        env:
+          MILESTONE: ${{ github.event.pull_request.milestone.title }}
+          TITLE: ${{ github.event.pull_request.title }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [[ -n "$MILESTONE" || "$AUTHOR_TYPE" == Bot || "$TITLE" == *"[skip-release]"* \
+            || "$HEAD_REF" == chore/*-reapply-workshop ]]; then
+            exit 0
+          fi
+          echo "::error::This pull request has no milestone. Set the one whose close releases it."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
