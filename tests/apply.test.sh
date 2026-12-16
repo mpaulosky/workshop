@@ -921,6 +921,12 @@ printf 'dotnet run -c Release factory/bin/job.cs\ndotnet factory/bin/gate.cs\ndo
 printf '// The router: dotnet run\n// factory/bin/route.cs -- <issue>.\n' >"$profiles/d.cs"
 # shellcheck disable=SC2016 # the file's text, written as it is
 printf 'dotnet run \\\n\tfactory/bin/clean.cs\nout="$(dotnet run "${summary_app}")"\n' >"$profiles/e.sh"
+# shellcheck disable=SC2016 # the file's text, written as it is
+printf '%s\n' 'dotnet run -c Release "$summary_app"' 'dotnet run -c "$config" factory/bin/job.cs' \
+	'dotnet run --no-launch-profile-arguments factory/bin/job.cs' \
+	'dotnet run -c Release -f net11.0 -r linux-x64 -v q --no-build factory/bin/job.cs' \
+	'dotnet run --no-build --file .github/scripts/x.cs -- --regenerate "$REGENERATE"' >"$profiles/f.sh"
+printf '// The job: dotnet\n// run factory/bin/job.cs -- list.\n' >"$profiles/g.cs"
 mkdir -p "$profiles/docs/blogs" && printf 'dotnet run factory/bin/job.cs\n' >"$profiles/docs/blogs/old.md"
 git -C "$profiles" add -A
 # shellcheck disable=SC2016 # the runs as the check prints them
@@ -932,7 +938,12 @@ expected_runs="$(printf '%s\n' \
 	'c.sh: dotnet factory/bin/gate.cs' \
 	'd.cs: dotnet run // factory/bin/route.cs' \
 	'e.sh: dotnet run \ factory/bin/clean.cs' \
-	'e.sh: dotnet run ${summary_app}')"
+	'e.sh: dotnet run ${summary_app}' \
+	'f.sh: dotnet run -c Release $summary_app' \
+	'f.sh: dotnet run -c $config factory/bin/job.cs' \
+	'f.sh: dotnet run --no-launch-profile-arguments factory/bin/job.cs' \
+	'f.sh: dotnet run -c Release -f net11.0 -r linux-x64 -v q --no-build factory/bin/job.cs' \
+	'g.cs: dotnet // run factory/bin/job.cs')"
 equals "finds a factory/bin run without the flag: wrapped, after an option's value, in a variable, or as dotnet <file>" \
 	"$expected_runs" "$(launch_profile_runs "$profiles")"
 rm -rf "$profiles"
