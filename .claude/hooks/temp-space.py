@@ -3,9 +3,10 @@
 
 A SessionStart hook, and a PreToolUse hook on Bash (.claude/settings.json wires both; apply.sh merges them into a
 target's). When $TMPDIR or /tmp has less than 2 GB free, command output starts to disappear without a word, so it shows
-the person a warning naming the folder and its largest entries, for them to choose what to delete. It only warns: it
-never deletes, never blocks the call, and exits 0 whatever happens. WORKSHOP_TEMP_FREE_BYTES stands in for the disk's
-free space, for its tests.
+the person a warning naming the folder and its largest entries, by what they take on disk, for them to choose what to
+delete. Each entry gets an even share of 2 seconds to be sized, and one it couldn't finish shows as "at least". It only
+warns: it never deletes, never blocks the call, and exits 0 whatever happens. WORKSHOP_TEMP_FREE_BYTES stands in for
+the disk's free space, for its tests.
 """
 
 import json
@@ -42,34 +43,40 @@ def free_bytes(folder):
     return stat.f_bavail * stat.f_frsize
 
 
+def disk_size(stat):
+    return stat.st_blocks * 512
+
+
 def size_of(path, deadline):
-    """path's size in bytes, counting what it can before the deadline; links aren't followed."""
+    """What path takes on disk, and whether it was all counted before the deadline; links aren't followed."""
     if not os.path.isdir(path) or os.path.islink(path):
-        return os.lstat(path).st_size
+        return disk_size(os.lstat(path)), True
     total = 0
     for root, _, files in os.walk(path, onerror=lambda _: None):
         for name in files:
             try:
-                total += os.lstat(os.path.join(root, name)).st_size
+                total += disk_size(os.lstat(os.path.join(root, name)))
             except OSError:
                 pass
         if time.monotonic() > deadline:
-            break
-    return total
+            return total, False
+    return total, True
 
 
 def largest(folder):
-    deadline = time.monotonic() + SIZING_SECONDS
-    sizes = []
+    """The folder's largest entries, each given an even share of what's left of the sizing time."""
     try:
         entries = os.listdir(folder)
     except OSError:
         return []
-    for name in entries:
+    end, sizes = time.monotonic() + SIZING_SECONDS, []
+    for left, name in zip(range(len(entries), 0, -1), entries):
+        now = time.monotonic()
         try:
-            sizes.append((size_of(os.path.join(folder, name), deadline), name))
+            size, whole = size_of(os.path.join(folder, name), now + max(end - now, 0) / left)
         except OSError:
-            pass
+            continue
+        sizes.append((size, whole, name))
     return sorted(sizes, reverse=True)[:LARGEST]
 
 
@@ -85,8 +92,9 @@ def warning():
         if free >= THRESHOLD:
             continue
         lines.append(f"{shown(folder)} is nearly full: {human(free)} free. Command output may start to disappear.")
-        for size, name in largest(folder):
-            lines.append(f"  {human(size)}  {os.path.join(shown(folder), shown(name, NAME_LENGTH))}")
+        for size, whole, name in largest(folder):
+            amount = human(size) if whole else f"at least {human(size)}"
+            lines.append(f"  {amount}  {os.path.join(shown(folder), shown(name, NAME_LENGTH))}")
     if lines:
         lines.append("Nothing was deleted; choose what to remove.")
     return "\n".join(lines)
