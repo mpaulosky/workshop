@@ -281,7 +281,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    Then stop and ask the person ([Ask the person](#ask-the-person)), with the pull request's head written into the
    go-ahead.
 4. `approve`:
-   1. Bring the branch up to date: `git fetch origin main`, refresh the baseline as in step 0, then
+   1. Bring the branch up to date: `git fetch origin main`, `git pull --ff-only` (when it fails, stop and ask, as in
+      step 0.1), refresh the baseline as in step 0, then
       `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict: `git -C .worktrees/<n> merge --abort`, then
       `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1 (escalate on
       `Job.ConflictsExhausted`).
