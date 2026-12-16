@@ -46,6 +46,12 @@ namespace Workshop.Gates;
 ///   Reads the id of a branch's protected changes, which a person's go-ahead must still match for a push with them to
 ///   go ahead; with none, every such push is held.
 /// </param>
+/// <param name="scripts">
+///   Runs a script by its path, as the baseline runs <c>origin/main</c>'s own <c>checks.sh</c>; bash when left out.
+/// </param>
+/// <param name="scratchFolder">
+///   Where the baseline makes its temporary folder; the system's temporary folder (<c>TMPDIR</c>) when left out.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -57,7 +63,9 @@ public sealed partial class Gate(
 	GateSettings? settings = null,
 	IReadOnlyList<string>? uiPaths = null,
 	IReadOnlyList<string>? ownedFiles = null,
-	IProtectedPatch? protectedPatch = null)
+	IProtectedPatch? protectedPatch = null,
+	ICommandRunner? scripts = null,
+	string? scratchFolder = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
@@ -212,16 +220,19 @@ public sealed partial class Gate(
 	}
 
 	/// <summary>
-	///   Counts the tests <c>checks.sh</c> runs on the main checkout, which must be clean and at <c>origin/main</c>, and
-	///   records the count for the test-count rule of later jobs. A refused count keeps the earlier one.
+	///   Counts the tests <c>checks.sh</c> runs on <c>origin/main</c> and records the count for the test-count rule of
+	///   later jobs. It counts in a worktree of <c>origin/main</c> in a new temporary folder outside the repository, with
+	///   that worktree's own <c>checks.sh</c>, so nothing in the main checkout, its branch, its untracked or ignored
+	///   files, nor another count running, changes it. A refused count keeps the earlier one.
 	/// </summary>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
-	///   The count, or <c>Gate.DirtyWorktree</c>, <c>Gate.NotOnMain</c>, <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.
+	///   The count, or <c>Gate.ChecksFailed</c>, <c>Gate.GitFailed</c>, or <c>Gate.BuildFileAbove</c> when a folder above
+	///   the temporary one holds a <c>nuget.config</c>, or can't be read, before the checks or after them.
 	/// </returns>
 	public async Task<Outcome<TestBaseline>> BaselineAsync(CancellationToken cancellationToken)
 	{
-		Outcome<TestBaseline> counted = await CountMainAsync(folders.RepositoryRoot, cancellationToken).ConfigureAwait(false);
+		Outcome<TestBaseline> counted = await CountMainAsync(cancellationToken).ConfigureAwait(false);
 		if (counted.Value is TestBaseline baseline)
 		{
 			folders.WriteBaseline(baseline);
@@ -314,33 +325,157 @@ public sealed partial class Gate(
 		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests, forPerson, protectedChanged, seen));
 	}
 
-	private async Task<Outcome<TestBaseline>> CountMainAsync(string checkout, CancellationToken cancellationToken)
+	private async Task<Outcome<TestBaseline>> CountMainAsync(CancellationToken cancellationToken)
 	{
-		Outcome<bool> clean = await CheckCleanAsync(checkout, cancellationToken).ConfigureAwait(false);
-		if (clean.ErrorCode is not null)
-		{
-			return Outcome<TestBaseline>.Fail(clean.ErrorCode, clean.Message ?? string.Empty);
-		}
-
-		CommandResult heads = await GitAsync(checkout, ["rev-parse", "HEAD", "origin/main"], cancellationToken)
+		string root = folders.RepositoryRoot;
+		CommandResult main = await GitAsync(root, ["rev-parse", "--verify", "origin/main^{commit}"], cancellationToken)
 			.ConfigureAwait(false);
-		if (heads.ExitCode != 0)
+		if (main.ExitCode != 0)
 		{
-			return Outcome<TestBaseline>.Fail("Gate.GitFailed", heads.Error.Trim());
+			return Outcome<TestBaseline>.Fail("Gate.GitFailed", main.Error.Trim());
 		}
 
-		string[] commits = heads.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-		if (commits is not [string head, string main] || head != main)
+		string head = main.Output.Trim();
+		// A folder of its own outside the repository, which only this user can open: no file in the main checkout,
+		// ignored ones included, sits above it for the build to pick up, and two counts never share one. The stubs
+		// beside the worktree end the build's search upward there, so nothing in a shared temporary folder reaches it.
+		string folder = CreateScratchFolder();
+		string worktree = Path.Combine(folder, "main");
+		try
 		{
+			await WriteStubsAsync(folder).ConfigureAwait(false);
+			if (FindNuGetConfigsAbove(worktree) is { Count: > 0 } before)
+			{
+				return NuGetConfigsAbove(before);
+			}
+
+			CommandResult added = await GitAsync(root, ["worktree", "add", "--detach", worktree, head], cancellationToken)
+				.ConfigureAwait(false);
+			if (added.ExitCode != 0)
+			{
+				return Outcome<TestBaseline>.Fail("Gate.GitFailed", added.Error.Trim());
+			}
+
+			// origin/main's own checks.sh, which checks its own tree: what main runs, whatever the main checkout's copy.
+			CommandResult checkRun = await (scripts ?? new ProcessCommandRunner("bash"))
+				.RunAsync([Path.Combine(worktree, "factory", "checks.sh")], cancellationToken)
+				.ConfigureAwait(false);
+			// Looked for again, as one planted while the checks ran could have changed what they restored.
+			if (FindNuGetConfigsAbove(worktree) is { Count: > 0 } after)
+			{
+				return NuGetConfigsAbove(after);
+			}
+
+			if (checkRun.ExitCode == 0)
+			{
+				return Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)));
+			}
+
+			// The worktree goes with its test results, so the run's output is kept for the person to read.
+			string log = Path.Combine(folders.Root, "main-tests.log");
+			Directory.CreateDirectory(folders.Root);
+			await File.WriteAllTextAsync(log, checkRun.Output + checkRun.Error, CancellationToken.None)
+				.ConfigureAwait(false);
 			return Outcome<TestBaseline>.Fail(
-				"Gate.NotOnMain", "The checkout isn't at origin/main; check out main and pull before counting its tests.");
+				"Gate.ChecksFailed",
+				$"factory/checks.sh exited with {checkRun.ExitCode} on main, as {log} shows; fix main first.");
+		}
+		finally
+		{
+			// Removed when the checks fail or the run is stopped too; a killed process leaves its temporary folder.
+			await RemoveWorktreeAsync(root, folder, worktree).ConfigureAwait(false);
+		}
+	}
+
+	private static Outcome<TestBaseline> NuGetConfigsAbove(List<string> found)
+	{
+		return Outcome<TestBaseline>.Fail(
+			"Gate.BuildFileAbove",
+			$"NuGet would read these above the baseline's folder, and could restore other packages: "
+				+ $"{string.Join(", ", found)}. Remove each, or set TMPDIR to a folder only you can write to, then count "
+				+ "again.");
+	}
+
+	// A new folder only this user can open, in the system's temporary folder (TMPDIR) or the one the tests give.
+	private string CreateScratchFolder()
+	{
+		string folder = Path.Combine(
+			scratchFolder ?? Path.GetTempPath(), "workshop-main-tests-" + Guid.NewGuid().ToString("N"));
+		if (OperatingSystem.IsWindows())
+		{
+			Directory.CreateDirectory(folder);
+		}
+		else
+		{
+			Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 		}
 
-		CommandResult checkRun = await checks.RunAsync(["--in", checkout], cancellationToken).ConfigureAwait(false);
-		return checkRun.ExitCode == 0
-			? Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)))
-			: Outcome<TestBaseline>.Fail(
-				"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode} on main; fix main first.");
+		return folder;
+	}
+
+	// The files MSBuild, the SDK, dotnet tool restore and pnpm look for on the way up from a project, each stopping at
+	// the first it finds: empty ones beside the worktree, which main's own files come before, end the search there.
+	private static async Task WriteStubsAsync(string folder)
+	{
+		foreach ((string name, string content) in Stubs)
+		{
+			await File.WriteAllTextAsync(Path.Combine(folder, name), content, CancellationToken.None)
+				.ConfigureAwait(false);
+		}
+	}
+
+	private static readonly (string Name, string Content)[] Stubs =
+	[
+		("Directory.Build.props", "<Project />"), ("Directory.Build.targets", "<Project />"),
+		("Directory.Build.rsp", string.Empty), ("Directory.Solution.props", "<Project />"),
+		("Directory.Solution.targets", "<Project />"), ("Directory.Packages.props", "<Project />"),
+		("global.json", "{}"), ("dotnet-tools.json", "{ \"version\": 1, \"isRoot\": true, \"tools\": {} }"),
+		("pnpm-workspace.yaml", "packages: []\n"),
+	];
+
+	// The nuget.config files above the worktree, which NuGet merges rather than stopping at the first, so no stub ends
+	// its search. A folder it can't read is listed as such, since it could hold one.
+	private static List<string> FindNuGetConfigsAbove(string worktree)
+	{
+		List<string> found = [];
+		for (DirectoryInfo? above = Directory.GetParent(worktree); above is not null; above = above.Parent)
+		{
+			try
+			{
+				found.AddRange(above.EnumerateFiles()
+					.Where(file => file.Name.Equals("nuget.config", StringComparison.OrdinalIgnoreCase))
+					.Select(file => file.FullName)
+					.Order(StringComparer.Ordinal));
+			}
+			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+			{
+				found.Add($"{above.FullName} (couldn't be read)");
+			}
+		}
+
+		return found;
+	}
+
+	// Removes the worktree, even a locked one, then its folder with the stubs and what git left, and git's record of
+	// it. It never stops partway, as it runs after a stopped count too, and what it can't delete stays in the
+	// temporary folder.
+	private async Task RemoveWorktreeAsync(string root, string folder, string worktree)
+	{
+		await GitAsync(root, ["worktree", "remove", "--force", "--force", worktree], CancellationToken.None)
+			.ConfigureAwait(false);
+		try
+		{
+			if (Directory.Exists(folder))
+			{
+				Directory.Delete(folder, recursive: true);
+			}
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			// Left for the system to clear with the rest of its temporary files.
+		}
+
+		await GitAsync(root, ["worktree", "prune"], CancellationToken.None).ConfigureAwait(false);
 	}
 
 	// Whether a go-ahead still holds for these protected changes: one a person gave on them, whose patch id the head's
@@ -429,20 +564,6 @@ public sealed partial class Gate(
 					CultureInfo.InvariantCulture,
 					$"{tests} tests ran, but main ran {baseline.Tests} at {baseline.Head}; a job never removes tests."))
 			: null;
-	}
-
-	private async Task<Outcome<bool>> CheckCleanAsync(string worktree, CancellationToken cancellationToken)
-	{
-		CommandResult status = await GitAsync(worktree, ["status", "--porcelain"], cancellationToken).ConfigureAwait(false);
-		if (status.ExitCode != 0)
-		{
-			return Outcome<bool>.Fail("Gate.GitFailed", status.Error.Trim());
-		}
-
-		return status.Output.Length > 0
-			? Outcome<bool>.Fail(
-				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.")
-			: Outcome<bool>.Ok(true);
 	}
 
 	private GateFailure? CheckKind(JobKind? kind, IReadOnlyList<ChangedFile> changed)

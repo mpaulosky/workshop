@@ -255,7 +255,7 @@ public sealed class DoctorTests : IDisposable
 
 		// Assert
 		finding.Status.Should().Be(DoctorStatus.Missing);
-		finding.Fix.Should().Contain("gate.cs -- --baseline");
+		finding.Fix.Should().Contain("gate.cs -- --baseline").And.Contain("origin/main");
 	}
 
 	[Fact]

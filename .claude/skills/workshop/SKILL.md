@@ -73,23 +73,16 @@ last thing the person reads is what they're asked. Their answer counts only from
   Suggest the one the evidence supports: a go-ahead when the gate passed and only a person's call is left (`humanPaths`,
   protected changes, a manual job the approver approved), changes when a finding needs code, a drop when the issue is
   replaced or no longer wanted.
-- **A dirty or diverged main checkout** (step 0.1, a `git pull --ff-only` that fails, `Gate.NotOnMain`, or
-  `Gate.DirtyWorktree` from `gate.cs --baseline` or the gate): what's in the way: the branch, the files
-  `git status --porcelain` lists, and the commits `git log --oneline origin/main..HEAD` and `HEAD..origin/main` list.
-  Then the options:
+- **A dirty or diverged main checkout** (step 0.1, or a `git pull --ff-only` that fails): what's in the way: the
+  branch, the files `git status --porcelain` lists, leaving out the empty untracked ones, and the commits
+  `git log --oneline origin/main..HEAD` and `HEAD..origin/main` list. Then the options:
   - the person resets to `origin/main` themselves (`git switch main && git reset --hard origin/main`), losing the
-    files and commits listed. Never run it yourself;
-  - the person commits the files, or moves them out of the checkout, then runs `/workshop run` again;
-  - when the checkout is at `origin/main` with no tracked change, and every untracked file looks like a sandbox's
-    placeholder (an empty file or a `/dev/null` link, at a dotfile name such as `.mcp.json`, `.bashrc` or
-    `.claude/settings.json`, which appear while any sandboxed command runs): the person counts the baseline themselves
-    in a clean temporary worktree at `origin/main`, outside the sandbox so no placeholders appear there. Write the
-    commands out for them: `git worktree add --detach <dir> origin/main`, `(cd <dir> && dotnet run
-    factory/bin/gate.cs -- --baseline)`, `cp <dir>/factory/jobs/main-tests.json factory/jobs/`, then
-    `git worktree remove --force <dir>`. Say plainly that it builds and tests `main` without the sandbox. Suggest this
-    one then, naming each file you took for a placeholder: they aren't the person's, and go away on their own. Any
-    other untracked file, or one with content, is the person's. Never run these commands yourself, and never delete,
-    stage or ignore a placeholder.
+    changes and commits listed. Never run it yourself;
+  - the person commits the files, or moves them out of the checkout, then runs `/workshop run` again.
+
+  Empty untracked files, and links to `/dev/null`, never stop a run, so never ask about them: they're the placeholders
+  a sandbox puts in while any sandboxed command runs, at names such as `.mcp.json`, `.bashrc` or
+  `.claude/settings.json`. Never delete, stage or ignore one.
 - **A refusal that stops the run** ("stop and tell the person"): the step, the refusal's code and message, what it
   means here, and what the person can do about it, with the option you suggest.
 
@@ -97,7 +90,8 @@ last thing the person reads is what they're asked. Their answer counts only from
 
 ### 0. Start
 
-1. `git status --porcelain` must be empty and the branch `main`; otherwise stop and ask the person about the checkout
+1. The branch must be `main`, and `git status --porcelain --untracked-files=all` may list only untracked files that are
+   empty or links to `/dev/null`, a sandbox's placeholders; otherwise stop and ask the person about the checkout
    ([Ask the person](#ask-the-person)).
 2. `git fetch origin main`, then `git pull --ff-only`; when the pull fails, the checkout has diverged: stop and ask, as
    in step 0.1. Then `dotnet run factory/bin/clean.cs`, which removes what merged
@@ -105,8 +99,11 @@ last thing the person reads is what they're asked. Their answer counts only from
    isn't a failure, and you never delete a kept branch or worktree yourself.
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
-   When the count refuses with `Gate.DirtyWorktree` or `Gate.NotOnMain`, stop and ask, as in step 0.1: never wait on
-   the checkout without saying so.
+   It counts `origin/main` with its own `checks.sh`, in a temporary worktree outside the repository, so the main
+   checkout's state never stops it. On `Gate.ChecksFailed`, `main` fails its own checks (`main-tests.log` has why);
+   on `Gate.GitFailed`, git couldn't read or check out `origin/main`; and on `Gate.BuildFileAbove`, a `nuget.config`
+   someone left in a folder above the temporary one would change what it restores. Stop and tell the person, naming the
+   files; never delete one yourself.
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
    for the whole run. It serves `http://127.0.0.1:<port>/`, the `dashboard.port` in `factory/config.json`, and opens it
    in the default browser, where it reloads every 5 seconds, so each `job.cs move` moves the job's card and each saved

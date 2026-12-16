@@ -19,7 +19,7 @@ namespace Workshop.Jobs;
 public sealed class JobFolders(string repositoryRoot)
 {
 	/// <summary>
-	///   Gets the main checkout, where <c>main</c>'s tests are counted.
+	///   Gets the main checkout, whose <c>origin/main</c> has its tests counted.
 	/// </summary>
 	public string RepositoryRoot { get; } = repositoryRoot;
 
