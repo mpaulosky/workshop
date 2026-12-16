@@ -61,6 +61,9 @@ can't write files: the orchestrator saves your answer.
 
 ## Your answer
 
+Keep each finding short, so the whole answer comes back: `problem` and `fix` are one sentence each, a quote is at
+most 3 lines, and code is named by its `file` and `line`, not pasted.
+
 End with exactly one fenced `json` block and nothing after it:
 
 ```json
