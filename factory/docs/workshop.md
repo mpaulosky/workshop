@@ -74,7 +74,8 @@ it. The main-checkout hook, a `PreToolUse` hook on Bash, refuses `git pull`, `ch
 `reset`, `rebase`, `stash` and `cherry-pick` where git's `--git-dir` and `--git-common-dir` are the same, and lets them
 run in a worktree. `apply.sh` merges its entry into a repository's `.claude/settings.json`, keeping the rest.
 `/workshop` keeps its own main checkout up to date with `WORKSHOP_PULL=1 git pull --ff-only`: that prefix lets a pull,
-and only a pull, run. The hook guards against a slip, not an adversary, and needs `python3`.
+and only a pull, run. The hook guards against a slip, not an adversary, and needs `python3`. Claude Code runs it from
+the project's own `.claude/hooks`, which its sandbox keeps sandboxed commands from writing.
 
 ## Models and routing
 

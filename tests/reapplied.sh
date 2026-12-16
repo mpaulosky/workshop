@@ -4,7 +4,8 @@
 #
 # It reads the changed paths, one a line, and prints each one a reapply copies or that decides what it copies: a path
 # owned.txt lists (a line ending in / is a folder), owned.txt and retired.txt themselves, templates/, apply.sh,
-# reapply.sh, .claude/settings.json, whose hooks a reapply merges, and the check's own files. It exits 0 when it printed any, and 1 when it printed none.
+# reapply.sh, .claude/settings.json, whose hooks a reapply merges, and the check's own files. It exits 0 when it
+# printed any, and 1 when it printed none.
 set -euo pipefail
 
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
