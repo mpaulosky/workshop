@@ -238,7 +238,7 @@ line_width() {
 	need dotnet
 	step "Line width"
 	local judged="$PWD"
-	(cd "$copy_root" && dotnet run factory/bin/gate.cs -- --long-lines "$judged")
+	(cd "$copy_root" && dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines "$judged")
 }
 
 # The repository's Node tools, when it has any.

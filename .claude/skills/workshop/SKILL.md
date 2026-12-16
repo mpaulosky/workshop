@@ -20,8 +20,10 @@ The request: $ARGUMENTS
   `.worktrees/<issue>`; only the builder works there (or, on a manual job, the person, or you as
   [Have the orchestrator write a manual job](#have-the-orchestrator-write-a-manual-job) says), and only `gate.cs`
   pushes it.
-- Run the scripts from the repository root: `dotnet run factory/bin/job.cs -- <args>`, and the same for `gate.cs` and
-  `route.cs`. Each prints a refusal as `<Code>: <message>` and exits 1. Read the code; don't retry a refusal blindly.
+- Run the scripts from the repository root: `dotnet run --no-launch-profile factory/bin/job.cs -- <args>`, and the
+  same for `gate.cs` and `route.cs`. The flag keeps a launch profile beside a script, which sandboxed commands can
+  write, from setting its environment, the person's trusted lists included. Each prints a refusal as
+  `<Code>: <message>` and exits 1. Read the code; don't retry a refusal blindly.
 - Only trusted people's comments reach an agent or move a job: those whose author has `admin` or `write` permission on
   the repository, as `gh api repos/{owner}/{repo}/collaborators/<login>/permission --jq .permission` gives it. Ask
   each time you read an issue's comments, once per login there, and never reuse an answer from an earlier read, so
@@ -196,7 +198,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `WORKSHOP_TRUSTED_BUILD_FILES`: trusting one is the person's call. Refused with `Gate.OriginMismatch`, the local
    `origin/main` isn't GitHub's `main`: run `git fetch origin main` once and gate again; if it's still refused, stop
    and tell the person, as something changed the checkout's `.git`. Refused with `Gate.OriginUnverified`, GitHub
-   couldn't be asked, or `factory/config.json` names no `repository`: stop and tell the person, quoting the message.
+   couldn't be asked, `factory/config.json` names no `repository`, or `WORKSHOP_TRUSTED_REPOSITORIES` doesn't list
+   it: stop and tell the person, quoting the message. Never set that variable yourself: trusting a repository is the
+   person's call.
 3. `FAIL`: `job.cs move <n> build --note "gate failed: <codes>"`, with `<codes>` the codes of `gate.json`'s failures,
    separated by commas (such as `Gate.ChecksFailed, Gate.LongLine`), and go to step 4 with those failures. When that
    move is refused with `Job.RoundsExhausted`, `job.cs move <n> escalated --note "gate still failing after the last

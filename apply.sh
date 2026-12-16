@@ -338,8 +338,12 @@ cat <<DONE
 Applied. Left for a person:
   - Review the change (git -C $target status) and commit it on this branch.
 DONE
-if [[ -z "$(jq -r '.repository // empty' "$target/factory/config.json")" ]]; then
+named="$(jq -r '.repository // empty' "$target/factory/config.json")"
+trusted="${WORKSHOP_TRUSTED_REPOSITORIES:-}"
+if [[ -z "$named" ]]; then
 	echo "  - Set repository in factory/config.json to the GitHub owner/name: the Gate refuses every job without it."
+elif ! grep -qixF -- "$named" <<<"${trusted//[,[:space:]]/$'\n'}"; then
+	echo "  - Add $named to WORKSHOP_TRUSTED_REPOSITORIES in your shell's profile: the Gate refuses every job until it's there."
 fi
 if ((human_paths == 0)); then
 	echo "  - Fill humanPaths in factory/config.json: the files whose change a person decides on (sign-in, access, secrets)."
@@ -351,8 +355,8 @@ cat <<'DONE'
   - When another repository's board already uses port 5090, set dashboard.port in factory/config.json.
   - Set RELEASE_PR_PAT in the release environment, and TEST_ENV in ci when CI uses it (/add-secrets does both, where
     that command is set up).
-  - Run the doctor until it finds nothing missing: dotnet run factory/bin/doctor.cs in the target (--fix makes the
-    GitHub settings it can). Its first report is below.
+  - Run the doctor until it finds nothing missing: dotnet run --no-launch-profile factory/bin/doctor.cs in the target
+    (--fix makes the GitHub settings it can). Its first report is below.
 DONE
 if ((${#pending[@]} > 0)); then
 	echo "  - Create the labels the Workshop uses:"
@@ -369,5 +373,5 @@ if [[ "${WORKSHOP_NO_DOCTOR:-}" != 1 ]]; then
 	[[ "$setup_github" == true ]] && doctor+=(--fix)
 	echo
 	# It exits 1 while anything is missing, which is expected straight after an apply.
-	(cd "$source_dir" && dotnet run factory/bin/doctor.cs -- "${doctor[@]}") || true
+	(cd "$source_dir" && dotnet run --no-launch-profile factory/bin/doctor.cs -- "${doctor[@]}") || true
 fi
