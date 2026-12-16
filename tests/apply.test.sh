@@ -176,7 +176,7 @@ check "copies ci.yml from templates/" cmp -s "$source_dir/templates/.github/work
 for owned in .github/workflows/release.yml .github/workflows/backfill-blog-posts.yml .github/workflows/codeql.yml \
 	.github/workflows/milestone.yml .github/workflows/update-branches.yml .github/workflows/workshop-update.yml \
 	.github/scripts/workshop_update.sh .github/scripts/release_post.cs .github/scripts/ReleasePost.cs \
-	.github/scripts/Directory.Packages.props .github/hooks/pre-push factory/release-docs-only.sh factory/labels.tsv \
+	.github/scripts/Directory.Packages.props .github/hooks/pre-push factory/release-docs-only.sh factory/install-chromium.sh factory/labels.tsv \
 	factory/bin/doctor.cs; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
 done
@@ -728,6 +728,54 @@ equals "docs only: a code file too" "1" "$(docs_only README.md docs/README.md sr
 equals "docs only: another docs file" "1" "$(docs_only docs/CODING_STANDARDS.md)"
 equals "docs only: a file in a folder under the blog" "1" "$(docs_only docs/blogs/img/a.png)"
 equals "docs only: no files" "1" "$(docs_only)"
+
+# --- install-chromium.sh: Playwright's own driver installs Chromium, with no PowerShell ------------------------------
+
+# A browser test project's build output as Playwright for .NET lays it out: the CLI, and a Node binary per OS and
+# architecture. Each fake node logs its folder and its arguments, so a case can see which one ran and how.
+fake_driver() {
+	local folder="$1" platform
+	shift
+	mkdir -p "$folder/bin/Release/net11.0/.playwright/package"
+	: >"$folder/bin/Release/net11.0/.playwright/package/cli.js"
+	for platform in "$@"; do
+		mkdir -p "$folder/bin/Release/net11.0/.playwright/node/$platform"
+		printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "$*" >>"%s/node.log"\n' "$platform" "$folder" \
+			>"$folder/bin/Release/net11.0/.playwright/node/$platform/node"
+		chmod +x "$folder/bin/Release/net11.0/.playwright/node/$platform/node"
+	done
+}
+install_chromium() { bash "$source_dir/factory/install-chromium.sh" "$@" 2>&1 && echo "exit 0" || echo "exit $?"; }
+case "$(uname -s)" in Linux) here_os=linux ;; Darwin) here_os=darwin ;; *) here_os=other ;; esac
+case "$(uname -m)" in x86_64 | amd64) here_arch=x64 ;; aarch64 | arm64) here_arch=arm64 ;; *) here_arch=other ;; esac
+here="$here_os-$here_arch"
+other="$here_os-$([[ "$here_arch" == x64 ]] && echo arm64 || echo x64)"
+cli="$work/pw-both/bin/Release/net11.0/.playwright/package/cli.js"
+
+fake_driver "$work/pw-both" "$here" "$other"
+out="$(install_chromium "$work/pw-both")"
+equals "install-chromium: succeeds" "exit 0" "$(tail -n 1 <<<"$out")"
+equals "install-chromium: runs this machine's node with the CLI, once" "$here $cli install chromium" \
+	"$(cat "$work/pw-both/node.log")"
+
+fake_driver "$work/pw-other" "$other"
+out="$(install_chromium "$work/pw-other")"
+equals "install-chromium: no node for this machine fails" "exit 1" "$(tail -n 1 <<<"$out")"
+contains "install-chromium: names the node it looked for" \
+	"$work/pw-other/bin/Release/net11.0/.playwright/node/$here/node" "$out"
+check "install-chromium: runs no other machine's node" test ! -e "$work/pw-other/node.log"
+
+mkdir -p "$work/pw-none/bin/Release/net11.0"
+out="$(install_chromium "$work/pw-none")"
+equals "install-chromium: no driver fails" "exit 1" "$(tail -n 1 <<<"$out")"
+contains "install-chromium: names where it looked" "$work/pw-none/bin/Release" "$out"
+
+out="$(install_chromium)"
+equals "install-chromium: no folder is a usage error" "exit 2" "$(tail -n 1 <<<"$out")"
+
+check "checks.sh installs Chromium with install-chromium.sh" grep -q 'factory/install-chromium.sh' \
+	"$source_dir/factory/checks.sh"
+check "checks.sh needs no PowerShell" bash -c "! grep -qE '\\bpwsh\\b|playwright\\.ps1' '$source_dir/factory/checks.sh'"
 
 # --- checks.sh reruns a failed test once ---------------------------------------------------------------------------
 
