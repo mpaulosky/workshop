@@ -660,6 +660,9 @@ public sealed class GateTests : IDisposable
 
 		try
 		{
+			Assert.SkipWhen(
+				CanList(hidden), "Unix file modes make the folder unlistable, unless the user lists any folder.");
+
 			// Act
 			Outcome<TestBaseline> outcome = await GateIn(hidden).BaselineAsync(TestContext.Current.CancellationToken);
 
@@ -1653,6 +1656,9 @@ public sealed class GateTests : IDisposable
 		File.SetUnixFileMode(outer.Path, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 		try
 		{
+			Assert.SkipWhen(
+				CanList(outer.Path), "Unix file modes make the folder unlistable, unless the user lists any folder.");
+
 			// Act
 			Outcome<GateRun> outcome = await GateUnder(outer.Path, []);
 
@@ -1663,6 +1669,20 @@ public sealed class GateTests : IDisposable
 		finally
 		{
 			File.SetUnixFileMode(outer.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+		}
+	}
+
+	// Root lists a folder whatever its mode, so a test that needs an unlistable folder can't make one as root.
+	private static bool CanList(string folder)
+	{
+		try
+		{
+			_ = Directory.EnumerateFileSystemEntries(folder).Any();
+			return true;
+		}
+		catch (UnauthorizedAccessException)
+		{
+			return false;
 		}
 	}
 
