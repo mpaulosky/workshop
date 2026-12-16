@@ -821,6 +821,7 @@ rm "$work/tests-pass"
 reapplied() { printf '%s\n' "$@" | "$source_dir/tests/reapplied.sh" >/dev/null && echo yes || echo no; }
 equals "an engine file is reapplied" yes "$(reapplied docs/README.md factory/src/Workshop/Jobs/Job.cs)"
 equals "an owned file is reapplied" yes "$(reapplied factory/checks.sh)"
+equals "the Workshop's settings, whose hooks a reapply merges, are reapplied" yes "$(reapplied .claude/settings.json)"
 equals "a file moved out of an owned folder is reapplied" yes "$(reapplied docs/Job.cs factory/src/Workshop/Job.cs)"
 equals "a template is reapplied" yes "$(reapplied templates/.github/workflows/ci.yml)"
 equals "owned.txt is reapplied" yes "$(reapplied owned.txt)"
@@ -928,6 +929,20 @@ for command in $'# update main\ngit pull' $'git status # note\ngit pull' 'x=$(da
 	$'git commit -m "one\ntwo"' "(cd '$linked' && git commit -m x); git pull"; do
 	equals "refuses '$command' in a main checkout" 2 "$(hook_code "$command" "$main_checkout")"
 done
+# Prefixes, pushd, a folder the command sets itself, substitutions in quotes and ANSI-C strings.
+# shellcheck disable=SC2016 # the commands as a session writes them
+for command in 'env GIT_PAGER=cat git pull' 'sudo git pull' 'command git pull' 'nohup git pull' \
+	'echo x | xargs git pull' "pushd '$main_checkout' && git pull" "R='$main_checkout'; git -C \"\$R\" pull" \
+	"for d in /tmp '$main_checkout'; do git -C \"\$d\" pull; done" 'out="$(git pull 2>&1)"; echo "$out"' \
+	'echo `git pull`' $'git pull; echo $\'don\\\'t\'' 'git stash show -p; git stash'; do
+	equals "refuses '$command' in a main checkout" 2 "$(hook_code "$command" "$main_checkout")"
+done
+equals "lets stash show run in a main checkout" 0 "$(hook_code 'git stash show -p' "$main_checkout")"
+equals "lets a folder the command sets to a worktree run" 0 \
+	"$(hook_code "R='$linked'; git -C \"\$R\" commit -m x" "$main_checkout")"
+equals "lets an ANSI-C string run beside a read" 0 "$(hook_code $'echo $\'don\\\'t\'; git status' "$main_checkout")"
+# shellcheck disable=SC2016 # the hook expands ~ as the shell would
+equals "refuses cd ~ when ~ is a main checkout" 2 "$(HOME="$main_checkout" hook_code 'cd ~ && git pull' "$linked")"
 equals "lets a subshell's cd to a worktree run" 0 "$(hook_code "(cd '$linked' && git commit -m x)" "$main_checkout")"
 equals "lets a multi-line message commit in a worktree" 0 "$(hook_code $'git commit -m "one\ntwo"' "$linked")"
 # shellcheck disable=SC2016 # the hook expands the variables, as the shell would
