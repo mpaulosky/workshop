@@ -226,6 +226,9 @@ Every job has a **kind**. Intake sets it, the spec repeats it, and it decides wh
 3. **A wrong test** is a `test-fix` job. The test is corrected to match what the code does, and no app code changes.
 4. **Any other existing test that fails** during a job is a regression the job caused: the builder fixes its own code and
    leaves the test alone. If it can't tell, it stops with `STATUS: BLOCKED` and asks a human.
+   One exception: a job that raises an analyzer rule's severity, or turns a rule on, is a `change` whose first test
+   reads the rule's severity, and the builder may make the analyzer's own code fix in any file the rule flags, tests
+   included, listing each in `build.md`. Any other fix still blocks for a person.
 5. **The gate enforces the table.** It compares the job's changed test files and `src/` files with the kind and the
    spec's list, and fails any change the kind doesn't allow.
 

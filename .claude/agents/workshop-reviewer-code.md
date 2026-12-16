@@ -42,7 +42,9 @@ the other.
    shrank under a To-confirm fallback, the path the dropped case ran, such as the bug's, must still be tested by
    another case; if not, the criterion isn't proven.
 2. **Tests follow the code** (factory/docs/workshop.md, "Tests follow the code"). No existing test was weakened, skipped,
-   deleted or special-cased unless the job's kind and the spec's list allow it. No code branches only for a test.
+   deleted or special-cased unless the job's kind and the spec's list allow it. No code branches only for a test. When
+   the spec raises an analyzer rule's severity or turns a rule on, a change to an unlisted file is allowed when it's
+   the analyzer's own code fix for that rule and `build.md` lists it under `## Analyzer fixes`; any other is a finding.
 3. **Correctness.** Bugs the tests miss: wrong edge cases, null handling, culture, cancellation, disposal, races.
    Two checks find what reading the tests doesn't:
    - **Fakes.** For each fake, stub or handler the diff adds or changes, list every input the code sends it (each
