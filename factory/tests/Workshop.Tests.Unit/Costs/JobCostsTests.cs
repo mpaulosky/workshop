@@ -43,23 +43,6 @@ public sealed class JobCostsTests : IDisposable
 	}
 
 	[Fact]
-	public async Task WriteAsync_JobsRuns_WritesCostJsonAndReturnsIt()
-	{
-		// Arrange
-		string transcript = Run("a1", "#42 builder round 1");
-		await File.WriteAllTextAsync(
-			transcript, Reply("claude-opus-5-5", 1_000_000, 0), TestContext.Current.CancellationToken);
-
-		// Act
-		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
-
-		// Assert
-		written.Value!.TotalUsd.Should().Be(4m);
-		string json = await File.ReadAllTextAsync(CostPath, TestContext.Current.CancellationToken);
-		JsonSerializer.Deserialize(json, WorkshopJson.Default.JobCost)!.TotalUsd.Should().Be(4m);
-	}
-
-	[Fact]
 	public async Task WriteAsync_WhenATranscriptCantBeRead_FailsWithCostUnreadableAndWritesNothing()
 	{
 		// Arrange

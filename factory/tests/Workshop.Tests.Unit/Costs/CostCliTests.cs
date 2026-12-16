@@ -209,6 +209,22 @@ public sealed class CostCliTests : IDisposable
 		path.Should().Be(Path.Combine("/cfg", "projects", folder));
 	}
 
+	[Theory]
+	[InlineData("/cfg", "/cfg")]
+	[InlineData("", null)]
+	[InlineData(null, null)]
+	public void ClaudeFolder_ConfigDir_IsItWhenSetElseTheHomeFolders(string? configured, string? expected)
+	{
+		// Arrange
+		string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+
+		// Act
+		string folder = CostCli.ClaudeFolder(configured);
+
+		// Assert
+		folder.Should().Be(expected ?? home);
+	}
+
 	[Fact]
 	public async Task RunAsync_IssueWhoseCostCantBeWritten_FailsNamingWhy()
 	{
