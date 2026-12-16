@@ -70,15 +70,17 @@ What this job doesn't do, including intake's follow-ups.
   what it was told to.
 - Name tests and place them as `.claude/rules/testing.md` says, in the test project that mirrors the code.
 - Follow the kind: a `feature` or `refactor` job changes no existing test; a `refactor` adds none either; a `test-fix`
-  job changes no file under `src/`. List every existing test a `change`, `fix` or `test-fix` job may touch, because the
-  gate refuses any other.
+  job changes no file under `src/`. List every existing test a `change`, `fix` or `test-fix` job may touch, but the
+  analyzer fixes below: the code reviewer refuses any other.
 - A `fix` job's first criterion is a test that reproduces the bug.
 - When the job raises an analyzer rule's severity or turns a rule on, its first criterion is a test that reads the rule's
   severity from the repository's analyzer settings (`.editorconfig`, say), in the architecture tests where
-  `.claude/rules/testing.md` puts such tests; `Fails if:` the severity is lowered again. The spec then allows the
+  `.claude/rules/testing.md` puts such tests, or else in the test project that already checks repository-wide rules;
+  with neither, propose that project as a follow-up under "Out of scope" and make `BLOCKED: <why>` the spec's only
+  line. `Fails if:` the severity is lowered again. The spec then allows the
   analyzer's own code fix in any file the rule flags, tests included, without listing those files or tests: say so
-  under "Files". Any other fix, such as a rename or a suppression, is not allowed unless a criterion names it, so the
-  builder blocks for a person.
+  under "Files". Any other fix in any flagged file, listed or not, such as a rename or a suppression, is not allowed
+  unless a criterion names it, so the builder blocks for a person.
 - The named test proves every part of its criterion. When an existing test proves only part of it, list that test
   under "Existing tests this job may change" with the assertion it gains; never keep a test's body unchanged if the
   criterion needs more from it. List too each existing test whose name or comment the change makes untrue.

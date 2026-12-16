@@ -57,10 +57,13 @@ and the spec names no other case that covers that path, stop with `STATUS: BLOCK
 
 ## A rule the job turns on
 
-When the spec raises an analyzer rule's severity or turns a rule on, the build flags lines the spec didn't list,
-tests included. For each, make only the analyzer's own code fix, the one it offers, and list each file you fixed so
-under `## Analyzer fixes` in `build.md`, with the rule's id. For a flagged line the analyzer offers no fix for, or
-any other fix it would need, stop with `STATUS: BLOCKED`, naming the rule and the line, unless the spec names that fix.
+When the spec raises an analyzer rule's severity or turns a rule on, the build flags lines the spec didn't list, tests
+included. For each, make only the analyzer's own code fix, the one it offers: run `dotnet format analyzers <solution>
+--diagnostics <rule id> --severity info`, and list each file it changed under `## Analyzer fixes` in `build.md`, with
+the rule's id. A flagged line it leaves unfixed has no code fix. For such a line, or any other fix it would need in any
+flagged file, listed or not, stop with `STATUS: BLOCKED`, naming the rule and the line, unless the spec names that fix.
+Wrapping a line the fix made too long is part of the fix. A fixed file under the gate's coverage limit gets new tests,
+each with its reason in `build.md`, as a `change` job may add.
 
 ## Waiting for a command
 

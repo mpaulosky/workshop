@@ -45,6 +45,8 @@ the other.
    deleted or special-cased unless the job's kind and the spec's list allow it. No code branches only for a test. When
    the spec raises an analyzer rule's severity or turns a rule on, a change to an unlisted file is allowed when it's
    the analyzer's own code fix for that rule and `build.md` lists it under `## Analyzer fixes`; any other is a finding.
+   In any flagged file, listed or not, a fix other than the analyzer's own, such as a `#pragma` suppression, needs a
+   criterion that names it.
 3. **Correctness.** Bugs the tests miss: wrong edge cases, null handling, culture, cancellation, disposal, races.
    Two checks find what reading the tests doesn't:
    - **Fakes.** For each fake, stub or handler the diff adds or changes, list every input the code sends it (each
