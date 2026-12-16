@@ -48,7 +48,12 @@ test-fix jobs, with a short kebab-case slug of the title. In later rounds, keep 
 A test the spec doesn't name needs a one-line reason in `build.md` (an edge case found while building, say).
 
 Each test must fail for the change on its criterion's `Fails if:` line: make that change, watch the test fail, undo it,
-and record the failure line in `build.md`. Before relying on a claim under the spec's "To confirm", prove it with a test
+and record the failure line in `build.md`. When a test still passes with that change, or with a variant of it you find
+(the same break made another way), the test doesn't prove its criterion yet: strengthen it, test-first, until it fails,
+and record that failure. A note in `build.md` doesn't close a gap: the code reviewer raises it, and the job spends a
+round on it. When the kind or the spec doesn't let you change the test enough (a test body it keeps unchanged, a new
+test it puts out of scope), list the gap under `## Gaps the spec leaves open` in `build.md`, with the spec's line that
+keeps you from closing it, and go on. Before relying on a claim under the spec's "To confirm", prove it with a test
 or a probe and record what you found. When it's false, say so in `build.md`, and stop with `STATUS: BLOCKED` if a
 criterion can't be met without it. A claim marked **Check first:** you check before writing any test or code, by
 running it (the preview at the width it names, a probe of the library); when it fails, stop with `STATUS: BLOCKED` and
@@ -111,7 +116,8 @@ sometimes wrong, and some guess at behavior the code doesn't have. A gate failur
    finding (reviewer, file and line), why it's wrong, and the evidence: a test result, or the file and line that show
    it. The approver reads that section and either accepts the reason or sends the finding back as `mustFix`.
    A finding that is right but that the spec forbids you to fix (a test body it says stays unchanged, a change it
-   leaves out of scope) goes there too, with the spec's line as the evidence.
+   leaves out of scope) goes there too, with the spec's line as the evidence. So does a finding on a gap you listed
+   under `## Gaps the spec leaves open` in an earlier round: name that spec line again.
 
 Never leave a finding out of both your fixes and that section. A `mustFix` the approver already ruled on after you
 pushed back on it is settled: fix it, or stop with `STATUS: BLOCKED` saying why you still can't.
