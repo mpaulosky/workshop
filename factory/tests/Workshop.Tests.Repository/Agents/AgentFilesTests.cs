@@ -8,6 +8,8 @@
 // =============================================
 using System.Text.RegularExpressions;
 
+using Workshop.Jobs;
+
 namespace Workshop.Tests.Repository.Agents;
 
 // The agents are prompts, so their wording isn't tested; their privileges are. Intake and the spec-writer read untrusted
@@ -253,6 +255,42 @@ public sealed partial class AgentFilesTests
 		// Assert
 		answer.Should().Contain("Keep each finding short, so the whole answer comes back: `problem` and `fix` are one "
 			+ "sentence each, a quote is at most 3 lines, and code is named by its `file` and `line`, not pasted.");
+	}
+
+	[Fact]
+	public void Docs_KindTable_HasARowForEachKindNamingWhatTheGateRefuses()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
+		string[] rows = [.. File.ReadAllLines(path).Where(line => line.StartsWith("| `", StringComparison.Ordinal))];
+
+		// Act
+		var missing = Enum.GetValues<JobKind>()
+			.Select(kind => (Name: string.Concat(kind.ToString().Select((letter, at) =>
+					char.IsUpper(letter) ? (at > 0 ? "-" : "") + char.ToLowerInvariant(letter) : letter.ToString())),
+				Refusal: kind is JobKind.Refactor or JobKind.TestFix ? "`Gate.KindViolation`" : "`Gate.NotTestFirst`"))
+			.Where(kind => !rows.Any(row => row.StartsWith($"| `{kind.Name}` |", StringComparison.Ordinal)
+				&& row.Contains(kind.Refusal, StringComparison.Ordinal)))
+			.Select(kind => kind.Name);
+
+		// Assert
+		missing.Should().BeEmpty("each kind's row in \"Tests follow the code\" names what the gate refuses for it");
+	}
+
+	[Theory]
+	[InlineData("workshop-intake")]
+	[InlineData("workshop-spec-writer")]
+	public void Instructions_IntakeAndSpecWriter_PointAtWhatTheGateRefusesForEachKind(string name)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain(
+			"what the gate refuses for each kind is in factory/docs/workshop.md, \"Tests follow the code\"");
 	}
 
 	[Fact]
