@@ -30,10 +30,18 @@ namespace Workshop.Setup;
 /// <param name="git">Runs <c>git</c>.</param>
 /// <param name="gh">Runs <c>gh</c>.</param>
 /// <param name="cloneChecks">
-///   Whether to check this clone's hook and test baseline; <see langword="false" /> on CI, where there's no clone of a
-///   person's to check.
+///   Whether to check this clone's hook and test baseline and the trusted repositories; <see langword="false" /> on
+///   CI, where there's no clone of a person's to check and no gate runs.
 /// </param>
-public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, ICommandRunner gh, bool cloneChecks)
+/// <param name="trustedRepositories">
+///   The repositories the person names in <see cref="TrustedRepositories.Variable" />; none when left out.
+/// </param>
+public sealed partial class Doctor(
+	string repositoryRoot,
+	ICommandRunner git,
+	ICommandRunner gh,
+	bool cloneChecks,
+	IReadOnlyCollection<string>? trustedRepositories = null)
 {
 	/// <summary>
 	///   The name of the ruleset <c>--fix</c> creates on <c>main</c>.
@@ -103,6 +111,11 @@ public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, IC
 				: Missing("repository", "the Gate refuses every job, as it can't check origin/main against GitHub",
 					"Add \"repository\": \"<owner>/<name>\" to factory/config.json, or run apply.sh again, which writes it "
 					+ "from the origin."));
+			if (config.Repository is { } named)
+			{
+				findings.Add(TrustedRepositoryFinding(named));
+			}
+
 			findings.Add(config.HumanPaths.Count > 0
 				? Ok("humanPaths", "lists " + Count(config.HumanPaths.Count, "path") + " whose change a person decides on")
 				: Missing("humanPaths", "no file's change escalates a job to a person",
@@ -552,6 +565,22 @@ public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, IC
 	private static DoctorFinding Ok(string check, string detail)
 	{
 		return new DoctorFinding(check, DoctorStatus.Ok, detail);
+	}
+
+	// Whether the person vouches for the repository the config names, which the gate needs before it judges a job.
+	private DoctorFinding TrustedRepositoryFinding(string repository)
+	{
+		if (!cloneChecks)
+		{
+			return new DoctorFinding("trusted repository", DoctorStatus.Skipped, "on CI, no gate runs");
+		}
+
+		return TrustedRepositories.Contains(trustedRepositories ?? [], repository)
+			? Ok("trusted repository", $"{TrustedRepositories.Variable} lists {repository}")
+			: Missing("trusted repository",
+				$"the Gate refuses every job, as {TrustedRepositories.Variable} doesn't list {repository}",
+				$"Add {repository} to {TrustedRepositories.Variable} in your shell's profile (owner/name, separated by "
+				+ "spaces), if it's this repository.");
 	}
 
 	private static DoctorFinding Missing(string check, string detail, string fix)

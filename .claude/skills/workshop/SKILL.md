@@ -196,7 +196,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `WORKSHOP_TRUSTED_BUILD_FILES`: trusting one is the person's call. Refused with `Gate.OriginMismatch`, the local
    `origin/main` isn't GitHub's `main`: run `git fetch origin main` once and gate again; if it's still refused, stop
    and tell the person, as something changed the checkout's `.git`. Refused with `Gate.OriginUnverified`, GitHub
-   couldn't be asked, or `factory/config.json` names no `repository`: stop and tell the person, quoting the message.
+   couldn't be asked, `factory/config.json` names no `repository`, or `WORKSHOP_TRUSTED_REPOSITORIES` doesn't list
+   it: stop and tell the person, quoting the message. Never set that variable yourself: trusting a repository is the
+   person's call.
 3. `FAIL`: `job.cs move <n> build --note "gate failed: <codes>"`, with `<codes>` the codes of `gate.json`'s failures,
    separated by commas (such as `Gate.ChecksFailed, Gate.LongLine`), and go to step 4 with those failures. When that
    move is refused with `Job.RoundsExhausted`, `job.cs move <n> escalated --note "gate still failing after the last

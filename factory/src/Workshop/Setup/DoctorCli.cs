@@ -9,6 +9,7 @@
 
 using System.Globalization;
 
+using Workshop.Gates;
 using Workshop.Issues;
 
 namespace Workshop.Setup;
@@ -67,7 +68,9 @@ public sealed class DoctorCli(
 			return SomethingMissing;
 		}
 
-		IReadOnlyList<DoctorFinding> findings = await new Doctor(root, git, gh, cloneChecks: !onCi)
+		IReadOnlyList<DoctorFinding> findings = await new Doctor(
+				root, git, gh, cloneChecks: !onCi,
+				TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)))
 			.ExamineAsync(fix, cancellationToken).ConfigureAwait(false);
 		await output.WriteLineAsync($"The Workshop's doctor, in {root}:".AsMemory(), cancellationToken).ConfigureAwait(false);
 		int width = findings.Max(finding => finding.Check.Length);

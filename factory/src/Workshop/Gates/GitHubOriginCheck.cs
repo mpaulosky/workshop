@@ -14,12 +14,19 @@ namespace Workshop.Gates;
 
 /// <summary>
 ///   Checks the local <c>origin/main</c> against <c>main</c> on GitHub, through <c>gh api</c> and the repository
-///   <c>factory/config.json</c> names: never <c>.git/config</c>'s remote, which sandboxed commands can point elsewhere.
+///   <c>factory/config.json</c> names, once the person has vouched for it in <see cref="TrustedRepositories" />: never
+///   <c>.git/config</c>'s remote, and never the config alone, which sandboxed commands can point elsewhere.
 /// </summary>
 /// <param name="git">Runs <c>git</c> in the main checkout, for the local <c>origin/main</c>.</param>
 /// <param name="gh">Runs <c>gh</c>, for GitHub's <c>main</c> and its tree.</param>
 /// <param name="repository">The repository's <c>owner/name</c> on GitHub; none refuses every job.</param>
-public sealed class GitHubOriginCheck(ICommandRunner git, ICommandRunner gh, string? repository) : IOriginCheck
+/// <param name="trustedRepositories">
+///   The repositories the person names in <see cref="TrustedRepositories.Variable" />; one not among them refuses every
+///   job.
+/// </param>
+public sealed class GitHubOriginCheck(
+	ICommandRunner git, ICommandRunner gh, string? repository, IReadOnlyCollection<string> trustedRepositories)
+	: IOriginCheck
 {
 	private const string CommitQuery = ".commit.sha + \" \" + .commit.commit.tree.sha";
 	private const string TreeQuery = ".tree[] | .type + \" \" + .sha + \" \" + .path";
@@ -39,6 +46,15 @@ public sealed class GitHubOriginCheck(ICommandRunner git, ICommandRunner gh, str
 			return Unverified(
 				"factory/config.json names no repository on GitHub to check origin/main against, so no job is judged. Add "
 				+ "\"repository\": \"<owner>/<name>\" to it (applying the Workshop again writes it from the origin).");
+		}
+
+		if (!TrustedRepositories.Contains(trustedRepositories, repository))
+		{
+			return Unverified(
+				$"factory/config.json names {repository}, which {TrustedRepositories.Variable} doesn't list, so no job is "
+				+ $"judged: the config can be changed by sandboxed commands, the variable can't. If {repository} is this "
+				+ $"repository, add it to {TrustedRepositories.Variable} in your shell (owner/name, separated by spaces) and "
+				+ "gate again.");
 		}
 
 		CommandResult main = await gh.RunAsync(["api", $"repos/{repository}/branches/main", "--jq", CommitQuery],

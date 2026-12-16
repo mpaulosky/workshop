@@ -59,14 +59,16 @@
   root's file too, as in a `.gitignore`.
   Before judging a job or counting the baseline, it checks the local `origin/main` against `main` on GitHub
   (`GitHubOriginCheck`), with `gh api` and the `repository` `factory/config.json` names, never `.git/config`'s remote.
-  A different or missing `origin/main` refuses it with `Gate.OriginMismatch`; no `repository`, GitHub out of reach or
-  an answer it can't read, with `Gate.OriginUnverified`. It reads `main` as the branch, and the blob ids at the root of
+  It asks only when the person's `WORKSHOP_TRUSTED_REPOSITORIES`, owner/name entries separated by spaces or
+  commas, lists that `repository`, ignoring case (`TrustedRepositories`): sandboxed commands can write
+  `factory/config.json` but not the person's environment. A different or missing `origin/main` refuses it with
+  `Gate.OriginMismatch`; no `repository`, one the list leaves out, GitHub out of reach or an answer it can't read, with
+  `Gate.OriginUnverified`. It reads `main` as the branch, and the blob ids at the root of
   GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it
   checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
   baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
   `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them:
-  only those files are held to GitHub's own ids. The `repository` name is trusted as the main checkout's
-  `factory/config.json` holds it, as its protected paths are, though sandboxed commands can write that file.
+  only those files are held to GitHub's own ids.
   Before the checks and after them, it refuses the job with `Gate.BuildFileAbove`, naming each, when a build in the
   worktree would read a file above it that no diff shows: a `Directory.Build.*`, `Directory.Solution.*`,
   `Directory.Packages.props`, `global.json`, `pnpm-workspace.yaml`, `nuget.config`, `.editorconfig`, `.globalconfig`

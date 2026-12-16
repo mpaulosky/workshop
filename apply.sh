@@ -338,8 +338,12 @@ cat <<DONE
 Applied. Left for a person:
   - Review the change (git -C $target status) and commit it on this branch.
 DONE
-if [[ -z "$(jq -r '.repository // empty' "$target/factory/config.json")" ]]; then
+named="$(jq -r '.repository // empty' "$target/factory/config.json")"
+trusted="${WORKSHOP_TRUSTED_REPOSITORIES:-}"
+if [[ -z "$named" ]]; then
 	echo "  - Set repository in factory/config.json to the GitHub owner/name: the Gate refuses every job without it."
+elif ! grep -qixF -- "$named" <<<"${trusted//[,[:space:]]/$'\n'}"; then
+	echo "  - Add $named to WORKSHOP_TRUSTED_REPOSITORIES in your shell's profile: the Gate refuses every job until it's there."
 fi
 if ((human_paths == 0)); then
 	echo "  - Fill humanPaths in factory/config.json: the files whose change a person decides on (sign-in, access, secrets)."
