@@ -190,6 +190,45 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 		_gh.Calls.Should().BeEmpty();
 	}
 
+	// dotnet run takes a file-based app's environment variables from a launch profile beside it, which sandboxed commands
+	// can write, so one there could set WORKSHOP_TRUSTED_REPOSITORIES or WORKSHOP_TRUSTED_BUILD_FILES for the gate.
+	[Theory]
+	[InlineData("factory/bin/gate.run.json")]
+	[InlineData("factory/bin/doctor.run.json")]
+	[InlineData("factory/bin/Properties/launchSettings.json")]
+	public async Task ReadAsync_LaunchProfileInBin_FailsWithOriginUnverifiedNamingItWithoutAskingGitHub(string profile)
+	{
+		// Arrange
+		string path = Path.Combine(Root, profile);
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		await File.WriteAllTextAsync(path, "{}", TestContext.Current.CancellationToken);
+		GitHubOriginCheck check = new(_git, _gh, Repo, [Repo]);
+
+		// Act
+		Outcome<OriginMain> outcome = await check.ReadAsync(Root, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.OriginUnverified");
+		outcome.Message.Should().Contain(profile).And.Contain("--no-launch-profile");
+		_gh.Calls.Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task ReadAsync_OtherJsonInBin_AsksGitHub()
+	{
+		// Arrange
+		string path = Path.Combine(Root, "factory", "bin", "notes.json");
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		await File.WriteAllTextAsync(path, "{}", TestContext.Current.CancellationToken);
+		GitHubOriginCheck check = new(_git, _gh, Repo, [Repo]);
+
+		// Act
+		Outcome<OriginMain> outcome = await check.ReadAsync(Root, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+	}
+
 	[Fact]
 	public async Task ReadAsync_RepositoryTrustedInAnotherCase_AsksGitHub()
 	{
