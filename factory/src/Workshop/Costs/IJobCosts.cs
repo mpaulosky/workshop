@@ -19,6 +19,8 @@ public interface IJobCosts
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="cancellationToken">Stops the reads.</param>
-	/// <returns>The cost it wrote, or <c>Cost.Unreadable</c> when a transcript or the job's folder can't be used.</returns>
+	/// <returns>
+	///   The cost it wrote, or why it wrote none, such as <c>Cost.Unreadable</c> for a transcript it can't read.
+	/// </returns>
 	Task<Outcome<JobCost>> WriteAsync(int issue, CancellationToken cancellationToken);
 }

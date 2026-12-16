@@ -64,19 +64,19 @@ public static class Transcript
 			using JsonDocument document = JsonDocument.Parse(line);
 			JsonElement root = document.RootElement;
 			if (root.ValueKind != JsonValueKind.Object
-				|| !root.TryGetProperty("type", out JsonElement type) || type.GetString() != "assistant"
+				|| !root.TryGetProperty("type", out JsonElement type) || Text(type) != "assistant"
 				|| (mainThreadOnly && root.TryGetProperty("isSidechain", out JsonElement side)
 					&& side.ValueKind == JsonValueKind.True)
 				|| !root.TryGetProperty("message", out JsonElement message) || message.ValueKind != JsonValueKind.Object
 				|| !message.TryGetProperty("usage", out JsonElement usage) || usage.ValueKind != JsonValueKind.Object
 				|| !message.TryGetProperty("model", out JsonElement modelElement)
-				|| modelElement.GetString() is not string model
+				|| Text(modelElement) is not string model
 				|| model is ['<', ..])
 			{
 				return null;
 			}
 
-			string id = message.TryGetProperty("id", out JsonElement idElement) && idElement.GetString() is string found
+			string id = message.TryGetProperty("id", out JsonElement idElement) && Text(idElement) is string found
 				? found
 				: Guid.NewGuid().ToString();
 
@@ -106,6 +106,16 @@ public static class Transcript
 
 	private static long Count(JsonElement element, string name)
 	{
-		return element.TryGetProperty(name, out JsonElement value) && value.TryGetInt64(out long count) ? count : 0;
+		return element.TryGetProperty(name, out JsonElement value)
+			&& value.ValueKind == JsonValueKind.Number
+			&& value.TryGetInt64(out long count)
+				? count
+				: 0;
+	}
+
+	// A field of another type is as good as missing, so one odd reply never stops a job's cost.
+	private static string? Text(JsonElement element)
+	{
+		return element.ValueKind == JsonValueKind.String ? element.GetString() : null;
 	}
 }

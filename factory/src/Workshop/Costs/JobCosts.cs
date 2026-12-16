@@ -20,11 +20,29 @@ namespace Workshop.Costs;
 ///   is tied to its job. <c>cost.cs</c> and a merge in <c>job.cs</c> both use it.
 /// </summary>
 /// <param name="repositoryRoot">The main checkout.</param>
-/// <param name="projectsFolder">Claude Code's folder of this repository's sessions (see <see cref="CostCli.ProjectsFolder" />).</param>
+/// <param name="projectsFolder">
+///   Claude Code's folder of this repository's sessions (see <see cref="CostCli.ProjectsFolder" />).
+/// </param>
 /// <param name="prices">The models' prices.</param>
 public sealed class JobCosts(string repositoryRoot, string projectsFolder, PriceList prices) : IJobCosts
 {
 	private const string AgentPrefix = "workshop-";
+
+	/// <summary>
+	///   The costs of a repository's jobs, priced with the <c>prices</c> in its <c>factory/config.json</c>, from the
+	///   sessions Claude Code keeps under <paramref name="claudeFolder" />. When the prices won't load, every write fails
+	///   with the config's error, so a merge only warns that the cost is missing.
+	/// </summary>
+	/// <param name="repositoryRoot">The main checkout.</param>
+	/// <param name="claudeFolder">Claude Code's folder: <c>CLAUDE_CONFIG_DIR</c>, or <c>~/.claude</c>.</param>
+	/// <returns>What writes each job's <c>cost.json</c>.</returns>
+	public static IJobCosts For(string repositoryRoot, string claudeFolder)
+	{
+		Outcome<PriceList> prices = PriceList.Load(Path.Combine(repositoryRoot, "factory", "config.json"));
+		return prices.Value is PriceList list
+			? new JobCosts(repositoryRoot, CostCli.ProjectsFolder(claudeFolder, repositoryRoot), list)
+			: new Unpriced(prices.ErrorCode!, prices.Message!);
+	}
 
 	/// <inheritdoc />
 	public async Task<Outcome<JobCost>> WriteAsync(int issue, CancellationToken cancellationToken)
@@ -49,8 +67,9 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 			new JobFolders(repositoryRoot).For(issue).WriteCost(job);
 			return Outcome<JobCost>.Ok(job);
 		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		catch (Exception exception) when (exception is not OperationCanceledException)
 		{
+			// The job is merged by now whatever this throws, so every failure is only a reason the cost is missing.
 			return Outcome<JobCost>.Fail(
 				"Cost.Unreadable",
 				reading is null ? exception.Message : $"{reading}: {exception.Message}");
@@ -116,14 +135,24 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 			using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
 			JsonElement root = document.RootElement;
 			return root.ValueKind == JsonValueKind.Object
-				&& root.TryGetProperty("agentType", out JsonElement agent) && agent.GetString() is string agentType
-				&& root.TryGetProperty("description", out JsonElement text) && text.GetString() is string description
+				&& root.TryGetProperty("agentType", out JsonElement agent) && agent.ValueKind == JsonValueKind.String
+				&& agent.GetString() is string agentType
+				&& root.TryGetProperty("description", out JsonElement text) && text.ValueKind == JsonValueKind.String
+				&& text.GetString() is string description
 				? (agentType, description)
 				: null;
 		}
 		catch (JsonException)
 		{
 			return null;
+		}
+	}
+
+	private sealed class Unpriced(string errorCode, string message) : IJobCosts
+	{
+		public Task<Outcome<JobCost>> WriteAsync(int issue, CancellationToken cancellationToken)
+		{
+			return Task.FromResult(Outcome<JobCost>.Fail(errorCode, message));
 		}
 	}
 }
