@@ -16,6 +16,14 @@ import time
 THRESHOLD = 2 * 1024**3
 LARGEST = 5
 SIZING_SECONDS = 2.0
+NAME_LENGTH = 80
+
+
+def shown(text, limit=None):
+    """text as the warning shows it: anyone can name a file in /tmp, so each character that doesn't print is a ?, and a
+    name past the limit is cut short."""
+    text = "".join(c if c.isprintable() else "?" for c in text)
+    return text if limit is None or len(text) <= limit else text[: limit - 1] + "…"
 
 
 def human(size):
@@ -76,8 +84,9 @@ def warning():
         free = free_bytes(folder)
         if free >= THRESHOLD:
             continue
-        lines.append(f"{folder} is nearly full: {human(free)} free. Command output may start to disappear.")
-        lines.extend(f"  {human(size)}  {os.path.join(folder, name)}" for size, name in largest(folder))
+        lines.append(f"{shown(folder)} is nearly full: {human(free)} free. Command output may start to disappear.")
+        for size, name in largest(folder):
+            lines.append(f"  {human(size)}  {os.path.join(shown(folder), shown(name, NAME_LENGTH))}")
     if lines:
         lines.append("Nothing was deleted; choose what to remove.")
     return "\n".join(lines)
