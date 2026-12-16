@@ -63,7 +63,7 @@
   files in a shared temporary folder never reach the build. NuGet merges every `nuget.config` above instead, so one
   there, or a folder above it can't read, refuses the count with `Gate.BuildFileAbove`, before the checks and after
   them. One planted and removed between those looks isn't caught: on a shared host, set `TMPDIR` to a folder only you
-  can write to, or `<clear />` the sources in `main`'s own.
+  can write to, or give `main`'s own a `<clear />` in its sources and its own `globalPackagesFolder`.
   A failed count writes the checks' output to `factory/jobs/main-tests.log`.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
