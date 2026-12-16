@@ -54,6 +54,14 @@
   from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its last step, so the Gate's rule
   is a backstop for a branch pushed past the Checks. A protected or human path that starts with `**/` matches the
   root's file too, as in a `.gitignore`.
+  Before the checks and after them, it refuses the job with `Gate.BuildFileAbove`, naming each, when a build in the
+  worktree would read a file above it that no diff shows: a `Directory.Build.*`, `Directory.Solution.*`,
+  `Directory.Packages.props`, `global.json`, `pnpm-workspace.yaml`, `nuget.config` or tool manifest. Inside the
+  repository (`.worktrees/` and the checkout's root, which sandboxed commands can write to) one counts unless git
+  tracks it unchanged there; above the repository, unless the person names it in `WORKSHOP_TRUSTED_BUILD_FILES`, full
+  paths separated as in `PATH`, such as a `nuget.config` they keep beside their checkouts. A name the worktree's own
+  root has is left alone, since the search stops there, but never `nuget.config`, which NuGet merges, nor a tool
+  manifest unless the worktree's own sets `isRoot`. A folder above it can't read refuses it too.
   `gate.cs --baseline` counts `origin/main` with that commit's own `checks.sh`, the one `main` trusts, in a worktree in
   a new temporary folder outside the repository, removed afterwards (`Gate.BaselineAsync`). So the main checkout's
   branch and files, ignored ones above a worktree included, never change the count, and two counts never share a

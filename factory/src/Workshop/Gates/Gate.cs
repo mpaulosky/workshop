@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 using Workshop.Config;
@@ -52,6 +53,10 @@ namespace Workshop.Gates;
 /// <param name="scratchFolder">
 ///   Where the baseline makes its temporary folder; the system's temporary folder (<c>TMPDIR</c>) when left out.
 /// </param>
+/// <param name="trustedBuildFiles">
+///   The build files above the repository a person keeps on purpose (<see cref="TrustedBuildFiles" />), which a job's
+///   build may read; none when left out.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -65,10 +70,12 @@ public sealed partial class Gate(
 	IReadOnlyList<string>? ownedFiles = null,
 	IProtectedPatch? protectedPatch = null,
 	ICommandRunner? scripts = null,
-	string? scratchFolder = null)
+	string? scratchFolder = null,
+	IReadOnlyList<string>? trustedBuildFiles = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
+	private readonly IReadOnlyList<string> _trusted = trustedBuildFiles ?? [];
 
 	private const double MinimumLineCoverage = 0.8;
 	private const int TabWidth = 2;
@@ -84,7 +91,8 @@ public sealed partial class Gate(
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
 	///   How it went, or <c>Gate.NoWorktree</c>, <c>JobFile.Unreadable</c> (its <c>intake.json</c>),
-	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job.
+	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job; <c>Gate.BuildFileAbove</c>
+	///   when a build in the worktree would read a file above it that no diff shows, before the checks or after them.
 	/// </returns>
 	public async Task<Outcome<GateRun>> GateJobAsync(int issue, bool merge, bool push, CancellationToken cancellationToken)
 	{
@@ -259,6 +267,11 @@ public sealed partial class Gate(
 				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.");
 		}
 
+		if (await FindBuildFilesAboveAsync(worktree, cancellationToken).ConfigureAwait(false) is { Count: > 0 } before)
+		{
+			return BuildFilesAbove(before);
+		}
+
 		List<GateFailure> failures = [];
 		IReadOnlyList<ChangedFile> changed = branch.Changed;
 		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedPaths, changed.Select(file => file.Path));
@@ -298,6 +311,11 @@ public sealed partial class Gate(
 
 		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
 		CommandResult checkRun = await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false);
+		// One planted while the checks ran was read by them, so the run can't be judged.
+		if (await FindBuildFilesAboveAsync(worktree, cancellationToken).ConfigureAwait(false) is { Count: > 0 } after)
+		{
+			return BuildFilesAbove(after);
+		}
 		if (checkRun.ExitCode != 0)
 		{
 			failures.Add(new GateFailure(
@@ -454,6 +472,107 @@ public sealed partial class Gate(
 		}
 
 		return found;
+	}
+
+	// The build files above a job's worktree that a build in it would read and no diff shows. Inside the repository
+	// (.worktrees and the checkout's root, where sandboxed commands can write) one counts unless git tracks it
+	// unchanged there; above it, unless the person trusts it. A name the worktree's own root has is left alone, as the
+	// search for it stops there; nuget.config never is, as NuGet merges every one, nor a tool manifest unless the
+	// worktree's own is the root. A folder that can't be read is listed, since it could hold one.
+	private async Task<List<string>> FindBuildFilesAboveAsync(string worktree, CancellationToken cancellationToken)
+	{
+		string root = Path.GetFullPath(folders.RepositoryRoot);
+		string full = Path.GetFullPath(worktree);
+		HashSet<string> searched = new(MergedNames, StringComparer.OrdinalIgnoreCase);
+		searched.UnionWith(Stubs.Select(stub => stub.Name)
+			.Where(name => !MergedNames.Contains(name) && !File.Exists(Path.Combine(full, name))));
+		if (IsRootManifest(Path.Combine(full, "dotnet-tools.json"))
+			|| IsRootManifest(Path.Combine(full, ".config", "dotnet-tools.json")))
+		{
+			searched.Remove("dotnet-tools.json");
+		}
+
+		List<string> found = [];
+		for (DirectoryInfo? above = Directory.GetParent(full); above is not null; above = above.Parent)
+		{
+			List<string> files;
+			try
+			{
+				files = BuildFilesIn(above, searched);
+			}
+			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+			{
+				found.Add($"{above.FullName} (couldn't be read)");
+				continue;
+			}
+
+			bool inside = above.FullName == root || above.FullName.StartsWith(root + Path.DirectorySeparatorChar,
+				StringComparison.Ordinal);
+			foreach (string file in files)
+			{
+				bool allowed = inside
+					? await TrackedUnchangedAsync(root, file, cancellationToken).ConfigureAwait(false)
+					: _trusted.Contains(file, StringComparer.Ordinal);
+				if (!allowed)
+				{
+					found.Add(file);
+				}
+			}
+		}
+
+		return found;
+	}
+
+	private static readonly string[] MergedNames = ["nuget.config", "dotnet-tools.json"];
+
+	// The searched names in this folder, and a tool manifest in its .config folder, which dotnet tool restore reads too.
+	private static List<string> BuildFilesIn(DirectoryInfo folder, HashSet<string> searched)
+	{
+		IEnumerable<FileInfo> files = folder.EnumerateFiles().Where(file => searched.Contains(file.Name));
+		DirectoryInfo config = new(Path.Combine(folder.FullName, ".config"));
+		if (searched.Contains("dotnet-tools.json") && config.Exists)
+		{
+			files = files.Concat(config.EnumerateFiles()
+				.Where(file => file.Name.Equals("dotnet-tools.json", StringComparison.OrdinalIgnoreCase)));
+		}
+
+		return [.. files.Select(file => file.FullName).Order(StringComparer.Ordinal)];
+	}
+
+	private static bool IsRootManifest(string path)
+	{
+		try
+		{
+			using JsonDocument manifest = JsonDocument.Parse(File.ReadAllText(path));
+			return manifest.RootElement.ValueKind == JsonValueKind.Object
+				&& manifest.RootElement.TryGetProperty("isRoot", out JsonElement isRoot)
+				&& isRoot.ValueKind == JsonValueKind.True;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+		{
+			return false;
+		}
+	}
+
+	// Whether git tracks the file unchanged in the main checkout: anything it prints, untracked, ignored or modified,
+	// or a failure, says it doesn't.
+	private async Task<bool> TrackedUnchangedAsync(string root, string file, CancellationToken cancellationToken)
+	{
+		CommandResult status = await GitAsync(
+				root,
+				["status", "--porcelain", "--ignored", "--untracked-files=all", "--", Path.GetRelativePath(root, file)],
+				cancellationToken)
+			.ConfigureAwait(false);
+		return status.ExitCode == 0 && status.Output.Trim().Length == 0;
+	}
+
+	private static Outcome<GateResult> BuildFilesAbove(List<string> found)
+	{
+		return Outcome<GateResult>.Fail(
+			"Gate.BuildFileAbove",
+			$"A build in the job's worktree would read these, which no diff shows: {string.Join(", ", found)}. Delete "
+				+ "each, or commit it to the repository; one above the repository that you keep can be named in "
+				+ $"{TrustedBuildFiles.Variable} instead. Then gate again.");
 	}
 
 	// Removes the worktree, even a locked one, then its folder with the stubs and what git left, and git's record of
