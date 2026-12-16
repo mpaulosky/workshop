@@ -202,15 +202,17 @@ for file in "${retired[@]}"; do
 done
 
 # Settings: the Workshop's hooks merged into the target's .claude/settings.json, which keeps everything else it has. A
-# hook entry naming one of the Workshop's .claude/hooks scripts is the Workshop's, so it's replaced, never doubled.
+# hook naming one of the Workshop's .claude/hooks scripts is the Workshop's, so it's replaced, never doubled; an entry
+# left with no hooks goes.
 settings="$target/.claude/settings.json"
 mkdir -p "$(dirname "$settings")"
 [[ -f "$settings" ]] || printf '{}\n' >"$settings"
 hook_scripts="$(printf '%s\n' "${owned[@]}" | { grep '^\.claude/hooks/' || true; } | jq -Rnc '[inputs]')"
 jq --indent 2 --slurpfile workshop "$source_dir/.claude/settings.json" --argjson scripts "$hook_scripts" '
-	def workshops: [.. | .command? | strings] | any(. as $command | $scripts | any(. as $s | $command | contains($s)));
+	def workshops: (.command // "") as $command | $scripts | any(. as $s | $command | contains($s));
 	reduce ($workshop[0].hooks // {} | to_entries[]) as $event (.;
-		.hooks[$event.key] = ([(.hooks[$event.key] // [])[] | select(workshops | not)] + $event.value))' \
+		.hooks[$event.key] = ([(.hooks[$event.key] // [])[] | .hooks |= map(select(workshops | not))
+			| select(.hooks | length > 0)] + $event.value))' \
 	"$settings" >"$settings.new"
 mv "$settings.new" "$settings"
 

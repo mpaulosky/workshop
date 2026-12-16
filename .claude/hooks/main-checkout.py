@@ -7,9 +7,12 @@ git pull, checkout, switch, commit, merge, reset, rebase, stash (but stash list 
 --git-dir and --git-common-dir are the same, a main checkout, is refused with exit code 2 and a reason on stderr. In a
 linked worktree, outside a repository, or for any other git command, it runs.
 
-It follows cd and git -C to the folder each git command runs in, reads bash -c and sh -c's command, and skips
-heredocs' bodies. /workshop keeps its own main checkout up to date with WORKSHOP_PULL=1 git pull --ff-only: that prefix
-lets a pull, and only a pull, run.
+It follows cd, pushd and git -C to the folder each git command runs in, with ~ and variables expanded, restores the
+folder when a subshell ends, reads bash -c, sh -c and eval's command, skips if, then, do and the like, a prefix such
+as timeout, env or sudo, comments and heredocs' bodies. A folder it can't know lets the commands after it run, as do
+--git-dir and --work-tree, which it leaves to git. It reads the shell's text, so a command built at run time escapes
+it. /workshop keeps its own main checkout up to date with WORKSHOP_PULL=1 git pull --ff-only: that prefix lets a pull,
+and only a pull, run.
 """
 
 import json
@@ -21,39 +24,94 @@ import sys
 
 CHANGING = {"pull", "checkout", "switch", "commit", "merge", "reset", "rebase", "stash", "cherry-pick"}
 STASH_READING = {"list", "show"}
-SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;"}
-PREFIXES = {"command", "env", "exec", "time", "nohup", "sudo"}
+PREFIXES = {"command", "env", "exec", "time", "nohup", "sudo", "xargs"}
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"}
+TIMEOUT_VALUED = {"-s", "-k", "--signal", "--kill-after"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 
 
-def without_heredocs(command):
-    """The command with each heredoc's body removed, so a body that mentions git isn't read as a command."""
-    lines, kept, ends = command.split("\n"), [], []
-    for line in lines:
-        if ends:
-            if line.strip() == ends[0] or (line.lstrip("\t") == ends[0]):
-                ends.pop(0)
-            continue
-        kept.append(line)
-        ends.extend(m.group(2) for m in re.finditer(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1", line))
-    return "\n".join(kept)
+def plain(command):
+    """The command as one line of words and separators: comments, line continuations and heredocs' bodies removed, and
+    each new line outside quotes a ";". Quotes stay for shlex, so a quoted # or new line is kept as it is."""
+    out, i, n, quote, heredocs, word_start = [], 0, len(command), None, [], True
+    while i < n:
+        c = command[i]
+        if quote == "'":
+            out.append(c)
+            quote = None if c == "'" else quote
+            i += 1
+        elif quote == '"':
+            if c == "\\" and i + 1 < n:
+                out.append(command[i : i + 2])
+                i += 2
+                continue
+            out.append(c)
+            quote = None if c == '"' else quote
+            i += 1
+        elif c == "\\" and i + 1 < n:
+            if command[i + 1] != "\n":
+                out.append(command[i : i + 2])
+                word_start = False
+            i += 2
+        elif c in "'\"":
+            quote, word_start = c, False
+            out.append(c)
+            i += 1
+        elif c == "#" and word_start:
+            while i < n and command[i] != "\n":
+                i += 1
+        elif c == "\n":
+            out.append(" ; ")
+            i += 1
+            for end, tabs in heredocs:
+                while i < n:
+                    stop = command.find("\n", i)
+                    stop = n if stop == -1 else stop
+                    line, i = command[i:stop], stop + 1
+                    if (line.lstrip("\t") if tabs else line) == end:
+                        break
+            heredocs, word_start = [], True
+        elif command.startswith("<<<", i):
+            out.append(" <<< ")
+            i += 3
+            word_start = True
+        elif (heredoc := HEREDOC.match(command, i)) is not None:
+            heredocs.append((heredoc.group(3), heredoc.group(1) == "-"))
+            out.append(" ")
+            i = heredoc.end()
+            word_start = True
+        else:
+            out.append(c)
+            word_start = c in " \t;&|()<>"
+            i += 1
+    return "".join(out)
 
 
-def simple_commands(command):
-    """Each simple command's words, split at the shell's separators and new lines."""
-    text = without_heredocs(command).replace("\\\n", " ")
-    lexer = shlex.shlex(text.replace("\n", " ; "), posix=True, punctuation_chars=";&|()")
+def words_and_separators(command):
+    """Each simple command's words, and each separator as a string made only of ;&|() characters."""
+    lexer = shlex.shlex(plain(command), posix=True, punctuation_chars=";&|()")
     lexer.whitespace_split = True
+    lexer.commenters = ""
     current = []
     for word in lexer:
-        if word in SEPARATORS:
-            if current:
-                yield current
+        if word and set(word) <= set(";&|()"):
+            yield current
+            yield word
             current = []
         else:
             current.append(word)
-    if current:
-        yield current
+    yield current
+
+
+def resolved(base, path):
+    """path from base, with ~ and the environment's variables expanded; None when it can't be known."""
+    path = os.path.expandvars(os.path.expanduser(path))
+    if "$" in path or "`" in path:
+        return None
+    if os.path.isabs(path):
+        return path
+    return None if base is None else os.path.join(base, path)
 
 
 def is_main_checkout(folder):
@@ -68,28 +126,53 @@ def is_main_checkout(folder):
 
 
 def refusal(command, folder):
-    """The reason to refuse the command run from folder, or None when it may run."""
+    """The reason to refuse the command run from folder, or None when it may run. A folder that can't be known, such as
+    a cd to an unset variable, lets the commands after it run."""
     try:
-        commands = list(simple_commands(command))
+        parts = list(words_and_separators(command))
     except ValueError:
         return None
-    for words in commands:
+    subshells = []
+    for words in parts:
+        if isinstance(words, str):
+            for c in words:
+                if c == "(":
+                    subshells.append(folder)
+                elif c == ")" and subshells:
+                    folder = subshells.pop()
+            continue
         pulling_allowed = False
-        while words and (ASSIGNMENT.match(words[0]) or words[0] in PREFIXES):
-            pulling_allowed |= words[0] == "WORKSHOP_PULL=1"
-            words = words[1:]
+        while words:
+            first = words[0]
+            if ASSIGNMENT.match(first) or first in PREFIXES or first in KEYWORDS:
+                pulling_allowed |= first == "WORKSHOP_PULL=1"
+                words = words[1:]
+            elif first == "timeout":
+                words = words[1:]
+                while words and words[0].startswith("-"):
+                    words = words[2:] if words[0] in TIMEOUT_VALUED else words[1:]
+                words = words[1:]
+            else:
+                break
         if not words:
             continue
         name = os.path.basename(words[0])
-        if name == "cd":
-            target = words[1] if len(words) > 1 else "~"
-            if "$" not in target:
-                folder = os.path.join(folder, os.path.expanduser(target))
+        if name in ("cd", "pushd"):
+            folder = resolved(folder, words[1] if len(words) > 1 else "~")
             continue
-        if name in ("bash", "sh") and "-c" in words[1:-1]:
-            reason = refusal(words[words.index("-c") + 1], folder)
+        if name in ("for", "case", "select"):
+            continue
+        if name == "eval":
+            reason = refusal(" ".join(words[1:]), folder)
             if reason:
                 return reason
+            continue
+        if name in ("bash", "sh", "zsh"):
+            flags = [k for k, w in enumerate(words[1:-1], 1) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w)]
+            if flags:
+                reason = refusal(words[flags[0] + 1], folder)
+                if reason:
+                    return reason
             continue
         if name != "git":
             continue
@@ -97,10 +180,10 @@ def refusal(command, folder):
         while rest and rest[0].startswith("-"):
             option = rest.pop(0)
             if option == "-C" and rest:
-                where = os.path.join(where, os.path.expanduser(rest.pop(0)))
+                where = resolved(where, rest.pop(0))
             elif option in ("-c", "--git-dir", "--work-tree", "--namespace") and rest:
                 rest.pop(0)
-        if not rest or rest[0] not in CHANGING:
+        if where is None or not rest or rest[0] not in CHANGING:
             continue
         sub = rest[0]
         if sub == "stash" and len(rest) > 1 and rest[1] in STASH_READING:
