@@ -265,16 +265,33 @@ public sealed partial class AgentFilesTests
 		string[] rows = [.. File.ReadAllLines(path).Where(line => line.StartsWith("| `", StringComparison.Ordinal))];
 
 		// Act
-		var missing = Enum.GetValues<JobKind>()
-			.Select(kind => (Name: string.Concat(kind.ToString().Select((letter, at) =>
-					char.IsUpper(letter) ? (at > 0 ? "-" : "") + char.ToLowerInvariant(letter) : letter.ToString())),
-				Refusal: kind is JobKind.Refactor or JobKind.TestFix ? "`Gate.KindViolation`" : "`Gate.NotTestFirst`"))
+		string[] wrong = [.. Enum.GetValues<JobKind>()
+			.Select(kind => (Name: JobKinds.Name(kind), Refuses: string.Join("; ", Refusals(kind))))
 			.Where(kind => !rows.Any(row => row.StartsWith($"| `{kind.Name}` |", StringComparison.Ordinal)
-				&& row.Contains(kind.Refusal, StringComparison.Ordinal)))
-			.Select(kind => kind.Name);
+				&& row.EndsWith($"| {kind.Refuses} |", StringComparison.Ordinal)))
+			.Select(kind => kind.Name)];
 
 		// Assert
-		missing.Should().BeEmpty("each kind's row in \"Tests follow the code\" names what the gate refuses for it");
+		wrong.Should().BeEmpty("each kind's row in \"Tests follow the code\" ends with what the gate refuses for it");
+	}
+
+	// The last cell of a kind's row, from the rules the gate applies.
+	private static IEnumerable<string> Refusals(JobKind kind)
+	{
+		if (JobKinds.CommitsTestsFirst(kind))
+		{
+			yield return "`Gate.NotTestFirst`: a `src/` change with no test commit before it";
+		}
+
+		if (JobKinds.ChangesNoTests(kind))
+		{
+			yield return "`Gate.KindViolation`: any changed test file";
+		}
+
+		if (JobKinds.ChangesNoCode(kind))
+		{
+			yield return "`Gate.KindViolation`: any changed `src/` file";
+		}
 	}
 
 	[Theory]

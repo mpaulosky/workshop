@@ -33,4 +33,40 @@ public sealed class JobKindsTests
 		// Assert
 		kind.Should().Be(expected);
 	}
+
+	[Theory]
+	[InlineData(JobKind.Feature, "feature")]
+	[InlineData(JobKind.Change, "change")]
+	[InlineData(JobKind.Fix, "fix")]
+	[InlineData(JobKind.Refactor, "refactor")]
+	[InlineData(JobKind.TestFix, "test-fix")]
+	public void Name_Kind_IsTheNameParseReads(JobKind kind, string expected)
+	{
+		// Arrange
+
+		// Act
+		string name = JobKinds.Name(kind);
+
+		// Assert
+		name.Should().Be(expected);
+		JobKinds.Parse(name).Should().Be(kind);
+	}
+
+	[Theory]
+	[InlineData(JobKind.Feature, false, false, true)]
+	[InlineData(JobKind.Change, false, false, true)]
+	[InlineData(JobKind.Fix, false, false, true)]
+	[InlineData(JobKind.Refactor, true, false, false)]
+	[InlineData(JobKind.TestFix, false, true, false)]
+	public void Rules_Kind_AreWhatTheGateRefusesForIt(JobKind kind, bool noTests, bool noCode, bool testsFirst)
+	{
+		// Arrange
+
+		// Act
+		(bool, bool, bool) rules = (JobKinds.ChangesNoTests(kind), JobKinds.ChangesNoCode(kind),
+			JobKinds.CommitsTestsFirst(kind));
+
+		// Assert
+		rules.Should().Be((noTests, noCode, testsFirst));
+	}
 }
