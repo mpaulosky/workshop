@@ -76,6 +76,25 @@ public sealed partial class AgentFilesTests
 			.And.Contain("Never write your `STATUS` line while a command you started is still running");
 	}
 
+	// Builders noted a test that still passed with its criterion's `Fails if:` change, or a variant of it, and stopped;
+	// the code reviewer raised the gap and a second round closed it. The builder closes the gap in its first round, and
+	// lists one the spec doesn't let it close in a section of its own, which doesn't count as disputed findings.
+	[Fact]
+	public void Instructions_Builder_ClosesAFailsIfGapBeforeStopping()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("When a test still passes with that change, or with a variant of it you find")
+			.And.Contain("A note in `build.md` doesn't close a gap")
+			.And.Contain("## Gaps the spec leaves open")
+			.And.Contain("with the spec's line that keeps you from closing it");
+	}
+
 	// A To-confirm fallback once dropped the only case that ran a bug's path, so the fix's test passed without proving
 	// it; and a layout claim only the preview could check was left for the builder to find false after building.
 	[Fact]
