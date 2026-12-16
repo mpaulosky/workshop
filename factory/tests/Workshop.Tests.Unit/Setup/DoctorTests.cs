@@ -7,6 +7,7 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using Workshop.Gates;
 using Workshop.Setup;
 
 namespace Workshop.Tests.Unit.Setup;
@@ -88,8 +89,8 @@ public sealed class DoctorTests : IDisposable
 		// Assert
 		findings.Should().OnlyContain(finding => finding.Status == DoctorStatus.Ok);
 		findings.Select(finding => finding.Check).Should().Equal(
-			"config", "repository", "humanPaths", "Checks job", "lock file", "seeds", "pre-push hook", "test baseline",
-			"labels", "merging", "main rules", "CodeQL", "RELEASE_PR_PAT");
+			"config", "repository", "trusted repository", "humanPaths", "Checks job", "lock file", "seeds",
+			"pre-push hook", "test baseline", "labels", "merging", "main rules", "CodeQL", "RELEASE_PR_PAT");
 		_gh.Calls.Should().NotContain(call => call.Contains("-X", StringComparison.Ordinal) || call.StartsWith("label create", StringComparison.Ordinal));
 		_git.Ran($"-C {Root} config core.hooksPath").Should().BeFalse();
 	}
@@ -124,6 +125,25 @@ public sealed class DoctorTests : IDisposable
 		finding.Status.Should().Be(DoctorStatus.Missing);
 		finding.Detail.Should().Contain("refuses every job");
 		finding.Fix.Should().Contain("\"repository\"").And.Contain("apply.sh");
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("owner/other")]
+	public async Task ExamineAsync_RepositoryNotTrusted_IsMissingNamingTheVariable(string trusted)
+	{
+		// Arrange
+
+		// Act
+		DoctorFinding finding = Finding(
+			await new Doctor(Root, _git, _gh, cloneChecks: true, TrustedRepositories.Parse(trusted))
+				.ExamineAsync(fix: false, TestContext.Current.CancellationToken),
+			"trusted repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Detail.Should().Contain("refuses every job");
+		finding.Fix.Should().Contain("WORKSHOP_TRUSTED_REPOSITORIES").And.Contain("owner/app");
 	}
 
 	[Fact]
@@ -290,6 +310,7 @@ public sealed class DoctorTests : IDisposable
 		// Assert
 		Finding(findings, "pre-push hook").Status.Should().Be(DoctorStatus.Skipped);
 		Finding(findings, "test baseline").Status.Should().Be(DoctorStatus.Skipped);
+		Finding(findings, "trusted repository").Status.Should().Be(DoctorStatus.Skipped, "CI runs no gate");
 		_git.Ran($"-C {Root} config core.hooksPath").Should().BeFalse();
 	}
 
@@ -557,7 +578,8 @@ public sealed class DoctorTests : IDisposable
 
 	private Task<IReadOnlyList<DoctorFinding>> Examine(bool fix = false)
 	{
-		return new Doctor(Root, _git, _gh, cloneChecks: true).ExamineAsync(fix, TestContext.Current.CancellationToken);
+		return new Doctor(Root, _git, _gh, cloneChecks: true, ["owner/app"])
+			.ExamineAsync(fix, TestContext.Current.CancellationToken);
 	}
 
 	private static DoctorFinding Finding(IReadOnlyList<DoctorFinding> findings, string check)

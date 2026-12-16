@@ -686,8 +686,16 @@ equals "doesn't create the default name of a renamed label" "" "$(grep -E '^labe
 equals "adds the repository to a config that has none" "acme/Renamed" "$(jq -r '.repository' "$target/factory/config.json")"
 jq --tab '.repository = "acme/Kept"' "$target/factory/config.json" >"$work/config" && mv "$work/config" "$target/factory/config.json"
 git -C "$target" add -A && git -C "$target" commit -q -m kept
-apply "$target" >/dev/null
+out="$(unset WORKSHOP_TRUSTED_REPOSITORIES && apply "$target")" || fail "applies with WORKSHOP_TRUSTED_REPOSITORIES unset:"$'\n'"$out"
+contains "says to trust the repository it names, with the variable unset" "Add acme/Kept to WORKSHOP_TRUSTED_REPOSITORIES" "$out"
+equals "reads an unset WORKSHOP_TRUSTED_REPOSITORIES as empty" "" "$(grep 'unbound variable' <<<"$out" || true)"
+out="$(WORKSHOP_TRUSTED_REPOSITORIES='' apply "$target")"
 equals "keeps the repository a config names" "acme/Kept" "$(jq -r '.repository' "$target/factory/config.json")"
+contains "says to trust the repository it names" "Add acme/Kept to WORKSHOP_TRUSTED_REPOSITORIES" "$out"
+out="$(WORKSHOP_TRUSTED_REPOSITORIES="acme/Other, ACME/kept" apply "$target")"
+equals "says nothing of a repository that's trusted" "" "$(grep WORKSHOP_TRUSTED_REPOSITORIES <<<"$out" || true)"
+out="$(WORKSHOP_TRUSTED_REPOSITORIES="acme/Kept2 acme/Ke" apply "$target")"
+contains "matches a trusted repository's whole name" "Add acme/Kept to WORKSHOP_TRUSTED_REPOSITORIES" "$out"
 
 target="$(fixture signed-out)"
 git -C "$target" remote add origin https://github.com/acme/Out.git

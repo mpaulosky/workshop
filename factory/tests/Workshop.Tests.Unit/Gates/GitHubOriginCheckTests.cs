@@ -162,7 +162,7 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 	public async Task ReadAsync_NoRepositoryNamed_FailsWithOriginUnverifiedWithoutAskingGitHub(string? repository)
 	{
 		// Arrange
-		GitHubOriginCheck check = new(_git, _gh, repository);
+		GitHubOriginCheck check = new(_git, _gh, repository, [Repo]);
 
 		// Act
 		Outcome<OriginMain> outcome = await check.ReadAsync(Root, TestContext.Current.CancellationToken);
@@ -173,9 +173,39 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 		_gh.Calls.Should().BeEmpty();
 	}
 
+	[Theory]
+	[InlineData("")]
+	[InlineData("owner/other")]
+	public async Task ReadAsync_RepositoryNotTrusted_FailsWithOriginUnverifiedWithoutAskingGitHub(string trusted)
+	{
+		// Arrange
+		GitHubOriginCheck check = new(_git, _gh, Repo, TrustedRepositories.Parse(trusted));
+
+		// Act
+		Outcome<OriginMain> outcome = await check.ReadAsync(Root, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.OriginUnverified");
+		outcome.Message.Should().Contain(Repo).And.Contain("WORKSHOP_TRUSTED_REPOSITORIES");
+		_gh.Calls.Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task ReadAsync_RepositoryTrustedInAnotherCase_AsksGitHub()
+	{
+		// Arrange
+		GitHubOriginCheck check = new(_git, _gh, Repo, ["OWNER/App"]);
+
+		// Act
+		Outcome<OriginMain> outcome = await check.ReadAsync(Root, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+	}
+
 	private Task<Outcome<OriginMain>> ReadAsync()
 	{
-		return new GitHubOriginCheck(_git, _gh, Repo).ReadAsync(Root, TestContext.Current.CancellationToken);
+		return new GitHubOriginCheck(_git, _gh, Repo, [Repo]).ReadAsync(Root, TestContext.Current.CancellationToken);
 	}
 
 	// GitHub's main is this commit, with a nuget.config and a .config folder holding a tool manifest at its root.
