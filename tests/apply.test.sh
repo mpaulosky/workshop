@@ -918,11 +918,23 @@ printf 'Run `dotnet run factory/bin/shoot.cs -- 1`, or\n`dotnet run --no-build\n
 printf 'dotnet run --no-launch-profile factory/bin/gate.cs\n"$(dotnet run "$summary_app")"\n' >"$profiles/b.sh"
 printf 'dotnet run -c Release factory/bin/job.cs\ndotnet factory/bin/gate.cs\ndotnet run -c Release --no-launch-profile factory/bin/route.cs\n' \
 	>"$profiles/c.sh"
+printf '// The router: dotnet run\n// factory/bin/route.cs -- <issue>.\n' >"$profiles/d.cs"
+# shellcheck disable=SC2016 # the file's text, written as it is
+printf 'dotnet run \\\n\tfactory/bin/clean.cs\nout="$(dotnet run "${summary_app}")"\n' >"$profiles/e.sh"
 mkdir -p "$profiles/docs/blogs" && printf 'dotnet run factory/bin/job.cs\n' >"$profiles/docs/blogs/old.md"
 git -C "$profiles" add -A
-equals "finds a run of a factory/bin script without --no-launch-profile, wrapped, after an option's value, in a variable or run as dotnet <file>" \
-	"a.md: dotnet run factory/bin/shoot.cs"$'\n'"a.md: dotnet run --no-build factory/bin/job.cs"$'\n'"b.sh: dotnet run \$summary_app"$'\n'"c.sh: dotnet run -c Release factory/bin/job.cs"$'\n'"c.sh: dotnet factory/bin/gate.cs" \
-	"$(launch_profile_runs "$profiles")"
+# shellcheck disable=SC2016 # the runs as the check prints them
+expected_runs="$(printf '%s\n' \
+	'a.md: dotnet run factory/bin/shoot.cs' \
+	'a.md: dotnet run --no-build factory/bin/job.cs' \
+	'b.sh: dotnet run $summary_app' \
+	'c.sh: dotnet run -c Release factory/bin/job.cs' \
+	'c.sh: dotnet factory/bin/gate.cs' \
+	'd.cs: dotnet run // factory/bin/route.cs' \
+	'e.sh: dotnet run \ factory/bin/clean.cs' \
+	'e.sh: dotnet run ${summary_app}')"
+equals "finds a factory/bin run without the flag: wrapped, after an option's value, in a variable, or as dotnet <file>" \
+	"$expected_runs" "$(launch_profile_runs "$profiles")"
 rm -rf "$profiles"
 
 # --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
