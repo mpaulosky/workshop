@@ -107,7 +107,7 @@ public sealed partial class Doctor(
 		if (config is not null)
 		{
 			findings.Add(config.Repository is { } repository
-				? Ok("repository", $"the Gate checks origin/main against {repository}'s main on GitHub")
+				? Ok("repository", $"factory/config.json names {repository}")
 				: Missing("repository", "the Gate refuses every job, as it can't check origin/main against GitHub",
 					"Add \"repository\": \"<owner>/<name>\" to factory/config.json, or run apply.sh again, which writes it "
 					+ "from the origin."));

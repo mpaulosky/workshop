@@ -22,10 +22,20 @@ namespace Workshop.Setup;
 /// <param name="git">Runs <c>git</c>.</param>
 /// <param name="gh">Runs <c>gh</c>.</param>
 /// <param name="onCi">Whether it runs on CI, where a clone's hook and baseline aren't checked.</param>
+/// <param name="trustedRepositories">
+///   The person's <c>WORKSHOP_TRUSTED_REPOSITORIES</c>, as <see cref="TrustedRepositories.Parse" /> reads it, or null
+///   when it isn't set.
+/// </param>
 /// <param name="output">Where the findings go.</param>
 /// <param name="error">Where refusals and usage go.</param>
 public sealed class DoctorCli(
-	string currentDirectory, ICommandRunner git, ICommandRunner gh, bool onCi, TextWriter output, TextWriter error)
+	string currentDirectory,
+	ICommandRunner git,
+	ICommandRunner gh,
+	bool onCi,
+	string? trustedRepositories,
+	TextWriter output,
+	TextWriter error)
 {
 	private const int AllThere = 0;
 	private const int SomethingMissing = 1;
@@ -70,7 +80,7 @@ public sealed class DoctorCli(
 
 		IReadOnlyList<DoctorFinding> findings = await new Doctor(
 				root, git, gh, cloneChecks: !onCi,
-				TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)))
+				TrustedRepositories.Parse(trustedRepositories))
 			.ExamineAsync(fix, cancellationToken).ConfigureAwait(false);
 		await output.WriteLineAsync($"The Workshop's doctor, in {root}:".AsMemory(), cancellationToken).ConfigureAwait(false);
 		int width = findings.Max(finding => finding.Check.Length);
