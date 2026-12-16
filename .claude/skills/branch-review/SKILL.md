@@ -55,7 +55,8 @@ In `factory/jobs/<n>/` (git ignores `factory/jobs/`), write:
 
 With `factory/config.json`:
 
-1. `dotnet run factory/bin/route.cs -- <n>`, then read `factory/jobs/<n>/route.json`: its reviewers and their models.
+1. `dotnet run --no-launch-profile factory/bin/route.cs -- <n>`, then read `factory/jobs/<n>/route.json`: its reviewers
+   and their models.
 2. `route.cs` adds reviewers by path only from a gate run, which a branch review doesn't make, so add them yourself from
    `git diff --name-only origin/main...HEAD`: a file matching `protectedPaths` or `humanPaths` adds `security`, and one
    matching `uiPaths` adds `ux` and `ui`. Give each the model `routing.security`, `routing.ux` or `routing.ui` in
@@ -77,8 +78,8 @@ Only with `browser.preview` in `factory/config.json`, and only for the reviewers
      and say so.
    - With uncommitted changes, leave it, and drop `ux` and `ui`: the shots would show changes this review doesn't
      cover. Tell the person it's there.
-2. `ui`: `dotnet run factory/bin/shoot.cs -- <n>`. `NONE` means no page changed: drop `ui`. A refusal: report it as the
-   UI review's answer and drop `ui`.
+2. `ui`: `dotnet run --no-launch-profile factory/bin/shoot.cs -- <n>`. `NONE` means no page changed: drop `ui`. A
+   refusal: report it as the UI review's answer and drop `ui`.
 3. `ux`: start the preview host in the background on the UX port, as `/workshop` section 6 step 4 does, and wait until
    it answers.
 

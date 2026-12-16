@@ -152,7 +152,7 @@ jobs:
         id: ci
         if: steps.scope.outputs.docs_only != 'true'
         run: >-
-          dotnet run factory/bin/ci.cs --
+          dotnet run --no-launch-profile factory/bin/ci.cs --
           --env "$GITHUB_ENV" --output "$GITHUB_OUTPUT" --setup "$RUNNER_TEMP/workshop-ci-setup.sh"
 
       - name: Set up for this repository

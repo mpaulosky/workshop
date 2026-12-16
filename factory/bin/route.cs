@@ -1,8 +1,8 @@
 #:project ../src/Workshop/Workshop.csproj
 #:property RestorePackagesWithLockFile=false
 
-// The Workshop's router: dotnet run factory/bin/route.cs -- <issue>. The routing lives in Workshop.Routing, where the
-// tests cover it; this file only finds the repository and wires it up.
+// The Workshop's router: dotnet run --no-launch-profile factory/bin/route.cs -- <issue>. The routing lives in
+// Workshop.Routing, where the tests cover it; this file only finds the repository and wires it up.
 using Workshop;
 using Workshop.Config;
 using Workshop.Jobs;

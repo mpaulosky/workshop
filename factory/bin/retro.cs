@@ -1,9 +1,9 @@
 #:project ../src/Workshop/Workshop.csproj
 #:property RestorePackagesWithLockFile=false
 
-// The Workshop's retro: dotnet run factory/bin/retro.cs -- [--since <issue> | --since <yyyy-mm-dd>]. It counts what
-// happened to the jobs, from their folders, and prints Markdown for /workshop retro. The counting lives in
-// Workshop.Retros, where the tests cover it; this file only finds the repository and wires it up.
+// The Workshop's retro: dotnet run --no-launch-profile factory/bin/retro.cs -- [--since <issue> | --since
+// <yyyy-mm-dd>]. It counts what happened to the jobs, from their folders, and prints Markdown for /workshop retro. The
+// counting lives in Workshop.Retros, where the tests cover it; this file only finds the repository and wires it up.
 using Workshop.Jobs;
 using Workshop.Retros;
 
