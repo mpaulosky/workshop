@@ -902,7 +902,7 @@ launch_profile_runs() {
 	git -C "$1" ls-files -z -- . ':!docs/blogs' ':!tests/apply.test.sh' | (cd "$1" && xargs -0 perl -0777 -ne '
 		my $path = qr{\S*factory/bin/[\w.-]+\.cs};
 		while (/dotnet(?|(\s+run)((?:\s+(?!--(?:\s|$))[^\s`"\$][^\s`]*){0,6}?)\s+"?($path)
-			|(\s+run)((?:\s+-{1,2}[\w-]+)*)\s+"?(\$\w+)|()()\s+"?($path))/gx) {
+			|(\s+run)((?:\s+-{1,2}[\w-]+)*)\s+"?(\$\{?\w+\}?)|()()\s+"?($path))/gx) {
 			my ($run, $between, $script) = ($1, $2, $3);
 			next if $run ne "" && $between =~ /--no-launch-profile/;
 			(my $shown = "dotnet$run$between $script") =~ s/\s+/ /g;
