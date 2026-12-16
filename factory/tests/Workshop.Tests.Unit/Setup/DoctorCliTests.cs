@@ -108,8 +108,31 @@ public sealed class DoctorCliTests : IDisposable
 		_git.Calls.Should().NotContain(call => call.Contains("hooksPath", StringComparison.Ordinal));
 	}
 
+	[Theory]
+	[InlineData("owner/other OWNER/App", @"\n  ok +trusted repository +WORKSHOP_TRUSTED_REPOSITORIES lists owner/app")]
+	[InlineData("owner/other", @"\n  MISSING +trusted repository +the Gate refuses every job")]
+	[InlineData(null, @"\n  MISSING +trusted repository +the Gate refuses every job")]
+	public async Task RunAsync_ConfigNamesARepository_ChecksItAgainstTheTrustedList(string? trusted, string expected)
+	{
+		// Arrange
+		string config = Path.Combine(_folder.Path, "factory", "config.json");
+		await File.WriteAllTextAsync(config, DoctorTests.ConfigJson, TestContext.Current.CancellationToken);
+
+		// Act
+		await RunTrusting(trusted, _folder.Path, false);
+
+		// Assert
+		_output.ToString().Should().MatchRegex(expected);
+	}
+
 	private Task<int> Run(string where, bool onCi, params string[] args)
 	{
-		return new DoctorCli(where, _git, _gh, onCi, _output, _error).RunAsync(args, TestContext.Current.CancellationToken);
+		return RunTrusting("owner/app", where, onCi, args);
+	}
+
+	private Task<int> RunTrusting(string? trusted, string where, bool onCi, params string[] args)
+	{
+		return new DoctorCli(where, _git, _gh, onCi, trusted, _output, _error)
+			.RunAsync(args, TestContext.Current.CancellationToken);
 	}
 }

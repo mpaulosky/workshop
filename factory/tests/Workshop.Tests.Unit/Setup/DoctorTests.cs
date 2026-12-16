@@ -18,7 +18,7 @@ public sealed class DoctorTests : IDisposable
 {
 	private const string Repo = "owner/app";
 
-	private const string ConfigJson = """
+	internal const string ConfigJson = """
 		{
 			"repository": "owner/app",
 			"concurrency": 1,
