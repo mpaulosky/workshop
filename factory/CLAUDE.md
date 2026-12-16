@@ -203,16 +203,19 @@
   its `setup` commands to the `--setup` script, and appends `setup`, `images` (each `{tag}` read from its file) and
   `pull_timeout` to the `--output` file (`$GITHUB_OUTPUT`). A config it can't read, or a tag it can't find, fails it.
 - `doctor.cs [--fix] [--repo <path>]` checks what a repository needs beyond its files: config and `humanPaths`, a
-  `Checks` job, the repository tests' lock file, the seeded Markdown files still holding their `<!-- Seeded by` comment,
-  the clone's `core.hooksPath` and test baseline (skipped when `CI` is `true`), and, when `origin` is on GitHub, the
-  labels in `factory/labels.tsv`, squash merging and auto-merge, the default branch's rules (pull requests only, a
-  linear history, and `Checks` and `Milestone` required on an up-to-date branch, never before a workflow runs each
-  job), CodeQL's default setup and
-  the secrets (`TEST_ENV` only when the `ci` section's `testEnv` says the tests need it). `--fix` only adds: labels, the
-  merge settings, a `Workshop` ruleset when the branch has no such rules and none has that name, CodeQL's default setup
-  off, and an unset hook path. It exits 1 while anything is `MISSING`; a call gh can't make is `UNKNOWN`. `Doctor`
-  (`factory/src/Workshop/Setup/`) makes the checks and `DoctorCli` prints; its tests script git and gh. `apply.sh` runs
-  it from its own clone at the end (`--setup-github` adds `--fix`).
+  `repository` naming the GitHub repository `origin` names, ignoring case (any well-formed name on CI or with an origin
+  off GitHub), a `Checks` job, the repository tests' lock file, the seeded Markdown files still holding their `<!--
+  Seeded by` comment, the clone's `core.hooksPath` and test baseline (skipped when `CI` is `true`), and, when `origin`
+  is on GitHub, the labels in `factory/labels.tsv`, squash merging and auto-merge, the default branch's rules (pull
+  requests only, a linear history, and `Checks` and `Milestone` required on an up-to-date branch, never before a
+  workflow runs each job), CodeQL's default setup and the secrets (`TEST_ENV` only when the `ci` section's `testEnv`
+  says the tests need it). `--fix` only adds: labels, the merge settings, a `Workshop` ruleset when the branch has no
+  such rules and none has that name, CodeQL's default setup off, and an unset hook path; the one value it changes is a
+  `repository` that names another repository than `origin`, such as the Template an app was made from, which it rewrites
+  to `origin`'s owner/name, leaving the rest of the file as written, before checking that name is trusted. It exits 1
+  while anything is `MISSING`; a call gh can't make is `UNKNOWN`. `Doctor` (`factory/src/Workshop/Setup/`) makes the
+  checks and `DoctorCli` prints; its tests script git and gh. `apply.sh` runs it from its own clone at the end
+  (`--setup-github` adds `--fix`).
 - `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` and writes `route.json`: the spec-writer's model
   (`specWriter`, from `routing.spec` in `factory/config.json`, the first override matching the kind and risk or else the
   default), the builder's (`builder`, from `routing.builder` by risk, left out with no `routing.builder`) and the

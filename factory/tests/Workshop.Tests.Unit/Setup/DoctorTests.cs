@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text;
+
 using Workshop.Gates;
 using Workshop.Setup;
 
@@ -126,6 +128,165 @@ public sealed class DoctorTests : IDisposable
 		finding.Status.Should().Be(DoctorStatus.Missing);
 		finding.Detail.Should().Contain("refuses every job");
 		finding.Fix.Should().Contain("\"repository\"").And.Contain("apply.sh");
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryNotTheOrigins_IsMissingNamingBoth()
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await Examine();
+
+		// Assert
+		DoctorFinding finding = Finding(findings, "repository");
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Detail.Should().Contain("a/Template").And.Contain("owner/app");
+		finding.Fix.Should().Contain("--fix");
+		Finding(findings, "trusted repository").Detail.Should().Contain("a/Template", "the Gate reads the config's name");
+		(await ReadConfig()).Should().Be(templates);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryNotTheOriginsWithFix_RewritesOnlyThatValue()
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await Examine(fix: true);
+
+		// Assert
+		DoctorFinding finding = Finding(findings, "repository");
+		finding.Status.Should().Be(DoctorStatus.Fixed);
+		finding.Detail.Should().Contain("a/Template").And.Contain("owner/app");
+		(await ReadConfig()).Should().Be(ConfigJson);
+		DoctorFinding trusted = Finding(findings, "trusted repository");
+		trusted.Status.Should().Be(DoctorStatus.Ok, "it's checked against the name --fix wrote");
+		trusted.Detail.Should().Contain("owner/app");
+	}
+
+	[Fact]
+	public async Task ExamineAsync_OriginNotARepositoryNameTheConfigTakes_StaysMissingAndUnchanged()
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+		_git.Answer($"-C {Root} remote get-url origin", "git@github.com:owner/a\"pp.git\n");
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await Examine(fix: true);
+
+		// Assert
+		DoctorFinding finding = Finding(findings, "repository");
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Fix.Should().Contain("isn't an owner/name").And.NotContain("--fix");
+		(await ReadConfig()).Should().Be(templates);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryKeyInAnotherCaseWithFix_RewritesItsValue()
+	{
+		// Arrange
+		Write("factory/config.json", ConfigJson.Replace("\"repository\": \"owner/app\"", "\"Repository\": \"a/Template\"",
+			StringComparison.Ordinal));
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Fixed);
+		(await ReadConfig()).Should().Be(ConfigJson.Replace("\"repository\"", "\"Repository\"", StringComparison.Ordinal));
+	}
+
+	[Theory]
+	[InlineData("\"a\\/Template\"", "")]
+	[InlineData("\"a/Template\"", "\"repository\": \"a/Template\", ")]
+	public async Task ExamineAsync_RepositoryValueNotWrittenOnceWithFix_StaysMissing(string value, string nested)
+	{
+		// Arrange
+		string config = ConfigJson.Replace("\"owner/app\"", value, StringComparison.Ordinal)
+			.Replace("\"portBase\"", nested + "\"portBase\"", StringComparison.Ordinal);
+		Write("factory/config.json", config);
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Fix.Should().Contain("by hand").And.Contain("owner/app").And.NotContain("--fix");
+		(await ReadConfig()).Should().Be(config);
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task ExamineAsync_RepositoryRewritten_KeepsTheFilesByteOrderMarkOrItsLack(bool marked)
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		string path = Path.Combine(Root, "factory/config.json");
+		await File.WriteAllTextAsync(path, templates, new UTF8Encoding(marked), TestContext.Current.CancellationToken);
+
+		// Act
+		await Examine(fix: true);
+
+		// Assert
+		(await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken)).Should()
+			.Equal([.. new UTF8Encoding(marked).GetPreamble(), .. Encoding.UTF8.GetBytes(ConfigJson)]);
+	}
+
+	[Theory]
+	[InlineData("https://notgithub.com/owner/app.git")]
+	[InlineData("https://example.com/github.com/owner/app.git")]
+	[InlineData("/srv/git/app.git")]
+	public async Task ExamineAsync_OriginNotOnGitHubWithFix_LeavesTheRepository(string origin)
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+		_git.Answer($"-C {Root} remote get-url origin", origin + "\n");
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Ok);
+		(await ReadConfig()).Should().Be(templates);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryTheOriginsButForCase_IsOkAndUnchanged()
+	{
+		// Arrange
+		string cased = ConfigJson.Replace("\"owner/app\"", "\"Owner/App\"", StringComparison.Ordinal);
+		Write("factory/config.json", cased);
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await Examine(fix: true);
+
+		// Assert
+		Finding(findings, "repository").Status.Should().Be(DoctorStatus.Ok);
+		(await ReadConfig()).Should().Be(cased);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryNotTheOriginsOnCi_IsOkAsBefore()
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await new Doctor(Root, _git, _gh, cloneChecks: false)
+			.ExamineAsync(fix: true, TestContext.Current.CancellationToken);
+
+		// Assert
+		Finding(findings, "repository").Status.Should().Be(DoctorStatus.Ok);
+		(await ReadConfig()).Should().Be(templates);
 	}
 
 	[Theory]
@@ -343,6 +504,10 @@ public sealed class DoctorTests : IDisposable
 	[InlineData("https://github.com/owner/app.git")]
 	[InlineData("https://github.com/owner/app")]
 	[InlineData("ssh://git@github.com/owner/app.git")]
+	[InlineData("git@ssh.github.com:owner/app.git")]
+	[InlineData("ssh://git@ssh.github.com:443/owner/app.git")]
+	[InlineData("https://www.github.com/owner/app")]
+	[InlineData("git@GitHub.com:owner/app.git")]
 	public async Task ExamineAsync_GitHubOrigin_ReadsTheRepositoryFromIt(string origin)
 	{
 		// Arrange
@@ -649,6 +814,11 @@ public sealed class DoctorTests : IDisposable
 	{
 		return new Doctor(Root, _git, _gh, cloneChecks: true, ["owner/app"])
 			.ExamineAsync(fix, TestContext.Current.CancellationToken);
+	}
+
+	private Task<string> ReadConfig()
+	{
+		return File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken);
 	}
 
 	private static DoctorFinding Finding(IReadOnlyList<DoctorFinding> findings, string check)

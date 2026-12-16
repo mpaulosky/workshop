@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -21,17 +22,20 @@ namespace Workshop.Setup;
 /// <summary>
 ///   Checks that a repository has everything the Workshop needs beyond its files: its config, a <c>Checks</c> job, the
 ///   clone's hook and test baseline, and on GitHub its labels, merge settings, <c>main</c>'s rules, CodeQL and secrets.
-///   With <c>fix</c> it makes what can be made without a person's choice, and only ever adds: it creates labels and the
-///   <c>Workshop</c> ruleset, turns squash merging and auto-merge on, turns CodeQL's default setup off (the repository
-///   runs <c>codeql.yml</c>) and sets the clone's <c>core.hooksPath</c> when it has none. It never changes a ruleset or
-///   a hook path that's there, and never touches a secret.
+///   With <c>fix</c> it makes what can be made without a person's choice, and only adds but for one value: it creates
+///   labels and the <c>Workshop</c> ruleset, turns squash merging and auto-merge on, turns CodeQL's default setup off
+///   (the repository runs <c>codeql.yml</c>) and sets the clone's <c>core.hooksPath</c> when it has none. It never
+///   changes a ruleset or a hook path that's there, and never touches a secret. The one value it changes is the
+///   config's <c>repository</c> when it names another GitHub repository than the clone's <c>origin</c>, as in an app
+///   made from a Template, which would have the Gate judge jobs against the Template's <c>main</c>.
 /// </summary>
 /// <param name="repositoryRoot">The repository's root folder.</param>
 /// <param name="git">Runs <c>git</c>.</param>
 /// <param name="gh">Runs <c>gh</c>.</param>
 /// <param name="cloneChecks">
-///   Whether to check this clone's hook and test baseline and the trusted repositories; <see langword="false" /> on
-///   CI, where there's no clone of a person's to check and no gate runs.
+///   Whether to check this clone's hook and test baseline, the config's <c>repository</c> against its
+///   <c>origin</c>, and the trusted repositories; <see langword="false" /> on CI, where there's no clone of a
+///   person's to check and no gate runs.
 /// </param>
 /// <param name="trustedRepositories">
 ///   The repositories the person names in <see cref="TrustedRepositories.Variable" />; none when left out.
@@ -53,6 +57,10 @@ public sealed partial class Doctor(
 	private const string MilestoneJob = "Milestone";
 	private const string LockFile = "factory/tests/Workshop.Tests.Repository/packages.lock.json";
 	private const string SeedMarker = "<!-- Seeded by";
+
+	// The start of an origin's URL up to its host, which is matched ignoring case: any scheme and any user.
+	private const string GitHubUrlStart = """^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/\s]+@)?""";
+	private const string GitHubHost = """(?:ssh\.|www\.)?github\.com(?::[0-9]+)?""";
 
 	// The seeded files a person fills in for this repository: each starts with a SeedMarker comment, which goes once
 	// it's filled in.
@@ -106,14 +114,13 @@ public sealed partial class Doctor(
 		findings.Add(config is null
 			? Missing("config", loaded.Message ?? "it can't be read", "Correct factory/config.json.")
 			: Ok("config", "factory/config.json is valid"));
+		string? repo = await GitHubRepositoryAsync(cancellationToken).ConfigureAwait(false);
 		if (config is not null)
 		{
-			findings.Add(config.Repository is { } repository
-				? Ok("repository", $"factory/config.json names {repository}")
-				: Missing("repository", "the Gate refuses every job, as it can't check origin/main against GitHub",
-					"Add \"repository\": \"<owner>/<name>\" to factory/config.json, or run apply.sh again, which writes it "
-					+ "from the origin."));
-			if (config.Repository is { } named)
+			(DoctorFinding repositoryFinding, string? named) = await RepositoryAsync(config, repo, fix, cancellationToken)
+				.ConfigureAwait(false);
+			findings.Add(repositoryFinding);
+			if (named is not null)
 			{
 				findings.Add(TrustedRepositoryFinding(named));
 			}
@@ -148,7 +155,6 @@ public sealed partial class Doctor(
 			findings.Add(new DoctorFinding("test baseline", DoctorStatus.Skipped, "on CI, a clone's baseline doesn't apply"));
 		}
 
-		string? repo = await GitHubRepositoryAsync(cancellationToken).ConfigureAwait(false);
 		if (repo is null)
 		{
 			findings.AddRange(GitHubChecks.Select(
@@ -168,6 +174,71 @@ public sealed partial class Doctor(
 		}
 
 		return findings;
+	}
+
+	// The repository the config names, and the name the Gate reads once this has run. A clone whose config names
+	// another GitHub repository than its origin, as an app made from a Template does, has the Gate judge its jobs
+	// against that other repository's main; --fix writes the origin's name in its place, changing nothing else. On CI,
+	// or with an origin that isn't on GitHub, any well-formed name is taken as it is.
+	private async Task<(DoctorFinding Finding, string? Named)> RepositoryAsync(
+		WorkshopConfig config, string? origin, bool fix, CancellationToken cancellationToken)
+	{
+		const string Check = "repository";
+		if (config.Repository is not { } named)
+		{
+			return (Missing(Check, "the Gate refuses every job, as it can't check origin/main against GitHub",
+				"Add \"repository\": \"<owner>/<name>\" to factory/config.json, or run apply.sh again, which writes it "
+				+ "from the origin."), null);
+		}
+
+		if (!cloneChecks || origin is null || string.Equals(named, origin, StringComparison.OrdinalIgnoreCase))
+		{
+			return (Ok(Check, $"factory/config.json names {named}"), named);
+		}
+
+		string detail = $"factory/config.json names {named}, but the origin is {origin}";
+		const string Wrong = ", so the Gate checks origin/main against the wrong repository's main";
+		if (!WorkshopConfig.IsRepositoryName(origin))
+		{
+			return (Missing(Check, detail + Wrong,
+				$"The origin's {origin} isn't an owner/name factory/config.json takes: set \"repository\" to this "
+				+ "repository's by hand."), named);
+		}
+
+		if (!fix)
+		{
+			return (Missing(Check, detail + Wrong,
+				$"Run doctor with --fix, or set \"repository\": \"{origin}\" in factory/config.json."), named);
+		}
+
+		if (await RenameRepositoryAsync(named, origin, cancellationToken).ConfigureAwait(false))
+		{
+			return (new DoctorFinding(Check, DoctorStatus.Fixed, $"{detail}: it names {origin} now"), origin);
+		}
+
+		return (Missing(Check, detail + Wrong,
+			$"factory/config.json doesn't write {named} once as a plain string, so set \"repository\": \"{origin}\" "
+			+ "there by hand."), named);
+	}
+
+	// Rewrites only the repository's value, leaving the rest of the file as it's written, its key's case and any byte
+	// order mark included; false when the text doesn't hold that value exactly once, as a plain string.
+	private async Task<bool> RenameRepositoryAsync(string named, string origin, CancellationToken cancellationToken)
+	{
+		string path = Path.Combine(repositoryRoot, "factory", "config.json");
+		byte[] bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+		byte[] mark = Encoding.UTF8.GetPreamble();
+		bool marked = bytes.AsSpan().StartsWith(mark);
+		string text = Encoding.UTF8.GetString(marked ? bytes[mark.Length..] : bytes);
+		Regex value = new("((?i:\"repository\")\\s*:\\s*)\"" + Regex.Escape(named) + "\"");
+		if (value.Count(text) != 1)
+		{
+			return false;
+		}
+
+		string renamed = value.Replace(text, match => match.Groups[1].Value + $"\"{origin}\"");
+		await File.WriteAllTextAsync(path, renamed, new UTF8Encoding(marked), cancellationToken).ConfigureAwait(false);
+		return true;
 	}
 
 	private async Task<DoctorFinding> HooksAsync(bool fix, CancellationToken cancellationToken)
@@ -625,6 +696,8 @@ public sealed partial class Doctor(
 		return new Regex($"""^[ \t]+name:[ \t]*["']?{Regex.Escape(job)}["']?[ \t]*\r?$""", RegexOptions.Multiline);
 	}
 
-	[GeneratedRegex("""github\.com[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]
+	// github.com, ssh.github.com or www.github.com as the URL's host: after the scheme and any user, with any port, or
+	// before the colon of scp-like syntax.
+	[GeneratedRegex(GitHubUrlStart + "(?i:" + GitHubHost + ")" + """[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]
 	private static partial Regex GitHubOriginPattern();
 }
