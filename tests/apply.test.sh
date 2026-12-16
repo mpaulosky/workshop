@@ -1018,6 +1018,12 @@ mkdir -p "$target/.claude" && ln -s /dev/null "$target/.claude/settings.json"
 equals "refuses a settings file that isn't a file, such as a sandbox's link to /dev/null" 1 \
 	"$(apply "$target" >/dev/null 2>&1 && echo 0 || echo 1)"
 equals "leaves the link alone" /dev/null "$(readlink "$target/.claude/settings.json")"
+target="$(fixture planted-link)"
+mkdir -p "$target/.claude" && echo '{}' >"$target/.claude/settings.json" && echo outside >"$work/outside"
+ln -s "$work/outside" "$target/.claude/settings.json.new"
+git -C "$target" add -A && git -C "$target" commit -q -m "planted link"
+apply "$target" >/dev/null 2>&1 || true
+equals "never writes through a link planted beside the settings" outside "$(cat "$work/outside")"
 
 # --- Launch profiles: every factory/bin script runs without one --------------------------------------------------
 
