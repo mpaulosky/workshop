@@ -111,6 +111,7 @@ has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.70](https://github.com/mpaulosky/workshop/releases/tag/v0.2.70) | 2026-12-16 | Release v0.2.70: Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-205-release-v0-2-70-release.md) |
 | [v0.2.69](https://github.com/mpaulosky/workshop/releases/tag/v0.2.69) | 2026-12-16 | Release v0.2.69: Release v0.2.69, Release v0.2.70 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-202-release-v0-2-69-release-v0-2-69-release-v0-2-70.md) |
 | [v0.2.68](https://github.com/mpaulosky/workshop/releases/tag/v0.2.68) | 2026-12-15 | Release v0.2.68: Milestone releases | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-167-release-v0-2-68-milestone-releases.md) |
 | [v0.2.67](https://github.com/mpaulosky/workshop/releases/tag/v0.2.67) | 2026-12-15 | feat(release): Release on a milestone's close instead of on every merge | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-164-feat-release-release-on-a-milestone-s-close-instead-of-on-every-merge.md) |
@@ -120,7 +121,6 @@ has applied.
 | [v0.2.63](https://github.com/mpaulosky/workshop/releases/tag/v0.2.63) | 2026-12-15 | feat(workshop): Build protected changes with a person's review before the push | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-153-feat-workshop-build-protected-changes-with-a-person-s-review-before-the-push.md) |
 | [v0.2.62](https://github.com/mpaulosky/workshop/releases/tag/v0.2.62) | 2026-12-14 | fix(shoot): Answer Blazor's hot-reload settings fetch, so each shot reaches network idle | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-150-fix-shoot-answer-blazor-s-hot-reload-settings-fetch-so-each-shot-reaches-network-idle.md) |
 | [v0.2.61](https://github.com/mpaulosky/workshop/releases/tag/v0.2.61) | 2026-12-14 | feat(ci): Build each target with the branch's Workshop before a Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-149-feat-ci-build-each-target-with-the-branch-s-workshop-before-a-release.md) |
-| [v0.2.60](https://github.com/mpaulosky/workshop/releases/tag/v0.2.60) | 2026-12-14 | feat(workshop): Keep a go-ahead until the job escalates again, so a failed check doesn't need a second one | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-147-feat-workshop-keep-a-go-ahead-until-the-job-escalates-again-so-a-failed-check-doesn-t-need-a-second-one.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
