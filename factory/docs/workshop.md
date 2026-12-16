@@ -65,8 +65,8 @@ feedback to an escalated job, or files a new issue.
 
 The scripts are C# file-based apps (`dotnet run --no-launch-profile factory/bin/job.cs -- <args>`), so the Workshop
 needs only the .NET SDK, `gh` and pnpm, which the app needs anyway. Every run of one passes `--no-launch-profile`, so a
-launch profile beside it, which sandboxed commands can write, can't set its environment; `tests/apply.test.sh` fails on
-a run written without it.
+launch profile beside it, which sandboxed commands can write, can't set its environment; the Workshop repository's own
+tests fail on a run written without it.
 
 ## Models and routing
 

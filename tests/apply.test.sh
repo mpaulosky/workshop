@@ -899,7 +899,9 @@ launch_profile_runs() {
 	git -C "$1" ls-files -z -- . ':!docs/blogs' ':!tests/apply.test.sh' |
 		(cd "$1" && xargs -0 perl "$source_dir/tests/launch_profile_runs.pl")
 }
-equals "runs every factory/bin script with --no-launch-profile" "" "$(launch_profile_runs "$source_dir")"
+# Held in a variable first, so set -e stops the suite when the scan itself fails.
+source_runs="$(launch_profile_runs "$source_dir")"
+equals "runs every factory/bin script with --no-launch-profile" "" "$source_runs"
 profiles="$(mktemp -d)"
 git -C "$profiles" init -q
 # shellcheck disable=SC2016 # the file's text, written as it is
@@ -942,8 +944,9 @@ expected_runs="$(printf '%s\n' \
 	'i.cs: dotnet run * factory/bin/route.cs' \
 	'j.md: dotnet run factory/bin/job.cs' \
 	'j.md: dotnet run factory/bin/$name.cs')"
+profile_runs="$(launch_profile_runs "$profiles")"
 equals "finds a factory/bin run without the flag: wrapped, after an option's value, in a variable, or as dotnet <file>" \
-	"$expected_runs" "$(launch_profile_runs "$profiles")"
+	"$expected_runs" "$profile_runs"
 rm -rf "$profiles"
 
 # --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------

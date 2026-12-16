@@ -4,6 +4,7 @@
 # launch profile beside it, which a sandboxed command can write.
 #
 # It reads the words after each "dotnet", across lines, skipping the markers a wrapped command carries (\, //, #, *):
+# - A factory/bin script is any .cs word under factory/bin/, its file name a $var included.
 # - "dotnet <factory/bin script>" is a run, which can't take the flag.
 # - After "dotnet run", the first factory/bin script is the one run. A $var or ${var} is, when no such script
 #   follows it before the command ends, as checks.sh runs summary.cs.
@@ -28,10 +29,11 @@ for my $file (@ARGV) {
 				next;
 			}
 			last if $i > 0 && $raw =~ /^`/;
-			(my $word = $raw) =~ s/^[`"'(]+|[`"'),.;:]+$//g;
-			my $ends = $raw =~ /[`)][`"'),.;:]*$/;
+			(my $word = $raw) =~ s/^[`"'(*\[]+|[`"'),.;:*}\]\\]+$//g;
+			$word .= '}' if $word =~ /^\$\{\w+$/;
+			my $ends = $raw =~ /[`)][`"'),.;:*}\]\\]*$/;
 			last if $word eq 'dotnet' || $word =~ /^(?:--|;|\||\|\||&&|then|do|fi|done)$/;
-			if ($word =~ m{factory/bin/[\w.-]+\.cs$}) {
+			if ($word =~ m{factory/bin/\S+\.cs$}) {
 				($script, $variable) = ($word, undef);
 				push @shown, $word;
 				last;
