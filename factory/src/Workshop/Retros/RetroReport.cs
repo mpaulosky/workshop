@@ -275,15 +275,7 @@ public static partial class RetroReport
 
 	private static string KindName(JobKind? kind)
 	{
-		return kind switch
-		{
-			JobKind.Feature => "feature",
-			JobKind.Change => "change",
-			JobKind.Fix => "fix",
-			JobKind.Refactor => "refactor",
-			JobKind.TestFix => "test-fix",
-			_ => "unknown",
-		};
+		return kind is { } known ? JobKinds.Name(known) : "unknown";
 	}
 
 	private static string Issues(IEnumerable<int> issues)

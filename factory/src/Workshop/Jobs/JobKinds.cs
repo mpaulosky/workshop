@@ -10,7 +10,7 @@
 namespace Workshop.Jobs;
 
 /// <summary>
-///   The names intake writes for each <see cref="JobKind" />.
+///   The names intake writes for each <see cref="JobKind" />, and what the gate refuses for each.
 /// </summary>
 public static class JobKinds
 {
