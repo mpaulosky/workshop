@@ -34,10 +34,8 @@ ProcessCommandRunner gh = new("gh");
 GhIssueTracker issues = new(gh);
 GhPullRequests pulls = new(gh);
 
-// A merge writes the job's cost.json as cost.cs does, from Claude Code's sessions under CLAUDE_CONFIG_DIR or ~/.claude.
-string claudeFolder = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } configured
-	? configured
-	: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+// A merge writes the job's cost.json as cost.cs does, from Claude Code's sessions.
+string claudeFolder = CostCli.ClaudeFolder(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"));
 IJobCosts costs = JobCosts.For(root.FullName, claudeFolder);
 Pipeline pipeline = new(
 	folders, settings, issues, pulls, TimeProvider.System, new GitProtectedPatch(new ProcessCommandRunner("git")), costs);

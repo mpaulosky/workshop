@@ -22,7 +22,7 @@ namespace Workshop.Costs;
 /// <param name="projectsFolder">Claude Code's folder of this repository's sessions (see <see cref="ProjectsFolder" />).</param>
 /// <param name="prices">The models' prices.</param>
 /// <param name="output">Where the summary goes.</param>
-/// <param name="error">Where usage goes.</param>
+/// <param name="error">Where usage goes, and why a job's cost wasn't written.</param>
 public sealed partial class CostCli(
 	string repositoryRoot, string projectsFolder, PriceList prices, TextWriter output, TextWriter error)
 {
@@ -46,13 +46,27 @@ public sealed partial class CostCli(
 	}
 
 	/// <summary>
+	///   Claude Code's own folder, where it keeps its sessions: <c>CLAUDE_CONFIG_DIR</c> when it's set, else
+	///   <c>~/.claude</c>. <c>cost.cs</c> and a merge in <c>job.cs</c> both price from it.
+	/// </summary>
+	/// <param name="configured">The value of <c>CLAUDE_CONFIG_DIR</c>, if any.</param>
+	/// <returns>The folder's path.</returns>
+	public static string ClaudeFolder(string? configured)
+	{
+		return configured is { Length: > 0 }
+			? configured
+			: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+	}
+
+	/// <summary>
 	///   Adds up the job's runs and writes <c>cost.json</c>; or, with <c>--run &lt;session id&gt;</c>, prices that
 	///   session's own replies (a <c>/workshop run</c>'s orchestrator) and prints them, leaving out its subagents' runs.
 	/// </summary>
 	/// <param name="args">The issue number, or <c>--run</c> and a session ID.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
-	///   0 when it priced the cost, 1 when the session has no transcript, 2 when the arguments were wrong.
+	///   0 when it priced the cost, 1 when the session has no transcript or the job's cost couldn't be written, 2
+	///   when the arguments were wrong.
 	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
