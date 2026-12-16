@@ -892,22 +892,12 @@ refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
 
 # --- Launch profiles: every factory/bin script runs without one --------------------------------------------------
 
-# dotnet run gives a script the environment variables of a launch profile beside it, which a sandboxed command can
-# write, so every run of a factory/bin script, written anywhere the Workshop ships or an agent reads, turns them off.
-# A path held in a variable counts too (checks.sh runs summary.cs as "$summary_app"), and so does `dotnet <file>`, which
-# takes a launch profile the same way and has no place for the flag. Blog posts record what was true,
-# and this file holds the runs the check must find.
-# shellcheck disable=SC2016 # perl's own variables
+# Every run of a factory/bin script, written anywhere the Workshop ships or an agent reads, passes --no-launch-profile
+# (tests/launch_profile_runs.pl says what counts as one). Blog posts record what was true, and this file holds the runs
+# the check must find.
 launch_profile_runs() {
-	git -C "$1" ls-files -z -- . ':!docs/blogs' ':!tests/apply.test.sh' | (cd "$1" && xargs -0 perl -0777 -ne '
-		my $path = qr{\S*factory/bin/[\w.-]+\.cs};
-		while (/dotnet(?|(\s+run)((?:\s+(?!--(?:\s|$))[^\s`"\$][^\s`]*){0,6}?)\s+"?($path)
-			|(\s+run)((?:\s+-{1,2}[\w-]+)*)\s+"?(\$\{?\w+\}?)|()()\s+"?($path))/gx) {
-			my ($run, $between, $script) = ($1, $2, $3);
-			next if $run ne "" && $between =~ /--no-launch-profile/;
-			(my $shown = "dotnet$run$between $script") =~ s/\s+/ /g;
-			print "$ARGV: $shown\n";
-		}')
+	git -C "$1" ls-files -z -- . ':!docs/blogs' ':!tests/apply.test.sh' |
+		(cd "$1" && xargs -0 perl "$source_dir/tests/launch_profile_runs.pl")
 }
 equals "runs every factory/bin script with --no-launch-profile" "" "$(launch_profile_runs "$source_dir")"
 profiles="$(mktemp -d)"
