@@ -63,16 +63,16 @@ dotnet run --no-launch-profile factory/bin/doctor.cs            # report
 dotnet run --no-launch-profile factory/bin/doctor.cs -- --fix   # also make what it can
 ```
 
-`--fix` (and `apply.sh --setup-github`, which runs it) only adds: it creates the missing labels, turns squash merging
-and auto-merge on, adds a ruleset named `Workshop` on the default branch (pull requests only, squash merges, a linear
-history, `Checks` and `Milestone` required on an up-to-date branch), turns CodeQL's default setup off, and sets
-`core.hooksPath` when the clone has none. The one thing it changes is a config whose `repository` names another
-repository than `origin`, such as the Template an app was made from: it writes `origin`'s owner/name there. It never
-changes a ruleset or hook path that's there, so a ruleset from before the `Milestone` check (`milestone.yml`) needs
-`Milestone` added to its required checks by hand, which the doctor says. It adds no rule requiring `Checks` or
-`Milestone` until a job has that name, and never touches a secret: set those yourself, or with `/add-secrets` where you
-have that command, which also creates the `release` and `ci` environments. The GitHub settings need a repository admin's
-`gh` sign-in.
+`--fix` (and `apply.sh --setup-github`, which runs it) only adds, with one exception below: it creates the missing
+labels, turns squash merging and auto-merge on, adds a ruleset named `Workshop` on the default branch (pull requests
+only, squash merges, a linear history, `Checks` and `Milestone` required on an up-to-date branch), turns CodeQL's
+default setup off, and sets `core.hooksPath` when the clone has none. The one thing it changes is a config whose
+`repository` names another repository than `origin`, such as the Template an app was made from: it writes `origin`'s
+owner/name there. It never changes a ruleset or hook path that's there, so a ruleset from before the `Milestone` check
+(`milestone.yml`) needs `Milestone` added to its required checks by hand, which the doctor says. It adds no rule
+requiring `Checks` or `Milestone` until a job has that name, and never touches a secret: set those yourself, or with
+`/add-secrets` where you have that command, which also creates the `release` and `ci` environments. The GitHub settings
+need a repository admin's `gh` sign-in.
 
 ## 3. Make the seeds the repository's own
 
@@ -111,7 +111,8 @@ change instead.
 ## 4. Set up GitHub
 
 `apply.sh --setup-github` (or `dotnet run --no-launch-profile factory/bin/doctor.cs -- --fix` in the target) makes the
-first five below and only adds; what it can't make, the doctor lists with what to do. Why each is there:
+first five below and only adds, but for correcting a `repository` in `factory/config.json` that doesn't name `origin`'s;
+what it can't make, the doctor lists with what to do. Why each is there:
 
 1. **Labels**: the four in `factory/config.json`'s `labels`, which `job.cs` adds and removes, `manual-run`,
    `semver:minor`, `semver:major`, `docs-only`, and the ones the seeded `dependabot.yml` puts on its pull requests

@@ -33,8 +33,9 @@ namespace Workshop.Setup;
 /// <param name="git">Runs <c>git</c>.</param>
 /// <param name="gh">Runs <c>gh</c>.</param>
 /// <param name="cloneChecks">
-///   Whether to check this clone's hook and test baseline and the trusted repositories; <see langword="false" /> on
-///   CI, where there's no clone of a person's to check and no gate runs.
+///   Whether to check this clone's hook and test baseline, the config's <c>repository</c> against its
+///   <c>origin</c>, and the trusted repositories; <see langword="false" /> on CI, where there's no clone of a
+///   person's to check and no gate runs.
 /// </param>
 /// <param name="trustedRepositories">
 ///   The repositories the person names in <see cref="TrustedRepositories.Variable" />; none when left out.
@@ -56,6 +57,10 @@ public sealed partial class Doctor(
 	private const string MilestoneJob = "Milestone";
 	private const string LockFile = "factory/tests/Workshop.Tests.Repository/packages.lock.json";
 	private const string SeedMarker = "<!-- Seeded by";
+
+	// The start of an origin's URL up to its host: any scheme and any user.
+	private const string GitHubUrlStart = """^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/\s]+@)?""";
+	private const string GitHubHost = """(?:ssh\.|www\.)?github\.com(?::[0-9]+)?""";
 
 	// The seeded files a person fills in for this repository: each starts with a SeedMarker comment, which goes once
 	// it's filled in.
@@ -691,7 +696,8 @@ public sealed partial class Doctor(
 		return new Regex($"""^[ \t]+name:[ \t]*["']?{Regex.Escape(job)}["']?[ \t]*\r?$""", RegexOptions.Multiline);
 	}
 
-	// github.com as the URL's host: after the scheme and any user, or before the colon of scp-like syntax.
-	[GeneratedRegex("""^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/\s]+@)?github\.com[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]
+	// github.com, ssh.github.com or www.github.com as the URL's host: after the scheme and any user, with any port, or
+	// before the colon of scp-like syntax.
+	[GeneratedRegex(GitHubUrlStart + GitHubHost + """[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]
 	private static partial Regex GitHubOriginPattern();
 }

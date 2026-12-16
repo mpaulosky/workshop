@@ -219,25 +219,45 @@ public sealed class DoctorTests : IDisposable
 	}
 
 	[Fact]
-	public async Task ExamineAsync_ConfigWithByteOrderMarkWithFix_KeepsIt()
+	public async Task ExamineAsync_RepositoryValueWrittenTwiceWithFix_StaysMissingAndUnchanged()
+	{
+		// Arrange
+		string twice = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal)
+			.Replace("\"portBase\": 5100,", "\"repository\": \"a/Template\", \"portBase\": 5100,", StringComparison.Ordinal);
+		Write("factory/config.json", twice);
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Fix.Should().Contain("by hand");
+		(await ReadConfig()).Should().Be(twice);
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task ExamineAsync_RepositoryRewritten_KeepsTheFilesByteOrderMarkOrItsLack(bool marked)
 	{
 		// Arrange
 		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
 		string path = Path.Combine(Root, "factory/config.json");
-		await File.WriteAllTextAsync(path, templates, new UTF8Encoding(true), TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(path, templates, new UTF8Encoding(marked), TestContext.Current.CancellationToken);
 
 		// Act
 		await Examine(fix: true);
 
 		// Assert
 		(await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken)).Should()
-			.Equal([.. new UTF8Encoding(true).GetPreamble(), .. Encoding.UTF8.GetBytes(ConfigJson)]);
+			.Equal([.. new UTF8Encoding(marked).GetPreamble(), .. Encoding.UTF8.GetBytes(ConfigJson)]);
 	}
 
 	[Theory]
 	[InlineData("https://notgithub.com/owner/app.git")]
 	[InlineData("https://example.com/github.com/owner/app.git")]
-	public async Task ExamineAsync_OriginOnALookalikeHostWithFix_LeavesTheRepository(string origin)
+	[InlineData("/srv/git/app.git")]
+	public async Task ExamineAsync_OriginNotOnGitHubWithFix_LeavesTheRepository(string origin)
 	{
 		// Arrange
 		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
@@ -281,20 +301,6 @@ public sealed class DoctorTests : IDisposable
 		// Assert
 		Finding(findings, "repository").Status.Should().Be(DoctorStatus.Ok);
 		(await ReadConfig()).Should().Be(templates);
-	}
-
-	[Fact]
-	public async Task ExamineAsync_RepositoryWithOriginNotOnGitHub_IsOkAsBefore()
-	{
-		// Arrange
-		Write("factory/config.json", ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal));
-		_git.Answer($"-C {Root} remote get-url origin", "/srv/git/app.git\n");
-
-		// Act
-		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
-
-		// Assert
-		finding.Status.Should().Be(DoctorStatus.Ok);
 	}
 
 	[Theory]
@@ -512,6 +518,9 @@ public sealed class DoctorTests : IDisposable
 	[InlineData("https://github.com/owner/app.git")]
 	[InlineData("https://github.com/owner/app")]
 	[InlineData("ssh://git@github.com/owner/app.git")]
+	[InlineData("git@ssh.github.com:owner/app.git")]
+	[InlineData("ssh://git@ssh.github.com:443/owner/app.git")]
+	[InlineData("https://www.github.com/owner/app")]
 	public async Task ExamineAsync_GitHubOrigin_ReadsTheRepositoryFromIt(string origin)
 	{
 		// Arrange
