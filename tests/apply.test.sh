@@ -864,6 +864,20 @@ TMPDIR="$work/target-tmp" "$source_dir/tests/target.sh" acme/Demo "$given" >/dev
 	fail "target.sh fails on a given clone the reapply refuses"
 equals "target.sh leaves a folder it was given" yes "$([[ -d "$given/.git" ]] && echo yes || echo no)"
 equals "target.sh removes its log when it was given the folder" "" "$(ls -A "$work/target-tmp")"
+
+# A passing run: the target as it was before its solution went, with dotnet and pnpm stubbed to pass.
+git init -q --bare -b main "$work/remotes/acme/Passing.git"
+git -C "$target" push -q "$work/remotes/acme/Passing.git" "HEAD~1:refs/heads/main"
+mkdir -p "$work/target-bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$work/target-bin/dotnet"
+cp "$work/target-bin/dotnet" "$work/target-bin/pnpm"
+chmod +x "$work/target-bin/dotnet" "$work/target-bin/pnpm"
+out="$(TMPDIR="$work/target-tmp" PATH="$work/target-bin:$PATH" "${offline[@]}" \
+	"$source_dir/tests/target.sh" acme/Passing 2>&1)" || fail "target.sh passes on a target that builds:"$'\n'"$out"
+equals "target.sh removes the folder and the log it made, on a pass" "" "$(ls -A "$work/target-tmp")"
+out="$(cd "$work" && TMPDIR=target-tmp PATH="$work/target-bin:$PATH" "${offline[@]}" \
+	"$source_dir/tests/target.sh" acme/Passing 2>&1)" || fail "target.sh passes with a relative TMPDIR:"$'\n'"$out"
+equals "target.sh removes what it made under a relative TMPDIR" "" "$(ls -A "$work/target-tmp")"
 equals "target.sh calls no gh on the target's repository" "" "$(cat "$work/gh.log")"
 refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
 	"$source_dir/tests/target.sh" "acme/Demo; rm -rf ~"
