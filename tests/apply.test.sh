@@ -919,6 +919,26 @@ done
 for command in "git pull" "git commit -m x" "git -C . merge --no-edit origin/main"; do
 	equals "lets '$command' run in a worktree" 0 "$(hook_code "$command" "$linked")"
 done
+# The shapes a session writes around a git command: comments, substitutions, keywords, wrappers and here-strings.
+# shellcheck disable=SC2016 # the commands as a session writes them
+for command in $'# update main\ngit pull' $'git status # note\ngit pull' 'x=$(date); git pull' \
+	'if true; then git pull; fi' 'for r in a; do git pull; done' 'if git pull; then echo ok; fi' \
+	'timeout 60 git pull' 'timeout -s KILL 60 git pull' '{ git pull; }' $'read x <<<main\ngit pull' \
+	"bash -lc 'git pull'" 'eval git pull' 'echo "a # b"; git pull' 'echo a#b; git pull' \
+	$'git commit -m "one\ntwo"' "(cd '$linked' && git commit -m x); git pull"; do
+	equals "refuses '$command' in a main checkout" 2 "$(hook_code "$command" "$main_checkout")"
+done
+equals "lets a subshell's cd to a worktree run" 0 "$(hook_code "(cd '$linked' && git commit -m x)" "$main_checkout")"
+equals "lets a multi-line message commit in a worktree" 0 "$(hook_code $'git commit -m "one\ntwo"' "$linked")"
+# shellcheck disable=SC2016 # the hook expands the variables, as the shell would
+{
+	equals "refuses -C to a main checkout held in a variable" 2 \
+		"$(HOOK_MAIN="$main_checkout" hook_code 'git -C "$HOOK_MAIN" pull' "$linked")"
+	equals "refuses cd to a main checkout held in a variable" 2 \
+		"$(HOOK_MAIN="$main_checkout" hook_code 'cd "$HOOK_MAIN" && git pull' "$linked")"
+	equals "lets cd to a worktree held in a variable run" 0 \
+		"$(HOOK_WORKTREE="$linked" hook_code 'cd "$HOOK_WORKTREE" && git commit -m x' "$main_checkout")"
+}
 equals "refuses -C to a main checkout from a worktree" 2 "$(hook_code "git -C '$main_checkout' commit -m x" "$linked")"
 equals "refuses cd to a main checkout from a worktree" 2 "$(hook_code "cd '$main_checkout' && git pull" "$linked")"
 equals "lets -C to a worktree run from a main checkout" 0 \
@@ -953,6 +973,14 @@ apply "$target" >/dev/null || fail "applies again over the merged settings"
 equals "wires the Workshop's hook once" 1 \
 	"$(jq '[.hooks.PreToolUse[] | select(.hooks[].command | contains(".claude/hooks/main-checkout.py"))] | length' "$settings")"
 equals "changes nothing on a second apply" "" "$(git -C "$target" status --porcelain)"
+# A repository's own hook in the same entry as the Workshop's stays.
+jq '(.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks) += [{type: "command", command: "./own-bash.sh"}]' \
+	"$settings" >"$settings.new" && mv "$settings.new" "$settings"
+git -C "$target" add -A && git -C "$target" commit -q -m "own bash hook"
+apply "$target" >/dev/null || fail "applies over an entry the repository shares"
+equals "keeps the repository's own hook in the Workshop's entry" "./own-bash.sh" \
+	"$(jq -r '.hooks.PreToolUse[].hooks[].command | select(. == "./own-bash.sh")' "$settings")"
+git -C "$target" add -A && git -C "$target" commit -q -m "applied again"
 # An older wiring of the Workshop's hook is replaced, not kept beside the new one.
 jq '.hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "python3 .claude/hooks/main-checkout.py"}]}]' \
 	"$settings" >"$settings.new" && mv "$settings.new" "$settings"
