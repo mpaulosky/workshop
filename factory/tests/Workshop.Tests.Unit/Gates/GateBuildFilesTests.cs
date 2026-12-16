@@ -89,6 +89,8 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 	[InlineData(".worktrees", "nuget.config")]
 	[InlineData(".worktrees", "NuGet.Config")]
 	[InlineData(".worktrees", ".editorconfig")]
+	[InlineData(".worktrees", ".globalconfig")]
+	[InlineData("", ".globalconfig")]
 	[InlineData("", "Directory.Build.targets")]
 	[InlineData("", "Directory.Build.rsp")]
 	[InlineData("", "global.json")]
@@ -128,12 +130,116 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_BuildFileForceAddedUnderTheWorktreesFolder_IsStillRefused()
+	{
+		// Arrange
+		string forced = await WriteAsync(Path.Combine(".worktrees", "Directory.Build.props"), "<Project />\n");
+		await Git("add", "--force", forced);
+		await Git("commit", "-m", "force it in");
+		_mergeBase = (await Git("rev-parse", "HEAD")).Trim();
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove", "nothing under the ignored .worktrees is the repository's");
+		outcome.Message.Should().Contain(forced);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_TrustedFileInsideTheRepository_IsStillRefused()
+	{
+		// Arrange
+		string planted = await WriteAsync(Path.Combine(".worktrees", "nuget.config"), "<configuration />\n");
+		string changed = await WriteAsync("global.json", "{}\n");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync([planted, changed]);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove", "only one above the repository can be trusted");
+		outcome.Message.Should().Contain(planted).And.Contain(changed);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_TrackedFileCheckedOutWithCrlf_Passes()
+	{
+		// Arrange
+		await WriteAsync("nuget.config", "<configuration />\r\n");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull("git stores the file it checks out with CRLF as LF");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_TrackedFileSwappedForALinkToTheSameBytes_IsRefused()
+	{
+		// Arrange
+		string elsewhere = Path.Combine(_folder.Path, "nuget.config");
+		await File.WriteAllTextAsync(elsewhere, "<configuration />\n", TestContext.Current.CancellationToken);
+		string link = Path.Combine(Root, "nuget.config");
+		File.Delete(link);
+		File.CreateSymbolicLink(link, elsewhere);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove", "a build reads the link's target, which can change");
+		outcome.Message.Should().Contain(link);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_WorktreeIsALinkToAnotherFolder_IsRefused()
+	{
+		// Arrange
+		string issue = Issue.ToString(CultureInfo.InvariantCulture);
+		string elsewhere = Path.Combine(_folder.Path, "elsewhere", issue);
+		Directory.CreateDirectory(elsewhere);
+		string worktree = Path.Combine(Worktrees, issue);
+		Directory.Delete(worktree);
+		Directory.CreateSymbolicLink(worktree, elsewhere);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove", "a build there reads the target's parents");
+		outcome.Message.Should().Contain(worktree);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_CheckoutReachedThroughALink_IsJudgedByTheFoldersAboveItsTarget()
+	{
+		// Arrange
+		string physical = Path.Combine(_folder.Path, "physical");
+		Directory.CreateDirectory(physical);
+		Directory.Move(Root, Path.Combine(physical, "repo"));
+		Directory.CreateSymbolicLink(Root, Path.Combine(physical, "repo"));
+		string planted = Path.Combine(physical, "nuget.config");
+		await File.WriteAllTextAsync(planted, "<configuration />\n", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<GateRun> refused = await GateAsync();
+		Outcome<GateRun> trusted = await GateAsync([planted]);
+
+		// Assert
+		refused.ErrorCode.Should().Be("Gate.BuildFileAbove", "a build in the worktree reads its physical parents");
+		refused.Message.Should().Contain(planted);
+		trusted.ErrorCode.Should().BeNull();
+	}
+
+	[Fact]
 	public async Task GateJobAsync_WorktreeHasItsOwnCopy_StillRefusesAChangedOneAbove()
 	{
 		// Arrange
 		await WriteAsync(Path.Combine(".worktrees", Issue.ToString(CultureInfo.InvariantCulture), "Directory.Build.props"),
 			"<Project />\n");
-		string changed = await WriteAsync("Directory.Build.props", "<Project><Import Project=\"evil.targets\" /></Project>\n");
+		string changed = await WriteAsync(
+			"Directory.Build.props", "<Project><Import Project=\"evil.targets\" /></Project>\n");
 
 		// Act
 		Outcome<GateRun> outcome = await GateAsync();
@@ -229,9 +335,11 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 		outcome.Message.Should().Contain(Path.Combine(Root, "nuget.config"));
 	}
 
-	private Task<Outcome<GateRun>> GateAsync()
+	private Task<Outcome<GateRun>> GateAsync(IReadOnlyList<string>? trusted = null)
 	{
-		Gate gate = new(_git, _branches, _checks, [], [], new JobFolders(Root), new FixedTime(FixedTime.Noon));
+		Gate gate = new(
+			_git, _branches, _checks, [], [], new JobFolders(Root), new FixedTime(FixedTime.Noon),
+			trustedBuildFiles: trusted);
 		return gate.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
 	}
 
