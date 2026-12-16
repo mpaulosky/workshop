@@ -1,8 +1,9 @@
 #:project ../src/Workshop/Workshop.csproj
 #:property RestorePackagesWithLockFile=false
 
-// The Workshop's job state: dotnet run factory/bin/job.cs -- <command>. Workshop.Jobs.Pipeline makes every decision and
-// JobCli parses and prints, where the tests cover them; this file only finds the repository and wires them up.
+// The Workshop's job state: dotnet run --no-launch-profile factory/bin/job.cs -- <command>. Workshop.Jobs.Pipeline
+// makes every decision and JobCli parses and prints, where the tests cover them; this file only finds the repository
+// and wires them up.
 using Workshop;
 using Workshop.Config;
 using Workshop.Costs;

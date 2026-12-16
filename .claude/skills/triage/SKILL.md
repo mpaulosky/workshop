@@ -73,4 +73,5 @@ issue.
 - Questions: comment them on the issue and leave it unlabelled.
 - Close: comment the reason, then set `state=closed` with `state_reason` `completed`, `not_planned` or `duplicate`.
 
-Report what changed, and the queue (`dotnet run factory/bin/job.cs -- queue`). A new label can take a moment to show.
+Report what changed, and the queue (`dotnet run --no-launch-profile factory/bin/job.cs -- queue`). A new label can take
+a moment to show.

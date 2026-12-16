@@ -23,8 +23,8 @@ for people. `.editorconfig` wins on formatting and naming.
 /triage <issue>                                         # in Claude Code: propose splits, labels and blockers
 factory/checks.sh                                       # every lint, build and fast test; what "ready to push" means
 factory/checks.sh --merge                               # adds the slow tier
-dotnet run factory/bin/job.cs -- list                   # the Workshop's jobs
-dotnet run factory/bin/dashboard.cs -- --serve --open   # the board of jobs, in the browser
+dotnet run --no-launch-profile factory/bin/job.cs -- list  # the Workshop's jobs
+dotnet run --no-launch-profile factory/bin/dashboard.cs -- --serve --open  # the board of jobs, in the browser
 ```
 
 <!-- This repository's own commands: run the app, one test project, lint a file. -->

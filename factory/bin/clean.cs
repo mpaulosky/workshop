@@ -1,8 +1,9 @@
 #:project ../src/Workshop/Workshop.csproj
 #:property RestorePackagesWithLockFile=false
 
-// Removes merged branches and worktrees: dotnet run factory/bin/clean.cs -- [--dry-run]. The command lives in
-// Workshop.Cleanup.CleanCli, where the tests cover it; this file only finds the repository and wires it up.
+// Removes merged branches and worktrees: dotnet run --no-launch-profile factory/bin/clean.cs -- [--dry-run]. The
+// command lives in Workshop.Cleanup.CleanCli, where the tests cover it; this file only finds the repository and wires
+// it up.
 using Workshop.Cleanup;
 using Workshop.Issues;
 

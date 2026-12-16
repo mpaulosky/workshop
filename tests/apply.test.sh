@@ -890,6 +890,65 @@ equals "target.sh calls no gh on the target's repository" "" "$(cat "$work/gh.lo
 refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
 	"$source_dir/tests/target.sh" "acme/Demo; rm -rf ~"
 
+# --- Launch profiles: every factory/bin script runs without one --------------------------------------------------
+
+# Every run of a factory/bin script, written anywhere the Workshop ships or an agent reads, passes --no-launch-profile
+# (tests/launch_profile_runs.pl says what counts as one). Blog posts record what was true, and this file holds the runs
+# the check must find.
+launch_profile_runs() {
+	git -C "$1" ls-files -z -- . ':!docs/blogs' ':!tests/apply.test.sh' |
+		(cd "$1" && xargs -0 perl "$source_dir/tests/launch_profile_runs.pl")
+}
+# Held in a variable first, so set -e stops the suite when the scan itself fails.
+source_runs="$(launch_profile_runs "$source_dir")"
+equals "runs every factory/bin script with --no-launch-profile" "" "$source_runs"
+profiles="$(mktemp -d)"
+git -C "$profiles" init -q
+# shellcheck disable=SC2016 # the file's text, written as it is
+printf 'Run `dotnet run factory/bin/shoot.cs -- 1`, or\n`dotnet run --no-build\n  factory/bin/job.cs`.\n' >"$profiles/a.md"
+# shellcheck disable=SC2016 # the file's text, written as it is
+printf 'dotnet run --no-launch-profile factory/bin/gate.cs\n"$(dotnet run "$summary_app")"\n' >"$profiles/b.sh"
+printf 'dotnet run -c Release factory/bin/job.cs\ndotnet factory/bin/gate.cs\ndotnet run -c Release --no-launch-profile factory/bin/route.cs\n' \
+	>"$profiles/c.sh"
+printf '// The router: dotnet run\n// factory/bin/route.cs -- <issue>.\n' >"$profiles/d.cs"
+# shellcheck disable=SC2016 # the file's text, written as it is
+printf 'dotnet run \\\n\tfactory/bin/clean.cs\nout="$(dotnet run "${summary_app}")"\n' >"$profiles/e.sh"
+# shellcheck disable=SC2016 # the file's text, written as it is
+printf '%s\n' 'dotnet run -c Release "$summary_app"' 'dotnet run -c "$config" factory/bin/job.cs' \
+	'dotnet run --no-launch-profile-arguments factory/bin/job.cs' \
+	'dotnet run -c Release -f net11.0 -r linux-x64 -v q --no-build factory/bin/job.cs' \
+	'dotnet run --no-build --file .github/scripts/x.cs -- --regenerate "$REGENERATE"' >"$profiles/f.sh"
+printf '// The job: dotnet\n// run factory/bin/job.cs -- list.\n' >"$profiles/g.cs"
+printf '# Run: dotnet run\n# factory/bin/job.cs -- list\n' >"$profiles/h.sh"
+printf '/**\n * dotnet run\n * factory/bin/route.cs -- <issue>\n */\n' >"$profiles/i.cs"
+# shellcheck disable=SC2016 # the file's text, written as it is
+printf '%s\n' '**`dotnet run factory/bin/job.cs`**' 'Each: `dotnet run factory/bin/$name.cs`.' >"$profiles/j.md"
+mkdir -p "$profiles/docs/blogs" && printf 'dotnet run factory/bin/job.cs\n' >"$profiles/docs/blogs/old.md"
+git -C "$profiles" add -A
+# shellcheck disable=SC2016 # the runs as the check prints them
+expected_runs="$(printf '%s\n' \
+	'a.md: dotnet run factory/bin/shoot.cs' \
+	'a.md: dotnet run --no-build factory/bin/job.cs' \
+	'b.sh: dotnet run $summary_app' \
+	'c.sh: dotnet run -c Release factory/bin/job.cs' \
+	'c.sh: dotnet factory/bin/gate.cs' \
+	'd.cs: dotnet run // factory/bin/route.cs' \
+	'e.sh: dotnet run \ factory/bin/clean.cs' \
+	'e.sh: dotnet run ${summary_app}' \
+	'f.sh: dotnet run -c Release $summary_app' \
+	'f.sh: dotnet run -c $config factory/bin/job.cs' \
+	'f.sh: dotnet run --no-launch-profile-arguments factory/bin/job.cs' \
+	'f.sh: dotnet run -c Release -f net11.0 -r linux-x64 -v q --no-build factory/bin/job.cs' \
+	'g.cs: dotnet // run factory/bin/job.cs' \
+	'h.sh: dotnet run # factory/bin/job.cs' \
+	'i.cs: dotnet run * factory/bin/route.cs' \
+	'j.md: dotnet run factory/bin/job.cs' \
+	'j.md: dotnet run factory/bin/$name.cs')"
+profile_runs="$(launch_profile_runs "$profiles")"
+equals "finds a factory/bin run without the flag: wrapped, after an option's value, in a variable, or as dotnet <file>" \
+	"$expected_runs" "$profile_runs"
+rm -rf "$profiles"
+
 # --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
 
 if [[ "$full" == true ]]; then

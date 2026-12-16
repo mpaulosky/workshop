@@ -4,9 +4,9 @@
 // Playwright for .NET talks to its driver through reflection-based JSON, which file-based apps turn off.
 #:property JsonSerializerIsReflectionEnabledByDefault=true
 
-// Screenshots a job's changed pages for the UI reviewer: dotnet run factory/bin/shoot.cs -- <issue>. What to shoot, the
-// ports and the refusals live in Workshop.Shots.ShootCli, where the tests cover them; this file holds only the two
-// adapters that need a real process and a real browser, and wires them up.
+// Screenshots a job's changed pages for the UI reviewer: dotnet run --no-launch-profile factory/bin/shoot.cs --
+// <issue>. What to shoot, the ports and the refusals live in Workshop.Shots.ShootCli, where the tests cover them; this
+// file holds only the two adapters that need a real process and a real browser, and wires them up.
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;

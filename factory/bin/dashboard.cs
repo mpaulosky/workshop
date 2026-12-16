@@ -1,10 +1,11 @@
 #:project ../src/Workshop/Workshop.csproj
 #:property RestorePackagesWithLockFile=false
 
-// The Workshop's dashboard: dotnet run factory/bin/dashboard.cs writes factory/jobs/dashboard.html, and
-// dotnet run factory/bin/dashboard.cs -- --serve [port] [--open] serves it live on http://127.0.0.1:<dashboard.port>/
-// (5090 without one in factory/config.json) until Ctrl+C, and --open shows it in the default browser. The page
-// lives in Workshop.Dashboards, where the tests cover it; this file only finds the repository and wires it up.
+// The Workshop's dashboard: dotnet run --no-launch-profile factory/bin/dashboard.cs writes factory/jobs/dashboard.html,
+// and dotnet run --no-launch-profile factory/bin/dashboard.cs -- --serve [port] [--open] serves it live on
+// http://127.0.0.1:<dashboard.port>/ (5090 without one in factory/config.json) until Ctrl+C, and --open shows it in the
+// default browser. The page lives in Workshop.Dashboards, where the tests cover it; this file only finds the repository
+// and wires it up.
 using Workshop;
 using Workshop.Config;
 using Workshop.Dashboards;

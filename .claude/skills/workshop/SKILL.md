@@ -21,9 +21,9 @@ The request: $ARGUMENTS
   [Have the orchestrator write a manual job](#have-the-orchestrator-write-a-manual-job) says), and only `gate.cs`
   pushes it.
 - Run the scripts from the repository root: `dotnet run --no-launch-profile factory/bin/job.cs -- <args>`, and the
-  same for `gate.cs` and `route.cs`. The flag keeps a launch profile beside a script, which sandboxed commands can
-  write, from setting its environment, the person's trusted lists included. Each prints a refusal as
-  `<Code>: <message>` and exits 1. Read the code; don't retry a refusal blindly.
+  same for every script in `factory/bin`. The flag keeps a launch profile beside a script, which sandboxed commands can
+  write, from setting its environment, the person's trusted lists and `WORKSHOP_CHROMIUM` included. Each prints a
+  refusal as `<Code>: <message>` and exits 1. Read the code; don't retry a refusal blindly.
 - Only trusted people's comments reach an agent or move a job: those whose author has `admin` or `write` permission on
   the repository, as `gh api repos/{owner}/{repo}/collaborators/<login>/permission --jq .permission` gives it. Ask
   each time you read an issue's comments, once per login there, and never reuse an answer from an earlier read, so
@@ -97,7 +97,7 @@ last thing the person reads is what they're asked. Their answer counts only from
    empty or links to `/dev/null`, a sandbox's placeholders; otherwise stop and ask the person about the checkout
    ([Ask the person](#ask-the-person)).
 2. `git fetch origin main`, then `git pull --ff-only`; when the pull fails, the checkout has diverged: stop and ask, as
-   in step 0.1. Then `dotnet run factory/bin/clean.cs`, which removes what merged
+   in step 0.1. Then `dotnet run --no-launch-profile factory/bin/clean.cs`, which removes what merged
    pull requests left behind, including ones a person merged. It deletes only what GitHub says merged; a `KEPT` line
    isn't a failure, and you never delete a kept branch or worktree yourself.
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
@@ -108,14 +108,14 @@ last thing the person reads is what they're asked. Their answer counts only from
    `Gate.OriginUnverified`, as step 5.2 says for a job; and on `Gate.BuildFileAbove`, a `nuget.config`
    someone left in a folder above the temporary one would change what it restores. Stop and tell the person, naming the
    files; never delete one yourself.
-4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
-   for the whole run. It serves `http://127.0.0.1:<port>/`, the `dashboard.port` in `factory/config.json`, and opens it
-   in the default browser, where it reloads every 5 seconds, so each `job.cs move` moves the job's card and each saved
-   answer adds its chip. `ALREADY SERVING` means an earlier run's board is still up, and the command exits: `ALREADY
-   OPEN` after it means the page was loaded in the last 90 seconds, so no other tab was opened (that tab may have been
-   closed since). `no browser to open here` (a cloud session) means the person can't see it from here: say so in the
-   report. A refusal naming another repository's board, or a program that isn't a board, means the port is taken: tell
-   the person, and carry on without the board.
+4. Show the board: start `dotnet run --no-launch-profile factory/bin/dashboard.cs -- --serve --open` in the background
+   and leave it running for the whole run. It serves `http://127.0.0.1:<port>/`, the `dashboard.port` in
+   `factory/config.json`, and opens it in the default browser, where it reloads every 5 seconds, so each `job.cs move`
+   moves the job's card and each saved answer adds its chip. `ALREADY SERVING` means an earlier run's board is still up,
+   and the command exits: `ALREADY OPEN` after it means the page was loaded in the last 90 seconds, so no other tab was
+   opened (that tab may have been closed since). `no browser to open here` (a cloud session) means the person can't see
+   it from here: say so in the report. A refusal naming another repository's board, or a program that isn't a board,
+   means the port is taken: tell the person, and carry on without the board.
 
 ### 1. Pick the job
 
@@ -238,9 +238,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    a `uiPaths` file, whatever intake rated the job. Then read
    `factory/jobs/<n>/route.json`. Each reviewer `<name>` there is the agent `workshop-reviewer-<name>` (code, security,
    ux, ui).
-3. When it lists `ui`: `dotnet run factory/bin/shoot.cs -- <n>`. It prints `SHOT` or `NONE`; a refusal means the app
-   doesn't start or a page fails: `job.cs move <n> build --note "shoot failed"` and go to Build (section 4) with its
-   message (escalate on `Job.RoundsExhausted`, as below).
+3. When it lists `ui`: `dotnet run --no-launch-profile factory/bin/shoot.cs -- <n>`. It prints `SHOT` or `NONE`; a
+   refusal means the app doesn't start or a page fails: `job.cs move <n> build --note "shoot failed"` and go to Build
+   (section 4) with its message (escalate on `Job.RoundsExhausted`, as below).
 4. When it lists `ux`: start the job's preview host (the app with made-up data, as `shoot.cs` runs) in the background
    on its UX port, `portBase + portStride * <n> + 1` from `browser` in `factory/config.json`:
    `ASPNETCORE_URLS=http://127.0.0.1:<port> dotnet run --project .worktrees/<n>/<browser.preview.project>
@@ -345,9 +345,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
 Go back to step 1 until it finds no job to work. Then run `clean.cs` once more and report: each job worked this run, its
 stage, its pull request, and its cost from `cost.cs <n>` (its agents' runs only). Give the orchestrator's own cost for
-the run next to them, from `dotnet run factory/bin/cost.cs -- --run ${CLAUDE_SESSION_ID}`: it isn't split by job. It
-prices the whole session, so it measures only this run when `/workshop run` started a fresh session; otherwise say that
-it includes the session's earlier work. Add any
+the run next to them, from `dotnet run --no-launch-profile factory/bin/cost.cs -- --run ${CLAUDE_SESSION_ID}`: it isn't
+split by job. It prices the whole session, so it measures only this run when `/workshop run` started a fresh session;
+otherwise say that it includes the session's earlier work. Add any
 `KEPT` line that needs a person (no pull request, closed without merging, or uncommitted work). End the report with
 the questions still open ([Ask the person](#ask-the-person)), one for each escalated job, even one escalated in an
 earlier run. Leave the board serving, so the person sees where the run ended.
@@ -480,12 +480,12 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
 Look back on how the jobs went and suggest changes to the Workshop. You only read and suggest: you file nothing, move no
 job and change no file.
 
-1. `dotnet run factory/bin/retro.cs -- [--since <issue> | --since <yyyy-mm-dd>]`, passing on what the person asked for
-   (every job when they named no start). It prints counts as Markdown: how jobs ended by Stage and Kind, Rounds and why
-   jobs went back to the builder, escalations by reason, cost by role and by Kind, every Round's review findings by
-   reviewer, severity and the code reviewer's axis, the approvers' follow-ups, and any answer it couldn't read.
-   `NONE` means no job matches: say so, run step 2, and stop. A usage error (exit 2) is reported as one, not as
-   `NONE`, and stops the retro.
+1. `dotnet run --no-launch-profile factory/bin/retro.cs -- [--since <issue> | --since <yyyy-mm-dd>]`, passing on what
+   the person asked for (every job when they named no start). It prints counts as Markdown: how jobs ended by Stage and
+   Kind, Rounds and why jobs went back to the builder, escalations by reason, cost by role and by Kind, every Round's
+   review findings by reviewer, severity and the code reviewer's axis, the approvers' follow-ups, and any answer it
+   couldn't read. `NONE` means no job matches: say so, run step 2, and stop. A usage error (exit 2) is reported as one,
+   not as `NONE`, and stops the retro.
 2. List the `manual-run` issues closed without a job:
    `gh issue list --label manual-run --state closed --limit 200 --json number,title,closedAt,stateReason,closedByPullRequestsReferences`.
    - Keep only those whose `stateReason` is `COMPLETED`: one closed as not planned or a duplicate was never worked.
