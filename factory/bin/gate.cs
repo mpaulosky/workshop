@@ -1,8 +1,9 @@
 #:project ../src/Workshop/Workshop.csproj
 #:property RestorePackagesWithLockFile=false
 
-// The Workshop's gate: dotnet run factory/bin/gate.cs -- <issue>. The checks live in Workshop.Gates, where the tests
-// cover them; this file only finds the repository and wires them up. checks.sh runs its other form,
+// The Workshop's gate: dotnet run --no-launch-profile factory/bin/gate.cs -- <issue>, the flag keeping a launch profile
+// beside it from setting its environment. The checks live in Workshop.Gates, where the tests cover them; this file only
+// finds the repository and wires them up. checks.sh runs its other form,
 // gate.cs -- --long-lines <tree>, from its own repository, so the width is that repository's gate.maxLineWidth and the
 // files it leaves out are those its factory/workshop.json lists as owned; with no factory/config.json above, as in the
 // Workshop's own repository, that form judges every file by the Gate's default width.

@@ -140,7 +140,7 @@ for p in Architecture.Tests Domain.Tests.Unit UI.Tests.Unit UI.Tests.Integration
 done
 
 # Line width: C# and Razor lines the branch adds over gate.maxLineWidth, as the Gate's Gate.LongLine
-dotnet run factory/bin/gate.cs -- --long-lines .
+dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .
 ```
 
 - markdownlint-cli2 and html-validate are root devDependencies, so their versions are pinned in `pnpm-lock.yaml`.
@@ -178,9 +178,11 @@ visual snapshots.
 - Sandboxed commands can also rewrite the checkout's `.git`, so before it judges a job or counts the baseline the gate
   checks `origin/main` against `main` on GitHub, the repository `factory/config.json`'s `repository` names. Since
   sandboxed commands can write that file too, it asks only when the person's `WORKSHOP_TRUSTED_REPOSITORIES` lists that
-  repository. It refuses with `Gate.OriginMismatch` when they differ, and with `Gate.OriginUnverified` when it can't ask
-  or the list leaves the repository out: no job is judged offline, since none could be pushed anyway. It then judges the
-  commit it checked, and the baseline refuses a checkout whose root build files or `checks.sh` aren't GitHub's blobs.
+  repository, and it's run with `dotnet run --no-launch-profile` and refuses a launch profile in `factory/bin`, either
+  of which could set that variable for it. It refuses with `Gate.OriginMismatch` when they differ, and with
+  `Gate.OriginUnverified` when it can't ask or the list leaves the repository out: no job is judged offline, since none
+  could be pushed anyway. It then judges the commit it checked, and the baseline refuses a checkout whose root build
+  files or `checks.sh` aren't GitHub's blobs.
 - `checks.sh` records each step's outcome and time and each test project's TRX report, and as it exits writes
   `TestResults/summary.md` with `factory/bin/summary.cs`, whatever the outcome and without changing its exit code. CI
   shows that summary on the run's page, so CI stays one job running `checks.sh` and still shows each step's result.

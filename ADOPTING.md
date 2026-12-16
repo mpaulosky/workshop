@@ -58,8 +58,8 @@ workflow uses it). Each is `ok`, `MISSING` with what to do, `UNKNOWN` when the t
 it in the target as often as you like; it exits 1 while anything is missing:
 
 ```bash
-dotnet run factory/bin/doctor.cs            # report
-dotnet run factory/bin/doctor.cs -- --fix   # also make what it can
+dotnet run --no-launch-profile factory/bin/doctor.cs            # report
+dotnet run --no-launch-profile factory/bin/doctor.cs -- --fix   # also make what it can
 ```
 
 `--fix` (and `apply.sh --setup-github`, which runs it) only adds: it creates the missing labels, turns squash merging
@@ -105,8 +105,8 @@ change instead.
 
 ## 4. Set up GitHub
 
-`apply.sh --setup-github` (or `dotnet run factory/bin/doctor.cs -- --fix` in the target) makes the first five below and
-only adds; what it can't make, the doctor lists with what to do. Why each is there:
+`apply.sh --setup-github` (or `dotnet run --no-launch-profile factory/bin/doctor.cs -- --fix` in the target) makes the
+first five below and only adds; what it can't make, the doctor lists with what to do. Why each is there:
 
 1. **Labels**: the four in `factory/config.json`'s `labels`, which `job.cs` adds and removes, `manual-run`,
    `semver:minor`, `semver:major`, `docs-only`, and the ones the seeded `dependabot.yml` puts on its pull requests
@@ -164,9 +164,9 @@ What only a person does:
 2. The doctor finds nothing missing but the test baseline, which comes after the merge: `dotnet run
    factory/bin/doctor.cs` in the target.
 3. Commit, push and open the pull request. Merge it by hand: every file in it is protected.
-4. Once the merge is fetched, `dotnet run factory/bin/gate.cs -- --baseline` counts `origin/main`'s tests and records a
-   count above zero. Zero means `checks.sh` found no test projects in the solution. The doctor then finds nothing
-   missing.
+4. Once the merge is fetched, `dotnet run --no-launch-profile factory/bin/gate.cs -- --baseline` counts
+   `origin/main`'s tests and records a count above zero. Zero means `checks.sh` found no test projects in the
+   solution. The doctor then finds nothing missing.
 5. `dotnet run factory/bin/job.cs -- list` and `job.cs -- queue` run without a refusal.
 6. File a small, low-risk issue (a test-fix or a refactor), `/triage <issue>` it, add `workshop`, then `/workshop run`.
    Watch it to Merged before queueing anything larger, and run `/workshop retro` after a few jobs.

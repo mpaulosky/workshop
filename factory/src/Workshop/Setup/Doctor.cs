@@ -216,7 +216,8 @@ public sealed partial class Doctor(
 	{
 		const string Check = "test baseline";
 		const string Make =
-			"Push and fetch main, then run dotnet run factory/bin/gate.cs -- --baseline, which counts origin/main.";
+			"Push and fetch main, then run dotnet run --no-launch-profile factory/bin/gate.cs -- --baseline, which counts "
+			+ "origin/main.";
 		string path = new JobFolders(repositoryRoot).BaselinePath;
 		TestBaseline? baseline = null;
 		try

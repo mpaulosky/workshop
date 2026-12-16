@@ -15,7 +15,8 @@ namespace Workshop.Gates;
 /// <summary>
 ///   Checks the local <c>origin/main</c> against <c>main</c> on GitHub, through <c>gh api</c> and the repository
 ///   <c>factory/config.json</c> names, once the person has vouched for it in <see cref="TrustedRepositories" />: never
-///   <c>.git/config</c>'s remote, and never the config alone, which sandboxed commands can point elsewhere.
+///   <c>.git/config</c>'s remote, and never the config alone, which sandboxed commands can point elsewhere. A launch
+///   profile in <c>factory/bin</c>, which could set the person's variables for the gate, refuses every job.
 /// </summary>
 /// <param name="git">Runs <c>git</c> in the main checkout, for the local <c>origin/main</c>.</param>
 /// <param name="gh">Runs <c>gh</c>, for GitHub's <c>main</c> and its tree.</param>
@@ -41,6 +42,14 @@ public sealed class GitHubOriginCheck(
 	/// <inheritdoc />
 	public async Task<Outcome<OriginMain>> ReadAsync(string repositoryRoot, CancellationToken cancellationToken)
 	{
+		if (FindLaunchProfiles(repositoryRoot) is [_, ..] profiles)
+		{
+			return Unverified(
+				$"{string.Join(", ", profiles)} can set the gate's environment, {TrustedRepositories.Variable} and "
+				+ $"{TrustedBuildFiles.Variable} included, and sandboxed commands can write it, so no job is judged. Delete "
+				+ "it, run the gate with dotnet run --no-launch-profile, and gate again.");
+		}
+
 		if (repository is null || !WorkshopConfig.IsRepositoryName(repository))
 		{
 			return Unverified(
@@ -52,9 +61,9 @@ public sealed class GitHubOriginCheck(
 		{
 			return Unverified(
 				$"factory/config.json names {repository}, which {TrustedRepositories.Variable} doesn't list, so no job is "
-				+ $"judged: the config can be changed by sandboxed commands, the variable can't. If {repository} is this "
-				+ $"repository, add it to {TrustedRepositories.Variable} in your shell (owner/name, separated by spaces) and "
-				+ "gate again.");
+				+ "judged: the config can be changed by sandboxed commands, the variable can't, with no launch profile "
+				+ $"beside the gate. If {repository} is this repository, add it to {TrustedRepositories.Variable} in your "
+				+ "shell (owner/name, separated by spaces) and gate again.");
 		}
 
 		CommandResult main = await gh.RunAsync(["api", $"repos/{repository}/branches/main", "--jq", CommitQuery],
@@ -149,6 +158,27 @@ public sealed class GitHubOriginCheck(
 		return Unverified(
 			$"The gate couldn't reach GitHub to check origin/main against {repository}'s main, so it judges no job until it "
 				+ $"can: {failed.Error.Trim()}. Gate again once GitHub can be reached.");
+	}
+
+	// dotnet run gives a file-based app in factory/bin the environment variables of a launch profile beside it: its own
+	// <name>.run.json, or Properties/launchSettings.json. Each is named from the repository's root.
+	private static List<string> FindLaunchProfiles(string repositoryRoot)
+	{
+		string bin = Path.Combine(repositoryRoot, "factory", "bin");
+		List<string> found = [];
+		if (Directory.Exists(bin))
+		{
+			found.AddRange(Directory.EnumerateFiles(bin, "*.run.json")
+				.Select(path => "factory/bin/" + Path.GetFileName(path))
+				.Order(StringComparer.Ordinal));
+		}
+
+		if (File.Exists(Path.Combine(bin, "Properties", "launchSettings.json")))
+		{
+			found.Add("factory/bin/Properties/launchSettings.json");
+		}
+
+		return found;
 	}
 
 	private static Outcome<OriginMain> Unverified(string message)

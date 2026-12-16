@@ -14,7 +14,9 @@ namespace Workshop.Gates;
 /// <summary>
 ///   The GitHub repositories a person vouches for, which the gate checks <c>origin/main</c> against. They're named in
 ///   <c>WORKSHOP_TRUSTED_REPOSITORIES</c> as <c>owner/name</c>, separated by spaces or commas: the environment a
-///   person's shell gives <c>gate.cs</c>, which no sandboxed command can change, unlike <c>factory/config.json</c>.
+///   person's shell gives <c>gate.cs</c>, unlike <c>factory/config.json</c>. Sandboxed commands can't change it while
+///   the gate runs with <c>dotnet run --no-launch-profile</c> and <see cref="GitHubOriginCheck" /> refuses a launch
+///   profile in <c>factory/bin</c>, whose environment variables <c>dotnet run</c> would otherwise give it.
 /// </summary>
 public static class TrustedRepositories
 {

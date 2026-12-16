@@ -61,7 +61,10 @@
   (`GitHubOriginCheck`), with `gh api` and the `repository` `factory/config.json` names, never `.git/config`'s remote.
   It asks only when the person's `WORKSHOP_TRUSTED_REPOSITORIES`, owner/name entries separated by spaces or
   commas, lists that `repository`, ignoring case (`TrustedRepositories`): sandboxed commands can write
-  `factory/config.json` but not the person's environment. A different or missing `origin/main` refuses it with
+  `factory/config.json` but not the person's environment, as long as nothing gives the gate a launch profile. So the
+  gate is run with `dotnet run --no-launch-profile`, and a `*.run.json` or `Properties/launchSettings.json` in
+  `factory/bin`, which could set `WORKSHOP_TRUSTED_REPOSITORIES` or `WORKSHOP_TRUSTED_BUILD_FILES` for it, refuses
+  every job with `Gate.OriginUnverified`, before anything else. A different or missing `origin/main` refuses it with
   `Gate.OriginMismatch`; no `repository`, one the list leaves out, GitHub out of reach or an answer it can't read, with
   `Gate.OriginUnverified`. It reads `main` as the branch, and the blob ids at the root of
   GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it

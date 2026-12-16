@@ -57,7 +57,8 @@ tag=$(gh release view --repo mpaulosky/workshop --json tagName -q .tagName)   # 
 `factory/checks.sh` once, and any labels it couldn't create. It creates the missing ones (`factory/labels.tsv`) on the
 target's GitHub repository with `gh`, and never changes one that exists. Then the doctor (`factory/bin/doctor.cs`)
 reports what the target still lacks, here and on GitHub; with `--setup-github` it first makes the GitHub settings it
-can. Run it in the target until it finds nothing missing: `dotnet run factory/bin/doctor.cs [-- --fix]`.
+can. Run it in the target until it finds nothing missing:
+`dotnet run --no-launch-profile factory/bin/doctor.cs [-- --fix]`.
 
 ## Building and testing
 
