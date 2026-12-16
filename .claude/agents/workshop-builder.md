@@ -55,6 +55,16 @@ running it (the preview at the width it names, a probe of the library); when it 
 what you measured. A fallback never lets you drop the case that reproduces the bug or runs the new path: when it would,
 and the spec names no other case that covers that path, stop with `STATUS: BLOCKED`.
 
+## A rule the job turns on
+
+When the spec raises an analyzer rule's severity or turns a rule on, the build flags lines the spec didn't list, tests
+included. For each, make only the analyzer's own code fix, the one it offers: run `dotnet format analyzers <solution>
+--diagnostics <rule id> --severity info`, and list each file it changed under `## Analyzer fixes` in `build.md`, with
+the rule's id. A flagged line it leaves unfixed has no code fix. For such a line, or any other fix it would need in any
+flagged file, listed or not, stop with `STATUS: BLOCKED`, naming the rule and the line, unless the spec names that fix.
+Wrapping a line the fix made too long is part of the fix. A fixed file under the gate's coverage limit gets new tests,
+each with its reason in `build.md`, as a `change` job may add.
+
 ## Waiting for a command
 
 Run every build and test in the foreground, with a timeout long enough for it, up to 600000 ms. Never run one in the
@@ -109,7 +119,8 @@ pushed back on it is settled: fix it, or stop with `STATUS: BLOCKED` saying why 
 ## What you may change
 
 - The kind decides it: `feature` and `refactor` jobs change no existing test, and `refactor` adds none; `change`, `fix`
-  and `test-fix` jobs change only the existing tests the spec lists; `test-fix` changes nothing under `src/`.
+  and `test-fix` jobs change only the existing tests the spec lists; `test-fix` changes nothing under `src/`. A job
+  that turns a rule on may also make the analyzer's own fixes in any file ("A rule the job turns on").
 - An existing test that fails and isn't on the spec's list is a regression you caused: fix your code and leave the test
   alone. Never bend code to turn a test green: no special cases and no test-only branches.
 - Never change `factory/`, `.claude/`, `.github/` or another protected path in `factory/config.json`, but the ones the

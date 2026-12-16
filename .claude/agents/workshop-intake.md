@@ -69,6 +69,8 @@ issue's own reason unmet without saying so in `reason`.
 - `kind`, which decides what the job may change (factory/docs/workshop.md, "Tests follow the code"):
   `feature` (new behavior), `change` (changing shipped behavior), `fix` (a bug in shipped code), `refactor` (same
   behavior, cleaner code) or `test-fix` (a test that's wrong, flaky or redundant; no app code changes).
+  A job that raises an analyzer rule's severity, or turns a rule on, is a `change`, even when it reads as a cleanup:
+  the rule's fixes can reach existing tests, which a `refactor` may not touch, and a test proves the new severity.
 
 ## Your answer
 

@@ -236,6 +236,66 @@ public sealed partial class AgentFilesTests
 			.And.Contain("The mark never changes a finding's grade");
 	}
 
+	[Fact]
+	public void Instructions_Intake_MakesASeverityRaisingJobAChange()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-intake.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("A job that raises an analyzer rule's severity, or turns a rule on, is a `change`");
+	}
+
+	[Fact]
+	public void Instructions_SpecWriter_AllowsTheAnalyzersOwnFixesAndProvesTheSeverityWithATest()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("its first criterion is a test that reads the rule's severity")
+			.And.Contain("the analyzer's own code fix in any file the rule flags, tests included")
+			.And.Contain("Any other fix in any flagged file, listed or not, such as a rename or a suppression,")
+			.And.Contain("a suppression, is not allowed unless a criterion names it");
+	}
+
+	[Fact]
+	public void Instructions_Builder_MakesOnlyTheAnalyzersOwnFixesAndListsThem()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("make only the analyzer's own code fix")
+			.And.Contain("the build flags lines the spec didn't list, tests included")
+			.And.Contain("may also make the analyzer's own fixes in any file")
+			.And.Contain("`## Analyzer fixes` in `build.md`")
+			.And.Contain("any other fix it would need in any flagged file, listed or not, stop with `STATUS: BLOCKED`");
+	}
+
+	[Fact]
+	public void Instructions_CodeReviewer_AllowsOnlyTheAnalyzersListedFixesOutsideTheSpec()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-reviewer-code.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("a change to an unlisted file is allowed when it's the analyzer's own code fix for that rule")
+			.And.Contain("`build.md` lists it under `## Analyzer fixes`; any other is a finding");
+	}
+
 	// GitHub's author_association values, as whole words.
 	[GeneratedRegex(@"\b(OWNER|MEMBER|COLLABORATOR)\b")]
 	private static partial Regex AssociationValue();
