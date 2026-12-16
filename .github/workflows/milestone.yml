@@ -40,7 +40,8 @@ jobs:
           # The milestone and the title now, one line each; a failed call fails the check.
           pr="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" \
             --jq '(.milestone.title // "" | gsub("[\\r\\n]+"; " ")), (.title | gsub("[\\r\\n]+"; " "))')"
-          { IFS= read -r milestone; IFS= read -r title; } <<<"$pr"
+          # A read that meets the end returns 1, which bash -e would take for a failed check.
+          { IFS= read -r milestone || true; IFS= read -r title || true; } <<<"$pr"
           if [[ -n "$milestone" || "$title" == *"[skip-release]"* ]]; then
             exit 0
           fi

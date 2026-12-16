@@ -687,7 +687,7 @@ public sealed class Pipeline(
 	}
 
 	// A merge rests on GitHub's checks as well as the local gate, so every check's newest runs must have finished green.
-	// A workflow that runs again on the same head, such as Checks when a pull request gets its milestone, leaves its
+	// A workflow that runs again on the same head, such as Milestone when a pull request gets its milestone, leaves its
 	// earlier runs listed, so of the runs of one name from one source (an app's workflow and event) only those in the
 	// newest check suite, the one holding the largest id, count: every job of that name in it. Runs whose source, id or
 	// suite GitHub didn't give all count, so a later run can only hide a failure of its own workflow. Skipped and

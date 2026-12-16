@@ -409,6 +409,14 @@ public sealed partial class Doctor(
 				+ "a rule requiring it would stop every merge.");
 		}
 
+		// Rules from before the Milestone check, which --fix never changes: a person adds it to the ruleset.
+		if (missing is [MilestoneRequired])
+		{
+			return Missing(Check, detail,
+				"Add Milestone to the required checks of the ruleset that requires Checks, in Settings, Rules, Rulesets: "
+				+ "doctor never changes a ruleset that's there.");
+		}
+
 		if (!fix)
 		{
 			return Missing(Check, detail, $"Run doctor with --fix to add the {RulesetName} ruleset.");
@@ -610,10 +618,11 @@ public sealed partial class Doctor(
 		return new DoctorFinding(check, DoctorStatus.Unknown, "couldn't check: " + detail);
 	}
 
-	// A job of that name: the name GitHub reports its check run under, which main's rules require.
+	// A job of that name: the name GitHub reports its check run under, which main's rules require. Only an indented
+	// name is a job's: the workflow's own, at the start of the line, isn't reported as a check.
 	private static Regex JobPattern(string job)
 	{
-		return new Regex($"""^\s*name:\s*["']?{Regex.Escape(job)}["']?\s*$""", RegexOptions.Multiline);
+		return new Regex($"""^[ \t]+name:[ \t]*["']?{Regex.Escape(job)}["']?[ \t]*\r?$""", RegexOptions.Multiline);
 	}
 
 	[GeneratedRegex("""github\.com[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]

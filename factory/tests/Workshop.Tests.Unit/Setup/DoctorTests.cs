@@ -472,6 +472,40 @@ public sealed class DoctorTests : IDisposable
 	}
 
 	[Fact]
+	public async Task ExamineAsync_RulesetFromBeforeTheMilestoneCheck_SaysToAddItByHand()
+	{
+		// Arrange
+		_gh.Answer(
+			$"api repos/{Repo}/rules/branches/main",
+			RulesJson.Replace(", { \"context\": \"Milestone\" }", string.Empty, StringComparison.Ordinal));
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "main rules");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Fix.Should().Contain("Add Milestone").And.NotContain("--fix to add");
+		_gh.Ran($"api -X POST repos/{Repo}/rulesets").Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task ExamineAsync_OnlyTheWorkflowNamedMilestone_NoRulesetRequiresIt()
+	{
+		// Arrange
+		Write(".github/workflows/milestone.yml", "name: Milestone\njobs:\n  check:\n    name: Check\n");
+		_gh.Answer($"api repos/{Repo}/rules/branches/main", "[]");
+		_gh.Answer($"api repos/{Repo}/rulesets", "[]");
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "main rules");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Fix.Should().Contain("Milestone job");
+		_gh.Ran($"api -X POST repos/{Repo}/rulesets").Should().BeFalse();
+	}
+
+	[Fact]
 	public async Task ExamineAsync_NoMilestoneJob_NoRulesetRequiresIt()
 	{
 		// Arrange
