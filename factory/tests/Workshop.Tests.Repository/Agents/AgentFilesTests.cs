@@ -201,6 +201,41 @@ public sealed partial class AgentFilesTests
 		text.Should().Contain("\"--browser\", \"chromium\"");
 	}
 
+	// A test that can't fail for its criterion's "Fails if" change proves nothing, so the spec says the criterion is
+	// unproven instead of naming it, and proposes the follow-up that would prove it.
+	[Fact]
+	public void Instructions_SpecWriter_NamesNoExistingTestThatCantFailForItsCriterion()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("Before you name an existing test as a criterion's proof")
+			.And.Contain("whether it would fail for the criterion's `Fails if:` change")
+			.And.Contain("`Test: unproven by the tests this job may touch`")
+			.And.Contain("propose under \"Out of scope\" a follow-up issue");
+	}
+
+	// A finding the spec doesn't let the builder fix is marked, so the orchestrator can send it to a person instead of
+	// spending a round on it; the mark never lowers its grade.
+	[Fact]
+	public void Instructions_CodeReviewer_MarksAFindingTheSpecDoesntLetTheBuilderFix()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-reviewer-code.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("\"specForbidsFix\": false")
+			.And.Contain("Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix")
+			.And.Contain("The mark never changes a finding's grade");
+	}
+
 	// GitHub's author_association values, as whole words.
 	[GeneratedRegex(@"\b(OWNER|MEMBER|COLLABORATOR)\b")]
 	private static partial Regex AssociationValue();
