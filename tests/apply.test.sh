@@ -992,6 +992,16 @@ target="$(fixture no-settings)"
 apply "$target" >/dev/null || fail "applies to a repository without settings"
 equals "gives a repository without settings the Workshop's" "$(jq -S . "$source_dir/.claude/settings.json")" \
 	"$(jq -S . "$target/.claude/settings.json")"
+target="$(fixture empty-settings)"
+mkdir -p "$target/.claude" && : >"$target/.claude/settings.json"
+apply "$target" >/dev/null || fail "applies to a repository with an empty settings file"
+equals "gives an empty settings file the Workshop's" "$(jq -S . "$source_dir/.claude/settings.json")" \
+	"$(jq -S . "$target/.claude/settings.json")"
+target="$(fixture linked-settings)"
+mkdir -p "$target/.claude" && ln -s /dev/null "$target/.claude/settings.json"
+equals "refuses a settings file that isn't a file, such as a sandbox's link to /dev/null" 1 \
+	"$(apply "$target" >/dev/null 2>&1 && echo 0 || echo 1)"
+equals "leaves the link alone" /dev/null "$(readlink "$target/.claude/settings.json")"
 
 # --- Launch profiles: every factory/bin script runs without one --------------------------------------------------
 
