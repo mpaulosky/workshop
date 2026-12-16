@@ -50,6 +50,7 @@ public sealed partial class Doctor(
 
 	private const string HooksPath = ".github/hooks";
 	private const string ChecksJob = "Checks";
+	private const string MilestoneJob = "Milestone";
 	private const string LockFile = "factory/tests/Workshop.Tests.Repository/packages.lock.json";
 	private const string SeedMarker = "<!-- Seeded by";
 
@@ -64,6 +65,7 @@ public sealed partial class Doctor(
 	private const string PullRequestsOnly = "pull requests only";
 	private const string LinearHistory = "a linear history";
 	private const string ChecksRequired = "Checks required";
+	private const string MilestoneRequired = "Milestone required";
 	private const string UpToDate = "up to date before merging";
 
 	private const string RulesetJson = """
@@ -85,7 +87,7 @@ public sealed partial class Doctor(
 		      "required_review_thread_resolution": false } },
 		    { "type": "required_status_checks", "parameters": {
 		      "strict_required_status_checks_policy": true,
-		      "required_status_checks": [ { "context": "Checks" } ] } }
+		      "required_status_checks": [ { "context": "Checks" }, { "context": "Milestone" } ] } }
 		  ]
 		}
 		""";
@@ -123,7 +125,8 @@ public sealed partial class Doctor(
 		}
 
 		string workflows = ReadWorkflows();
-		bool hasChecksJob = ChecksJobPattern().IsMatch(workflows);
+		bool hasChecksJob = JobPattern(ChecksJob).IsMatch(workflows);
+		bool hasMilestoneJob = JobPattern(MilestoneJob).IsMatch(workflows);
 		findings.Add(hasChecksJob
 			? Ok("Checks job", "a workflow runs the Checks job")
 			: Missing("Checks job", "no workflow has a job named Checks, which main's rules require",
@@ -155,7 +158,7 @@ public sealed partial class Doctor(
 
 		findings.Add(await LabelsAsync(repo, config, fix, cancellationToken).ConfigureAwait(false));
 		findings.Add(await MergingAsync(repo, fix, cancellationToken).ConfigureAwait(false));
-		findings.Add(await RulesAsync(repo, hasChecksJob, fix, cancellationToken).ConfigureAwait(false));
+		findings.Add(await RulesAsync(repo, hasChecksJob, hasMilestoneJob, fix, cancellationToken).ConfigureAwait(false));
 		findings.Add(await CodeQlAsync(repo, fix, cancellationToken).ConfigureAwait(false));
 		findings.Add(await SecretAsync(repo, "release", "RELEASE_PR_PAT", cancellationToken).ConfigureAwait(false));
 		// The Workshop's ci.yml names TEST_ENV in every repository, so a ci section says whether the tests need it.
@@ -377,7 +380,8 @@ public sealed partial class Doctor(
 		return Missing(Check, detail, "Turn them on in Settings, General, Pull Requests, or run doctor with --fix.");
 	}
 
-	private async Task<DoctorFinding> RulesAsync(string repo, bool hasChecksJob, bool fix, CancellationToken cancellationToken)
+	private async Task<DoctorFinding> RulesAsync(
+		string repo, bool hasChecksJob, bool hasMilestoneJob, bool fix, CancellationToken cancellationToken)
 	{
 		const string Check = "main rules";
 		CommandResult read = await gh.RunAsync(["api", $"repos/{repo}/rules/branches/main"], cancellationToken)
@@ -390,13 +394,19 @@ public sealed partial class Doctor(
 		List<string> missing = MissingRules(read.Output);
 		if (missing.Count == 0)
 		{
-			return Ok(Check, "main takes pull requests only, with Checks passing on an up-to-date branch");
+			return Ok(Check, "main takes pull requests only, with Checks and Milestone passing on an up-to-date branch");
 		}
 
 		string detail = "main lacks " + string.Join(", ", missing);
 		if (!hasChecksJob)
 		{
 			return Missing(Check, detail, "Add the Checks job first: a rule requiring it would stop every merge.");
+		}
+
+		if (!hasMilestoneJob)
+		{
+			return Missing(Check, detail, "Add the Milestone job first (apply.sh copies .github/workflows/milestone.yml): "
+				+ "a rule requiring it would stop every merge.");
 		}
 
 		if (!fix)
@@ -441,10 +451,11 @@ public sealed partial class Doctor(
 		using JsonDocument rules = JsonDocument.Parse(json);
 		List<JsonElement> all = [.. rules.RootElement.EnumerateArray()];
 		bool Has(string type) => all.Any(rule => Text(rule, "type") == type);
-		List<JsonElement> checks = [.. all.Where(rule => Text(rule, "type") == "required_status_checks"
+		List<JsonElement> Requiring(string job) => [.. all.Where(rule => Text(rule, "type") == "required_status_checks"
 			&& rule.TryGetProperty("parameters", out JsonElement parameters)
 			&& parameters.TryGetProperty("required_status_checks", out JsonElement contexts)
-			&& contexts.EnumerateArray().Any(context => Text(context, "context") == ChecksJob))];
+			&& contexts.EnumerateArray().Any(context => Text(context, "context") == job))];
+		List<JsonElement> checks = Requiring(ChecksJob);
 
 		List<string> missing = [];
 		if (!Has("pull_request"))
@@ -464,6 +475,11 @@ public sealed partial class Doctor(
 		else if (!checks.Any(rule => Flag(rule.GetProperty("parameters"), "strict_required_status_checks_policy") == true))
 		{
 			missing.Add(UpToDate);
+		}
+
+		if (Requiring(MilestoneJob).Count == 0)
+		{
+			missing.Add(MilestoneRequired);
 		}
 
 		return missing;
@@ -594,9 +610,11 @@ public sealed partial class Doctor(
 		return new DoctorFinding(check, DoctorStatus.Unknown, "couldn't check: " + detail);
 	}
 
-	// A job named Checks: the name GitHub reports its check run under, which main's rules require.
-	[GeneratedRegex("""^\s*name:\s*["']?Checks["']?\s*$""", RegexOptions.Multiline)]
-	private static partial Regex ChecksJobPattern();
+	// A job of that name: the name GitHub reports its check run under, which main's rules require.
+	private static Regex JobPattern(string job)
+	{
+		return new Regex($"""^\s*name:\s*["']?{Regex.Escape(job)}["']?\s*$""", RegexOptions.Multiline);
+	}
 
 	[GeneratedRegex("""github\.com[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]
 	private static partial Regex GitHubOriginPattern();

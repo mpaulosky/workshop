@@ -348,8 +348,10 @@ to `main` publishes one. Set to `milestone`, as the Workshop's own repository ha
 closing a milestone publishes one Release of every pull request merged since the newest, once one of them is in a
 closed milestone, bumped by the largest `semver:*` label among them. Its one blog post lists them and gathers their
 Merge Danger under "Before you reapply", so a repository reads what its reapply needs in one place, and a change that
-needs a target's config ships when the milestone closes, not on its own merge. `Checks` fails on a person's pull request
-with no milestone, and a run of `release.yml` by hand still releases at once, for a hotfix.
+needs a target's config ships when the milestone closes, not on its own merge. The `Milestone` check fails on a
+person's pull request with no milestone, and a run of `release.yml` by hand still releases at once, for a hotfix. It's
+its own workflow, `milestone.yml`, rerun when the milestone or title changes, so CI runs once per push: opening a pull
+request with its milestone would otherwise start CI twice, and the run the other cancelled could stand as its check.
 
 1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
    Intake and Spec as for any job. The orchestrator tells intake and the spec-writer it's a manual job, outside the

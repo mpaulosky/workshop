@@ -86,7 +86,7 @@ job's), and almost every change here touches the Gate, the agents or the Checks.
    scripts), CI's `Targets` check also runs `tests/target.sh` on each repository in `ci.yml`'s `target` matrix, so a
    rename one of them uses fails here, naming the repository and the file, and not in its reapply. Fix the target
    first, or keep the old name. Add a repository to that matrix when it applies the Workshop.
-4. Set the pull request's milestone, which `Checks` asks for, and merge it. The Workshop releases when a milestone
+4. Set the pull request's milestone, which the `Milestone` check asks for, and merge it. The Workshop releases when a milestone
    closes (the `RELEASE_CADENCE` variable, `ADOPTING.md`): `release.yml` then publishes one Release of every pull
    request merged since the last, unless its title carries `[skip-release]`, and a blog pull request follows that
    merges itself. A hotfix goes out at once with `gh workflow run release.yml --ref main -f pr_number=<n>`.

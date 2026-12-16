@@ -44,7 +44,7 @@ public sealed class DoctorTests : IDisposable
 			{ "type": "pull_request", "parameters": { "required_approving_review_count": 0 } },
 			{ "type": "required_status_checks", "parameters": {
 				"strict_required_status_checks_policy": true,
-				"required_status_checks": [ { "context": "Checks" } ] } }
+				"required_status_checks": [ { "context": "Checks" }, { "context": "Milestone" } ] } }
 		]
 		""";
 
@@ -57,6 +57,7 @@ public sealed class DoctorTests : IDisposable
 		Write("factory/config.json", ConfigJson);
 		Write("factory/labels.tsv", "# name\tcolor\tdescription\nlabels.queue\t5319E7\tBuild this\nmanual-run\ta65883\tRun it by hand\n");
 		Write(".github/workflows/ci.yml", "name: CI\njobs:\n  checks:\n    name: Checks\n    runs-on: ubuntu-latest\n");
+		Write(".github/workflows/milestone.yml", "name: Milestone\njobs:\n  milestone:\n    name: Milestone\n");
 		Write("factory/tests/Workshop.Tests.Repository/packages.lock.json", "{}");
 		Write("factory/jobs/main-tests.json", """{ "head": "abc", "tests": 12 }""");
 		Write("CONTEXT.md", "# App\n\nWhat the app is.\n");
@@ -448,9 +449,43 @@ public sealed class DoctorTests : IDisposable
 		_gh.Inputs.Should().ContainSingle().Which.Should()
 			.Contain("\"name\": \"Workshop\"")
 			.And.Contain("\"context\": \"Checks\"")
+			.And.Contain("\"context\": \"Milestone\"")
 			.And.Contain("\"strict_required_status_checks_policy\": true")
 			.And.Contain("required_linear_history")
 			.And.Contain("~DEFAULT_BRANCH");
+	}
+
+	[Fact]
+	public async Task ExamineAsync_MilestoneNotRequired_IsMissing()
+	{
+		// Arrange
+		_gh.Answer(
+			$"api repos/{Repo}/rules/branches/main",
+			RulesJson.Replace(", { \"context\": \"Milestone\" }", string.Empty, StringComparison.Ordinal));
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(), "main rules");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Detail.Should().Contain("Milestone required").And.NotContain("Checks required");
+	}
+
+	[Fact]
+	public async Task ExamineAsync_NoMilestoneJob_NoRulesetRequiresIt()
+	{
+		// Arrange
+		File.Delete(Path.Combine(Root, ".github/workflows/milestone.yml"));
+		_gh.Answer($"api repos/{Repo}/rules/branches/main", "[]");
+		_gh.Answer($"api repos/{Repo}/rulesets", "[]");
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "main rules");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Fix.Should().Contain("Milestone job");
+		_gh.Ran($"api -X POST repos/{Repo}/rulesets").Should().BeFalse();
 	}
 
 	[Fact]
