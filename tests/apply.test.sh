@@ -838,6 +838,46 @@ else
 	contains "target.sh annotates apply.sh's refusal" "::error title=acme/Demo (reapply)::apply.sh: " "$out"
 fi
 equals "target.sh removes the clone's origin" "" "$(git -C "$target" remote)"
+
+# --- tests/target.sh: what it leaves behind ----------------------------------------------------------------------------
+
+# The clone comes from a local copy of the fixture, through git's insteadOf, so the run needs no network.
+git clone -q --bare "$target" "$work/remotes/acme/Demo.git"
+offline=(env GIT_CONFIG_COUNT=1 "GIT_CONFIG_KEY_0=url.file://$work/remotes/.insteadOf"
+	"GIT_CONFIG_VALUE_0=https://github.com/")
+mkdir "$work/target-tmp"
+if out="$(TMPDIR="$work/target-tmp" "${offline[@]}" "$source_dir/tests/target.sh" acme/Demo 2>&1)"; then
+	fail "target.sh fails on the cloned target the reapply refuses"
+else
+	contains "target.sh clones the target itself" "acme/Demo failed at reapply" "$out"
+fi
+equals "target.sh removes the folder and the log it made, on a failure" "" "$(ls -A "$work/target-tmp")"
+if out="$(TMPDIR="$work/target-tmp" "${offline[@]}" "$source_dir/tests/target.sh" acme/Missing 2>&1)"; then
+	fail "target.sh fails when the clone does"
+else
+	contains "target.sh names the clone step" "acme/Missing failed at clone" "$out"
+fi
+equals "target.sh removes what it made when the clone fails" "" "$(ls -A "$work/target-tmp")"
+given="$work/target-given"
+git clone -q "$work/remotes/acme/Demo.git" "$given"
+TMPDIR="$work/target-tmp" "$source_dir/tests/target.sh" acme/Demo "$given" >/dev/null 2>&1 &&
+	fail "target.sh fails on a given clone the reapply refuses"
+equals "target.sh leaves a folder it was given" yes "$([[ -d "$given/.git" ]] && echo yes || echo no)"
+equals "target.sh removes its log when it was given the folder" "" "$(ls -A "$work/target-tmp")"
+
+# A passing run: the target as it was before its solution went, with dotnet and pnpm stubbed to pass.
+git init -q --bare -b main "$work/remotes/acme/Passing.git"
+git -C "$target" push -q "$work/remotes/acme/Passing.git" "HEAD~1:refs/heads/main"
+mkdir -p "$work/target-bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$work/target-bin/dotnet"
+cp "$work/target-bin/dotnet" "$work/target-bin/pnpm"
+chmod +x "$work/target-bin/dotnet" "$work/target-bin/pnpm"
+out="$(TMPDIR="$work/target-tmp" PATH="$work/target-bin:$PATH" "${offline[@]}" \
+	"$source_dir/tests/target.sh" acme/Passing 2>&1)" || fail "target.sh passes on a target that builds:"$'\n'"$out"
+equals "target.sh removes the folder and the log it made, on a pass" "" "$(ls -A "$work/target-tmp")"
+out="$(cd "$work" && TMPDIR=target-tmp PATH="$work/target-bin:$PATH" "${offline[@]}" \
+	"$source_dir/tests/target.sh" acme/Passing 2>&1)" || fail "target.sh passes with a relative TMPDIR:"$'\n'"$out"
+equals "target.sh removes what it made under a relative TMPDIR" "" "$(ls -A "$work/target-tmp")"
 equals "target.sh calls no gh on the target's repository" "" "$(cat "$work/gh.log")"
 refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
 	"$source_dir/tests/target.sh" "acme/Demo; rm -rf ~"
