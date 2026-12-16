@@ -58,8 +58,8 @@ public sealed partial class Doctor(
 	private const string LockFile = "factory/tests/Workshop.Tests.Repository/packages.lock.json";
 	private const string SeedMarker = "<!-- Seeded by";
 
-	// The start of an origin's URL up to its host: any scheme and any user.
-	private const string GitHubUrlStart = """^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/\s]+@)?""";
+	// The start of an origin's URL up to its host, which is matched ignoring case: any scheme and any user.
+	private const string GitHubUrlStart = """^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^@/\s]+@)?""";
 	private const string GitHubHost = """(?:ssh\.|www\.)?github\.com(?::[0-9]+)?""";
 
 	// The seeded files a person fills in for this repository: each starts with a SeedMarker comment, which goes once
@@ -698,6 +698,6 @@ public sealed partial class Doctor(
 
 	// github.com, ssh.github.com or www.github.com as the URL's host: after the scheme and any user, with any port, or
 	// before the colon of scp-like syntax.
-	[GeneratedRegex(GitHubUrlStart + GitHubHost + """[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]
+	[GeneratedRegex(GitHubUrlStart + "(?i:" + GitHubHost + ")" + """[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]
 	private static partial Regex GitHubOriginPattern();
 }

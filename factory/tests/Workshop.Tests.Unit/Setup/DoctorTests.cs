@@ -202,12 +202,15 @@ public sealed class DoctorTests : IDisposable
 		(await ReadConfig()).Should().Be(ConfigJson.Replace("\"repository\"", "\"Repository\"", StringComparison.Ordinal));
 	}
 
-	[Fact]
-	public async Task ExamineAsync_RepositoryValueEscapedWithFix_StaysMissingAndUnchanged()
+	[Theory]
+	[InlineData("\"a\\/Template\"", "")]
+	[InlineData("\"a/Template\"", "\"repository\": \"a/Template\", ")]
+	public async Task ExamineAsync_RepositoryValueNotWrittenOnceWithFix_StaysMissing(string value, string nested)
 	{
 		// Arrange
-		string escaped = ConfigJson.Replace("\"owner/app\"", "\"a\\/Template\"", StringComparison.Ordinal);
-		Write("factory/config.json", escaped);
+		string config = ConfigJson.Replace("\"owner/app\"", value, StringComparison.Ordinal)
+			.Replace("\"portBase\"", nested + "\"portBase\"", StringComparison.Ordinal);
+		Write("factory/config.json", config);
 
 		// Act
 		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
@@ -215,24 +218,7 @@ public sealed class DoctorTests : IDisposable
 		// Assert
 		finding.Status.Should().Be(DoctorStatus.Missing);
 		finding.Fix.Should().Contain("by hand").And.Contain("owner/app").And.NotContain("--fix");
-		(await ReadConfig()).Should().Be(escaped);
-	}
-
-	[Fact]
-	public async Task ExamineAsync_RepositoryValueWrittenTwiceWithFix_StaysMissingAndUnchanged()
-	{
-		// Arrange
-		string twice = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal)
-			.Replace("\"portBase\": 5100,", "\"repository\": \"a/Template\", \"portBase\": 5100,", StringComparison.Ordinal);
-		Write("factory/config.json", twice);
-
-		// Act
-		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
-
-		// Assert
-		finding.Status.Should().Be(DoctorStatus.Missing);
-		finding.Fix.Should().Contain("by hand");
-		(await ReadConfig()).Should().Be(twice);
+		(await ReadConfig()).Should().Be(config);
 	}
 
 	[Theory]
@@ -521,6 +507,7 @@ public sealed class DoctorTests : IDisposable
 	[InlineData("git@ssh.github.com:owner/app.git")]
 	[InlineData("ssh://git@ssh.github.com:443/owner/app.git")]
 	[InlineData("https://www.github.com/owner/app")]
+	[InlineData("git@GitHub.com:owner/app.git")]
 	public async Task ExamineAsync_GitHubOrigin_ReadsTheRepositoryFromIt(string origin)
 	{
 		// Arrange
