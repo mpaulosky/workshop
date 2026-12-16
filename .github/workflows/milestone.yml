@@ -1,0 +1,49 @@
+---
+name: Milestone
+
+# With the milestone cadence (the RELEASE_CADENCE variable, read by release.yml), closing a milestone publishes the next
+# Release, so a person's pull request names the milestone it ships in. A bot's, a [skip-release] one and a reapply of
+# the Workshop need none. Without the cadence the check passes at once. Owned by mpaulosky/workshop: apply.sh copies it
+# and overwrites it on each apply. Keep the job's name, Milestone: the ruleset on main requires it.
+#
+# It's apart from CI so that setting, clearing or retitling reruns only this. Opening a pull request with its milestone
+# starts two runs a second apart (opened, then milestoned), so each reads the pull request as it is now, not the event
+# that started it, and none is cancelled: no concurrency group, since a cancelled run would stand as the check.
+"on":
+  pull_request:
+    types: [opened, reopened, synchronize, edited, milestoned, demilestoned]
+
+permissions:
+  # Reads the pull request's milestone and title.
+  pull-requests: read
+
+jobs:
+  milestone:
+    name: Milestone
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the milestone
+        if: vars.RELEASE_CADENCE == 'milestone'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          # A reapply's branch counts only from this repository, not a fork's.
+          if [[ "$AUTHOR_TYPE" == Bot || ("$HEAD_REF" == chore/*-reapply-workshop && "$HEAD_REPO" == "$REPOSITORY") ]]; then
+            exit 0
+          fi
+          # The milestone and the title now, one line each; a failed call fails the check.
+          pr="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" \
+            --jq '(.milestone.title // "" | gsub("[\\r\\n]+"; " ")), (.title | gsub("[\\r\\n]+"; " "))')"
+          # A read that meets the end returns 1, which bash -e would take for a failed check.
+          { IFS= read -r milestone || true; IFS= read -r title || true; } <<<"$pr"
+          if [[ -n "$milestone" || "$title" == *"[skip-release]"* ]]; then
+            exit 0
+          fi
+          echo "::error::This pull request has no milestone. Set the one whose close releases it, or add [skip-release] to its title."
+          exit 1

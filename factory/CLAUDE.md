@@ -205,7 +205,9 @@
 - `doctor.cs [--fix] [--repo <path>]` checks what a repository needs beyond its files: config and `humanPaths`, a
   `Checks` job, the repository tests' lock file, the seeded Markdown files still holding their `<!-- Seeded by` comment,
   the clone's `core.hooksPath` and test baseline (skipped when `CI` is `true`), and, when `origin` is on GitHub, the
-  labels in `factory/labels.tsv`, squash merging and auto-merge, the default branch's rules, CodeQL's default setup and
+  labels in `factory/labels.tsv`, squash merging and auto-merge, the default branch's rules (pull requests only, a
+  linear history, and `Checks` and `Milestone` required on an up-to-date branch, never before a workflow runs each
+  job), CodeQL's default setup and
   the secrets (`TEST_ENV` only when the `ci` section's `testEnv` says the tests need it). `--fix` only adds: labels, the
   merge settings, a `Workshop` ruleset when the branch has no such rules and none has that name, CodeQL's default setup
   off, and an unset hook path. It exits 1 while anything is `MISSING`; a call gh can't make is `UNKNOWN`. `Doctor`

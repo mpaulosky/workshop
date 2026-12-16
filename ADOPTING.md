@@ -64,10 +64,12 @@ dotnet run --no-launch-profile factory/bin/doctor.cs -- --fix   # also make what
 
 `--fix` (and `apply.sh --setup-github`, which runs it) only adds: it creates the missing labels, turns squash merging
 and auto-merge on, adds a ruleset named `Workshop` on the default branch (pull requests only, squash merges, a linear
-history, `Checks` required on an up-to-date branch), turns CodeQL's default setup off, and sets `core.hooksPath` when
-the clone has none. It never changes a ruleset or hook path that's there, adds no rule requiring `Checks` until a job
-has that name, and never touches a secret: set those yourself, or with `/add-secrets` where you have that command,
-which also creates the `release` and `ci` environments. The GitHub settings need a repository admin's `gh` sign-in.
+history, `Checks` and `Milestone` required on an up-to-date branch), turns CodeQL's default setup off, and sets
+`core.hooksPath` when the clone has none. It never changes a ruleset or hook path that's there, so a ruleset from
+before the `Milestone` check (`milestone.yml`) needs `Milestone` added to its required checks by hand, which the doctor
+says. It adds no rule requiring `Checks` or `Milestone` until a job has that name, and never touches a secret: set
+those yourself, or with `/add-secrets` where you have that command, which also creates the `release` and `ci`
+environments. The GitHub settings need a repository admin's `gh` sign-in.
 
 ## 3. Make the seeds the repository's own
 
@@ -113,10 +115,11 @@ first five below and only adds; what it can't make, the doctor lists with what t
    (`factory/labels.tsv`). `apply.sh` creates the missing ones even without `--setup-github`; without a GitHub `origin`,
    or with `gh` signed out, it lists the `gh label create` commands instead. After renaming one of `labels`, run the
    doctor with `--fix` to create the new name.
-2. **A ruleset on `main`**: pull requests only, squash merges, a linear history, and `Checks` required on an up-to-date
-   branch. `job.cs merge` waits for every check on the head, but only the ruleset stops a person's push. `--fix` adds
-   one named `Workshop` when `main` lacks those rules. It never changes a ruleset that's there, so when the doctor says
-   `main`'s rules fall short and the repository has its own, change that one by hand.
+2. **A ruleset on `main`**: pull requests only, squash merges, a linear history, and `Checks` and `Milestone` required
+   on an up-to-date branch. `job.cs merge` waits for every check on the head, but only the ruleset stops a person's
+   push. `--fix` adds one named `Workshop` when `main` lacks those rules. It never changes a ruleset that's there, so
+   when the doctor says `main`'s rules fall short and the repository has its own, or a `Workshop` ruleset from before
+   the `Milestone` check, change that one by hand.
 3. **Squash merging and auto-merge**: `job.cs merge` squash-merges, and the reapply pull requests (below) merge
    themselves.
 4. **The pre-push hook**: `core.hooksPath` set to `.github/hooks` in each clone, so a push runs `factory/checks.sh`.
@@ -153,8 +156,8 @@ What only a person does:
    milestone publishes one Release of every pull request merged since the newest Release, its bump the largest
    `semver:*` label among them, with one blog post that lists them and gathers their Merge Danger under "Before you
    reapply". Closing a milestone releases only when one of them is in a closed milestone, so one for later work
-   releases nothing, and the Release names any it ships from an open milestone or none. `Checks`
-   fails on a person's pull request without a milestone. A hotfix goes out at once with the run by
+   releases nothing, and the Release names any it ships from an open milestone or none. The `Milestone` check
+   (`milestone.yml`) fails on a person's pull request without a milestone. A hotfix goes out at once with the run by
    hand above, as one Release of everything merged so far. Delete the variable to release on each merge again.
 
 ## 5. Check it, then merge it

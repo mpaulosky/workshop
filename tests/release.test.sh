@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests the release cadence: the shell of release.yml's and ci.yml's steps that pick what a run releases, run against
-# stand-ins for gh and dotnet, then the blog post writer (release_post.test.cs) on made-up pull requests.
+# Tests the release cadence: the shell of release.yml's and milestone.yml's steps that pick what a run releases, run
+# against stand-ins for gh and dotnet, then the blog post writer (release_post.test.cs) on made-up pull requests.
 #
 #   tests/release.test.sh
 set -euo pipefail
@@ -35,24 +35,67 @@ sys.exit(f"no step {wanted} in {workflow}")
 PY
 }
 
-# --- ci.yml's "Check the milestone" --------------------------------------------------------------------------------
+# --- milestone.yml's "Check the milestone" -------------------------------------------------------------------------
 
-for ci in .github/workflows/ci.yml templates/.github/workflows/ci.yml; do
-	step_script "$source_dir/$ci" "Check the milestone" >"$work/milestone.sh"
-	milestone_check() {
-		env -i PATH="$PATH" MILESTONE="$1" TITLE="$2" AUTHOR_TYPE="$3" HEAD_REF="$4" HEAD_REPO="$5" REPOSITORY=o/r \
-			bash -e "$work/milestone.sh" >/dev/null 2>&1 && echo pass || echo fail
-	}
-	equals "$ci: a pull request with no milestone fails" fail "$(milestone_check "" "feat: A" User feat/1-a o/r)"
-	equals "$ci: one with a milestone passes" pass "$(milestone_check "v1" "feat: A" User feat/1-a o/r)"
-	equals "$ci: a bot's passes" pass "$(milestone_check "" "Bump x" Bot dependabot/x o/r)"
-	equals "$ci: a [skip-release] one passes" pass "$(milestone_check "" "docs: B [skip-release]" User docs/b o/r)"
-	equals "$ci: a reapply from the repository passes" pass \
-		"$(milestone_check "" "chore: Reapply" User chore/9-reapply-workshop o/r)"
-	equals "$ci: a reapply branch from a fork fails" fail \
-		"$(milestone_check "" "chore: Reapply" User chore/9-reapply-workshop fork/r)"
-	equals "$ci: another chore branch fails" fail "$(milestone_check "" "chore: C" User chore/9-tidy o/r)"
-done
+# It reads the pull request's milestone and title from gh, as they are when it runs; the stand-in runs the step's own
+# --jq filter over a pull request with PR_MILESTONE (none when empty) and PR_TITLE, or fails with GH_FAILS.
+milestone="$source_dir/.github/workflows/milestone.yml"
+step_script "$milestone" "Check the milestone" >"$work/milestone.sh"
+mkdir -p "$work/milestone-bin"
+cat >"$work/milestone-bin/gh" <<'SH'
+#!/usr/bin/env bash
+[[ -z "${GH_FAILS:-}" ]] || exit 1
+[[ "$1 $2 $3" == "api repos/o/r/pulls/7 --jq" ]] || exit 1
+jq -n -r --arg milestone "$PR_MILESTONE" --arg title "$PR_TITLE" \
+	'{milestone: (if $milestone == "" then null else {title: $milestone} end), title: $title}' | jq -r "$4"
+SH
+chmod +x "$work/milestone-bin/gh"
+# Milestone, title, author type, head branch, head repository and any further NAME=value for the run.
+milestone_check() {
+	env -i PATH="$work/milestone-bin:$PATH" PR_MILESTONE="$1" PR_TITLE="$2" AUTHOR_TYPE="$3" HEAD_REF="$4" \
+		HEAD_REPO="$5" REPOSITORY=o/r PR_NUMBER=7 "${@:6}" bash -e "$work/milestone.sh" >/dev/null 2>&1 &&
+		echo pass || echo fail
+}
+equals "a pull request with no milestone fails" fail "$(milestone_check "" "feat: A" User feat/1-a o/r)"
+equals "one with a milestone passes" pass "$(milestone_check "v1" "feat: A" User feat/1-a o/r)"
+equals "a bot's passes" pass "$(milestone_check "" "Bump x" Bot dependabot/x o/r)"
+equals "a [skip-release] one passes" pass "$(milestone_check "" "docs: B [skip-release]" User docs/b o/r)"
+equals "a reapply from the repository passes" pass \
+	"$(milestone_check "" "chore: Reapply" User chore/9-reapply-workshop o/r)"
+equals "a reapply branch from a fork fails" fail \
+	"$(milestone_check "" "chore: Reapply" User chore/9-reapply-workshop fork/r)"
+equals "another chore branch fails" fail "$(milestone_check "" "chore: C" User chore/9-tidy o/r)"
+equals "a pull request gh can't read fails" fail "$(milestone_check "v1" "feat: A" User feat/1-a o/r GH_FAILS=1)"
+equals "a title on more than one line still reads as one" pass \
+	"$(milestone_check "" $'docs: B\n[skip-release]' User docs/b o/r)"
+
+# What starts it and what may cancel it, read from the workflows: setting, clearing or retitling reruns it, no
+# concurrency group cancels a run, since a cancelled one would stand as the check, and CI no longer reruns for it.
+python3 - "$milestone" "$source_dir/.github/workflows/ci.yml" "$source_dir/templates/.github/workflows/ci.yml" \
+	>"$work/milestone.txt" <<'PY'
+import sys, yaml
+milestone = yaml.safe_load(open(sys.argv[1]))
+print(" ".join(milestone["on"]["pull_request"]["types"]))
+print("concurrency" in milestone or any("concurrency" in job for job in milestone["jobs"].values()))
+print(" ".join(job["name"] for job in milestone["jobs"].values()))
+step = next(s for job in milestone["jobs"].values() for s in job["steps"] if s.get("name") == "Check the milestone")
+print(milestone["permissions"], step["env"].get("GH_TOKEN"))
+for ci in sys.argv[2:]:
+    workflow = yaml.safe_load(open(ci))
+    steps = [step.get("name") for job in workflow["jobs"].values() for step in job.get("steps", [])]
+    print(" ".join(workflow["on"]["pull_request"]["types"]), "Check the milestone" in steps)
+PY
+equals "milestone.yml reruns when a pull request's milestone, title or head changes" \
+	"opened reopened synchronize edited milestoned demilestoned" "$(sed -n 1p "$work/milestone.txt")"
+equals "no concurrency group cancels a milestone run" False "$(sed -n 2p "$work/milestone.txt")"
+equals "milestone.yml's one job is the Milestone check" Milestone "$(sed -n 3p "$work/milestone.txt")"
+# shellcheck disable=SC2016 # A GitHub expression, compared as written.
+equals "milestone.yml reads the pull request with its own token" "{'pull-requests': 'read'} \${{ github.token }}" \
+	"$(sed -n 4p "$work/milestone.txt")"
+equals "CI runs once per push, not on a milestone, and checks none" "opened synchronize reopened False" \
+	"$(sed -n 5p "$work/milestone.txt")"
+equals "the templates' CI runs once per push, not on a milestone, and checks none" \
+	"opened synchronize reopened False" "$(sed -n 6p "$work/milestone.txt")"
 
 # --- release.yml's plan: what a run releases -------------------------------------------------------------------------
 

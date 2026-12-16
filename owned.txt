@@ -24,6 +24,7 @@ factory/labels.tsv
 .github/workflows/release.yml
 .github/workflows/backfill-blog-posts.yml
 .github/workflows/codeql.yml
+.github/workflows/milestone.yml
 .github/workflows/update-branches.yml
 .github/workflows/workshop-update.yml
 .github/scripts/

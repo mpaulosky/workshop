@@ -226,7 +226,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    Then give the pull request the issue's milestone, when it has one (`gh api repos/{owner}/{repo}/issues/<n> --jq
    '.milestone.number // empty'`): `gh api -X PATCH repos/{owner}/{repo}/issues/<pull request> -F milestone=<number>`.
    A repository whose `RELEASE_CADENCE` variable is `milestone` releases a pull request when its milestone closes, and
-   its Checks fail one without a milestone, so a job on an issue without one waits at merge until a person sets one.
+   its Milestone check fails one without a milestone, so a job on an issue without one waits at merge until a person
+   sets one.
 5. `PASS` then `HELD`: the branch changed the protected files intake's `protectedFiles` names (`gate.json`'s
    `protectedChanged`), and nothing was pushed, so open no pull request (one opened in an earlier Round keeps its old
    head): a person reads the change first (step 6.8). `job.cs move <n> review`.
