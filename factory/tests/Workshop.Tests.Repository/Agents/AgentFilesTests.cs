@@ -236,6 +236,25 @@ public sealed partial class AgentFilesTests
 			.And.Contain("The mark never changes a finding's grade");
 	}
 
+	[Theory]
+	[InlineData("workshop-reviewer-code")]
+	[InlineData("workshop-reviewer-security")]
+	[InlineData("workshop-reviewer-ui")]
+	[InlineData("workshop-reviewer-ux")]
+	public void Instructions_Reviewer_BoundsEachFindingSoTheAnswerComesBackWhole(string name)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
+
+		// Act
+		string text = File.ReadAllText(path);
+		string answer = Regex.Replace(text[text.IndexOf("## Your answer", StringComparison.Ordinal)..], @"\s+", " ");
+
+		// Assert
+		answer.Should().Contain("Keep each finding short, so the whole answer comes back: `problem` and `fix` are one "
+			+ "sentence each, a quote is at most 3 lines, and code is named by its `file` and `line`, not pasted.");
+	}
+
 	[Fact]
 	public void Instructions_Intake_MakesASeverityRaisingJobAChange()
 	{
