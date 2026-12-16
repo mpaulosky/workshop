@@ -214,19 +214,18 @@ fi
 [[ -s "$settings" ]] || printf '{}\n' >"$settings"
 merged="$(mktemp "$target/.claude/settings.json.XXXXXX")"
 hook_scripts="$(printf '%s\n' "${owned[@]}" | { grep '^\.claude/hooks/' || true; } | jq -Rnc '[inputs]')"
-jq --indent 2 --slurpfile workshop "$source_dir/.claude/settings.json" --argjson scripts "$hook_scripts" '
+if ! jq --indent 2 --slurpfile workshop "$source_dir/.claude/settings.json" --argjson scripts "$hook_scripts" '
 	def workshops: (.command // "") as $command | $scripts | any(. as $s | $command | contains($s));
 	reduce ($workshop[0].hooks // {} | to_entries[]) as $event (.;
 		.hooks[$event.key] = ([(.hooks[$event.key] // [])[] | .hooks |= map(select(workshops | not))
 			| select(.hooks | length > 0)] + $event.value))
 	| (($workshop[0].permissions.deny // []) - (.permissions.deny // [])) as $missing
 	| if ($missing | length) > 0 then .permissions.deny = ((.permissions.deny // []) + $missing) else . end' \
-	"$settings" >"$merged"
-jq -e 'type == "object"' "$merged" >/dev/null || {
+	"$settings" >"$merged" || ! jq -e 'type == "object"' "$merged" >/dev/null; then
 	rm -f "$merged"
 	echo "apply: merging the Workshop's settings into $settings didn't give a JSON object" >&2
 	exit 1
-}
+fi
 mv "$merged" "$settings"
 
 # Seeds: each only where the target has none. The config gets what the solution says.

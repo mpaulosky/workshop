@@ -84,7 +84,8 @@ largest entries, for them to choose what to delete. It only warns: it never dele
 
 A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a
 prompt asking for a compact answer. `.claude/settings.json` denies `SendMessage`, and `apply.sh` adds each deny rule
-the Workshop's settings have to a repository's, after its own.
+the Workshop's settings have to a repository's, after its own. A reapply never removes one, so a rule the Workshop
+drops stays in each repository until someone removes it there.
 
 ## Models and routing
 
