@@ -153,6 +153,10 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		foreach (EndedJob ended in result.Ended)
 		{
 			output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"MERGED {ended.Job.Issue} PR {ended.PullRequest}"));
+			if (ended.Warning is string warning)
+			{
+				error.WriteLine(warning);
+			}
 		}
 
 		return result.ErrorCode is null ? Succeeded : Refuse(result.ErrorCode, result.Message ?? string.Empty);

@@ -47,25 +47,32 @@ public sealed class JobCostsTests : IDisposable
 	{
 		// Arrange
 		string transcript = Run("a1", "#42 builder round 1");
-		File.WriteAllText(transcript, Reply("claude-opus-5-5", 1_000_000, 0));
+		await File.WriteAllTextAsync(
+			transcript, Reply("claude-opus-5-5", 1_000_000, 0), TestContext.Current.CancellationToken);
 
 		// Act
 		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
 		written.Value!.TotalUsd.Should().Be(4m);
-		JsonSerializer.Deserialize(File.ReadAllText(CostPath), WorkshopJson.Default.JobCost)!.TotalUsd.Should().Be(4m);
+		string json = await File.ReadAllTextAsync(CostPath, TestContext.Current.CancellationToken);
+		JsonSerializer.Deserialize(json, WorkshopJson.Default.JobCost)!.TotalUsd.Should().Be(4m);
 	}
 
 	[Fact]
 	public async Task WriteAsync_WhenATranscriptCantBeRead_FailsWithCostUnreadableAndWritesNothing()
 	{
 		// Arrange
-		Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes make the transcript unreadable.");
 		string transcript = Run("a1", "#42 builder round 1");
-		File.WriteAllText(transcript, Reply("claude-opus-5-5", 1_000_000, 0));
-		File.SetUnixFileMode(transcript, UnixFileMode.None);
-		Assert.SkipWhen(CanRead(transcript), "The test runs as a user who reads any file.");
+		await File.WriteAllTextAsync(
+			transcript, Reply("claude-opus-5-5", 1_000_000, 0), TestContext.Current.CancellationToken);
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(transcript, UnixFileMode.None);
+		}
+
+		Assert.SkipWhen(
+			CanRead(transcript), "Unix file modes make the transcript unreadable, unless the user reads any file.");
 
 		// Act
 		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
@@ -80,7 +87,7 @@ public sealed class JobCostsTests : IDisposable
 	{
 		try
 		{
-			File.ReadAllBytes(path);
+			using FileStream stream = File.OpenRead(path);
 			return true;
 		}
 		catch (UnauthorizedAccessException)

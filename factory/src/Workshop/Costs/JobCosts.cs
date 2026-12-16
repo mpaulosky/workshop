@@ -1,0 +1,129 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     JobCosts.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Workshop
+// Project Name :  Workshop
+// =============================================
+
+using System.Globalization;
+using System.Text.Json;
+
+using Workshop.Jobs;
+
+namespace Workshop.Costs;
+
+/// <summary>
+///   Adds up what a job's agent runs cost, from their Claude Code transcripts, and writes it to the job's
+///   <c>cost.json</c>. The orchestrator names each run it starts <c>#&lt;issue&gt; &lt;role&gt;</c>, which is how a run
+///   is tied to its job. <c>cost.cs</c> and a merge in <c>job.cs</c> both use it.
+/// </summary>
+/// <param name="repositoryRoot">The main checkout.</param>
+/// <param name="projectsFolder">Claude Code's folder of this repository's sessions (see <see cref="CostCli.ProjectsFolder" />).</param>
+/// <param name="prices">The models' prices.</param>
+public sealed class JobCosts(string repositoryRoot, string projectsFolder, PriceList prices) : IJobCosts
+{
+	private const string AgentPrefix = "workshop-";
+
+	/// <inheritdoc />
+	public async Task<Outcome<JobCost>> WriteAsync(int issue, CancellationToken cancellationToken)
+	{
+		string? reading = null;
+		try
+		{
+			List<AgentRunCost> runs = [];
+			SortedSet<string> unpriced = new(StringComparer.Ordinal);
+			foreach ((string agent, string description, string transcript) in FindRuns(issue))
+			{
+				reading = transcript;
+				IReadOnlyList<TokenUsage> replies = Transcript.ReadUsage(
+					await File.ReadAllLinesAsync(transcript, cancellationToken).ConfigureAwait(false));
+				decimal usd = Price(replies, unpriced);
+				runs.Add(new AgentRunCost(
+					agent, description, replies.Sum(reply => reply.PromptTokens), replies.Sum(reply => reply.Output), usd));
+			}
+
+			reading = null;
+			JobCost job = new(issue, runs.Sum(run => run.Usd), runs, [.. unpriced]);
+			new JobFolders(repositoryRoot).For(issue).WriteCost(job);
+			return Outcome<JobCost>.Ok(job);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return Outcome<JobCost>.Fail(
+				"Cost.Unreadable",
+				reading is null ? exception.Message : $"{reading}: {exception.Message}");
+		}
+	}
+
+	/// <summary>
+	///   Prices replies, adding each model with no price to <paramref name="unpriced" />, which count as $0.
+	/// </summary>
+	/// <param name="replies">The replies.</param>
+	/// <param name="unpriced">Collects the models with no price.</param>
+	/// <returns>Their cost in USD.</returns>
+	internal decimal Price(IEnumerable<TokenUsage> replies, SortedSet<string> unpriced)
+	{
+		decimal usd = 0;
+		foreach (TokenUsage reply in replies)
+		{
+			decimal? cost = prices.CostOf(reply);
+			usd += cost ?? 0;
+			if (cost is null)
+			{
+				unpriced.Add(reply.Model);
+			}
+		}
+
+		return usd;
+	}
+
+	// Each run's transcript sits beside a meta file naming its agent type and description:
+	// <session>/subagents/agent-<id>.jsonl and agent-<id>.meta.json.
+	private IEnumerable<(string Agent, string Description, string Transcript)> FindRuns(int issue)
+	{
+		if (!Directory.Exists(projectsFolder))
+		{
+			yield break;
+		}
+
+		string prefix = string.Create(CultureInfo.InvariantCulture, $"#{issue} ");
+		IEnumerable<string> metas = Directory
+			.EnumerateFiles(projectsFolder, "agent-*.meta.json", SearchOption.AllDirectories)
+			.Order(StringComparer.Ordinal);
+		foreach (string meta in metas)
+		{
+			if (ReadMeta(meta) is not (string agent, string description)
+				|| !agent.StartsWith(AgentPrefix, StringComparison.Ordinal)
+				|| !description.StartsWith(prefix, StringComparison.Ordinal))
+			{
+				continue;
+			}
+
+			string transcript = meta[..^".meta.json".Length] + ".jsonl";
+			if (File.Exists(transcript))
+			{
+				yield return (agent, description, transcript);
+			}
+		}
+	}
+
+	private static (string Agent, string Description)? ReadMeta(string path)
+	{
+		try
+		{
+			using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+			JsonElement root = document.RootElement;
+			return root.ValueKind == JsonValueKind.Object
+				&& root.TryGetProperty("agentType", out JsonElement agent) && agent.GetString() is string agentType
+				&& root.TryGetProperty("description", out JsonElement text) && text.GetString() is string description
+				? (agentType, description)
+				: null;
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+	}
+}

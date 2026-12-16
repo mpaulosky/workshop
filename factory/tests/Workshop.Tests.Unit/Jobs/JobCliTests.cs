@@ -407,7 +407,8 @@ public sealed class JobCliTests : IDisposable
 	{
 		// Arrange
 		DateTimeOffset started = FixedTime.Noon.AddHours(-2);
-		_jobs.For(7).WriteJob(new Job(7, "Fix sign-out", JobStage.Escalated, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, started, null)]));
+		_jobs.For(7).WriteJob(
+			new Job(7, "Fix sign-out", JobStage.Escalated, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, started, null)]));
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok(
 			[new MergedPull(8, "fix/7-sign-out", started.AddHours(1))]));
 		IJobCosts costs = Substitute.For<IJobCosts>();

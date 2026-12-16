@@ -8,10 +8,7 @@
 // =============================================
 
 using System.Globalization;
-using System.Text.Json;
 using System.Text.RegularExpressions;
-
-using Workshop.Jobs;
 
 namespace Workshop.Costs;
 
@@ -33,7 +30,8 @@ public sealed partial class CostCli(
 	private const int NotFound = 1;
 	private const int BadArguments = 2;
 	private const string Usage = "usage: cost <issue> | cost --run <session id>";
-	private const string AgentPrefix = "workshop-";
+
+	private readonly JobCosts _costs = new(repositoryRoot, projectsFolder, prices);
 
 	/// <summary>
 	///   Where Claude Code keeps the sessions it ran in <paramref name="repository" />: a folder under
@@ -72,19 +70,14 @@ public sealed partial class CostCli(
 			return BadArguments;
 		}
 
-		List<AgentRunCost> runs = [];
-		SortedSet<string> unpriced = new(StringComparer.Ordinal);
-		foreach ((string agent, string description, string transcript) in FindRuns(issue))
+		Outcome<JobCost> written = await _costs.WriteAsync(issue, cancellationToken).ConfigureAwait(false);
+		if (written.Value is not JobCost job)
 		{
-			IReadOnlyList<TokenUsage> replies = Transcript.ReadUsage(
-				await File.ReadAllLinesAsync(transcript, cancellationToken).ConfigureAwait(false));
-			decimal usd = Price(replies, unpriced);
-			runs.Add(new AgentRunCost(
-				agent, description, replies.Sum(reply => reply.PromptTokens), replies.Sum(reply => reply.Output), usd));
+			await error.WriteLineAsync($"{written.ErrorCode}: {written.Message}".AsMemory(), cancellationToken)
+				.ConfigureAwait(false);
+			return NotFound;
 		}
 
-		JobCost job = new(issue, runs.Sum(run => run.Usd), runs, [.. unpriced]);
-		new JobFolders(repositoryRoot).For(issue).WriteCost(job);
 		await PrintAsync(job, cancellationToken).ConfigureAwait(false);
 		return Done;
 	}
@@ -104,7 +97,7 @@ public sealed partial class CostCli(
 		IReadOnlyList<TokenUsage> replies = Transcript.ReadUsage(
 			await File.ReadAllLinesAsync(transcript, cancellationToken).ConfigureAwait(false), mainThreadOnly: true);
 		SortedSet<string> unpriced = new(StringComparer.Ordinal);
-		decimal usd = Price(replies, unpriced);
+		decimal usd = _costs.Price(replies, unpriced);
 		await PrintUnpricedAsync(unpriced, cancellationToken).ConfigureAwait(false);
 		await WriteAsync(
 			string.Create(CultureInfo.InvariantCulture, $"ORCHESTRATOR {session} ${usd:0.0000} ({replies.Count} replies)"),
@@ -112,72 +105,8 @@ public sealed partial class CostCli(
 		return Done;
 	}
 
-	private decimal Price(IEnumerable<TokenUsage> replies, SortedSet<string> unpriced)
-	{
-		decimal usd = 0;
-		foreach (TokenUsage reply in replies)
-		{
-			decimal? cost = prices.CostOf(reply);
-			usd += cost ?? 0;
-			if (cost is null)
-			{
-				unpriced.Add(reply.Model);
-			}
-		}
-
-		return usd;
-	}
-
 	[GeneratedRegex("[^A-Za-z0-9]", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
 	private static partial Regex NotLetterOrDigit();
-
-	// Each run's transcript sits beside a meta file naming its agent type and description:
-	// <session>/subagents/agent-<id>.jsonl and agent-<id>.meta.json.
-	private IEnumerable<(string Agent, string Description, string Transcript)> FindRuns(int issue)
-	{
-		if (!Directory.Exists(projectsFolder))
-		{
-			yield break;
-		}
-
-		string prefix = string.Create(CultureInfo.InvariantCulture, $"#{issue} ");
-		IEnumerable<string> metas = Directory
-			.EnumerateFiles(projectsFolder, "agent-*.meta.json", SearchOption.AllDirectories)
-			.Order(StringComparer.Ordinal);
-		foreach (string meta in metas)
-		{
-			if (ReadMeta(meta) is not (string agent, string description)
-				|| !agent.StartsWith(AgentPrefix, StringComparison.Ordinal)
-				|| !description.StartsWith(prefix, StringComparison.Ordinal))
-			{
-				continue;
-			}
-
-			string transcript = meta[..^".meta.json".Length] + ".jsonl";
-			if (File.Exists(transcript))
-			{
-				yield return (agent, description, transcript);
-			}
-		}
-	}
-
-	private static (string Agent, string Description)? ReadMeta(string path)
-	{
-		try
-		{
-			using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
-			JsonElement root = document.RootElement;
-			return root.ValueKind == JsonValueKind.Object
-				&& root.TryGetProperty("agentType", out JsonElement agent) && agent.GetString() is string agentType
-				&& root.TryGetProperty("description", out JsonElement text) && text.GetString() is string description
-				? (agentType, description)
-				: null;
-		}
-		catch (JsonException)
-		{
-			return null;
-		}
-	}
 
 	private async Task PrintAsync(JobCost job, CancellationToken cancellationToken)
 	{

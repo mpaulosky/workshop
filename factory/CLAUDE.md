@@ -15,7 +15,9 @@
   listed, so only runs of one name from one source (`CheckRun.Source`: the app and, when a name repeats, the workflow
   file and event from the commit's workflow runs) replace each other: those in the newest check suite, the one with
   the largest id, all count. A run without a source, id or suite keeps every run of its name judged, so neither
-  another workflow's job of the same name nor a run started by hand hides a failure.
+  another workflow's job of the same name nor a run started by hand hides a failure. Once merged, it writes the
+  job's `cost.json` as `cost.cs <issue>` does (`JobCosts`); a cost it can't write is a warning on stderr, never a
+  failed merge.
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
   or refuses with `Job.NoGoAhead`. It holds until the job escalates again (`Job.GoAhead`), and the board's card shows
@@ -40,7 +42,8 @@
   trusted as written.
 - `job.cs sync` ends a job whose pull request was merged without `job.cs merge`: a pull request into `main` on the
   job's branch, merged after the job started, with none still open on it. It's the only way to `Merged` besides `merge`
-  and the move from `Approve`: a pull request closed without merging doesn't count.
+  and the move from `Approve`: a pull request closed without merging doesn't count. It writes each ended job's
+  `cost.json` as `merge` does, with the same warning when it can't.
 - `gate.cs` runs the main checkout's `checks.sh --in .worktrees/<issue>`, so a job can't weaken its own checks, and
   writes `gate.json` and `gate.log` to `factory/jobs/<issue>/`, with `gate.md`, a copy of the run's
   `TestResults/summary.md`, whenever the checks wrote one. It deletes an earlier `gate.json` and `gate.md` first, and
@@ -172,9 +175,10 @@
   the repository in `X-Workshop-Repository`. With `--open`, a port this repository's dashboard already serves isn't an
   error, and its page is opened only if no tab has loaded it in the last 90 seconds; a port another repository's board
   or any other program holds fails, naming the holder, so give each repository that runs the Workshop its own port.
-  Run `cost.cs` first for a job's cost to show. An escalated job's card counts the `risks` in its `approval.json`, and
-  its panel lists them. `DashboardJobs` reads what the board shows through `JobFolder`, and
-  `DashboardTabs` holds the 90-second and whose-board rules, so only `DashboardCli`'s tests need a port.
+  A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. An escalated
+  job's card counts the `risks` in its `approval.json`, and its panel lists them. `DashboardJobs` reads what the board
+  shows through `JobFolder`, and `DashboardTabs` holds the 90-second and whose-board rules, so only `DashboardCli`'s
+  tests need a port.
 - `ci.cs --env <file> --output <file> --setup <file>` is what `ci.yml` runs before `Run checks` (`CiCli`): it reads
   the `ci` section of `factory/config.json` (`CiPlan`), appends its `env` to the `--env` file (`$GITHUB_ENV`), writes
   its `setup` commands to the `--setup` script, and appends `setup`, `images` (each `{tag}` read from its file) and

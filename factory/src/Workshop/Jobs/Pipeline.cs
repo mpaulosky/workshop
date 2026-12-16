@@ -11,6 +11,7 @@ using System.Globalization;
 using System.Text.Json;
 
 using Workshop.Config;
+using Workshop.Costs;
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Routing;
@@ -37,7 +38,10 @@ public sealed record MergeResult(Job Job, PullRequest PullRequest, string? Warni
 /// </summary>
 /// <param name="Job">The job, now at Merged.</param>
 /// <param name="PullRequest">The number of the pull request that merged.</param>
-public sealed record EndedJob(Job Job, int PullRequest);
+/// <param name="Warning">
+///   What still needs a person, such as a <c>cost.json</c> that wasn't written; otherwise null.
+/// </param>
+public sealed record EndedJob(Job Job, int PullRequest, string? Warning = null);
 
 /// <summary>
 ///   What <see cref="Pipeline.SyncAsync" /> did: the jobs it ended before it stopped, and why it stopped early, if it did.
@@ -63,13 +67,15 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 ///   Reads the id of a branch's protected changes, which a go-ahead on a held job records and must still match; with
 ///   none, a go-ahead on a held job can't be given.
 /// </param>
+/// <param name="costs">Writes a job's <c>cost.json</c> once it's merged; with none, nothing is priced.</param>
 public sealed class Pipeline(
 	JobFolders folders,
 	WorkshopConfig config,
 	IIssueTracker issues,
 	IPullRequests pulls,
 	TimeProvider time,
-	IProtectedPatch? protectedPatch = null)
+	IProtectedPatch? protectedPatch = null,
+	IJobCosts? costs = null)
 {
 	/// <summary>
 	///   Starts a job for an issue at Intake.
@@ -465,7 +471,8 @@ public sealed class Pipeline(
 		string? warning = cleared.ErrorCode is null
 			? null
 			: $"Merged, but {config.Labels.InProgress} is still on the issue: {cleared.Message}";
-		return Outcome<MergeResult>.Ok(new MergeResult(done, pull, warning));
+		string? costWarning = await WriteCostAsync(issue, cancellationToken).ConfigureAwait(false);
+		return Outcome<MergeResult>.Ok(new MergeResult(done, pull, Join(warning, costWarning)));
 	}
 
 	/// <summary>
@@ -520,10 +527,30 @@ public sealed class Pipeline(
 			string note = string.Create(CultureInfo.InvariantCulture, $"PR #{done.Number} was merged outside job.cs");
 			Job recorded = job.RecordMerge(time.GetUtcNow(), note);
 			Save(recorded);
-			ended.Add(new EndedJob(recorded, done.Number));
+			string? costWarning = await WriteCostAsync(job.Issue, cancellationToken).ConfigureAwait(false);
+			ended.Add(new EndedJob(recorded, done.Number, costWarning));
 		}
 
 		return new SyncResult(ended, null, null);
+	}
+
+	// The job is merged whatever happens to its cost, so a failure to price it is only reported.
+	private async Task<string?> WriteCostAsync(int issue, CancellationToken cancellationToken)
+	{
+		if (costs is null)
+		{
+			return null;
+		}
+
+		Outcome<JobCost> written = await costs.WriteAsync(issue, cancellationToken).ConfigureAwait(false);
+		return written.ErrorCode is null
+			? null
+			: $"Merged, but its cost.json wasn't written: {written.ErrorCode}: {written.Message}";
+	}
+
+	private static string? Join(string? first, string? second)
+	{
+		return first is null ? second : second is null ? first : first + Environment.NewLine + second;
 	}
 
 	// The job's one open pull request, once it shows its branch's head and every check run on that head finished green.
