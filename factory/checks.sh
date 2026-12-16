@@ -365,20 +365,14 @@ done
 step "dotnet format"
 dotnet format "$solution" --verify-no-changes --no-restore
 
-# A browser test without Playwright's Docker image needs Playwright's Chromium, which the built project's own script
-# installs.
+# A browser test without Playwright's Docker image needs Playwright's Chromium, which this copy's install-chromium.sh
+# installs with the driver the built project carries.
 for line in "${runs[@]}"; do
 	IFS=$'\t' read -r tier needs project <<<"$line"
 	[[ "$needs" == chromium* ]] || continue
 	name="$(basename "$project" .csproj)"
 	step "Playwright Chromium for $name"
-	playwright="$(find "$(dirname "$project")/bin/Release" -name playwright.ps1 -print -quit 2>/dev/null || true)"
-	if [[ -z "$playwright" ]]; then
-		echo "checks.sh: no playwright.ps1 under $(dirname "$project")/bin/Release" >&2
-		exit 1
-	fi
-	need pwsh
-	pwsh "$playwright" install chromium
+	"$copy_root/factory/install-chromium.sh" "$(dirname "$project")"
 done
 
 # A project whose tests failed reruns only its failed tests, once, without coverage. A test that passes then is
