@@ -587,6 +587,7 @@ public sealed class GateTests : IDisposable
 	[InlineData("Directory.Packages.props", "<Project />")]
 	[InlineData("global.json", "{}")]
 	[InlineData("dotnet-tools.json", "{ \"version\": 1, \"isRoot\": true, \"tools\": {} }")]
+	[InlineData("pnpm-workspace.yaml", "packages: []\n")]
 	public async Task BaselineAsync_WritesAStubBesideTheWorktreeThatEndsTheSearchUpward(string name, string stub)
 	{
 		// Arrange
