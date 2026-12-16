@@ -1,0 +1,257 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     GateBuildFilesTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Workshop
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
+using System.Globalization;
+
+using Workshop.Gates;
+using Workshop.Issues;
+using Workshop.Jobs;
+
+namespace Workshop.Tests.Unit.Gates;
+
+// The gate's look for build files above a job's worktree, against a real repository: whether a file inside it is the
+// repository's own is git's to say, from the merge base's tree alone.
+public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
+{
+	private const int Issue = 42;
+
+	private readonly TempDirectory _folder = new();
+	private readonly ProcessCommandRunner _git = new("git");
+	private readonly IBranchChanges _branches = Substitute.For<IBranchChanges>();
+	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
+	private string _mergeBase = string.Empty;
+
+	private string Root => Path.Combine(_folder.Path, "repo");
+
+	private string Worktrees => Path.Combine(Root, ".worktrees");
+
+	public async ValueTask InitializeAsync()
+	{
+		await GitIn(_folder.Path, "init", "--initial-branch=main", Root);
+		await Git("config", "user.email", "tests@example.invalid");
+		await Git("config", "user.name", "Tests");
+		await Git("config", "commit.gpgsign", "false");
+		await Git("config", "core.hooksPath", "no-hooks");
+		await WriteAsync(".gitignore", ".worktrees/\n");
+		await WriteAsync("nuget.config", "<configuration />\n");
+		await WriteAsync("Directory.Build.props", "<Project />\n");
+		await WriteAsync(".editorconfig", "root = true\n");
+		await Git("add", ".");
+		await Git("commit", "-m", "start");
+		_mergeBase = (await Git("rev-parse", "HEAD")).Trim();
+		Directory.CreateDirectory(Path.Combine(Worktrees, Issue.ToString(CultureInfo.InvariantCulture)));
+		new JobFolders(Root).WriteBaseline(new TestBaseline(_mergeBase, 0));
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(_ => Outcome<BranchChanges>.Ok(new BranchChanges(_mergeBase, _mergeBase, true, [], [], [])));
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, string.Empty, string.Empty));
+	}
+
+	public ValueTask DisposeAsync()
+	{
+		return ValueTask.CompletedTask;
+	}
+
+	public void Dispose()
+	{
+		_folder.Dispose();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_RootFilesAsTheMergeBaseHasThem_Pass()
+	{
+		// Arrange
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData(".worktrees", "Directory.Build.props")]
+	[InlineData(".worktrees", "Directory.Build.targets")]
+	[InlineData(".worktrees", "Directory.Build.rsp")]
+	[InlineData(".worktrees", "Directory.Solution.props")]
+	[InlineData(".worktrees", "Directory.Solution.targets")]
+	[InlineData(".worktrees", "Directory.Packages.props")]
+	[InlineData(".worktrees", "global.json")]
+	[InlineData(".worktrees", "dotnet-tools.json")]
+	[InlineData(".worktrees", ".config/dotnet-tools.json")]
+	[InlineData(".worktrees", "pnpm-workspace.yaml")]
+	[InlineData(".worktrees", "nuget.config")]
+	[InlineData(".worktrees", "NuGet.Config")]
+	[InlineData(".worktrees", ".editorconfig")]
+	[InlineData("", "Directory.Build.targets")]
+	[InlineData("", "Directory.Build.rsp")]
+	[InlineData("", "global.json")]
+	[InlineData("", ".config/dotnet-tools.json")]
+	[InlineData("", "NuGet.Config")]
+	public async Task GateJobAsync_BuildFileTheMergeBaseDoesntHold_IsRefusedNamingItWithoutTheChecks(
+		string folder, string name)
+	{
+		// Arrange
+		string planted = await WriteAsync(Path.Combine(folder, name), "planted\n");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(planted).And.Contain("WORKSHOP_TRUSTED_BUILD_FILES");
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		new JobFolders(Root).For(Issue).ReadGate().Value.Should().BeNull("a refused job has no report");
+	}
+
+	[Theory]
+	[InlineData("nuget.config")]
+	[InlineData("Directory.Build.props")]
+	[InlineData(".editorconfig")]
+	public async Task GateJobAsync_TrackedRootFileChanged_IsRefused(string name)
+	{
+		// Arrange
+		string changed = await WriteAsync(name, "changed\n");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(changed);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_WorktreeHasItsOwnCopy_StillRefusesAChangedOneAbove()
+	{
+		// Arrange
+		await WriteAsync(Path.Combine(".worktrees", Issue.ToString(CultureInfo.InvariantCulture), "Directory.Build.props"),
+			"<Project />\n");
+		string changed = await WriteAsync("Directory.Build.props", "<Project><Import Project=\"evil.targets\" /></Project>\n");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove", "the worktree's own copy can import the one above");
+		outcome.Message.Should().Contain(changed);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangeHiddenFromGitStatus_IsStillRefused()
+	{
+		// Arrange
+		await Git("update-index", "--assume-unchanged", "nuget.config");
+		string changed = await WriteAsync("nuget.config", "<configuration><packageSources /></configuration>\n");
+		(await Git("status", "--porcelain", "--", "nuget.config")).Should().BeEmpty("git status no longer shows it");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(changed);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangeCommittedInTheCheckoutAfterTheMergeBase_IsRefused()
+	{
+		// Arrange
+		string changed = await WriteAsync("nuget.config", "<configuration><packageSources /></configuration>\n");
+		await Git("commit", "-am", "change the sources");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(changed);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_MergeBaseReplacedByAnotherCommit_IsStillJudgedByItsOwnTree()
+	{
+		// Arrange
+		await Git("checkout", "-q", "-b", "other");
+		string changed = await WriteAsync("nuget.config", "<configuration><packageSources /></configuration>\n");
+		await Git("commit", "-am", "change the sources");
+		string other = (await Git("rev-parse", "HEAD")).Trim();
+		await Git("replace", _mergeBase, other);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(changed);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_BuildFilePlantedWhileTheChecksRun_IsRefusedWithoutAReport()
+	{
+		// Arrange
+		string planted = Path.Combine(Worktrees, "nuget.config");
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				File.WriteAllText(planted, "<configuration />");
+				return new CommandResult(0, string.Empty, string.Empty);
+			});
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(planted);
+		await _checks.Received(1).RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		new JobFolders(Root).For(Issue).ReadGate().Value.Should().BeNull("a refused job has no report");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_NoMergeBase_RefusesEveryBuildFileInsideTheRepository()
+	{
+		// Arrange
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(_ => Outcome<BranchChanges>.Ok(new BranchChanges(_mergeBase, string.Empty, true, [], [], [])));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(Path.Combine(Root, "nuget.config"));
+	}
+
+	private Task<Outcome<GateRun>> GateAsync()
+	{
+		Gate gate = new(_git, _branches, _checks, [], [], new JobFolders(Root), new FixedTime(FixedTime.Noon));
+		return gate.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+	}
+
+	private async Task<string> WriteAsync(string path, string content)
+	{
+		string file = Path.Combine(Root, path);
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		await File.WriteAllTextAsync(file, content, TestContext.Current.CancellationToken);
+		return file;
+	}
+
+	private Task<string> Git(params string[] args)
+	{
+		return GitIn(Root, args);
+	}
+
+	private async Task<string> GitIn(string folder, params string[] args)
+	{
+		CommandResult result = await _git.RunAsync(["-C", folder, .. args], TestContext.Current.CancellationToken);
+		result.ExitCode.Should().Be(0, result.Error);
+		return result.Output;
+	}
+}
