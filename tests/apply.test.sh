@@ -969,7 +969,8 @@ equals "/workshop's every pull carries WORKSHOP_PULL=1" "" \
 	"$(grep -n 'git pull' "$source_dir/.claude/skills/workshop/SKILL.md" | grep -v 'WORKSHOP_PULL=1 git pull' || true)"
 # shellcheck disable=SC2016 # the command as the settings hold it
 equals "the Workshop's settings run the hook before Bash" 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/main-checkout.py"' \
-	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command' "$source_dir/.claude/settings.json")"
+	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(contains("main-checkout"))' \
+		"$source_dir/.claude/settings.json")"
 
 # A target's settings keep what they have, and gain the Workshop's hook once, however often it's applied.
 target="$(fixture settings)"
@@ -1024,6 +1025,35 @@ ln -s "$work/outside" "$target/.claude/settings.json.new"
 git -C "$target" add -A && git -C "$target" commit -q -m "planted link"
 apply "$target" >/dev/null 2>&1 || true
 equals "never writes through a link planted beside the settings" outside "$(cat "$work/outside")"
+
+# --- The temporary-space hook: a warning when the temporary folder is nearly full, never a block or a deletion ------
+space_hook="$source_dir/.claude/hooks/temp-space.py"
+space_tmp="$work/space-tmp"
+mkdir -p "$space_tmp/big-clone" "$space_tmp/small"
+head -c 300000 /dev/zero >"$space_tmp/big-clone/blob" && head -c 1000 /dev/zero >"$space_tmp/small/blob"
+space_hook_run() { # free bytes, event
+	jq -n --arg event "$2" '{hook_event_name: $event, tool_name: "Bash", tool_input: {command: "echo ok"}}' |
+		TMPDIR="$space_tmp" WORKSHOP_TEMP_FREE_BYTES="$1" python3 -I "$space_hook"
+	printf ' exit=%s' "$?"
+}
+low="$(space_hook_run 1000000000 PreToolUse)"
+contains "lets the call run when space is low" " exit=0" "$low"
+equals "warns the person when space is low" true "$(jq '.systemMessage | test("nearly full")' <<<"${low% exit=*}")"
+contains "names the largest folder" "big-clone" "$low"
+contains "names the folder that's low" "$space_tmp" "$low"
+equals "lists the largest folder first" yes \
+	"$([[ "${low%%small*}" == *big-clone* ]] && echo yes || echo no)"
+equals "deletes nothing" 300000 "$(wc -c <"$space_tmp/big-clone/blob" | tr -d ' ')"
+contains "warns at session start too" "nearly full" "$(space_hook_run 1000000000 SessionStart)"
+equals "says nothing when there's room" " exit=0" "$(space_hook_run 3000000000 PreToolUse)"
+# shellcheck disable=SC2016 # the command as the settings hold it
+space_command='python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/temp-space.py"'
+equals "the Workshop's settings check the space before Bash" "$space_command" \
+	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(contains("temp-space"))' \
+		"$source_dir/.claude/settings.json")"
+equals "the Workshop's settings check the space at session start" "$space_command" \
+	"$(jq -r '.hooks.SessionStart[].hooks[].command' "$source_dir/.claude/settings.json")"
+equals "a reapply copies the hook" yes "$(grep -qx '.claude/hooks/temp-space.py' "$source_dir/owned.txt" && echo yes || echo no)"
 
 # --- Launch profiles: every factory/bin script runs without one --------------------------------------------------
 
