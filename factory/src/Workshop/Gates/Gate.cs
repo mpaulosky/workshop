@@ -324,9 +324,9 @@ public sealed partial class Gate(
 			failures.Add(longLines);
 		}
 
-		// A refactor adds no tests and a test-fix changes no code, so neither has a test commit to put first. A job of
-		// unknown kind is held to the rule.
-		if (kind is not (JobKind.Refactor or JobKind.TestFix) && CheckTestFirst(branch.Commits) is GateFailure notTestFirst)
+		// A job of unknown kind is held to the rule.
+		if ((kind is not { } known || JobKinds.CommitsTestsFirst(known))
+			&& CheckTestFirst(branch.Commits) is GateFailure notTestFirst)
 		{
 			failures.Add(notTestFirst);
 		}
@@ -876,8 +876,10 @@ public sealed partial class Gate(
 	{
 		(IReadOnlyList<string> Folders, string Rule)? forbidden = kind switch
 		{
-			JobKind.Refactor => (_settings.Tests, "A refactor job changes no tests"),
-			JobKind.TestFix => (_settings.Code, "A test-fix job changes no app code"),
+			{ } known when JobKinds.ChangesNoTests(known) =>
+				(_settings.Tests, $"A {JobKinds.Name(known)} job changes no tests"),
+			{ } known when JobKinds.ChangesNoCode(known) =>
+				(_settings.Code, $"A {JobKinds.Name(known)} job changes no app code"),
 			_ => null,
 		};
 		if (forbidden is not ({ } folders, string rule))

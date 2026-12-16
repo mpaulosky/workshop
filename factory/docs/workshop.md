@@ -245,9 +245,9 @@ Every job has a **kind**. Intake sets it, the spec repeats it, and it decides wh
 
 | Kind | For | Existing tests | `src/` | The gate refuses |
 | --- | --- | --- | --- | --- |
-| `feature` | New behavior | Unchanged; new tests only | May change | `Gate.NotTestFirst`: a `src/` change before a test |
-| `change` | Changing shipped behavior | Only those the spec names | May change | `Gate.NotTestFirst`: a `src/` change before a test |
-| `fix` | A bug in shipped code | Only those the spec names | May change | `Gate.NotTestFirst`: a `src/` change before a test |
+| `feature` | New behavior | Unchanged; new tests only | May change | `Gate.NotTestFirst`: a `src/` change with no test commit before it |
+| `change` | Changing shipped behavior | Only those the spec names | May change | `Gate.NotTestFirst`: a `src/` change with no test commit before it |
+| `fix` | A bug in shipped code | Only those the spec names | May change | `Gate.NotTestFirst`: a `src/` change with no test commit before it |
 | `refactor` | Cleaner code, same behavior | Unchanged | May change | `Gate.KindViolation`: any changed test file |
 | `test-fix` | A test that's wrong, flaky or redundant | Only those the spec names | Unchanged | `Gate.KindViolation`: any changed `src/` file |
 

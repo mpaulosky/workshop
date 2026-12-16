@@ -32,4 +32,53 @@ public static class JobKinds
 			_ => null,
 		};
 	}
+
+	/// <summary>
+	///   A kind's name as intake writes it, the one <see cref="Parse" /> reads.
+	/// </summary>
+	/// <param name="kind">The kind.</param>
+	/// <returns>The name.</returns>
+	public static string Name(JobKind kind)
+	{
+		return kind switch
+		{
+			JobKind.Feature => "feature",
+			JobKind.Change => "change",
+			JobKind.Fix => "fix",
+			JobKind.Refactor => "refactor",
+			JobKind.TestFix => "test-fix",
+			_ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a job kind."),
+		};
+	}
+
+	/// <summary>
+	///   Whether the gate refuses a job of this kind that changes a test file: a refactor keeps behavior, so its tests.
+	/// </summary>
+	/// <param name="kind">The kind.</param>
+	/// <returns><see langword="true" /> for a refactor.</returns>
+	public static bool ChangesNoTests(JobKind kind)
+	{
+		return kind is JobKind.Refactor;
+	}
+
+	/// <summary>
+	///   Whether the gate refuses a job of this kind that changes app code: a test-fix corrects a test to the code.
+	/// </summary>
+	/// <param name="kind">The kind.</param>
+	/// <returns><see langword="true" /> for a test-fix.</returns>
+	public static bool ChangesNoCode(JobKind kind)
+	{
+		return kind is JobKind.TestFix;
+	}
+
+	/// <summary>
+	///   Whether the gate refuses a job of this kind whose first app-code change has no test commit before it. A
+	///   refactor adds no tests and a test-fix changes no code, so neither has a test commit to put first.
+	/// </summary>
+	/// <param name="kind">The kind.</param>
+	/// <returns><see langword="false" /> for a refactor or a test-fix.</returns>
+	public static bool CommitsTestsFirst(JobKind kind)
+	{
+		return !ChangesNoTests(kind) && !ChangesNoCode(kind);
+	}
 }
