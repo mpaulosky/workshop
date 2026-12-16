@@ -66,7 +66,8 @@ issue's own reason unmet without saying so in `reason`.
   secrets or input validation change. Empty when neither. Read the files the change will touch, not only the ones the
   issue names: a refactor of a handler that also renders markup changes a page, and a fix to an access check changes
   authorization.
-- `kind`, which decides what the job may change (factory/docs/workshop.md, "Tests follow the code"):
+- `kind`, which decides what the job may change; what the gate refuses for each kind is in factory/docs/workshop.md,
+  "Tests follow the code":
   `feature` (new behavior), `change` (changing shipped behavior), `fix` (a bug in shipped code), `refactor` (same
   behavior, cleaner code) or `test-fix` (a test that's wrong, flaky or redundant; no app code changes).
   A job that raises an analyzer rule's severity, or turns a rule on, is a `change`, even when it reads as a cleanup:

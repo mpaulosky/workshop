@@ -69,9 +69,10 @@ What this job doesn't do, including intake's follow-ups.
   `[Theory]`, not several tests. Don't spec tests of the framework: record equality, auto-properties, DI registering
   what it was told to.
 - Name tests and place them as `.claude/rules/testing.md` says, in the test project that mirrors the code.
-- Follow the kind: a `feature` or `refactor` job changes no existing test; a `refactor` adds none either; a `test-fix`
-  job changes no file under `src/`. List every existing test a `change`, `fix` or `test-fix` job may touch, but the
-  analyzer fixes below: the code reviewer refuses any other.
+- Follow the kind (what the gate refuses for each kind is in factory/docs/workshop.md, "Tests follow the code"): a
+  `feature` or `refactor` job changes no existing test; a `refactor` adds none either; a `test-fix` job changes no file
+  under `src/`. List every existing test a `change`, `fix` or `test-fix` job may touch, but the analyzer fixes below:
+  the code reviewer refuses any other.
 - A `fix` job's first criterion is a test that reproduces the bug.
 - When the job raises an analyzer rule's severity or turns a rule on, its first criterion is a test that reads the rule's
   severity from the repository's analyzer settings (`.editorconfig`, say), in the architecture tests where
