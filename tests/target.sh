@@ -3,11 +3,12 @@
 # or owned.txt that breaks a target fails here before a Release, not in the target's reapply pull request:
 #   tests/target.sh <owner/repo> [<dir>]
 #
-# It clones the repository's main into <dir> (a new temporary folder by default), or takes the clone already there,
-# reapplies this clone onto a branch in it (reapply.sh --force, with no doctor), builds its .slnx and runs its
-# Workshop.Tests.Repository, the target's own tests that use the engine's API and its config. It removes the clone's
-# origin first, so apply.sh makes no labels or settings on the real repository. On a failure it names the repository,
-# the step and each error line, as GitHub annotations when it runs in Actions. Cloning needs the repository public.
+# It clones the repository's main into <dir> (a new temporary folder by default, which it removes as it exits), or
+# takes the clone already there, reapplies this clone onto a branch in it (reapply.sh --force, with no doctor), builds
+# its .slnx and runs its Workshop.Tests.Repository, the target's own tests that use the engine's API and its config.
+# It removes the clone's origin first, so apply.sh makes no labels or settings on the real repository. On a failure it
+# names the repository, the step and each error line, as GitHub annotations when it runs in Actions. Cloning needs
+# the repository public.
 set -euo pipefail
 
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,8 +17,16 @@ if (($# < 1 || $# > 2)) || [[ ! "$1" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; th
 	exit 1
 fi
 repo="$1"
-dir="${2:-$(mktemp -d)/target}"
 log="$(mktemp)"
+# The folder it made, removed with the log however it exits, so runs don't fill $TMPDIR; a <dir> it was given is kept.
+made=""
+trap 'rm -rf -- "$log" ${made:+"$made"}' EXIT
+if (($# == 2)); then
+	dir="$2"
+else
+	made="$(mktemp -d)"
+	dir="$made/target"
+fi
 
 # Writes a line as an annotation when it runs in Actions. A target's output can't issue a workflow command through it.
 annotate() {
