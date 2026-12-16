@@ -58,11 +58,12 @@
   a new temporary folder outside the repository, removed afterwards (`Gate.BaselineAsync`). So the main checkout's
   branch and files, ignored ones above a worktree included, never change the count, and two counts never share a
   folder. That folder only its user can open, and it holds stubs beside the worktree (`Directory.Build.*`,
-  `Directory.Solution.*`, `Directory.Packages.props`, `global.json`, a root `dotnet-tools.json`) that end MSBuild's,
-  the SDK's and `dotnet tool restore`'s search upward, so nothing a shared temporary folder holds reaches the build.
-  NuGet merges every `nuget.config` above instead, so one there, or a folder above it can't read, refuses the count
-  with `Gate.BuildFileAbove`, before the checks and after them. One planted and removed between those looks isn't
-  caught: on a shared host, set `TMPDIR` to a folder only you can write to, or `<clear />` the sources in `main`'s own.
+  `Directory.Solution.*`, `Directory.Packages.props`, `global.json`, a root `dotnet-tools.json`, an empty
+  `pnpm-workspace.yaml`) that end MSBuild's, the SDK's, `dotnet tool restore`'s and pnpm's search upward, so those
+  files in a shared temporary folder never reach the build. NuGet merges every `nuget.config` above instead, so one
+  there, or a folder above it can't read, refuses the count with `Gate.BuildFileAbove`, before the checks and after
+  them. One planted and removed between those looks isn't caught: on a shared host, set `TMPDIR` to a folder only you
+  can write to, or `<clear />` the sources in `main`'s own.
   A failed count writes the checks' output to `factory/jobs/main-tests.log`.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't

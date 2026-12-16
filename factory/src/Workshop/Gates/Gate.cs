@@ -413,8 +413,8 @@ public sealed partial class Gate(
 		return folder;
 	}
 
-	// The files MSBuild, the SDK and dotnet tool restore look for on the way up from a project, each stopping at the
-	// first it finds: empty ones beside the worktree, which main's own files come before, end the search there.
+	// The files MSBuild, the SDK, dotnet tool restore and pnpm look for on the way up from a project, each stopping at
+	// the first it finds: empty ones beside the worktree, which main's own files come before, end the search there.
 	private static async Task WriteStubsAsync(string folder)
 	{
 		foreach ((string name, string content) in Stubs)
@@ -430,6 +430,7 @@ public sealed partial class Gate(
 		("Directory.Build.rsp", string.Empty), ("Directory.Solution.props", "<Project />"),
 		("Directory.Solution.targets", "<Project />"), ("Directory.Packages.props", "<Project />"),
 		("global.json", "{}"), ("dotnet-tools.json", "{ \"version\": 1, \"isRoot\": true, \"tools\": {} }"),
+		("pnpm-workspace.yaml", "packages: []\n"),
 	];
 
 	// The nuget.config files above the worktree, which NuGet merges rather than stopping at the first, so no stub ends
