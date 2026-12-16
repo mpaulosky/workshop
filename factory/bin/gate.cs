@@ -53,6 +53,7 @@ Gate gate = new(
 	settings?.GateRules,
 	settings?.UiPathRules,
 	OwnedFiles.ForRepository(root?.FullName),
-	new GitProtectedPatch(git));
+	new GitProtectedPatch(git),
+	trustedBuildFiles: TrustedBuildFiles.Parse(Environment.GetEnvironmentVariable(TrustedBuildFiles.Variable)));
 return await new GateCli(gate, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

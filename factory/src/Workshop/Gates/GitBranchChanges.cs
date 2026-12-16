@@ -51,8 +51,9 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 			return Failed(lines);
 		}
 
-		CommandResult mergeBase = await GitAsync(worktree, ["merge-base", "origin/main", "HEAD"], cancellationToken)
-			.ConfigureAwait(false);
+		// Replace refs ignored, as the gate reads build files from this commit's own tree.
+		CommandResult mergeBase = await GitAsync(
+			worktree, ["--no-replace-objects", "merge-base", "origin/main", "HEAD"], cancellationToken).ConfigureAwait(false);
 		if (mergeBase.ExitCode != 0)
 		{
 			return Failed(mergeBase);

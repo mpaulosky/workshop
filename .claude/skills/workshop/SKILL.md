@@ -189,6 +189,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `main` moved under it. When that move is refused with `Job.ConflictsExhausted`, `job.cs move <n> escalated --note
    "conflicts with main again"` and stop.
 2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass.
+   Refused with `Gate.BuildFileAbove`, a build file above the worktree that no diff shows would change the build: stop
+   and tell the person, naming the files. Never delete, commit or move one yourself, nor set
+   `WORKSHOP_TRUSTED_BUILD_FILES`: trusting one is the person's call.
 3. `FAIL`: `job.cs move <n> build --note "gate failed: <codes>"`, with `<codes>` the codes of `gate.json`'s failures,
    separated by commas (such as `Gate.ChecksFailed, Gate.LongLine`), and go to step 4 with those failures. When that
    move is refused with `Job.RoundsExhausted`, `job.cs move <n> escalated --note "gate still failing after the last
@@ -278,7 +281,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    Then stop and ask the person ([Ask the person](#ask-the-person)), with the pull request's head written into the
    go-ahead.
 4. `approve`:
-   1. Bring the branch up to date: `git fetch origin main`, refresh the baseline as in step 0, then
+   1. Bring the branch up to date: `git fetch origin main`, `git pull --ff-only` (when it fails, stop and ask, as in
+      step 0.1), refresh the baseline as in step 0, then
       `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict: `git -C .worktrees/<n> merge --abort`, then
       `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1 (escalate on
       `Job.ConflictsExhausted`).

@@ -8,6 +8,8 @@
 // =============================================
 
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 using Workshop.Config;
@@ -52,6 +54,10 @@ namespace Workshop.Gates;
 /// <param name="scratchFolder">
 ///   Where the baseline makes its temporary folder; the system's temporary folder (<c>TMPDIR</c>) when left out.
 /// </param>
+/// <param name="trustedBuildFiles">
+///   The build files above the repository a person keeps on purpose (<see cref="TrustedBuildFiles" />), which a job's
+///   build may read; none when left out.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -65,10 +71,12 @@ public sealed partial class Gate(
 	IReadOnlyList<string>? ownedFiles = null,
 	IProtectedPatch? protectedPatch = null,
 	ICommandRunner? scripts = null,
-	string? scratchFolder = null)
+	string? scratchFolder = null,
+	IReadOnlyList<string>? trustedBuildFiles = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
+	private readonly IReadOnlyList<string> _trusted = trustedBuildFiles ?? [];
 
 	private const double MinimumLineCoverage = 0.8;
 	private const int TabWidth = 2;
@@ -84,7 +92,8 @@ public sealed partial class Gate(
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
 	///   How it went, or <c>Gate.NoWorktree</c>, <c>JobFile.Unreadable</c> (its <c>intake.json</c>),
-	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job.
+	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job; <c>Gate.BuildFileAbove</c>
+	///   when a build in the worktree would read a file above it that no diff shows, before the checks or after them.
 	/// </returns>
 	public async Task<Outcome<GateRun>> GateJobAsync(int issue, bool merge, bool push, CancellationToken cancellationToken)
 	{
@@ -259,6 +268,12 @@ public sealed partial class Gate(
 				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.");
 		}
 
+		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, cancellationToken).ConfigureAwait(false)
+			is { Count: > 0 } before)
+		{
+			return BuildFilesAbove(before);
+		}
+
 		List<GateFailure> failures = [];
 		IReadOnlyList<ChangedFile> changed = branch.Changed;
 		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedPaths, changed.Select(file => file.Path));
@@ -298,6 +313,12 @@ public sealed partial class Gate(
 
 		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
 		CommandResult checkRun = await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false);
+		// One planted while the checks ran was read by them, so the run can't be judged.
+		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, cancellationToken).ConfigureAwait(false)
+			is { Count: > 0 } after)
+		{
+			return BuildFilesAbove(after);
+		}
 		if (checkRun.ExitCode != 0)
 		{
 			failures.Add(new GateFailure(
@@ -454,6 +475,207 @@ public sealed partial class Gate(
 		}
 
 		return found;
+	}
+
+	// The build files above a job's worktree that a build in it would read and no diff shows. Inside the repository
+	// (.worktrees and the checkout's root, where sandboxed commands can write, the checkout's .git included) one counts
+	// unless its bytes are the blob the job's merge base holds at that path; above it, unless the person trusts it.
+	// Every name counts in every folder, even one the worktree has too: its own can import the one above. A folder
+	// that can't be read is listed, since it could hold one. The walk follows the folders' physical paths, the ones a
+	// build started in the worktree sees.
+	private async Task<List<string>> FindBuildFilesAboveAsync(
+		string worktree, string mergeBase, CancellationToken cancellationToken)
+	{
+		List<string> found = [];
+		string logicalRoot = Path.GetFullPath(folders.RepositoryRoot);
+		string full = Path.GetFullPath(worktree);
+
+		// A link here would send a build to another folder's parents, which this walk wouldn't see.
+		for (DirectoryInfo? link = new(full); link is not null && link.FullName.StartsWith(
+			logicalRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal); link = link.Parent)
+		{
+			if (link.LinkTarget is not null)
+			{
+				found.Add($"{link.FullName} (a symbolic link)");
+			}
+		}
+
+		string root;
+		HashSet<string> trusted;
+		try
+		{
+			root = PhysicalPath(logicalRoot);
+			trusted = new(_trusted.Select(PhysicalPath), StringComparer.Ordinal);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			found.Add($"{logicalRoot} (its links couldn't be followed)");
+			return found;
+		}
+
+		full = Path.Join(root, Path.GetRelativePath(logicalRoot, full));
+		for (DirectoryInfo? above = Directory.GetParent(full); above is not null; above = above.Parent)
+		{
+			List<string> files;
+			try
+			{
+				files = BuildFilesIn(above);
+			}
+			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+			{
+				found.Add($"{above.FullName} (couldn't be read)");
+				continue;
+			}
+
+			// Below the root is .worktrees, which git ignores, so nothing there is the repository's own.
+			bool atRoot = above.FullName == root;
+			bool below = above.FullName.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+			foreach (string file in files)
+			{
+				bool allowed = !below && (atRoot
+					? await IsAtMergeBaseAsync(root, mergeBase, file, cancellationToken).ConfigureAwait(false)
+					: trusted.Contains(file));
+				if (!allowed)
+				{
+					found.Add(file);
+				}
+			}
+		}
+
+		return found;
+	}
+
+	// The path with every symbolic link in it followed, as realpath gives it. A loop of links throws IOException.
+	private static string PhysicalPath(string path)
+	{
+		string full = Path.GetFullPath(path);
+		string current = Path.GetPathRoot(full)!;
+		int links = 0;
+		Queue<string> parts = new(PartsOf(full, current));
+		while (parts.TryDequeue(out string? part))
+		{
+			string next = Path.Join(current, part);
+			string? target = new FileInfo(next).LinkTarget;
+			if (target is null)
+			{
+				current = next;
+				continue;
+			}
+
+			if (++links > 40)
+			{
+				throw new IOException($"Too many symbolic links in {path}.");
+			}
+
+			string resolved = Path.GetFullPath(target, current);
+			current = Path.GetPathRoot(resolved)!;
+			parts = new(PartsOf(resolved, current).Concat(parts));
+		}
+
+		return current;
+	}
+
+	private static string[] PartsOf(string path, string pathRoot)
+	{
+		return path[pathRoot.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+	}
+
+	// What MSBuild, the SDK, NuGet, dotnet tool restore, pnpm and the analyzers' .editorconfig and .globalconfig read
+	// on the way up.
+	private static readonly HashSet<string> BuildFileNames = new(
+		Stubs.Select(stub => stub.Name).Concat(["nuget.config", ".editorconfig", ".globalconfig"]),
+		StringComparer.OrdinalIgnoreCase);
+
+	// The build files in this folder, and a tool manifest in its .config folder, which dotnet tool restore reads too.
+	private static List<string> BuildFilesIn(DirectoryInfo folder)
+	{
+		IEnumerable<FileInfo> files = folder.EnumerateFiles().Where(file => BuildFileNames.Contains(file.Name));
+		DirectoryInfo config = new(Path.Combine(folder.FullName, ".config"));
+		if (config.Exists)
+		{
+			files = files.Concat(config.EnumerateFiles()
+				.Where(file => file.Name.Equals("dotnet-tools.json", StringComparison.OrdinalIgnoreCase)));
+		}
+
+		return [.. files.Select(file => file.FullName).Order(StringComparer.Ordinal)];
+	}
+
+	// Whether the file's bytes are the blob at that path in the merge base. Only the commit's own tree is read, with
+	// replace refs ignored: no index, filter or file monitor in the checkout's .git, which sandboxed commands can
+	// change, has a say. A path the merge base doesn't hold, a symbolic link, or a failure, says it isn't. A file
+	// checked out with CRLF line endings, as .gitattributes or core.autocrlf asks, matches a blob holding LF.
+	private async Task<bool> IsAtMergeBaseAsync(
+		string root, string mergeBase, string file, CancellationToken cancellationToken)
+	{
+		if (mergeBase.Length == 0)
+		{
+			return false;
+		}
+
+		string path = Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
+		CommandResult blob = await GitAsync(
+				root, ["--no-replace-objects", "rev-parse", "--verify", "--quiet", $"{mergeBase}:{path}"], cancellationToken)
+			.ConfigureAwait(false);
+		string expected = blob.Output.Trim();
+		if (blob.ExitCode != 0 || expected.Length is not (40 or 64))
+		{
+			return false;
+		}
+
+		byte[] content;
+		try
+		{
+			if (new FileInfo(file).LinkTarget is not null)
+			{
+				return false;
+			}
+
+			content = await File.ReadAllBytesAsync(file, cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return false;
+		}
+
+		return string.Equals(BlobId(content, expected.Length), expected, StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(BlobId(WithLfEndings(content), expected.Length), expected, StringComparison.OrdinalIgnoreCase);
+	}
+
+	// The bytes with each CRLF turned into LF, as git stores a file it checks out with CRLF.
+	private static byte[] WithLfEndings(byte[] content)
+	{
+		List<byte> lf = new(content.Length);
+		for (int i = 0; i < content.Length; i++)
+		{
+			if (content[i] != (byte)'\r' || i + 1 >= content.Length || content[i + 1] != (byte)'\n')
+			{
+				lf.Add(content[i]);
+			}
+		}
+
+		return [.. lf];
+	}
+
+	// git's id for a blob with these bytes: SHA-1, or SHA-256 in a repository that uses it, of "blob <size>\0" and them.
+	private static string BlobId(byte[] content, int idLength)
+	{
+		byte[] header = Encoding.ASCII.GetBytes(
+			string.Create(CultureInfo.InvariantCulture, $"blob {content.Length}\0"));
+		byte[] whole = [.. header, .. content];
+#pragma warning disable CA5350 // git names objects by SHA-1; this matches its id, it doesn't secure anything.
+		byte[] hash = idLength == 64 ? SHA256.HashData(whole) : SHA1.HashData(whole);
+#pragma warning restore CA5350
+		return Convert.ToHexStringLower(hash);
+	}
+
+	private static Outcome<GateResult> BuildFilesAbove(List<string> found)
+	{
+		return Outcome<GateResult>.Fail(
+			"Gate.BuildFileAbove",
+			$"A build in the job's worktree would read these, which no diff shows: {string.Join(", ", found)}. Inside "
+				+ "the repository, delete each, or restore it to the job's merge base: pull main when the checkout is "
+				+ "behind, or merge origin/main into the job's branch when the branch is. One above the repository that "
+				+ $"you keep can be named in {TrustedBuildFiles.Variable} instead. Then gate again.");
 	}
 
 	// Removes the worktree, even a locked one, then its folder with the stubs and what git left, and git's record of

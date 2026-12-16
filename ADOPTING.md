@@ -14,6 +14,9 @@ C# file-based apps, so they need the .NET SDK whatever else the repository build
 - Claude Code, `git`, `jq`, the .NET SDK the target's `global.json` names, and `gh` signed in with write access to the
   target.
 - Admin access to the target on GitHub, for its labels, merge settings, ruleset and CodeQL setting.
+- No build file above the target's checkout that you don't mean every job to read. The gate refuses a job over a
+  `nuget.config`, `Directory.Build.props`, `global.json` or similar there; to keep one, such as a `nuget.config` beside
+  all your checkouts, set `WORKSHOP_TRUSTED_BUILD_FILES` to its full path (several are separated as in `PATH`).
 - A clone of this repository at v0.2.25 or later, the first Release that knows `--version`:
   `gh repo clone mpaulosky/workshop ~/github/workshop`, or `git -C ~/github/workshop pull` in an older one. `--version`
   (below) then runs any later tag from it without moving its checkout.

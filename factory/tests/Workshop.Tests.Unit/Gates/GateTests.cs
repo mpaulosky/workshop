@@ -1448,6 +1448,68 @@ public sealed class GateTests : IDisposable
 		outcome.Value!.Failures.Any(failure => failure.Code == "Gate.SnapshotChanged").Should().Be(fails);
 	}
 
+	[Theory]
+	[InlineData("nuget.config")]
+	[InlineData("Directory.Build.props")]
+	public async Task GateJobAsync_BuildFileAboveTheRepository_IsRefusedUnlessThePersonTrustsIt(string name)
+	{
+		// Arrange
+		using TempDirectory outer = new();
+		string planted = Path.Combine(outer.Path, name);
+		await File.WriteAllTextAsync(planted, "<Project />", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<GateRun> refused = await GateUnder(outer.Path, []);
+		Outcome<GateRun> trusted = await GateUnder(outer.Path, [planted]);
+
+		// Assert
+		refused.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		refused.Message.Should().Contain(planted);
+		trusted.ErrorCode.Should().BeNull();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("--no-replace-objects")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_TrustingAnotherFile_DoesntCoverOneAboveTheRepository()
+	{
+		// Arrange
+		using TempDirectory outer = new();
+		string planted = Path.Combine(outer.Path, "nuget.config");
+		await File.WriteAllTextAsync(planted, "<configuration />", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<GateRun> outcome = await GateUnder(
+			outer.Path, [Path.Combine(outer.Path, "NuGet.Config"), Path.Combine(outer.Path, "repo", "nuget.config")]);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+	}
+
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task GateJobAsync_FolderAboveCantBeListed_IsRefusedNamingIt()
+	{
+		// Arrange
+		using TempDirectory outer = new();
+		string repository = Path.Combine(outer.Path, "repo");
+		Directory.CreateDirectory(Path.Combine(repository, ".worktrees", Issue.ToString(CultureInfo.InvariantCulture)));
+		File.SetUnixFileMode(outer.Path, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+		try
+		{
+			// Act
+			Outcome<GateRun> outcome = await GateUnder(outer.Path, []);
+
+			// Assert
+			outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+			outcome.Message.Should().Contain($"{outer.Path} (couldn't be read)");
+		}
+		finally
+		{
+			File.SetUnixFileMode(outer.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+		}
+	}
+
 	// What checks.sh prints for each test project Microsoft.Testing.Platform runs.
 	private static string PassingChecks(params int[] totals)
 	{
@@ -1698,6 +1760,17 @@ public sealed class GateTests : IDisposable
 
 		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
 		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+	}
+
+	// Gates the job in a repository at outer/repo, trusting these files above it.
+	private async Task<Outcome<GateRun>> GateUnder(string outer, IReadOnlyList<string> trusted)
+	{
+		JobFolders folders = new(Path.Combine(outer, "repo"));
+		Directory.CreateDirectory(folders.For(Issue).Worktree);
+		folders.WriteBaseline(new TestBaseline(Base, 10));
+		Gate gate = new(
+			_git, _branches, _checks, [], [], folders, new FixedTime(FixedTime.Noon), trustedBuildFiles: trusted);
+		return await gate.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
 	}
 
 	// A gate that counts the baseline in a folder of this one.

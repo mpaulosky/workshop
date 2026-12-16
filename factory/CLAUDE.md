@@ -54,6 +54,20 @@
   from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its last step, so the Gate's rule
   is a backstop for a branch pushed past the Checks. A protected or human path that starts with `**/` matches the
   root's file too, as in a `.gitignore`.
+  Before the checks and after them, it refuses the job with `Gate.BuildFileAbove`, naming each, when a build in the
+  worktree would read a file above it that no diff shows: a `Directory.Build.*`, `Directory.Solution.*`,
+  `Directory.Packages.props`, `global.json`, `pnpm-workspace.yaml`, `nuget.config`, `.editorconfig`, `.globalconfig`
+  or tool manifest, in any folder up to `/`, even where the worktree has its own, which can import it. The walk follows
+  the folders' physical paths, which a build sees, and the worktree or a folder between it and the checkout's root
+  being a symbolic link refuses it. Any under `.worktrees/` counts, since git ignores that folder. One at the root
+  counts unless its bytes, or them with CRLF turned into LF, hash to the blob the job's merge base holds at that path,
+  read with `git --no-replace-objects rev-parse` from a merge base found the same way; a symbolic link there counts
+  too. Sandboxed commands can write the checkout's `.git`, so its index, filters, file monitor and replace refs aren't
+  asked, though `origin/main` and the objects are trusted as `.git` holds them. A checkout behind the merge base is
+  refused until it's pulled, and a branch behind the checkout until it merges `origin/main`. Above the repository one
+  counts unless the person names it in `WORKSHOP_TRUSTED_BUILD_FILES`, full paths separated as in `PATH`, such as a
+  `nuget.config` they keep beside their checkouts. A folder above it can't read refuses it too. One planted after the
+  first look and removed before the second isn't caught.
   `gate.cs --baseline` counts `origin/main` with that commit's own `checks.sh`, the one `main` trusts, in a worktree in
   a new temporary folder outside the repository, removed afterwards (`Gate.BaselineAsync`). So the main checkout's
   branch and files, ignored ones above a worktree included, never change the count, and two counts never share a
