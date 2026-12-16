@@ -967,6 +967,7 @@ contains "says to work in a worktree" "git worktree add <dir> -b <branch> origin
 # /workshop's own pulls into its main checkout carry the prefix, so the hook lets them run.
 equals "/workshop's every pull carries WORKSHOP_PULL=1" "" \
 	"$(grep -n 'git pull' "$source_dir/.claude/skills/workshop/SKILL.md" | grep -v 'WORKSHOP_PULL=1 git pull' || true)"
+equals "the Workshop's settings deny SendMessage" '["SendMessage"]' "$(jq -c '.permissions.deny' "$source_dir/.claude/settings.json")"
 # shellcheck disable=SC2016 # the command as the settings hold it
 equals "the Workshop's settings run the hook before Bash" 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/main-checkout.py"' \
 	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(contains("main-checkout"))' \
@@ -980,12 +981,15 @@ jq -n '{permissions: {deny: ["Read(//**/.env)"]},
 git -C "$target" add -A && git -C "$target" commit -q -m "own settings"
 apply "$target" >/dev/null || fail "applies over the repository's own settings"
 settings="$target/.claude/settings.json"
-equals "keeps the repository's own deny rules" "Read(//**/.env)" "$(jq -r '.permissions.deny[]' "$settings")"
+equals "keeps the repository's own deny rules" "Read(//**/.env)" "$(jq -r '.permissions.deny[0]' "$settings")"
+equals "denies SendMessage after an apply" 1 "$(jq '[.permissions.deny[] | select(. == "SendMessage")] | length' "$settings")"
 equals "keeps the repository's own hooks" "./own.sh" \
 	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Edit") | .hooks[].command' "$settings")"
 check "copies the hook" test -f "$target/.claude/hooks/main-checkout.py"
 git -C "$target" add -A && git -C "$target" commit -q -m applied
 apply "$target" >/dev/null || fail "applies again over the merged settings"
+equals "denies SendMessage once however often it's applied" '["Read(//**/.env)","SendMessage"]' \
+	"$(jq -c '.permissions.deny' "$settings")"
 equals "wires the Workshop's hook once" 1 \
 	"$(jq '[.hooks.PreToolUse[] | select(.hooks[].command | contains(".claude/hooks/main-checkout.py"))] | length' "$settings")"
 equals "changes nothing on a second apply" "" "$(git -C "$target" status --porcelain)"
