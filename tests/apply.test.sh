@@ -892,6 +892,32 @@ refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
 
 # --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
 
+# dotnet run gives a script the environment variables of a launch profile beside it, which a sandboxed command can
+# write, so every run of a factory/bin script, written anywhere the Workshop ships or an agent reads, turns them off.
+# A path held in a variable counts too (checks.sh runs summary.cs as "$summary_app"). Blog posts record what was true,
+# and this file holds the runs the check must find.
+# shellcheck disable=SC2016 # perl's own variables
+launch_profile_runs() {
+	git -C "$1" ls-files -z -- . ':!docs/blogs' ':!tests/apply.test.sh' | (cd "$1" && xargs -0 perl -0777 -ne '
+		while (/dotnet\s+run((?:\s+-{1,2}[\w-]+)*)\s+"?(\S*factory\/bin\/[\w.-]+\.cs|\$\w+)/g) {
+			my ($flags, $script) = ($1, $2);
+			print "$ARGV: dotnet run$flags $script\n" unless $flags =~ /--no-launch-profile/;
+		}')
+}
+equals "runs every factory/bin script with --no-launch-profile" "" "$(launch_profile_runs "$source_dir")"
+fixture="$(mktemp -d)"
+git -C "$fixture" init -q
+# shellcheck disable=SC2016 # the file's text, written as it is
+printf 'Run `dotnet run factory/bin/shoot.cs -- 1`, or\n`dotnet run --no-build\n  factory/bin/job.cs`.\n' >"$fixture/a.md"
+# shellcheck disable=SC2016 # the file's text, written as it is
+printf 'dotnet run --no-launch-profile factory/bin/gate.cs\n"$(dotnet run "$summary_app")"\n' >"$fixture/b.sh"
+mkdir -p "$fixture/docs/blogs" && printf 'dotnet run factory/bin/job.cs\n' >"$fixture/docs/blogs/old.md"
+git -C "$fixture" add -A
+equals "finds a run of a factory/bin script without --no-launch-profile, wrapped or held in a variable" \
+	"a.md: dotnet run factory/bin/shoot.cs"$'\n'"a.md: dotnet run --no-build factory/bin/job.cs"$'\n'"b.sh: dotnet run \$summary_app" \
+	"$(launch_profile_runs "$fixture")"
+rm -rf "$fixture"
+
 if [[ "$full" == true ]]; then
 	dir="$work/full"
 	mkdir -p "$dir/src/App"
