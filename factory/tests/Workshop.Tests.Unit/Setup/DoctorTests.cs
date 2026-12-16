@@ -128,6 +128,107 @@ public sealed class DoctorTests : IDisposable
 		finding.Fix.Should().Contain("\"repository\"").And.Contain("apply.sh");
 	}
 
+	[Fact]
+	public async Task ExamineAsync_RepositoryNotTheOrigins_IsMissingNamingBoth()
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await Examine();
+
+		// Assert
+		DoctorFinding finding = Finding(findings, "repository");
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Detail.Should().Contain("a/Template").And.Contain("owner/app");
+		finding.Fix.Should().Contain("--fix");
+		Finding(findings, "trusted repository").Detail.Should().Contain("a/Template", "the Gate reads the config's name");
+		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken)).Should().Be(templates);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryNotTheOriginsWithFix_RewritesOnlyThatValue()
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await Examine(fix: true);
+
+		// Assert
+		DoctorFinding finding = Finding(findings, "repository");
+		finding.Status.Should().Be(DoctorStatus.Fixed);
+		finding.Detail.Should().Contain("a/Template").And.Contain("owner/app");
+		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken)).Should().Be(ConfigJson);
+		DoctorFinding trusted = Finding(findings, "trusted repository");
+		trusted.Status.Should().Be(DoctorStatus.Ok, "it's checked against the name --fix wrote");
+		trusted.Detail.Should().Contain("owner/app");
+	}
+
+	[Fact]
+	public async Task ExamineAsync_OriginNotARepositoryNameTheConfigTakes_StaysMissingAndUnchanged()
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+		_git.Answer($"-C {Root} remote get-url origin", "git@github.com:owner/a\"pp.git\n");
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await Examine(fix: true);
+
+		// Assert
+		Finding(findings, "repository").Status.Should().Be(DoctorStatus.Missing);
+		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken))
+			.Should().Be(templates);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryTheOriginsButForCase_IsOkAndUnchanged()
+	{
+		// Arrange
+		string cased = ConfigJson.Replace("\"owner/app\"", "\"Owner/App\"", StringComparison.Ordinal);
+		Write("factory/config.json", cased);
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await Examine(fix: true);
+
+		// Assert
+		Finding(findings, "repository").Status.Should().Be(DoctorStatus.Ok);
+		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken)).Should().Be(cased);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryNotTheOriginsOnCi_IsOkAsBefore()
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+
+		// Act
+		IReadOnlyList<DoctorFinding> findings = await new Doctor(Root, _git, _gh, cloneChecks: false)
+			.ExamineAsync(fix: true, TestContext.Current.CancellationToken);
+
+		// Assert
+		Finding(findings, "repository").Status.Should().Be(DoctorStatus.Ok);
+		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken)).Should().Be(templates);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryWithOriginNotOnGitHub_IsOkAsBefore()
+	{
+		// Arrange
+		Write("factory/config.json", ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal));
+		_git.Answer($"-C {Root} remote get-url origin", "/srv/git/app.git\n");
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Ok);
+	}
+
 	[Theory]
 	[InlineData("")]
 	[InlineData("owner/other")]
