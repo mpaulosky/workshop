@@ -206,7 +206,11 @@ done
 # left with no hooks goes.
 settings="$target/.claude/settings.json"
 mkdir -p "$(dirname "$settings")"
-[[ -f "$settings" ]] || printf '{}\n' >"$settings"
+if [[ -L "$settings" || (-e "$settings" && ! -f "$settings") ]]; then
+	echo "apply: $settings isn't a file, so the Workshop's hooks can't be merged into it" >&2
+	exit 1
+fi
+[[ -s "$settings" ]] || printf '{}\n' >"$settings"
 hook_scripts="$(printf '%s\n' "${owned[@]}" | { grep '^\.claude/hooks/' || true; } | jq -Rnc '[inputs]')"
 jq --indent 2 --slurpfile workshop "$source_dir/.claude/settings.json" --argjson scripts "$hook_scripts" '
 	def workshops: (.command // "") as $command | $scripts | any(. as $s | $command | contains($s));
@@ -214,6 +218,10 @@ jq --indent 2 --slurpfile workshop "$source_dir/.claude/settings.json" --argjson
 		.hooks[$event.key] = ([(.hooks[$event.key] // [])[] | .hooks |= map(select(workshops | not))
 			| select(.hooks | length > 0)] + $event.value))' \
 	"$settings" >"$settings.new"
+jq -e 'type == "object"' "$settings.new" >/dev/null || {
+	echo "apply: merging the Workshop's hooks into $settings didn't give a JSON object" >&2
+	exit 1
+}
 mv "$settings.new" "$settings"
 
 # Seeds: each only where the target has none. The config gets what the solution says.

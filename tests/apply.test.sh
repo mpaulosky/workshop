@@ -994,6 +994,7 @@ equals "gives a repository without settings the Workshop's" "$(jq -S . "$source_
 	"$(jq -S . "$target/.claude/settings.json")"
 target="$(fixture empty-settings)"
 mkdir -p "$target/.claude" && : >"$target/.claude/settings.json"
+git -C "$target" add -A && git -C "$target" commit -q -m "empty settings"
 apply "$target" >/dev/null || fail "applies to a repository with an empty settings file"
 equals "gives an empty settings file the Workshop's" "$(jq -S . "$source_dir/.claude/settings.json")" \
 	"$(jq -S . "$target/.claude/settings.json")"
