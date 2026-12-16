@@ -71,7 +71,8 @@ last thing the person reads is what they're asked. Their answer counts only from
   - drop it (`drop #<n>, <reason>`), which moves it to Rejected.
 
   Suggest the one the evidence supports: a go-ahead when the gate passed and only a person's call is left (`humanPaths`,
-  protected changes, a manual job the approver approved), changes when a finding needs code, a drop when the issue is
+  protected changes, a manual job the approver approved), changes when a finding needs code, a go-ahead with a follow-up
+  issue for review findings the spec forbids fixing when the gate passed and they can wait, a drop when the issue is
   replaced or no longer wanted.
 - **A dirty or diverged main checkout** (step 0.1, or a `git pull --ff-only` that fails): what's in the way: the
   branch, the files `git status --porcelain` lists, leaving out the empty untracked ones, and the commits
@@ -248,11 +249,18 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `warning` finding, disputed by the builder or not, the person hasn't seen those findings: go to step 7.3 with the
    reason "go-ahead lapsed: review findings" and the findings. The `## Findings not applied` rule below doesn't apply
    to such a job.
+   When every listed reviewer's answer is saved, at least one answer has a `critical` or `warning` finding, and every
+   `critical` and `warning` finding in every answer has `"specForbidsFix": true`, the spec doesn't let the builder fix
+   any of them, and another round would only raise them again. This rule holds even when `build.md` has a
+   `## Findings not applied` section. When `gate.json` has `held`, go to step 8, which shows the person those findings
+   with the full diff. Otherwise go to step 7.3 with the reason "review findings the spec forbids fixing" and the
+   findings, quoting the follow-up issues the spec proposes under "Out of scope", so the person rules on them, and no
+   round is spent.
    Otherwise, any `critical` or `warning` finding: `job.cs move <n> build --note "review findings"` and go to Build
    (section 4) with them.
    On `Job.RoundsExhausted`, `job.cs move <n> escalated --note "review findings after the last round"` and stop.
    But when `factory/jobs/<n>/build.md` has a `## Findings not applied` section, the builder disputed findings: skip
-   this step, and the approver rules on them and on every open finding.
+   the rest of this step, and the approver rules on them and on every open finding.
 8. When `gate.json` has `held`, a person reads the change before it's pushed:
    `job.cs move <n> escalated --note "protected paths: held for a person"`. Show the person the full diff
    (`review.diff`), every reviewer's answer and `gate.json`'s `protectedChanged`, and comment a summary on the issue:

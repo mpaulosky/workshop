@@ -486,6 +486,28 @@ public sealed class WorkshopSkillTests
 			.And.Contain("A person gave the go-ahead on the protected changes gate.json lists as protectedChanged.");
 	}
 
+	// A round can't fix what the spec forbids the builder to fix, so when that's every finding left, the job goes to a
+	// person at once instead of back to Build.
+	[Fact]
+	public void Body_Review_EscalatesFindingsTheSpecForbidsFixingInsteadOfSendingTheJobBack()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+
+		// Assert
+		review.Should().Contain("every `critical` and `warning` finding in every answer has `\"specForbidsFix\": true`")
+			.And.Contain("When every listed reviewer's answer is saved, at least one answer has a `critical` or `warning`")
+			.And.Contain("This rule holds even when `build.md` has a `## Findings not applied` section.")
+			.And.Contain("When `gate.json` has `held`, go to step 8, which shows the person those findings")
+			.And.Contain("go to step 7.3 with the reason \"review findings the spec forbids fixing\"");
+		review.IndexOf("specForbidsFix", StringComparison.Ordinal).Should()
+			.BeLessThan(review.IndexOf("`job.cs move <n> build --note \"review findings\"`", StringComparison.Ordinal),
+				"the check comes before the send-back");
+	}
+
 	// A merge gate that holds pushed nothing, so merging then would merge the old head: a person reads it instead.
 	[Fact]
 	public void Body_MergeGate_HeldEscalatesInsteadOfMerging()

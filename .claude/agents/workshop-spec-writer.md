@@ -64,7 +64,8 @@ What this job doesn't do, including intake's follow-ups.
 
 ## Rules
 
-- Every criterion is one behavior a test can check, and names exactly one test. Several cases of one behavior are one
+- Every criterion is one behavior a test can check, and names exactly one test, unless the rule below marks it
+  `unproven by the tests this job may touch`. Several cases of one behavior are one
   `[Theory]`, not several tests. Don't spec tests of the framework: record equality, auto-properties, DI registering
   what it was told to.
 - Name tests and place them as `.claude/rules/testing.md` says, in the test project that mirrors the code.
@@ -75,6 +76,11 @@ What this job doesn't do, including intake's follow-ups.
 - The named test proves every part of its criterion. When an existing test proves only part of it, list that test
   under "Existing tests this job may change" with the assertion it gains; never keep a test's body unchanged if the
   criterion needs more from it. List too each existing test whose name or comment the change makes untrue.
+- Before you name an existing test as a criterion's proof, read it and ask whether it would fail for the criterion's
+  `Fails if:` change. When it wouldn't, and no test this job may add or change could (the kind forbids it, or the
+  criterion's behavior is out of this job's reach), don't name it: write `Test: unproven by the tests this job may
+  touch`, keep the `Fails if:` line, and propose under "Out of scope" a follow-up issue with the test that would prove
+  it. A person then rules on it, and no round is spent asking the builder for a test it may not write.
 - `Fails if:` names a change to the code, not to the test: one that a test asserting less, or a looser value, would
   miss. Pick the likeliest wrong change, such as an off-by-one bound, a dropped guard, the wrong comparer or a
   substring that something else on the page also holds.

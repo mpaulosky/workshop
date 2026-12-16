@@ -92,7 +92,13 @@ that accepts a test proving nothing, leaves a criterion untested, keeps a test b
 make that problem `advisory`: grade it as you would without them, and say in `problem` which line of which file allows
 it. An input that seems unlikely, a boundary that "never" sends a value, or a gap someone disclosed is still a bug or a
 missing test. The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on
-it: your job is to make sure the approver sees it.
+it, or, when you mark every such finding as below, a person does: your job is to make sure they see it.
+
+Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix: one whose fix
+needs a test the kind forbids adding or changing, an existing test the spec doesn't list under "Existing tests this job
+may change", or a proof for a criterion the spec marks `unproven by the tests this job may touch`. Say in `problem`
+which line of the spec forbids it. The orchestrator then sends those findings to a person instead of back to the
+builder. The mark never changes a finding's grade, and one the builder could fix within the spec stays `false`.
 
 Before you answer, read each `advisory` finding again. One whose `problem` says a test would still pass with the
 behavior broken, that a criterion or a guard goes unproven, or that code which runs does the wrong thing, is `critical`:
@@ -114,11 +120,12 @@ End with exactly one fenced `json` block and nothing after it:
       "file": "src/App/Features/Orders/SearchOrdersHandler.cs",
       "line": 31,
       "problem": "What's wrong and how it shows up.",
-      "fix": "What the builder should do."
+      "fix": "What the builder should do.",
+      "specForbidsFix": false
     }
   ]
 }
 ```
 
-`axis` is `spec` or `standards`. `verdict` is `pass` when there are no `critical` or `warning` findings, and `changes`
-otherwise.
+`axis` is `spec` or `standards`; `specForbidsFix` is `true` or `false`, as above. `verdict` is `pass` when there are
+no `critical` or `warning` findings, and `changes` otherwise.
