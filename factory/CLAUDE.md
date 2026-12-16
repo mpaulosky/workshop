@@ -64,7 +64,10 @@
   `factory/config.json` but not the person's environment, as long as nothing gives the gate a launch profile. So the
   gate is run with `dotnet run --no-launch-profile`, and a `*.run.json` or `Properties/launchSettings.json` in
   `factory/bin`, which could set `WORKSHOP_TRUSTED_REPOSITORIES` or `WORKSHOP_TRUSTED_BUILD_FILES` for it, refuses
-  every job with `Gate.OriginUnverified`, before anything else. A different or missing `origin/main` refuses it with
+  judging a job or counting the baseline with `Gate.OriginUnverified`, before GitHub is asked. That protects the
+  repository's name and the gate's environment, not the gate itself: its code and build inputs in the main checkout
+  (`factory/bin`, `factory/src`, their gitignored `obj/`) can be written by the same commands, and CI on GitHub,
+  judging against the real `main`, stays the last check. A different or missing `origin/main` refuses it with
   `Gate.OriginMismatch`; no `repository`, one the list leaves out, GitHub out of reach or an answer it can't read, with
   `Gate.OriginUnverified`. It reads `main` as the branch, and the blob ids at the root of
   GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it

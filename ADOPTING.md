@@ -161,8 +161,8 @@ What only a person does:
 
 1. `factory/checks.sh` and `factory/checks.sh --merge` pass. The first run writes `Workshop.Tests.Repository`'s
    `packages.lock.json`: commit it.
-2. The doctor finds nothing missing but the test baseline, which comes after the merge: `dotnet run
-   factory/bin/doctor.cs` in the target.
+2. The doctor finds nothing missing but the test baseline, which comes after the merge:
+   `dotnet run --no-launch-profile factory/bin/doctor.cs` in the target.
 3. Commit, push and open the pull request. Merge it by hand: every file in it is protected.
 4. Once the merge is fetched, `dotnet run --no-launch-profile factory/bin/gate.cs -- --baseline` counts
    `origin/main`'s tests and records a count above zero. Zero means `checks.sh` found no test projects in the
