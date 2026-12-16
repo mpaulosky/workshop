@@ -82,6 +82,10 @@ When `$TMPDIR` or `/tmp` has under 2 GB free, command output starts to disappear
 hook checks at session start and before each Bash call, and shows the person a warning naming the folder and its
 largest entries, for them to choose what to delete. It only warns: it never deletes or blocks a call.
 
+A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a
+prompt asking for a compact answer. `.claude/settings.json` denies `SendMessage`, and `apply.sh` adds each deny rule
+the Workshop's settings have to a repository's, after its own.
+
 ## Models and routing
 
 | Risk or surface | Code review | Security | UX | UI |
