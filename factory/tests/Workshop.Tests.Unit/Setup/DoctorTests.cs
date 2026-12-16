@@ -146,7 +146,7 @@ public sealed class DoctorTests : IDisposable
 		finding.Detail.Should().Contain("a/Template").And.Contain("owner/app");
 		finding.Fix.Should().Contain("--fix");
 		Finding(findings, "trusted repository").Detail.Should().Contain("a/Template", "the Gate reads the config's name");
-		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken)).Should().Be(templates);
+		(await ReadConfig()).Should().Be(templates);
 	}
 
 	[Fact]
@@ -163,7 +163,7 @@ public sealed class DoctorTests : IDisposable
 		DoctorFinding finding = Finding(findings, "repository");
 		finding.Status.Should().Be(DoctorStatus.Fixed);
 		finding.Detail.Should().Contain("a/Template").And.Contain("owner/app");
-		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken)).Should().Be(ConfigJson);
+		(await ReadConfig()).Should().Be(ConfigJson);
 		DoctorFinding trusted = Finding(findings, "trusted repository");
 		trusted.Status.Should().Be(DoctorStatus.Ok, "it's checked against the name --fix wrote");
 		trusted.Detail.Should().Contain("owner/app");
@@ -184,8 +184,7 @@ public sealed class DoctorTests : IDisposable
 		DoctorFinding finding = Finding(findings, "repository");
 		finding.Status.Should().Be(DoctorStatus.Missing);
 		finding.Fix.Should().Contain("isn't an owner/name").And.NotContain("--fix");
-		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken))
-			.Should().Be(templates);
+		(await ReadConfig()).Should().Be(templates);
 	}
 
 	[Fact]
@@ -200,8 +199,7 @@ public sealed class DoctorTests : IDisposable
 
 		// Assert
 		finding.Status.Should().Be(DoctorStatus.Fixed);
-		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken))
-			.Should().Be(ConfigJson.Replace("\"repository\"", "\"Repository\"", StringComparison.Ordinal));
+		(await ReadConfig()).Should().Be(ConfigJson.Replace("\"repository\"", "\"Repository\"", StringComparison.Ordinal));
 	}
 
 	[Fact]
@@ -217,8 +215,7 @@ public sealed class DoctorTests : IDisposable
 		// Assert
 		finding.Status.Should().Be(DoctorStatus.Missing);
 		finding.Fix.Should().Contain("by hand").And.Contain("owner/app").And.NotContain("--fix");
-		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken))
-			.Should().Be(escaped);
+		(await ReadConfig()).Should().Be(escaped);
 	}
 
 	[Fact]
@@ -252,8 +249,7 @@ public sealed class DoctorTests : IDisposable
 
 		// Assert
 		finding.Status.Should().Be(DoctorStatus.Ok);
-		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken))
-			.Should().Be(templates);
+		(await ReadConfig()).Should().Be(templates);
 	}
 
 	[Fact]
@@ -268,7 +264,7 @@ public sealed class DoctorTests : IDisposable
 
 		// Assert
 		Finding(findings, "repository").Status.Should().Be(DoctorStatus.Ok);
-		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken)).Should().Be(cased);
+		(await ReadConfig()).Should().Be(cased);
 	}
 
 	[Fact]
@@ -284,7 +280,7 @@ public sealed class DoctorTests : IDisposable
 
 		// Assert
 		Finding(findings, "repository").Status.Should().Be(DoctorStatus.Ok);
-		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken)).Should().Be(templates);
+		(await ReadConfig()).Should().Be(templates);
 	}
 
 	[Fact]
@@ -822,6 +818,11 @@ public sealed class DoctorTests : IDisposable
 	{
 		return new Doctor(Root, _git, _gh, cloneChecks: true, ["owner/app"])
 			.ExamineAsync(fix, TestContext.Current.CancellationToken);
+	}
+
+	private Task<string> ReadConfig()
+	{
+		return File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken);
 	}
 
 	private static DoctorFinding Finding(IReadOnlyList<DoctorFinding> findings, string check)
