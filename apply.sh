@@ -21,7 +21,8 @@
 #     has;
 #   - ends with the doctor (factory/bin/doctor.cs), which lists what the target still lacks: its config, the clone's
 #     hook, and on GitHub its labels, merge settings, main's rules, CodeQL and secrets. With --setup-github it also
-#     makes the GitHub settings it can, and only adds (doctor --fix). WORKSHOP_NO_DOCTOR=1 skips it, for the tests.
+#     makes the GitHub settings it can, and only adds (doctor --fix), but for a repository in factory/config.json
+#     that doesn't name the origin's, which it corrects. WORKSHOP_NO_DOCTOR=1 skips it, for the tests.
 #
 # It changes files and commits nothing: review the result with git status and commit it. A real run needs a clean
 # tree on a branch other than main; --dry-run only says what it would do.

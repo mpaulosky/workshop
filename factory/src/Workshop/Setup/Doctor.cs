@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -21,12 +22,12 @@ namespace Workshop.Setup;
 /// <summary>
 ///   Checks that a repository has everything the Workshop needs beyond its files: its config, a <c>Checks</c> job, the
 ///   clone's hook and test baseline, and on GitHub its labels, merge settings, <c>main</c>'s rules, CodeQL and secrets.
-///   With <c>fix</c> it makes what can be made without a person's choice, and only ever adds: it creates labels and the
-///   <c>Workshop</c> ruleset, turns squash merging and auto-merge on, turns CodeQL's default setup off (the repository
-///   runs <c>codeql.yml</c>) and sets the clone's <c>core.hooksPath</c> when it has none. It never changes a ruleset or
-///   a hook path that's there, and never touches a secret. The one value it changes is the config's <c>repository</c>
-///   when it names another GitHub repository than the clone's <c>origin</c>, as in an app made from a Template, which
-///   would have the Gate judge jobs against the Template's <c>main</c>.
+///   With <c>fix</c> it makes what can be made without a person's choice, and only adds but for one value: it creates
+///   labels and the <c>Workshop</c> ruleset, turns squash merging and auto-merge on, turns CodeQL's default setup off
+///   (the repository runs <c>codeql.yml</c>) and sets the clone's <c>core.hooksPath</c> when it has none. It never
+///   changes a ruleset or a hook path that's there, and never touches a secret. The one value it changes is the
+///   config's <c>repository</c> when it names another GitHub repository than the clone's <c>origin</c>, as in an app
+///   made from a Template, which would have the Gate judge jobs against the Template's <c>main</c>.
 /// </summary>
 /// <param name="repositoryRoot">The repository's root folder.</param>
 /// <param name="git">Runs <c>git</c>.</param>
@@ -191,34 +192,47 @@ public sealed partial class Doctor(
 		}
 
 		string detail = $"factory/config.json names {named}, but the origin is {origin}";
-		if (fix && await RenameRepositoryAsync(named, origin, cancellationToken).ConfigureAwait(false))
+		const string Wrong = ", so the Gate checks origin/main against the wrong repository's main";
+		if (!WorkshopConfig.IsRepositoryName(origin))
+		{
+			return (Missing(Check, detail + Wrong,
+				$"The origin's {origin} isn't an owner/name factory/config.json takes: set \"repository\" to this "
+				+ "repository's by hand."), named);
+		}
+
+		if (!fix)
+		{
+			return (Missing(Check, detail + Wrong,
+				$"Run doctor with --fix, or set \"repository\": \"{origin}\" in factory/config.json."), named);
+		}
+
+		if (await RenameRepositoryAsync(named, origin, cancellationToken).ConfigureAwait(false))
 		{
 			return (new DoctorFinding(Check, DoctorStatus.Fixed, $"{detail}: it names {origin} now"), origin);
 		}
 
-		return (Missing(Check, detail + ", so the Gate checks origin/main against the wrong repository's main",
-			$"Run doctor with --fix, or set \"repository\": \"{origin}\" in factory/config.json."), named);
+		return (Missing(Check, detail + Wrong,
+			$"factory/config.json doesn't write {named} once as a plain string, so set \"repository\": \"{origin}\" "
+			+ "there by hand."), named);
 	}
 
-	// Rewrites only the repository's value, leaving the rest of the file as it's written; false when the origin's name
-	// isn't one the config takes, or the config's text doesn't hold that value exactly once.
+	// Rewrites only the repository's value, leaving the rest of the file as it's written, its key's case and any byte
+	// order mark included; false when the text doesn't hold that value exactly once, as a plain string.
 	private async Task<bool> RenameRepositoryAsync(string named, string origin, CancellationToken cancellationToken)
 	{
-		if (!WorkshopConfig.IsRepositoryName(origin))
-		{
-			return false;
-		}
-
 		string path = Path.Combine(repositoryRoot, "factory", "config.json");
-		string text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
-		Regex value = new("(\"repository\"\\s*:\\s*)\"" + Regex.Escape(named) + "\"");
+		byte[] bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+		byte[] mark = Encoding.UTF8.GetPreamble();
+		bool marked = bytes.AsSpan().StartsWith(mark);
+		string text = Encoding.UTF8.GetString(marked ? bytes[mark.Length..] : bytes);
+		Regex value = new("((?i:\"repository\")\\s*:\\s*)\"" + Regex.Escape(named) + "\"");
 		if (value.Count(text) != 1)
 		{
 			return false;
 		}
 
 		string renamed = value.Replace(text, match => match.Groups[1].Value + $"\"{origin}\"");
-		await File.WriteAllTextAsync(path, renamed, cancellationToken).ConfigureAwait(false);
+		await File.WriteAllTextAsync(path, renamed, new UTF8Encoding(marked), cancellationToken).ConfigureAwait(false);
 		return true;
 	}
 
@@ -677,6 +691,7 @@ public sealed partial class Doctor(
 		return new Regex($"""^[ \t]+name:[ \t]*["']?{Regex.Escape(job)}["']?[ \t]*\r?$""", RegexOptions.Multiline);
 	}
 
-	[GeneratedRegex("""github\.com[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]
+	// github.com as the URL's host: after the scheme and any user, or before the colon of scp-like syntax.
+	[GeneratedRegex("""^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/\s]+@)?github\.com[:/](?<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$""")]
 	private static partial Regex GitHubOriginPattern();
 }

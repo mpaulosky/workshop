@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text;
+
 using Workshop.Gates;
 using Workshop.Setup;
 
@@ -179,7 +181,77 @@ public sealed class DoctorTests : IDisposable
 		IReadOnlyList<DoctorFinding> findings = await Examine(fix: true);
 
 		// Assert
-		Finding(findings, "repository").Status.Should().Be(DoctorStatus.Missing);
+		DoctorFinding finding = Finding(findings, "repository");
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Fix.Should().Contain("isn't an owner/name").And.NotContain("--fix");
+		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken))
+			.Should().Be(templates);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryKeyInAnotherCaseWithFix_RewritesItsValue()
+	{
+		// Arrange
+		Write("factory/config.json", ConfigJson.Replace("\"repository\": \"owner/app\"", "\"Repository\": \"a/Template\"",
+			StringComparison.Ordinal));
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Fixed);
+		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken))
+			.Should().Be(ConfigJson.Replace("\"repository\"", "\"Repository\"", StringComparison.Ordinal));
+	}
+
+	[Fact]
+	public async Task ExamineAsync_RepositoryValueEscapedWithFix_StaysMissingAndUnchanged()
+	{
+		// Arrange
+		string escaped = ConfigJson.Replace("\"owner/app\"", "\"a\\/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", escaped);
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Fix.Should().Contain("by hand").And.Contain("owner/app").And.NotContain("--fix");
+		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken))
+			.Should().Be(escaped);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_ConfigWithByteOrderMarkWithFix_KeepsIt()
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		string path = Path.Combine(Root, "factory/config.json");
+		await File.WriteAllTextAsync(path, templates, new UTF8Encoding(true), TestContext.Current.CancellationToken);
+
+		// Act
+		await Examine(fix: true);
+
+		// Assert
+		(await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken)).Should()
+			.Equal([.. new UTF8Encoding(true).GetPreamble(), .. Encoding.UTF8.GetBytes(ConfigJson)]);
+	}
+
+	[Theory]
+	[InlineData("https://notgithub.com/owner/app.git")]
+	[InlineData("https://example.com/github.com/owner/app.git")]
+	public async Task ExamineAsync_OriginOnALookalikeHostWithFix_LeavesTheRepository(string origin)
+	{
+		// Arrange
+		string templates = ConfigJson.Replace("\"owner/app\"", "\"a/Template\"", StringComparison.Ordinal);
+		Write("factory/config.json", templates);
+		_git.Answer($"-C {Root} remote get-url origin", origin + "\n");
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(fix: true), "repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Ok);
 		(await File.ReadAllTextAsync(Path.Combine(Root, "factory/config.json"), TestContext.Current.CancellationToken))
 			.Should().Be(templates);
 	}
