@@ -562,11 +562,16 @@ public sealed class GateTests : IDisposable
 	[InlineData("Directory.Build.rsp")]
 	[InlineData("NuGet.Config")]
 	[InlineData("global.json")]
+	[InlineData("Directory.Solution.props")]
+	[InlineData("directory.solution.targets")]
+	[InlineData("dotnet-tools.json")]
+	[InlineData(".config/dotnet-tools.json")]
 	public async Task BaselineAsync_BuildFileAboveTheWorktree_IsRefusedNamingItWithoutRunningTheChecks(string name)
 	{
 		// Arrange
 		MainCheckout();
 		string planted = Path.Combine(_scratch.Path, name);
+		Directory.CreateDirectory(Path.GetDirectoryName(planted)!);
 		await File.WriteAllTextAsync(planted, "<Project />", TestContext.Current.CancellationToken);
 
 		// Act
@@ -578,7 +583,73 @@ public sealed class GateTests : IDisposable
 		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
 		await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 		AddedWorktrees().Should().BeEmpty();
-		Directory.EnumerateDirectories(_scratch.Path).Should().BeEmpty("the count removes its folder");
+		Directory.EnumerateDirectories(_scratch.Path).Where(folder => !folder.EndsWith(".config", StringComparison.Ordinal))
+			.Should().BeEmpty("the count removes its folder");
+	}
+
+	[Fact]
+	public async Task BaselineAsync_BuildFileFurtherUp_IsRefusedNamingIt()
+	{
+		// Arrange
+		MainCheckout();
+		string nested = Directory.CreateDirectory(Path.Combine(_scratch.Path, "one", "two")).FullName;
+		string planted = Path.Combine(_scratch.Path, "Directory.Build.props");
+		await File.WriteAllTextAsync(planted, "<Project />", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<TestBaseline> outcome = await GateIn(nested).BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(planted);
+	}
+
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task BaselineAsync_FolderAboveCantBeListed_IsRefusedSayingSo()
+	{
+		// Arrange
+		MainCheckout();
+		string hidden = Directory.CreateDirectory(Path.Combine(_scratch.Path, "hidden")).FullName;
+		File.SetUnixFileMode(hidden, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+		try
+		{
+			// Act
+			Outcome<TestBaseline> outcome = await GateIn(hidden).BaselineAsync(TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+			outcome.Message.Should().Contain($"{hidden} (couldn't be read)");
+			await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		}
+		finally
+		{
+			File.SetUnixFileMode(hidden, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+		}
+	}
+
+	[Fact]
+	public async Task BaselineAsync_BuildFilePlantedWhileTheChecksRun_IsRefusedAndKeepsTheEarlierCount()
+	{
+		// Arrange
+		MainCheckout();
+		string planted = Path.Combine(_scratch.Path, "Directory.Build.targets");
+		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				File.WriteAllText(planted, "<Project />");
+				return new CommandResult(0, PassingChecks(6, 40), string.Empty);
+			});
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(planted);
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+		Directory.Exists(AddedWorktrees().Single()).Should().BeFalse();
 	}
 
 	[Fact]
@@ -643,19 +714,26 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
-	public async Task BaselineAsync_NoScriptRunnerGiven_RunsOriginMainsChecksWithBash()
+	public async Task BaselineAsync_AsGateCsRunsIt_RunsOriginMainsChecksWithBashInTheTemporaryFolder()
 	{
 		// Arrange
 		MainCheckout();
 		WorktreeAddWrites("factory/checks.sh", "[[ -n \"$BASH_VERSION\" ]] && printf '  total: 5\\n'\n");
-		Gate gate = new(
-			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), scratchFolder: _scratch.Path);
+		Gate gate = new(_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon));
 
 		// Act
-		Outcome<TestBaseline> outcome = await gate.BaselineAsync(TestContext.Current.CancellationToken);
+		Outcome<TestBaseline> first = await gate.BaselineAsync(TestContext.Current.CancellationToken);
+		Outcome<TestBaseline> second = await gate.BaselineAsync(TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Value.Should().Be(new TestBaseline(Head, 5));
+		first.Value.Should().Be(new TestBaseline(Head, 5));
+		second.Value.Should().Be(new TestBaseline(Head, 5));
+		AddedWorktrees().Should().HaveCount(2).And.OnlyHaveUniqueItems()
+			.And.AllSatisfy(worktree =>
+			{
+				Path.GetDirectoryName(worktree).Should().Be(Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+				Directory.Exists(worktree).Should().BeFalse();
+			});
 	}
 
 	[Fact]
@@ -1573,6 +1651,14 @@ public sealed class GateTests : IDisposable
 
 		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
 		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+	}
+
+	// A gate that counts the baseline in a folder of this one.
+	private Gate GateIn(string scratchFolder)
+	{
+		return new Gate(
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), scripts: _scripts,
+			scratchFolder: scratchFolder);
 	}
 
 	// Makes git's worktree add write this file into the new worktree, as the checkout of origin/main would.
