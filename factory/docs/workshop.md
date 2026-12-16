@@ -243,13 +243,13 @@ special cases, no test-only branches.
 
 Every job has a **kind**. Intake sets it, the spec repeats it, and it decides what the job may change:
 
-| Kind | For | Existing tests | `src/` |
-| --- | --- | --- | --- |
-| `feature` | New behavior | Unchanged; new tests only | May change |
-| `change` | Changing shipped behavior | Only those the spec names | May change |
-| `fix` | A bug in shipped code | Only those the spec names | May change |
-| `refactor` | Cleaner code, same behavior | Unchanged | May change |
-| `test-fix` | A test that's wrong, flaky or redundant | Only those the spec names | Unchanged |
+| Kind | For | Existing tests | `src/` | The gate refuses |
+| --- | --- | --- | --- | --- |
+| `feature` | New behavior | Unchanged; new tests only | May change | `Gate.NotTestFirst`: a `src/` change with no test commit before it |
+| `change` | Changing shipped behavior | Only those the spec names | May change | `Gate.NotTestFirst`: a `src/` change with no test commit before it |
+| `fix` | A bug in shipped code | Only those the spec names | May change | `Gate.NotTestFirst`: a `src/` change with no test commit before it |
+| `refactor` | Cleaner code, same behavior | Unchanged | May change | `Gate.KindViolation`: any changed test file |
+| `test-fix` | A test that's wrong, flaky or redundant | Only those the spec names | Unchanged | `Gate.KindViolation`: any changed `src/` file |
 
 1. **Changing behavior** is a `change` job. The spec lists the existing tests that describe the old behavior; the
    builder updates those first so they fail, then changes the code to pass them.
@@ -260,8 +260,9 @@ Every job has a **kind**. Intake sets it, the spec repeats it, and it decides wh
    One exception: a job that raises an analyzer rule's severity, or turns a rule on, is a `change` whose first test
    reads the rule's severity, and the builder may make the analyzer's own code fix in any file the rule flags, tests
    included, listing each in `build.md`. Any other fix still blocks for a person.
-5. **The gate enforces the table.** It compares the job's changed test files and `src/` files with the kind and the
-   spec's list, and fails any change the kind doesn't allow.
+5. **The gate enforces the last column.** It reads `src/` and the tests as the folders `gate.codeFolders` and
+   `gate.testFolders` name in `factory/config.json`. No gate rule reads the spec's list: the code reviewer checks the
+   existing tests a job changed against it.
 
 ### No redundant tests
 
