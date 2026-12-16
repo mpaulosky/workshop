@@ -1449,6 +1449,224 @@ public sealed class GateTests : IDisposable
 	}
 
 	// What checks.sh prints for each test project Microsoft.Testing.Platform runs.
+	[Theory]
+	[InlineData(".worktrees", "Directory.Build.props", "!! .worktrees/Directory.Build.props\n")]
+	[InlineData(".worktrees", "nuget.config", "!! .worktrees/nuget.config\n")]
+	[InlineData("", "Directory.Build.targets", "!! Directory.Build.targets\n")]
+	[InlineData("", "NuGet.Config", "?? NuGet.Config\n")]
+	[InlineData("", "global.json", " M global.json\n")]
+	public async Task GateJobAsync_BuildFileAboveTheWorktreeGitDoesntTrackUnchanged_IsRefusedNamingItWithoutTheChecks(
+		string folder, string name, string status)
+	{
+		// Arrange
+		string planted = Path.Combine(_root.Path, folder, name);
+		await File.WriteAllTextAsync(planted, "<Project />", TestContext.Current.CancellationToken);
+		Git("status", new CommandResult(0, status, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(planted).And.Contain("WORKSHOP_TRUSTED_BUILD_FILES");
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		Folder.ReadGate().Value.Should().BeNull("a refused job has no report");
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[]
+			{
+				"-C", _root.Path, "status", "--porcelain", "--ignored", "--untracked-files=all", "--",
+				Path.Combine(folder, name),
+			})),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_BuildFileTheCheckoutTracksUnchanged_PassesAsTheRepositorysOwn()
+	{
+		// Arrange
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, "nuget.config"), "<configuration />", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_GitCantSayWhetherItsTracked_IsRefused()
+	{
+		// Arrange
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, "Directory.Packages.props"), "<Project />", TestContext.Current.CancellationToken);
+		Git("status", new CommandResult(128, string.Empty, "fatal: not a git repository"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+	}
+
+	[Theory]
+	[InlineData("Directory.Build.props")]
+	[InlineData("Directory.Build.targets")]
+	[InlineData("Directory.Build.rsp")]
+	[InlineData("Directory.Solution.props")]
+	[InlineData("Directory.Solution.targets")]
+	[InlineData("Directory.Packages.props")]
+	[InlineData("global.json")]
+	[InlineData("pnpm-workspace.yaml")]
+	public async Task GateJobAsync_BuildFileTheWorktreesOwnRootShadows_IsLeftAlone(string name)
+	{
+		// Arrange
+		await File.WriteAllTextAsync(Path.Combine(Worktree, name), "its own", TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, ".worktrees", name), "planted", TestContext.Current.CancellationToken);
+		Git("status", new CommandResult(0, $"!! .worktrees/{name}\n", string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull("the build stops at the worktree's own {0}", name);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_NuGetConfigAboveTheWorktreesOwn_IsStillRefusedAsNuGetMergesEveryOne()
+	{
+		// Arrange
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, "nuget.config"), "<configuration />", TestContext.Current.CancellationToken);
+		string planted = Path.Combine(_root.Path, ".worktrees", "nuget.config");
+		await File.WriteAllTextAsync(planted, "<configuration />", TestContext.Current.CancellationToken);
+		Git("status", new CommandResult(0, "!! .worktrees/nuget.config\n", string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(planted);
+	}
+
+	[Theory]
+	[InlineData("dotnet-tools.json", "true", null)]
+	[InlineData(".config/dotnet-tools.json", "true", null)]
+	[InlineData("dotnet-tools.json", "false", "Gate.BuildFileAbove")]
+	[InlineData(null, null, "Gate.BuildFileAbove")]
+	public async Task GateJobAsync_ToolManifestAbove_IsLeftAloneOnlyWhenTheWorktreesOwnIsTheRoot(
+		string? own, string? isRoot, string? expected)
+	{
+		// Arrange
+		if (own is not null)
+		{
+			string ownPath = Path.Combine(Worktree, own);
+			Directory.CreateDirectory(Path.GetDirectoryName(ownPath)!);
+			await File.WriteAllTextAsync(
+				ownPath, $"{{ \"version\": 1, \"isRoot\": {isRoot}, \"tools\": {{}} }}", TestContext.Current.CancellationToken);
+		}
+
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".config"));
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, ".config", "dotnet-tools.json"), "{}", TestContext.Current.CancellationToken);
+		Git("status", new CommandResult(0, "?? .config/dotnet-tools.json\n", string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be(expected);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_BuildFilePlantedWhileTheChecksRun_IsRefusedWithoutAReport()
+	{
+		// Arrange
+		string planted = Path.Combine(_root.Path, ".worktrees", "nuget.config");
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				File.WriteAllText(planted, "<configuration />");
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+		Git("status", new CommandResult(0, "!! .worktrees/nuget.config\n", string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(planted);
+		Folder.ReadGate().Value.Should().BeNull("a refused job has no report");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("nuget.config")]
+	[InlineData("Directory.Build.props")]
+	public async Task GateJobAsync_BuildFileAboveTheRepository_IsRefusedUnlessThePersonTrustsIt(string name)
+	{
+		// Arrange
+		using TempDirectory outer = new();
+		string planted = Path.Combine(outer.Path, name);
+		await File.WriteAllTextAsync(planted, "<Project />", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<GateRun> refused = await GateUnder(outer.Path, []);
+		Outcome<GateRun> trusted = await GateUnder(outer.Path, [planted]);
+
+		// Assert
+		refused.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		refused.Message.Should().Contain(planted);
+		trusted.ErrorCode.Should().BeNull();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "status"), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_TrustingAnotherFile_DoesntCoverOneAboveTheRepository()
+	{
+		// Arrange
+		using TempDirectory outer = new();
+		string planted = Path.Combine(outer.Path, "nuget.config");
+		await File.WriteAllTextAsync(planted, "<configuration />", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<GateRun> outcome = await GateUnder(
+			outer.Path, [Path.Combine(outer.Path, "NuGet.Config"), Path.Combine(outer.Path, "repo", "nuget.config")]);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+	}
+
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task GateJobAsync_FolderAboveCantBeListed_IsRefusedNamingIt()
+	{
+		// Arrange
+		using TempDirectory outer = new();
+		string repository = Path.Combine(outer.Path, "repo");
+		Directory.CreateDirectory(Path.Combine(repository, ".worktrees", Issue.ToString(CultureInfo.InvariantCulture)));
+		File.SetUnixFileMode(outer.Path, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+		try
+		{
+			// Act
+			Outcome<GateRun> outcome = await GateUnder(outer.Path, []);
+
+			// Assert
+			outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+			outcome.Message.Should().Contain($"{outer.Path} (couldn't be read)");
+		}
+		finally
+		{
+			File.SetUnixFileMode(outer.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+		}
+	}
+
 	private static string PassingChecks(params int[] totals)
 	{
 		return string.Concat(totals.Select(total => $"Test run summary: Passed!\n  total: {total}\n  failed: 0\n"));
@@ -1698,6 +1916,17 @@ public sealed class GateTests : IDisposable
 
 		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
 		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+	}
+
+	// Gates the job in a repository at outer/repo, trusting these files above it.
+	private async Task<Outcome<GateRun>> GateUnder(string outer, IReadOnlyList<string> trusted)
+	{
+		JobFolders folders = new(Path.Combine(outer, "repo"));
+		Directory.CreateDirectory(folders.For(Issue).Worktree);
+		folders.WriteBaseline(new TestBaseline(Base, 10));
+		Gate gate = new(
+			_git, _branches, _checks, [], [], folders, new FixedTime(FixedTime.Noon), trustedBuildFiles: trusted);
+		return await gate.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
 	}
 
 	// A gate that counts the baseline in a folder of this one.
