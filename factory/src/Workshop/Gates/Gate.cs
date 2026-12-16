@@ -50,7 +50,7 @@ namespace Workshop.Gates;
 ///   Runs a script by its path, as the baseline runs <c>origin/main</c>'s own <c>checks.sh</c>; bash when left out.
 /// </param>
 /// <param name="scratchFolder">
-///   Where the baseline makes its temporary folder; the system's temporary folder when left out.
+///   Where the baseline makes its temporary folder; the system's temporary folder (<c>TMPDIR</c>) when left out.
 /// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
@@ -226,7 +226,10 @@ public sealed partial class Gate(
 	///   files, nor another count running, changes it. A refused count keeps the earlier one.
 	/// </summary>
 	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>The count, or <c>Gate.ChecksFailed</c> or <c>Gate.GitFailed</c>.</returns>
+	/// <returns>
+	///   The count, or <c>Gate.ChecksFailed</c>, <c>Gate.GitFailed</c>, or <c>Gate.BuildFileAbove</c> when a folder above
+	///   the temporary one holds a file the build reads, or can't be read, before the checks or after them.
+	/// </returns>
 	public async Task<Outcome<TestBaseline>> BaselineAsync(CancellationToken cancellationToken)
 	{
 		Outcome<TestBaseline> counted = await CountMainAsync(cancellationToken).ConfigureAwait(false);
@@ -338,12 +341,9 @@ public sealed partial class Gate(
 		string worktree = CreateScratchFolder();
 		try
 		{
-			if (FindBuildFilesAbove(worktree) is { Count: > 0 } planted)
+			if (FindBuildFilesAbove(worktree) is { Count: > 0 } before)
 			{
-				return Outcome<TestBaseline>.Fail(
-					"Gate.BuildFileAbove",
-					$"These files above the baseline's folder would change how main builds: {string.Join(", ", planted)}. "
-						+ "Remove them, then count again.");
+				return BuildFilesAbove(before);
 			}
 
 			CommandResult added = await GitAsync(root, ["worktree", "add", "--detach", worktree, head], cancellationToken)
@@ -357,6 +357,12 @@ public sealed partial class Gate(
 			CommandResult checkRun = await (scripts ?? new ProcessCommandRunner("bash"))
 				.RunAsync([Path.Combine(worktree, "factory", "checks.sh")], cancellationToken)
 				.ConfigureAwait(false);
+			// Looked for again, as one planted while the checks ran could have changed the count.
+			if (FindBuildFilesAbove(worktree) is { Count: > 0 } after)
+			{
+				return BuildFilesAbove(after);
+			}
+
 			if (checkRun.ExitCode == 0)
 			{
 				return Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)));
@@ -378,21 +384,34 @@ public sealed partial class Gate(
 		}
 	}
 
-	// A new folder only this user can open, in the scratch folder.
+	private static Outcome<TestBaseline> BuildFilesAbove(List<string> found)
+	{
+		return Outcome<TestBaseline>.Fail(
+			"Gate.BuildFileAbove",
+			$"These build files above the baseline's folder would change how main builds: {string.Join(", ", found)}. "
+				+ "Remove each, or set TMPDIR to a folder only you can write to, then count again.");
+	}
+
+	// A new folder only this user can open, in the system's temporary folder (TMPDIR) or the one the tests give.
 	private string CreateScratchFolder()
 	{
-		if (scratchFolder is null)
+		string folder = Path.Combine(
+			scratchFolder ?? Path.GetTempPath(), "workshop-main-tests-" + Guid.NewGuid().ToString("N"));
+		if (OperatingSystem.IsWindows())
 		{
-			return Directory.CreateTempSubdirectory("workshop-main-tests-").FullName;
+			Directory.CreateDirectory(folder);
+		}
+		else
+		{
+			Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 		}
 
-		string folder = Path.Combine(scratchFolder, "workshop-main-tests-" + Guid.NewGuid().ToString("N"));
-		Directory.CreateDirectory(folder);
 		return folder;
 	}
 
-	// The files in a folder above this one that MSBuild, NuGet or the SDK read on the way up from a project: one in a
-	// shared temporary folder could run code in the build, or change what it restores. A folder it can't read counts.
+	// The files in a folder above this one that MSBuild, NuGet, the SDK or dotnet tool restore read on the way up from
+	// a project: one in a shared temporary folder could run code in the build, or change what it restores. A folder it
+	// can't read is listed as such, since it could hold one.
 	private static List<string> FindBuildFilesAbove(string folder)
 	{
 		List<string> found = [];
@@ -404,10 +423,15 @@ public sealed partial class Gate(
 					.Where(file => BuildFileNames.Contains(file.Name))
 					.Select(file => file.FullName)
 					.Order(StringComparer.Ordinal));
+				found.AddRange(above.EnumerateDirectories()
+					.Where(child => child.Name.Equals(".config", StringComparison.OrdinalIgnoreCase))
+					.SelectMany(child => child.EnumerateFiles())
+					.Where(file => file.Name.Equals("dotnet-tools.json", StringComparison.OrdinalIgnoreCase))
+					.Select(file => file.FullName));
 			}
 			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 			{
-				found.Add(above.FullName);
+				found.Add($"{above.FullName} (couldn't be read)");
 			}
 		}
 
@@ -417,7 +441,8 @@ public sealed partial class Gate(
 	private static readonly HashSet<string> BuildFileNames = new(
 		[
 			"Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp", "Directory.Packages.props",
-			"nuget.config", "global.json",
+			"Directory.Solution.props", "Directory.Solution.targets", "nuget.config", "global.json",
+			"dotnet-tools.json",
 		],
 		StringComparer.OrdinalIgnoreCase);
 
