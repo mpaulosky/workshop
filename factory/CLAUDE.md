@@ -65,7 +65,8 @@
   checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
   baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
   `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them:
-  only those files are held to GitHub's own ids.
+  only those files are held to GitHub's own ids. The `repository` name is trusted as the main checkout's
+  `factory/config.json` holds it, as its protected paths are, though sandboxed commands can write that file.
   Before the checks and after them, it refuses the job with `Gate.BuildFileAbove`, naming each, when a build in the
   worktree would read a file above it that no diff shows: a `Directory.Build.*`, `Directory.Solution.*`,
   `Directory.Packages.props`, `global.json`, `pnpm-workspace.yaml`, `nuget.config`, `.editorconfig`, `.globalconfig`
