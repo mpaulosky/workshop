@@ -111,6 +111,7 @@ has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.2.69](https://github.com/mpaulosky/workshop/releases/tag/v0.2.69) | 2026-12-16 | Release v0.2.69: Release v0.2.69, Release v0.2.70 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-202-release-v0-2-69-release-v0-2-69-release-v0-2-70.md) |
 | [v0.2.68](https://github.com/mpaulosky/workshop/releases/tag/v0.2.68) | 2026-12-15 | Release v0.2.68: Milestone releases | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-167-release-v0-2-68-milestone-releases.md) |
 | [v0.2.67](https://github.com/mpaulosky/workshop/releases/tag/v0.2.67) | 2026-12-15 | feat(release): Release on a milestone's close instead of on every merge | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-164-feat-release-release-on-a-milestone-s-close-instead-of-on-every-merge.md) |
 | [v0.2.66](https://github.com/mpaulosky/workshop/releases/tag/v0.2.66) | 2026-12-15 | feat(triage): Mark comments from people without write access in the proposal | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-162-feat-triage-mark-comments-from-people-without-write-access-in-the-proposal.md) |
@@ -120,7 +121,6 @@ has applied.
 | [v0.2.62](https://github.com/mpaulosky/workshop/releases/tag/v0.2.62) | 2026-12-14 | fix(shoot): Answer Blazor's hot-reload settings fetch, so each shot reaches network idle | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-150-fix-shoot-answer-blazor-s-hot-reload-settings-fetch-so-each-shot-reaches-network-idle.md) |
 | [v0.2.61](https://github.com/mpaulosky/workshop/releases/tag/v0.2.61) | 2026-12-14 | feat(ci): Build each target with the branch's Workshop before a Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-149-feat-ci-build-each-target-with-the-branch-s-workshop-before-a-release.md) |
 | [v0.2.60](https://github.com/mpaulosky/workshop/releases/tag/v0.2.60) | 2026-12-14 | feat(workshop): Keep a go-ahead until the job escalates again, so a failed check doesn't need a second one | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-147-feat-workshop-keep-a-go-ahead-until-the-job-escalates-again-so-a-failed-check-doesn-t-need-a-second-one.md) |
-| [v0.2.59](https://github.com/mpaulosky/workshop/releases/tag/v0.2.59) | 2026-12-14 | fix(gate): Give each target's tool manifest ReportGenerator, and name it when Gate.NoCoverage is missing it | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-14-pr-145-fix-gate-give-each-target-s-tool-manifest-reportgenerator-and-name-it-when-gate-nocoverage-is-missing-it.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
