@@ -890,6 +890,81 @@ equals "target.sh calls no gh on the target's repository" "" "$(cat "$work/gh.lo
 refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
 	"$source_dir/tests/target.sh" "acme/Demo; rm -rf ~"
 
+# --- The main-checkout hook: a command that would change a main checkout is refused, a worktree's is not ------------
+
+hook="$source_dir/.claude/hooks/main-checkout.py"
+# The hook's exit code for a Bash command run from a folder: 2 refuses it, 0 lets it run.
+hook_code() {
+	local code=0
+	jq -n --arg command "$1" --arg cwd "$2" '{tool_name: "Bash", tool_input: {command: $command}, cwd: $cwd}' |
+		python3 -I "$hook" >/dev/null 2>&1 || code=$?
+	printf '%s' "$code"
+}
+main_checkout="$work/hook-main"
+git init -q -b main "$main_checkout"
+git -C "$main_checkout" commit -q --allow-empty -m init
+git -C "$main_checkout" worktree add -q "$work/hook-worktree" -b feature/1-hook
+linked="$work/hook-worktree"
+for command in "git pull" "git pull --ff-only" "git commit -m x" "git checkout -b x" "git checkout HEAD -- a.txt" \
+	"git switch x" "git merge x" "git reset --hard origin/main" "git rebase origin/main" "git stash" \
+	"git cherry-pick abc" "git -c core.pager=cat commit -m x" "WORKSHOP_PULL=1 git commit -m x" \
+	"git status && git pull" "bash -c 'git pull'"; do
+	equals "refuses '$command' in a main checkout" 2 "$(hook_code "$command" "$main_checkout")"
+done
+for command in "git status" "git log --oneline -3" "git fetch origin main" "git diff origin/main" \
+	"git worktree add ../x -b y origin/main" "git merge-base HEAD origin/main" "git stash list" \
+	"WORKSHOP_PULL=1 git pull --ff-only" "echo 'git pull'" $'cat <<\'EOF\'\ngit commit -m x\nEOF'; do
+	equals "lets '$command' run in a main checkout" 0 "$(hook_code "$command" "$main_checkout")"
+done
+for command in "git pull" "git commit -m x" "git -C . merge --no-edit origin/main"; do
+	equals "lets '$command' run in a worktree" 0 "$(hook_code "$command" "$linked")"
+done
+equals "refuses -C to a main checkout from a worktree" 2 "$(hook_code "git -C '$main_checkout' commit -m x" "$linked")"
+equals "refuses cd to a main checkout from a worktree" 2 "$(hook_code "cd '$main_checkout' && git pull" "$linked")"
+equals "lets -C to a worktree run from a main checkout" 0 \
+	"$(hook_code "git -C '$linked' merge --no-edit origin/main" "$main_checkout")"
+equals "lets a command run outside a repository" 0 "$(hook_code "git commit -m x" "$work")"
+equals "lets a tool other than Bash run" 0 "$(jq -n --arg cwd "$main_checkout" '{tool_name: "Read", tool_input: {}, cwd: $cwd}' |
+	python3 -I "$hook" >/dev/null 2>&1 && echo 0 || echo $?)"
+said="$(jq -n --arg cwd "$main_checkout" '{tool_name: "Bash", tool_input: {command: "git pull"}, cwd: $cwd}' |
+	python3 -I "$hook" 2>&1 >/dev/null || true)"
+contains "says to work in a worktree" "git worktree add <dir> -b <branch> origin/main" "$said"
+# /workshop's own pulls into its main checkout carry the prefix, so the hook lets them run.
+equals "/workshop's every pull carries WORKSHOP_PULL=1" "" \
+	"$(grep -n 'git pull' "$source_dir/.claude/skills/workshop/SKILL.md" | grep -v 'WORKSHOP_PULL=1 git pull' || true)"
+# shellcheck disable=SC2016 # the command as the settings hold it
+equals "the Workshop's settings run the hook before Bash" 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/main-checkout.py"' \
+	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command' "$source_dir/.claude/settings.json")"
+
+# A target's settings keep what they have, and gain the Workshop's hook once, however often it's applied.
+target="$(fixture settings)"
+mkdir -p "$target/.claude"
+jq -n '{permissions: {deny: ["Read(//**/.env)"]},
+	hooks: {PreToolUse: [{matcher: "Edit", hooks: [{type: "command", command: "./own.sh"}]}]}}' >"$target/.claude/settings.json"
+git -C "$target" add -A && git -C "$target" commit -q -m "own settings"
+apply "$target" >/dev/null || fail "applies over the repository's own settings"
+settings="$target/.claude/settings.json"
+equals "keeps the repository's own deny rules" "Read(//**/.env)" "$(jq -r '.permissions.deny[]' "$settings")"
+equals "keeps the repository's own hooks" "./own.sh" \
+	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Edit") | .hooks[].command' "$settings")"
+check "copies the hook" test -f "$target/.claude/hooks/main-checkout.py"
+git -C "$target" add -A && git -C "$target" commit -q -m applied
+apply "$target" >/dev/null || fail "applies again over the merged settings"
+equals "wires the Workshop's hook once" 1 \
+	"$(jq '[.hooks.PreToolUse[] | select(.hooks[].command | contains(".claude/hooks/main-checkout.py"))] | length' "$settings")"
+equals "changes nothing on a second apply" "" "$(git -C "$target" status --porcelain)"
+# An older wiring of the Workshop's hook is replaced, not kept beside the new one.
+jq '.hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "python3 .claude/hooks/main-checkout.py"}]}]' \
+	"$settings" >"$settings.new" && mv "$settings.new" "$settings"
+git -C "$target" add -A && git -C "$target" commit -q -m "old wiring"
+apply "$target" >/dev/null || fail "applies over an older wiring"
+equals "replaces an older wiring of the Workshop's hook" 1 \
+	"$(jq '[.hooks.PreToolUse[] | select(.hooks[].command | contains(".claude/hooks/main-checkout.py"))] | length' "$settings")"
+target="$(fixture no-settings)"
+apply "$target" >/dev/null || fail "applies to a repository without settings"
+equals "gives a repository without settings the Workshop's" "$(jq -S . "$source_dir/.claude/settings.json")" \
+	"$(jq -S . "$target/.claude/settings.json")"
+
 # --- Launch profiles: every factory/bin script runs without one --------------------------------------------------
 
 # Every run of a factory/bin script, written anywhere the Workshop ships or an agent reads, passes --no-launch-profile
