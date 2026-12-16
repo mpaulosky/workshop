@@ -1043,6 +1043,13 @@ contains "names the largest folder" "big-clone" "$low"
 contains "names the folder that's low" "$space_tmp" "$low"
 equals "lists the largest folder first" yes \
 	"$([[ "${low%%small*}" == *big-clone* ]] && echo yes || echo no)"
+odd="$space_tmp/"$'\e[31mred\a'"$(printf 'x%.0s' {1..200})"
+mkdir -p "$odd" && head -c 200000 /dev/zero >"$odd/blob"
+odd_warning="$(space_hook_run 1000000000 PreToolUse)"
+equals "writes no control characters from a file name" 0 "$(jq -r .systemMessage <<<"${odd_warning% exit=*}" |
+	LC_ALL=C tr -d '\n' | LC_ALL=C tr -cd '\000-\037\177' | wc -c | tr -d ' ')"
+equals "cuts a long file name short" 0 "$(jq -r .systemMessage <<<"${odd_warning% exit=*}" | grep -c 'x\{150\}')"
+rm -rf "$odd"
 equals "deletes nothing" 300000 "$(wc -c <"$space_tmp/big-clone/blob" | tr -d ' ')"
 contains "warns at session start too" "nearly full" "$(space_hook_run 1000000000 SessionStart)"
 equals "says nothing when there's room" " exit=0" "$(space_hook_run 3000000000 PreToolUse)"
