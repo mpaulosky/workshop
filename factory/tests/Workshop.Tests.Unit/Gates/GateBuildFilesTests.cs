@@ -50,7 +50,7 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 		_origin = FixedOrigin.At(_mergeBase, await RootBlobsAsync(_mergeBase));
 		Directory.CreateDirectory(Path.Combine(Worktrees, Issue.ToString(CultureInfo.InvariantCulture)));
 		new JobFolders(Root).WriteBaseline(new TestBaseline(_mergeBase, 0));
-		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(_ => Outcome<BranchChanges>.Ok(new BranchChanges(_mergeBase, _mergeBase, true, [], [], [])));
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, string.Empty, string.Empty));
@@ -327,7 +327,7 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 	public async Task GateJobAsync_NoMergeBase_RefusesEveryBuildFileInsideTheRepository()
 	{
 		// Arrange
-		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(_ => Outcome<BranchChanges>.Ok(new BranchChanges(_mergeBase, string.Empty, true, [], [], [])));
 
 		// Act

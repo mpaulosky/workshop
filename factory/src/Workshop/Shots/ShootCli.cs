@@ -75,7 +75,8 @@ public sealed class ShootCli(
 			return Succeeded;
 		}
 
-		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, cancellationToken).ConfigureAwait(false);
+		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, "origin/main", cancellationToken)
+			.ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
 		{
 			return await RefuseAsync("Shoot.GitFailed", read.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);

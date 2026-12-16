@@ -60,7 +60,8 @@ public sealed class GateCliTests : IDisposable
 			GitDiff.ParseNameStatus("M\0factory/ci.yml\0"),
 			[new BranchCommit("c1", ["factory/ci.yml"])],
 			[]);
-		branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<BranchChanges>.Ok(changes));
+		branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<BranchChanges>.Ok(changes));
 		return new GateCli(
 			new Gate(
 				_git, branches, _checks, ["factory/**"], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon),
@@ -316,7 +317,8 @@ public sealed class GateCliTests : IDisposable
 		IBranchChanges branches = Substitute.For<IBranchChanges>();
 		BranchChanges changes = new(
 			Head, Head, Clean: false, [], [], [new AddedLine("src/A.cs", 3, new string('x', width))]);
-		branches.ReadAsync("/work/tree", Arg.Any<CancellationToken>()).Returns(Outcome<BranchChanges>.Ok(changes));
+		branches.ReadAsync("/work/tree", Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<BranchChanges>.Ok(changes));
 		GateCli cli = new(
 			new Gate(_git, branches, _checks, [], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _origin),
 			_output,

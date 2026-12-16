@@ -60,9 +60,12 @@
   Before judging a job or counting the baseline, it checks the local `origin/main` against `main` on GitHub
   (`GitHubOriginCheck`), with `gh api` and the `repository` `factory/config.json` names, never `.git/config`'s remote.
   A different or missing `origin/main` refuses it with `Gate.OriginMismatch`; no `repository`, GitHub out of reach or
-  an answer it can't read, with `Gate.OriginUnverified`. It reads the blob ids at the root of GitHub's tree too, and
-  `.config/dotnet-tools.json`'s. Once the commit matches, the rest of the gate still reads the objects as `.git` holds
-  them: only the root build files are held to GitHub's own ids.
+  an answer it can't read, with `Gate.OriginUnverified`. It reads `main` as the branch, and the blob ids at the root of
+  GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it
+  checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
+  baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
+  `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them:
+  only those files are held to GitHub's own ids.
   Before the checks and after them, it refuses the job with `Gate.BuildFileAbove`, naming each, when a build in the
   worktree would read a file above it that no diff shows: a `Directory.Build.*`, `Directory.Solution.*`,
   `Directory.Packages.props`, `global.json`, `pnpm-workspace.yaml`, `nuget.config`, `.editorconfig`, `.globalconfig`

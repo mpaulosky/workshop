@@ -21,8 +21,15 @@ namespace Workshop.Gates;
 /// <param name="repository">The repository's <c>owner/name</c> on GitHub; none refuses every job.</param>
 public sealed class GitHubOriginCheck(ICommandRunner git, ICommandRunner gh, string? repository) : IOriginCheck
 {
-	private const string CommitQuery = ".sha + \" \" + .commit.tree.sha";
+	private const string CommitQuery = ".commit.sha + \" \" + .commit.commit.tree.sha";
 	private const string TreeQuery = ".tree[] | .type + \" \" + .sha + \" \" + .path";
+
+	// The one file read from each of these folders at the root.
+	private static readonly Dictionary<string, string> SubtreeFiles = new(StringComparer.Ordinal)
+	{
+		[".config"] = "dotnet-tools.json",
+		["factory"] = "checks.sh",
+	};
 
 	/// <inheritdoc />
 	public async Task<Outcome<OriginMain>> ReadAsync(string repositoryRoot, CancellationToken cancellationToken)
@@ -34,7 +41,7 @@ public sealed class GitHubOriginCheck(ICommandRunner git, ICommandRunner gh, str
 				+ "\"repository\": \"<owner>/<name>\" to it (applying the Workshop again writes it from the origin).");
 		}
 
-		CommandResult main = await gh.RunAsync(["api", $"repos/{repository}/commits/main", "--jq", CommitQuery],
+		CommandResult main = await gh.RunAsync(["api", $"repos/{repository}/branches/main", "--jq", CommitQuery],
 			cancellationToken).ConfigureAwait(false);
 		if (main.ExitCode != 0)
 		{
@@ -74,21 +81,21 @@ public sealed class GitHubOriginCheck(ICommandRunner git, ICommandRunner gh, str
 				continue;
 			}
 
-			if (entry[0] != "tree" || entry[2] != ".config")
+			// dotnet tool restore reads the tool manifest in a folder's .config too, and the baseline runs checks.sh.
+			if (entry[0] != "tree" || SubtreeFiles.GetValueOrDefault(entry[2]) is not string wanted)
 			{
 				continue;
 			}
 
-			// dotnet tool restore reads the tool manifest in a folder's .config too.
-			Outcome<List<string[]>> config = await TreeAsync(entry[1], cancellationToken).ConfigureAwait(false);
-			if (config.Value is not List<string[]> inConfig)
+			Outcome<List<string[]>> subtree = await TreeAsync(entry[1], cancellationToken).ConfigureAwait(false);
+			if (subtree.Value is not List<string[]> inSubtree)
 			{
-				return Outcome<OriginMain>.Fail(config.ErrorCode!, config.Message!);
+				return Outcome<OriginMain>.Fail(subtree.ErrorCode!, subtree.Message!);
 			}
 
-			foreach (string[] tool in inConfig.Where(tool => tool[0] == "blob" && tool[2] == "dotnet-tools.json"))
+			foreach (string[] file in inSubtree.Where(file => file[0] == "blob" && file[2] == wanted))
 			{
-				blobs[".config/dotnet-tools.json"] = tool[1];
+				blobs[$"{entry[2]}/{wanted}"] = file[1];
 			}
 		}
 

@@ -15,6 +15,7 @@ namespace Workshop.Gates;
 /// </summary>
 /// <param name="Commit">GitHub's <c>main</c>, which the local <c>origin/main</c> is.</param>
 /// <param name="RootBlobs">
-///   The blob ids at the root of its tree, and <c>.config/dotnet-tools.json</c>'s, by path as GitHub lists them.
+///   The blob ids at the root of its tree, <c>.config/dotnet-tools.json</c>'s and <c>factory/checks.sh</c>'s, by path
+///   as GitHub lists them.
 /// </param>
 public sealed record OriginMain(string Commit, IReadOnlyDictionary<string, string> RootBlobs);

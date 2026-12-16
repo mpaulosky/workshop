@@ -191,7 +191,8 @@ public sealed partial class Gate(
 				"Gate.NotPassed", $"gate.json doesn't pass {head}, the go-ahead's head; run gate.cs {issue} --push instead.");
 		}
 
-		Outcome<BranchChanges> read = await branches.ReadAsync(folder.Worktree, cancellationToken).ConfigureAwait(false);
+		Outcome<BranchChanges> read = await branches.ReadAsync(folder.Worktree, "origin/main", cancellationToken)
+			.ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
 		{
 			return Outcome<GateRun>.Fail("Gate.GitFailed", read.Message ?? string.Empty);
@@ -225,7 +226,8 @@ public sealed partial class Gate(
 	public async Task<Outcome<IReadOnlyList<GateFailure>>> LongLinesAsync(
 		string tree, CancellationToken cancellationToken)
 	{
-		Outcome<BranchChanges> read = await branches.ReadAsync(tree, cancellationToken).ConfigureAwait(false);
+		Outcome<BranchChanges> read = await branches.ReadAsync(tree, "origin/main", cancellationToken)
+			.ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
 		{
 			return Outcome<IReadOnlyList<GateFailure>>.Fail("Gate.GitFailed", read.Message ?? string.Empty);
@@ -264,7 +266,17 @@ public sealed partial class Gate(
 	{
 		ArgumentNullException.ThrowIfNull(job);
 		JobKind? kind = job.Kind;
-		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, cancellationToken).ConfigureAwait(false);
+		// GitHub's main, read once and first: the branch is compared with that commit, not with whatever origin/main
+		// names by then, and both looks at the build files judge by the same one.
+		Outcome<OriginMain> github = await origin.ReadAsync(folders.RepositoryRoot, cancellationToken)
+			.ConfigureAwait(false);
+		if (github.Value is not OriginMain main)
+		{
+			return Outcome<GateResult>.Fail(github.ErrorCode!, github.Message!);
+		}
+
+		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, main.Commit, cancellationToken)
+			.ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
 		{
 			return Outcome<GateResult>.Fail("Gate.GitFailed", read.Message ?? string.Empty);
@@ -274,14 +286,6 @@ public sealed partial class Gate(
 		{
 			return Outcome<GateResult>.Fail(
 				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.");
-		}
-
-		// GitHub's main, read once, so both looks at the build files judge by the same one.
-		Outcome<OriginMain> github = await origin.ReadAsync(folders.RepositoryRoot, cancellationToken)
-			.ConfigureAwait(false);
-		if (github.Value is not OriginMain main)
-		{
-			return Outcome<GateResult>.Fail(github.ErrorCode!, github.Message!);
 		}
 
 		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, main.RootBlobs, cancellationToken)
@@ -365,20 +369,15 @@ public sealed partial class Gate(
 	private async Task<Outcome<TestBaseline>> CountMainAsync(CancellationToken cancellationToken)
 	{
 		string root = folders.RepositoryRoot;
+		// The commit GitHub's main is, which origin/main was checked to be: never the name again, which a sandboxed
+		// command could move after the check.
 		Outcome<OriginMain> github = await origin.ReadAsync(root, cancellationToken).ConfigureAwait(false);
-		if (github.Value is null)
+		if (github.Value is not OriginMain main)
 		{
 			return Outcome<TestBaseline>.Fail(github.ErrorCode!, github.Message!);
 		}
 
-		CommandResult main = await GitAsync(root, ["rev-parse", "--verify", "origin/main^{commit}"], cancellationToken)
-			.ConfigureAwait(false);
-		if (main.ExitCode != 0)
-		{
-			return Outcome<TestBaseline>.Fail("Gate.GitFailed", main.Error.Trim());
-		}
-
-		string head = main.Output.Trim();
+		string head = main.Commit;
 		// A folder of its own outside the repository, which only this user can open: no file in the main checkout,
 		// ignored ones included, sits above it for the build to pick up, and two counts never share one. The stubs
 		// beside the worktree end the build's search upward there, so nothing in a shared temporary folder reaches it.
@@ -397,6 +396,17 @@ public sealed partial class Gate(
 			if (added.ExitCode != 0)
 			{
 				return Outcome<TestBaseline>.Fail("Gate.GitFailed", added.Error.Trim());
+			}
+
+			// The checkout comes from the objects in the checkout's .git, which sandboxed commands can add to, so the
+			// files that steer the run are held to GitHub's own blob ids before it starts.
+			if (await FindNotGitHubsAsync(worktree, main.RootBlobs, cancellationToken).ConfigureAwait(false)
+				is { Count: > 0 } differ)
+			{
+				return Outcome<TestBaseline>.Fail(
+					"Gate.OriginMismatch",
+					$"origin/main's checkout from the checkout's .git differs from GitHub's main in {string.Join(", ", differ)}"
+						+ ", so its count can't be trusted. Something changed the checkout's .git: look before going on.");
 			}
 
 			// origin/main's own checks.sh, which checks its own tree: what main runs, whatever the main checkout's copy.
@@ -429,6 +439,43 @@ public sealed partial class Gate(
 			await RemoveWorktreeAsync(root, folder, worktree).ConfigureAwait(false);
 		}
 	}
+
+	// The build files at the baseline worktree's root, its tool manifest and its checks.sh whose bytes aren't the blob
+	// GitHub's main holds at that path, or that one side has and the other doesn't.
+	private static async Task<List<string>> FindNotGitHubsAsync(
+		string worktree, IReadOnlyDictionary<string, string> github, CancellationToken cancellationToken)
+	{
+		HashSet<string> paths = new(StringComparer.Ordinal);
+		DirectoryInfo folder = new(worktree);
+		if (folder.Exists)
+		{
+			paths.UnionWith(BuildFilesIn(folder)
+				.Select(file => Path.GetRelativePath(worktree, file).Replace(Path.DirectorySeparatorChar, '/')));
+		}
+
+		paths.UnionWith(github.Keys.Where(path => path is ".config/dotnet-tools.json" or SteeringScript
+			|| (!path.Contains('/', StringComparison.Ordinal) && BuildFileNames.Contains(path))));
+		if (File.Exists(Path.Combine(worktree, "factory", "checks.sh")))
+		{
+			paths.Add(SteeringScript);
+		}
+
+		List<string> differ = [];
+		foreach (string path in paths.Order(StringComparer.Ordinal))
+		{
+			string file = Path.Combine(worktree, path);
+			if (!github.TryGetValue(path, out string? id) || new FileInfo(file).LinkTarget is not null || !File.Exists(file)
+				|| !Matches(await File.ReadAllBytesAsync(file, cancellationToken).ConfigureAwait(false), id))
+			{
+				differ.Add(path);
+			}
+		}
+
+		return differ;
+	}
+
+	// The script the baseline runs.
+	private const string SteeringScript = "factory/checks.sh";
 
 	private static Outcome<TestBaseline> NuGetConfigsAbove(List<string> found)
 	{

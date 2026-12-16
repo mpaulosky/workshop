@@ -18,7 +18,8 @@ namespace Workshop.Gates;
 public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 {
 	/// <inheritdoc />
-	public async Task<Outcome<BranchChanges>> ReadAsync(string worktree, CancellationToken cancellationToken)
+	public async Task<Outcome<BranchChanges>> ReadAsync(
+		string worktree, string main, CancellationToken cancellationToken)
 	{
 		CommandResult status = await GitAsync(worktree, ["status", "--porcelain"], cancellationToken).ConfigureAwait(false);
 		if (status.ExitCode != 0)
@@ -34,7 +35,7 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 
 		// The three-dot diff compares with where the branch left main, so a main that moved on adds nothing to it.
 		CommandResult diff = await GitAsync(
-			worktree, ["diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"], cancellationToken)
+			worktree, ["diff", "-z", "--name-status", "--no-renames", $"{main}...HEAD"], cancellationToken)
 			.ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
@@ -44,7 +45,7 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		// No context lines, so every line after a hunk's header is one it removes or adds.
 		CommandResult lines = await GitAsync(
 			worktree,
-			["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "origin/main...HEAD", "--", "*.cs", "*.razor"],
+			["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", $"{main}...HEAD", "--", "*.cs", "*.razor"],
 			cancellationToken).ConfigureAwait(false);
 		if (lines.ExitCode != 0)
 		{
@@ -53,14 +54,14 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 
 		// Replace refs ignored, as the gate reads build files from this commit's own tree.
 		CommandResult mergeBase = await GitAsync(
-			worktree, ["--no-replace-objects", "merge-base", "origin/main", "HEAD"], cancellationToken).ConfigureAwait(false);
+			worktree, ["--no-replace-objects", "merge-base", main, "HEAD"], cancellationToken).ConfigureAwait(false);
 		if (mergeBase.ExitCode != 0)
 		{
 			return Failed(mergeBase);
 		}
 
 		CommandResult commits = await GitAsync(
-			worktree, ["rev-list", "--reverse", "--no-merges", "origin/main..HEAD"], cancellationToken).ConfigureAwait(false);
+			worktree, ["rev-list", "--reverse", "--no-merges", $"{main}..HEAD"], cancellationToken).ConfigureAwait(false);
 		if (commits.ExitCode != 0)
 		{
 			return Failed(commits);

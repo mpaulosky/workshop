@@ -118,7 +118,7 @@ public sealed class ShootCliTests : IDisposable
 	{
 		// Arrange
 		Directory.CreateDirectory(Worktree);
-		_branches.ReadAsync(Worktree, Arg.Any<CancellationToken>())
+		_branches.ReadAsync(Worktree, "origin/main", Arg.Any<CancellationToken>())
 			.Returns(Outcome<BranchChanges>.Fail("Git.Failed", "fatal: bad revision"));
 
 		// Act
@@ -361,7 +361,7 @@ public sealed class ShootCliTests : IDisposable
 	// The worktree's branch, with its changed files written as git diff -z --name-status prints them.
 	private void Diff(string nameStatus)
 	{
-		_branches.ReadAsync(Worktree, Arg.Any<CancellationToken>())
+		_branches.ReadAsync(Worktree, "origin/main", Arg.Any<CancellationToken>())
 			.Returns(Outcome<BranchChanges>.Ok(new BranchChanges(
 				"c7695bfe075a996eb6059c6d2713d42fcef2bf2e",
 				"3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6",

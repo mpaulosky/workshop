@@ -17,12 +17,14 @@ namespace Workshop.Tests.Unit.Gates;
 public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 {
 	private const string Repo = "owner/app";
-	private const string CommitQuery = ".sha + \" \" + .commit.tree.sha";
+	private const string CommitQuery = ".commit.sha + \" \" + .commit.commit.tree.sha";
 	private const string TreeQuery = ".tree[] | .type + \" \" + .sha + \" \" + .path";
 	private const string Tree = "1111111111111111111111111111111111111111";
 	private const string ConfigTree = "2222222222222222222222222222222222222222";
 	private const string NuGetBlob = "3333333333333333333333333333333333333333";
 	private const string ToolsBlob = "4444444444444444444444444444444444444444";
+	private const string FactoryTree = "7777777777777777777777777777777777777777";
+	private const string ChecksBlob = "8888888888888888888888888888888888888888";
 
 	private readonly TempDirectory _folder = new();
 	private readonly ProcessCommandRunner _git = new("git");
@@ -72,6 +74,7 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 			["nuget.config"] = NuGetBlob,
 			["a b.md"] = "5555555555555555555555555555555555555555",
 			[".config/dotnet-tools.json"] = ToolsBlob,
+			["factory/checks.sh"] = ChecksBlob,
 		});
 		_gh.Calls.Should().OnlyContain(call => call.StartsWith($"api repos/{Repo}/", StringComparison.Ordinal));
 	}
@@ -113,7 +116,7 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 	public async Task ReadAsync_GitHubUnreachable_FailsWithOriginUnverifiedSayingSo()
 	{
 		// Arrange
-		_gh.Fail($"api repos/{Repo}/commits/main --jq {CommitQuery}", "error connecting to api.github.com");
+		_gh.Fail($"api repos/{Repo}/branches/main --jq {CommitQuery}", "error connecting to api.github.com");
 
 		// Act
 		Outcome<OriginMain> outcome = await ReadAsync();
@@ -144,7 +147,7 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 	public async Task ReadAsync_GitHubsAnswerUnexpected_FailsWithOriginUnverified(string answer)
 	{
 		// Arrange
-		_gh.Answer($"api repos/{Repo}/commits/main --jq {CommitQuery}", answer);
+		_gh.Answer($"api repos/{Repo}/branches/main --jq {CommitQuery}", answer);
 
 		// Act
 		Outcome<OriginMain> outcome = await ReadAsync();
@@ -178,11 +181,14 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 	// GitHub's main is this commit, with a nuget.config and a .config folder holding a tool manifest at its root.
 	private void GitHubMain(string commit)
 	{
-		_gh.Answer($"api repos/{Repo}/commits/main --jq {CommitQuery}", $"{commit} {Tree}\n");
+		_gh.Answer($"api repos/{Repo}/branches/main --jq {CommitQuery}", $"{commit} {Tree}\n");
 		_gh.Answer(
 			$"api repos/{Repo}/git/trees/{Tree} --jq {TreeQuery}",
 			$"blob {NuGetBlob} nuget.config\ntree {ConfigTree} .config\n"
-				+ "blob 5555555555555555555555555555555555555555 a b.md\n");
+				+ $"blob 5555555555555555555555555555555555555555 a b.md\ntree {FactoryTree} factory\n");
+		_gh.Answer(
+			$"api repos/{Repo}/git/trees/{FactoryTree} --jq {TreeQuery}",
+			$"blob {ChecksBlob} checks.sh\nblob 9999999999999999999999999999999999999999 config.json\n");
 		_gh.Answer(
 			$"api repos/{Repo}/git/trees/{ConfigTree} --jq {TreeQuery}",
 			$"blob {ToolsBlob} dotnet-tools.json\nblob 6666666666666666666666666666666666666666 other.json\n");

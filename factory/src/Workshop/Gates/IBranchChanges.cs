@@ -18,7 +18,11 @@ public interface IBranchChanges
 	///   Reads <paramref name="worktree" />'s branch once.
 	/// </summary>
 	/// <param name="worktree">The worktree to read.</param>
+	/// <param name="main">
+	///   The <c>main</c> to compare the branch with: <c>origin/main</c>, or the commit the Gate checked GitHub's
+	///   <c>main</c> is, so a ref moved after that check changes nothing.
+	/// </param>
 	/// <param name="cancellationToken">Stops the read.</param>
 	/// <returns>The branch's changes, or <c>Git.Failed</c> with git's error when a git command fails.</returns>
-	Task<Outcome<BranchChanges>> ReadAsync(string worktree, CancellationToken cancellationToken);
+	Task<Outcome<BranchChanges>> ReadAsync(string worktree, string main, CancellationToken cancellationToken);
 }

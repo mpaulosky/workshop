@@ -178,7 +178,8 @@ visual snapshots.
 - Sandboxed commands can also rewrite the checkout's `.git`, so before it judges a job or counts the baseline the gate
   checks `origin/main` against `main` on GitHub, the repository `factory/config.json`'s `repository` names. It refuses
   with `Gate.OriginMismatch` when they differ, and with `Gate.OriginUnverified` when it can't ask: no job is judged
-  offline, since none could be pushed anyway.
+  offline, since none could be pushed anyway. It then judges the commit it checked, and the baseline refuses a checkout
+  whose root build files or `checks.sh` aren't GitHub's blobs.
 - `checks.sh` records each step's outcome and time and each test project's TRX report, and as it exits writes
   `TestResults/summary.md` with `factory/bin/summary.cs`, whatever the outcome and without changing its exit code. CI
   shows that summary on the run's page, so CI stays one job running `checks.sh` and still shows each step's result.
