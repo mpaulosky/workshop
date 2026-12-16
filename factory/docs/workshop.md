@@ -171,6 +171,10 @@ visual snapshots.
   doesn't cost a job a Round. The gate lists it in `gate.json` as `flakyTests`, for a person to fix. A test that fails
   again fails the checks as before.
 - `checks.sh` never rewrites files: no `--fix`, no snapshot accept.
+- A build reads files above the folder it runs in, which no diff shows, so the gate refuses a job with
+  `Gate.BuildFileAbove` while one could change its checks. Inside the repository, where sandboxed commands can write,
+  a build file counts unless its bytes are the job's merge base's; above it, unless the person names it in
+  `WORKSHOP_TRUSTED_BUILD_FILES`.
 - `checks.sh` records each step's outcome and time and each test project's TRX report, and as it exits writes
   `TestResults/summary.md` with `factory/bin/summary.cs`, whatever the outcome and without changing its exit code. CI
   shows that summary on the run's page, so CI stays one job running `checks.sh` and still shows each step's result.

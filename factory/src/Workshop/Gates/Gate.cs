@@ -8,7 +8,8 @@
 // =============================================
 
 using System.Globalization;
-using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 using Workshop.Config;
@@ -267,7 +268,8 @@ public sealed partial class Gate(
 				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.");
 		}
 
-		if (await FindBuildFilesAboveAsync(worktree, cancellationToken).ConfigureAwait(false) is { Count: > 0 } before)
+		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, cancellationToken).ConfigureAwait(false)
+			is { Count: > 0 } before)
 		{
 			return BuildFilesAbove(before);
 		}
@@ -312,7 +314,8 @@ public sealed partial class Gate(
 		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
 		CommandResult checkRun = await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false);
 		// One planted while the checks ran was read by them, so the run can't be judged.
-		if (await FindBuildFilesAboveAsync(worktree, cancellationToken).ConfigureAwait(false) is { Count: > 0 } after)
+		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, cancellationToken).ConfigureAwait(false)
+			is { Count: > 0 } after)
 		{
 			return BuildFilesAbove(after);
 		}
@@ -475,30 +478,22 @@ public sealed partial class Gate(
 	}
 
 	// The build files above a job's worktree that a build in it would read and no diff shows. Inside the repository
-	// (.worktrees and the checkout's root, where sandboxed commands can write) one counts unless git tracks it
-	// unchanged there; above it, unless the person trusts it. A name the worktree's own root has is left alone, as the
-	// search for it stops there; nuget.config never is, as NuGet merges every one, nor a tool manifest unless the
-	// worktree's own is the root. A folder that can't be read is listed, since it could hold one.
-	private async Task<List<string>> FindBuildFilesAboveAsync(string worktree, CancellationToken cancellationToken)
+	// (.worktrees and the checkout's root, where sandboxed commands can write, the checkout's .git included) one counts
+	// unless its bytes are the blob the job's merge base holds at that path; above it, unless the person trusts it.
+	// Every name counts in every folder, even one the worktree has too: its own can import the one above. A folder
+	// that can't be read is listed, since it could hold one.
+	private async Task<List<string>> FindBuildFilesAboveAsync(
+		string worktree, string mergeBase, CancellationToken cancellationToken)
 	{
 		string root = Path.GetFullPath(folders.RepositoryRoot);
-		string full = Path.GetFullPath(worktree);
-		HashSet<string> searched = new(MergedNames, StringComparer.OrdinalIgnoreCase);
-		searched.UnionWith(Stubs.Select(stub => stub.Name)
-			.Where(name => !MergedNames.Contains(name) && !File.Exists(Path.Combine(full, name))));
-		if (IsRootManifest(Path.Combine(full, "dotnet-tools.json"))
-			|| IsRootManifest(Path.Combine(full, ".config", "dotnet-tools.json")))
-		{
-			searched.Remove("dotnet-tools.json");
-		}
-
 		List<string> found = [];
+		string full = Path.GetFullPath(worktree);
 		for (DirectoryInfo? above = Directory.GetParent(full); above is not null; above = above.Parent)
 		{
 			List<string> files;
 			try
 			{
-				files = BuildFilesIn(above, searched);
+				files = BuildFilesIn(above);
 			}
 			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 			{
@@ -511,7 +506,7 @@ public sealed partial class Gate(
 			foreach (string file in files)
 			{
 				bool allowed = inside
-					? await TrackedUnchangedAsync(root, file, cancellationToken).ConfigureAwait(false)
+					? await IsAtMergeBaseAsync(root, mergeBase, file, cancellationToken).ConfigureAwait(false)
 					: _trusted.Contains(file, StringComparer.Ordinal);
 				if (!allowed)
 				{
@@ -523,14 +518,16 @@ public sealed partial class Gate(
 		return found;
 	}
 
-	private static readonly string[] MergedNames = ["nuget.config", "dotnet-tools.json"];
+	// What MSBuild, the SDK, NuGet, dotnet tool restore, pnpm and the analyzers' .editorconfig read on the way up.
+	private static readonly HashSet<string> BuildFileNames = new(
+		Stubs.Select(stub => stub.Name).Append("nuget.config").Append(".editorconfig"), StringComparer.OrdinalIgnoreCase);
 
-	// The searched names in this folder, and a tool manifest in its .config folder, which dotnet tool restore reads too.
-	private static List<string> BuildFilesIn(DirectoryInfo folder, HashSet<string> searched)
+	// The build files in this folder, and a tool manifest in its .config folder, which dotnet tool restore reads too.
+	private static List<string> BuildFilesIn(DirectoryInfo folder)
 	{
-		IEnumerable<FileInfo> files = folder.EnumerateFiles().Where(file => searched.Contains(file.Name));
+		IEnumerable<FileInfo> files = folder.EnumerateFiles().Where(file => BuildFileNames.Contains(file.Name));
 		DirectoryInfo config = new(Path.Combine(folder.FullName, ".config"));
-		if (searched.Contains("dotnet-tools.json") && config.Exists)
+		if (config.Exists)
 		{
 			files = files.Concat(config.EnumerateFiles()
 				.Where(file => file.Name.Equals("dotnet-tools.json", StringComparison.OrdinalIgnoreCase)));
@@ -539,40 +536,60 @@ public sealed partial class Gate(
 		return [.. files.Select(file => file.FullName).Order(StringComparer.Ordinal)];
 	}
 
-	private static bool IsRootManifest(string path)
+	// Whether the file's bytes are the blob at that path in the merge base. Only the commit's own tree is read, with
+	// replace refs ignored: no index, filter or file monitor in the checkout's .git, which sandboxed commands can
+	// change, has a say. A path the merge base doesn't hold, or a failure, says it isn't.
+	private async Task<bool> IsAtMergeBaseAsync(
+		string root, string mergeBase, string file, CancellationToken cancellationToken)
 	{
-		try
-		{
-			using JsonDocument manifest = JsonDocument.Parse(File.ReadAllText(path));
-			return manifest.RootElement.ValueKind == JsonValueKind.Object
-				&& manifest.RootElement.TryGetProperty("isRoot", out JsonElement isRoot)
-				&& isRoot.ValueKind == JsonValueKind.True;
-		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+		if (mergeBase.Length == 0)
 		{
 			return false;
 		}
+
+		string path = Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
+		CommandResult blob = await GitAsync(
+				root, ["--no-replace-objects", "rev-parse", "--verify", "--quiet", $"{mergeBase}:{path}"], cancellationToken)
+			.ConfigureAwait(false);
+		string expected = blob.Output.Trim();
+		if (blob.ExitCode != 0 || expected.Length is not (40 or 64))
+		{
+			return false;
+		}
+
+		byte[] content;
+		try
+		{
+			content = await File.ReadAllBytesAsync(file, cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return false;
+		}
+
+		return string.Equals(BlobId(content, expected.Length), expected, StringComparison.OrdinalIgnoreCase);
 	}
 
-	// Whether git tracks the file unchanged in the main checkout: anything it prints, untracked, ignored or modified,
-	// or a failure, says it doesn't.
-	private async Task<bool> TrackedUnchangedAsync(string root, string file, CancellationToken cancellationToken)
+	// git's id for a blob with these bytes: SHA-1, or SHA-256 in a repository that uses it, of "blob <size>\0" and them.
+	private static string BlobId(byte[] content, int idLength)
 	{
-		CommandResult status = await GitAsync(
-				root,
-				["status", "--porcelain", "--ignored", "--untracked-files=all", "--", Path.GetRelativePath(root, file)],
-				cancellationToken)
-			.ConfigureAwait(false);
-		return status.ExitCode == 0 && status.Output.Trim().Length == 0;
+		byte[] header = Encoding.ASCII.GetBytes(
+			string.Create(CultureInfo.InvariantCulture, $"blob {content.Length}\0"));
+		byte[] whole = [.. header, .. content];
+#pragma warning disable CA5350 // git names objects by SHA-1; this matches its id, it doesn't secure anything.
+		byte[] hash = idLength == 64 ? SHA256.HashData(whole) : SHA1.HashData(whole);
+#pragma warning restore CA5350
+		return Convert.ToHexStringLower(hash);
 	}
 
 	private static Outcome<GateResult> BuildFilesAbove(List<string> found)
 	{
 		return Outcome<GateResult>.Fail(
 			"Gate.BuildFileAbove",
-			$"A build in the job's worktree would read these, which no diff shows: {string.Join(", ", found)}. Delete "
-				+ "each, or commit it to the repository; one above the repository that you keep can be named in "
-				+ $"{TrustedBuildFiles.Variable} instead. Then gate again.");
+			$"A build in the job's worktree would read these, which no diff shows: {string.Join(", ", found)}. Inside "
+				+ "the repository, delete each, or restore it to the job's merge base (pull main when the checkout is "
+				+ $"behind); one above the repository that you keep can be named in {TrustedBuildFiles.Variable} "
+				+ "instead. Then gate again.");
 	}
 
 	// Removes the worktree, even a locked one, then its folder with the stubs and what git left, and git's record of
