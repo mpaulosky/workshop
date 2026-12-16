@@ -398,7 +398,9 @@ public sealed class JobFolder
 	/// <summary>
 	///   Reads what the job's agents cost.
 	/// </summary>
-	/// <returns>The cost, or <c>JobFile.Missing</c> before <c>cost.cs</c> runs, or <c>JobFile.Unreadable</c>.</returns>
+	/// <returns>
+	///   The cost, or <c>JobFile.Missing</c> before its merge or <c>cost.cs</c> wrote it, or <c>JobFile.Unreadable</c>.
+	/// </returns>
 	public Outcome<JobCost> ReadCost()
 	{
 		return JobJson.Read(CostPath, WorkshopJson.Default.JobCost);
