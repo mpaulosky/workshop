@@ -63,6 +63,7 @@ feedback to an escalated job, or files a new issue.
 | Tests | `factory/tests/Workshop.Tests.Unit/` | xUnit v3 tests for the scripts, the same in every repository |
 | Repository tests | `factory/tests/Workshop.Tests.Repository/` | This repository's config, agents, skills and hooks |
 | Main-checkout hook | `.claude/hooks/main-checkout.py` | Refuses a Bash command that would change a main checkout; see below |
+| Temporary-space hook | `.claude/hooks/temp-space.py` | Warns when the temporary folder is nearly full; see below |
 
 The scripts are C# file-based apps (`dotnet run --no-launch-profile factory/bin/job.cs -- <args>`), so the Workshop
 needs only the .NET SDK, `gh` and pnpm, which the app needs anyway. Every run of one passes `--no-launch-profile`, so a
@@ -76,6 +77,10 @@ run in a worktree. `apply.sh` merges its entry into a repository's `.claude/sett
 `/workshop` keeps its own main checkout up to date with `WORKSHOP_PULL=1 git pull --ff-only`: that prefix lets a pull,
 and only a pull, run. The hook guards against a slip, not an adversary, and needs `python3`. Claude Code runs it from
 the project's own `.claude/hooks`, which its sandbox keeps sandboxed commands from writing.
+
+When `$TMPDIR` or `/tmp` has under 2 GB free, command output starts to disappear without a word. The temporary-space
+hook checks at session start and before each Bash call, and shows the person a warning naming the folder and its
+largest entries, for them to choose what to delete. It only warns: it never deletes or blocks a call.
 
 ## Models and routing
 

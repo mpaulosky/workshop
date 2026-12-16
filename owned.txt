@@ -29,6 +29,7 @@ factory/labels.tsv
 .github/scripts/
 .github/hooks/pre-push
 .claude/hooks/main-checkout.py
+.claude/hooks/temp-space.py
 .claude/agents/workshop-approver.md
 .claude/agents/workshop-builder.md
 .claude/agents/workshop-intake.md
