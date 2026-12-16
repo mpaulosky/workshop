@@ -76,8 +76,8 @@ last thing the person reads is what they're asked. Their answer counts only from
   protected changes, a manual job the approver approved), changes when a finding needs code, a go-ahead with a follow-up
   issue for review findings the spec forbids fixing when the gate passed and they can wait, a drop when the issue is
   replaced or no longer wanted.
-- **A dirty or diverged main checkout** (step 0.1, or a `git pull --ff-only` that fails): what's in the way: the
-  branch, the files `git status --porcelain` lists, leaving out the empty untracked ones, and the commits
+- **A dirty or diverged main checkout** (step 0.1, or a `WORKSHOP_PULL=1 git pull --ff-only` that fails): what's in
+  the way: the branch, the files `git status --porcelain` lists, leaving out the empty untracked ones, and the commits
   `git log --oneline origin/main..HEAD` and `HEAD..origin/main` list. Then the options:
   - the person resets to `origin/main` themselves (`git switch main && git reset --hard origin/main`), losing the
     changes and commits listed. Never run it yourself;
@@ -96,10 +96,12 @@ last thing the person reads is what they're asked. Their answer counts only from
 1. The branch must be `main`, and `git status --porcelain --untracked-files=all` may list only untracked files that are
    empty or links to `/dev/null`, a sandbox's placeholders; otherwise stop and ask the person about the checkout
    ([Ask the person](#ask-the-person)).
-2. `git fetch origin main`, then `git pull --ff-only`; when the pull fails, the checkout has diverged: stop and ask, as
-   in step 0.1. Then `dotnet run --no-launch-profile factory/bin/clean.cs`, which removes what merged
-   pull requests left behind, including ones a person merged. It deletes only what GitHub says merged; a `KEPT` line
-   isn't a failure, and you never delete a kept branch or worktree yourself.
+2. `git fetch origin main`, then `WORKSHOP_PULL=1 git pull --ff-only`; when the pull fails, the checkout has diverged:
+   stop and ask, as in step 0.1. The prefix is how the main-checkout hook, which refuses a pull into a main checkout,
+   tells `/workshop`'s own pulls apart; write it on each one. Then `dotnet run --no-launch-profile
+   factory/bin/clean.cs`, which removes what merged pull requests left behind, including ones a person merged. It
+   deletes only what GitHub says merged; a `KEPT` line isn't a failure, and you never delete a kept branch or worktree
+   yourself.
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
    It counts `origin/main` with its own `checks.sh`, in a temporary worktree outside the repository, so the main
@@ -186,8 +188,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
 ### 5. Gate and push (stage Gate)
 
-1. Bring in `main`, which another job's merge may have moved: `git fetch origin main`, `git pull --ff-only`, refresh
-   the baseline as in step 0, then `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict:
+1. Bring in `main`, which another job's merge may have moved: `git fetch origin main`,
+   `WORKSHOP_PULL=1 git pull --ff-only`, refresh the baseline as in step 0, then
+   `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict:
    `git -C .worktrees/<n> merge --abort`, then `job.cs move <n> build --conflict --note "conflicts with main"` and go
    to step 4, telling the builder to merge `origin/main` and resolve it. `--conflict` keeps the job's Round, since
    `main` moved under it. When that move is refused with `Job.ConflictsExhausted`, `job.cs move <n> escalated --note
@@ -297,8 +300,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    Then stop and ask the person ([Ask the person](#ask-the-person)), with the pull request's head written into the
    go-ahead.
 4. `approve`:
-   1. Bring the branch up to date: `git fetch origin main`, `git pull --ff-only` (when it fails, stop and ask, as in
-      step 0.1), refresh the baseline as in step 0, then
+   1. Bring the branch up to date: `git fetch origin main`, `WORKSHOP_PULL=1 git pull --ff-only` (when it fails, stop
+      and ask, as in step 0.1), refresh the baseline as in step 0, then
       `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict: `git -C .worktrees/<n> merge --abort`, then
       `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1 (escalate on
       `Job.ConflictsExhausted`).
@@ -334,7 +337,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
       If it exits 1, or the Release run failed (`gh run list --branch main --limit 3`), say so in the report and stop
       after this step.
-      Then `git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and
+      Then `WORKSHOP_PULL=1 git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and
       `gate.cs --baseline`. When the approver's `followUps` isn't empty, file one issue for the job, titled
       `chore(<scope>): Follow-ups from #<n>` with the job's scope, its body a checklist with one item per follow-up,
       and naming the job's issue and pull request. File it without the `workshop` label, for a person to triage,
@@ -363,7 +366,7 @@ against `concurrency` while it's active.
 
 `/workshop manual <n>`:
 
-1. Step 0.1, then `git fetch origin main` and `git pull --ff-only`.
+1. Step 0.1, then `git fetch origin main` and `WORKSHOP_PULL=1 git pull --ff-only`.
 2. Read the issue's title (`gh api repos/{owner}/{repo}/issues/<n>`), then `job.cs new <n> "<title>" --manual`. On
    `Job.AlreadyExists`, stop and tell the person where its job is (`job.cs show <n>`): an issue gets one job, ever.
 3. Run step 2 (Intake) and step 3 (Spec) as for any job, adding the line `This is a manual job.` after `</issue>` in

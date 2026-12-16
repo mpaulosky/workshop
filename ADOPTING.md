@@ -11,8 +11,8 @@ C# file-based apps, so they need the .NET SDK whatever else the repository build
 
 ## 1. What you need
 
-- Claude Code, `git`, `jq`, the .NET SDK the target's `global.json` names, and `gh` signed in with write access to the
-  target.
+- Claude Code, `git`, `jq`, `python3`, the .NET SDK the target's `global.json` names, and `gh` signed in with write
+  access to the target.
 - Admin access to the target on GitHub, for its labels, merge settings, ruleset and CodeQL setting.
 - No build file above the target's checkout that you don't mean every job to read. The gate refuses a job over a
   `nuget.config`, `Directory.Build.props`, `global.json` or similar there; to keep one, such as a `nuget.config` beside

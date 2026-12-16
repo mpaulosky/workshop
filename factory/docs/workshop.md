@@ -62,11 +62,19 @@ feedback to an escalated job, or files a new issue.
 | Config | `factory/config.json` | Concurrency, rounds, labels, routing, protected paths, human paths, ports, prices |
 | Tests | `factory/tests/Workshop.Tests.Unit/` | xUnit v3 tests for the scripts, the same in every repository |
 | Repository tests | `factory/tests/Workshop.Tests.Repository/` | This repository's config, agents, skills and hooks |
+| Main-checkout hook | `.claude/hooks/main-checkout.py` | Refuses a Bash command that would change a main checkout; see below |
 
 The scripts are C# file-based apps (`dotnet run --no-launch-profile factory/bin/job.cs -- <args>`), so the Workshop
 needs only the .NET SDK, `gh` and pnpm, which the app needs anyway. Every run of one passes `--no-launch-profile`, so a
 launch profile beside it, which sandboxed commands can write, can't set its environment; the Workshop repository's own
 tests fail on a run written without it.
+
+Other sessions may be working in a repository's main checkout, so a session changes a repository only in a worktree of
+it. The main-checkout hook, a `PreToolUse` hook on Bash, refuses `git pull`, `checkout`, `switch`, `commit`, `merge`,
+`reset`, `rebase`, `stash` and `cherry-pick` where git's `--git-dir` and `--git-common-dir` are the same, and lets them
+run in a worktree. `apply.sh` merges its entry into a repository's `.claude/settings.json`, keeping the rest.
+`/workshop` keeps its own main checkout up to date with `WORKSHOP_PULL=1 git pull --ff-only`: that prefix lets a pull,
+and only a pull, run. The hook guards against a slip, not an adversary, and needs `python3`.
 
 ## Models and routing
 
