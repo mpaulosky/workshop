@@ -890,7 +890,7 @@ equals "target.sh calls no gh on the target's repository" "" "$(cat "$work/gh.lo
 refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
 	"$source_dir/tests/target.sh" "acme/Demo; rm -rf ~"
 
-# --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
+# --- Launch profiles: every factory/bin script runs without one --------------------------------------------------
 
 # dotnet run gives a script the environment variables of a launch profile beside it, which a sandboxed command can
 # write, so every run of a factory/bin script, written anywhere the Workshop ships or an agent reads, turns them off.
@@ -905,18 +905,23 @@ launch_profile_runs() {
 		}')
 }
 equals "runs every factory/bin script with --no-launch-profile" "" "$(launch_profile_runs "$source_dir")"
-fixture="$(mktemp -d)"
-git -C "$fixture" init -q
+profiles="$(mktemp -d)"
+git -C "$profiles" init -q
 # shellcheck disable=SC2016 # the file's text, written as it is
-printf 'Run `dotnet run factory/bin/shoot.cs -- 1`, or\n`dotnet run --no-build\n  factory/bin/job.cs`.\n' >"$fixture/a.md"
+printf 'Run `dotnet run factory/bin/shoot.cs -- 1`, or\n`dotnet run --no-build\n  factory/bin/job.cs`.\n' >"$profiles/a.md"
 # shellcheck disable=SC2016 # the file's text, written as it is
-printf 'dotnet run --no-launch-profile factory/bin/gate.cs\n"$(dotnet run "$summary_app")"\n' >"$fixture/b.sh"
-mkdir -p "$fixture/docs/blogs" && printf 'dotnet run factory/bin/job.cs\n' >"$fixture/docs/blogs/old.md"
-git -C "$fixture" add -A
-equals "finds a run of a factory/bin script without --no-launch-profile, wrapped or held in a variable" \
-	"a.md: dotnet run factory/bin/shoot.cs"$'\n'"a.md: dotnet run --no-build factory/bin/job.cs"$'\n'"b.sh: dotnet run \$summary_app" \
-	"$(launch_profile_runs "$fixture")"
-rm -rf "$fixture"
+printf 'dotnet run --no-launch-profile factory/bin/gate.cs\n"$(dotnet run "$summary_app")"\n' >"$profiles/b.sh"
+printf 'dotnet run -c Release factory/bin/job.cs\ndotnet factory/bin/gate.cs\ndotnet run -c Release --no-launch-profile factory/bin/route.cs\n' \
+	>"$profiles/c.sh"
+mkdir -p "$profiles/docs/blogs" && printf 'dotnet run factory/bin/job.cs\n' >"$profiles/docs/blogs/old.md"
+git -C "$profiles" add -A
+equals "finds a run of a factory/bin script without --no-launch-profile, wrapped, after an option's value, in a variable or run as dotnet <file>" \
+	"a.md: dotnet run factory/bin/shoot.cs"$'\n'"a.md: dotnet run --no-build factory/bin/job.cs"$'\n'"b.sh: dotnet run \$summary_app"$'\n'"c.sh: dotnet run -c Release factory/bin/job.cs"$'\n'"c.sh: dotnet factory/bin/gate.cs" \
+	"$(launch_profile_runs "$profiles")"
+rm -rf "$profiles"
+
+# --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
+
 
 if [[ "$full" == true ]]; then
 	dir="$work/full"
