@@ -103,6 +103,8 @@ needs a test the kind forbids adding or changing, an existing test the spec does
 may change", or a proof for a criterion the spec marks `unproven by the tests this job may touch`. Say in `problem`
 which line of the spec forbids it. The orchestrator then sends those findings to a person instead of back to the
 builder. The mark never changes a finding's grade, and one the builder could fix within the spec stays `false`.
+A gap `build.md` lists under `## Gaps the spec leaves open` is still a finding: check the spec line it names, and mark
+it `true` only when that line does forbid the fix.
 
 Before you answer, read each `advisory` finding again. One whose `problem` says a test would still pass with the
 behavior broken, that a criterion or a guard goes unproven, or that code which runs does the wrong thing, is `critical`:

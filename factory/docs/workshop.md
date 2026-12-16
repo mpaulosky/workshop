@@ -224,7 +224,10 @@ Every job is built test-first, and the gate and reviewers check that it was.
 
 1. The spec names, for each acceptance criterion, the test that proves it (project, class and method name).
 2. The builder writes those tests first and commits them on their own (`test(<scope>): ...`), runs them, and records in
-   `build.md` that they fail, with the failure output. Then it writes the code that makes them pass.
+   `build.md` that they fail, with the failure output. Then it writes the code that makes them pass. Each test must
+   fail for its criterion's `Fails if:` change; one that still passes, for that change or a variant the builder finds,
+   is strengthened in the same round, not left as a note for the reviewers. A gap the spec doesn't let it close goes
+   under `## Gaps the spec leaves open` with the spec's line, which the code reviewer checks.
 3. The gate checks the commit order: in a `feature`, `change` or `fix` job, a first code change with no test commit
    before it fails the gate.
 4. The gate fails when line coverage of the files the job changed is under 80%. `checks.sh` merges the coverage with

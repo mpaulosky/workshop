@@ -254,7 +254,9 @@ public sealed partial class AgentFilesTests
 		// Assert
 		text.Should().Contain("\"specForbidsFix\": false")
 			.And.Contain("Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let")
-			.And.Contain("The mark never changes a finding's grade");
+			.And.Contain("The mark never changes a finding's grade")
+			.And.Contain("A gap `build.md` lists under `## Gaps the spec leaves open` is still a finding")
+			.And.Contain("mark it `true` only when that line does forbid the fix");
 	}
 
 	[Theory]
