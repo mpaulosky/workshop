@@ -113,7 +113,9 @@ public sealed class DoctorTests : IDisposable
 	public async Task ExamineAsync_NoRepository_IsMissingSayingTheGateRefusesEveryJob()
 	{
 		// Arrange
-		Write("factory/config.json", ConfigJson.Replace("\"repository\": \"owner/app\",", string.Empty, StringComparison.Ordinal));
+		Write(
+			"factory/config.json",
+			ConfigJson.Replace("\"repository\": \"owner/app\",", string.Empty, StringComparison.Ordinal));
 
 		// Act
 		DoctorFinding finding = Finding(await Examine(), "repository");

@@ -102,7 +102,8 @@ last thing the person reads is what they're asked. Their answer counts only from
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
    It counts `origin/main` with its own `checks.sh`, in a temporary worktree outside the repository, so the main
    checkout's state never stops it. On `Gate.ChecksFailed`, `main` fails its own checks (`main-tests.log` has why);
-   on `Gate.GitFailed`, git couldn't read or check out `origin/main`; and on `Gate.BuildFileAbove`, a `nuget.config`
+   on `Gate.GitFailed`, git couldn't read or check out `origin/main`; on `Gate.OriginMismatch` or
+   `Gate.OriginUnverified`, as step 5.2 says for a job; and on `Gate.BuildFileAbove`, a `nuget.config`
    someone left in a folder above the temporary one would change what it restores. Stop and tell the person, naming the
    files; never delete one yourself.
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
@@ -192,7 +193,10 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass.
    Refused with `Gate.BuildFileAbove`, a build file above the worktree that no diff shows would change the build: stop
    and tell the person, naming the files. Never delete, commit or move one yourself, nor set
-   `WORKSHOP_TRUSTED_BUILD_FILES`: trusting one is the person's call.
+   `WORKSHOP_TRUSTED_BUILD_FILES`: trusting one is the person's call. Refused with `Gate.OriginMismatch`, the local
+   `origin/main` isn't GitHub's `main`: run `git fetch origin main` once and gate again; if it's still refused, stop
+   and tell the person, as something changed the checkout's `.git`. Refused with `Gate.OriginUnverified`, GitHub
+   couldn't be asked, or `factory/config.json` names no `repository`: stop and tell the person, quoting the message.
 3. `FAIL`: `job.cs move <n> build --note "gate failed: <codes>"`, with `<codes>` the codes of `gate.json`'s failures,
    separated by commas (such as `Gate.ChecksFailed, Gate.LongLine`), and go to step 4 with those failures. When that
    move is refused with `Job.RoundsExhausted`, `job.cs move <n> escalated --note "gate still failing after the last

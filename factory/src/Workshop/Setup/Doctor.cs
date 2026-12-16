@@ -98,6 +98,11 @@ public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, IC
 			: Ok("config", "factory/config.json is valid"));
 		if (config is not null)
 		{
+			findings.Add(config.Repository is { } repository
+				? Ok("repository", $"the Gate checks origin/main against {repository}'s main on GitHub")
+				: Missing("repository", "the Gate refuses every job, as it can't check origin/main against GitHub",
+					"Add \"repository\": \"<owner>/<name>\" to factory/config.json, or run apply.sh again, which writes it "
+					+ "from the origin."));
 			findings.Add(config.HumanPaths.Count > 0
 				? Ok("humanPaths", "lists " + Count(config.HumanPaths.Count, "path") + " whose change a person decides on")
 				: Missing("humanPaths", "no file's change escalates a job to a person",

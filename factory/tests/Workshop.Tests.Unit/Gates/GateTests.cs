@@ -210,7 +210,8 @@ public sealed class GateTests : IDisposable
 		Commit("c1", "src/UI/Program.cs\0src/UI/Components/Pager.cs");
 		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Components/Pager.cs", [1, 1]));
 		Gate gate = new(
-			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin, uiPaths: ["src/UI/Components/**"]);
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin,
+			uiPaths: ["src/UI/Components/**"]);
 
 		// Act
 		Outcome<GateRun> outcome = await gate.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
@@ -1787,7 +1788,8 @@ public sealed class GateTests : IDisposable
 	private Gate WithSettings(GateSettings settings)
 	{
 		return new Gate(
-			_git, _branches, _checks, ["factory/**", "global.json"], ["src/UI/Security/**"], _folders, new FixedTime(FixedTime.Noon), _origin, settings);
+			_git, _branches, _checks, ["factory/**", "global.json"], ["src/UI/Security/**"], _folders,
+			new FixedTime(FixedTime.Noon), _origin, settings);
 	}
 
 	private Task<Outcome<GateRun>> GateAsync(bool merge = false, bool push = false)

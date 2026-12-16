@@ -62,7 +62,9 @@ public sealed class GateCliTests : IDisposable
 			[]);
 		branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<BranchChanges>.Ok(changes));
 		return new GateCli(
-			new Gate(_git, branches, _checks, ["factory/**"], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _origin),
+			new Gate(
+				_git, branches, _checks, ["factory/**"], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon),
+				_origin),
 			_output,
 			_error);
 	}

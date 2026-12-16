@@ -50,6 +50,7 @@ Gate gate = new(
 	settings?.HumanPaths ?? [],
 	new JobFolders(rootPath),
 	TimeProvider.System,
+	new GitHubOriginCheck(git, new ProcessCommandRunner("gh"), settings?.Repository),
 	settings?.GateRules,
 	settings?.UiPathRules,
 	OwnedFiles.ForRepository(root?.FullName),

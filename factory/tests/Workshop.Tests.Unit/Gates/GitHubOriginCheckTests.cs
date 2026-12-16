@@ -181,7 +181,8 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 		_gh.Answer($"api repos/{Repo}/commits/main --jq {CommitQuery}", $"{commit} {Tree}\n");
 		_gh.Answer(
 			$"api repos/{Repo}/git/trees/{Tree} --jq {TreeQuery}",
-			$"blob {NuGetBlob} nuget.config\ntree {ConfigTree} .config\nblob 5555555555555555555555555555555555555555 a b.md\n");
+			$"blob {NuGetBlob} nuget.config\ntree {ConfigTree} .config\n"
+				+ "blob 5555555555555555555555555555555555555555 a b.md\n");
 		_gh.Answer(
 			$"api repos/{Repo}/git/trees/{ConfigTree} --jq {TreeQuery}",
 			$"blob {ToolsBlob} dotnet-tools.json\nblob 6666666666666666666666666666666666666666 other.json\n");

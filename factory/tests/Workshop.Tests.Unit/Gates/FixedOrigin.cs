@@ -20,7 +20,8 @@ internal sealed class FixedOrigin(Outcome<OriginMain> answer) : IOriginCheck
 
 	public static FixedOrigin At(string commit, IReadOnlyDictionary<string, string>? rootBlobs = null)
 	{
-		return new FixedOrigin(Outcome<OriginMain>.Ok(new OriginMain(commit, rootBlobs ?? new Dictionary<string, string>())));
+		return new FixedOrigin(
+			Outcome<OriginMain>.Ok(new OriginMain(commit, rootBlobs ?? new Dictionary<string, string>())));
 	}
 
 	public Task<Outcome<OriginMain>> ReadAsync(string repositoryRoot, CancellationToken cancellationToken)

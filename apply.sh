@@ -302,6 +302,13 @@ origin="$(git -C "$target" remote get-url origin 2>/dev/null || true)"
 if [[ "$origin" =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
 	repo="${BASH_REMATCH[1]%.git}"
 fi
+# The Gate checks origin/main against this repository's main on GitHub, which it names (factory/docs/workshop.md, "Gate").
+# It's written once, from the origin as it is now; a name the config already has is kept.
+if [[ -n "$repo" && -z "$(jq -r '.repository // empty' "$target/factory/config.json")" ]]; then
+	jq --tab --arg repo "$repo" '.repository = $repo' "$target/factory/config.json" >"$target/factory/config.json.new"
+	mv "$target/factory/config.json.new" "$target/factory/config.json"
+fi
+
 pending=()
 if [[ -z "$repo" ]]; then
 	echo "labels: the origin isn't a GitHub repository, so none were created"
@@ -331,6 +338,9 @@ cat <<DONE
 Applied. Left for a person:
   - Review the change (git -C $target status) and commit it on this branch.
 DONE
+if [[ -z "$(jq -r '.repository // empty' "$target/factory/config.json")" ]]; then
+	echo "  - Set repository in factory/config.json to the GitHub owner/name: the Gate refuses every job without it."
+fi
 if ((human_paths == 0)); then
 	echo "  - Fill humanPaths in factory/config.json: the files whose change a person decides on (sign-in, access, secrets)."
 fi
