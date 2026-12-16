@@ -17,14 +17,15 @@ if (($# < 1 || $# > 2)) || [[ ! "$1" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; th
 	exit 1
 fi
 repo="$1"
-log="$(mktemp)"
+log="$(realpath "$(mktemp)")"
 # The folder it made, removed with the log however it exits, so runs don't fill $TMPDIR; a <dir> it was given is kept.
+# Both are absolute, as the script changes folder before it exits.
 made=""
 trap 'rm -rf -- "$log" ${made:+"$made"}' EXIT
 if (($# == 2)); then
 	dir="$2"
 else
-	made="$(mktemp -d)"
+	made="$(realpath "$(mktemp -d)")"
 	dir="$made/target"
 fi
 
