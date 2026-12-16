@@ -197,7 +197,8 @@ public sealed partial class Doctor(string repositoryRoot, ICommandRunner git, IC
 	private DoctorFinding Baseline()
 	{
 		const string Check = "test baseline";
-		const string Make = "On a clean main, run dotnet run factory/bin/gate.cs -- --baseline.";
+		const string Make =
+			"Push and fetch main, then run dotnet run factory/bin/gate.cs -- --baseline, which counts origin/main.";
 		string path = new JobFolders(repositoryRoot).BaselinePath;
 		TestBaseline? baseline = null;
 		try

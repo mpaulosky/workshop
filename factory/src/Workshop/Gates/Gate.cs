@@ -228,7 +228,7 @@ public sealed partial class Gate(
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
 	///   The count, or <c>Gate.ChecksFailed</c>, <c>Gate.GitFailed</c>, or <c>Gate.BuildFileAbove</c> when a folder above
-	///   the temporary one holds a file the build reads, or can't be read, before the checks or after them.
+	///   the temporary one holds a <c>nuget.config</c>, or can't be read, before the checks or after them.
 	/// </returns>
 	public async Task<Outcome<TestBaseline>> BaselineAsync(CancellationToken cancellationToken)
 	{
@@ -336,14 +336,17 @@ public sealed partial class Gate(
 		}
 
 		string head = main.Output.Trim();
-		// A folder of its own outside the repository: no file in the main checkout, ignored ones included, sits above
-		// it for the build to pick up, and two counts never share one.
-		string worktree = CreateScratchFolder();
+		// A folder of its own outside the repository, which only this user can open: no file in the main checkout,
+		// ignored ones included, sits above it for the build to pick up, and two counts never share one. The stubs
+		// beside the worktree end the build's search upward there, so nothing in a shared temporary folder reaches it.
+		string folder = CreateScratchFolder();
+		string worktree = Path.Combine(folder, "main");
 		try
 		{
-			if (FindBuildFilesAbove(worktree) is { Count: > 0 } before)
+			await WriteStubsAsync(folder).ConfigureAwait(false);
+			if (FindNuGetConfigsAbove(worktree) is { Count: > 0 } before)
 			{
-				return BuildFilesAbove(before);
+				return NuGetConfigsAbove(before);
 			}
 
 			CommandResult added = await GitAsync(root, ["worktree", "add", "--detach", worktree, head], cancellationToken)
@@ -357,10 +360,10 @@ public sealed partial class Gate(
 			CommandResult checkRun = await (scripts ?? new ProcessCommandRunner("bash"))
 				.RunAsync([Path.Combine(worktree, "factory", "checks.sh")], cancellationToken)
 				.ConfigureAwait(false);
-			// Looked for again, as one planted while the checks ran could have changed the count.
-			if (FindBuildFilesAbove(worktree) is { Count: > 0 } after)
+			// Looked for again, as one planted while the checks ran could have changed what they restored.
+			if (FindNuGetConfigsAbove(worktree) is { Count: > 0 } after)
 			{
-				return BuildFilesAbove(after);
+				return NuGetConfigsAbove(after);
 			}
 
 			if (checkRun.ExitCode == 0)
@@ -380,16 +383,17 @@ public sealed partial class Gate(
 		finally
 		{
 			// Removed when the checks fail or the run is stopped too; a killed process leaves its temporary folder.
-			await RemoveWorktreeAsync(root, worktree).ConfigureAwait(false);
+			await RemoveWorktreeAsync(root, folder, worktree).ConfigureAwait(false);
 		}
 	}
 
-	private static Outcome<TestBaseline> BuildFilesAbove(List<string> found)
+	private static Outcome<TestBaseline> NuGetConfigsAbove(List<string> found)
 	{
 		return Outcome<TestBaseline>.Fail(
 			"Gate.BuildFileAbove",
-			$"These build files above the baseline's folder would change how main builds: {string.Join(", ", found)}. "
-				+ "Remove each, or set TMPDIR to a folder only you can write to, then count again.");
+			$"NuGet would read these above the baseline's folder, and could restore other packages: "
+				+ $"{string.Join(", ", found)}. Remove each, or set TMPDIR to a folder only you can write to, then count "
+				+ "again.");
 	}
 
 	// A new folder only this user can open, in the system's temporary folder (TMPDIR) or the one the tests give.
@@ -409,25 +413,38 @@ public sealed partial class Gate(
 		return folder;
 	}
 
-	// The files in a folder above this one that MSBuild, NuGet, the SDK or dotnet tool restore read on the way up from
-	// a project: one in a shared temporary folder could run code in the build, or change what it restores. A folder it
-	// can't read is listed as such, since it could hold one.
-	private static List<string> FindBuildFilesAbove(string folder)
+	// The files MSBuild, the SDK and dotnet tool restore look for on the way up from a project, each stopping at the
+	// first it finds: empty ones beside the worktree, which main's own files come before, end the search there.
+	private static async Task WriteStubsAsync(string folder)
+	{
+		foreach ((string name, string content) in Stubs)
+		{
+			await File.WriteAllTextAsync(Path.Combine(folder, name), content, CancellationToken.None)
+				.ConfigureAwait(false);
+		}
+	}
+
+	private static readonly (string Name, string Content)[] Stubs =
+	[
+		("Directory.Build.props", "<Project />"), ("Directory.Build.targets", "<Project />"),
+		("Directory.Build.rsp", string.Empty), ("Directory.Solution.props", "<Project />"),
+		("Directory.Solution.targets", "<Project />"), ("Directory.Packages.props", "<Project />"),
+		("global.json", "{}"), ("dotnet-tools.json", "{ \"version\": 1, \"isRoot\": true, \"tools\": {} }"),
+	];
+
+	// The nuget.config files above the worktree, which NuGet merges rather than stopping at the first, so no stub ends
+	// its search. A folder it can't read is listed as such, since it could hold one.
+	private static List<string> FindNuGetConfigsAbove(string worktree)
 	{
 		List<string> found = [];
-		for (DirectoryInfo? above = Directory.GetParent(folder); above is not null; above = above.Parent)
+		for (DirectoryInfo? above = Directory.GetParent(worktree); above is not null; above = above.Parent)
 		{
 			try
 			{
 				found.AddRange(above.EnumerateFiles()
-					.Where(file => BuildFileNames.Contains(file.Name))
+					.Where(file => file.Name.Equals("nuget.config", StringComparison.OrdinalIgnoreCase))
 					.Select(file => file.FullName)
 					.Order(StringComparer.Ordinal));
-				found.AddRange(above.EnumerateDirectories()
-					.Where(child => child.Name.Equals(".config", StringComparison.OrdinalIgnoreCase))
-					.SelectMany(child => child.EnumerateFiles())
-					.Where(file => file.Name.Equals("dotnet-tools.json", StringComparison.OrdinalIgnoreCase))
-					.Select(file => file.FullName));
 			}
 			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 			{
@@ -438,25 +455,18 @@ public sealed partial class Gate(
 		return found;
 	}
 
-	private static readonly HashSet<string> BuildFileNames = new(
-		[
-			"Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp", "Directory.Packages.props",
-			"Directory.Solution.props", "Directory.Solution.targets", "nuget.config", "global.json",
-			"dotnet-tools.json",
-		],
-		StringComparer.OrdinalIgnoreCase);
-
-	// Removes the worktree, even a locked one, then the folder if git left it, and git's record of it. It never stops
-	// partway, as it runs after a stopped count too, and what it can't delete stays in the temporary folder.
-	private async Task RemoveWorktreeAsync(string root, string worktree)
+	// Removes the worktree, even a locked one, then its folder with the stubs and what git left, and git's record of
+	// it. It never stops partway, as it runs after a stopped count too, and what it can't delete stays in the
+	// temporary folder.
+	private async Task RemoveWorktreeAsync(string root, string folder, string worktree)
 	{
 		await GitAsync(root, ["worktree", "remove", "--force", "--force", worktree], CancellationToken.None)
 			.ConfigureAwait(false);
 		try
 		{
-			if (Directory.Exists(worktree))
+			if (Directory.Exists(folder))
 			{
-				Directory.Delete(worktree, recursive: true);
+				Directory.Delete(folder, recursive: true);
 			}
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

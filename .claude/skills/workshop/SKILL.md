@@ -101,8 +101,8 @@ last thing the person reads is what they're asked. Their answer counts only from
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
    It counts `origin/main` with its own `checks.sh`, in a temporary worktree outside the repository, so the main
    checkout's state never stops it. On `Gate.ChecksFailed`, `main` fails its own checks (`main-tests.log` has why);
-   on `Gate.GitFailed`, git couldn't read or check out `origin/main`; and on `Gate.BuildFileAbove`, a build file
-   someone left in a folder above the temporary one would change the build. Stop and tell the person, naming the
+   on `Gate.GitFailed`, git couldn't read or check out `origin/main`; and on `Gate.BuildFileAbove`, a `nuget.config`
+   someone left in a folder above the temporary one would change what it restores. Stop and tell the person, naming the
    files; never delete one yourself.
 4. Show the board: start `dotnet run factory/bin/dashboard.cs -- --serve --open` in the background and leave it running
    for the whole run. It serves `http://127.0.0.1:<port>/`, the `dashboard.port` in `factory/config.json`, and opens it
