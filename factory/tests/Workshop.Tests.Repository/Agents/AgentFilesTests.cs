@@ -236,6 +236,49 @@ public sealed partial class AgentFilesTests
 			.And.Contain("The mark never changes a finding's grade");
 	}
 
+	[Fact]
+	public void Instructions_Intake_MakesASeverityRaisingJobAChange()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-intake.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("A job that raises an analyzer rule's severity, or turns a rule on, is a `change`");
+	}
+
+	[Fact]
+	public void Instructions_SpecWriter_AllowsTheAnalyzersOwnFixesAndProvesTheSeverityWithATest()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("its first criterion is a test that reads the rule's severity")
+			.And.Contain("the analyzer's own code fix in any file the rule flags, tests included")
+			.And.Contain("Any other fix, such as a rename or a suppression, is not allowed");
+	}
+
+	[Fact]
+	public void Instructions_Builder_MakesOnlyTheAnalyzersOwnFixesAndListsThem()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("make only the analyzer's own code fix")
+			.And.Contain("under `## Analyzer fixes` in `build.md`")
+			.And.Contain("any other fix it would need, stop with `STATUS: BLOCKED`");
+	}
+
 	// GitHub's author_association values, as whole words.
 	[GeneratedRegex(@"\b(OWNER|MEMBER|COLLABORATOR)\b")]
 	private static partial Regex AssociationValue();
