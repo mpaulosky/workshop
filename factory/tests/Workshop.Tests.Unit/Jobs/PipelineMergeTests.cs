@@ -122,6 +122,26 @@ public sealed class PipelineMergeTests : IDisposable
 	}
 
 	[Fact]
+	public async Task MergeAsync_WhenNeitherTheLabelNorTheCostCanBeDone_SaysBoth()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		_costs.WriteAsync(42, Arg.Any<CancellationToken>())
+			.Returns(Outcome<JobCost>.Fail("Cost.Unreadable", "transcript locked"));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.Value!.Warning.Should().Be(
+			"Merged, but workshop:in-progress is still on the issue: HTTP 502" + Environment.NewLine
+			+ "Merged, but its cost.json wasn't written: Cost.Unreadable: transcript locked");
+	}
+
+	[Fact]
 	public async Task MergeAsync_JobNotAtApprove_FailsWithoutCallingGitHub()
 	{
 		// Arrange

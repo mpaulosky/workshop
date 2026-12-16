@@ -83,6 +83,80 @@ public sealed class JobCostsTests : IDisposable
 		File.Exists(CostPath).Should().BeFalse();
 	}
 
+	[Fact]
+	public async Task WriteAsync_FieldsOfTheWrongType_SkipsThemAndStillWrites()
+	{
+		// Arrange
+		string transcript = Run("a1", "#42 builder round 1");
+		string nullCount = """{"type":"assistant","message":{"id":"n","model":"claude-opus-5-5","usage":"""
+			+ """{"input_tokens":1000000,"output_tokens":0,"cache_creation_input_tokens":null}}}""";
+		string numberModel = """{"type":"assistant","message":{"id":"x","model":5,"usage":{"input_tokens":9}}}""";
+		await File.WriteAllTextAsync(
+			transcript, nullCount + "\n" + numberModel + "\n", TestContext.Current.CancellationToken);
+		string folder = Path.GetDirectoryName(transcript)!;
+		await File.WriteAllTextAsync(
+			Path.Combine(folder, "agent-a2.meta.json"),
+			"""{"agentType":"workshop-builder","description":42}""",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.Value!.TotalUsd.Should().Be(4m);
+		File.Exists(CostPath).Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task WriteAsync_WhenCostJsonCantBeWritten_FailsWithCostUnreadable()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, "factory", "jobs"));
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, "factory", "jobs", "42"), "not a folder", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().Be("Cost.Unreadable");
+	}
+
+	[Fact]
+	public async Task For_RepositoryWithPrices_WritesTheJobsCost()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, "factory"));
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, "factory", "config.json"), Config, TestContext.Current.CancellationToken);
+		IJobCosts costs = JobCosts.For(_root.Path, _projects.Path);
+
+		// Act
+		Outcome<JobCost> written = await costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.Value!.TotalUsd.Should().Be(0m);
+		File.Exists(CostPath).Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task For_RepositoryWhosePricesWontLoad_FailsEveryWriteWithTheConfigsError()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, "factory"));
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, "factory", "config.json"), "{}", TestContext.Current.CancellationToken);
+		IJobCosts costs = JobCosts.For(_root.Path, _projects.Path);
+
+		// Act
+		Outcome<JobCost> written = await costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().Be("Config.Invalid");
+		written.Message.Should().Contain("prices needs at least one model");
+		File.Exists(CostPath).Should().BeFalse();
+	}
+
 	private static bool CanRead(string path)
 	{
 		try
