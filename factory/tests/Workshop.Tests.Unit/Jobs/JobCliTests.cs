@@ -8,6 +8,7 @@
 // =============================================
 
 using Workshop.Config;
+using Workshop.Costs;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -399,6 +400,31 @@ public sealed class JobCliTests : IDisposable
 		exitCode.Should().Be(1);
 		_output.ToString().Should().Be($"MERGED 7 PR 8{Environment.NewLine}");
 		_error.ToString().Should().Be($"GitHub.Failed: HTTP 502{Environment.NewLine}");
+	}
+
+	[Fact]
+	public async Task RunAsync_SyncWhoseCostCantBeWritten_PrintsTheMergeAndTheWarning()
+	{
+		// Arrange
+		DateTimeOffset started = FixedTime.Noon.AddHours(-2);
+		_jobs.For(7).WriteJob(
+			new Job(7, "Fix sign-out", JobStage.Escalated, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, started, null)]));
+		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok(
+			[new MergedPull(8, "fix/7-sign-out", started.AddHours(1))]));
+		IJobCosts costs = Substitute.For<IJobCosts>();
+		costs.WriteAsync(7, Arg.Any<CancellationToken>())
+			.Returns(Outcome<JobCost>.Fail("Cost.Unreadable", "transcript locked"));
+		JobCli cli = new(
+			new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), costs: costs), _output, _error);
+
+		// Act
+		int exitCode = await cli.RunAsync(["sync"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"MERGED 7 PR 8{Environment.NewLine}");
+		_error.ToString().Should()
+			.Be($"Merged, but its cost.json wasn't written: Cost.Unreadable: transcript locked{Environment.NewLine}");
 	}
 
 	private void Queue(params QueuedIssue[] issues)

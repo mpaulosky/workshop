@@ -330,8 +330,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       `gate.cs --baseline`. When the approver's `followUps` isn't empty, file one issue for the job, titled
       `chore(<scope>): Follow-ups from #<n>` with the job's scope, its body a checklist with one item per follow-up,
       and naming the job's issue and pull request. File it without the `workshop` label, for a person to triage,
-      following `factory/triage.md`. Then `cost.cs <n>`, which writes
-      the job's `cost.json`.
+      following `factory/triage.md`. `job.cs merge` has already written the job's `cost.json`; a line it printed
+      to stderr saying it wasn't written goes into the report.
 
 ### 8. Next
 

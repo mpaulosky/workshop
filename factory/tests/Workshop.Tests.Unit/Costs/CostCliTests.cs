@@ -209,6 +209,39 @@ public sealed class CostCliTests : IDisposable
 		path.Should().Be(Path.Combine("/cfg", "projects", folder));
 	}
 
+	[Theory]
+	[InlineData("/cfg", "/cfg")]
+	[InlineData("", null)]
+	[InlineData(null, null)]
+	public void ClaudeFolder_ConfigDir_IsItWhenSetElseTheHomeFolders(string? configured, string? expected)
+	{
+		// Arrange
+		string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+
+		// Act
+		string folder = CostCli.ClaudeFolder(configured);
+
+		// Assert
+		folder.Should().Be(expected ?? home);
+	}
+
+	[Fact]
+	public async Task RunAsync_IssueWhoseCostCantBeWritten_FailsNamingWhy()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, "factory", "jobs"));
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, "factory", "jobs", "42"), "not a folder", TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_output.ToString().Should().BeEmpty();
+		_error.ToString().Should().StartWith("Cost.Unreadable: ");
+	}
+
 	private JobCost ReadCost()
 	{
 		return JsonSerializer.Deserialize(File.ReadAllText(CostPath), WorkshopJson.Default.JobCost)!;

@@ -8,6 +8,7 @@
 // =============================================
 
 using Workshop.Config;
+using Workshop.Costs;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -25,13 +26,16 @@ public sealed class PipelineSyncTests : IDisposable
 	private readonly TempDirectory _folder = new();
 	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
 	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
+	private readonly IJobCosts _costs = Substitute.For<IJobCosts>();
 	private readonly JobFolders _jobs;
 	private readonly Pipeline _pipeline;
 
 	public PipelineSyncTests()
 	{
 		_jobs = new JobFolders(_folder.Path);
-		_pipeline = new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon));
+		_pipeline = new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), costs: _costs);
+		_costs.WriteAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(call => Outcome<JobCost>.Ok(new JobCost(call.Arg<int>(), 0m, [], [])));
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
 		Open();
@@ -64,6 +68,60 @@ public sealed class PipelineSyncTests : IDisposable
 		job.History[^1].Should().Be(new JobEvent(stage, JobStage.Merged, FixedTime.Noon, "PR #7 was merged outside job.cs"));
 		await _issues.Received(1).RemoveLabelAsync(42, label, Arg.Any<CancellationToken>());
 		synced.Ended.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Job = new { Issue = 42 }, PullRequest = 7 });
+	}
+
+	[Fact]
+	public async Task SyncAsync_JobWhosePullRequestWasMerged_WritesItsCostAfterItEnds()
+	{
+		// Arrange
+		At(JobStage.Approve);
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		_costs.WriteAsync(42, Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+				return Outcome<JobCost>.Ok(new JobCost(42, 1.5m, [], []));
+			});
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.Ended.Should().ContainSingle().Which.Warning.Should().BeNull();
+		await _costs.Received(1).WriteAsync(42, Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task SyncAsync_WhenTheCostCantBeWritten_StillEndsTheJobAndSaysSo()
+	{
+		// Arrange
+		At(JobStage.Approve);
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		_costs.WriteAsync(42, Arg.Any<CancellationToken>())
+			.Returns(Outcome<JobCost>.Fail("Cost.Unreadable", "transcript locked"));
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.ErrorCode.Should().BeNull();
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		synced.Ended.Should().ContainSingle().Which.Warning.Should()
+			.Be("Merged, but its cost.json wasn't written: Cost.Unreadable: transcript locked");
+	}
+
+	[Fact]
+	public async Task SyncAsync_MergeThatIsNotTheJobs_WritesNoCost()
+	{
+		// Arrange
+		At(JobStage.Approve);
+		Merged(new MergedPull(7, "fix/420-other-job", s_started.AddHours(1)));
+
+		// Act
+		await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		await _costs.DidNotReceive().WriteAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
 	}
 
 	[Theory]
