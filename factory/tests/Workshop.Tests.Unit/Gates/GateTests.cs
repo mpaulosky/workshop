@@ -28,6 +28,7 @@ public sealed class GateTests : IDisposable
 	private readonly TempDirectory _scratch = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
+	private readonly FixedOrigin _origin = FixedOrigin.At(Head);
 	private readonly ICommandRunner _scripts = Substitute.For<ICommandRunner>();
 	private readonly IBranchChanges _branches = Substitute.For<IBranchChanges>();
 	private readonly IProtectedPatch _patch = Substitute.For<IProtectedPatch>();
@@ -49,7 +50,7 @@ public sealed class GateTests : IDisposable
 		_folders = new JobFolders(_root.Path);
 		_sut = new Gate(
 			_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
-			new FixedTime(FixedTime.Noon), ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
+			new FixedTime(FixedTime.Noon), _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
 			scratchFolder: _scratch.Path);
 		Directory.CreateDirectory(Worktree);
 		Baseline(new TestBaseline(Base, 10));
@@ -209,7 +210,7 @@ public sealed class GateTests : IDisposable
 		Commit("c1", "src/UI/Program.cs\0src/UI/Components/Pager.cs");
 		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Components/Pager.cs", [1, 1]));
 		Gate gate = new(
-			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), uiPaths: ["src/UI/Components/**"]);
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin, uiPaths: ["src/UI/Components/**"]);
 
 		// Act
 		Outcome<GateRun> outcome = await gate.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
@@ -765,7 +766,7 @@ public sealed class GateTests : IDisposable
 		// Arrange
 		MainCheckout();
 		WorktreeAddWrites("factory/checks.sh", "[[ -n \"$BASH_VERSION\" ]] && printf '  total: 5\\n'\n");
-		Gate gate = new(_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon));
+		Gate gate = new(_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin);
 
 		// Act
 		Outcome<TestBaseline> first = await gate.BaselineAsync(TestContext.Current.CancellationToken);
@@ -838,6 +839,59 @@ public sealed class GateTests : IDisposable
 		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
 		await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 		AddedWorktrees().Should().AllSatisfy(worktree => Directory.Exists(worktree).Should().BeFalse());
+	}
+
+	[Theory]
+	[InlineData("Gate.OriginUnverified")]
+	[InlineData("Gate.OriginMismatch")]
+	public async Task BaselineAsync_OriginMainNotGitHubs_IsRefusedKeepingTheEarlierCount(string code)
+	{
+		// Arrange
+		MainCheckout();
+		_origin.Answer = Outcome<OriginMain>.Fail(code, "not GitHub's main");
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(code);
+		outcome.Message.Should().Be("not GitHub's main");
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+		await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		AddedWorktrees().Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("Gate.OriginUnverified")]
+	[InlineData("Gate.OriginMismatch")]
+	public async Task GateJobAsync_OriginMainNotGitHubs_IsRefusedWithoutTheChecksOrAReport(string code)
+	{
+		// Arrange
+		await EarlierReportAsync();
+		_origin.Answer = Outcome<OriginMain>.Fail(code, "not GitHub's main");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(code);
+		outcome.Message.Should().Be("not GitHub's main");
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		Folder.ReadGate().Value.Should().BeNull("a refused job has no report");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ReadsGitHubsMainOnceForBothLooksAtTheBuildFiles()
+	{
+		// Arrange
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		_origin.Reads.Should().Be(1);
 	}
 
 	[Fact]
@@ -1668,7 +1722,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		Gate sut = new(
-			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon),
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin,
 			ownedFiles: ["factory/src/", ".github/scripts/ReleasePost.cs"]);
 		Added(
 			new AddedLine("factory/src/Workshop/Gates/Gate.cs", 1, new string('x', 200)),
@@ -1733,7 +1787,7 @@ public sealed class GateTests : IDisposable
 	private Gate WithSettings(GateSettings settings)
 	{
 		return new Gate(
-			_git, _branches, _checks, ["factory/**", "global.json"], ["src/UI/Security/**"], _folders, new FixedTime(FixedTime.Noon), settings);
+			_git, _branches, _checks, ["factory/**", "global.json"], ["src/UI/Security/**"], _folders, new FixedTime(FixedTime.Noon), _origin, settings);
 	}
 
 	private Task<Outcome<GateRun>> GateAsync(bool merge = false, bool push = false)
@@ -1769,7 +1823,7 @@ public sealed class GateTests : IDisposable
 		Directory.CreateDirectory(folders.For(Issue).Worktree);
 		folders.WriteBaseline(new TestBaseline(Base, 10));
 		Gate gate = new(
-			_git, _branches, _checks, [], [], folders, new FixedTime(FixedTime.Noon), trustedBuildFiles: trusted);
+			_git, _branches, _checks, [], [], folders, new FixedTime(FixedTime.Noon), _origin, trustedBuildFiles: trusted);
 		return await gate.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
 	}
 
@@ -1777,7 +1831,7 @@ public sealed class GateTests : IDisposable
 	private Gate GateIn(string scratchFolder)
 	{
 		return new Gate(
-			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), scripts: _scripts,
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin, scripts: _scripts,
 			scratchFolder: scratchFolder);
 	}
 

@@ -19,6 +19,7 @@ public sealed class DoctorTests : IDisposable
 
 	private const string ConfigJson = """
 		{
+			"repository": "owner/app",
 			"concurrency": 1,
 			"maxBuildRounds": 3,
 			"labels": { "queue": "build-me", "inProgress": "workshop:in-progress", "needsInfo": "workshop:needs-info", "needsHuman": "workshop:needs-human" },
@@ -87,7 +88,7 @@ public sealed class DoctorTests : IDisposable
 		// Assert
 		findings.Should().OnlyContain(finding => finding.Status == DoctorStatus.Ok);
 		findings.Select(finding => finding.Check).Should().Equal(
-			"config", "humanPaths", "Checks job", "lock file", "seeds", "pre-push hook", "test baseline",
+			"config", "repository", "humanPaths", "Checks job", "lock file", "seeds", "pre-push hook", "test baseline",
 			"labels", "merging", "main rules", "CodeQL", "RELEASE_PR_PAT");
 		_gh.Calls.Should().NotContain(call => call.Contains("-X", StringComparison.Ordinal) || call.StartsWith("label create", StringComparison.Ordinal));
 		_git.Ran($"-C {Root} config core.hooksPath").Should().BeFalse();
@@ -106,6 +107,21 @@ public sealed class DoctorTests : IDisposable
 		Finding(findings, "config").Status.Should().Be(DoctorStatus.Missing);
 		findings.Should().NotContain(finding => finding.Check == "humanPaths");
 		Finding(findings, "labels").Status.Should().Be(DoctorStatus.Unknown);
+	}
+
+	[Fact]
+	public async Task ExamineAsync_NoRepository_IsMissingSayingTheGateRefusesEveryJob()
+	{
+		// Arrange
+		Write("factory/config.json", ConfigJson.Replace("\"repository\": \"owner/app\",", string.Empty, StringComparison.Ordinal));
+
+		// Act
+		DoctorFinding finding = Finding(await Examine(), "repository");
+
+		// Assert
+		finding.Status.Should().Be(DoctorStatus.Missing);
+		finding.Detail.Should().Contain("refuses every job");
+		finding.Fix.Should().Contain("\"repository\"").And.Contain("apply.sh");
 	}
 
 	[Fact]

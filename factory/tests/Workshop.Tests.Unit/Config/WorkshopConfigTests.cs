@@ -478,6 +478,60 @@ public sealed class WorkshopConfigTests : IDisposable
 	}
 
 	[Fact]
+	public void Load_Repository_ReadsTheOwnerAndName()
+	{
+		// Arrange
+		string path = Write(WithRepository("\"owner/app.web\""));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.Repository.Should().Be("owner/app.web");
+	}
+
+	[Fact]
+	public void Load_RepositoryLeftOut_NamesNone()
+	{
+		// Arrange
+		string path = Write(ValidJson);
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.Repository.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData("\"\"")]
+	[InlineData("\"app\"")]
+	[InlineData("\"owner/app/extra\"")]
+	[InlineData("\" owner/app\"")]
+	[InlineData("\"owner/..\"")]
+	[InlineData("\"owner/app?x=1\"")]
+	public void Load_RepositoryNotOwnerSlashName_FailsNamingIt(string repository)
+	{
+		// Arrange
+		string path = Write(WithRepository(repository));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain("repository");
+	}
+
+	private static string WithRepository(string repository)
+	{
+		return ValidJson.Replace(
+			"\"concurrency\": 1,", $"\"repository\": {repository},\n\t\"concurrency\": 1,", StringComparison.Ordinal);
+	}
+
+	[Fact]
 	public void Load_UiPathsLeftOut_ListsNone()
 	{
 		// Arrange

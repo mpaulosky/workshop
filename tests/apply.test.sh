@@ -663,6 +663,7 @@ contains "creates a missing Dependabot label" "label create dependencies --repo 
 contains "creates the semver labels" "label create semver:minor --repo acme/Demo" "$log"
 equals "leaves an existing label alone" "" "$(grep -E '^label create (workshop|nuget) ' "$work/gh.log" || true)"
 equals "creates each missing label once" "11" "$(grep -c '^label create' "$work/gh.log")"
+equals "writes the origin's repository into the config" "acme/Demo" "$(jq -r '.repository' "$target/factory/config.json")"
 contains "reports what it created" "Created 11 labels" "$out"
 # A second apply, as an update does, replaces the list whole: no entry the last one recorded is kept.
 jq --tab '.owned = ["stale/"]' "$target/factory/workshop.json" >"$work/stamp" && mv "$work/stamp" "$target/factory/workshop.json"
@@ -682,6 +683,11 @@ log="$(cat "$work/gh.log")"
 contains "follows a renamed queue label" "label create build-me --repo acme/Renamed" "$log"
 contains "follows a renamed needs-human label" "label create stuck --repo acme/Renamed" "$log"
 equals "doesn't create the default name of a renamed label" "" "$(grep -E '^label create workshop(:|\s)' "$work/gh.log" || true)"
+equals "adds the repository to a config that has none" "acme/Renamed" "$(jq -r '.repository' "$target/factory/config.json")"
+jq --tab '.repository = "acme/Kept"' "$target/factory/config.json" >"$work/config" && mv "$work/config" "$target/factory/config.json"
+git -C "$target" add -A && git -C "$target" commit -q -m kept
+apply "$target" >/dev/null
+equals "keeps the repository a config names" "acme/Kept" "$(jq -r '.repository' "$target/factory/config.json")"
 
 target="$(fixture signed-out)"
 git -C "$target" remote add origin https://github.com/acme/Out.git
@@ -697,6 +703,8 @@ target="$(fixture no-origin)"
 out="$(apply "$target")"
 equals "no GitHub origin: calls no gh" "" "$(cat "$work/gh.log")"
 contains "no GitHub origin: leaves the labels for a person" "gh label create manual-run" "$out"
+equals "no GitHub origin: names no repository" "" "$(jq -r '.repository // empty' "$target/factory/config.json")"
+contains "no GitHub origin: says to set the repository" "Set repository in factory/config.json" "$out"
 
 # --- release-docs-only.sh: a release blog pull request runs only the lints --------------------------------------------
 
