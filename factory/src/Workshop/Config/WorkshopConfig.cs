@@ -34,6 +34,10 @@ namespace Workshop.Config;
 ///   intake said; optional.
 /// </param>
 /// <param name="Ci">What this repository's CI needs beyond the Workshop's <c>ci.yml</c>; optional.</param>
+/// <param name="Repository">
+///   The repository's <c>owner/name</c> on GitHub, whose <c>main</c> the Gate checks the local <c>origin/main</c>
+///   against; <c>apply.sh</c> writes it from the origin. Left out, the Gate refuses every job.
+/// </param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
@@ -45,7 +49,8 @@ public sealed record WorkshopConfig(
 	GateSettings? Gate = null,
 	DashboardSettings? Dashboard = null,
 	IReadOnlyList<string>? UiPaths = null,
-	CiSettings? Ci = null)
+	CiSettings? Ci = null,
+	string? Repository = null)
 {
 	/// <summary>The port the dashboard serves on when <c>dashboard</c> sets none.</summary>
 	public const int DefaultDashboardPort = 5090;
@@ -66,6 +71,22 @@ public sealed record WorkshopConfig(
 	///   Gets the port <c>dashboard.cs --serve</c> uses when given none: <c>dashboard.port</c>, or 5090 without it.
 	/// </summary>
 	public int DashboardPort => Dashboard?.Port ?? DefaultDashboardPort;
+
+	/// <summary>
+	///   Whether <paramref name="name" /> is a GitHub repository's <c>owner/name</c>, safe to put in an API path.
+	/// </summary>
+	/// <param name="name">The name to check.</param>
+	/// <returns>
+	///   Whether it's an owner of letters, digits and dashes, a slash, and a name that may also have dots and _.
+	/// </returns>
+	public static bool IsRepositoryName(string name)
+	{
+		ArgumentNullException.ThrowIfNull(name);
+		return name.Split('/') is [string owner, string repository]
+			&& owner.Length > 0 && owner.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
+			&& repository.Length > 0 && repository is not ("." or "..")
+			&& repository.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
+	}
 
 	/// <summary>
 	///   Reads and checks the settings in <paramref name="path" />.
@@ -106,6 +127,11 @@ public sealed record WorkshopConfig(
 		if (config.MaxBuildRounds < 1)
 		{
 			return "maxBuildRounds must be at least 1";
+		}
+
+		if (config.Repository is { } repository && !IsRepositoryName(repository))
+		{
+			return "repository needs the GitHub repository's owner/name, such as \"owner/app\"";
 		}
 
 		if (config.Labels is null

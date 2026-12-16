@@ -16,7 +16,8 @@ using Workshop.Jobs;
 namespace Workshop.Tests.Unit.Gates;
 
 // The gate's look for build files above a job's worktree, against a real repository: whether a file inside it is the
-// repository's own is git's to say, from the merge base's tree alone.
+// repository's own is for the merge base's tree and GitHub's main both to say, so objects only the local .git holds
+// vouch for nothing.
 public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 {
 	private const int Issue = 42;
@@ -26,6 +27,7 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 	private readonly IBranchChanges _branches = Substitute.For<IBranchChanges>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
 	private string _mergeBase = string.Empty;
+	private FixedOrigin _origin = FixedOrigin.At(string.Empty);
 
 	private string Root => Path.Combine(_folder.Path, "repo");
 
@@ -45,9 +47,10 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 		await Git("add", ".");
 		await Git("commit", "-m", "start");
 		_mergeBase = (await Git("rev-parse", "HEAD")).Trim();
+		_origin = FixedOrigin.At(_mergeBase, await RootBlobsAsync(_mergeBase));
 		Directory.CreateDirectory(Path.Combine(Worktrees, Issue.ToString(CultureInfo.InvariantCulture)));
 		new JobFolders(Root).WriteBaseline(new TestBaseline(_mergeBase, 0));
-		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(_ => Outcome<BranchChanges>.Ok(new BranchChanges(_mergeBase, _mergeBase, true, [], [], [])));
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, string.Empty, string.Empty));
@@ -324,7 +327,7 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 	public async Task GateJobAsync_NoMergeBase_RefusesEveryBuildFileInsideTheRepository()
 	{
 		// Arrange
-		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(_ => Outcome<BranchChanges>.Ok(new BranchChanges(_mergeBase, string.Empty, true, [], [], [])));
 
 		// Act
@@ -335,10 +338,53 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 		outcome.Message.Should().Contain(Path.Combine(Root, "nuget.config"));
 	}
 
+	[Fact]
+	public async Task GateJobAsync_RootFileOnlyTheLocalObjectsHold_IsRefusedWithoutTheChecks()
+	{
+		// Arrange: a commit GitHub never had, as a forged pack would give, holds the planted file and is the merge base.
+		string planted = await WriteAsync("nuget.config", "<configuration><packageSources /></configuration>\n");
+		await Git("commit", "-q", "-am", "only here");
+		_mergeBase = (await Git("rev-parse", "HEAD")).Trim();
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(planted);
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_RootFileGitHubsMainDoesntHold_IsRefused()
+	{
+		// Arrange
+		Dictionary<string, string> blobs = new(await RootBlobsAsync(_mergeBase));
+		blobs.Remove("nuget.config");
+		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(_mergeBase, blobs));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(Path.Combine(Root, "nuget.config"));
+	}
+
+	// The blobs at the root of the commit's tree and its .config folder, by path, as GitHub's tree lists them.
+	private async Task<IReadOnlyDictionary<string, string>> RootBlobsAsync(string commit)
+	{
+		string listed = await Git("ls-tree", "-r", commit);
+		return listed.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+			.Select(line => line.Split('\t', 2))
+			.Where(parts => !parts[1].Contains('/', StringComparison.Ordinal) || parts[1] == ".config/dotnet-tools.json")
+			.ToDictionary(parts => parts[1], parts => parts[0].Split(' ')[2], StringComparer.Ordinal);
+	}
+
 	private Task<Outcome<GateRun>> GateAsync(IReadOnlyList<string>? trusted = null)
 	{
 		Gate gate = new(
-			_git, _branches, _checks, [], [], new JobFolders(Root), new FixedTime(FixedTime.Noon),
+			_git, _branches, _checks, [], [], new JobFolders(Root), new FixedTime(FixedTime.Noon), _origin,
 			trustedBuildFiles: trusted);
 		return gate.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
 	}

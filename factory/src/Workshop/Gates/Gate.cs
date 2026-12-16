@@ -35,6 +35,10 @@ namespace Workshop.Gates;
 /// </param>
 /// <param name="folders">Where the jobs and <c>main</c>'s test count are kept.</param>
 /// <param name="time">The clock for the report.</param>
+/// <param name="origin">
+///   Checks the local <c>origin/main</c> against GitHub's <c>main</c> before a job or the baseline is judged by it,
+///   and reads the root build files' blob ids there.
+/// </param>
 /// <param name="settings">The line limit and the code and test folders; <see cref="GateSettings.Default" /> when left out.</param>
 /// <param name="uiPaths">
 ///   The patterns of files a person sees, which the report lists so routing adds the UX and UI reviewers; none when
@@ -66,6 +70,7 @@ public sealed partial class Gate(
 	IReadOnlyList<string> humanPaths,
 	JobFolders folders,
 	TimeProvider time,
+	IOriginCheck origin,
 	GateSettings? settings = null,
 	IReadOnlyList<string>? uiPaths = null,
 	IReadOnlyList<string>? ownedFiles = null,
@@ -92,8 +97,10 @@ public sealed partial class Gate(
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
 	///   How it went, or <c>Gate.NoWorktree</c>, <c>JobFile.Unreadable</c> (its <c>intake.json</c>),
-	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job; <c>Gate.BuildFileAbove</c>
-	///   when a build in the worktree would read a file above it that no diff shows, before the checks or after them.
+	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job; <c>Gate.OriginMismatch</c>
+	///   or <c>Gate.OriginUnverified</c> when the local <c>origin/main</c> isn't GitHub's <c>main</c> or couldn't be
+	///   checked against it; <c>Gate.BuildFileAbove</c> when a build in the worktree would read a file above it that no
+	///   diff shows, before the checks or after them.
 	/// </returns>
 	public async Task<Outcome<GateRun>> GateJobAsync(int issue, bool merge, bool push, CancellationToken cancellationToken)
 	{
@@ -184,7 +191,8 @@ public sealed partial class Gate(
 				"Gate.NotPassed", $"gate.json doesn't pass {head}, the go-ahead's head; run gate.cs {issue} --push instead.");
 		}
 
-		Outcome<BranchChanges> read = await branches.ReadAsync(folder.Worktree, cancellationToken).ConfigureAwait(false);
+		Outcome<BranchChanges> read = await branches.ReadAsync(folder.Worktree, "origin/main", cancellationToken)
+			.ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
 		{
 			return Outcome<GateRun>.Fail("Gate.GitFailed", read.Message ?? string.Empty);
@@ -218,7 +226,8 @@ public sealed partial class Gate(
 	public async Task<Outcome<IReadOnlyList<GateFailure>>> LongLinesAsync(
 		string tree, CancellationToken cancellationToken)
 	{
-		Outcome<BranchChanges> read = await branches.ReadAsync(tree, cancellationToken).ConfigureAwait(false);
+		Outcome<BranchChanges> read = await branches.ReadAsync(tree, "origin/main", cancellationToken)
+			.ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
 		{
 			return Outcome<IReadOnlyList<GateFailure>>.Fail("Gate.GitFailed", read.Message ?? string.Empty);
@@ -236,7 +245,8 @@ public sealed partial class Gate(
 	/// </summary>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
-	///   The count, or <c>Gate.ChecksFailed</c>, <c>Gate.GitFailed</c>, or <c>Gate.BuildFileAbove</c> when a folder above
+	///   The count, or <c>Gate.OriginMismatch</c> or <c>Gate.OriginUnverified</c> as for a job, <c>Gate.ChecksFailed</c>,
+	///   <c>Gate.GitFailed</c>, or <c>Gate.BuildFileAbove</c> when a folder above
 	///   the temporary one holds a <c>nuget.config</c>, or can't be read, before the checks or after them.
 	/// </returns>
 	public async Task<Outcome<TestBaseline>> BaselineAsync(CancellationToken cancellationToken)
@@ -256,7 +266,17 @@ public sealed partial class Gate(
 	{
 		ArgumentNullException.ThrowIfNull(job);
 		JobKind? kind = job.Kind;
-		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, cancellationToken).ConfigureAwait(false);
+		// GitHub's main, read once and first: the branch is compared with that commit, not with whatever origin/main
+		// names by then, and both looks at the build files judge by the same one.
+		Outcome<OriginMain> github = await origin.ReadAsync(folders.RepositoryRoot, cancellationToken)
+			.ConfigureAwait(false);
+		if (github.Value is not OriginMain main)
+		{
+			return Outcome<GateResult>.Fail(github.ErrorCode!, github.Message!);
+		}
+
+		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, main.Commit, cancellationToken)
+			.ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
 		{
 			return Outcome<GateResult>.Fail("Gate.GitFailed", read.Message ?? string.Empty);
@@ -268,8 +288,8 @@ public sealed partial class Gate(
 				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.");
 		}
 
-		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, cancellationToken).ConfigureAwait(false)
-			is { Count: > 0 } before)
+		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, main.RootBlobs, cancellationToken)
+				.ConfigureAwait(false) is { Count: > 0 } before)
 		{
 			return BuildFilesAbove(before);
 		}
@@ -314,8 +334,8 @@ public sealed partial class Gate(
 		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
 		CommandResult checkRun = await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false);
 		// One planted while the checks ran was read by them, so the run can't be judged.
-		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, cancellationToken).ConfigureAwait(false)
-			is { Count: > 0 } after)
+		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, main.RootBlobs, cancellationToken)
+				.ConfigureAwait(false) is { Count: > 0 } after)
 		{
 			return BuildFilesAbove(after);
 		}
@@ -349,14 +369,15 @@ public sealed partial class Gate(
 	private async Task<Outcome<TestBaseline>> CountMainAsync(CancellationToken cancellationToken)
 	{
 		string root = folders.RepositoryRoot;
-		CommandResult main = await GitAsync(root, ["rev-parse", "--verify", "origin/main^{commit}"], cancellationToken)
-			.ConfigureAwait(false);
-		if (main.ExitCode != 0)
+		// The commit GitHub's main is, which origin/main was checked to be: never the name again, which a sandboxed
+		// command could move after the check.
+		Outcome<OriginMain> github = await origin.ReadAsync(root, cancellationToken).ConfigureAwait(false);
+		if (github.Value is not OriginMain main)
 		{
-			return Outcome<TestBaseline>.Fail("Gate.GitFailed", main.Error.Trim());
+			return Outcome<TestBaseline>.Fail(github.ErrorCode!, github.Message!);
 		}
 
-		string head = main.Output.Trim();
+		string head = main.Commit;
 		// A folder of its own outside the repository, which only this user can open: no file in the main checkout,
 		// ignored ones included, sits above it for the build to pick up, and two counts never share one. The stubs
 		// beside the worktree end the build's search upward there, so nothing in a shared temporary folder reaches it.
@@ -375,6 +396,17 @@ public sealed partial class Gate(
 			if (added.ExitCode != 0)
 			{
 				return Outcome<TestBaseline>.Fail("Gate.GitFailed", added.Error.Trim());
+			}
+
+			// The checkout comes from the objects in the checkout's .git, which sandboxed commands can add to, so the
+			// files that steer the run are held to GitHub's own blob ids before it starts.
+			if (await FindNotGitHubsAsync(worktree, main.RootBlobs, cancellationToken).ConfigureAwait(false)
+				is { Count: > 0 } differ)
+			{
+				return Outcome<TestBaseline>.Fail(
+					"Gate.OriginMismatch",
+					$"origin/main's checkout from the checkout's .git differs from GitHub's main in {string.Join(", ", differ)}"
+						+ ", so its count can't be trusted. Something changed the checkout's .git: look before going on.");
 			}
 
 			// origin/main's own checks.sh, which checks its own tree: what main runs, whatever the main checkout's copy.
@@ -407,6 +439,43 @@ public sealed partial class Gate(
 			await RemoveWorktreeAsync(root, folder, worktree).ConfigureAwait(false);
 		}
 	}
+
+	// The build files at the baseline worktree's root, its tool manifest and its checks.sh whose bytes aren't the blob
+	// GitHub's main holds at that path, or that one side has and the other doesn't.
+	private static async Task<List<string>> FindNotGitHubsAsync(
+		string worktree, IReadOnlyDictionary<string, string> github, CancellationToken cancellationToken)
+	{
+		HashSet<string> paths = new(StringComparer.Ordinal);
+		DirectoryInfo folder = new(worktree);
+		if (folder.Exists)
+		{
+			paths.UnionWith(BuildFilesIn(folder)
+				.Select(file => Path.GetRelativePath(worktree, file).Replace(Path.DirectorySeparatorChar, '/')));
+		}
+
+		paths.UnionWith(github.Keys.Where(path => path is ".config/dotnet-tools.json" or SteeringScript
+			|| (!path.Contains('/', StringComparison.Ordinal) && BuildFileNames.Contains(path))));
+		if (File.Exists(Path.Combine(worktree, "factory", "checks.sh")))
+		{
+			paths.Add(SteeringScript);
+		}
+
+		List<string> differ = [];
+		foreach (string path in paths.Order(StringComparer.Ordinal))
+		{
+			string file = Path.Combine(worktree, path);
+			if (!github.TryGetValue(path, out string? id) || new FileInfo(file).LinkTarget is not null || !File.Exists(file)
+				|| !Matches(await File.ReadAllBytesAsync(file, cancellationToken).ConfigureAwait(false), id))
+			{
+				differ.Add(path);
+			}
+		}
+
+		return differ;
+	}
+
+	// The script the baseline runs.
+	private const string SteeringScript = "factory/checks.sh";
 
 	private static Outcome<TestBaseline> NuGetConfigsAbove(List<string> found)
 	{
@@ -479,12 +548,14 @@ public sealed partial class Gate(
 
 	// The build files above a job's worktree that a build in it would read and no diff shows. Inside the repository
 	// (.worktrees and the checkout's root, where sandboxed commands can write, the checkout's .git included) one counts
-	// unless its bytes are the blob the job's merge base holds at that path; above it, unless the person trusts it.
+	// unless its bytes are the blob both the job's merge base and GitHub's main hold at that path, since objects only
+	// the local .git holds vouch for nothing; above it, unless the person trusts it.
 	// Every name counts in every folder, even one the worktree has too: its own can import the one above. A folder
 	// that can't be read is listed, since it could hold one. The walk follows the folders' physical paths, the ones a
 	// build started in the worktree sees.
 	private async Task<List<string>> FindBuildFilesAboveAsync(
-		string worktree, string mergeBase, CancellationToken cancellationToken)
+		string worktree, string mergeBase, IReadOnlyDictionary<string, string> github,
+		CancellationToken cancellationToken)
 	{
 		List<string> found = [];
 		string logicalRoot = Path.GetFullPath(folders.RepositoryRoot);
@@ -533,7 +604,7 @@ public sealed partial class Gate(
 			foreach (string file in files)
 			{
 				bool allowed = !below && (atRoot
-					? await IsAtMergeBaseAsync(root, mergeBase, file, cancellationToken).ConfigureAwait(false)
+					? await IsAtMergeBaseAsync(root, mergeBase, file, github, cancellationToken).ConfigureAwait(false)
 					: trusted.Contains(file));
 				if (!allowed)
 				{
@@ -603,9 +674,11 @@ public sealed partial class Gate(
 	// Whether the file's bytes are the blob at that path in the merge base. Only the commit's own tree is read, with
 	// replace refs ignored: no index, filter or file monitor in the checkout's .git, which sandboxed commands can
 	// change, has a say. A path the merge base doesn't hold, a symbolic link, or a failure, says it isn't. A file
-	// checked out with CRLF line endings, as .gitattributes or core.autocrlf asks, matches a blob holding LF.
+	// checked out with CRLF line endings, as .gitattributes or core.autocrlf asks, matches a blob holding LF. The bytes
+	// must also be the blob GitHub's main holds there, so a commit or object only the local .git has can't vouch.
 	private async Task<bool> IsAtMergeBaseAsync(
-		string root, string mergeBase, string file, CancellationToken cancellationToken)
+		string root, string mergeBase, string file, IReadOnlyDictionary<string, string> github,
+		CancellationToken cancellationToken)
 	{
 		if (mergeBase.Length == 0)
 		{
@@ -613,6 +686,11 @@ public sealed partial class Gate(
 		}
 
 		string path = Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
+		if (!github.TryGetValue(path, out string? onGitHub))
+		{
+			return false;
+		}
+
 		CommandResult blob = await GitAsync(
 				root, ["--no-replace-objects", "rev-parse", "--verify", "--quiet", $"{mergeBase}:{path}"], cancellationToken)
 			.ConfigureAwait(false);
@@ -637,8 +715,14 @@ public sealed partial class Gate(
 			return false;
 		}
 
-		return string.Equals(BlobId(content, expected.Length), expected, StringComparison.OrdinalIgnoreCase)
-			|| string.Equals(BlobId(WithLfEndings(content), expected.Length), expected, StringComparison.OrdinalIgnoreCase);
+		return Matches(content, expected) && Matches(content, onGitHub);
+	}
+
+	// Whether the bytes, as they are or with LF endings, are the blob with this id.
+	private static bool Matches(byte[] content, string id)
+	{
+		return string.Equals(BlobId(content, id.Length), id, StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(BlobId(WithLfEndings(content), id.Length), id, StringComparison.OrdinalIgnoreCase);
 	}
 
 	// The bytes with each CRLF turned into LF, as git stores a file it checks out with CRLF.
@@ -673,9 +757,9 @@ public sealed partial class Gate(
 		return Outcome<GateResult>.Fail(
 			"Gate.BuildFileAbove",
 			$"A build in the job's worktree would read these, which no diff shows: {string.Join(", ", found)}. Inside "
-				+ "the repository, delete each, or restore it to the job's merge base: pull main when the checkout is "
-				+ "behind, or merge origin/main into the job's branch when the branch is. One above the repository that "
-				+ $"you keep can be named in {TrustedBuildFiles.Variable} instead. Then gate again.");
+				+ "the repository, delete each, or restore it to the job's merge base and GitHub's main: pull main when "
+				+ "the checkout is behind, or merge origin/main into the job's branch when the branch is. One above the "
+				+ $"repository that you keep can be named in {TrustedBuildFiles.Variable} instead. Then gate again.");
 	}
 
 	// Removes the worktree, even a locked one, then its folder with the stubs and what git left, and git's record of

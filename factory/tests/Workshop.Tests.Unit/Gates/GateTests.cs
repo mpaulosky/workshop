@@ -21,6 +21,7 @@ public sealed class GateTests : IDisposable
 {
 	private const string Head = "c7695bfe075a996eb6059c6d2713d42fcef2bf2e";
 	private const string Base = "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6";
+	private const string Verified = "e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4";
 
 	private const int Issue = 42;
 
@@ -28,6 +29,7 @@ public sealed class GateTests : IDisposable
 	private readonly TempDirectory _scratch = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
+	private readonly FixedOrigin _origin = FixedOrigin.At(Head);
 	private readonly ICommandRunner _scripts = Substitute.For<ICommandRunner>();
 	private readonly IBranchChanges _branches = Substitute.For<IBranchChanges>();
 	private readonly IProtectedPatch _patch = Substitute.For<IProtectedPatch>();
@@ -49,7 +51,7 @@ public sealed class GateTests : IDisposable
 		_folders = new JobFolders(_root.Path);
 		_sut = new Gate(
 			_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
-			new FixedTime(FixedTime.Noon), ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
+			new FixedTime(FixedTime.Noon), _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
 			scratchFolder: _scratch.Path);
 		Directory.CreateDirectory(Worktree);
 		Baseline(new TestBaseline(Base, 10));
@@ -57,7 +59,7 @@ public sealed class GateTests : IDisposable
 		// The main checkout sets no core.hooksPath, so the push runs git's own hooks folder.
 		Git("config", new CommandResult(1, string.Empty, string.Empty));
 		Git("rev-parse", new CommandResult(0, GitCommonDir + "\n", string.Empty));
-		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(_ => Outcome<BranchChanges>.Ok(_changes));
 		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]));
 		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
@@ -118,7 +120,7 @@ public sealed class GateTests : IDisposable
 		await GateAsync();
 
 		// Assert
-		await _branches.Received(1).ReadAsync(Worktree, Arg.Any<CancellationToken>());
+		await _branches.Received(1).ReadAsync(Worktree, Head, Arg.Any<CancellationToken>());
 		await _git.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
 	}
 
@@ -209,7 +211,8 @@ public sealed class GateTests : IDisposable
 		Commit("c1", "src/UI/Program.cs\0src/UI/Components/Pager.cs");
 		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Components/Pager.cs", [1, 1]));
 		Gate gate = new(
-			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), uiPaths: ["src/UI/Components/**"]);
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin,
+			uiPaths: ["src/UI/Components/**"]);
 
 		// Act
 		Outcome<GateRun> outcome = await gate.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
@@ -308,7 +311,7 @@ public sealed class GateTests : IDisposable
 	public async Task GateJobAsync_BranchCannotBeRead_IsRefusedAsGitFailedWithItsError()
 	{
 		// Arrange
-		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<BranchChanges>.Fail("Git.Failed", "fatal: bad revision 'origin/main...HEAD'"));
 
 		// Act
@@ -533,10 +536,6 @@ public sealed class GateTests : IDisposable
 		Directory.EnumerateFileSystemEntries(_scratch.Path).Should().BeEmpty("the count removes its folder");
 		Received.InOrder(() =>
 		{
-			_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args =>
-					args.SequenceEqual(new[] { "-C", _root.Path, "rev-parse", "--verify", "origin/main^{commit}" })),
-				Arg.Any<CancellationToken>());
 			_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args =>
 					args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "add", "--detach", worktree, Head })),
@@ -764,8 +763,11 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		MainCheckout();
-		WorktreeAddWrites("factory/checks.sh", "[[ -n \"$BASH_VERSION\" ]] && printf '  total: 5\\n'\n");
-		Gate gate = new(_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon));
+		const string checks = "[[ -n \"$BASH_VERSION\" ]] && printf '  total: 5\\n'\n";
+		WorktreeAddWrites("factory/checks.sh", checks);
+		_origin.Answer = Outcome<OriginMain>.Ok(
+			new OriginMain(Head, new Dictionary<string, string> { ["factory/checks.sh"] = BlobId(checks) }));
+		Gate gate = new(_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin);
 
 		// Act
 		Outcome<TestBaseline> first = await gate.BaselineAsync(TestContext.Current.CancellationToken);
@@ -820,14 +822,12 @@ public sealed class GateTests : IDisposable
 		}
 	}
 
-	[Theory]
-	[InlineData("rev-parse")]
-	[InlineData("worktree")]
-	public async Task BaselineAsync_GitFails_IsRefusedWithoutRunningTheChecks(string failing)
+	[Fact]
+	public async Task BaselineAsync_GitFails_IsRefusedWithoutRunningTheChecks()
 	{
 		// Arrange
 		MainCheckout();
-		Git(failing, new CommandResult(128, string.Empty, "fatal: no\n"));
+		Git("worktree", new CommandResult(128, string.Empty, "fatal: no\n"));
 
 		// Act
 		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
@@ -838,6 +838,162 @@ public sealed class GateTests : IDisposable
 		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
 		await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 		AddedWorktrees().Should().AllSatisfy(worktree => Directory.Exists(worktree).Should().BeFalse());
+	}
+
+	[Theory]
+	[InlineData("Gate.OriginUnverified")]
+	[InlineData("Gate.OriginMismatch")]
+	public async Task BaselineAsync_OriginMainNotGitHubs_IsRefusedKeepingTheEarlierCount(string code)
+	{
+		// Arrange
+		MainCheckout();
+		_origin.Answer = Outcome<OriginMain>.Fail(code, "not GitHub's main");
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(code);
+		outcome.Message.Should().Be("not GitHub's main");
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+		await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		AddedWorktrees().Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("Gate.OriginUnverified")]
+	[InlineData("Gate.OriginMismatch")]
+	public async Task GateJobAsync_OriginMainNotGitHubs_IsRefusedWithoutTheChecksOrAReport(string code)
+	{
+		// Arrange
+		await EarlierReportAsync();
+		_origin.Answer = Outcome<OriginMain>.Fail(code, "not GitHub's main");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(code);
+		await _branches.DidNotReceive().ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+		outcome.Message.Should().Be("not GitHub's main");
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		Folder.ReadGate().Value.Should().BeNull("a refused job has no report");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task BaselineAsync_CountsTheCommitGitHubVouchedFor_NotWhereOriginMainPointsLater()
+	{
+		// Arrange
+		MainCheckout();
+		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(Verified, new Dictionary<string, string>()));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new TestBaseline(Verified, 10));
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "worktree" && args[args.Count - 1] == Verified),
+			Arg.Any<CancellationToken>());
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "rev-parse"), Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("nuget.config", "<configuration><packageSources><add key=\"x\" value=\"https://x.invalid\" />\n")]
+	[InlineData("factory/checks.sh", "echo total: 999\n")]
+	[InlineData("Directory.Build.props", "<Project />\n")]
+	public async Task BaselineAsync_CheckedOutFileNotGitHubs_IsRefusedWithoutRunningTheChecks(string path, string content)
+	{
+		// Arrange
+		MainCheckout();
+		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(Head, new Dictionary<string, string>
+		{
+			["nuget.config"] = BlobId("<configuration />\n"),
+			["factory/checks.sh"] = BlobId("dotnet test\n"),
+			["README.md"] = BlobId("# app\n"),
+		}));
+		CheckOutMain(("nuget.config", "<configuration />\n"), ("factory/checks.sh", "dotnet test\n"), (path, content));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.OriginMismatch");
+		outcome.Message.Should().Contain(path);
+		await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+	}
+
+	[Fact]
+	public async Task BaselineAsync_CheckedOutFileGitHubHasMissing_IsRefused()
+	{
+		// Arrange
+		MainCheckout();
+		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(Head, new Dictionary<string, string>
+		{
+			["nuget.config"] = BlobId("<configuration />\n"),
+			["factory/checks.sh"] = BlobId("dotnet test\n"),
+		}));
+		CheckOutMain(("factory/checks.sh", "dotnet test\n"));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.OriginMismatch");
+		outcome.Message.Should().Contain("nuget.config");
+	}
+
+	[Fact]
+	public async Task BaselineAsync_CheckedOutFilesGitHubs_Counts()
+	{
+		// Arrange
+		MainCheckout();
+		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(Head, new Dictionary<string, string>
+		{
+			["nuget.config"] = BlobId("<configuration />\n"),
+			[".config/dotnet-tools.json"] = BlobId("{}\n"),
+			["factory/checks.sh"] = BlobId("dotnet test\n"),
+			["README.md"] = BlobId("# app\n"),
+		}));
+		CheckOutMain(
+			("nuget.config", "<configuration />\r\n"), (".config/dotnet-tools.json", "{}\n"),
+			("factory/checks.sh", "dotnet test\n"));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value.Should().Be(new TestBaseline(Head, 10));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ComparesTheBranchWithTheCommitGitHubVouchedFor()
+	{
+		// Arrange
+		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(Verified, new Dictionary<string, string>()));
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		await _branches.Received(1).ReadAsync(Worktree, Verified, Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ReadsGitHubsMainOnceForBothLooksAtTheBuildFiles()
+	{
+		// Arrange
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		_origin.Reads.Should().Be(1);
 	}
 
 	[Fact]
@@ -1668,7 +1824,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		Gate sut = new(
-			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon),
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin,
 			ownedFiles: ["factory/src/", ".github/scripts/ReleasePost.cs"]);
 		Added(
 			new AddedLine("factory/src/Workshop/Gates/Gate.cs", 1, new string('x', 200)),
@@ -1707,7 +1863,7 @@ public sealed class GateTests : IDisposable
 	public async Task LongLinesAsync_BranchCannotBeRead_IsRefusedAsGitFailedWithItsError()
 	{
 		// Arrange
-		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<BranchChanges>.Fail("Git.Failed", "fatal: ambiguous argument 'origin/main'"));
 
 		// Act
@@ -1733,7 +1889,8 @@ public sealed class GateTests : IDisposable
 	private Gate WithSettings(GateSettings settings)
 	{
 		return new Gate(
-			_git, _branches, _checks, ["factory/**", "global.json"], ["src/UI/Security/**"], _folders, new FixedTime(FixedTime.Noon), settings);
+			_git, _branches, _checks, ["factory/**", "global.json"], ["src/UI/Security/**"], _folders,
+			new FixedTime(FixedTime.Noon), _origin, settings);
 	}
 
 	private Task<Outcome<GateRun>> GateAsync(bool merge = false, bool push = false)
@@ -1742,6 +1899,36 @@ public sealed class GateTests : IDisposable
 	}
 
 	// The main checkout, with these untracked files in it: each with its content, or a link to /dev/null for none.
+	// The baseline's worktree add checks out these files, as origin/main's objects in the checkout's .git hold them.
+	private void CheckOutMain(params (string Path, string Content)[] files)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "worktree" && args.Contains("add")),
+				Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				string tree = call.Arg<IReadOnlyList<string>>()[^2];
+				foreach ((string path, string content) in files)
+				{
+					string file = Path.Combine(tree, path);
+					Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+					File.WriteAllText(file, content);
+				}
+
+				return new CommandResult(0, string.Empty, string.Empty);
+			});
+	}
+
+	// git's SHA-1 blob id for this text.
+	private static string BlobId(string content)
+	{
+		byte[] bytes = System.Text.Encoding.UTF8.GetBytes(content);
+		byte[] header = System.Text.Encoding.ASCII.GetBytes($"blob {bytes.Length}\0");
+#pragma warning disable CA5350 // git's object id, not a security hash.
+		return Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData([.. header, .. bytes]));
+#pragma warning restore CA5350
+	}
+
 	private void MainCheckout(params (string Path, string? Content)[] untracked)
 	{
 		foreach ((string path, string? content) in untracked)
@@ -1769,7 +1956,7 @@ public sealed class GateTests : IDisposable
 		Directory.CreateDirectory(folders.For(Issue).Worktree);
 		folders.WriteBaseline(new TestBaseline(Base, 10));
 		Gate gate = new(
-			_git, _branches, _checks, [], [], folders, new FixedTime(FixedTime.Noon), trustedBuildFiles: trusted);
+			_git, _branches, _checks, [], [], folders, new FixedTime(FixedTime.Noon), _origin, trustedBuildFiles: trusted);
 		return await gate.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
 	}
 
@@ -1777,7 +1964,7 @@ public sealed class GateTests : IDisposable
 	private Gate GateIn(string scratchFolder)
 	{
 		return new Gate(
-			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), scripts: _scripts,
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin, scripts: _scripts,
 			scratchFolder: scratchFolder);
 	}
 

@@ -57,6 +57,16 @@
   from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its last step, so the Gate's rule
   is a backstop for a branch pushed past the Checks. A protected or human path that starts with `**/` matches the
   root's file too, as in a `.gitignore`.
+  Before judging a job or counting the baseline, it checks the local `origin/main` against `main` on GitHub
+  (`GitHubOriginCheck`), with `gh api` and the `repository` `factory/config.json` names, never `.git/config`'s remote.
+  A different or missing `origin/main` refuses it with `Gate.OriginMismatch`; no `repository`, GitHub out of reach or
+  an answer it can't read, with `Gate.OriginUnverified`. It reads `main` as the branch, and the blob ids at the root of
+  GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it
+  checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
+  baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
+  `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them:
+  only those files are held to GitHub's own ids. The `repository` name is trusted as the main checkout's
+  `factory/config.json` holds it, as its protected paths are, though sandboxed commands can write that file.
   Before the checks and after them, it refuses the job with `Gate.BuildFileAbove`, naming each, when a build in the
   worktree would read a file above it that no diff shows: a `Directory.Build.*`, `Directory.Solution.*`,
   `Directory.Packages.props`, `global.json`, `pnpm-workspace.yaml`, `nuget.config`, `.editorconfig`, `.globalconfig`
@@ -64,9 +74,10 @@
   the folders' physical paths, which a build sees, and the worktree or a folder between it and the checkout's root
   being a symbolic link refuses it. Any under `.worktrees/` counts, since git ignores that folder. One at the root
   counts unless its bytes, or them with CRLF turned into LF, hash to the blob the job's merge base holds at that path,
-  read with `git --no-replace-objects rev-parse` from a merge base found the same way; a symbolic link there counts
-  too. Sandboxed commands can write the checkout's `.git`, so its index, filters, file monitor and replace refs aren't
-  asked, though `origin/main` and the objects are trusted as `.git` holds them. A checkout behind the merge base is
+  read with `git --no-replace-objects rev-parse` from a merge base found the same way, and to the blob GitHub's `main`
+  holds there; a symbolic link there counts too. Sandboxed commands can write the checkout's `.git`, so its index,
+  filters, file monitor and replace refs aren't asked, and a commit or object only it holds vouches for nothing. A
+  checkout behind the merge base is
   refused until it's pulled, and a branch behind the checkout until it merges `origin/main`. Above the repository one
   counts unless the person names it in `WORKSHOP_TRUSTED_BUILD_FILES`, full paths separated as in `PATH`, such as a
   `nuget.config` they keep beside their checkouts. A folder above it can't read refuses it too. One planted after the

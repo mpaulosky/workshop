@@ -22,6 +22,7 @@ public sealed class GateCliTests : IDisposable
 	private readonly StringWriter _error = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
+	private readonly FixedOrigin _origin = FixedOrigin.At(Head);
 	private readonly GateCli _cli;
 
 	public GateCliTests()
@@ -41,7 +42,7 @@ public sealed class GateCliTests : IDisposable
 		_cli = new GateCli(
 			new Gate(
 				_git, new GitBranchChanges(_git), _checks, ["factory/**"], [], new JobFolders(_root.Path),
-				new FixedTime(FixedTime.Noon), scripts: _checks),
+				new FixedTime(FixedTime.Noon), _origin, scripts: _checks),
 			_output,
 			_error);
 	}
@@ -59,9 +60,12 @@ public sealed class GateCliTests : IDisposable
 			GitDiff.ParseNameStatus("M\0factory/ci.yml\0"),
 			[new BranchCommit("c1", ["factory/ci.yml"])],
 			[]);
-		branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<BranchChanges>.Ok(changes));
+		branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<BranchChanges>.Ok(changes));
 		return new GateCli(
-			new Gate(_git, branches, _checks, ["factory/**"], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon)),
+			new Gate(
+				_git, branches, _checks, ["factory/**"], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon),
+				_origin),
 			_output,
 			_error);
 	}
@@ -313,9 +317,10 @@ public sealed class GateCliTests : IDisposable
 		IBranchChanges branches = Substitute.For<IBranchChanges>();
 		BranchChanges changes = new(
 			Head, Head, Clean: false, [], [], [new AddedLine("src/A.cs", 3, new string('x', width))]);
-		branches.ReadAsync("/work/tree", Arg.Any<CancellationToken>()).Returns(Outcome<BranchChanges>.Ok(changes));
+		branches.ReadAsync("/work/tree", Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<BranchChanges>.Ok(changes));
 		GateCli cli = new(
-			new Gate(_git, branches, _checks, [], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon)),
+			new Gate(_git, branches, _checks, [], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon), _origin),
 			_output,
 			_error);
 
