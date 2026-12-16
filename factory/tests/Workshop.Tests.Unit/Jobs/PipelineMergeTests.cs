@@ -8,6 +8,7 @@
 // =============================================
 
 using Workshop.Config;
+using Workshop.Costs;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -25,13 +26,16 @@ public sealed class PipelineMergeTests : IDisposable
 	private readonly TempDirectory _folder = new();
 	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
 	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
+	private readonly IJobCosts _costs = Substitute.For<IJobCosts>();
 	private readonly JobFolders _jobs;
 	private readonly Pipeline _pipeline;
 
 	public PipelineMergeTests()
 	{
 		_jobs = new JobFolders(_folder.Path);
-		_pipeline = new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon));
+		_pipeline = new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), costs: _costs);
+		_costs.WriteAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(call => Outcome<JobCost>.Ok(new JobCost(call.Arg<int>(), 0m, [], [])));
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
 		_pulls.GetBranchHeadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(Head));
@@ -76,6 +80,45 @@ public sealed class PipelineMergeTests : IDisposable
 		merged.Value!.Job.Stage.Should().Be(JobStage.Merged);
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Merged });
 		merged.Value.Warning.Should().Contain("workshop:in-progress").And.Contain("HTTP 502");
+	}
+
+	[Fact]
+	public async Task MergeAsync_GreenChecks_WritesTheJobsCostAfterItsMerged()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		_costs.WriteAsync(42, Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+				return Outcome<JobCost>.Ok(new JobCost(42, 1.5m, [], []));
+			});
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.Value!.Warning.Should().BeNull();
+		await _costs.Received(1).WriteAsync(42, Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task MergeAsync_WhenTheCostCantBeWritten_StillRecordsTheMergeAndSaysSo()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		_costs.WriteAsync(42, Arg.Any<CancellationToken>())
+			.Returns(Outcome<JobCost>.Fail("Cost.Unreadable", "transcript locked"));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.Value!.Job.Stage.Should().Be(JobStage.Merged);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Merged });
+		merged.Value.Warning.Should().Be("Merged, but its cost.json wasn't written: Cost.Unreadable: transcript locked");
 	}
 
 	[Fact]
@@ -302,6 +345,7 @@ public sealed class PipelineMergeTests : IDisposable
 		merged.ErrorCode.Should().Be("GitHub.Failed");
 		merged.Message.Should().Be("Head branch was modified (HTTP 409)");
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+		await _costs.DidNotReceive().WriteAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
 	}
 
 	[Theory]
