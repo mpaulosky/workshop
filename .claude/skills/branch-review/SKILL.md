@@ -105,5 +105,5 @@ after one retry is reported as not answered.
    - the intake you judged (kind, risk, surfaces), since it picked the reviewers;
    - when the diff changes `factory/config.json`, `factory/bin/`, `factory/src/` or `.claude/`, that the branch's own
      copies picked and ran its reviewers, where a job's Review would use `main`'s.
-3. Don't fix anything. A `critical` or `warning` finding is what a job's Review would send back to Build: say so, and
-   let the person decide.
+3. Don't fix anything. A `critical` or `warning` finding is what a job's Review would send back to Build, or to a
+   person when every one has `"specForbidsFix": true`: say so, and let the person decide.

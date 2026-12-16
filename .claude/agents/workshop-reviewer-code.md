@@ -92,7 +92,7 @@ that accepts a test proving nothing, leaves a criterion untested, keeps a test b
 make that problem `advisory`: grade it as you would without them, and say in `problem` which line of which file allows
 it. An input that seems unlikely, a boundary that "never" sends a value, or a gap someone disclosed is still a bug or a
 missing test. The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on
-it: your job is to make sure the approver sees it.
+it, or, when you mark every such finding as below, a person does: your job is to make sure they see it.
 
 Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix: one whose fix
 needs a test the kind forbids adding or changing, an existing test the spec doesn't list under "Existing tests this job

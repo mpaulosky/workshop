@@ -64,7 +64,8 @@ What this job doesn't do, including intake's follow-ups.
 
 ## Rules
 
-- Every criterion is one behavior a test can check, and names exactly one test. Several cases of one behavior are one
+- Every criterion is one behavior a test can check, and names exactly one test, unless the rule below marks it
+  `unproven by the tests this job may touch`. Several cases of one behavior are one
   `[Theory]`, not several tests. Don't spec tests of the framework: record equality, auto-properties, DI registering
   what it was told to.
 - Name tests and place them as `.claude/rules/testing.md` says, in the test project that mirrors the code.

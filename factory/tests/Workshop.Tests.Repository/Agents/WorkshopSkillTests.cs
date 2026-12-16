@@ -499,6 +499,9 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		review.Should().Contain("every `critical` and `warning` finding in every answer has `\"specForbidsFix\": true`")
+			.And.Contain("When every listed reviewer's answer is saved, at least one answer has a `critical` or `warning`")
+			.And.Contain("This rule holds even when `build.md` has a `## Findings not applied` section.")
+			.And.Contain("When `gate.json` has `held`, go to step 8, which shows the person those findings")
 			.And.Contain("go to step 7.3 with the reason \"review findings the spec forbids fixing\"");
 		review.IndexOf("specForbidsFix", StringComparison.Ordinal).Should()
 			.BeLessThan(review.IndexOf("`job.cs move <n> build --note \"review findings\"`", StringComparison.Ordinal),

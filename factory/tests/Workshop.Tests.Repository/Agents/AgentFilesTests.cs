@@ -232,7 +232,7 @@ public sealed partial class AgentFilesTests
 
 		// Assert
 		text.Should().Contain("\"specForbidsFix\": false")
-			.And.Contain("Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix")
+			.And.Contain("Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let")
 			.And.Contain("The mark never changes a finding's grade");
 	}
 

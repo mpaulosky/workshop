@@ -249,14 +249,18 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `warning` finding, disputed by the builder or not, the person hasn't seen those findings: go to step 7.3 with the
    reason "go-ahead lapsed: review findings" and the findings. The `## Findings not applied` rule below doesn't apply
    to such a job.
-   When every `critical` and `warning` finding in every answer has `"specForbidsFix": true`, the spec doesn't let the
-   builder fix any of them, and another round would only raise them again: go to step 7.3 with the reason "review
-   findings the spec forbids fixing" and the findings, so the person rules on them, and no round is spent.
+   When every listed reviewer's answer is saved, at least one answer has a `critical` or `warning` finding, and every
+   `critical` and `warning` finding in every answer has `"specForbidsFix": true`, the spec doesn't let the builder fix
+   any of them, and another round would only raise them again. This rule holds even when `build.md` has a
+   `## Findings not applied` section. When `gate.json` has `held`, go to step 8, which shows the person those findings
+   with the full diff. Otherwise go to step 7.3 with the reason "review findings the spec forbids fixing" and the
+   findings, quoting the follow-up issues the spec proposes under "Out of scope", so the person rules on them, and no
+   round is spent.
    Otherwise, any `critical` or `warning` finding: `job.cs move <n> build --note "review findings"` and go to Build
    (section 4) with them.
    On `Job.RoundsExhausted`, `job.cs move <n> escalated --note "review findings after the last round"` and stop.
    But when `factory/jobs/<n>/build.md` has a `## Findings not applied` section, the builder disputed findings: skip
-   this step, and the approver rules on them and on every open finding.
+   the rest of this step, and the approver rules on them and on every open finding.
 8. When `gate.json` has `held`, a person reads the change before it's pushed:
    `job.cs move <n> escalated --note "protected paths: held for a person"`. Show the person the full diff
    (`review.diff`), every reviewer's answer and `gate.json`'s `protectedChanged`, and comment a summary on the issue:
