@@ -84,6 +84,7 @@ public sealed partial class AgentFilesTests
 	{
 		// Arrange
 		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+		string approver = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-approver.md");
 
 		// Act
 		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
@@ -92,7 +93,11 @@ public sealed partial class AgentFilesTests
 		text.Should().Contain("When a test still passes with that change, or with a variant of it you find")
 			.And.Contain("A note in `build.md` doesn't close a gap")
 			.And.Contain("## Gaps the spec leaves open")
-			.And.Contain("with the spec's line that keeps you from closing it");
+			.And.Contain("with the spec's line that keeps you from closing it")
+			.And.Contain("So does a finding on a gap you listed under `## Gaps the spec leaves open`");
+		Regex.Replace(File.ReadAllText(approver), @"\s+", " ")
+			.Should().Contain("Its `## Gaps the spec leaves open` section lists")
+			.And.Contain("treat one no finding covers as an open `warning`");
 	}
 
 	// A To-confirm fallback once dropped the only case that ran a bug's path, so the fix's test passed without proving

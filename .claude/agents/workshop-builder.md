@@ -116,7 +116,8 @@ sometimes wrong, and some guess at behavior the code doesn't have. A gate failur
    finding (reviewer, file and line), why it's wrong, and the evidence: a test result, or the file and line that show
    it. The approver reads that section and either accepts the reason or sends the finding back as `mustFix`.
    A finding that is right but that the spec forbids you to fix (a test body it says stays unchanged, a change it
-   leaves out of scope) goes there too, with the spec's line as the evidence.
+   leaves out of scope) goes there too, with the spec's line as the evidence. So does a finding on a gap you listed
+   under `## Gaps the spec leaves open` in an earlier round: name that spec line again.
 
 Never leave a finding out of both your fixes and that section. A `mustFix` the approver already ruled on after you
 pushed back on it is settled: fix it, or stop with `STATUS: BLOCKED` saying why you still can't.
