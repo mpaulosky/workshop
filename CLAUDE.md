@@ -27,3 +27,18 @@ the notes on each script, and `factory/docs/workshop.md` the design.
 - When working "the next open issue", skip one labelled `on-hold` or in the `Later` milestone: a person schedules those.
   Take open `bug` issues first, oldest first, then the rest, oldest first.
 - When work on an issue starts, assign it to the user (`gh issue edit <n> --add-assignee @me`) so it shows as in work.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in GitHub Issues on `mpaulosky/workshop`, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels, each named for its role: `needs-triage`, `needs-info`, `ready-for-agent`,
+`ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repository root. See `docs/agents/domain.md`.
