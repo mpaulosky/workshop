@@ -28,7 +28,8 @@ public static class ApproveIndicators
 	public static bool Probes(Job job)
 	{
 		ArgumentNullException.ThrowIfNull(job);
-		return job.Stage == JobStage.Approve || (job.Stage == JobStage.Escalated && job.History[^1].From == JobStage.Approve);
+		return job.Stage == JobStage.Approve
+			|| (job.Stage == JobStage.Escalated && job.History[^1].From == JobStage.Approve);
 	}
 
 	/// <summary>
@@ -71,7 +72,8 @@ public static class ApproveIndicators
 	// or a merge a person made outside job.cs, is a person's approval.
 	private static JobIndicator MergedApproval(Job job, Approval? approval, DateTimeOffset? approvedAt)
 	{
-		bool approver = job.GoAhead is null && job.History[^1].From == JobStage.Approve && Approved(job, approval, approvedAt);
+		bool approver = job.GoAhead is null && job.History[^1].From == JobStage.Approve
+			&& Approved(job, approval, approvedAt);
 		return approver
 			? new JobIndicator("approval", "approved", IndicatorTone.Done)
 			: new JobIndicator("approval", "manual approved", IndicatorTone.Done);

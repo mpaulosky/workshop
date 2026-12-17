@@ -17,9 +17,10 @@ public static class CheckRuns
 	/// <summary>
 	///   Judges the newest runs of each check. A workflow that runs again on the same head, such as Milestone when a pull
 	///   request gets its milestone, leaves its earlier runs listed, so of the runs of one name from one source (an app's
-	///   workflow and event) only those in the newest check suite, the one holding the largest id, count: every job of that
-	///   name in it. Runs whose source, id or suite GitHub didn't give all count, so a later run can only hide a failure of
-	///   its own workflow. Skipped and neutral runs count as green: GitHub's own required-check rule treats them so.
+	///   workflow and event) only those in the newest check suite, the one holding the largest id, count: every job of
+	///   that name in it. Runs whose source, id or suite GitHub didn't give all count, so a later run can only hide a
+	///   failure of its own workflow. Skipped and neutral runs count as green: GitHub's own required-check rule treats
+	///   them so.
 	/// </summary>
 	/// <param name="listed">Every check run GitHub lists on the commit.</param>
 	/// <returns>Where the checks stand.</returns>
@@ -39,7 +40,8 @@ public static class CheckRuns
 
 		List<string> failed =
 		[
-			.. runs.Where(run => run.Conclusion is not ("success" or "neutral" or "skipped")).Select(run => $"{run.Name} ({run.Conclusion})"),
+			.. runs.Where(run => run.Conclusion is not ("success" or "neutral" or "skipped"))
+				.Select(run => $"{run.Name} ({run.Conclusion})"),
 		];
 		return failed.Count > 0 ? new ChecksVerdict(ChecksState.Failed, failed) : new ChecksVerdict(ChecksState.Passed, []);
 	}

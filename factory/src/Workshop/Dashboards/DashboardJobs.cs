@@ -34,8 +34,8 @@ public static class DashboardJobs
 	}
 
 	/// <summary>
-	///   Reads every job, asking <paramref name="probe" /> about each one at Approve or escalated from it, for its sync and
-	///   checks.
+	///   Reads every job, asking <paramref name="probe" /> about each one at Approve or escalated from it, for its sync
+	///   and checks.
 	/// </summary>
 	/// <param name="folders">The jobs' folders.</param>
 	/// <param name="probe">Asks git and GitHub about a job at Approve.</param>

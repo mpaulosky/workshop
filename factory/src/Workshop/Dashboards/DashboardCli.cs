@@ -37,8 +37,8 @@ namespace Workshop.Dashboards;
 /// <param name="error">Where usage and a failed request go.</param>
 /// <param name="browser">Opens the page for <c>--open</c>.</param>
 /// <param name="probe">
-///   Asks git and GitHub whether a job at Approve is synced with <c>main</c> and how its checks stand; with none, its card
-///   shows only its approval.
+///   Asks git and GitHub whether a job at Approve is synced with <c>main</c> and how its checks stand; with none, its
+///   card shows only its approval.
 /// </param>
 public sealed class DashboardCli(
 	JobFolders folders,
@@ -66,8 +66,8 @@ public sealed class DashboardCli(
 	/// <param name="args">None, or <c>--serve</c>, an optional port and an optional <c>--open</c>.</param>
 	/// <param name="cancellationToken">Stops the run, and the server.</param>
 	/// <returns>
-	///   0 when it wrote the page, the server stopped, or <c>--open</c> found the port already serving; 1 when the port is
-	///   taken without <c>--open</c>; 2 on bad arguments.
+	///   0 when it wrote the page, the server stopped, or <c>--open</c> found the port already serving; 1 when the port
+	///   is taken without <c>--open</c>; 2 on bad arguments.
 	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
