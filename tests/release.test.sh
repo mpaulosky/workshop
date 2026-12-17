@@ -244,6 +244,28 @@ created="$(create_release CADENCE= MILESTONE=)"
 equals "a merge Release keeps its title" "Release v1.2.0" "$(head -1 <<<"$created")"
 equals "a merge Release names no PRs" "0" "$(grep -c "Included PRs" <<<"$created" || true)"
 
+# Prints the step's warnings, then the Release's title, which says it still published. Its tag is v1.2.0.
+create_warnings() {
+	rm -f "$work/gh.log"
+	env -i PATH="$work/create-bin:$PATH" GH_LOG="$work/gh.log" RUNNER_TEMP="$work" TAG=v1.2.0 PR_NUMBER=5 \
+		PR_URL=https://github.com/o/r/pull/5 MERGE_SHA=abc BUMP=minor BASE_VERSION=1.1.0 QUEUE_JSON='[4,5]' \
+		CADENCE=milestone MILESTONE="$1" bash -e "$work/create.sh" 2>&1 | grep '^::warning::' || true
+	sed -n '/^--title$/{n;p;}' "$work/gh.log" 2>/dev/null || echo "no Release"
+}
+
+equals "a milestone named for another version warns, naming both, and still publishes" \
+	"::warning::The milestone \"Release v1.3.0\" names v1.3.0, but this Release is v1.2.0.
+Release v1.2.0: Release v1.3.0" "$(create_warnings "Release v1.3.0")"
+equals "a milestone named for the Release's version doesn't warn" "Release v1.2.0: Release v1.2.0" \
+	"$(create_warnings "Release v1.2.0")"
+equals "one named for a version without its v doesn't warn when it's the same" "Release v1.2.0: Release 1.2.0" \
+	"$(create_warnings "Release 1.2.0")"
+equals "a milestone named for no version doesn't warn" "Release v1.2.0: First milestone" \
+	"$(create_warnings "First milestone")"
+equals "of two milestones, only the one that disagrees warns" \
+	"::warning::The milestone \"Release v1.3.0\" names v1.3.0, but this Release is v1.2.0.
+Release v1.2.0: Release v1.2.0, Release v1.3.0" "$(create_warnings "Release v1.2.0, Release v1.3.0")"
+
 # --- The blog post --------------------------------------------------------------------------------------------------
 
 if post_output="$(cd "$source_dir/tests" && dotnet run --file release_post.test.cs 2>&1)"; then
