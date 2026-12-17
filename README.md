@@ -49,9 +49,9 @@ tag=$(gh release view --repo mpaulosky/workshop --json tagName -q .tagName)   # 
   holds what the agents check in that one app: its out-of-scope requests, security rules, preview host and styling.
 - What's specific to the target comes from its one `.slnx` (name another with `--solution`): the Gate's code and test
   folders (a project whose name contains `Test` is on the test side), and the solution file, which it protects.
-  `checks.sh` reads the solution's test projects each run, each one whose `IsTestProject` is `true` whatever its name:
-  one that starts the AppHost or drives a browser is in the slow tier, and one that uses Testcontainers or the
-  Playwright image needs Docker.
+  `checks.sh` reads the solution's test projects each run, each one MSBuild calls a test project (`IsTestProject` or
+  `IsTestingPlatformApplication` is `true`) whatever its name: one that starts the AppHost or drives a browser is in
+  the slow tier, and one that uses Testcontainers or the Playwright image needs Docker.
 - `factory/workshop.json` records the version and commit applied, and `owned.txt`'s lines, which the Gate's line rule
   leaves out. Only `apply.sh` writes it.
 

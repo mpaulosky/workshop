@@ -6,12 +6,13 @@
 #   factory/checks.sh --docs   the lints only, for a pull request that changes only release documents
 #   factory/checks.sh --in DIR checks the tree at DIR (a job's worktree) with this copy of the checks
 #   factory/checks.sh --list   restores, then prints the solution and each test project's tier and needs, and runs
-#                              nothing else
+#                              nothing else; a failed restore or a project MSBuild can't read fails it
 #
 # Nothing here names the repository's projects: they come from its one .slnx at the root, each time it runs, so a
-# project added to the solution is checked without editing this file. A test project is one whose IsTestProject is
-# true, whatever its name or folder: a test package (xunit.v3, Microsoft.NET.Test.Sdk, MSTest) sets it once restored,
-# and a project can set it itself. Its package references decide the rest:
+# project added to the solution is checked without editing this file. A test project is one MSBuild calls one,
+# whatever its name or folder: IsTestProject or IsTestingPlatformApplication is true. The test packages set one once
+# restored (Microsoft.NET.Test.Sdk sets IsTestProject; xunit.v3 on Microsoft.Testing.Platform sets
+# IsTestingPlatformApplication), and a project can set either itself. Its package references decide the rest:
 #
 #   Aspire.Hosting.Testing         slow tier, needs Docker (it starts the AppHost)
 #   Microsoft.Playwright           slow tier; needs Docker when its code names Playwright's image
@@ -86,22 +87,36 @@ solution="${solutions[0]:-}"
 # Whether a project's file references a package whose name starts with $2.
 references() { grep -q "Include=\"$2" "$1"; }
 
-# Whether MSBuild says a project is a test project. A test package's props set IsTestProject only after a restore.
+# Whether MSBuild says a project is a test project: 0 when it is, 1 when it isn't, 2 when MSBuild can't read it. A test
+# package's props set the properties only after a restore.
 is_test_project() {
-	local value
-	value="$(dotnet msbuild "$1" -getProperty:IsTestProject 2>/dev/null)" || return 1
-	[[ "${value,,}" == true ]]
+	local answer
+	answer="$(dotnet msbuild "$1" -getProperty:IsTestProject -getProperty:IsTestingPlatformApplication 2>&1)" || {
+		printf '%s\n' "$answer" >&2
+		return 2
+	}
+	jq -e '.Properties | [.IsTestProject, .IsTestingPlatformApplication] | map(ascii_downcase) | index("true")' \
+		<<<"$answer" >/dev/null 2>&1 && return 0
+	jq -e '.Properties' <<<"$answer" >/dev/null 2>&1 && return 1
+	printf "MSBuild's answer for %s isn't JSON: %s\n" "$1" "$answer" >&2
+	return 2
 }
 
 # One line per test project in the solution: tier, needs (chromium, docker, both as chromium,docker, or -) and path,
 # tab-separated.
+# A project MSBuild can't read fails the plan, naming it, so no test project is dropped without a word.
 plan_tests() {
-	local project tier needs folder
+	local project tier needs folder status
 	while IFS= read -r project; do
 		project="${project//\\//}"
-		if [[ ! -f "$project" ]] || ! is_test_project "$project"; then
-			continue
+		[[ -f "$project" ]] || continue
+		status=0
+		is_test_project "$project" || status=$?
+		if ((status == 2)); then
+			echo "checks.sh: MSBuild couldn't say whether $project is a test project" >&2
+			return 1
 		fi
+		((status == 0)) || continue
 		folder="$(dirname "$project")"
 		tier=fast
 		needs=-
@@ -152,10 +167,11 @@ if [[ "$list" == true ]]; then
 	fi
 	printf 'solution\t%s\n' "$solution"
 	printf 'restore\t%s\n' "$(restore_mode)"
-	# The test packages' props come with the restore, so the list is the one a run plans after its own. A failed
-	# restore is only named: the run itself stops on it, and a project that sets IsTestProject itself still lists.
+	# The test packages' props come with the restore, so the list is the one a run plans after its own, and a list
+	# without them would leave their projects out: a failed restore fails it.
 	if ! restore >&2; then
-		echo "checks.sh: the restore failed; a test project that gets IsTestProject from its packages isn't listed" >&2
+		echo "checks.sh: the restore failed, so the test projects can't be listed" >&2
+		exit 1
 	fi
 	plan_tests
 	exit 0
@@ -349,9 +365,11 @@ if [[ -f dotnet-tools.json || -f .config/dotnet-tools.json ]]; then
 	dotnet tool restore
 fi
 
-# The test projects this run takes, read after the restore that brings their packages' IsTestProject: the fast tier
-# always, the slow tier with --merge.
-mapfile -t plan < <(plan_tests)
+# The test projects this run takes, read after the restore that brings their packages' properties: the fast tier
+# always, the slow tier with --merge. Read into a variable, so a plan that fails stops the run.
+planned="$(plan_tests)"
+plan=()
+[[ -z "$planned" ]] || mapfile -t plan <<<"$planned"
 runs=()
 for line in "${plan[@]}"; do
 	IFS=$'\t' read -r tier needs project <<<"$line"
@@ -446,13 +464,18 @@ if ((${#runs[@]} == 0)); then
 	skip "tests (no test projects in $solution)"
 elif grep -qs reportgenerator dotnet-tools.json .config/dotnet-tools.json; then
 	step "Coverage (merged)"
-	# Only hand-written code counts: test assemblies, the AppHost (orchestration, no logic) and generated code under
-	# obj/ (such as the JSON source generator's) are left out.
+	# Only hand-written code counts: the test projects that ran, by name or not, test helpers named .Tests, the AppHost
+	# (orchestration, no logic) and generated code under obj/ (such as the JSON source generator's) are left out.
+	assemblies="-*.Tests*;-AppHost"
+	for line in "${runs[@]}"; do
+		IFS=$'\t' read -r tier needs project <<<"$line"
+		assemblies+=";-$(basename "$project" .csproj)"
+	done
 	dotnet tool run reportgenerator -- \
 		"-reports:$results/*.cobertura.xml" \
 		"-targetdir:$results/coverage" \
 		"-reporttypes:Cobertura;TextSummary;MarkdownSummaryGithub" \
-		"-assemblyfilters:-*.Tests*;-AppHost" \
+		"-assemblyfilters:$assemblies" \
 		"-filefilters:-**/obj/**" \
 		-verbosity:Warning
 	sed -n '1,/^$/p' "$results/coverage/Summary.txt"

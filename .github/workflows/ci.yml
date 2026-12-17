@@ -61,11 +61,13 @@ jobs:
       - name: Check format
         run: dotnet format Workshop.slnx --verify-no-changes --no-restore
 
-      # Each test project checks.sh plans from Workshop.slnx (every one whose IsTestProject is true), so a new one runs
-      # here as it does in the pre-push hook, without a step of its own.
+      # Each test project checks.sh plans from Workshop.slnx (every one MSBuild calls a test project), so a new one runs
+      # here as it does in the pre-push hook, without a step of its own. The list is read into a variable first, so a
+      # list that fails fails the step.
       - name: Test
         run: |
-          mapfile -t projects < <(factory/checks.sh --list | awk -F'\t' '$1 == "fast" || $1 == "slow" { print $3 }')
+          list="$(factory/checks.sh --list)"
+          mapfile -t projects < <(awk -F'\t' '$1 == "fast" || $1 == "slow" { print $3 }' <<<"$list")
           if ((${#projects[@]} == 0)); then
             echo "checks.sh --list planned no test project" >&2
             exit 1
