@@ -371,7 +371,7 @@ public sealed class WorkshopSkillTests
 			.And.Contain("collaborators/<login>/permission --jq .permission")
 			.And.Contain("the author's permission must be `admin` or `write`")
 			.And.Contain("refuses with `Job.UntrustedAuthor`")
-			.And.Contain("Check `protectedFiles` yourself")
+			.And.Contain("Check `protectedFiles` in the saved `factory/jobs/<n>/intake.json` yourself")
 			.And.Contain("each entry must appear in the issue body as written");
 	}
 
@@ -520,8 +520,28 @@ public sealed class WorkshopSkillTests
 		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
 
 		// Assert
-		review.Should().Contain("An answer with a `critical` or `warning` finding that has no `specForbidsFix` is")
-			.And.Contain("spawn that reviewer once more, telling it to mark each such finding `true` or `false`");
+		review.Should().Contain("Save each answer with [`job.cs answer <n> <reviewer>`]")
+			.And.Contain("or a `critical` or `warning` finding without a `specForbidsFix` of `true` or `false`")
+			.And.Contain("On a refusal, spawn that reviewer once more, telling it what the refusal says");
+	}
+
+	// An answer quotes text others wrote, the issue and the diff, so pasted into a command a line of it could end a
+	// heredoc and run what follows: it reaches job.cs answer only through a file the Write tool wrote.
+	[Fact]
+	public void SaveAnswer_KeepsTheAnswerOutOfTheShell()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string save = SkillText.Between(skill, "## Save an agent's answer", "## Ask the person");
+
+		// Assert
+		save.Should().Contain("The answer never goes into a shell command")
+			.And.Contain("with the Write tool")
+			.And.Contain("answer 42 code < factory/jobs/42/answer-code.txt")
+			.And.Contain("rm -f factory/jobs/42/answer-code.txt")
+			.And.NotContain("<<");
 	}
 
 	// A merge gate that holds pushed nothing, so merging then would merge the old head: a person reads it instead.

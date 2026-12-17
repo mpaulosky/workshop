@@ -1,0 +1,255 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     AgentAnswerTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Workshop
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
+using System.Text.Json;
+
+using Workshop.Jobs;
+
+namespace Workshop.Tests.Unit.Jobs;
+
+public sealed class AgentAnswerTests
+{
+	private const string Review = """{ "issue": 42, "reviewer": "code", "verdict": "pass", "findings": [] }""";
+
+	[Fact]
+	public void Read_SeveralFencedBlocks_TakesTheLast()
+	{
+		// Arrange
+		string answer = $$"""
+			Here is a sketch:
+
+			```json
+			{ "issue": 7, "reviewer": "code", "verdict": "changes", "findings": [] }
+			```
+
+			And my answer:
+
+			```json
+			{{Review}}
+			```
+			""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code");
+
+		// Assert
+		read.Value.Should().NotBeNull();
+		read.Value!.FileName.Should().Be("review-code.json");
+		JsonElement.Parse(read.Value.Json).GetProperty("verdict").GetString().Should().Be("pass");
+	}
+
+	[Fact]
+	public void Read_NoFenceButOneObject_TakesTheObject()
+	{
+		// Arrange
+		string answer = $"No problems found.\n\n{Review}\n";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code");
+
+		// Assert
+		read.Value!.Json.Should().Be(Review);
+	}
+
+	[Fact]
+	public void Read_NoFenceAndTwoObjects_Refuses()
+	{
+		// Arrange
+		string answer = $"{Review}\nor\n{Review}";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code");
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.Unparseable");
+	}
+
+	[Fact]
+	public void Read_NoJsonAtAll_RefusesWithNoJson()
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read("I ran out of time.", 42, "code");
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.NoJson");
+	}
+
+	[Fact]
+	public void Read_LastFenceUnparseable_RefusesRatherThanTakingAnEarlierOne()
+	{
+		// Arrange
+		string answer = $"```json\n{Review}\n```\n\n```json\n{{ \"issue\": 42, \n```\n";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code");
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.Unparseable");
+	}
+
+	[Theory]
+	[InlineData("""{ "issue": 42, "reviewer": "code", "verdict": "pass", "verdict": "changes", "findings": [] }""")]
+	[InlineData("""{ "issue": 42, "reviewer": "code", "verdict": "pass", "findings": [{ "a": 1, "a": 2 }] }""")]
+	public void Read_KeyGivenTwice_Refuses(string json)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code");
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.Unparseable");
+	}
+
+	[Fact]
+	public void Read_FenceHoldingAnArray_Refuses()
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read("```json\n[1, 2]\n```", 42, "code");
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.Unparseable");
+	}
+
+	[Theory]
+	[InlineData("""{ "issue": 43, "reviewer": "code", "verdict": "pass", "findings": [] }""", "Answer.WrongIssue")]
+	[InlineData("""{ "issue": "42", "reviewer": "code", "verdict": "pass", "findings": [] }""", "Answer.WrongIssue")]
+	[InlineData("""{ "reviewer": "code", "verdict": "pass", "findings": [] }""", "Answer.WrongIssue")]
+	[InlineData("""{ "issue": 42, "reviewer": "security", "verdict": "pass", "findings": [] }""", "Answer.WrongRole")]
+	[InlineData("""{ "issue": 42, "verdict": "pass", "findings": [] }""", "Answer.WrongRole")]
+	[InlineData("""{ "issue": 42, "reviewer": "code", "findings": [] }""", "Answer.MissingField")]
+	[InlineData("""{ "issue": 42, "reviewer": "code", "verdict": "pass" }""", "Answer.MissingField")]
+	[InlineData("""{ "issue": 42, "reviewer": "code", "verdict": "pass", "findings": {} }""", "Answer.MissingField")]
+	public void Read_ReviewThatIsWrong_Refuses(string json, string errorCode)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read($"```json\n{json}\n```", 42, "code");
+
+		// Assert
+		read.ErrorCode.Should().Be(errorCode);
+	}
+
+	[Theory]
+	[InlineData("critical")]
+	[InlineData("Warning")]
+	public void Read_BlockingFindingWithoutSpecForbidsFix_Refuses(string severity)
+	{
+		// Arrange
+		string json = $$"""
+			{ "issue": 42, "reviewer": "code", "verdict": "changes",
+			  "findings": [ { "severity": "{{severity}}", "problem": "x", "specForbidsFix": null } ] }
+			""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code");
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.MissingField");
+		read.Message.Should().Contain("specForbidsFix");
+	}
+
+	[Fact]
+	public void Read_AdvisoryWithoutSpecForbidsFix_IsSaved()
+	{
+		// Arrange
+		string json = """
+			{ "issue": 42, "reviewer": "ui", "verdict": "pass",
+			  "findings": [ { "severity": "advisory", "problem": "x" } ] }
+			""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "ui");
+
+		// Assert
+		read.Value!.FileName.Should().Be("review-ui.json");
+	}
+
+	[Theory]
+	[InlineData("""{ "issue": 42, "decision": "needs-info", "reason": "r", "questions": ["q"] }""")]
+	[InlineData("""{ "issue": 42, "decision": "reject", "reason": "r" }""")]
+	[InlineData("""{ "issue": 42, "decision": "accept", "risk": "low", "surfaces": [], "kind": "fix" }""")]
+	public void Read_GoodIntake_SavesIntakeJson(string json)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "intake");
+
+		// Assert
+		read.Value!.FileName.Should().Be("intake.json");
+	}
+
+	[Theory]
+	[InlineData("""{ "issue": 42, "decision": "maybe" }""")]
+	[InlineData("""{ "issue": 42 }""")]
+	[InlineData("""{ "issue": 42, "decision": "accept", "surfaces": [], "kind": "fix" }""")]
+	[InlineData("""{ "issue": 42, "decision": "accept", "risk": "low", "kind": "fix" }""")]
+	[InlineData("""{ "issue": 42, "decision": "accept", "risk": "low", "surfaces": "ui", "kind": "fix" }""")]
+	[InlineData("""{ "issue": 42, "decision": "accept", "risk": "low", "surfaces": [] }""")]
+	public void Read_IntakeMissingWhatItsDecisionNeeds_Refuses(string json)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "intake");
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.MissingField");
+	}
+
+	[Theory]
+	[InlineData("approve")]
+	[InlineData("changes")]
+	[InlineData("escalate")]
+	public void Read_GoodApproval_SavesApprovalJson(string decision)
+	{
+		// Arrange
+		string json = $$"""{ "issue": 42, "decision": "{{decision}}", "mustFix": [], "followUps": [], "risks": [] }""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "approver");
+
+		// Assert
+		read.Value!.FileName.Should().Be("approval.json");
+	}
+
+	[Fact]
+	public void Read_ApprovalWithAnotherDecision_Refuses()
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read("""{ "issue": 42, "decision": "accept" }""", 42, "approver");
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.MissingField");
+	}
+
+	[Theory]
+	[InlineData("builder")]
+	[InlineData("Code")]
+	[InlineData("../code")]
+	[InlineData("")]
+	public void Read_RoleItDoesntKnow_Refuses(string role)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(Review, 42, role);
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.UnknownRole");
+	}
+}

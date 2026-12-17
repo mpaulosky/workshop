@@ -157,6 +157,35 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
+	///   Saves an agent's checked answer under its file name. A new <c>intake.json</c> first moves the one already there
+	///   to <c>intake-&lt;k&gt;.json</c>, with <c>k</c> the next free number from 1, so every intake answer is kept.
+	/// </summary>
+	/// <param name="answer">The answer, from <see cref="AgentAnswer.Read" />.</param>
+	public void WriteAnswer(AgentAnswerFile answer)
+	{
+		ArgumentNullException.ThrowIfNull(answer);
+		Directory.CreateDirectory(Path);
+		string path = System.IO.Path.Combine(Path, answer.FileName);
+
+		// Written aside first, so a failed write leaves the earlier answer where it was.
+		string temporary = $"{path}.tmp";
+		File.WriteAllText(temporary, answer.Json);
+		if (path == IntakePath && File.Exists(IntakePath))
+		{
+			int k = 1;
+			while (File.Exists(System.IO.Path.Combine(Path, $"intake-{k}.json")))
+			{
+				k++;
+			}
+
+			File.Move(IntakePath, System.IO.Path.Combine(Path, $"intake-{k}.json"));
+		}
+
+		// Replaces the file whole, so a reader never sees half of it.
+		File.Move(temporary, path, overwrite: true);
+	}
+
+	/// <summary>
 	///   Reads the gate's last verdict.
 	/// </summary>
 	/// <returns>The report, or <c>JobFile.Missing</c> or <c>JobFile.Unreadable</c>.</returns>
