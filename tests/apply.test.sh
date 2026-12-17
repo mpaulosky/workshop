@@ -899,8 +899,9 @@ touch "$work/tests-pass"
 : >"$work/tool.log"
 out="$(run_checks)" || fail "passing tests pass the checks:"$'\n'"${out: -3000}"
 equals "reruns nothing when the tests pass" "" "$(cat "$work/rerun.log")"
-# A test project counts as test code by what MSBuild says, not only by a .Tests name.
-contains "leaves the test projects that ran out of the merged coverage" ";-Fx.Tests" "$(cat "$work/tool.log")"
+# The filter is fixed, never built from project names, which a job could name to hide its own code from the Gate.
+contains "leaves test assemblies and the AppHost out of the merged coverage by a fixed filter" \
+	"-assemblyfilters:-*.Tests*;-AppHost " "$(cat "$work/tool.log") "
 
 # A project MSBuild can't read fails the checks, naming it, instead of being left out of the tests.
 touch "$work/msbuild-fails"
@@ -1246,7 +1247,10 @@ if [[ "$full" == true ]]; then
 		mkdir -p tests/App.UnitTests
 		printf '%s\n' '<Project Sdk="Microsoft.NET.Sdk">' \
 			'  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>' \
-			'  <ItemGroup><PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" /></ItemGroup>' \
+			'  <ItemGroup>' \
+			'    <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" />' \
+			'    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />' \
+			'  </ItemGroup>' \
 			'</Project>' >tests/App.UnitTests/App.UnitTests.csproj
 		printf '%s\n' 'namespace App.UnitTests;' '' 'public sealed class SumTests' '{' \
 			$'\t[Xunit.Fact]' $'\tpublic void Sum_TwoAndTwo_IsFour() => Xunit.Assert.Equal(4, 2 + 2);' '}' \

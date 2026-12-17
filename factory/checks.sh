@@ -91,10 +91,8 @@ references() { grep -q "Include=\"$2" "$1"; }
 # package's props set the properties only after a restore.
 is_test_project() {
 	local answer
-	answer="$(dotnet msbuild "$1" -getProperty:IsTestProject -getProperty:IsTestingPlatformApplication 2>&1)" || {
-		printf '%s\n' "$answer" >&2
-		return 2
-	}
+	# Only stdout is the JSON: MSBuild's warnings and errors go to the terminal as they are.
+	answer="$(dotnet msbuild "$1" -getProperty:IsTestProject -getProperty:IsTestingPlatformApplication)" || return 2
 	jq -e '.Properties | [.IsTestProject, .IsTestingPlatformApplication] | map(ascii_downcase) | index("true")' \
 		<<<"$answer" >/dev/null 2>&1 && return 0
 	jq -e '.Properties' <<<"$answer" >/dev/null 2>&1 && return 1
@@ -106,7 +104,16 @@ is_test_project() {
 # tab-separated.
 # A project MSBuild can't read fails the plan, naming it, so no test project is dropped without a word.
 plan_tests() {
-	local project tier needs folder status
+	local project tier needs folder status projects
+	if ! command -v jq >/dev/null 2>&1; then
+		echo "checks.sh: missing tool: jq, which reads MSBuild's answer about each project" >&2
+		return 1
+	fi
+	# Read first, so a listing that fails fails the plan instead of leaving it empty.
+	projects="$(dotnet sln "$solution" list)" || {
+		echo "checks.sh: dotnet sln couldn't list $solution's projects" >&2
+		return 1
+	}
 	while IFS= read -r project; do
 		project="${project//\\//}"
 		[[ -f "$project" ]] || continue
@@ -136,7 +143,7 @@ plan_tests() {
 			needs="${needs:+$needs,}docker"
 		fi
 		printf '%s\t%s\t%s\n' "$tier" "$needs" "$project"
-	done < <(dotnet sln "$solution" list | tail -n +3)
+	done < <(tail -n +3 <<<"$projects")
 }
 
 # Locked restore needs every project's packages.lock.json; a repository that doesn't keep them restores as it is.
@@ -464,18 +471,16 @@ if ((${#runs[@]} == 0)); then
 	skip "tests (no test projects in $solution)"
 elif grep -qs reportgenerator dotnet-tools.json .config/dotnet-tools.json; then
 	step "Coverage (merged)"
-	# Only hand-written code counts: the test projects that ran, by name or not, test helpers named .Tests, the AppHost
-	# (orchestration, no logic) and generated code under obj/ (such as the JSON source generator's) are left out.
-	assemblies="-*.Tests*;-AppHost"
-	for line in "${runs[@]}"; do
-		IFS=$'\t' read -r tier needs project <<<"$line"
-		assemblies+=";-$(basename "$project" .csproj)"
-	done
+	# Only hand-written code counts: test assemblies, the AppHost (orchestration, no logic) and generated code under
+	# obj/ (such as the JSON source generator's) are left out. The filter is fixed, never built from the projects'
+	# names: a test project named like a code project, or with a filter's * or ; in its name, would hide that code
+	# from the Gate's coverage rule. A test project not named .Tests only adds its own lines to the summary, since
+	# the Gate judges each changed file under the code folders.
 	dotnet tool run reportgenerator -- \
 		"-reports:$results/*.cobertura.xml" \
 		"-targetdir:$results/coverage" \
 		"-reporttypes:Cobertura;TextSummary;MarkdownSummaryGithub" \
-		"-assemblyfilters:$assemblies" \
+		"-assemblyfilters:-*.Tests*;-AppHost" \
 		"-filefilters:-**/obj/**" \
 		-verbosity:Warning
 	sed -n '1,/^$/p' "$results/coverage/Summary.txt"
