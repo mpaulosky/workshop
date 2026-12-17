@@ -55,6 +55,8 @@ public interface IIssueTracker
 	/// </summary>
 	/// <param name="issue">The issue.</param>
 	/// <param name="cancellationToken">Cancels the call.</param>
-	/// <returns>The milestone's number, 0 when it has none, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	/// <returns>
+	///   The milestone's number, 0 when it has none, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.
+	/// </returns>
 	Task<Outcome<int>> ReadMilestoneAsync(int issue, CancellationToken cancellationToken);
 }

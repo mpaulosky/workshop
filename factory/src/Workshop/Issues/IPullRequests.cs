@@ -79,7 +79,8 @@ public interface IPullRequests
 	/// <param name="cancellationToken">Cancels the call.</param>
 	/// <returns>
 	///   The new pull request's number; <c>GitHub.ServerError</c> when GitHub answered 5xx, which may still have opened
-	///   one; or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>. A failure names GitHub's HTTP status when it answered.
+	///   one; or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>. A failure names GitHub's HTTP status when it
+	///   answered.
 	/// </returns>
 	Task<Outcome<int>> CreateDraftAsync(string branch, string title, string body, CancellationToken cancellationToken);
 

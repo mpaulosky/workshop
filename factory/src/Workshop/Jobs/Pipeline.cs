@@ -92,7 +92,8 @@ public sealed class Pipeline(
 	Func<TimeSpan, CancellationToken, Task>? delay = null)
 {
 	// Four tries in all, about 14 seconds: GitHub's 5xx spells are mostly brief.
-	private static readonly TimeSpan[] s_retryWaits = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)];
+	private static readonly TimeSpan[] s_retryWaits =
+		[TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)];
 
 	/// <summary>
 	///   Starts a job for an issue at Intake and adds the in-progress label to the issue, leaving its other labels: a
@@ -510,8 +511,8 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Opens the draft pull request of a job's branch, the one its worktree is on, unless the branch already has one
-	///   open, and gives it the issue's milestone. A 5xx from GitHub may still have opened one, so each retry looks for an
-	///   open pull request on the branch first, and never opens a second.
+	///   open, and gives it the issue's milestone. A 5xx from GitHub may still have opened one, so each retry looks for
+	///   an open pull request on the branch first, and never opens a second.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="title">The pull request's title.</param>

@@ -19,11 +19,13 @@ public sealed class PipelinePullRequestTests : IDisposable
 
 	private static readonly WorkshopConfig s_config = new(
 		1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [], [],
-		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
+		new ReviewRouting(
+			new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
 		new BrowserSettings(5100, 10, ["blue", "rose"]));
 
 	private static readonly Outcome<int> s_serverError =
-		Outcome<int>.Fail("GitHub.ServerError", "GitHub answered HTTP 500 Internal Server Error: unexpected end of JSON input");
+		Outcome<int>.Fail(
+			"GitHub.ServerError", "GitHub answered HTTP 500 Internal Server Error: unexpected end of JSON input");
 
 	private readonly TempDirectory _folder = new();
 	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
@@ -77,7 +79,8 @@ public sealed class PipelinePullRequestTests : IDisposable
 
 		// Assert
 		opened.Value.Should().Be(new OpenedPull(6, Created: false));
-		await _pulls.DidNotReceiveWithAnyArgs().CreateDraftAsync(default!, default!, default!, TestContext.Current.CancellationToken);
+		await _pulls.DidNotReceiveWithAnyArgs()
+			.CreateDraftAsync(default!, default!, default!, TestContext.Current.CancellationToken);
 		await _pulls.Received(1).SetMilestoneAsync(6, 3, Arg.Any<CancellationToken>());
 	}
 
@@ -184,7 +187,8 @@ public sealed class PipelinePullRequestTests : IDisposable
 
 		// Assert
 		opened.ErrorCode.Should().Be("GitHub.Failed");
-		await _pulls.DidNotReceiveWithAnyArgs().CreateDraftAsync(default!, default!, default!, TestContext.Current.CancellationToken);
+		await _pulls.DidNotReceiveWithAnyArgs()
+			.CreateDraftAsync(default!, default!, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]

@@ -40,7 +40,7 @@ public sealed class GitWorktreeBranchTests
 
 	[Theory]
 	[InlineData(1, "", "", "/repo/.worktrees/42 is on no branch.")]
-	[InlineData(128, "", "fatal: cannot change to '/repo/.worktrees/42'\n", "fatal: cannot change to '/repo/.worktrees/42'")]
+	[InlineData(128, "", "fatal: no such folder\n", "fatal: no such folder")]
 	[InlineData(0, "\n", "", "/repo/.worktrees/42 is on no branch.")]
 	public async Task ReadAsync_NoBranch_RefusesWithNoBranch(int exitCode, string output, string error, string message)
 	{
