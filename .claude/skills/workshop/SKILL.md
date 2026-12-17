@@ -257,6 +257,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    object names this issue and this reviewer and has `verdict` and `findings`. A missing or unparseable answer: spawn
    that reviewer once more, telling it to end with the fenced block, then leave the file out (the approver escalates it;
    on a job whose go-ahead holds, step 7.1 does, since `job.cs go-ahead` lapses on it).
+   An answer with a `critical` or `warning` finding that has no `specForbidsFix` is unusable as well, since step 7
+   can't tell whether the spec forbids its fix, and the engine reads such a file as unreadable: spawn that reviewer once
+   more, telling it to mark each such finding `true` or `false`, then treat a second such answer as missing.
 7. When the job's go-ahead holds ([A go-ahead that holds](#a-go-ahead-that-holds)) and any answer has a `critical` or
    `warning` finding, disputed by the builder or not, the person hasn't seen those findings: go to step 7.3 with the
    reason "go-ahead lapsed: review findings" and the findings. The `## Findings not applied` rule below doesn't apply

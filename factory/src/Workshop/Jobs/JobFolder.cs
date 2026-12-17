@@ -489,10 +489,21 @@ public sealed class JobFolder
 		Outcome<ReviewFile> read = JobJson.Read(path, WorkshopJson.Default.ReviewFile);
 		return read.Value switch
 		{
-			{ Verdict: string verdict } => Outcome<Review>.Ok(new Review(verdict)),
 			null => Outcome<Review>.Fail(read.ErrorCode!, read.Message!), // A failed outcome always has both.
-			_ => JobJson.Fail<Review>(path, "it has no verdict"),
+			{ Verdict: null } => JobJson.Fail<Review>(path, "it has no verdict"),
+			{ Findings: { } findings } when findings.Any(Unmarked) =>
+				JobJson.Fail<Review>(path, "a critical or warning finding has no specForbidsFix"),
+			{ Verdict: string verdict } => Outcome<Review>.Ok(new Review(verdict)),
 		};
+	}
+
+	// The workshop skill sends findings to a person instead of a round only when every critical and warning one says
+	// whether the spec forbids its fix, so an answer that leaves it out on one can't be taken as it stands.
+	private static bool Unmarked(FindingFile? finding)
+	{
+		return finding is { SpecForbidsFix: null, Severity: string severity }
+			&& (severity.Equals("critical", StringComparison.OrdinalIgnoreCase)
+				|| severity.Equals("warning", StringComparison.OrdinalIgnoreCase));
 	}
 
 	// A list the answer left out reads as empty, and an entry that isn't text is dropped.

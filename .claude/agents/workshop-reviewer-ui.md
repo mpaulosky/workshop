@@ -51,6 +51,14 @@ orchestrator saves your answer.
 - `warning`: a security weakness you notice, such as a token, secret or another person's data shown on the page.
 - `advisory`: anything else worth fixing: a raw hue, a missing focus pair, spacing, alignment.
 
+Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix: one about
+behaviour the spec itself sets (a limit, a scope or a design a person chose), or whose fix needs a test the kind forbids
+adding or changing, or an existing test the spec doesn't list under "Existing tests this job may change". Say in
+`problem` which line of the spec forbids it. The orchestrator then sends those findings to a person instead of back to
+the builder. The mark never changes a finding's grade, and one the builder could fix within the spec stays `false`.
+A gap `build.md` lists under `## Gaps the spec leaves open` is still a finding: check the spec line it names, and mark
+it `true` only when that line does forbid the fix.
+
 ## Your answer
 
 Keep each finding short, so the whole answer comes back: `problem` and `fix` are one sentence each, a quote is at
@@ -69,10 +77,12 @@ End with exactly one fenced `json` block and nothing after it:
       "file": "src/App/Features/Orders/OrderList.razor",
       "line": 12,
       "problem": "What's wrong, in which shot (orders-dark-blue.png), and how it shows up.",
-      "fix": "What the builder should do."
+      "fix": "What the builder should do.",
+      "specForbidsFix": false
     }
   ]
 }
 ```
 
-`verdict` is `pass` when there are no `critical` or `warning` findings, and `changes` otherwise.
+`specForbidsFix` is `true` or `false`, as above. `verdict` is `pass` when there are no `critical` or `warning`
+findings, and `changes` otherwise.

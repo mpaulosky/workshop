@@ -410,6 +410,50 @@ public sealed class JobFoldersTests : IDisposable
 			("ux", null, "JobFile.Unreadable"));
 	}
 
+	// Step 6.7 of the workshop skill sends findings to a person only when every critical and warning one says the spec
+	// forbids its fix, so a reviewer that leaves the mark out would silently cost a round.
+	[Theory]
+	[InlineData("critical")]
+	[InlineData("warning")]
+	[InlineData("Warning")]
+	public void ReadReviews_BlockingFindingWithoutSpecForbidsFix_IsUnreadable(string severity)
+	{
+		// Arrange
+		WriteFile("review-security.json", $$"""
+			{ "issue": 42, "reviewer": "security", "verdict": "changes", "findings": [
+			  { "severity": "{{severity}}", "file": "a.cs", "line": 1, "problem": "p", "fix": "f" } ] }
+			""");
+
+		// Act
+		IReadOnlyList<ReviewAnswer> reviews = Folders.For(42).ReadReviews();
+
+		// Assert
+		reviews.Should().ContainSingle().Which.Review.Should().BeEquivalentTo(new
+		{
+			ErrorCode = "JobFile.Unreadable",
+			Message = $"{Path.Combine(JobsFolder, "42", "review-security.json")} can't be read: "
+				+ "a critical or warning finding has no specForbidsFix",
+		});
+	}
+
+	[Theory]
+	[InlineData("""{ "severity": "critical", "problem": "p", "specForbidsFix": false }""")]
+	[InlineData("""{ "severity": "warning", "problem": "p", "specForbidsFix": true }""")]
+	[InlineData("""{ "severity": "advisory", "problem": "p" }""")]
+	public void ReadReviews_EveryBlockingFindingMarked_ReadsTheVerdict(string finding)
+	{
+		// Arrange
+		WriteFile("review-ui.json", $$"""
+			{ "issue": 42, "reviewer": "ui", "verdict": "changes", "findings": [{{finding}}] }
+			""");
+
+		// Act
+		IReadOnlyList<ReviewAnswer> reviews = Folders.For(42).ReadReviews();
+
+		// Assert
+		reviews.Should().ContainSingle().Which.Review.Value.Should().Be(new Review("changes"));
+	}
+
 	[Fact]
 	public void RoundFolder_Round_IsItsFolderUnderRounds()
 	{
