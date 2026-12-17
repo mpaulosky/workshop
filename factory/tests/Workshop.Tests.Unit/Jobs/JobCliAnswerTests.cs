@@ -58,7 +58,7 @@ public sealed class JobCliAnswerTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0, _error.ToString());
 		_output.ToString().Trim().Should().Be("SAVED review-code.json");
-		File.ReadAllText(Path.Combine(_jobs.For(42).Path, "review-code.json")).Should().Be(Review);
+		(await ReadAsync("review-code.json")).Should().Be(Review);
 		_jobs.For(42).ReadReviews().Should().ContainSingle().Which.Review.Value.Should().Be(new Review("pass"));
 	}
 
@@ -120,9 +120,8 @@ public sealed class JobCliAnswerTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0, _error.ToString());
-		string folder = _jobs.For(42).Path;
-		File.ReadAllText(Path.Combine(folder, "intake-1.json")).Should().Be(Intake);
-		File.ReadAllText(Path.Combine(folder, "intake.json")).Should().Be(accepted);
+		(await ReadAsync("intake-1.json")).Should().Be(Intake);
+		(await ReadAsync("intake.json")).Should().Be(accepted);
 	}
 
 	[Fact]
@@ -166,6 +165,11 @@ public sealed class JobCliAnswerTests : IDisposable
 	private JobCli Cli(string input)
 	{
 		return new JobCli(_pipeline, _output, _error, new StringReader(input));
+	}
+
+	private Task<string> ReadAsync(string file)
+	{
+		return File.ReadAllTextAsync(Path.Combine(_jobs.For(42).Path, file), TestContext.Current.CancellationToken);
 	}
 
 	private void StartJob()

@@ -123,6 +123,32 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
+	///   Saves an agent's answer to its job's files, once <see cref="AgentAnswer.Read" /> finds it whole.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="role"><c>intake</c>, <c>approver</c>, or a reviewer's name.</param>
+	/// <param name="answer">The agent's whole answer.</param>
+	/// <returns>The saved file's name, or the read job's or the answer's failure, with nothing written.</returns>
+	public Outcome<string> SaveAnswer(int issue, string role, string answer)
+	{
+		JobFolder folder = folders.For(issue);
+		Outcome<Job> job = folder.ReadJob();
+		if (job.Value is null)
+		{
+			return Outcome<string>.Fail(job.ErrorCode!, job.Message!); // A failed outcome always has both.
+		}
+
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, issue, role);
+		if (read.Value is not AgentAnswerFile file)
+		{
+			return Outcome<string>.Fail(read.ErrorCode!, read.Message!);
+		}
+
+		folder.WriteAnswer(file);
+		return Outcome<string>.Ok(file.FileName);
+	}
+
+	/// <summary>
 	///   Finds a job's go-ahead, while it holds (<see cref="Job.GoAhead" />).
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>

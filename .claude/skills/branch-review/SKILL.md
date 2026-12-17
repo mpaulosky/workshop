@@ -92,8 +92,9 @@ Spawn every listed reviewer at once, each with its model. Name each run `branch-
 branch, not a job: no gate ran, `spec.md` is the issue as written, and `build.md` holds the branch's commits. Give the
 UX reviewer the app's URL.
 
-Take each answer's last fenced `json` block, as `/workshop` section 6 step 6 does. A reviewer with no readable answer
-after one retry is reported as not answered.
+Take each answer's last fenced `json` block, or its one JSON object when it has no fence, as `job.cs answer` does for
+a job (there's no job here, so don't run it). A reviewer with no readable answer after one retry is reported as not
+answered.
 
 ## 7. Report and clean up
 

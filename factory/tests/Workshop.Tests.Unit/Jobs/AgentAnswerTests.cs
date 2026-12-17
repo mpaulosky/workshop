@@ -41,7 +41,7 @@ public sealed class AgentAnswerTests
 		// Assert
 		read.Value.Should().NotBeNull();
 		read.Value!.FileName.Should().Be("review-code.json");
-		JsonDocument.Parse(read.Value.Json).RootElement.GetProperty("verdict").GetString().Should().Be("pass");
+		JsonElement.Parse(read.Value.Json).GetProperty("verdict").GetString().Should().Be("pass");
 	}
 
 	[Fact]

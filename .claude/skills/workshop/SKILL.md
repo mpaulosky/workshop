@@ -49,6 +49,23 @@ The request: $ARGUMENTS
   files are always this Round's. `gate.cs` keeps a copy of each of its runs under `gates/<k>/`.
 - `gh api` fills `{owner}/{repo}` from the repository. Use it, not another repository.
 
+## Save an agent's answer
+
+Save intake's, each reviewer's and the approver's answer with `job.cs answer <n> <role>`, the role being `intake`,
+`approver` or the reviewer's name, and the agent's whole answer on stdin through a quoted heredoc, so the shell expands
+nothing in it:
+
+```bash
+dotnet run --no-launch-profile factory/bin/job.cs -- answer 42 code <<'ANSWER'
+<the agent's answer, as it gave it>
+ANSWER
+```
+
+It takes the answer's last fenced `json` block, or, when the agent left the fence off, the one JSON object it holds,
+checks it names this issue and role and has the role's fields, and writes it to the job's folder, printing
+`SAVED <file>`. A malformed answer is refused with an `Answer.*` code and nothing is written: never write these files
+by hand.
+
 ## Ask the person
 
 Whenever the run waits on a person, ask them in the terminal, in the grilling format: number each question, spell out
@@ -146,15 +163,16 @@ last thing the person reads is what they're asked. Their answer counts only from
    stop and tell the person when it fails otherwise), then the issue's number, title, body and the trusted comments
    between `<issue>` and `</issue>`. When you left comments out, say so after `</issue>`, as `Left out N comments
    from <logins>: no write access`, so intake records it in its `reason`.
-3. Take the last fenced `json` block of its answer. It must parse, name this issue, and give `decision` `accept`,
-   `needs-info` or `reject`; an accepted one also needs `risk`, `surfaces` and `kind`. Otherwise spawn it once more; a
-   second bad answer escalates nothing (there's no job to hand over yet): stop and tell the person.
-   Check `protectedFiles` yourself, since the Gate trusts it: when it isn't empty, the author's permission must be
+3. Read the last fenced `json` block of its answer for `protectedFiles`, and check them yourself, since the Gate
+   trusts them: when it isn't empty, the author's permission must be
    `admin` or `write`, and each entry must appear in the issue body as written, match
    `protectedPaths` in `factory/config.json`, and not be a file `factory/workshop.json`'s `owned` lists. When it
    fails, don't save the answer: stop and tell the person which entry failed and why.
-4. Save it as `factory/jobs/<n>/intake.json`. When one is already there (from an earlier `needs-info`), first rename it
-   to `intake-<k>.json`, with `k` the next free number from 1, so every answer is kept for `/quality-review`.
+4. Save the answer with [`job.cs answer <n> intake`](#save-an-agents-answer). It refuses one that doesn't name this
+   issue or give `decision` `accept`, `needs-info` or `reject`, or an accepted one without `risk`, `surfaces` and
+   `kind`: spawn intake once more; a second refusal escalates nothing (there's no job to hand over yet): stop and tell
+   the person. It moves an `intake.json` already there (from an earlier `needs-info`) to `intake-<k>.json`, so every
+   answer is kept for `/quality-review`.
 5. By decision:
    - `accept`: `job.cs move <n> spec --note "<reason>"`, then `route.cs <n>`. The move asks GitHub again who may
      name protected files, and refuses with `Job.UntrustedAuthor` an author without write access; stop and tell the
@@ -253,14 +271,12 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `browser.preview`, there's no app to click through: don't spawn the UX reviewer, and tell the approver so.
 5. Spawn every listed reviewer at once, each with its listed model and the issue number; give the UX reviewer the app's
    URL too.
-6. Take each answer's last fenced `json` block and save it as `factory/jobs/<n>/review-<reviewer>.json`. A reviewer
-   sometimes leaves the fence off: an answer with no fenced block counts when it holds exactly one JSON object, and that
-   object names this issue and this reviewer and has `verdict` and `findings`. A missing or unparseable answer: spawn
-   that reviewer once more, telling it to end with the fenced block, then leave the file out (the approver escalates it;
-   on a job whose go-ahead holds, step 7.1 does, since `job.cs go-ahead` lapses on it).
-   An answer with a `critical` or `warning` finding that has no `specForbidsFix` is unusable as well, since step 7
-   can't tell whether the spec forbids its fix, and the engine reads such a file as unreadable: spawn that reviewer once
-   more, telling it to mark each such finding `true` or `false`, then treat a second such answer as missing.
+6. Save each answer with [`job.cs answer <n> <reviewer>`](#save-an-agents-answer), which writes
+   `review-<reviewer>.json`. It refuses an answer that doesn't name this issue and this reviewer, or has no `verdict`
+   of `pass` or `changes` or no `findings` list, or a `critical` or `warning` finding without a `specForbidsFix` of
+   `true` or `false`, which step 7 needs to tell whether the spec forbids its fix. On a refusal, spawn that reviewer
+   once more, telling it what the refusal says and to end with the fenced block; a second refusal: leave the file out
+   (the approver escalates it; on a job whose go-ahead holds, step 7.1 does, since `job.cs go-ahead` lapses on it).
 7. When the job's go-ahead holds ([A go-ahead that holds](#a-go-ahead-that-holds)) and any answer has a `critical` or
    `warning` finding, disputed by the builder or not, the person hasn't seen those findings: go to step 7.3 with the
    reason "go-ahead lapsed: review findings" and the findings. The `## Findings not applied` rule below doesn't apply
@@ -294,8 +310,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    When `factory/jobs/<n>/gate.json` lists any `humanPaths`, a person decides: don't spawn the approver, and go to
    step 3 with the reason "changes files a person decides on:" followed by those files.
    Otherwise spawn `workshop-approver` with the issue number, telling it, right after a held job's release, `A person
-   gave the go-ahead on the protected changes gate.json lists as protectedChanged.` Save its last fenced `json` block as
-   `factory/jobs/<n>/approval.json`.
+   gave the go-ahead on the protected changes gate.json lists as protectedChanged.` Save its answer with
+   [`job.cs answer <n> approver`](#save-an-agents-answer), which writes `approval.json`. On a refusal, spawn it once
+   more, telling it what the refusal says; a second refusal: go to step 3 with the reason "approver: no usable answer".
 2. `changes`: `job.cs move <n> build --note "approver: changes"` and go to step 4 with `mustFix` (escalate on
    `Job.RoundsExhausted`, as above).
 3. `escalate`: `job.cs move <n> escalated --note "<reason>"`, mark the pull request ready and comment the reason on
