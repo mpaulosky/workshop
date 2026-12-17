@@ -426,6 +426,10 @@ public sealed partial class AgentFilesTests
 	[InlineData("```\ngh pr create --body-file - <<\"END\"\n```", 2)]
 	[InlineData("```shell\ncat <<-X\n```", 2)]
 	[InlineData("Save it with `job.cs answer 42 code << 'X'`.", 1)]
+	[InlineData("```bash\ncat <<\\EOF\n```", 2)]
+	[InlineData("```bash\ncat <<'---'\n```", 2)]
+	[InlineData("````markdown\n```bash\n````\n```bash\ncat <<X\n```", 5)]
+	[InlineData("> ```bash\n> cat <<'X'\n> ```", 2)]
 	public void HeredocLines_ACommandWithAHeredoc_NamesItsLine(string text, int line)
 	{
 		// Arrange
@@ -444,6 +448,8 @@ public sealed partial class AgentFilesTests
 	[InlineData("Prose that mentions <<EOF outside a command.")]
 	[InlineData("```bash\ngrep -c x <<< \"$text\"\n```")]
 	[InlineData("```bash\necho $((1 << 4))\n```")]
+	[InlineData("```bash\necho $((1 << n))\n```")]
+	[InlineData("````markdown\n```bash\ncat <<X\n```\n````")]
 	public void HeredocLines_NoHeredocInACommand_FindsNone(string text)
 	{
 		// Arrange
@@ -457,7 +463,8 @@ public sealed partial class AgentFilesTests
 	}
 
 	// The 1-based lines of a Markdown file whose commands open a heredoc: inside a fenced block marked as shell (or not
-	// marked), or inside an inline code span anywhere else. Prose and other languages' blocks aren't commands.
+	// marked), or inside an inline code span anywhere else. Prose and other languages' blocks aren't commands. A fence
+	// closes only on a run of its own character at least as long, and a block quote's > is read past, as Markdown does.
 	private static int[] HeredocLines(string markdown)
 	{
 		string[] lines = markdown.Split('\n');
@@ -466,17 +473,17 @@ public sealed partial class AgentFilesTests
 		bool shell = false;
 		for (int i = 0; i < lines.Length; i++)
 		{
-			string line = lines[i].TrimEnd('\r');
-			string trimmed = line.TrimStart();
-			string marker = trimmed.StartsWith("```", StringComparison.Ordinal) ? "```"
-				: trimmed.StartsWith("~~~", StringComparison.Ordinal) ? "~~~" : string.Empty;
-			if (marker.Length > 0 && (fence is null || fence == marker))
+			string line = BlockQuote().Replace(lines[i].TrimEnd('\r'), string.Empty);
+			Match marker = FenceMarker().Match(line);
+			string run = marker.Groups[1].Value;
+			if (marker.Success && (fence is null
+				|| (run[0] == fence[0] && run.Length >= fence.Length && line.Trim().Length == run.Length)))
 			{
 				if (fence is null)
 				{
-					string language = trimmed.TrimStart(marker[0]).Trim().Split(' ')[0].ToUpperInvariant();
+					string language = line.Trim()[run.Length..].Trim().Split(' ')[0].ToUpperInvariant();
 					shell = language is "" or "BASH" or "SH" or "SHELL" or "ZSH" or "CONSOLE";
-					fence = marker;
+					fence = run;
 				}
 				else
 				{
@@ -487,8 +494,8 @@ public sealed partial class AgentFilesTests
 			}
 
 			bool heredoc = fence is not null
-				? shell && Heredoc().IsMatch(line)
-				: InlineCode().Matches(line).Any(span => Heredoc().IsMatch(span.Value));
+				? shell && Heredoc().IsMatch(Arithmetic().Replace(line, string.Empty))
+				: InlineCode().Matches(line).Any(span => Heredoc().IsMatch(Arithmetic().Replace(span.Value, string.Empty)));
 			if (heredoc)
 			{
 				found.Add(i + 1);
@@ -498,9 +505,21 @@ public sealed partial class AgentFilesTests
 		return [.. found];
 	}
 
-	// << (or <<-) and a delimiter word, bare or quoted; not <<< (a here-string) or a shift such as 1 << 4.
-	[GeneratedRegex("""(?<!<)<<-?(?!<)\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\1""")]
+	// << (or <<-) and a delimiter: a word, escaped or not, or anything quoted; not <<< (a here-string).
+	[GeneratedRegex("""(?<!<)<<-?(?!<)\s*(\\?[A-Za-z_][A-Za-z0-9_]*|'[^']+'|"[^"]+")""")]
 	private static partial Regex Heredoc();
+
+	// Shell arithmetic, $(( )) or (( )), where << is a shift.
+	[GeneratedRegex(@"\$?\(\([^)]*\)\)")]
+	private static partial Regex Arithmetic();
+
+	// A fence's opening run: three or more backticks or tildes, after up to three spaces.
+	[GeneratedRegex("^ {0,3}(`{3,}|~{3,})")]
+	private static partial Regex FenceMarker();
+
+	// The > markers of a block quote at the start of a line, with the space after each.
+	[GeneratedRegex("^( {0,3}> ?)+")]
+	private static partial Regex BlockQuote();
 
 	// An inline code span: text between single backticks on one line.
 	[GeneratedRegex("`[^`]+`")]
