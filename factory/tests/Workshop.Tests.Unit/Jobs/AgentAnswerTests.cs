@@ -95,6 +95,20 @@ public sealed class AgentAnswerTests
 		read.ErrorCode.Should().Be("Answer.Unparseable");
 	}
 
+	[Theory]
+	[InlineData("""{ "issue": 42, "reviewer": "code", "verdict": "pass", "verdict": "changes", "findings": [] }""")]
+	[InlineData("""{ "issue": 42, "reviewer": "code", "verdict": "pass", "findings": [{ "a": 1, "a": 2 }] }""")]
+	public void Read_KeyGivenTwice_Refuses(string json)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code");
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.Unparseable");
+	}
+
 	[Fact]
 	public void Read_FenceHoldingAnArray_Refuses()
 	{

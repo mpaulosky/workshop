@@ -31,6 +31,8 @@ public static partial class AgentAnswer
 
 	private static readonly string[] s_reviewers = ["code", "security", "ux", "ui"];
 
+	private static readonly JsonDocumentOptions s_noDuplicates = new() { AllowDuplicateProperties = false };
+
 	/// <summary>
 	///   Reads an answer: its last fenced <c>json</c> block or, with no fenced block, the one JSON object it holds.
 	/// </summary>
@@ -63,7 +65,8 @@ public static partial class AgentAnswer
 
 		try
 		{
-			using JsonDocument document = JsonDocument.Parse(text);
+			// A key given twice could have one reader take one value and another the other.
+			using JsonDocument document = JsonDocument.Parse(text, s_noDuplicates);
 			JsonElement root = document.RootElement;
 			if (root.ValueKind != JsonValueKind.Object)
 			{
