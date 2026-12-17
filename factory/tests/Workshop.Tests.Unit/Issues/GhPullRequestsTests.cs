@@ -56,6 +56,17 @@ public sealed class GhPullRequestsTests
 		"api", "-X", "PUT", "repos/{owner}/{repo}/pulls/42/merge", "-f", "merge_method=squash", "-f", "sha=abc123",
 	];
 
+	private static readonly string[] CreateArgs =
+	[
+		"api", "-i", "-X", "POST", "repos/{owner}/{repo}/pulls", "-f", "title=fix(a): B", "-f", "head=fix/42-a",
+		"-f", "base=main", "-F", "draft=true", "-f", "body=body",
+	];
+
+	private static readonly string[] MilestoneArgs =
+	[
+		"api", "-X", "PATCH", "repos/{owner}/{repo}/issues/7", "-F", "milestone=3",
+	];
+
 	private readonly ICommandRunner _gh = Substitute.For<ICommandRunner>();
 	private readonly GhPullRequests _sut;
 
@@ -366,6 +377,99 @@ public sealed class GhPullRequestsTests
 		{
 			outcome.Message.Should().Be(message);
 		}
+	}
+
+	[Fact]
+	public async Task CreateDraftAsync_Created_ReturnsItsNumber()
+	{
+		// Arrange
+		Answer(CreateArgs, new CommandResult(
+			0, "HTTP/2.0 201 Created\r\nContent-Type: application/json\r\n\r\n{ \"number\": 7 }", string.Empty));
+
+		// Act
+		Outcome<int> outcome = await _sut.CreateDraftAsync(
+			"fix/42-a", "fix(a): B", "body", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(7);
+	}
+
+	[Fact]
+	public async Task CreateDraftAsync_ServerErrorWithEmptyBody_IsAServerErrorNamingTheStatus()
+	{
+		// Arrange
+		Answer(new CommandResult(
+			1, "HTTP/2.0 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n", "unexpected end of JSON input\n"));
+
+		// Act
+		Outcome<int> outcome = await _sut.CreateDraftAsync(
+			"fix/42-a", "fix(a): B", "body", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("GitHub.ServerError");
+		outcome.Message.Should().Be("GitHub answered HTTP 500 Internal Server Error: unexpected end of JSON input");
+	}
+
+	[Fact]
+	public async Task CreateDraftAsync_ClientError_FailsNamingTheStatus()
+	{
+		// Arrange
+		Answer(new CommandResult(
+			1, "HTTP/1.1 422 Unprocessable Entity\nContent-Type: application/json\n\n{ \"message\": \"Validation Failed\" }",
+			"gh: Validation Failed (HTTP 422)"));
+
+		// Act
+		Outcome<int> outcome = await _sut.CreateDraftAsync(
+			"fix/42-a", "fix(a): B", "body", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("GitHub.Failed");
+		outcome.Message.Should().Be("GitHub answered HTTP 422 Unprocessable Entity: gh: Validation Failed (HTTP 422)");
+	}
+
+	[Fact]
+	public async Task CreateDraftAsync_NoAnswer_FailsWithGhsError()
+	{
+		// Arrange
+		Answer(new CommandResult(1, string.Empty, "dial tcp: lookup api.github.com: no such host"));
+
+		// Act
+		Outcome<int> outcome = await _sut.CreateDraftAsync(
+			"fix/42-a", "fix(a): B", "body", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("GitHub.Failed");
+		outcome.Message.Should().Be("dial tcp: lookup api.github.com: no such host");
+	}
+
+	[Fact]
+	public async Task CreateDraftAsync_CreatedWithoutANumber_IsABadResponse()
+	{
+		// Arrange
+		Answer(new CommandResult(0, "HTTP/2.0 201 Created\n\nnot json", string.Empty));
+
+		// Act
+		Outcome<int> outcome = await _sut.CreateDraftAsync(
+			"fix/42-a", "fix(a): B", "body", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("GitHub.BadResponse");
+	}
+
+	[Fact]
+	public async Task SetMilestoneAsync_Milestone_PatchesThePullRequestsIssue()
+	{
+		// Arrange
+		Answer(new CommandResult(0, "{}", string.Empty));
+
+		// Act
+		Outcome<bool> outcome = await _sut.SetMilestoneAsync(7, 3, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeTrue();
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(MilestoneArgs)),
+			Arg.Any<CancellationToken>());
 	}
 
 	private void Answer(string[] args, CommandResult result)

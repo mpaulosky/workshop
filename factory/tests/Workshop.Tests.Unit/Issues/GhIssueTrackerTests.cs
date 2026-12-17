@@ -36,6 +36,11 @@ public sealed class GhIssueTrackerTests
 		"api", "repos/{owner}/{repo}/collaborators/dependabot%5Bbot%5D/permission", "--jq", ".permission",
 	];
 
+	private static readonly string[] MilestoneArgs =
+	[
+		"api", "repos/{owner}/{repo}/issues/42", "--jq", ".milestone.number // 0",
+	];
+
 	private readonly ICommandRunner _gh = Substitute.For<ICommandRunner>();
 	private readonly GhIssueTracker _sut;
 
@@ -315,6 +320,39 @@ public sealed class GhIssueTrackerTests
 					args => args.Count > 1 && args[1].EndsWith("/permission", StringComparison.Ordinal)),
 				Arg.Any<CancellationToken>())
 			.Returns(permission);
+	}
+
+	[Theory]
+	[InlineData("3\n", 3)]
+	[InlineData("0\n", 0)]
+	public async Task ReadMilestoneAsync_Answer_ReturnsTheMilestonesNumberOrZero(string answer, int milestone)
+	{
+		// Arrange
+		Answer(new CommandResult(0, answer, string.Empty));
+
+		// Act
+		Outcome<int> outcome = await _sut.ReadMilestoneAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(milestone);
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(MilestoneArgs)),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData(1, "", "GitHub.Failed")]
+	[InlineData(0, "none\n", "GitHub.BadResponse")]
+	public async Task ReadMilestoneAsync_NoNumber_Fails(int exitCode, string answer, string errorCode)
+	{
+		// Arrange
+		Answer(new CommandResult(exitCode, answer, "HTTP 502"));
+
+		// Act
+		Outcome<int> outcome = await _sut.ReadMilestoneAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(errorCode);
 	}
 
 	private void Answer(CommandResult result)

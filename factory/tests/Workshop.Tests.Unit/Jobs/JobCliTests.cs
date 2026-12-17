@@ -68,6 +68,10 @@ public sealed class JobCliTests : IDisposable
 	[InlineData("go-ahead", "x")]
 	[InlineData("move", "42", "approve", "--note", "x", "--go-ahead", GoAheadHead)]
 	[InlineData("move", "42", "approve", "--go-ahead")]
+	[InlineData("pr", "42")]
+	[InlineData("pr", "42", "--title", "t")]
+	[InlineData("pr", "x", "--title", "t", "--body-file", "f")]
+	[InlineData("pr", "42", "--body-file", "f", "--title", "t")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange
@@ -443,6 +447,61 @@ public sealed class JobCliTests : IDisposable
 		_output.ToString().Should().Be($"MERGED 7 PR 8{Environment.NewLine}");
 		_error.ToString().Should()
 			.Be($"Merged, but its cost.json wasn't written: Cost.Unreadable: transcript locked{Environment.NewLine}");
+	}
+
+	[Theory]
+	[InlineData(false, "OPENED 7")]
+	[InlineData(true, "EXISTS 6")]
+	public async Task RunAsync_Pr_OpensThePullRequestWithTheBodyFilesText(bool alreadyOpen, string printed)
+	{
+		// Arrange
+		string body = Path.Combine(_folder.Path, "body.md");
+		await File.WriteAllTextAsync(body, "## Summary\n", TestContext.Current.CancellationToken);
+		JobCli cli = PullRequestCli(alreadyOpen ? [new BranchPull(6, Open: true, Merged: false, Head)] : []);
+
+		// Act
+		int exitCode = await cli.RunAsync(
+			["pr", "42", "--title", "feat(a): B", "--body-file", body], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"{printed}{Environment.NewLine}");
+		await _pulls.Received(alreadyOpen ? 0 : 1).CreateDraftAsync(
+			"feature/42-add-search", "feat(a): B", "## Summary\n", Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task RunAsync_PrWithoutItsBodyFile_RefusesBeforeGitHub()
+	{
+		// Arrange
+		JobCli cli = PullRequestCli([]);
+		string missing = Path.Combine(_folder.Path, "missing.md");
+
+		// Act
+		int exitCode = await cli.RunAsync(
+			["pr", "42", "--title", "feat(a): B", "--body-file", missing], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("Job.BodyUnreadable: ");
+		await _pulls.DidNotReceiveWithAnyArgs().ListForBranchAsync(default!, default);
+	}
+
+	private JobCli PullRequestCli(IReadOnlyList<BranchPull> onBranch)
+	{
+		_jobs.For(42).WriteJob(new Job(42, "Add search", JobStage.Gate, 1, []));
+		IWorktreeBranch branches = Substitute.For<IWorktreeBranch>();
+		branches.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok("feature/42-add-search"));
+		_pulls.ListForBranchAsync("feature/42-add-search", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<BranchPull>>.Ok(onBranch));
+		_pulls.CreateDraftAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<int>.Ok(7));
+		_issues.ReadMilestoneAsync(42, Arg.Any<CancellationToken>()).Returns(Outcome<int>.Ok(0));
+		return new JobCli(
+			new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), branches: branches),
+			_output,
+			_error);
 	}
 
 	private void Queue(params QueuedIssue[] issues)
