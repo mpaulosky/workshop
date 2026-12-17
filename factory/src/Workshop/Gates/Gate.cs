@@ -1016,8 +1016,12 @@ public sealed partial class Gate(
 		Dictionary<string, (int Covered, int Total)> coverage = LineCoverage.Read(report, worktree);
 		HashSet<string> measured = [.. coverage.Keys.Select(path => ProjectFolder(worktree, path))];
 		HashSet<string> added = [.. changed.Where(file => file.Status == "A").Select(file => file.Path)];
-		string[] moving = [.. changed.Where(file => file.Status != "D" && MovesCompileItems(worktree, file.Path))
-			.Select(file => file.Path)];
+		string[] moving =
+		[
+			.. changed.Where(file => file.Status != "D" && MovesCompileItems(worktree, file.Path)).Select(file => file.Path),
+			.. added.Where(path => path.EndsWith(".csproj", StringComparison.Ordinal)
+				&& code.Any(file => IsCSharp(file) && TakesFromBelow(worktree, path, file))),
+		];
 		string[] unmeasured =
 		[
 			.. code.Where(path => IsCSharp(path) && !coverage.ContainsKey(path))
@@ -1059,11 +1063,20 @@ public sealed partial class Gate(
 		return File.Exists(Path.Combine(worktree, file)) && !added.Contains(file);
 	}
 
-	// A project or MSBuild file that adds, removes or turns off compile items, which can move a file out of the project
-	// its folder belongs to.
+	// A project the branch adds in a folder above a file's own project, whose default glob compiles that file too.
+	private static bool TakesFromBelow(string worktree, string project, string file)
+	{
+		string folder = Path.GetDirectoryName(project)?.Replace(Path.DirectorySeparatorChar, '/') ?? string.Empty;
+		return (folder.Length == 0 || file.StartsWith(folder + "/", StringComparison.Ordinal))
+			&& ProjectFolder(worktree, file) != folder;
+	}
+
+	// A project or MSBuild file that adds, removes or turns off items, or imports another file, any of which can move a
+	// file out of the project its folder belongs to.
 	private static bool MovesCompileItems(string worktree, string path)
 	{
 		if (!path.EndsWith(".csproj", StringComparison.Ordinal)
+			&& !path.EndsWith(".proj", StringComparison.Ordinal)
 			&& !path.EndsWith(".props", StringComparison.Ordinal)
 			&& !path.EndsWith(".targets", StringComparison.Ordinal))
 		{
@@ -1078,8 +1091,12 @@ public sealed partial class Gate(
 
 		string text = File.ReadAllText(file);
 		return MovedCompileItem().IsMatch(text)
-			|| text.Contains("EnableDefaultCompileItems", StringComparison.OrdinalIgnoreCase);
+			|| ItemMovers.Any(marker => text.Contains(marker, StringComparison.OrdinalIgnoreCase));
 	}
+
+	// What else moves items: turning default items off (EnableDefaultItems, EnableDefaultCompileItems), excluding folders
+	// from them, a task that makes items, and an import, which can bring any of these from a file of any name.
+	private static readonly string[] ItemMovers = ["EnableDefault", "DefaultItemExcludes", "CreateItem", "<Import"];
 
 	// A Compile item that adds or removes files, whatever its attributes' order and the names' case, both of which
 	// MSBuild ignores; one with only Update changes the metadata of files the project already has.
