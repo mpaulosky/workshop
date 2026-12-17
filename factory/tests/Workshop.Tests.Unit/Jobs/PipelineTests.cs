@@ -46,12 +46,12 @@ public sealed class PipelineTests : IDisposable
 	}
 
 	[Fact]
-	public void Start_NewIssue_SavesAJobAtIntake()
+	public async Task StartAsync_NewIssue_SavesAJobAtIntake()
 	{
 		// Arrange
 
 		// Act
-		Outcome<Job> started = _pipeline.Start(42, "Add User search");
+		Outcome<Job> started = await _pipeline.StartAsync(42, "Add User search", TestContext.Current.CancellationToken);
 
 		// Assert
 		started.Value.Should().BeEquivalentTo(new { Issue = 42, Title = "Add User search", Stage = JobStage.Intake });
@@ -59,17 +59,51 @@ public sealed class PipelineTests : IDisposable
 	}
 
 	[Fact]
-	public void Start_IssueWithAJob_FailsWithJobAlreadyExists()
+	public async Task StartAsync_IssueWithAJob_FailsWithJobAlreadyExistsAndLeavesTheLabelsAlone()
 	{
 		// Arrange
-		_pipeline.Start(42, "Add User search");
+		await _pipeline.StartAsync(42, "Add User search", TestContext.Current.CancellationToken);
 
 		// Act
-		Outcome<Job> started = _pipeline.Start(42, "Again");
+		_issues.ClearReceivedCalls();
+		Outcome<Job> started = await _pipeline.StartAsync(42, "Again", TestContext.Current.CancellationToken);
 
 		// Assert
 		started.ErrorCode.Should().Be("Job.AlreadyExists");
 		_jobs.For(42).ReadJob().Value!.Title.Should().Be("Add User search");
+		_issues.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData(JobTrack.Workshop)]
+	[InlineData(JobTrack.Manual)]
+	public async Task StartAsync_NewIssue_AddsTheInProgressLabelAndRemovesNone(JobTrack track)
+	{
+		// Arrange
+
+		// Act
+		await _pipeline.StartAsync(42, "Rotate the release token", TestContext.Current.CancellationToken, track);
+
+		// Assert: a manual job's issue keeps manual-run, so only the in-progress label changes
+		await _issues.Received(1).AddLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		_issues.ReceivedCalls().Should().ContainSingle();
+	}
+
+	[Fact]
+	public async Task StartAsync_WhenLabellingFails_FailsWithItsErrorAndStartsNoJob()
+	{
+		// Arrange
+		_issues.AddLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 403"));
+
+		// Act
+		Outcome<Job> started = await _pipeline.StartAsync(
+			42, "Rotate the release token", TestContext.Current.CancellationToken, JobTrack.Manual);
+
+		// Assert
+		started.ErrorCode.Should().Be("GitHub.Failed");
+		started.Message.Should().Be("HTTP 403");
+		_jobs.For(42).ReadJob().ErrorCode.Should().Be("Job.NotFound");
 	}
 
 	[Fact]
@@ -85,11 +119,11 @@ public sealed class PipelineTests : IDisposable
 	}
 
 	[Fact]
-	public void List_Jobs_AreOrderedByIssue()
+	public async Task List_Jobs_AreOrderedByIssue()
 	{
 		// Arrange
-		_pipeline.Start(42, "Add User search");
-		_pipeline.Start(7, "Fix sign-out");
+		await _pipeline.StartAsync(42, "Add User search", TestContext.Current.CancellationToken);
+		await _pipeline.StartAsync(7, "Fix sign-out", TestContext.Current.CancellationToken);
 
 		// Act
 		IReadOnlyList<Job> jobs = _pipeline.List();
@@ -102,7 +136,7 @@ public sealed class PipelineTests : IDisposable
 	public async Task MoveAsync_Legal_SavesTheMoveWithItsNote()
 	{
 		// Arrange
-		_pipeline.Start(42, "Add User search");
+		await _pipeline.StartAsync(42, "Add User search", TestContext.Current.CancellationToken);
 
 		// Act
 		Outcome<Job> moved = await _pipeline.MoveAsync(
@@ -121,7 +155,7 @@ public sealed class PipelineTests : IDisposable
 	public async Task MoveAsync_Illegal_FailsAndLeavesTheJobAsItWas()
 	{
 		// Arrange
-		_pipeline.Start(42, "Add User search");
+		await _pipeline.StartAsync(42, "Add User search", TestContext.Current.CancellationToken);
 
 		// Act
 		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Build, null, TestContext.Current.CancellationToken);
@@ -638,7 +672,8 @@ public sealed class PipelineTests : IDisposable
 	public async Task MoveAsync_BetweenWorkingStages_LeavesTheLabelsAlone()
 	{
 		// Arrange
-		_pipeline.Start(42, "Add User search");
+		await _pipeline.StartAsync(42, "Add User search", TestContext.Current.CancellationToken);
+		_issues.ClearReceivedCalls();
 
 		// Act
 		await _pipeline.MoveAsync(42, JobStage.Spec, null, TestContext.Current.CancellationToken);
@@ -651,7 +686,7 @@ public sealed class PipelineTests : IDisposable
 	public async Task MoveAsync_WhenLabellingFails_FailsWithItsErrorAndLeavesTheJobAsItWas()
 	{
 		// Arrange
-		_pipeline.Start(42, "Add User search");
+		await _pipeline.StartAsync(42, "Add User search", TestContext.Current.CancellationToken);
 		_issues.AddLabelAsync(42, "workshop:needs-info", Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 403"));
 
