@@ -400,6 +400,112 @@ public sealed partial class AgentFilesTests
 			.And.Contain("`build.md` lists it under `## Analyzer fixes`; any other is a finding");
 	}
 
+	// Skills and agents hand text someone else wrote (issue bodies, diffs, agents' answers) to commands. In a heredoc, a
+	// line of that text can end it and run what follows with the orchestrator's credentials, so no command has one.
+	[Fact]
+	public void AgentsAndSkills_Commands_HoldNoHeredoc()
+	{
+		// Arrange
+		string root = RepositoryRoot.Find();
+		IEnumerable<string> files = Directory.EnumerateFiles(Path.Combine(root, ".claude", "agents"), "*.md")
+			.Concat(Directory.EnumerateFiles(Path.Combine(root, ".claude", "skills"), "*.md", SearchOption.AllDirectories));
+
+		// Act
+		string[] found = [.. files.SelectMany(file => HeredocLines(File.ReadAllText(file))
+			.Select(line => $"{Path.GetRelativePath(root, file)}:{line}"))];
+
+		// Assert
+		found.Should().BeEmpty(
+			"a heredoc lets a line of the text it carries end it and run what follows: pass such text through a file the " +
+			"Write tool wrote, as /workshop's \"Save an agent's answer\" does");
+	}
+
+	[Theory]
+	[InlineData("Intro\n```bash\ncat <<'X'\nbody\nX\n```", 3)]
+	[InlineData("```sh\njob.cs answer 42 code <<EOF\n```", 2)]
+	[InlineData("```\ngh pr create --body-file - <<\"END\"\n```", 2)]
+	[InlineData("```shell\ncat <<-X\n```", 2)]
+	[InlineData("Save it with `job.cs answer 42 code << 'X'`.", 1)]
+	public void HeredocLines_ACommandWithAHeredoc_NamesItsLine(string text, int line)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(text);
+
+		// Act
+		int[] lines = HeredocLines(text);
+
+		// Assert
+		lines.Should().Equal(line);
+	}
+
+	[Theory]
+	[InlineData("```bash\njob.cs answer 42 code < factory/jobs/42/answer-code.txt\n```")]
+	[InlineData("```csharp\nint x = flags << Shift;\n```")]
+	[InlineData("Prose that mentions <<EOF outside a command.")]
+	[InlineData("```bash\ngrep -c x <<< \"$text\"\n```")]
+	[InlineData("```bash\necho $((1 << 4))\n```")]
+	public void HeredocLines_NoHeredocInACommand_FindsNone(string text)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(text);
+
+		// Act
+		int[] lines = HeredocLines(text);
+
+		// Assert
+		lines.Should().BeEmpty();
+	}
+
+	// The 1-based lines of a Markdown file whose commands open a heredoc: inside a fenced block marked as shell (or not
+	// marked), or inside an inline code span anywhere else. Prose and other languages' blocks aren't commands.
+	private static int[] HeredocLines(string markdown)
+	{
+		string[] lines = markdown.Split('\n');
+		List<int> found = [];
+		string? fence = null;
+		bool shell = false;
+		for (int i = 0; i < lines.Length; i++)
+		{
+			string line = lines[i].TrimEnd('\r');
+			string trimmed = line.TrimStart();
+			string marker = trimmed.StartsWith("```", StringComparison.Ordinal) ? "```"
+				: trimmed.StartsWith("~~~", StringComparison.Ordinal) ? "~~~" : string.Empty;
+			if (marker.Length > 0 && (fence is null || fence == marker))
+			{
+				if (fence is null)
+				{
+					string language = trimmed.TrimStart(marker[0]).Trim().Split(' ')[0].ToUpperInvariant();
+					shell = language is "" or "BASH" or "SH" or "SHELL" or "ZSH" or "CONSOLE";
+					fence = marker;
+				}
+				else
+				{
+					fence = null;
+				}
+
+				continue;
+			}
+
+			bool heredoc = fence is not null
+				? shell && Heredoc().IsMatch(line)
+				: InlineCode().Matches(line).Any(span => Heredoc().IsMatch(span.Value));
+			if (heredoc)
+			{
+				found.Add(i + 1);
+			}
+		}
+
+		return [.. found];
+	}
+
+	// << (or <<-) and a delimiter word, bare or quoted; not <<< (a here-string) or a shift such as 1 << 4.
+	[GeneratedRegex("""(?<!<)<<-?(?!<)\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\1""")]
+	private static partial Regex Heredoc();
+
+	// An inline code span: text between single backticks on one line.
+	[GeneratedRegex("`[^`]+`")]
+	private static partial Regex InlineCode();
+
 	// GitHub's author_association values, as whole words.
 	[GeneratedRegex(@"\b(OWNER|MEMBER|COLLABORATOR)\b")]
 	private static partial Regex AssociationValue();
