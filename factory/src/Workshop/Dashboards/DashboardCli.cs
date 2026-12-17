@@ -199,6 +199,18 @@ public sealed class DashboardCli(
 		return 0;
 	}
 
+	// The page of the Done column asked for in "?done=<page>": anything but a number, or one below 1, asks for the
+	// first, and a number too big to read for the last; the page itself keeps the number in range.
+	internal static int DonePage(string? value)
+	{
+		if (int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int page))
+		{
+			return Math.Max(page, 1);
+		}
+
+		return value is { Length: > 0 } && value.All(char.IsAsciiDigit) ? int.MaxValue : 1;
+	}
+
 	private async Task AnswerAsync(HttpListenerContext context, CancellationToken cancellationToken)
 	{
 		using HttpListenerResponse response = context.Response;
@@ -221,7 +233,8 @@ public sealed class DashboardCli(
 		try
 		{
 			IReadOnlyList<DashboardJob> jobs = await LoadAsync(cancellationToken).ConfigureAwait(false);
-			page = DashboardPage.Render(repository, jobs, time.GetUtcNow(), live: true);
+			page = DashboardPage.Render(
+				repository, jobs, time.GetUtcNow(), live: true, DonePage(context.Request.QueryString["done"]));
 		}
 		catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
 		{

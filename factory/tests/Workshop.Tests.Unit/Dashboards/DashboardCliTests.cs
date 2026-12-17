@@ -133,6 +133,54 @@ public sealed class DashboardCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_ServeDonePage_AnswersThatPageOfTheDoneColumn()
+	{
+		// Arrange
+		int port = FreePort();
+		for (int issue = 1; issue <= 12; issue++)
+		{
+			Job job = Job.Start(issue, $"Finished {issue}")
+				.MoveTo(JobStage.Rejected, 3, FixedTime.Noon.AddMinutes(issue), null).Value!;
+			new JobFolders(_root.Path).For(issue).WriteJob(job);
+		}
+
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve", port.ToString(CultureInfo.InvariantCulture)], stop.Token);
+		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+
+		// Act
+		string page =
+			await client.GetStringAsync(new Uri("/?done=2", UriKind.Relative), TestContext.Current.CancellationToken);
+		using HttpResponseMessage missing =
+			await client.GetAsync(new Uri("/older?done=2", UriKind.Relative), TestContext.Current.CancellationToken);
+		await stop.CancelAsync();
+		await serving;
+
+		// Assert
+		page.Should().Contain("Finished 2").And.Contain("Finished 1").And.Contain("11–12 of 12")
+			.And.NotContain("Finished 3<");
+		missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
+	}
+
+	[Theory]
+	[InlineData(null, 1)]
+	[InlineData("", 1)]
+	[InlineData("two", 1)]
+	[InlineData("2", 2)]
+	[InlineData("-3", 1)]
+	[InlineData("99999999999", int.MaxValue)]
+	public void DonePage_QueryValue_ReadsThePageAsked(string? value, int page)
+	{
+		// Act
+		int read = DashboardCli.DonePage(value);
+
+		// Assert
+		read.Should().Be(page);
+	}
+
+	[Fact]
 	public async Task RunAsync_Serve_AnswersTheRootWithAFreshLivePageUntilStopped()
 	{
 		// Arrange

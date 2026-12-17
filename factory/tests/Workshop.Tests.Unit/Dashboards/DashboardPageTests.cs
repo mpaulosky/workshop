@@ -7,6 +7,9 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Globalization;
+using System.Text.RegularExpressions;
+
 using Workshop.Costs;
 using Workshop.Dashboards;
 using Workshop.Jobs;
@@ -413,6 +416,159 @@ public sealed class DashboardPageTests
 
 		// Assert
 		html.Should().Contain("No jobs yet").And.Contain("""<dd data-total="average">—</dd>""");
+	}
+
+	[Fact]
+	public void Render_Done_ListsTheLatestFinishedFirstAndTiesByIssue()
+	{
+		// Arrange
+		DashboardJob[] jobs = [Finished(1, 30), Finished(9, 10), Finished(5, 20), Finished(6, 20)];
+
+		// Act
+		string html = DashboardPage.Render(Repository, jobs, s_start.AddDays(1), live: false);
+
+		// Assert
+		Cards(Column(html, "done")).Should().Equal(1, 6, 5, 9);
+	}
+
+	[Theory]
+	[InlineData(1, 25, 16, "1–10 of 25", null, 2)]
+	[InlineData(2, 15, 6, "11–20 of 25", 1, 3)]
+	[InlineData(3, 5, 1, "21–25 of 25", 2, null)]
+	public void Render_DonePage_ShowsItsTenWithNewerAndOlderLinks(
+		int page, int newest, int oldest, string range, int? newer, int? older)
+	{
+		// Arrange
+		DashboardJob[] jobs = [.. FinishedJobs(25)];
+
+		// Act
+		string html = DashboardPage.Render(Repository, jobs, s_start.AddDays(1), live: true, donePage: page);
+
+		// Assert
+		string done = Column(html, "done");
+		Cards(done).Should().Equal(Enumerable.Range(oldest, newest - oldest + 1).Reverse());
+		done.Should().Contain($"""<span class="range">{range}</span>""").And.Contain("""<span class="count">25</span>""");
+		Link(done, "newer").Should().Be(newer is null ? null : $"?done={newer}");
+		Link(done, "older").Should().Be(older is null ? null : $"?done={older}");
+	}
+
+	[Theory]
+	[InlineData(0, 1)]
+	[InlineData(-4, 1)]
+	[InlineData(4, 3)]
+	[InlineData(int.MaxValue, 3)]
+	public void Render_DonePageOutOfRange_ShowsTheNearestPage(int asked, int shown)
+	{
+		// Arrange
+		DashboardJob[] jobs = [.. FinishedJobs(25)];
+
+		// Act
+		string html = DashboardPage.Render(Repository, jobs, s_start.AddDays(1), live: true, donePage: asked);
+
+		// Assert
+		string expected = DashboardPage.Render(Repository, jobs, s_start.AddDays(1), live: true, donePage: shown);
+		html.Should().Be(expected);
+	}
+
+	[Fact]
+	public void Render_TenOrFewerDone_HasNoPager()
+	{
+		// Arrange
+		DashboardJob[] jobs = [.. FinishedJobs(10)];
+
+		// Act
+		string html = DashboardPage.Render(Repository, jobs, s_start.AddDays(1), live: true);
+
+		// Assert
+		Cards(Column(html, "done")).Should().HaveCount(10);
+		html.Should().NotContain("data-pager").And.NotContain("data-more");
+	}
+
+	[Fact]
+	public void Render_AnyDonePage_CountsEveryJobInTheTotalsAndCosts()
+	{
+		// Arrange
+		DashboardJob[] jobs =
+		[
+			.. FinishedJobs(25).Select(job => job with { Cost = Cost(job.Job.Issue, ("workshop-builder", 1m)) }),
+			Dashboard(Reached(Job.Start(40, "Still building"), JobStage.Build)),
+		];
+
+		// Act
+		string first = DashboardPage.Render(Repository, jobs, s_start.AddDays(1), live: true, donePage: 1);
+		string last = DashboardPage.Render(Repository, jobs, s_start.AddDays(1), live: true, donePage: 3);
+
+		// Assert
+		Between(first, "<dl class=\"totals\">", "</dl>").Should().Be(Between(last, "<dl class=\"totals\">", "</dl>"))
+			.And.Contain("""<dd data-total="jobs">26</dd>""").And.Contain("""<dd data-total="cost">$25.00</dd>""");
+		Between(first, "<section class=\"costs\"", "</section>")
+			.Should().Be(Between(last, "<section class=\"costs\"", "</section>"));
+	}
+
+	[Fact]
+	public void Render_DonePage_RendersOnlyTheDrawersOfCardsShown()
+	{
+		// Arrange
+		DashboardJob[] jobs = [.. FinishedJobs(25), Dashboard(Reached(Job.Start(40, "Still building"), JobStage.Build))];
+
+		// Act
+		string html = DashboardPage.Render(Repository, jobs, s_start.AddDays(1), live: true, donePage: 2);
+
+		// Assert
+		html.Should().Contain("id=\"job-15\"").And.Contain("id=\"job-6\"").And.Contain("id=\"job-40\"")
+			.And.NotContain("id=\"job-25\"").And.NotContain("id=\"job-5\"");
+	}
+
+	[Fact]
+	public void Render_StaticPageWithMoreThanTenDone_SaysHowManyMoreAndHowToPage()
+	{
+		// Arrange
+		DashboardJob[] jobs = [.. FinishedJobs(25)];
+
+		// Act
+		string html = DashboardPage.Render(Repository, jobs, s_start.AddDays(1), live: false);
+
+		// Assert
+		string done = Column(html, "done");
+		Cards(done).Should().Equal(Enumerable.Range(16, 10).Reverse());
+		done.Should().Contain("""<p class="more" data-more="15">and 15 more: """)
+			.And.Contain("serve the dashboard (<code>dashboard.cs --serve</code>) to page through them</p>")
+			.And.NotContain("?done=");
+	}
+
+	// Each job finishes a minute after the one before, so the highest issue finished last.
+	private static IEnumerable<DashboardJob> FinishedJobs(int count)
+	{
+		return Enumerable.Range(1, count).Select(issue => Finished(issue, issue));
+	}
+
+	private static DashboardJob Finished(int issue, int minutes)
+	{
+		Job job = Job.Start(issue, $"Job {issue}").MoveTo(JobStage.Rejected, 3, s_start.AddMinutes(minutes), null).Value!;
+		return Dashboard(job);
+	}
+
+	private static int[] Cards(string column)
+	{
+		return
+		[
+			.. Regex.Matches(column, "data-job=\"(\\d+)\"")
+				.Select(match => int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)),
+		];
+	}
+
+	private static string? Link(string column, string rel)
+	{
+		Match link =
+			Regex.Match(column, $"<a href=\"([^\"]*)\" data-page=\"{rel}\">");
+		return link.Success ? link.Groups[1].Value : null;
+	}
+
+	private static string Between(string html, string start, string end)
+	{
+		int from = html.IndexOf(start, StringComparison.Ordinal);
+		from.Should().BeGreaterThanOrEqualTo(0, $"the page has {start}");
+		return html[from..html.IndexOf(end, from, StringComparison.Ordinal)];
 	}
 
 	private static DashboardJob Dashboard(

@@ -27,6 +27,8 @@ public static class DashboardPage
 {
 	private const string AgentPrefix = "workshop-";
 	private const string None = "—";
+	private const string DoneKey = "done";
+	private const int DonePageSize = 10;
 
 	private static readonly Column[] s_columns =
 	[
@@ -36,7 +38,7 @@ public static class DashboardPage
 		new("review", "Review", "routed reviewers", [JobStage.Review]),
 		new("approve", "Approve", "approver · merge", [JobStage.Approve]),
 		new("human", "Needs a person", "you", [JobStage.Escalated]),
-		new("done", "Done", "merged · rejected · delivered", [JobStage.Merged, JobStage.Rejected, JobStage.Delivered]),
+		new(DoneKey, "Done", "merged · rejected · delivered", [JobStage.Merged, JobStage.Rejected, JobStage.Delivered]),
 	];
 
 	// Dark follows the palette of the board this page was modelled on; light is its counterpart. Every accent keeps
@@ -108,6 +110,10 @@ public static class DashboardPage
 		section.costs { padding: 0 2rem 2rem; max-width: 60rem; }
 		.bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 0.5rem 0.75rem; align-items: center; }
 		.track { height: 0.9rem; }
+		.pager { display: flex; gap: 0.5rem; justify-content: space-between; align-items: center; font: 0.75rem var(--mono);
+		  color: var(--muted); padding: 0.25rem 0.1rem; }
+		.pager a { color: var(--active); }
+		.more { font-size: 0.75rem; color: var(--muted); margin: 0.25rem 0.1rem; }
 		.bar { height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; min-width: 2px; }
 		@media (max-width: 1100px) { .board { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 		@media (max-width: 640px) { .board { grid-template-columns: 1fr; padding: 1rem; } }
@@ -125,10 +131,17 @@ public static class DashboardPage
 	///   Whether <c>dashboard.cs --serve</c> serves the page, which then reloads itself every few seconds. A reload keeps
 	///   the address's <c>#job-&lt;issue&gt;</c>, so an open panel stays open.
 	/// </param>
+	/// <param name="donePage">
+	///   Which ten of the Done column's jobs to show, latest finished first: 1 is the newest ten. One before the first or
+	///   past the last shows that end. Only the live page links to the others; a written one says how many more there
+	///   are. The totals and the cost by role always count every job.
+	/// </param>
 	/// <returns>The HTML.</returns>
-	public static string Render(string repository, IReadOnlyList<DashboardJob> jobs, DateTimeOffset now, bool live)
+	public static string Render(
+		string repository, IReadOnlyList<DashboardJob> jobs, DateTimeOffset now, bool live, int donePage = 1)
 	{
 		ArgumentNullException.ThrowIfNull(jobs);
+		DonePage done = Done(jobs, donePage);
 		StringBuilder html = new();
 		// Only the name is encoded: WebUtility.HtmlEncode would also turn the "·" into an entity.
 		string title = $"Workshop · {Encode(repository)}";
@@ -151,8 +164,9 @@ public static class DashboardPage
 
 			""");
 		AppendTotals(html, jobs);
-		AppendBoard(html, jobs, now);
-		foreach (DashboardJob job in jobs)
+		AppendBoard(html, jobs, done, live, now);
+		// Only the cards shown get a panel, so the page stays small however many jobs have finished.
+		foreach (DashboardJob job in jobs.Where(job => !IsDone(job) || done.Shown.Contains(job)))
 		{
 			AppendDrawer(html, job, now);
 		}
@@ -184,7 +198,8 @@ public static class DashboardPage
 		html.Append(CultureInfo.InvariantCulture, $"<div><dt>{label}</dt><dd data-total=\"{key}\">{value}</dd></div>\n");
 	}
 
-	private static void AppendBoard(StringBuilder html, IReadOnlyList<DashboardJob> jobs, DateTimeOffset now)
+	private static void AppendBoard(
+		StringBuilder html, IReadOnlyList<DashboardJob> jobs, DonePage done, bool live, DateTimeOffset now)
 	{
 		if (jobs.Count == 0)
 		{
@@ -194,8 +209,12 @@ public static class DashboardPage
 		html.Append("<main class=\"board\">\n");
 		foreach (Column column in s_columns)
 		{
-			DashboardJob[] cards = [.. jobs.Where(job => column.Stages.Contains(job.Job.Stage)).OrderByDescending(job => job.Job.Issue)];
-			string count = cards.Length == 0 ? string.Empty : Count(cards.Length);
+			bool isDone = column.Key == DoneKey;
+			DashboardJob[] cards = isDone
+				? [.. done.Shown]
+				: [.. jobs.Where(job => column.Stages.Contains(job.Job.Stage)).OrderByDescending(job => job.Job.Issue)];
+			int total = isDone ? done.Total : cards.Length;
+			string count = total == 0 ? string.Empty : Count(total);
 			html.Append(CultureInfo.InvariantCulture, $"""
 				<section class="col {column.Key}" data-column="{column.Key}" >
 				<div class="col-head"><h2>{column.Label}</h2><span class="who">{column.Who}</span><span class="count">{count}</span></div>
@@ -211,10 +230,66 @@ public static class DashboardPage
 				AppendCard(html, job, now);
 			}
 
+			if (isDone)
+			{
+				AppendPager(html, done, live);
+			}
+
 			html.Append("</section>\n");
 		}
 
 		html.Append("</main>\n");
+	}
+
+	// Finished jobs, latest first: the last move is when a job finished, and the higher issue goes first on a tie.
+	private static DonePage Done(IReadOnlyList<DashboardJob> jobs, int asked)
+	{
+		DashboardJob[] finished =
+		[
+			.. jobs.Where(IsDone)
+				.OrderByDescending(job => job.Job.History.Count == 0 ? DateTimeOffset.MinValue : job.Job.History[^1].At)
+				.ThenByDescending(job => job.Job.Issue),
+		];
+		int pages = Math.Max(1, (finished.Length + DonePageSize - 1) / DonePageSize);
+		int page = Math.Clamp(asked, 1, pages);
+		return new DonePage(page, pages, finished.Length, [.. finished.Skip((page - 1) * DonePageSize).Take(DonePageSize)]);
+	}
+
+	private static bool IsDone(DashboardJob job)
+	{
+		return job.Job.Stage is JobStage.Merged or JobStage.Rejected or JobStage.Delivered;
+	}
+
+	// The live page links to the newer and older tens; a written page has no server to answer them, so it says how many
+	// it leaves out and how to see them.
+	private static void AppendPager(StringBuilder html, DonePage done, bool live)
+	{
+		if (done.Total <= DonePageSize)
+		{
+			return;
+		}
+
+		if (!live)
+		{
+			int more = done.Total - done.Shown.Length;
+			html.Append(CultureInfo.InvariantCulture, $"<p class=\"more\" data-more=\"{more}\">and {more} more: ")
+				.Append("serve the dashboard (<code>dashboard.cs --serve</code>) to page through them</p>\n");
+			return;
+		}
+
+		int first = ((done.Page - 1) * DonePageSize) + 1;
+		int last = first + done.Shown.Length - 1;
+		string newer = done.Page > 1 ? PageLink(done.Page - 1, "newer") : "<span></span>";
+		string older = done.Page < done.Pages ? PageLink(done.Page + 1, "older") : "<span></span>";
+		string range = string.Create(
+			CultureInfo.InvariantCulture, $"<span class=\"range\">{first}–{last} of {done.Total}</span>");
+		html.Append(CultureInfo.InvariantCulture, $"<nav class=\"pager\" data-pager=\"{DoneKey}\">")
+			.Append(newer).Append(range).Append(older).Append("</nav>\n");
+	}
+
+	private static string PageLink(int page, string rel)
+	{
+		return string.Create(CultureInfo.InvariantCulture, $"<a href=\"?{DoneKey}={page}\" data-page=\"{rel}\">{rel}</a>");
 	}
 
 	private static void AppendCard(StringBuilder html, DashboardJob dashboardJob, DateTimeOffset now)
@@ -459,4 +534,6 @@ public static class DashboardPage
 	}
 
 	private sealed record Column(string Key, string Label, string Who, JobStage[] Stages);
+
+	private sealed record DonePage(int Page, int Pages, int Total, DashboardJob[] Shown);
 }
