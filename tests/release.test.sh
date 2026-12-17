@@ -262,6 +262,9 @@ equals "one named for a version without its v doesn't warn when it's the same" "
 	"$(create_warnings "Release 1.2.0")"
 equals "a milestone named for no version doesn't warn" "Release v1.2.0: First milestone" \
 	"$(create_warnings "First milestone")"
+equals "a milestone's title is escaped in the warning, so it can't read as a command's data" \
+	"::warning::The milestone \"100%25 v1.3.0\" names v1.3.0, but this Release is v1.2.0.
+Release v1.2.0: 100% v1.3.0" "$(create_warnings "100% v1.3.0")"
 equals "of two milestones, only the one that disagrees warns" \
 	"::warning::The milestone \"Release v1.3.0\" names v1.3.0, but this Release is v1.2.0.
 Release v1.2.0: Release v1.2.0, Release v1.3.0" "$(create_warnings "Release v1.2.0, Release v1.3.0")"
