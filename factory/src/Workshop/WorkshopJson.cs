@@ -40,6 +40,7 @@ namespace Workshop;
 [JsonSerializable(typeof(List<GitHubIssue>))]
 [JsonSerializable(typeof(List<GitHubPullRequest>))]
 [JsonSerializable(typeof(List<GitHubBranchPull>))]
+[JsonSerializable(typeof(GitHubCreatedPull))]
 [JsonSerializable(typeof(GitHubCheckRuns))]
 [JsonSerializable(typeof(GitHubWorkflowRuns))]
 [JsonSerializable(typeof(GitHubRef))]

@@ -40,6 +40,14 @@
   protected patch trust only those (`Job.TrustedProtectedFiles`): a file `intake.json` lists after the move, or on a
   job whose `job.json` can't be read, counts as unlisted. A manual job's person names its files, so its list is
   trusted as written.
+- `job.cs pr <issue> --title <title> --body-file <file>` opens a job's draft pull request from the branch its
+  worktree is on (`IWorktreeBranch`, `GitWorktreeBranch`), which must be the job's (`feature/<issue>-*` or
+  `fix/<issue>-*`), unless the branch already has one open, and prints `OPENED <pr>` or `EXISTS <pr>`. It creates it
+  with `gh api -i`, so a failure names GitHub's HTTP status even when the body is empty, and a 5xx is
+  `GitHub.ServerError`, which may still have opened one: it waits 2, 4 and 8 seconds before the three retries and
+  looks for an open pull request on the branch before each, and after the last, so it never opens a second. Then it
+  gives the pull request the issue's milestone, when it has one; a milestone it can't read or set refuses with
+  `PullRequest.MilestoneNotSet`, the pull request left open, so running it again only sets it.
 - `job.cs sync` ends a job whose pull request was merged without `job.cs merge`: a pull request into `main` on the
   job's branch, merged after the job started, with none still open on it. It's the only way to `Merged` besides `merge`
   and the move from `Approve`: a pull request closed without merging doesn't count. It writes each ended job's

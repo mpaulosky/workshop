@@ -211,11 +211,10 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    round"` and stop. When the failures include `Gate.ProtectedPath` and the job's last move to Build
    (`job.cs show <n>`) was for it too, the builder changed a protected file the issue doesn't name twice:
    `job.cs move <n> escalated --note "gate failed again: Gate.ProtectedPath"` and stop.
-4. `PASS` then `PUSHED`: open a draft pull request unless the branch already has one (an open pull request whose
-   `head.ref` is the branch, from `gh api -X GET repos/{owner}/{repo}/pulls -f state=open`):
-   `gh api repos/{owner}/{repo}/pulls -f title="<type>(<scope>): <Summary>" -f head=<branch> -f base=main -F draft=true
-   -f body=...`. Write the body in the `mattpocock-skills:pr` skill's template, keeping the spec's criteria in it,
-   since the reviewers and the person check against them:
+4. `PASS` then `PUSHED`: write the pull request's body to `factory/jobs/<n>/pr.md`, then
+   `job.cs pr <n> --title "<type>(<scope>): <Summary>" --body-file factory/jobs/<n>/pr.md`. Write the body in the
+   `mattpocock-skills:pr` skill's template, keeping the spec's criteria in it, since the reviewers and the person check
+   against them:
    - `## Summary`: the smallest sketch that shows the change (a `diff` of a call tree, file tree or pseudocode), drawn
      from the spec's Summary and the branch's diff, with a line or two of prose.
    - `## Evidence`: the gate's `PASS` at the pushed head, then every acceptance criterion from the spec with the test
@@ -224,11 +223,15 @@ A manual job never comes here: its person builds it ([What changes for a manual 
      intake's `risk` and `surfaces`, each with a line on why.
    - `Closes #<n>`.
 
-   Then give the pull request the issue's milestone, when it has one (`gh api repos/{owner}/{repo}/issues/<n> --jq
-   '.milestone.number // empty'`): `gh api -X PATCH repos/{owner}/{repo}/issues/<pull request> -F milestone=<number>`.
-   A repository whose `RELEASE_CADENCE` variable is `milestone` releases a pull request when its milestone closes, and
-   its Milestone check fails one without a milestone, so a job on an issue without one waits at merge until a person
-   sets one.
+   It opens a draft pull request from the worktree's branch into `main` unless the branch already has one open, and
+   prints `OPENED <pr>` or `EXISTS <pr>`. It retries a 5xx from GitHub after a wait, looking for an open pull request
+   on the branch before each retry, so it never opens a second, and a failure names GitHub's HTTP status. Then it
+   gives the pull request the issue's milestone, when the issue has one: a repository whose `RELEASE_CADENCE`
+   variable is `milestone` releases a pull request when its milestone closes, and its Milestone check fails one
+   without a milestone, so a job on an issue without one waits at merge until a person sets one. Refused with
+   `PullRequest.MilestoneNotSet`, the pull request is open without its milestone: run the same command again, which
+   only sets it. Refused with `GitHub.ServerError` after its last try, or with another of GitHub's failures, stop and
+   tell the person, quoting the message.
 5. `PASS` then `HELD`: the branch changed the protected files intake's `protectedFiles` names (`gate.json`'s
    `protectedChanged`), and nothing was pushed, so open no pull request (one opened in an earlier Round keeps its old
    head): a person reads the change first (step 6.8). `job.cs move <n> review`.

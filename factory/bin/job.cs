@@ -38,7 +38,8 @@ GhPullRequests pulls = new(gh);
 // A merge writes the job's cost.json as cost.cs does, from Claude Code's sessions.
 string claudeFolder = CostCli.ClaudeFolder(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"));
 IJobCosts costs = JobCosts.For(root.FullName, claudeFolder);
+ProcessCommandRunner git = new("git");
 Pipeline pipeline = new(
-	folders, settings, issues, pulls, TimeProvider.System, new GitProtectedPatch(new ProcessCommandRunner("git")), costs);
+	folders, settings, issues, pulls, TimeProvider.System, new GitProtectedPatch(git), costs, new GitWorktreeBranch(git));
 return await new JobCli(pipeline, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

@@ -44,6 +44,13 @@ public sealed record MergeResult(Job Job, PullRequest PullRequest, string? Warni
 public sealed record EndedJob(Job Job, int PullRequest, string? Warning = null);
 
 /// <summary>
+///   A job's open pull request, as <c>job.cs pr</c> leaves it.
+/// </summary>
+/// <param name="Number">The pull request.</param>
+/// <param name="Created">Whether this call opened it, rather than finding it open.</param>
+public sealed record OpenedPull(int Number, bool Created);
+
+/// <summary>
 ///   What <see cref="Pipeline.SyncAsync" /> did: the jobs it ended before it stopped, and why it stopped early, if it did.
 /// </summary>
 /// <param name="Ended">The jobs it ended, in issue order.</param>
@@ -68,6 +75,11 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 ///   none, a go-ahead on a held job can't be given.
 /// </param>
 /// <param name="costs">Writes a job's <c>cost.json</c> once it's merged; with none, nothing is priced.</param>
+/// <param name="branches">Reads the branch a job's worktree is on; with none, no pull request is opened.</param>
+/// <param name="delay">
+///   Waits before a retry of a call GitHub answered 5xx; <see cref="Task.Delay(TimeSpan, CancellationToken)" /> when
+///   none is given.
+/// </param>
 public sealed class Pipeline(
 	JobFolders folders,
 	WorkshopConfig config,
@@ -75,8 +87,14 @@ public sealed class Pipeline(
 	IPullRequests pulls,
 	TimeProvider time,
 	IProtectedPatch? protectedPatch = null,
-	IJobCosts? costs = null)
+	IJobCosts? costs = null,
+	IWorktreeBranch? branches = null,
+	Func<TimeSpan, CancellationToken, Task>? delay = null)
 {
+	// Four tries in all, about 14 seconds: GitHub's 5xx spells are mostly brief.
+	private static readonly TimeSpan[] s_retryWaits =
+		[TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)];
+
 	/// <summary>
 	///   Starts a job for an issue at Intake and adds the in-progress label to the issue, leaving its other labels: a
 	///   manual job's issue keeps <c>manual-run</c>.
@@ -489,6 +507,147 @@ public sealed class Pipeline(
 			: $"Merged, but {config.Labels.InProgress} is still on the issue: {cleared.Message}";
 		string? costWarning = await WriteCostAsync(issue, cancellationToken).ConfigureAwait(false);
 		return Outcome<MergeResult>.Ok(new MergeResult(done, pull, Join(warning, costWarning)));
+	}
+
+	/// <summary>
+	///   Opens the draft pull request of a job's branch, the one its worktree is on, unless the branch already has one
+	///   open, and gives it the issue's milestone. A 5xx from GitHub may still have opened one, so each retry looks for
+	///   an open pull request on the branch first, and never opens a second.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="title">The pull request's title.</param>
+	/// <param name="body">The pull request's body.</param>
+	/// <param name="cancellationToken">Cancels a call to GitHub, or a wait before a retry.</param>
+	/// <returns>
+	///   The pull request, and whether this call opened it; or <c>Job.NotFound</c>, <c>JobFile.Unreadable</c>,
+	///   <c>Job.NoBranch</c>, <c>PullRequest.NotJobBranch</c>, <c>PullRequest.MilestoneNotSet</c> (the pull request is
+	///   open, so running it again only sets the milestone), <c>GitHub.ServerError</c> after the last try, or GitHub's
+	///   failure.
+	/// </returns>
+	public async Task<Outcome<OpenedPull>> OpenPullRequestAsync(
+		int issue, string title, string body, CancellationToken cancellationToken)
+	{
+		JobFolder folder = folders.For(issue);
+		Outcome<Job> loaded = folder.ReadJob();
+		if (loaded.Value is null)
+		{
+			return Fail<OpenedPull>(loaded.ErrorCode, loaded.Message);
+		}
+
+		if (branches is null)
+		{
+			return Outcome<OpenedPull>.Fail("Job.NoBranch", "No reader for the worktree's branch was given.");
+		}
+
+		Outcome<string> read = await branches.ReadAsync(folder.Worktree, cancellationToken).ConfigureAwait(false);
+		if (read.Value is not string branch)
+		{
+			return Fail<OpenedPull>(read.ErrorCode, read.Message);
+		}
+
+		if (!IsJobBranch(branch, issue))
+		{
+			return Outcome<OpenedPull>.Fail(
+				"PullRequest.NotJobBranch",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"{folder.Worktree} is on {branch}, not a branch of job {issue} (feature/{issue}-* or fix/{issue}-*)."));
+		}
+
+		Outcome<OpenedPull> opened = await OpenOnceAsync(branch, title, body, cancellationToken).ConfigureAwait(false);
+		if (opened.Value is not OpenedPull pull)
+		{
+			return opened;
+		}
+
+		Outcome<int> milestone = await issues.ReadMilestoneAsync(issue, cancellationToken).ConfigureAwait(false);
+		Outcome<bool> set = milestone.Value switch
+		{
+			0 when milestone.ErrorCode is null => Outcome<bool>.Ok(true),
+			int number when milestone.ErrorCode is null =>
+				await pulls.SetMilestoneAsync(pull.Number, number, cancellationToken).ConfigureAwait(false),
+			_ => Outcome<bool>.Fail(milestone.ErrorCode ?? "GitHub.Failed", milestone.Message ?? string.Empty),
+		};
+		return set.ErrorCode is null
+			? opened
+			: Outcome<OpenedPull>.Fail(
+				"PullRequest.MilestoneNotSet",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"PR {pull.Number} is open, but it has no milestone yet: {set.ErrorCode}: {set.Message}"));
+	}
+
+	// Opens the branch's pull request unless one is open, retrying a 5xx after a wait and a fresh look for one it opened.
+	private async Task<Outcome<OpenedPull>> OpenOnceAsync(
+		string branch, string title, string body, CancellationToken cancellationToken)
+	{
+		Outcome<int?> open = await FindOpenAsync(branch, cancellationToken).ConfigureAwait(false);
+		if (open.ErrorCode is not null)
+		{
+			return Fail<OpenedPull>(open.ErrorCode, open.Message);
+		}
+
+		if (open.Value is int existing)
+		{
+			return Outcome<OpenedPull>.Ok(new OpenedPull(existing, Created: false));
+		}
+
+		Func<TimeSpan, CancellationToken, Task> wait = delay ?? Task.Delay;
+		for (int tried = 0; ; tried++)
+		{
+			Outcome<int> created = await pulls.CreateDraftAsync(branch, title, body, cancellationToken).ConfigureAwait(false);
+			if (created.ErrorCode is null)
+			{
+				return Outcome<OpenedPull>.Ok(new OpenedPull(created.Value, Created: true));
+			}
+
+			// Only a 5xx may have opened one, so a first failure that isn't one ends it; a later one, such as GitHub's 422
+			// for a second pull request on the branch, may only mean an earlier try opened it.
+			bool serverError = created.ErrorCode == "GitHub.ServerError";
+			if (!serverError && tried == 0)
+			{
+				return Fail<OpenedPull>(created.ErrorCode, created.Message);
+			}
+
+			bool retry = serverError && tried < s_retryWaits.Length;
+			if (retry)
+			{
+				await wait(s_retryWaits[tried], cancellationToken).ConfigureAwait(false);
+			}
+
+			open = await FindOpenAsync(branch, cancellationToken).ConfigureAwait(false);
+			if (open.ErrorCode is not null)
+			{
+				return Fail<OpenedPull>(open.ErrorCode, open.Message);
+			}
+
+			if (open.Value is int opened)
+			{
+				return Outcome<OpenedPull>.Ok(new OpenedPull(opened, Created: true));
+			}
+
+			if (!retry)
+			{
+				return serverError ? GaveUp(created, tried) : Fail<OpenedPull>(created.ErrorCode, created.Message);
+			}
+		}
+	}
+
+	private static Outcome<OpenedPull> GaveUp(Outcome<int> created, int tried)
+	{
+		return Outcome<OpenedPull>.Fail(
+			"GitHub.ServerError",
+			string.Create(
+				CultureInfo.InvariantCulture, $"No pull request was opened after {tried + 1} tries: {created.Message}"));
+	}
+
+	private async Task<Outcome<int?>> FindOpenAsync(string branch, CancellationToken cancellationToken)
+	{
+		Outcome<IReadOnlyList<BranchPull>> listed =
+			await pulls.ListForBranchAsync(branch, cancellationToken).ConfigureAwait(false);
+		return listed.Value is IReadOnlyList<BranchPull> onBranch
+			? Outcome<int?>.Ok(onBranch.FirstOrDefault(pull => pull.Open)?.Number)
+			: Fail<int?>(listed.ErrorCode, listed.Message);
 	}
 
 	/// <summary>
