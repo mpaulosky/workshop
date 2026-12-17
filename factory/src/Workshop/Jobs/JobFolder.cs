@@ -396,6 +396,16 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
+	///   Says when the approver's answer was saved, so an answer from before the job's latest move to Approve isn't read
+	///   as this visit's.
+	/// </summary>
+	/// <returns>When <c>approval.json</c> was last written, or null when there's none.</returns>
+	public DateTimeOffset? ApprovalWrittenAt()
+	{
+		return File.Exists(ApprovalPath) ? new DateTimeOffset(File.GetLastWriteTimeUtc(ApprovalPath), TimeSpan.Zero) : null;
+	}
+
+	/// <summary>
 	///   Reads what the job's agents cost.
 	/// </summary>
 	/// <returns>

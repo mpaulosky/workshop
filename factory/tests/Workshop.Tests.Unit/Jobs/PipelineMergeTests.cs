@@ -50,6 +50,33 @@ public sealed class PipelineMergeTests : IDisposable
 	}
 
 	[Fact]
+	public void ChecksRefusal_ChecksPassed_RefusesNothing()
+	{
+		// Arrange
+		PullRequest pull = new(7, "feature/42-search", "abc", Draft: false);
+
+		// Act
+		(string Code, string Message)? refusal = Pipeline.ChecksRefusal(new ChecksVerdict(ChecksState.Passed, []), pull);
+
+		// Assert
+		refusal.Should().BeNull();
+	}
+
+	[Fact]
+	public void ChecksRefusal_StateItDoesntKnow_Refuses()
+	{
+		// Arrange
+		PullRequest pull = new(7, "feature/42-search", "abc", Draft: false);
+
+		// Act
+		(string Code, string Message)? refusal = Pipeline.ChecksRefusal(new ChecksVerdict((ChecksState)99, []), pull);
+
+		// Assert
+		refusal.Should().NotBeNull();
+		refusal!.Value.Code.Should().Be("Merge.ChecksUnknown");
+	}
+
+	[Fact]
 	public async Task MergeAsync_GreenChecks_ClearsTheInProgressLabel()
 	{
 		// Arrange

@@ -23,5 +23,11 @@ namespace Workshop.Dashboards;
 /// <param name="Files">Its Markdown and JSON files, other than <c>job.json</c>.</param>
 /// <param name="Answers">The gate's, each reviewer's and the approver's saved answers, in Pipeline order.</param>
 /// <param name="Risks">Each open finding the approver's escalation left for the person.</param>
+/// <param name="Indicators">The steps of the Approve stage its card shows (<see cref="ApproveIndicators" />).</param>
 public sealed record DashboardJob(
-	Job Job, JobCost? Cost, IReadOnlyList<JobFile> Files, IReadOnlyList<JobAnswer> Answers, IReadOnlyList<string> Risks);
+	Job Job,
+	JobCost? Cost,
+	IReadOnlyList<JobFile> Files,
+	IReadOnlyList<JobAnswer> Answers,
+	IReadOnlyList<string> Risks,
+	IReadOnlyList<JobIndicator> Indicators);

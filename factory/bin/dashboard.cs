@@ -39,9 +39,11 @@ Console.CancelKeyPress += (_, press) =>
 	stop.Cancel();
 };
 
-string repository = await RepositoryName.ReadAsync(new ProcessCommandRunner("git"), root.FullName, stop.Token)
-	.ConfigureAwait(false);
+ProcessCommandRunner git = new("git");
+string repository = await RepositoryName.ReadAsync(git, root.FullName, stop.Token).ConfigureAwait(false);
+JobFolders folders = new(root.FullName);
+LiveApproveProbe probe = new(folders, git, new GhPullRequests(new ProcessCommandRunner("gh")), TimeProvider.System);
 return await new DashboardCli(
-		new JobFolders(root.FullName), repository, settings.DashboardPort, TimeProvider.System, Console.Out, Console.Error,
-		new ShellBrowserLauncher())
+		folders, repository, settings.DashboardPort, TimeProvider.System, Console.Out, Console.Error,
+		new ShellBrowserLauncher(), probe)
 	.RunAsync(args, stop.Token).ConfigureAwait(false);

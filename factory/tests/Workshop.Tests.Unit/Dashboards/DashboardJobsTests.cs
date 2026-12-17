@@ -11,12 +11,15 @@ using System.Text.Json;
 
 using Workshop.Dashboards;
 using Workshop.Gates;
+using Workshop.Issues;
 using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Dashboards;
 
 public sealed class DashboardJobsTests : IDisposable
 {
+	private static readonly DateTimeOffset s_start = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
+
 	private readonly TempDirectory _root = new();
 
 	private JobFolders Folders => new(_root.Path);
@@ -126,5 +129,121 @@ public sealed class DashboardJobsTests : IDisposable
 
 		// Assert
 		jobs.Should().ContainSingle().Which.Answers.Should().Equal(new JobAnswer("gate", "gate", null));
+	}
+
+	[Fact]
+	public void Load_JobBeforeApprove_HasNoIndicators()
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().BeEmpty();
+	}
+
+	[Fact]
+	public void Load_ApprovedAtApprove_ShowsItApprovedInsteadOfTheApproverChip()
+	{
+		// Arrange
+		Folders.For(42).WriteJob(AtApprove());
+		File.WriteAllText(Path.Combine(Folder, "approval.json"), """{ "decision": "approve" }""");
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("approval", "approved", IndicatorTone.Done));
+		jobs[0].Answers.Should().NotContain(answer => answer.Key == "approval");
+	}
+
+	[Fact]
+	public void Load_ApprovalWrittenBeforeTheLatestMoveToApprove_StillAwaitsApproval()
+	{
+		// Arrange
+		Job job = AtApprove();
+		Folders.For(42).WriteJob(job);
+		string approval = Path.Combine(Folder, "approval.json");
+		File.WriteAllText(approval, """{ "decision": "approve" }""");
+		File.SetLastWriteTimeUtc(approval, job.History[^1].At.UtcDateTime.AddMinutes(-1));
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("approval", "awaiting approval", IndicatorTone.Waiting));
+	}
+
+	[Fact]
+	public void Load_ApproverAskedForChanges_KeepsItsChip()
+	{
+		// Arrange
+		Folders.For(42).WriteJob(AtApprove());
+		File.WriteAllText(Path.Combine(Folder, "approval.json"), """{ "decision": "changes" }""");
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Answers.Should().Contain(new JobAnswer("approval", "approver", "changes"));
+	}
+
+	[Fact]
+	public async Task LoadAsync_JobAtApprove_AsksTheProbe()
+	{
+		// Arrange
+		Job job = AtApprove();
+		Folders.For(42).WriteJob(job);
+		IApproveProbe probe = Substitute.For<IApproveProbe>();
+		probe.ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>())
+			.Returns(new ApproveSignals(false, ChecksState.Pending));
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs =
+			await DashboardJobs.LoadAsync(Folders, probe, TestContext.Current.CancellationToken);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("sync", "awaiting sync", IndicatorTone.Waiting),
+			new JobIndicator("approval", "awaiting approval", IndicatorTone.Waiting),
+			new JobIndicator("checks", "awaiting checks", IndicatorTone.Waiting));
+		await probe.Received(1)
+			.ReadAsync(Arg.Is<Job>(read => read.Issue == 42 && read.Stage == JobStage.Approve), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task LoadAsync_JobsNotAtApprove_AreNotProbed()
+	{
+		// Arrange
+		Job merged = AtApprove().MoveTo(JobStage.Merged, 3, s_start.AddHours(1), "Squash-merged PR #9").Value!;
+		Folders.For(43).WriteJob(merged with { Issue = 43 });
+		IApproveProbe probe = Substitute.For<IApproveProbe>();
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs =
+			await DashboardJobs.LoadAsync(Folders, probe, TestContext.Current.CancellationToken);
+
+		// Assert
+		jobs.Should().HaveCount(2);
+		jobs[0].Indicators.Should().BeEmpty();
+		jobs[1].Indicators.Should().HaveCount(3).And.OnlyContain(indicator => indicator.Tone == IndicatorTone.Done);
+		await probe.DidNotReceive().ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>());
+	}
+
+	private static Job AtApprove()
+	{
+		Job job = Job.Start(42, "Add User search");
+		DateTimeOffset at = s_start;
+		JobStage[] stages = [JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve];
+		foreach (JobStage stage in stages)
+		{
+			at = at.AddMinutes(5);
+			job = job.MoveTo(stage, 3, at, null).Value!;
+		}
+
+		return job;
 	}
 }

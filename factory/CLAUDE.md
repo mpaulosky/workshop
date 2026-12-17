@@ -13,11 +13,11 @@
   once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
   ready first, and squash-merges pinned to that head. A workflow run again on the same head leaves its earlier runs
   listed, so only runs of one name from one source (`CheckRun.Source`: the app and, when a name repeats, the workflow
-  file and event from the commit's workflow runs) replace each other: those in the newest check suite, the one with
-  the largest id, all count. A run without a source, id or suite keeps every run of its name judged, so neither
-  another workflow's job of the same name nor a run started by hand hides a failure. Once merged, it writes the
-  job's `cost.json` as `cost.cs <issue>` does (`JobCosts`); a cost it can't write is a warning on stderr, never a
-  failed merge.
+  file and event from the commit's workflow runs) replace each other: those in the newest check suite, the one with the
+  largest id, all count. A run without a source, id or suite keeps every run of its name judged, so neither another
+  workflow's job of the same name nor a run started by hand hides a failure. A checks state it doesn't know refuses the
+  merge with `Merge.ChecksUnknown`. Once merged, it writes the job's `cost.json` as `cost.cs <issue>` does (`JobCosts`);
+  a cost it can't write is a warning on stderr, never a failed merge.
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
   or refuses with `Job.NoGoAhead`. It holds until the job escalates again (`Job.GoAhead`), and the board's card shows
@@ -194,10 +194,16 @@
   the repository in `X-Workshop-Repository`. With `--open`, a port this repository's dashboard already serves isn't an
   error, and its page is opened only if no tab has loaded it in the last 90 seconds; a port another repository's board
   or any other program holds fails, naming the holder, so give each repository that runs the Workshop its own port.
-  A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. An escalated
-  job's card counts the `risks` in its `approval.json`, and its panel lists them. `DashboardJobs` reads what the board
-  shows through `JobFolder`, and `DashboardTabs` holds the 90-second and whose-board rules, so only `DashboardCli`'s
-  tests need a port.
+  A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. An escalated job's
+  card counts the `risks` in its `approval.json`, and its panel lists them. A job at Approve, escalated from it, or
+  merged after reaching it shows the stage's steps as chips (`ApproveIndicators`): sync (whether the head of the job's
+  worktree, or else of its one branch, holds the local `origin/main`, which the dashboard never fetches, reading with
+  `--no-replace-objects`), approval (`approval.json`'s `approve`, written after the job's latest move to Approve, or a
+  person's go-ahead as `manual approved`, which wins) and GitHub's checks on that head (`CheckRuns.Judge`, as `job.cs
+  merge` judges them). `LiveApproveProbe` asks git and GitHub, at most once a minute per job and head for the checks;
+  what it can't tell shows no chip, and a merged job's steps are all green without asking. `DashboardJobs` reads what
+  the board shows through `JobFolder`, and `DashboardTabs` holds the 90-second and whose-board rules, so only
+  `DashboardCli`'s tests need a port.
 - `ci.cs --env <file> --output <file> --setup <file>` is what `ci.yml` runs before `Run checks` (`CiCli`): it reads
   the `ci` section of `factory/config.json` (`CiPlan`), appends its `env` to the `--env` file (`$GITHUB_ENV`), writes
   its `setup` commands to the `--setup` script, and appends `setup`, `images` (each `{tag}` read from its file) and

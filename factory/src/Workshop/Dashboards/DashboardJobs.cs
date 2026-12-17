@@ -15,7 +15,7 @@ namespace Workshop.Dashboards;
 
 /// <summary>
 ///   What the board shows of each job, read through <see cref="JobFolder" />: its files, cut to what a page can hold,
-///   and a chip for each saved answer.
+///   a chip for each saved answer, and the steps of the Approve stage (<see cref="ApproveIndicators" />).
 /// </summary>
 public static class DashboardJobs
 {
@@ -23,24 +23,57 @@ public static class DashboardJobs
 	private const int MaxFileLength = 100_000;
 
 	/// <summary>
-	///   Reads every job.
+	///   Reads every job, with only the indicators its folder tells: the approval, and every step of a merged job.
 	/// </summary>
 	/// <param name="folders">The jobs' folders.</param>
 	/// <returns>The jobs, as <see cref="JobFolders.ListJobs" /> orders them.</returns>
 	public static IReadOnlyList<DashboardJob> Load(JobFolders folders)
 	{
 		ArgumentNullException.ThrowIfNull(folders);
+		return [.. folders.ListJobs().Select(job => Read(folders, job, ApproveSignals.Unknown))];
+	}
+
+	/// <summary>
+	///   Reads every job, asking <paramref name="probe" /> about each one at Approve or escalated from it, for its sync
+	///   and checks.
+	/// </summary>
+	/// <param name="folders">The jobs' folders.</param>
+	/// <param name="probe">Asks git and GitHub about a job at Approve.</param>
+	/// <param name="cancellationToken">Stops the probe.</param>
+	/// <returns>The jobs, as <see cref="JobFolders.ListJobs" /> orders them.</returns>
+	public static async Task<IReadOnlyList<DashboardJob>> LoadAsync(
+		JobFolders folders, IApproveProbe probe, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(folders);
+		ArgumentNullException.ThrowIfNull(probe);
 		List<DashboardJob> jobs = [];
 		foreach (Job job in folders.ListJobs())
 		{
-			JobFolder folder = folders.For(job.Issue);
-			IReadOnlyList<JobFile> files = [.. folder.ReadTextFiles().Select(Cut)];
-			Outcome<JobCost> cost = folder.ReadCost();
-			Outcome<Approval> approval = folder.ReadApproval();
-			jobs.Add(new DashboardJob(job, cost.Value, files, Answers(folder, approval, cost), approval.Value?.Risks ?? []));
+			ApproveSignals signals = ApproveIndicators.Probes(job)
+				? await probe.ReadAsync(job, cancellationToken).ConfigureAwait(false)
+				: ApproveSignals.Unknown;
+			jobs.Add(Read(folders, job, signals));
 		}
 
 		return jobs;
+	}
+
+	private static DashboardJob Read(JobFolders folders, Job job, ApproveSignals signals)
+	{
+		JobFolder folder = folders.For(job.Issue);
+		IReadOnlyList<JobFile> files = [.. folder.ReadTextFiles().Select(Cut)];
+		Outcome<JobCost> cost = folder.ReadCost();
+		Outcome<Approval> approval = folder.ReadApproval();
+		IReadOnlyList<JobIndicator> indicators =
+			ApproveIndicators.For(job, approval.Value, folder.ApprovalWrittenAt(), signals);
+		List<JobAnswer> answers = Answers(folder, approval, cost);
+		// The approval indicator says what an approve chip would, so the card shows it once.
+		if (indicators.Count > 0)
+		{
+			answers.RemoveAll(answer => answer is { Key: "approval", Verdict: "approve" });
+		}
+
+		return new DashboardJob(job, cost.Value, files, answers, approval.Value?.Risks ?? [], indicators);
 	}
 
 	private static JobFile Cut(JobFile file)

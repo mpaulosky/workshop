@@ -36,6 +36,10 @@ namespace Workshop.Dashboards;
 /// <param name="output">Where the page's path or address goes.</param>
 /// <param name="error">Where usage and a failed request go.</param>
 /// <param name="browser">Opens the page for <c>--open</c>.</param>
+/// <param name="probe">
+///   Asks git and GitHub whether a job at Approve is synced with <c>main</c> and how its checks stand; with none, its
+///   card shows only its approval.
+/// </param>
 public sealed class DashboardCli(
 	JobFolders folders,
 	string repository,
@@ -43,7 +47,8 @@ public sealed class DashboardCli(
 	TimeProvider time,
 	TextWriter output,
 	TextWriter error,
-	IBrowserLauncher browser)
+	IBrowserLauncher browser,
+	IApproveProbe? probe = null)
 {
 	private const string Usage = "usage: dashboard [--serve [port] [--open]]";
 
@@ -61,8 +66,8 @@ public sealed class DashboardCli(
 	/// <param name="args">None, or <c>--serve</c>, an optional port and an optional <c>--open</c>.</param>
 	/// <param name="cancellationToken">Stops the run, and the server.</param>
 	/// <returns>
-	///   0 when it wrote the page, the server stopped, or <c>--open</c> found the port already serving; 1 when the port is
-	///   taken without <c>--open</c>; 2 on bad arguments.
+	///   0 when it wrote the page, the server stopped, or <c>--open</c> found the port already serving; 1 when the port
+	///   is taken without <c>--open</c>; 2 on bad arguments.
 	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
@@ -101,7 +106,7 @@ public sealed class DashboardCli(
 
 	private async Task<int> WriteAsync(CancellationToken cancellationToken)
 	{
-		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(folders);
+		IReadOnlyList<DashboardJob> jobs = await LoadAsync(cancellationToken).ConfigureAwait(false);
 		Directory.CreateDirectory(folders.Root);
 		string page = folders.DashboardPath;
 		string html = DashboardPage.Render(repository, jobs, time.GetUtcNow(), live: false);
@@ -109,6 +114,13 @@ public sealed class DashboardCli(
 			.ConfigureAwait(false);
 		await output.WriteLineAsync($"DASHBOARD {page}".AsMemory(), cancellationToken).ConfigureAwait(false);
 		return 0;
+	}
+
+	private async Task<IReadOnlyList<DashboardJob>> LoadAsync(CancellationToken cancellationToken)
+	{
+		return probe is null
+			? DashboardJobs.Load(folders)
+			: await DashboardJobs.LoadAsync(folders, probe, cancellationToken).ConfigureAwait(false);
 	}
 
 	// Loopback only: the page shows the jobs' files, which nobody else on the network should read.
@@ -208,7 +220,8 @@ public sealed class DashboardCli(
 		string page;
 		try
 		{
-			page = DashboardPage.Render(repository, DashboardJobs.Load(folders), time.GetUtcNow(), live: true);
+			IReadOnlyList<DashboardJob> jobs = await LoadAsync(cancellationToken).ConfigureAwait(false);
+			page = DashboardPage.Render(repository, jobs, time.GetUtcNow(), live: true);
 		}
 		catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
 		{

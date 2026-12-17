@@ -15,6 +15,7 @@ using System.Text.Json;
 using Workshop.Config;
 using Workshop.Costs;
 using Workshop.Dashboards;
+using Workshop.Issues;
 using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Dashboards;
@@ -77,6 +78,36 @@ public sealed class DashboardCliTests : IDisposable
 		(await File.ReadAllTextAsync(page, TestContext.Current.CancellationToken)).Should().Contain("Add User search")
 			.And.Contain("""<span data-cost="42">$1.25</span>""");
 		_output.ToString().Should().Contain($"DASHBOARD {page}");
+	}
+
+	[Fact]
+	public async Task RunAsync_ProbeGiven_ShowsTheSignalsOfAJobAtApprove()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search");
+		JobStage[] stages = [JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve];
+		foreach (JobStage stage in stages)
+		{
+			job = job.MoveTo(stage, 3, FixedTime.Noon, null).Value!;
+		}
+
+		new JobFolders(_root.Path).For(42).WriteJob(job);
+		IApproveProbe probe = Substitute.For<IApproveProbe>();
+		probe.ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>())
+			.Returns(new ApproveSignals(true, ChecksState.Pending));
+		DashboardCli cli = new(
+			new JobFolders(_root.Path), Repository, WorkshopConfig.DefaultDashboardPort, new FixedTime(FixedTime.Noon),
+			_output,
+			_error, _browser, probe);
+
+		// Act
+		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		(await File.ReadAllTextAsync(Path.Combine(Jobs, "dashboard.html"), TestContext.Current.CancellationToken))
+			.Should().Contain("""<span class="chip good" data-indicator="sync">synced</span>""")
+			.And.Contain("""<span class="chip warn" data-indicator="checks">awaiting checks</span>""");
 	}
 
 	[Theory]
