@@ -247,11 +247,13 @@ public sealed partial class AgentFilesTests
 
 	// A finding the spec doesn't let the builder fix is marked, so the orchestrator can send it to a person instead of
 	// spending a round on it; the mark never lowers its grade.
-	[Fact]
-	public void Instructions_CodeReviewer_MarksAFindingTheSpecDoesntLetTheBuilderFix()
+	[Theory]
+	[InlineData("workshop-reviewer-code")]
+	[InlineData("workshop-reviewer-security")]
+	public void Instructions_Reviewer_MarksAFindingTheSpecDoesntLetTheBuilderFix(string name)
 	{
 		// Arrange
-		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-reviewer-code.md");
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
 
 		// Act
 		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
