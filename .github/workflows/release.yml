@@ -461,7 +461,7 @@ jobs:
                   NAMED="${NAMED//%/%25}"; NAMED="${NAMED//$'\r'/%0D}"
                   echo "::warning::The milestone \"${NAMED}\" names v${BASH_REMATCH[2]}, but this Release is ${TAG}."
                 fi
-              done < <(sed 's/, /\n/g' <<< "$MILESTONE")
+              done <<< "${MILESTONE//, /$'\n'}"
             fi
           fi
 
