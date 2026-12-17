@@ -189,6 +189,9 @@ dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .
 **Slow tier, before merge only** (`gate --merge`): `AppHost.Tests.Integration` and `UI.Tests.E2E`, including the
 visual snapshots.
 
+- A test project is any project in the `.slnx` whose `IsTestProject` is `true`, whatever its name or folder: a test
+  package (`xunit.v3`, `Microsoft.NET.Test.Sdk`, MSTest) sets it once restored, so `checks.sh` plans the tests after
+  its restore, and `--list` restores first. A project can also set it itself.
 - Run test projects one at a time; never `dotnet test --solution`.
 - `UseSharedCompilation=false` keeps parallel worktrees from sharing a compiler server.
 - `--locked-mode` needs `RestorePackagesWithLockFile` in `Directory.Build.props`.

@@ -5,11 +5,13 @@
 #   factory/checks.sh --merge  adds the slow tier: the test projects that start the AppHost or drive a browser
 #   factory/checks.sh --docs   the lints only, for a pull request that changes only release documents
 #   factory/checks.sh --in DIR checks the tree at DIR (a job's worktree) with this copy of the checks
-#   factory/checks.sh --list   prints the solution and each test project's tier and needs, and runs nothing
+#   factory/checks.sh --list   restores, then prints the solution and each test project's tier and needs, and runs
+#                              nothing else
 #
 # Nothing here names the repository's projects: they come from its one .slnx at the root, each time it runs, so a
-# project added to the solution is checked without editing this file. A test project is one whose name contains
-# .Tests. Its package references decide the rest:
+# project added to the solution is checked without editing this file. A test project is one whose IsTestProject is
+# true, whatever its name or folder: a test package (xunit.v3, Microsoft.NET.Test.Sdk, MSTest) sets it once restored,
+# and a project can set it itself. Its package references decide the rest:
 #
 #   Aspire.Hosting.Testing         slow tier, needs Docker (it starts the AppHost)
 #   Microsoft.Playwright           slow tier; needs Docker when its code names Playwright's image
@@ -84,14 +86,22 @@ solution="${solutions[0]:-}"
 # Whether a project's file references a package whose name starts with $2.
 references() { grep -q "Include=\"$2" "$1"; }
 
+# Whether MSBuild says a project is a test project. A test package's props set IsTestProject only after a restore.
+is_test_project() {
+	local value
+	value="$(dotnet msbuild "$1" -getProperty:IsTestProject 2>/dev/null)" || return 1
+	[[ "${value,,}" == true ]]
+}
+
 # One line per test project in the solution: tier, needs (chromium, docker, both as chromium,docker, or -) and path,
 # tab-separated.
 plan_tests() {
-	local project name tier needs folder
+	local project tier needs folder
 	while IFS= read -r project; do
 		project="${project//\\//}"
-		name="$(basename "$project" .csproj)"
-		[[ "$name" == *.Tests* && -f "$project" ]] || continue
+		if [[ ! -f "$project" ]] || ! is_test_project "$project"; then
+			continue
+		fi
 		folder="$(dirname "$project")"
 		tier=fast
 		needs=-
@@ -115,6 +125,14 @@ plan_tests() {
 }
 
 # Locked restore needs every project's packages.lock.json; a repository that doesn't keep them restores as it is.
+restore() {
+	if [[ "$(restore_mode)" == locked ]]; then
+		dotnet restore "$solution" --locked-mode
+	else
+		dotnet restore "$solution"
+	fi
+}
+
 restore_mode() {
 	local project
 	while IFS= read -r project; do
@@ -134,6 +152,11 @@ if [[ "$list" == true ]]; then
 	fi
 	printf 'solution\t%s\n' "$solution"
 	printf 'restore\t%s\n' "$(restore_mode)"
+	# The test packages' props come with the restore, so the list is the one a run plans after its own. A failed
+	# restore is only named: the run itself stops on it, and a project that sets IsTestProject itself still lists.
+	if ! restore >&2; then
+		echo "checks.sh: the restore failed; a test project that gets IsTestProject from its packages isn't listed" >&2
+	fi
 	plan_tests
 	exit 0
 fi
@@ -320,7 +343,14 @@ if ! command -v aspire >/dev/null 2>&1 && ! command -v dnx >/dev/null 2>&1; then
 	export PATH
 fi
 
-# The test projects this run takes: the fast tier always, the slow tier with --merge.
+step "dotnet restore"
+restore
+if [[ -f dotnet-tools.json || -f .config/dotnet-tools.json ]]; then
+	dotnet tool restore
+fi
+
+# The test projects this run takes, read after the restore that brings their packages' IsTestProject: the fast tier
+# always, the slow tier with --merge.
 mapfile -t plan < <(plan_tests)
 runs=()
 for line in "${plan[@]}"; do
@@ -339,16 +369,6 @@ if printf '%s\n' "${runs[@]}" | awk -F'\t' '$2 ~ /(^|,)docker$/ { found = 1 } EN
 		printf '%s\n' "${runs[@]}" | awk -F'\t' '$2 ~ /(^|,)docker$/ { print "  " $3 }' >&2
 		exit 1
 	fi
-fi
-
-step "dotnet restore"
-if [[ "$(restore_mode)" == locked ]]; then
-	dotnet restore "$solution" --locked-mode
-else
-	dotnet restore "$solution"
-fi
-if [[ -f dotnet-tools.json || -f .config/dotnet-tools.json ]]; then
-	dotnet tool restore
 fi
 
 step "dotnet build"
