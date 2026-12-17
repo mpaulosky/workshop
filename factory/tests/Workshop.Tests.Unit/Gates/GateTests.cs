@@ -460,6 +460,9 @@ public sealed class GateTests : IDisposable
 	[InlineData("""<PropertyGroup><DefaultItemExcludes>Billing/**</DefaultItemExcludes></PropertyGroup>""")]
 	[InlineData("""<Target Name="T"><CreateItem Include="../Other/*.cs" /></Target>""")]
 	[InlineData("""<Import Project="../Other/items.txt" />""")]
+	[InlineData("""<CustomAfterMicrosoftCommonTargets>x</CustomAfterMicrosoftCommonTargets>""")]
+	[InlineData("""<PropertyGroup><DirectoryBuildTargetsPath>x.txt</DirectoryBuildTargetsPath></PropertyGroup>""")]
+	[InlineData("""<DefaultExcludesInProjectFolder>B/**</DefaultExcludesInProjectFolder>""")]
 	public async Task GateJobAsync_ChangedBuildFileThatMovesCompileItems_JudgesEveryMissingFile(string item)
 	{
 		// Arrange: src/UI is measured, but the branch's project file moves its compile items, so a file missing from the
@@ -564,6 +567,43 @@ public sealed class GateTests : IDisposable
 		// Assert
 		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
 			.Which.Message.Should().Contain("src/UI/Shared.projitems");
+	}
+
+	[Theory]
+	[InlineData("src/UI/UI.csproj.user")]
+	[InlineData("src/Directory.Build.rsp")]
+	[InlineData("src/UI/UI.CSPROJ")]
+	public async Task GateJobAsync_ChangedBuildFileMSBuildReadsUnasked_JudgesEveryMissingFile(string buildFile)
+	{
+		// Arrange: MSBuild reads a project's .user file and a Directory.Build.rsp by itself, and either can move items.
+		Project("src/UI/UI.csproj");
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, buildFile),
+			"""<Project><ItemGroup><Compile Remove="Billing/**" /></ItemGroup></Project>""",
+			TestContext.Current.CancellationToken);
+		Diff($"M\0src/UI/Program.cs\0A\0{buildFile}\0A\0src/UI/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain(buildFile);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedFileUnderANestedObjFolder_IsJudgedForCoverage()
+	{
+		// Arrange: checks.sh's -**/obj/** file filter drops it from the report, though src/UI's glob still compiles it.
+		Project("src/UI/UI.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Billing/obj/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/UI/Billing/obj/Invoice.cs");
 	}
 
 	[Fact]
