@@ -435,6 +435,56 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_AppHostTheBranchAdds_IsJudgedForCoverage()
+	{
+		// Arrange: a job's own AppHost.csproj, which checks.sh's -AppHost filter would drop, earns no exemption.
+		Project("src/UI/UI.csproj");
+		Project("src/Billing/AppHost.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/Billing/AppHost.csproj\0A\0src/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/Billing/Invoice.cs");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedBuildFileThatMovesCompileItems_JudgesEveryMissingFile()
+	{
+		// Arrange: src/UI is measured, but the branch's project file moves its compile items, so a file missing from the
+		// report may have been compiled into an assembly the coverage leaves out.
+		Project("src/UI/UI.csproj");
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, "src/UI/UI.csproj"),
+			"""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Remove="Billing/**" /></ItemGroup></Project>""",
+			TestContext.Current.CancellationToken);
+		Diff("M\0src/UI/Program.cs\0M\0src/UI/UI.csproj\0A\0src/UI/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/UI/Billing/Invoice.cs").And.Contain("src/UI/UI.csproj");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedNonCSharpFileWithNoProjectAbove_IsNotJudgedForCoverage()
+	{
+		// Arrange
+		Project("src/UI/UI.csproj");
+		Diff("M\0src/UI/Program.cs\0M\0src/Directory.Build.props\0A\0src/README.md\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
 	public async Task GateJobAsync_ChangedFileWithNoProjectAbove_IsJudgedByItsFolder()
 	{
 		// Arrange: no project file above it, so its folder stands in for the project, and no file of src/Tools is listed.
