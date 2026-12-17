@@ -531,7 +531,8 @@ public sealed class DashboardPageTests
 		// Assert
 		string done = Column(html, "done");
 		Cards(done).Should().Equal(Enumerable.Range(16, 10).Reverse());
-		done.Should().Contain("""<p class="more" data-more="15">and 15 more: serve the dashboard (<code>dashboard.cs --serve</code>) to page through them</p>""")
+		done.Should().Contain("""<p class="more" data-more="15">and 15 more: """)
+			.And.Contain("serve the dashboard (<code>dashboard.cs --serve</code>) to page through them</p>")
 			.And.NotContain("?done=");
 	}
 

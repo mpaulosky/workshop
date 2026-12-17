@@ -151,7 +151,8 @@ public sealed class DashboardCliTests : IDisposable
 		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
 
 		// Act
-		string page = await client.GetStringAsync(new Uri("/?done=2", UriKind.Relative), TestContext.Current.CancellationToken);
+		string page =
+			await client.GetStringAsync(new Uri("/?done=2", UriKind.Relative), TestContext.Current.CancellationToken);
 		using HttpResponseMessage missing =
 			await client.GetAsync(new Uri("/older?done=2", UriKind.Relative), TestContext.Current.CancellationToken);
 		await stop.CancelAsync();
