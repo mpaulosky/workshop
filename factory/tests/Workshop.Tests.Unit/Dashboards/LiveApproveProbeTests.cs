@@ -56,7 +56,10 @@ public sealed class LiveApproveProbeTests : IDisposable
 		signals.Should().Be(new ApproveSignals(true, ChecksState.Passed));
 		await _git.Received().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args =>
-				args.SequenceEqual(new[] { "-C", Worktree, "merge-base", "--is-ancestor", "origin/main", Head })),
+				args.SequenceEqual(new[]
+				{
+					"--no-replace-objects", "-C", Worktree, "merge-base", "--is-ancestor", "origin/main", Head,
+				})),
 			Arg.Any<CancellationToken>());
 		await _pulls.Received(1).ListCheckRunsAsync(Head, Arg.Any<CancellationToken>());
 	}
@@ -144,13 +147,16 @@ public sealed class LiveApproveProbeTests : IDisposable
 		await _git.Received().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[]
 			{
-				"-C", _root.Path, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)",
+				"--no-replace-objects", "-C", _root.Path, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)",
 				"refs/heads/feature/42-*", "refs/heads/fix/42-*",
 			})),
 			Arg.Any<CancellationToken>());
 		await _git.Received().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args =>
-				args.SequenceEqual(new[] { "-C", _root.Path, "merge-base", "--is-ancestor", "origin/main", NewHead })),
+				args.SequenceEqual(new[]
+				{
+					"--no-replace-objects", "-C", _root.Path, "merge-base", "--is-ancestor", "origin/main", NewHead,
+				})),
 			Arg.Any<CancellationToken>());
 		await _pulls.Received(1).ListCheckRunsAsync(NewHead, Arg.Any<CancellationToken>());
 	}
