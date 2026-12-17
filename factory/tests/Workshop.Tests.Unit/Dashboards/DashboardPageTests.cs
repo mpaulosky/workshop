@@ -364,6 +364,43 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
+	public void Render_Indicators_ShowAfterTheVerdictsInTheirTones()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(7, "x"), JobStage.Approve);
+		JobIndicator[] indicators =
+		[
+			new("sync", "awaiting sync", IndicatorTone.Waiting),
+			new("approval", "manual approved", IndicatorTone.Done),
+			new("checks", "checks failed", IndicatorTone.Failed),
+		];
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository, [Dashboard(job, answers: [new("gate", "gate", "pass")], indicators: indicators)], s_start, live: false);
+
+		// Assert
+		html.Should().Contain(
+			"""<span class="chips"><span class="chip good" data-verdict="gate">gate pass</span>"""
+			+ """<span class="chip warn" data-indicator="sync">awaiting sync</span>"""
+			+ """<span class="chip good" data-indicator="approval">manual approved</span>"""
+			+ """<span class="chip stop" data-indicator="checks">checks failed</span></span>""");
+	}
+
+	[Fact]
+	public void Render_JobWithoutIndicators_ShowsNone()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(7, "x"), JobStage.Review);
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(job)], s_start, live: false);
+
+		// Assert
+		html.Should().NotContain("data-indicator=");
+	}
+
+	[Fact]
 	public void Render_NoJobs_SaysSo()
 	{
 		// Arrange
@@ -377,9 +414,9 @@ public sealed class DashboardPageTests
 
 	private static DashboardJob Dashboard(
 		Job job, JobCost? cost = null, IReadOnlyList<JobFile>? files = null, IReadOnlyList<JobAnswer>? answers = null,
-		IReadOnlyList<string>? risks = null)
+		IReadOnlyList<string>? risks = null, IReadOnlyList<JobIndicator>? indicators = null)
 	{
-		return new DashboardJob(job, cost, files ?? [], answers ?? [], risks ?? []);
+		return new DashboardJob(job, cost, files ?? [], answers ?? [], risks ?? [], indicators ?? []);
 	}
 
 	// The column's markup, from its opening tag to the next column's.
