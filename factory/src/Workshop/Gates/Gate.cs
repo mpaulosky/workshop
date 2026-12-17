@@ -1007,8 +1007,27 @@ public sealed partial class Gate(
 		}
 
 		// A changed file missing from the report has no executable lines (an interface or a record, say), so there's
-		// nothing to cover.
+		// nothing to cover, but only while the report lists another file of its project: a project with none was never
+		// measured, as when no test runs it or its assembly's name matches the coverage's -*.Tests* filter. The AppHost,
+		// which checks.sh's -AppHost filter leaves out on purpose (orchestration, no logic), isn't judged.
 		Dictionary<string, (int Covered, int Total)> coverage = LineCoverage.Read(report, worktree);
+		HashSet<string> measured = [.. coverage.Keys.Select(path => ProjectFolder(worktree, path))];
+		string[] unmeasured =
+		[
+			.. code.Where(path => !coverage.ContainsKey(path))
+				.Where(path => ProjectFolder(worktree, path) is var project
+					&& !measured.Contains(project)
+					&& !File.Exists(Path.Combine(worktree, project, "AppHost.csproj"))),
+		];
+		if (unmeasured.Length > 0)
+		{
+			return new GateFailure(
+				"Gate.NotMeasured",
+				"These changed files' projects have no file in the merged coverage, so no test measured them: "
+					+ $"{string.Join(", ", unmeasured)}. Test the project, or rename it if its assembly's name contains "
+					+ ".Tests, which the coverage leaves out.");
+		}
+
 		string[] low =
 		[
 			.. code
@@ -1020,6 +1039,23 @@ public sealed partial class Gate(
 		return low.Length == 0
 			? null
 			: new GateFailure("Gate.LowCoverage", $"Line coverage of these changed files is under 80%: {string.Join(", ", low)}.");
+	}
+
+	// The folder of the nearest project file above a path relative to the worktree, or the path's own folder when there's
+	// none, relative to the worktree with / separators.
+	private static string ProjectFolder(string worktree, string path)
+	{
+		string folder = Path.GetDirectoryName(path)?.Replace(Path.DirectorySeparatorChar, '/') ?? string.Empty;
+		for (string? candidate = folder; !string.IsNullOrEmpty(candidate); candidate = Path.GetDirectoryName(candidate))
+		{
+			string full = Path.Combine(worktree, candidate);
+			if (Directory.Exists(full) && Directory.EnumerateFiles(full, "*.csproj").Any())
+			{
+				return candidate.Replace(Path.DirectorySeparatorChar, '/');
+			}
+		}
+
+		return folder;
 	}
 
 	// Rounded down, so a file at 79.6% never reads as 80% in a failure.
