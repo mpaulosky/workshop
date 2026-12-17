@@ -113,6 +113,7 @@ has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.3.5](https://github.com/mpaulosky/workshop/releases/tag/v0.3.5) | 2026-12-17 | Release v0.3.5: Release v0.3.5 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-250-release-v0-3-5-release-v0-3-5.md) |
 | [v0.3.4](https://github.com/mpaulosky/workshop/releases/tag/v0.3.4) | 2026-12-17 | Release v0.3.4: Release v0.3.4 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-243-release-v0-3-4-release-v0-3-4.md) |
 | [v0.3.3](https://github.com/mpaulosky/workshop/releases/tag/v0.3.3) | 2026-12-17 | Release v0.3.3: Release v0.3.3 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-231-release-v0-3-3-release-v0-3-3.md) |
 | [v0.3.2](https://github.com/mpaulosky/workshop/releases/tag/v0.3.2) | 2026-12-17 | Release v0.3.2 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-228-release-v0-3-2-release-v0-3-3.md) |
@@ -122,7 +123,6 @@ has applied.
 | [v0.2.72](https://github.com/mpaulosky/workshop/releases/tag/v0.2.72) | 2026-12-16 | Release v0.2.72: Release v0.2.72 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-213-release-v0-2-72-release-v0-2-72.md) |
 | [v0.2.71](https://github.com/mpaulosky/workshop/releases/tag/v0.2.71) | 2026-12-16 | Release v0.2.71: Release v0.2.71 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-209-release-v0-2-71-release-v0-2-71.md) |
 | [v0.2.70](https://github.com/mpaulosky/workshop/releases/tag/v0.2.70) | 2026-12-16 | Release v0.2.70: Release | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-205-release-v0-2-70-release.md) |
-| [v0.2.69](https://github.com/mpaulosky/workshop/releases/tag/v0.2.69) | 2026-12-16 | Release v0.2.69: Release v0.2.69, Release v0.2.70 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-202-release-v0-2-69-release-v0-2-69-release-v0-2-70.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
