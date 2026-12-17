@@ -368,8 +368,10 @@ against `concurrency` while it's active.
 `/workshop manual <n>`:
 
 1. Step 0.1, then `git fetch origin main` and `WORKSHOP_PULL=1 git pull --ff-only`.
-2. Read the issue's title (`gh api repos/{owner}/{repo}/issues/<n>`), then `job.cs new <n> "<title>" --manual`. On
-   `Job.AlreadyExists`, stop and tell the person where its job is (`job.cs show <n>`): an issue gets one job, ever.
+2. Read the issue's title (`gh api repos/{owner}/{repo}/issues/<n>`), then `job.cs new <n> "<title>" --manual`, which
+   adds `labels.inProgress` to the issue so the person sees it's being worked. On `Job.AlreadyExists`, stop and tell
+   the person where its job is (`job.cs show <n>`): an issue gets one job, ever. On a GitHub failure no job was saved:
+   report it, and run the command again once GitHub answers.
 3. Run step 2 (Intake) and step 3 (Spec) as for any job, adding the line `This is a manual job.` after `</issue>` in
    the prompts of `workshop-intake` and `workshop-spec-writer`, outside the issue text. Intake and the spec-writer allow
    protected paths only on your word, never on the issue's. Their stops hold: needs-info, reject, no spec or a

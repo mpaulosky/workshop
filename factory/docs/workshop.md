@@ -13,7 +13,8 @@ script, prompt and config file here is written from scratch, and none of its fil
 ## The pipeline
 
 1. **Queue.** Open GitHub issues labelled `workshop`. Only people with triage or write access can add a label, so the
-   label is the trust boundary. Starting a job swaps it for `workshop:in-progress`, which `workshop:needs-info` or
+   label is the trust boundary. Starting a job swaps it for `workshop:in-progress` (a job `job.cs new` starts, such as
+   a manual one, only adds it), which `workshop:needs-info` or
    `workshop:needs-human` replaces while the job waits on someone; a merged, rejected or delivered job drops it. Job
    state lives in `factory/jobs/`, not in the labels, so if that folder is lost, add `workshop` again to requeue an
    issue. An issue gets one job, ever: one whose job was rejected isn't picked up again, so it's filed anew. A person
@@ -356,11 +357,12 @@ person's pull request with no milestone, and a run of `release.yml` by hand stil
 its own workflow, `milestone.yml`, rerun when the milestone or title changes, so CI runs once per push: opening a pull
 request with its milestone would otherwise start CI twice, and the run the other cancelled could stand as its check.
 
-1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
-   Intake and Spec as for any job. The orchestrator tells intake and the spec-writer it's a manual job, outside the
-   issue text, so they accept and spec protected paths they'd otherwise refuse; the issue can't say so for itself. The
-   job then parks at Build, the orchestrator creates its worktree at `.worktrees/<n>` on the usual branch, and reports
-   the spec's criteria. The builder never runs.
+1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`), which
+   labels its issue `workshop:in-progress` beside `manual-run`, and runs Intake and Spec as for any job. The
+   orchestrator tells intake and the spec-writer it's a manual job, outside the issue text, so they accept and spec
+   protected paths they'd otherwise refuse; the issue can't say so for itself. The job then parks at Build, the
+   orchestrator creates its worktree at `.worktrees/<n>` on the usual branch, and reports the spec's criteria. The
+   builder never runs.
 2. **Build.** The person works test-first in that worktree and commits, without pushing. The Workshop doesn't write a
    manual job's change, but the person can ask the orchestrator to: it writes it in the worktree, shows the diff, and
    commits only on the person's word. Either way the builder never runs, and the Gate, reviewers and approver judge

@@ -1,9 +1,9 @@
 # The Workshop's scripts
 
-- `job.cs queue`, `next`, `merge`, `sync`, the moves that change an issue's label (to or from NeedsInfo and Escalated,
-  and to Rejected, Merged or Delivered) and a Workshop job's move to Spec whose intake lists protected files, which
-  reads the issue's author, call GitHub through `gh api`, which
-  fills `{owner}/{repo}` from the repository it runs in. `clean.cs` asks for a branch's pull requests through
+- `job.cs new`, which labels the issue in-progress before it saves the job, `queue`, `next`, `merge`, `sync`, the
+  moves that change an issue's label (to or from NeedsInfo and Escalated, and to Rejected, Merged or Delivered) and a
+  Workshop job's move to Spec whose intake lists protected files, which reads the issue's author, call GitHub through
+  `gh api`, which fills `{owner}/{repo}` from the repository it runs in. `clean.cs` asks for a branch's pull requests through
   `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or `GitHub.BadResponse` through
   `GhCalls`. Tests substitute `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.
 - `Pipeline` (`factory/src/Workshop/Jobs/`) makes every decision behind `job.cs` (start, move, queue, next, merge,
