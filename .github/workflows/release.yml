@@ -451,6 +451,15 @@ jobs:
             EXTRA_NOTES=$(printf '%s\nIncluded PRs: %s' "$EXTRA_NOTES" "$INCLUDED")
             if [[ -n "$MILESTONE" ]]; then
               TITLE="Release ${TAG}: ${MILESTONE}"
+              # The tag comes from the newest Release and the bump, not from a
+              # milestone's title, so an empty milestone closed earlier leaves
+              # the next one's title a version ahead. Say so, and release.
+              while IFS= read -r NAMED; do
+                if [[ "$NAMED" =~ (^|[^0-9.])v?([0-9]+\.[0-9]+\.[0-9]+)([^0-9.]|$) ]] \
+                  && [[ "v${BASH_REMATCH[2]}" != "$TAG" ]]; then
+                  echo "::warning::The milestone \"${NAMED}\" names v${BASH_REMATCH[2]}, but this Release is ${TAG}."
+                fi
+              done < <(sed 's/, /\n/g' <<< "$MILESTONE")
             fi
           fi
 
