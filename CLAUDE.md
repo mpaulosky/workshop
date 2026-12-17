@@ -24,8 +24,11 @@ the notes on each script, and `factory/docs/workshop.md` the design.
 - That review includes the Workshop's own reviewers, so a branch isn't judged only by the session that wrote it: follow
   `.claude/skills/branch-review/SKILL.md` yourself, starting its reviewers as it says, though its frontmatter leaves
   the skill to a person. Fix or answer each finding before the push.
-- When working "the next open issue", skip one labelled `on-hold` or in the `Later` milestone: a person schedules those.
-  Take open `bug` issues first, oldest first, then the rest, oldest first.
+- Triage an issue when it's created: give it one triage label (`docs/agents/triage-labels.md`), `ready-for-agent` only
+  when it says what to change and how to tell it's done, and `needs-triage` otherwise.
+- When working "the next open issue", take only one labelled `ready-for-agent`, and skip one labelled `on-hold` or in
+  the `Later` milestone: a person schedules those. Take open `bug` issues first, oldest first, then the rest, oldest
+  first.
 - When work on an issue starts, assign it to the user (`gh issue edit <n> --add-assignee @me`) so it shows as in work.
 
 ## Agent skills
