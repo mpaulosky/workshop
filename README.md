@@ -111,6 +111,7 @@ has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.3.0](https://github.com/mpaulosky/workshop/releases/tag/v0.3.0) | 2026-12-17 | Release v0.3.0: Release v0.2.74 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-221-release-v0-3-0-release-v0-2-74.md) |
 | [v0.2.73](https://github.com/mpaulosky/workshop/releases/tag/v0.2.73) | 2026-12-16 | Release v0.2.73: Release v0.2.73 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-215-release-v0-2-73-release-v0-2-73.md) |
 | [v0.2.72](https://github.com/mpaulosky/workshop/releases/tag/v0.2.72) | 2026-12-16 | Release v0.2.72: Release v0.2.72 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-213-release-v0-2-72-release-v0-2-72.md) |
 | [v0.2.71](https://github.com/mpaulosky/workshop/releases/tag/v0.2.71) | 2026-12-16 | Release v0.2.71: Release v0.2.71 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-209-release-v0-2-71-release-v0-2-71.md) |
@@ -120,7 +121,6 @@ has applied.
 | [v0.2.67](https://github.com/mpaulosky/workshop/releases/tag/v0.2.67) | 2026-12-15 | feat(release): Release on a milestone's close instead of on every merge | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-164-feat-release-release-on-a-milestone-s-close-instead-of-on-every-merge.md) |
 | [v0.2.66](https://github.com/mpaulosky/workshop/releases/tag/v0.2.66) | 2026-12-15 | feat(triage): Mark comments from people without write access in the proposal | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-162-feat-triage-mark-comments-from-people-without-write-access-in-the-proposal.md) |
 | [v0.2.65](https://github.com/mpaulosky/workshop/releases/tag/v0.2.65) | 2026-12-15 | feat(workshop): Trust issue comments only from people with write access | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-159-feat-workshop-trust-issue-comments-only-from-people-with-write-access.md) |
-| [v0.2.64](https://github.com/mpaulosky/workshop/releases/tag/v0.2.64) | 2026-12-15 | feat(workshop): Trust protected files only from an author with write access | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-156-feat-workshop-trust-protected-files-only-from-an-author-with-write-access.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
