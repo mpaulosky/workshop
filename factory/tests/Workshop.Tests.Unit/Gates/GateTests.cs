@@ -456,6 +456,10 @@ public sealed class GateTests : IDisposable
 	[InlineData("""<compile include="../Other/*.cs" />""")]
 	[InlineData("""<Compile Update="A.cs" Include="../Other/*.cs" />""")]
 	[InlineData("""<PropertyGroup><enabledefaultcompileitems>false</enabledefaultcompileitems></PropertyGroup>""")]
+	[InlineData("""<PropertyGroup><EnableDefaultItems>false</EnableDefaultItems></PropertyGroup>""")]
+	[InlineData("""<PropertyGroup><DefaultItemExcludes>Billing/**</DefaultItemExcludes></PropertyGroup>""")]
+	[InlineData("""<Target Name="T"><CreateItem Include="../Other/*.cs" /></Target>""")]
+	[InlineData("""<Import Project="../Other/items.txt" />""")]
 	public async Task GateJobAsync_ChangedBuildFileThatMovesCompileItems_JudgesEveryMissingFile(string item)
 	{
 		// Arrange: src/UI is measured, but the branch's project file moves its compile items, so a file missing from the
@@ -492,6 +496,23 @@ public sealed class GateTests : IDisposable
 
 		// Assert
 		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ProjectTheBranchAddsAboveAMeasuredOne_JudgesEveryMissingFile()
+	{
+		// Arrange: a project added in a parent folder compiles src/UI's files through its default glob, into an assembly
+		// the coverage may leave out, while src/UI still looks measured.
+		Project("src/UI/UI.csproj");
+		Project("src/Billing.Tests.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/Billing.Tests.csproj\0A\0src/UI/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/UI/Billing/Invoice.cs").And.Contain("src/Billing.Tests.csproj");
 	}
 
 	[Fact]
