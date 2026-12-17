@@ -1077,11 +1077,14 @@ public sealed partial class Gate(
 		}
 
 		string text = File.ReadAllText(file);
-		return MovedCompileItem().IsMatch(text) || text.Contains("EnableDefaultCompileItems", StringComparison.Ordinal);
+		return MovedCompileItem().IsMatch(text)
+			|| text.Contains("EnableDefaultCompileItems", StringComparison.OrdinalIgnoreCase);
 	}
 
-	// A Compile item that adds or removes files; Update only changes the metadata of ones the project already has.
-	[GeneratedRegex(@"<Compile\s+(Include|Remove)\s*=", RegexOptions.CultureInvariant)]
+	// A Compile item that adds or removes files, whatever its attributes' order and the names' case, both of which
+	// MSBuild ignores; one with only Update changes the metadata of files the project already has.
+	[GeneratedRegex(
+		@"<Compile\b[^>]*\b(Include|Remove)\s*=", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
 	private static partial Regex MovedCompileItem();
 
 	// The folder of the nearest project file above a path relative to the worktree, or the path's own folder when there's
