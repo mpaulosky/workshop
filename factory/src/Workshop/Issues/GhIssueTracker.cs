@@ -120,4 +120,23 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 			}
 		});
 	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<int>> ReadMilestoneAsync(int issue, CancellationToken cancellationToken)
+	{
+		CommandResult read = await gh.RunAsync(
+			["api", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/issues/{issue}"),
+				"--jq", ".milestone.number // 0"],
+			cancellationToken).ConfigureAwait(false);
+		if (read.ExitCode != 0)
+		{
+			return GhCalls.Failed<int>(read);
+		}
+
+		return int.TryParse(read.Output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int milestone)
+			? Outcome<int>.Ok(milestone)
+			: Outcome<int>.Fail(
+				"GitHub.BadResponse",
+				string.Create(CultureInfo.InvariantCulture, $"GitHub named no milestone number for #{issue}."));
+	}
 }

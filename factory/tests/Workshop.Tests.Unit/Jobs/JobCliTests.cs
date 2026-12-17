@@ -484,7 +484,7 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().StartWith("Job.BodyUnreadable: ");
-		await _pulls.DidNotReceiveWithAnyArgs().ListForBranchAsync(default!, default);
+		await _pulls.DidNotReceiveWithAnyArgs().ListForBranchAsync(default!, TestContext.Current.CancellationToken);
 	}
 
 	private JobCli PullRequestCli(IReadOnlyList<BranchPull> onBranch)

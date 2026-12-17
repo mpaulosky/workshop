@@ -77,7 +77,7 @@ public sealed class PipelinePullRequestTests : IDisposable
 
 		// Assert
 		opened.Value.Should().Be(new OpenedPull(6, Created: false));
-		await _pulls.DidNotReceiveWithAnyArgs().CreateDraftAsync(default!, default!, default!, default);
+		await _pulls.DidNotReceiveWithAnyArgs().CreateDraftAsync(default!, default!, default!, TestContext.Current.CancellationToken);
 		await _pulls.Received(1).SetMilestoneAsync(6, 3, Arg.Any<CancellationToken>());
 	}
 
@@ -184,7 +184,7 @@ public sealed class PipelinePullRequestTests : IDisposable
 
 		// Assert
 		opened.ErrorCode.Should().Be("GitHub.Failed");
-		await _pulls.DidNotReceiveWithAnyArgs().CreateDraftAsync(default!, default!, default!, default);
+		await _pulls.DidNotReceiveWithAnyArgs().CreateDraftAsync(default!, default!, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -219,7 +219,7 @@ public sealed class PipelinePullRequestTests : IDisposable
 
 		// Assert
 		opened.Value.Should().Be(new OpenedPull(7, Created: true));
-		await _pulls.DidNotReceiveWithAnyArgs().SetMilestoneAsync(default, default, default);
+		await _pulls.DidNotReceiveWithAnyArgs().SetMilestoneAsync(default, default, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -268,7 +268,7 @@ public sealed class PipelinePullRequestTests : IDisposable
 
 		// Assert
 		opened.ErrorCode.Should().Be("PullRequest.NotJobBranch");
-		await _pulls.DidNotReceiveWithAnyArgs().ListForBranchAsync(default!, default);
+		await _pulls.DidNotReceiveWithAnyArgs().ListForBranchAsync(default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]

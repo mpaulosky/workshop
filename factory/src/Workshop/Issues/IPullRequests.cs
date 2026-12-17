@@ -69,4 +69,26 @@ public interface IPullRequests
 	/// <param name="cancellationToken">Cancels the call.</param>
 	/// <returns><c>true</c>, or <c>GitHub.Failed</c>.</returns>
 	Task<Outcome<bool>> SquashMergeAsync(int number, string sha, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Opens a draft pull request from <paramref name="branch" /> into <c>main</c>.
+	/// </summary>
+	/// <param name="branch">The branch.</param>
+	/// <param name="title">Its title.</param>
+	/// <param name="body">Its body.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>
+	///   The new pull request's number; <c>GitHub.ServerError</c> when GitHub answered 5xx, which may still have opened
+	///   one; or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>. A failure names GitHub's HTTP status when it answered.
+	/// </returns>
+	Task<Outcome<int>> CreateDraftAsync(string branch, string title, string body, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Gives a pull request a milestone.
+	/// </summary>
+	/// <param name="number">The pull request.</param>
+	/// <param name="milestone">The milestone's number.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns><c>true</c>, or <c>GitHub.Failed</c>.</returns>
+	Task<Outcome<bool>> SetMilestoneAsync(int number, int milestone, CancellationToken cancellationToken);
 }
