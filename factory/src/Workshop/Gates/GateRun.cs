@@ -23,6 +23,10 @@ namespace Workshop.Gates;
 /// <param name="Held">
 ///   Whether a pass with protected changes kept the branch local for a person's go-ahead, instead of pushing it.
 /// </param>
+/// <param name="ReusedFrom">
+///   When the passing run whose checks this one reused finished, at the same head and GitHub <c>main</c>; every other
+///   rule was judged afresh. <see langword="null" /> when the checks ran.
+/// </param>
 public sealed record GateRun(
 	int Issue,
 	string Head,
@@ -31,7 +35,8 @@ public sealed record GateRun(
 	bool Pushed,
 	string? ErrorCode,
 	string? Message,
-	bool Held = false)
+	bool Held = false,
+	DateTimeOffset? ReusedFrom = null)
 {
 	/// <summary>
 	///   Gets a value indicating whether the commits broke no rule.

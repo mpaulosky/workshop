@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Globalization;
+using System.Security.Cryptography;
 
 using Workshop.Ci;
 using Workshop.Costs;
@@ -109,6 +110,18 @@ public sealed class JobFolder
 		}
 
 		JobJson.Write(JobPath, job, WorkshopJson.Default.Job);
+	}
+
+	/// <summary>
+	///   Gives the SHA-256 of <c>intake.json</c>'s bytes, which the Gate records so it can tell when a pass judged by an
+	///   older intake can't be reused.
+	/// </summary>
+	/// <returns>Its lowercase hex, or <see langword="null" /> when there's no <c>intake.json</c>.</returns>
+	public string? IntakeFingerprint()
+	{
+		return File.Exists(IntakePath)
+			? Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(IntakePath)))
+			: null;
 	}
 
 	/// <summary>

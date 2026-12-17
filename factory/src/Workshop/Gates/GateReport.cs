@@ -41,6 +41,18 @@ namespace Workshop.Gates;
 ///   Whether the Gate passed a Workshop job with <paramref name="ProtectedChanged" /> and, asked to push, held the push
 ///   for a person's go-ahead instead.
 /// </param>
+/// <param name="Main">
+///   GitHub's <c>main</c>, which the Gate compared the branch with; <see langword="null" /> in a report written before
+///   the Gate recorded it.
+/// </param>
+/// <param name="Merge">Whether the checks ran their slow tier too (<c>checks.sh --merge</c>).</param>
+/// <param name="Intake">
+///   The SHA-256 of the <c>intake.json</c> the Gate judged by, in lowercase hex; <see langword="null" /> when there was
+///   none.
+/// </param>
+/// <param name="ChecksFrom">
+///   When the earlier passing run whose checks this one reused finished; left out when the checks ran.
+/// </param>
 public sealed record GateReport(
 	int Issue,
 	string Head,
@@ -51,4 +63,8 @@ public sealed record GateReport(
 	IReadOnlyList<string>? ProtectedChanged = null,
 	IReadOnlyList<string>? FlakyTests = null,
 	IReadOnlyList<string>? UiPaths = null,
-	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Held = false);
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Held = false,
+	string? Main = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Merge = false,
+	string? Intake = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] DateTimeOffset? ChecksFrom = null);

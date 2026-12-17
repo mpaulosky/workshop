@@ -87,6 +87,13 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 			await WriteAsync(output, $"{failure.Code}: {failure.Message}", cancellationToken).ConfigureAwait(false);
 		}
 
+		if (run.ReusedFrom is DateTimeOffset reused)
+		{
+			string at = reused.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+			await WriteAsync(output, $"REUSED {issue} checks from {at}: same head and main", cancellationToken)
+				.ConfigureAwait(false);
+		}
+
 		if (run.ErrorCode is not null)
 		{
 			return await RefuseAsync(run.ErrorCode, run.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);

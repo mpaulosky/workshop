@@ -195,7 +195,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    to step 4, telling the builder to merge `origin/main` and resolve it. `--conflict` keeps the job's Round, since
    `main` moved under it. When that move is refused with `Job.ConflictsExhausted`, `job.cs move <n> escalated --note
    "conflicts with main again"` and stop.
-2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass.
+2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass. At a
+   head whose last gate passed against the same `main` and `intake.json` it reuses that run's checks (`REUSED`).
    Refused with `Gate.BuildFileAbove`, a build file above the worktree that no diff shows would change the build: stop
    and tell the person, naming the files. Never delete, commit or move one yourself, nor set
    `WORKSHOP_TRUSTED_BUILD_FILES`: trusting one is the person's call. Refused with `Gate.OriginMismatch`, the local
