@@ -537,4 +537,3 @@ public static class DashboardPage
 
 	private sealed record DonePage(int Page, int Pages, int Total, DashboardJob[] Shown);
 }
-
