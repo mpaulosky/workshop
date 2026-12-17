@@ -201,9 +201,12 @@
   `--no-replace-objects`), approval (`approval.json`'s `approve`, written after the job's latest move to Approve, or a
   person's go-ahead as `manual approved`, which wins) and GitHub's checks on that head (`CheckRuns.Judge`, as `job.cs
   merge` judges them). `LiveApproveProbe` asks git and GitHub, at most once a minute per job and head for the checks;
-  what it can't tell shows no chip, and a merged job's steps are all green without asking. `DashboardJobs` reads what
-  the board shows through `JobFolder`, and `DashboardTabs` holds the 90-second and whose-board rules, so only
-  `DashboardCli`'s tests need a port.
+  what it can't tell shows no chip, and a merged job's steps are all green without asking. The Done column shows ten
+  jobs, latest finished first (each one's last move, the higher issue on a tie); the served page pages through the rest
+  with `?done=<page>` (`DashboardCli.DonePage`, a page out of range showing the nearest), and the written one says how
+  many more there are. Only the cards shown get a panel, and the totals and the cost by role count every job.
+  `DashboardJobs` reads what the board shows through `JobFolder`, and `DashboardTabs` holds the 90-second and
+  whose-board rules, so only `DashboardCli`'s tests need a port.
 - `ci.cs --env <file> --output <file> --setup <file>` is what `ci.yml` runs before `Run checks` (`CiCli`): it reads
   the `ci` section of `factory/config.json` (`CiPlan`), appends its `env` to the `--env` file (`$GITHUB_ENV`), writes
   its `setup` commands to the `--setup` script, and appends `setup`, `images` (each `{tag}` read from its file) and

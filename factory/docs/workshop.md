@@ -40,6 +40,8 @@ script, prompt and config file here is written from scratch, and none of its fil
    branch holds `origin/main` (`synced`), `awaiting approval` until the approver approves (`approved`) or a person gives
    the go-ahead (`manual approved`), and `awaiting checks` until GitHub's checks pass (`checks passed`, or red
    `checks failed`). They stay, green, on a job merged after reaching Approve.
+   Once a job ends, its card moves to Done, which shows the ten latest finished, newest first; the served dashboard
+   pages through the rest, and every job's folder stays as it is, for `retro.cs` and the costs.
 
 A job gets three build rounds, counting the first: after the third, a failed gate, review or approval escalates it
 instead of sending it back. Each time a person sends an escalated job back, it gets one more round. A job sent back
