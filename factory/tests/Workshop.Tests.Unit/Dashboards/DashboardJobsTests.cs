@@ -130,6 +130,7 @@ public sealed class DashboardJobsTests : IDisposable
 		// Assert
 		jobs.Should().ContainSingle().Which.Answers.Should().Equal(new JobAnswer("gate", "gate", null));
 	}
+
 	[Fact]
 	public void Load_JobBeforeApprove_HasNoIndicators()
 	{
@@ -197,10 +198,12 @@ public sealed class DashboardJobsTests : IDisposable
 		Job job = AtApprove();
 		Folders.For(42).WriteJob(job);
 		IApproveProbe probe = Substitute.For<IApproveProbe>();
-		probe.ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>()).Returns(new ApproveSignals(false, ChecksState.Pending));
+		probe.ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>())
+			.Returns(new ApproveSignals(false, ChecksState.Pending));
 
 		// Act
-		IReadOnlyList<DashboardJob> jobs = await DashboardJobs.LoadAsync(Folders, probe, TestContext.Current.CancellationToken);
+		IReadOnlyList<DashboardJob> jobs =
+			await DashboardJobs.LoadAsync(Folders, probe, TestContext.Current.CancellationToken);
 
 		// Assert
 		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
@@ -220,7 +223,8 @@ public sealed class DashboardJobsTests : IDisposable
 		IApproveProbe probe = Substitute.For<IApproveProbe>();
 
 		// Act
-		IReadOnlyList<DashboardJob> jobs = await DashboardJobs.LoadAsync(Folders, probe, TestContext.Current.CancellationToken);
+		IReadOnlyList<DashboardJob> jobs =
+			await DashboardJobs.LoadAsync(Folders, probe, TestContext.Current.CancellationToken);
 
 		// Assert
 		jobs.Should().HaveCount(2);
@@ -233,7 +237,8 @@ public sealed class DashboardJobsTests : IDisposable
 	{
 		Job job = Job.Start(42, "Add User search");
 		DateTimeOffset at = s_start;
-		foreach (JobStage stage in new[] { JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve })
+		JobStage[] stages = [JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve];
+		foreach (JobStage stage in stages)
 		{
 			at = at.AddMinutes(5);
 			job = job.MoveTo(stage, 3, at, null).Value!;

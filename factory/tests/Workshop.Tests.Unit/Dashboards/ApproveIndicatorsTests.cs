@@ -52,7 +52,8 @@ public sealed class ApproveIndicatorsTests
 		Job job = Moved(Job.Start(7, "x"), [.. s_toApprove, JobStage.Build]);
 
 		// Act
-		IReadOnlyList<JobIndicator> indicators = ApproveIndicators.For(job, s_approved, null, Live(true, ChecksState.Passed));
+		IReadOnlyList<JobIndicator> indicators =
+			ApproveIndicators.For(job, s_approved, null, Live(true, ChecksState.Passed));
 
 		// Assert
 		indicators.Should().BeEmpty();
@@ -62,7 +63,8 @@ public sealed class ApproveIndicatorsTests
 	public void For_JobMergedWithoutReachingApprove_ShowsNone()
 	{
 		// Arrange
-		Job job = Moved(Job.Start(7, "x"), JobStage.Spec, JobStage.Build).RecordMerge(s_start.AddHours(1), "merged by hand");
+		Job job = Moved(Job.Start(7, "x"), JobStage.Spec, JobStage.Build)
+			.RecordMerge(s_start.AddHours(1), "merged by hand");
 
 		// Act
 		IReadOnlyList<JobIndicator> indicators = ApproveIndicators.For(job, null, null, ApproveSignals.Unknown);
@@ -198,7 +200,8 @@ public sealed class ApproveIndicatorsTests
 	public void For_EscalatedBeforeApprove_ShowsNone()
 	{
 		// Arrange
-		Job job = Moved(Job.Start(7, "x"), JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Escalated);
+		Job job = Moved(
+			Job.Start(7, "x"), JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Escalated);
 
 		// Act
 		IReadOnlyList<JobIndicator> indicators = ApproveIndicators.For(job, null, null, Live(true, ChecksState.Passed));
@@ -265,7 +268,8 @@ public sealed class ApproveIndicatorsTests
 			.RecordMerge(at.AddMinutes(10), "PR #9 was merged outside job.cs");
 
 		// Act
-		IReadOnlyList<JobIndicator> indicators = ApproveIndicators.For(job, new Approval("escalate", []), at, ApproveSignals.Unknown);
+		IReadOnlyList<JobIndicator> indicators =
+			ApproveIndicators.For(job, new Approval("escalate", []), at, ApproveSignals.Unknown);
 
 		// Assert
 		indicators.Should().Equal(

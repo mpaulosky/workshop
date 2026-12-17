@@ -85,16 +85,19 @@ public sealed class DashboardCliTests : IDisposable
 	{
 		// Arrange
 		Job job = Job.Start(42, "Add User search");
-		foreach (JobStage stage in new[] { JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve })
+		JobStage[] stages = [JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve];
+		foreach (JobStage stage in stages)
 		{
 			job = job.MoveTo(stage, 3, FixedTime.Noon, null).Value!;
 		}
 
 		new JobFolders(_root.Path).For(42).WriteJob(job);
 		IApproveProbe probe = Substitute.For<IApproveProbe>();
-		probe.ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>()).Returns(new ApproveSignals(true, ChecksState.Pending));
+		probe.ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>())
+			.Returns(new ApproveSignals(true, ChecksState.Pending));
 		DashboardCli cli = new(
-			new JobFolders(_root.Path), Repository, WorkshopConfig.DefaultDashboardPort, new FixedTime(FixedTime.Noon), _output,
+			new JobFolders(_root.Path), Repository, WorkshopConfig.DefaultDashboardPort, new FixedTime(FixedTime.Noon),
+			_output,
 			_error, _browser, probe);
 
 		// Act

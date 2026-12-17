@@ -55,7 +55,8 @@ public sealed class LiveApproveProbeTests : IDisposable
 		// Assert
 		signals.Should().Be(new ApproveSignals(true, ChecksState.Passed));
 		await _git.Received().RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[] { "-C", Worktree, "merge-base", "--is-ancestor", "origin/main", "HEAD" })),
+			Arg.Is<IReadOnlyList<string>>(args =>
+				args.SequenceEqual(new[] { "-C", Worktree, "merge-base", "--is-ancestor", "origin/main", Head })),
 			Arg.Any<CancellationToken>());
 		await _pulls.Received(1).ListCheckRunsAsync(Head, Arg.Any<CancellationToken>());
 	}
@@ -129,17 +130,64 @@ public sealed class LiveApproveProbeTests : IDisposable
 	}
 
 	[Fact]
-	public async Task ReadAsync_NoWorktree_AsksNothing()
+	public async Task ReadAsync_NoWorktree_ReadsTheBranchRef()
 	{
 		// Arrange
 		Directory.Delete(Worktree);
+		BranchesAre($"feature/42-add-user-search {NewHead}\n");
+
+		// Act
+		ApproveSignals signals = await Probe().ReadAsync(_job, TestContext.Current.CancellationToken);
+
+		// Assert
+		signals.Should().Be(new ApproveSignals(true, ChecksState.Passed));
+		await _git.Received().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[]
+			{
+				"-C", _root.Path, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)",
+				"refs/heads/feature/42-*", "refs/heads/fix/42-*",
+			})),
+			Arg.Any<CancellationToken>());
+		await _git.Received().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args =>
+				args.SequenceEqual(new[] { "-C", _root.Path, "merge-base", "--is-ancestor", "origin/main", NewHead })),
+			Arg.Any<CancellationToken>());
+		await _pulls.Received(1).ListCheckRunsAsync(NewHead, Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("feature/42-add-user-search " + Head + "\nfix/42-search " + NewHead + "\n")]
+	[InlineData("feature/42-add-user-search\n")]
+	public async Task ReadAsync_NoWorktreeAndNoOneBranch_AsksNothingMore(string branches)
+	{
+		// Arrange
+		Directory.Delete(Worktree);
+		BranchesAre(branches);
 
 		// Act
 		ApproveSignals signals = await Probe().ReadAsync(_job, TestContext.Current.CancellationToken);
 
 		// Assert
 		signals.Should().Be(ApproveSignals.Unknown);
-		await _git.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("--is-ancestor")), Arg.Any<CancellationToken>());
+		await _pulls.DidNotReceive().ListCheckRunsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task ReadAsync_NoWorktreeAndBranchesUnreadable_AsksNothingMore()
+	{
+		// Arrange
+		Directory.Delete(Worktree);
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("for-each-ref")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(128, string.Empty, "not a git repository"));
+
+		// Act
+		ApproveSignals signals = await Probe().ReadAsync(_job, TestContext.Current.CancellationToken);
+
+		// Assert
+		signals.Should().Be(ApproveSignals.Unknown);
 		await _pulls.DidNotReceive().ListCheckRunsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
 	}
 
@@ -247,6 +295,12 @@ public sealed class LiveApproveProbeTests : IDisposable
 	{
 		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, head + "\n", string.Empty));
+	}
+
+	private void BranchesAre(string output)
+	{
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("for-each-ref")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, output, string.Empty));
 	}
 
 	private void Ancestor(int exitCode)

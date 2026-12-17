@@ -377,7 +377,10 @@ public sealed class DashboardPageTests
 
 		// Act
 		string html = DashboardPage.Render(
-			Repository, [Dashboard(job, answers: [new("gate", "gate", "pass")], indicators: indicators)], s_start, live: false);
+			Repository,
+			[Dashboard(job, answers: [new("gate", "gate", "pass")], indicators: indicators)],
+			s_start,
+			live: false);
 
 		// Assert
 		html.Should().Contain(
