@@ -14,6 +14,7 @@ Issue numbers in old commit messages point there.
 | `factory/src/Workshop/` | The engine: jobs, the Gate, routing, costs and the dashboard |
 | `factory/bin/` | The scripts each step runs (`job.cs`, `gate.cs`, `route.cs` and the rest) |
 | `factory/tests/Workshop.Tests.Unit/` | The engine's tests |
+| `factory/tests/Workshop.Tests.Repository/` | The tests of the agents, skills and hooks, copied to each repository; this checkout builds them with its own project and `RepositoryRoot`, skipping those that need a repository's `factory/config.json` |
 | `.claude/agents/workshop-*.md` | The agents |
 | `.claude/skills/workshop/`, `.claude/skills/triage/`, `.claude/skills/quality-review/`, `.claude/skills/branch-review/` | The `/workshop` orchestrator, `/triage`, `/quality-review` and `/branch-review` |
 | `factory/checks.sh`, `factory/install-chromium.sh` | The Checks, read from the repository's `.slnx` each run, and the step that installs Playwright's Chromium for its browser tests |
@@ -66,6 +67,7 @@ can. Run it in the target until it finds nothing missing:
 dotnet build Workshop.slnx
 dotnet format Workshop.slnx --verify-no-changes
 dotnet test --project factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj
+dotnet test --project factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj
 tests/apply.test.sh          # apply.sh on made-up repositories; --full also runs their checks.sh (minutes)
 tests/release.test.sh        # the release cadence's workflow steps and blog post
 ```
