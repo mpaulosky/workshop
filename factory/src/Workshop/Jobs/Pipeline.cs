@@ -695,15 +695,21 @@ public sealed class Pipeline(
 	// (CheckRuns.Judge).
 	private static (string Code, string Message)? JudgeChecks(IReadOnlyList<CheckRun> listed, PullRequest pull)
 	{
-		ChecksVerdict verdict = CheckRuns.Judge(listed);
+		return ChecksRefusal(CheckRuns.Judge(listed), pull);
+	}
+
+	// Only Passed lets a merge through: a state this doesn't name refuses it, so a new one can't merge unseen.
+	internal static (string Code, string Message)? ChecksRefusal(ChecksVerdict verdict, PullRequest pull)
+	{
 		return verdict.State switch
 		{
+			ChecksState.Passed => null,
 			ChecksState.None => ("Merge.NoChecks", $"No check has run on {pull.HeadSha} (PR #{pull.Number}) yet."),
 			ChecksState.Pending =>
 				("Merge.ChecksPending", $"Still running on PR #{pull.Number}: {string.Join(", ", verdict.Names)}."),
 			ChecksState.Failed =>
 				("Merge.ChecksFailed", $"Failed on PR #{pull.Number}: {string.Join(", ", verdict.Names)}."),
-			_ => null,
+			_ => ("Merge.ChecksUnknown", $"The checks on PR #{pull.Number} are in a state the merge doesn't know."),
 		};
 	}
 
