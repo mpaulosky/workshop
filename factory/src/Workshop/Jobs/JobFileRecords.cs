@@ -24,7 +24,9 @@ internal sealed record IntakeFile(
 ///   A <c>review-&lt;reviewer&gt;.json</c> as the orchestrator saved it.
 /// </summary>
 /// <param name="Verdict">The verdict.</param>
-/// <param name="Findings">The findings, which only the retro reads.</param>
+/// <param name="Findings">
+///   The findings: the retro reads them, and each critical and warning one must say whether the spec forbids its fix.
+/// </param>
 internal sealed record ReviewFile(string? Verdict, IReadOnlyList<FindingFile?>? Findings = null);
 
 /// <summary>
@@ -34,7 +36,11 @@ internal sealed record ReviewFile(string? Verdict, IReadOnlyList<FindingFile?>? 
 /// <param name="Axis">The code reviewer's spec or standards; the other reviewers give none.</param>
 /// <param name="File">The file it's about.</param>
 /// <param name="Problem">What's wrong.</param>
-internal sealed record FindingFile(string? Severity, string? Axis, string? File, string? Problem);
+/// <param name="SpecForbidsFix">
+///   Whether the spec forbids the builder's fix, which every critical and warning finding must say.
+/// </param>
+internal sealed record FindingFile(
+	string? Severity, string? Axis, string? File, string? Problem, bool? SpecForbidsFix = null);
 
 /// <summary>
 ///   <c>approval.json</c> as the orchestrator saved it.

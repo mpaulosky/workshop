@@ -508,6 +508,22 @@ public sealed class WorkshopSkillTests
 				"the check comes before the send-back");
 	}
 
+	// Step 7 escalates without a round only when every blocking finding is marked, so an answer that leaves the mark out
+	// is asked for again instead of silently costing a round; the engine refuses such a file too.
+	[Fact]
+	public void Body_Review_AsksAgainForAnAnswerWithAnUnmarkedBlockingFinding()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+
+		// Assert
+		review.Should().Contain("An answer with a `critical` or `warning` finding that has no `specForbidsFix` is")
+			.And.Contain("spawn that reviewer once more, telling it to mark each such finding `true` or `false`");
+	}
+
 	// A merge gate that holds pushed nothing, so merging then would merge the old head: a person reads it instead.
 	[Fact]
 	public void Body_MergeGate_HeldEscalatesInsteadOfMerging()

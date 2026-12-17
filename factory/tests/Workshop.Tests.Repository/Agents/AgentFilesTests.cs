@@ -250,6 +250,8 @@ public sealed partial class AgentFilesTests
 	[Theory]
 	[InlineData("workshop-reviewer-code")]
 	[InlineData("workshop-reviewer-security")]
+	[InlineData("workshop-reviewer-ui")]
+	[InlineData("workshop-reviewer-ux")]
 	public void Instructions_Reviewer_MarksAFindingTheSpecDoesntLetTheBuilderFix(string name)
 	{
 		// Arrange
