@@ -450,15 +450,21 @@ public sealed class GateTests : IDisposable
 			.Which.Message.Should().Contain("src/Billing/Invoice.cs");
 	}
 
-	[Fact]
-	public async Task GateJobAsync_ChangedBuildFileThatMovesCompileItems_JudgesEveryMissingFile()
+	[Theory]
+	[InlineData("""<Compile Remove="Billing/**" />""")]
+	[InlineData("""<Compile Condition="'$(X)' == ''" Include="../Other/*.cs" />""")]
+	[InlineData("""<compile include="../Other/*.cs" />""")]
+	[InlineData("""<Compile Update="A.cs" Include="../Other/*.cs" />""")]
+	[InlineData("""<PropertyGroup><enabledefaultcompileitems>false</enabledefaultcompileitems></PropertyGroup>""")]
+	public async Task GateJobAsync_ChangedBuildFileThatMovesCompileItems_JudgesEveryMissingFile(string item)
 	{
 		// Arrange: src/UI is measured, but the branch's project file moves its compile items, so a file missing from the
-		// report may have been compiled into an assembly the coverage leaves out.
+		// report may have been compiled into an assembly the coverage leaves out. MSBuild ignores the case of names and
+		// the order of attributes.
 		Project("src/UI/UI.csproj");
 		await File.WriteAllTextAsync(
 			Path.Combine(Worktree, "src/UI/UI.csproj"),
-			"""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Remove="Billing/**" /></ItemGroup></Project>""",
+			$"""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>{item}</ItemGroup></Project>""",
 			TestContext.Current.CancellationToken);
 		Diff("M\0src/UI/Program.cs\0M\0src/UI/UI.csproj\0A\0src/UI/Billing/Invoice.cs\0");
 
