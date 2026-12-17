@@ -102,6 +102,25 @@ public sealed class GateCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_AgainAtAPassedHead_SaysItReusedTheChecksAndExitsZero()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+		await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+		_output.GetStringBuilder().Clear();
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(
+			$"PASS 42 at {Head}{Environment.NewLine}"
+			+ $"REUSED 42 checks from 2026-12-06T12:00:00Z: same head and main{Environment.NewLine}");
+	}
+
+	[Fact]
 	public async Task RunAsync_Failure_PrintsEachFailureAndExitsOne()
 	{
 		// Arrange

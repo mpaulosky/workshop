@@ -21,6 +21,10 @@ namespace Workshop.Gates;
 ///   The protected paths a manual job changed, or the ones a Workshop job changed that intake listed: neither fails it.
 /// </param>
 /// <param name="UiPaths">The changed files a person sees, from <c>uiPaths</c>.</param>
+/// <param name="Main">GitHub's <c>main</c>, which the branch was compared with.</param>
+/// <param name="ChecksFrom">
+///   When the earlier passing run whose checks this one reused finished; <see langword="null" /> when they ran.
+/// </param>
 public sealed record GateResult(
 	string Head,
 	IReadOnlyList<GateFailure> Failures,
@@ -28,7 +32,9 @@ public sealed record GateResult(
 	int Tests,
 	IReadOnlyList<string> HumanPaths,
 	IReadOnlyList<string> ProtectedChanged,
-	IReadOnlyList<string> UiPaths)
+	IReadOnlyList<string> UiPaths,
+	string Main,
+	DateTimeOffset? ChecksFrom = null)
 {
 	/// <summary>
 	///   Gets a value indicating whether every check passed.
