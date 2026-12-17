@@ -13,8 +13,10 @@ the notes on each script, and `factory/docs/workshop.md` the design.
 - `apply.sh` reads a target only from its `.slnx` and its files: never hard-code a repository's paths or projects.
 - Run `dotnet build Workshop.slnx`, `dotnet format Workshop.slnx --verify-no-changes`, the engine's tests, the
   repository tests (`Workshop.Tests.Repository`, which this checkout builds against its own agents, skills and hooks),
-  `tests/apply.test.sh` and, when the release workflows or scripts change, `tests/release.test.sh` before a push; CI
-  runs the same, `apply.test.sh` with `--full`.
+  `tests/apply.test.sh`, the line width (`dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .`, which
+  fails with `Gate.LongLine` on a C# or Razor line the branch's commits add past 120 columns since `origin/main`, as
+  `checks.sh`'s last step does) and, when the release workflows or scripts change, `tests/release.test.sh` before a
+  push; CI runs the same but the line width, which only the pre-push hook runs, and `apply.test.sh` with `--full`.
 - The repo uses pnpm for Node tooling; npm is refused.
 - Commit subjects are `<type>(<scope>): <Summary>`.
 - Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`) and a milestone, which
