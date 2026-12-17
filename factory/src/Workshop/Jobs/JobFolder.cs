@@ -166,6 +166,10 @@ public sealed class JobFolder
 		ArgumentNullException.ThrowIfNull(answer);
 		Directory.CreateDirectory(Path);
 		string path = System.IO.Path.Combine(Path, answer.FileName);
+
+		// Written aside first, so a failed write leaves the earlier answer where it was.
+		string temporary = $"{path}.tmp";
+		File.WriteAllText(temporary, answer.Json);
 		if (path == IntakePath && File.Exists(IntakePath))
 		{
 			int k = 1;
@@ -178,8 +182,6 @@ public sealed class JobFolder
 		}
 
 		// Replaces the file whole, so a reader never sees half of it.
-		string temporary = $"{path}.tmp";
-		File.WriteAllText(temporary, answer.Json);
 		File.Move(temporary, path, overwrite: true);
 	}
 

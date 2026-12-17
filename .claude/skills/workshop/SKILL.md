@@ -44,27 +44,27 @@ The request: $ARGUMENTS
 - Give every agent you spawn the description `#<issue> <role>`, such as `#42 builder round 2` or
   `#42 reviewer-code`: `cost.cs` finds a job's runs by it.
 - `factory/jobs/<issue>/` holds every file of a job. Write there only the files this skill names: `intake.json` (and
-  `intake-<k>.json`), `spec.md`, `review.diff`, `review-<reviewer>.json`, `approval.json` and `feedback.md`. Each move
-  back to Build files the ending Round's `review-*.json` and `approval.json` under `rounds/<round>/`, so the top-level
-  files are always this Round's. `gate.cs` keeps a copy of each of its runs under `gates/<k>/`.
+  `intake-<k>.json`), `spec.md`, `review.diff`, `review-<reviewer>.json`, `approval.json`, `feedback.md` and each
+  `answer-<role>.txt` that [Save an agent's answer](#save-an-agents-answer) reads. Each move back to Build files the
+  ending Round's `review-*.json` and `approval.json` under `rounds/<round>/`, so the top-level files are always this
+  Round's. `gate.cs` keeps a copy of each of its runs under `gates/<k>/`.
 - `gh api` fills `{owner}/{repo}` from the repository. Use it, not another repository.
 
 ## Save an agent's answer
 
 Save intake's, each reviewer's and the approver's answer with `job.cs answer <n> <role>`, the role being `intake`,
-`approver` or the reviewer's name, and the agent's whole answer on stdin through a quoted heredoc, so the shell expands
-nothing in it:
+`approver` or the reviewer's name. The answer never goes into a shell command, since it quotes text others wrote (the
+issue, the diff) and a line there could end a heredoc and run what follows: write the agent's whole answer, as it gave
+it, to `factory/jobs/<n>/answer-<role>.txt` with the Write tool, replacing any earlier one, and pass that file on stdin:
 
 ```bash
-dotnet run --no-launch-profile factory/bin/job.cs -- answer 42 code <<'ANSWER'
-<the agent's answer, as it gave it>
-ANSWER
+dotnet run --no-launch-profile factory/bin/job.cs -- answer 42 code < factory/jobs/42/answer-code.txt
 ```
 
 It takes the answer's last fenced `json` block, or, when the agent left the fence off, the one JSON object it holds,
 checks it names this issue and role and has the role's fields, and writes it to the job's folder, printing
-`SAVED <file>`. A malformed answer is refused with an `Answer.*` code and nothing is written: never write these files
-by hand.
+`SAVED <file>`. A malformed answer is refused with an `Answer.*` code and nothing is written: never write the saved
+files by hand.
 
 ## Ask the person
 
@@ -163,16 +163,16 @@ last thing the person reads is what they're asked. Their answer counts only from
    stop and tell the person when it fails otherwise), then the issue's number, title, body and the trusted comments
    between `<issue>` and `</issue>`. When you left comments out, say so after `</issue>`, as `Left out N comments
    from <logins>: no write access`, so intake records it in its `reason`.
-3. Read the last fenced `json` block of its answer for `protectedFiles`, and check them yourself, since the Gate
-   trusts them: when it isn't empty, the author's permission must be
-   `admin` or `write`, and each entry must appear in the issue body as written, match
-   `protectedPaths` in `factory/config.json`, and not be a file `factory/workshop.json`'s `owned` lists. When it
-   fails, don't save the answer: stop and tell the person which entry failed and why.
-4. Save the answer with [`job.cs answer <n> intake`](#save-an-agents-answer). It refuses one that doesn't name this
+3. Save the answer with [`job.cs answer <n> intake`](#save-an-agents-answer). It refuses one that doesn't name this
    issue or give `decision` `accept`, `needs-info` or `reject`, or an accepted one without `risk`, `surfaces` and
    `kind`: spawn intake once more; a second refusal escalates nothing (there's no job to hand over yet): stop and tell
    the person. It moves an `intake.json` already there (from an earlier `needs-info`) to `intake-<k>.json`, so every
    answer is kept for `/quality-review`.
+4. Check `protectedFiles` in the saved `factory/jobs/<n>/intake.json` yourself, since the Gate trusts it: when it
+   isn't empty, the author's permission must be `admin` or `write`, and each entry must appear in the issue body as
+   written, match `protectedPaths` in `factory/config.json`, and not be a file `factory/workshop.json`'s `owned`
+   lists. When it fails, don't move the job: stop and tell the person which entry failed and why. Until the move to
+   Spec, nothing trusts the saved list.
 5. By decision:
    - `accept`: `job.cs move <n> spec --note "<reason>"`, then `route.cs <n>`. The move asks GitHub again who may
      name protected files, and refuses with `Job.UntrustedAuthor` an author without write access; stop and tell the
