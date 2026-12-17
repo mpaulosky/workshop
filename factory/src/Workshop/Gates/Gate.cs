@@ -1072,11 +1072,13 @@ public sealed partial class Gate(
 	}
 
 	// A project or MSBuild file that adds, removes or turns off items, or imports another file, any of which can move a
-	// file out of the project its folder belongs to.
+	// file out of the project its folder belongs to. An import can bring them from a file of any name, so any <Import
+	// counts, Sdk ones included: such a branch can't have a declaration-only file excused, a cost kept on purpose.
 	private static bool MovesCompileItems(string worktree, string path)
 	{
 		if (!path.EndsWith(".csproj", StringComparison.Ordinal)
 			&& !path.EndsWith(".proj", StringComparison.Ordinal)
+			&& !path.EndsWith(".projitems", StringComparison.Ordinal)
 			&& !path.EndsWith(".props", StringComparison.Ordinal)
 			&& !path.EndsWith(".targets", StringComparison.Ordinal))
 		{
