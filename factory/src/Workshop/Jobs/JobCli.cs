@@ -54,9 +54,11 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		return args switch
 		{
 			["new", string issue, string title] when TryParseIssue(issue, out int number) =>
-				Print(pipeline.Start(number, title), _ => null),
+				Print(await pipeline.StartAsync(number, title, cancellationToken).ConfigureAwait(false), _ => null),
 			["new", string issue, string title, "--manual"] when TryParseIssue(issue, out int number) =>
-				Print(pipeline.Start(number, title, JobTrack.Manual), _ => null),
+				Print(
+					await pipeline.StartAsync(number, title, cancellationToken, JobTrack.Manual).ConfigureAwait(false),
+					_ => null),
 			["move", string issue, string stage] when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, stage, null, cancellationToken).ConfigureAwait(false),
 			["move", string issue, string stage, "--note", string note] when TryParseIssue(issue, out int number) =>

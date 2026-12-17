@@ -78,17 +78,33 @@ public sealed class Pipeline(
 	IJobCosts? costs = null)
 {
 	/// <summary>
-	///   Starts a job for an issue at Intake.
+	///   Starts a job for an issue at Intake and adds the in-progress label to the issue, leaving its other labels: a
+	///   manual job's issue keeps <c>manual-run</c>.
 	/// </summary>
 	/// <param name="issue">The issue's number.</param>
 	/// <param name="title">The issue's title.</param>
+	/// <param name="cancellationToken">Cancels the call to GitHub.</param>
 	/// <param name="track">Who builds it.</param>
-	/// <returns>The new job, or <c>Job.AlreadyExists</c>: an issue gets one job, ever.</returns>
-	public Outcome<Job> Start(int issue, string title, JobTrack track = JobTrack.Workshop)
+	/// <returns>
+	///   The new job, or <c>Job.AlreadyExists</c> (an issue gets one job, ever) or GitHub's failure, with no job started.
+	/// </returns>
+	public async Task<Outcome<Job>> StartAsync(
+		int issue,
+		string title,
+		CancellationToken cancellationToken,
+		JobTrack track = JobTrack.Workshop)
 	{
 		if (folders.For(issue).ReadJob().ErrorCode != "Job.NotFound")
 		{
 			return Outcome<Job>.Fail("Job.AlreadyExists", $"There's already a job for issue {issue}.");
+		}
+
+		// Labelled before the job is saved, as `next` does, so a failure leaves no job and `new` can simply be run again.
+		Outcome<bool> claimed = await issues.AddLabelAsync(issue, config.Labels.InProgress, cancellationToken)
+			.ConfigureAwait(false);
+		if (claimed.ErrorCode is not null)
+		{
+			return Fail<Job>(claimed.ErrorCode, claimed.Message);
 		}
 
 		Job job = Job.Start(issue, title, track);

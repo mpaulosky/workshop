@@ -106,6 +106,24 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0);
 		_jobs.For(42).ReadJob().Value!.Track.Should().Be(JobTrack.Manual);
+		await _issues.Received(1).AddLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task RunAsync_NewWhenLabellingFails_PrintsTheRefusalAndExitsOne()
+	{
+		// Arrange
+		_issues.AddLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 403"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(
+			["new", "42", "Rotate the release token", "--manual"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Contain("GitHub.Failed");
+		_jobs.For(42).ReadJob().ErrorCode.Should().Be("Job.NotFound");
 	}
 
 	[Fact]
