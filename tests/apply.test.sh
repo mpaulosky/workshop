@@ -39,13 +39,22 @@ contains() {
 	if [[ "$haystack" == *"$needle"* ]]; then pass; else fail "$name: [$needle] not in output:"$'\n'"$haystack"; fi
 }
 
+# A project file with the packages $2 names. They're made up, so each is left out of the restore (Condition="false"),
+# which then needs no package source, while checks.sh still reads its name to pick the tier. A third argument marks it
+# a test project as a test package's props would once restored: "test" sets IsTestProject (Microsoft.NET.Test.Sdk),
+# "mtp" IsTestingPlatformApplication (xunit.v3 on Microsoft.Testing.Platform).
 project() {
-	local path="$1" packages="${2:-}" ref=""
+	local path="$1" packages="${2:-}" ref="" test=""
 	mkdir -p "$(dirname "$path")"
 	for package in $packages; do
-		ref+="<PackageReference Include=\"$package\" Version=\"1.0.0\" />"
+		ref+="<PackageReference Include=\"$package\" Version=\"1.0.0\" Condition=\"false\" />"
 	done
-	printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup>%s</ItemGroup></Project>\n' "$ref" >"$path"
+	case "${3:-}" in
+	test) test="<IsTestProject>true</IsTestProject>" ;;
+	mtp) test="<IsTestingPlatformApplication>true</IsTestingPlatformApplication>" ;;
+	esac
+	printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>%s</PropertyGroup><ItemGroup>%s</ItemGroup></Project>\n' \
+		"$test" "$ref" >"$path"
 }
 
 # A repository like the ones the Workshop serves: an app, unit tests, slow tests and test data, on a feature branch.
@@ -58,11 +67,15 @@ fixture() {
 		project src/App/App.csproj
 		project src/Domain/Domain.csproj
 		project testutils/App.TestData/App.TestData.csproj
-		project tests/App.Tests.Unit/App.Tests.Unit.csproj
-		project tests/App.Tests.Integration/App.Tests.Integration.csproj "Testcontainers.MongoDb"
-		project tests/AppHost.Tests/AppHost.Tests.csproj "Aspire.Hosting.Testing"
-		project tests/App.Tests.E2E/App.Tests.E2E.csproj "Microsoft.Playwright"
-		project tests/App.Tests.Browser/App.Tests.Browser.csproj "Microsoft.Playwright Testcontainers.MongoDb"
+		project tests/App.Tests.Unit/App.Tests.Unit.csproj "" test
+		project tests/App.UnitTests/App.UnitTests.csproj "" mtp
+		project tests/App.Tests.Helpers/App.Tests.Helpers.csproj
+		project tests/App.Tests.Integration/App.Tests.Integration.csproj "Testcontainers.MongoDb" test
+		project tests/AppHost.Tests/AppHost.Tests.csproj "Aspire.Hosting.Testing" test
+		project tests/App.Tests.E2E/App.Tests.E2E.csproj "Microsoft.Playwright" test
+		project tests/App.Tests.Browser/App.Tests.Browser.csproj "Microsoft.Playwright Testcontainers.MongoDb" test
+		# No package source: the restore needs none, and nothing in it may ask nuget.org.
+		printf '<configuration><packageSources><clear /></packageSources></configuration>\n' >NuGet.config
 		cat >Demo.slnx <<-'EOF'
 			<Solution>
 			  <Folder Name="/src/">
@@ -72,6 +85,8 @@ fixture() {
 			  <Folder Name="/tests/">
 			    <Project Path="testutils/App.TestData/App.TestData.csproj" />
 			    <Project Path="tests/App.Tests.Unit/App.Tests.Unit.csproj" />
+			    <Project Path="tests/App.UnitTests/App.UnitTests.csproj" />
+			    <Project Path="tests/App.Tests.Helpers/App.Tests.Helpers.csproj" />
 			    <Project Path="tests/App.Tests.Integration/App.Tests.Integration.csproj" />
 			    <Project Path="tests/AppHost.Tests/AppHost.Tests.csproj" />
 			    <Project Path="tests/App.Tests.E2E/App.Tests.E2E.csproj" />
@@ -242,10 +257,13 @@ done
 contains "says what's left for a person" "humanPaths" "$out"
 contains "says to run the doctor" "factory/bin/doctor.cs" "$out"
 
-# checks.sh reads the solution: a project that starts the AppHost or drives a browser is slow, and Docker or
-# Chromium is named where a project needs it.
-plan="$(cd "$target" && factory/checks.sh --list)"
+# checks.sh reads the solution: a test project is one whose IsTestProject is true, whatever its name; one that starts
+# the AppHost or drives a browser is slow, and Docker or Chromium is named where a project needs it.
+plan="$(cd "$target" && factory/checks.sh --list 2>/dev/null)"
 contains "a unit test project is fast" "fast	-	tests/App.Tests.Unit/App.Tests.Unit.csproj" "$plan"
+contains "a test project not named .Tests is planned" "fast	-	tests/App.UnitTests/App.UnitTests.csproj" "$plan"
+check "a project named .Tests that isn't a test project isn't planned" \
+	bash -c "grep -q App.UnitTests <<<'$plan' && ! grep -q App.Tests.Helpers <<<'$plan'"
 contains "Testcontainers needs Docker" "fast	docker	tests/App.Tests.Integration/App.Tests.Integration.csproj" "$plan"
 contains "an AppHost test is slow" "slow	docker	tests/AppHost.Tests/AppHost.Tests.csproj" "$plan"
 contains "a browser test is slow and needs Chromium" "slow	chromium	tests/App.Tests.E2E/App.Tests.E2E.csproj" "$plan"
@@ -779,15 +797,27 @@ check "checks.sh needs no PowerShell" bash -c "! grep -qE '\\bpwsh\\b|playwright
 
 # --- checks.sh reruns a failed test once ---------------------------------------------------------------------------
 
-# A fake dotnet for these runs only: the solution lists one test project, and the steps before the tests pass. A test
-# run writes a TRX report in which one test of three failed, a theory's two cases, and exits 2; a rerun (one with
-# --filter-method) logs its arguments and exits with $work/rerun-code. `run` is the real dotnet, which runs the summary.
+# A fake dotnet for these runs only: the solution lists one test project, which MSBuild says is a test project (or
+# can't read, while $work/msbuild-fails exists), and the steps before the tests pass. ReportGenerator logs its
+# arguments to $work/tool.log and writes an empty summary. A test run writes a TRX report in which one test of three
+# failed, a theory's two cases, and exits 2; a rerun (one with --filter-method) logs its arguments and exits with
+# $work/rerun-code. `run` is the real dotnet, which runs the summary.
 mkdir -p "$work/dotnet-bin"
 cat >"$work/dotnet-bin/dotnet" <<'FAKE'
 #!/usr/bin/env bash
 case "$1" in
 run) exec "$REAL_DOTNET" "$@" ;;
 sln) printf 'Project(s)\n----------\ntests/Fx.Tests/Fx.Tests.csproj\n' ;;
+msbuild)
+	[[ -e "$FAKE_WORK/msbuild-fails" ]] && { echo "error MSB4025: The project file could not be loaded."; exit 1; }
+	echo '{"Properties":{"IsTestProject":"","IsTestingPlatformApplication":"true"}}'
+	;;
+tool)
+	printf '%s\n' "$*" >>"$FAKE_WORK/tool.log"
+	for arg in "$@"; do
+		[[ "$arg" == -targetdir:* ]] && mkdir -p "${arg#-targetdir:}" && : >"${arg#-targetdir:}/Summary.txt"
+	done
+	;;
 test)
 	results="" trx=""
 	while (($# > 0)); do
@@ -833,8 +863,11 @@ mkdir -p "$rerun_dir/tests/Fx.Tests"
 (
 	cd "$rerun_dir"
 	git init -q -b main
-	project tests/Fx.Tests/Fx.Tests.csproj
+	project tests/Fx.Tests/Fx.Tests.csproj "" mtp
 	printf '<Solution />\n' >Fx.slnx
+	mkdir -p .config
+	printf '{ "version": 1, "isRoot": true, "tools": { "dotnet-reportgenerator-globaltool": { "version": "5.6.3", "commands": [ "reportgenerator" ] } } }\n' \
+		>.config/dotnet-tools.json
 	git add -A && git commit -q -m init
 )
 run_checks() { (PATH="$work/dotnet-bin:$PATH" "$source_dir/factory/checks.sh" --in "$rerun_dir") 2>&1; }
@@ -863,9 +896,20 @@ check "lists no flaky test when it fails again" test ! -e "$rerun_dir/TestResult
 
 touch "$work/tests-pass"
 : >"$work/rerun.log"
+: >"$work/tool.log"
 out="$(run_checks)" || fail "passing tests pass the checks:"$'\n'"${out: -3000}"
 equals "reruns nothing when the tests pass" "" "$(cat "$work/rerun.log")"
-rm "$work/tests-pass"
+# The filter is fixed, never built from project names, which a job could name to hide its own code from the Gate.
+contains "leaves test assemblies and the AppHost out of the merged coverage by a fixed filter" \
+	"-assemblyfilters:-*.Tests*;-AppHost " "$(cat "$work/tool.log") "
+
+# A project MSBuild can't read fails the checks, naming it, instead of being left out of the tests.
+touch "$work/msbuild-fails"
+code=0
+out="$(run_checks)" || code=$?
+check "a project MSBuild can't read fails the checks" test "$code" -ne 0
+contains "names the project MSBuild can't read" "MSBuild couldn't say whether tests/Fx.Tests/Fx.Tests.csproj is" "$out"
+rm "$work/msbuild-fails" "$work/tests-pass"
 
 # --- tests/reapplied.sh: what makes CI build the targets --------------------------------------------------------------
 
@@ -1199,9 +1243,21 @@ if [[ "$full" == true ]]; then
 		git init -q -b main
 		cp "$source_dir/global.json" "$source_dir/NuGet.config" .
 		project src/App/App.csproj
+		# A real xUnit v3 project not named .Tests: its package's props make it a test project, so checks.sh runs it.
+		mkdir -p tests/App.UnitTests
+		printf '%s\n' '<Project Sdk="Microsoft.NET.Sdk">' \
+			'  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>' \
+			'  <ItemGroup>' \
+			'    <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" />' \
+			'    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />' \
+			'  </ItemGroup>' \
+			'</Project>' >tests/App.UnitTests/App.UnitTests.csproj
+		printf '%s\n' 'namespace App.UnitTests;' '' 'public sealed class SumTests' '{' \
+			$'\t[Xunit.Fact]' $'\tpublic void Sum_TwoAndTwo_IsFour() => Xunit.Assert.Equal(4, 2 + 2);' '}' \
+			>tests/App.UnitTests/SumTests.cs
 		dotnet new sln -n Full --format slnx >/dev/null
-		dotnet sln Full.slnx add src/App/App.csproj >/dev/null
-		printf 'root = true\n' >.editorconfig
+		dotnet sln Full.slnx add src/App/App.csproj tests/App.UnitTests/App.UnitTests.csproj >/dev/null
+		printf 'root = true\n\n[*.cs]\nindent_style = tab\n' >.editorconfig
 		printf 'bin/\nobj/\nTestResults/\n' >.gitignore
 		git add -A && git commit -q -m init && git switch -q -c feature/1-workshop
 	)
@@ -1214,6 +1270,8 @@ if [[ "$full" == true ]]; then
 	contains "the doctor skips GitHub without a GitHub origin" "the origin isn't a GitHub repository" "$out"
 	equals "--setup-github sets the clone's hook" ".github/hooks" "$(git -C "$dir" config --get core.hooksPath)"
 	if out="$(cd "$dir" && factory/checks.sh 2>&1)"; then pass; else fail "checks.sh passes after apply:"$'\n'"${out: -3000}"; fi
+	contains "checks.sh runs a test project not named .Tests" "dotnet test App.UnitTests" \
+		"$(cut -f3 "$dir/TestResults/steps.tsv" 2>/dev/null)"
 
 	# tests/target.sh on a target whose repository tests use a member the engine doesn't have, as #130's rename did.
 	clone="$work/full-target"
