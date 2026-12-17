@@ -387,6 +387,53 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_ChangedFileOfAProjectMissingFromCoverage_FailsAsNotMeasured()
+	{
+		// Arrange: src/Lib.Testsupport matches checks.sh's -*.Tests* filter, so none of its files is in the report.
+		Project("src/UI/UI.csproj");
+		Project("src/Lib.Testsupport/Lib.Testsupport.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/Lib.Testsupport/Service.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.NotMeasured",
+			"These changed files' projects have no file in the merged coverage, so no test measured them: "
+				+ "src/Lib.Testsupport/Service.cs. Test the project, or rename it if its assembly's name contains "
+				+ ".Tests, which the coverage leaves out."));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedFileMissingFromCoverageInAMeasuredProject_Passes()
+	{
+		// Arrange: an interface has no executable lines, so the report leaves it out while it lists its project's others.
+		Project("src/UI/UI.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Services/IClock.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedFileWithNoProjectAbove_IsJudgedByItsFolder()
+	{
+		// Arrange: no project file above it, so its folder stands in for the project, and no file of src/Tools is listed.
+		Diff("M\0src/UI/Program.cs\0A\0src/Tools/Script.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/Tools/Script.cs");
+	}
+
+	[Fact]
 	public async Task GateJobAsync_DeletedCodeFile_IsNotJudgedForCoverage()
 	{
 		// Arrange
@@ -1693,6 +1740,14 @@ public sealed class GateTests : IDisposable
 	}
 
 	private string CoveragePath => Path.Combine(Worktree, "TestResults", "coverage", "Cobertura.xml");
+
+	// An empty project file in the worktree, which marks its folder as one project's.
+	private void Project(string path)
+	{
+		string file = Path.Combine(Worktree, path);
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		File.WriteAllText(file, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+	}
 
 	// Writes a merged Cobertura report as ReportGenerator does: absolute file names, one class per entry, and a hit
 	// count per line numbered from 1.
