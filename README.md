@@ -111,6 +111,7 @@ has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.3.2](https://github.com/mpaulosky/workshop/releases/tag/v0.3.2) | 2026-12-17 | Release v0.3.2: Release v0.3.3 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-228-release-v0-3-2-release-v0-3-3.md) |
 | [v0.3.1](https://github.com/mpaulosky/workshop/releases/tag/v0.3.1) | 2026-12-17 | Release v0.3.1: Release v0.3.1 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-223-release-v0-3-1-release-v0-3-1.md) |
 | [v0.3.0](https://github.com/mpaulosky/workshop/releases/tag/v0.3.0) | 2026-12-17 | Release v0.3.0: Release v0.2.74 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-221-release-v0-3-0-release-v0-2-74.md) |
 | [v0.2.73](https://github.com/mpaulosky/workshop/releases/tag/v0.2.73) | 2026-12-16 | Release v0.2.73: Release v0.2.73 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-215-release-v0-2-73-release-v0-2-73.md) |
@@ -120,7 +121,6 @@ has applied.
 | [v0.2.69](https://github.com/mpaulosky/workshop/releases/tag/v0.2.69) | 2026-12-16 | Release v0.2.69: Release v0.2.69, Release v0.2.70 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-16-pr-202-release-v0-2-69-release-v0-2-69-release-v0-2-70.md) |
 | [v0.2.68](https://github.com/mpaulosky/workshop/releases/tag/v0.2.68) | 2026-12-15 | Release v0.2.68: Milestone releases | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-167-release-v0-2-68-milestone-releases.md) |
 | [v0.2.67](https://github.com/mpaulosky/workshop/releases/tag/v0.2.67) | 2026-12-15 | feat(release): Release on a milestone's close instead of on every merge | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-164-feat-release-release-on-a-milestone-s-close-instead-of-on-every-merge.md) |
-| [v0.2.66](https://github.com/mpaulosky/workshop/releases/tag/v0.2.66) | 2026-12-15 | feat(triage): Mark comments from people without write access in the proposal | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-15-pr-162-feat-triage-mark-comments-from-people-without-write-access-in-the-proposal.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
