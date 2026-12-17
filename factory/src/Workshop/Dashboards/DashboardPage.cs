@@ -251,7 +251,7 @@ public static class DashboardPage
 			<span class="feature">{Encode(job.Title)}</span>
 
 			""");
-		string[] chips = [.. Verdicts(dashboardJob.Answers)];
+		string[] chips = [.. Verdicts(dashboardJob.Answers), .. Indicators(dashboardJob.Indicators)];
 		if (chips.Length > 0)
 		{
 			html.Append("<span class=\"chips\">").AppendJoin(string.Empty, chips).Append("</span>\n");
@@ -287,6 +287,21 @@ public static class DashboardPage
 				_ => "stop",
 			};
 			return $"<span class=\"chip {tone}\" data-verdict=\"{Encode(answer.Key)}\">{Encode($"{answer.Label} {answer.Verdict ?? "unreadable"}")}</span>";
+		});
+	}
+
+	// The steps of the Approve stage, after the answers: yellow while waiting, green once done, red when the checks fail.
+	private static IEnumerable<string> Indicators(IReadOnlyList<JobIndicator> indicators)
+	{
+		return indicators.Select(indicator =>
+		{
+			string tone = indicator.Tone switch
+			{
+				IndicatorTone.Done => "good",
+				IndicatorTone.Waiting => "warn",
+				_ => "stop",
+			};
+			return $"<span class=\"chip {tone}\" data-indicator=\"{Encode(indicator.Key)}\">{Encode(indicator.Text)}</span>";
 		});
 	}
 

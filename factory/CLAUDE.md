@@ -194,10 +194,15 @@
   the repository in `X-Workshop-Repository`. With `--open`, a port this repository's dashboard already serves isn't an
   error, and its page is opened only if no tab has loaded it in the last 90 seconds; a port another repository's board
   or any other program holds fails, naming the holder, so give each repository that runs the Workshop its own port.
-  A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. An escalated
-  job's card counts the `risks` in its `approval.json`, and its panel lists them. `DashboardJobs` reads what the board
-  shows through `JobFolder`, and `DashboardTabs` holds the 90-second and whose-board rules, so only `DashboardCli`'s
-  tests need a port.
+  A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. An escalated job's
+  card counts the `risks` in its `approval.json`, and its panel lists them. A job at Approve, escalated from it, or
+  merged after reaching it shows the stage's steps as chips (`ApproveIndicators`): sync (whether the worktree's head
+  holds the local `origin/main`, which the dashboard never fetches), approval (`approval.json`'s `approve`, written
+  after the job's latest move to Approve, or a person's go-ahead as `manual approved`, which wins) and GitHub's checks
+  on that head (`CheckRuns.Judge`, as `job.cs merge` judges them). `LiveApproveProbe` asks git and GitHub, at most once
+  a minute per job and head for the checks; what it can't tell shows no chip, and a merged job's steps are all green
+  without asking. `DashboardJobs` reads what the board shows through `JobFolder`, and `DashboardTabs` holds the
+  90-second and whose-board rules, so only `DashboardCli`'s tests need a port.
 - `ci.cs --env <file> --output <file> --setup <file>` is what `ci.yml` runs before `Run checks` (`CiCli`): it reads
   the `ci` section of `factory/config.json` (`CiPlan`), appends its `env` to the `--env` file (`$GITHUB_ENV`), writes
   its `setup` commands to the `--setup` script, and appends `setup`, `images` (each `{tag}` read from its file) and
