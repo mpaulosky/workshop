@@ -70,11 +70,14 @@
   doesn't, leaving those to the reviewers; never the protected paths' rules or a push's hold. Deleting `gate.json`
   forces the checks. Only `job.cs` moves a job. It also fails a branch whose first change to code comes before a commit
   to tests, that leaves a changed code file under 80% line coverage, or that runs fewer tests than `main` did where the
-  branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). A changed code file missing from the
-  merged coverage passes as one with no executable lines only while the report lists another file of its project (the
-  folder of the nearest `*.csproj` above it, or its own folder): otherwise no test measured the project, as when its
-  assembly's name matches the coverage's `-*.Tests*` filter, and it fails with `Gate.NotMeasured`; the AppHost, which
-  the coverage leaves out on purpose, isn't judged. It fails a committed `*.received.*` snapshot, and a changed
+  branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). A changed C# file missing from the merged
+  coverage passes as one with no executable lines only while the report lists another file of its project (the folder
+  of the nearest `*.csproj` above it, or its own folder): otherwise no test measured the project, as when its
+  assembly's name matches the coverage's `-*.Tests*` filter, and it fails with `Gate.NotMeasured`. The AppHost, which
+  the coverage leaves out on purpose, isn't judged, but only one whose `AppHost.csproj` the branch didn't add. A
+  branch that changes a `.csproj`, `.props` or `.targets` file with a `<Compile Include>` or `<Compile Remove>`, or
+  `EnableDefaultCompileItems`, gets no missing file excused, since it can compile a file from a measured project's
+  folder into an assembly the coverage leaves out. It fails a committed `*.received.*` snapshot, and a changed
   `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the branch adds that's over 120
   columns, a tab counting as 2, with `Gate.LongLine` naming each file, line and width; lines already on `main` don't
   count, nor do lines in the files `factory/workshop.json`'s `owned` lists (`OwnedFiles.ForRepository`, read from the

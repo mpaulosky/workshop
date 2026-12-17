@@ -471,6 +471,24 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_ChangedBuildFileThatOnlyUpdatesCompileItems_KeepsMissingFilesExcused()
+	{
+		// Arrange: Update changes an item's metadata and moves no file, so an interface missing from the report passes.
+		Project("src/UI/UI.csproj");
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, "src/UI/UI.csproj"),
+			"""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Update="Strings.Designer.cs" /></ItemGroup></Project>""",
+			TestContext.Current.CancellationToken);
+		Diff("M\0src/UI/Program.cs\0M\0src/UI/UI.csproj\0A\0src/UI/Services/IClock.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
 	public async Task GateJobAsync_ChangedNonCSharpFileWithNoProjectAbove_IsNotJudgedForCoverage()
 	{
 		// Arrange

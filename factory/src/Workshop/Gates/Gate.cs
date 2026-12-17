@@ -1006,26 +1006,37 @@ public sealed partial class Gate(
 							+ "again adds it)."));
 		}
 
-		// A changed file missing from the report has no executable lines (an interface or a record, say), so there's
+		// A changed C# file missing from the report has no executable lines (an interface or a record, say), so there's
 		// nothing to cover, but only while the report lists another file of its project: a project with none was never
 		// measured, as when no test runs it or its assembly's name matches the coverage's -*.Tests* filter. The AppHost,
-		// which checks.sh's -AppHost filter leaves out on purpose (orchestration, no logic), isn't judged.
+		// which checks.sh's -AppHost filter leaves out on purpose (orchestration, no logic), isn't judged: only one whose
+		// AppHost.csproj main has, since the filter drops any assembly of that name, a job's own included. And a branch
+		// that changes a build file moving compile items can compile a file into an assembly the coverage leaves out
+		// from a measured project's folder, so then no missing file is excused.
 		Dictionary<string, (int Covered, int Total)> coverage = LineCoverage.Read(report, worktree);
 		HashSet<string> measured = [.. coverage.Keys.Select(path => ProjectFolder(worktree, path))];
+		HashSet<string> added = [.. changed.Where(file => file.Status == "A").Select(file => file.Path)];
+		string[] moving = [.. changed.Where(file => file.Status != "D" && MovesCompileItems(worktree, file.Path))
+			.Select(file => file.Path)];
 		string[] unmeasured =
 		[
-			.. code.Where(path => !coverage.ContainsKey(path))
-				.Where(path => ProjectFolder(worktree, path) is var project
-					&& !measured.Contains(project)
-					&& !File.Exists(Path.Combine(worktree, project, "AppHost.csproj"))),
+			.. code.Where(path => IsCSharp(path) && !coverage.ContainsKey(path))
+				.Where(path => moving.Length > 0
+					|| (ProjectFolder(worktree, path) is var project
+						&& !measured.Contains(project)
+						&& !IsMainsAppHost(worktree, project, added))),
 		];
 		if (unmeasured.Length > 0)
 		{
 			return new GateFailure(
 				"Gate.NotMeasured",
-				"These changed files' projects have no file in the merged coverage, so no test measured them: "
-					+ $"{string.Join(", ", unmeasured)}. Test the project, or rename it if its assembly's name contains "
-					+ ".Tests, which the coverage leaves out.");
+				moving.Length > 0
+					? "These changed files aren't in the merged coverage, and the branch changes build files that move "
+						+ $"compile items ({string.Join(", ", moving)}), so they may be compiled into an assembly the "
+						+ $"coverage leaves out: {string.Join(", ", unmeasured)}."
+					: "These changed files' projects have no file in the merged coverage, so no test measured them: "
+						+ $"{string.Join(", ", unmeasured)}. Test the project, or rename it if its assembly's name "
+						+ "contains .Tests, which the coverage leaves out.");
 		}
 
 		string[] low =
@@ -1040,6 +1051,38 @@ public sealed partial class Gate(
 			? null
 			: new GateFailure("Gate.LowCoverage", $"Line coverage of these changed files is under 80%: {string.Join(", ", low)}.");
 	}
+
+	// The repository's own AppHost: an AppHost.csproj in the project's folder that the branch didn't add.
+	private static bool IsMainsAppHost(string worktree, string project, HashSet<string> added)
+	{
+		string file = string.IsNullOrEmpty(project) ? "AppHost.csproj" : $"{project}/AppHost.csproj";
+		return File.Exists(Path.Combine(worktree, file)) && !added.Contains(file);
+	}
+
+	// A project or MSBuild file that adds, removes or turns off compile items, which can move a file out of the project
+	// its folder belongs to.
+	private static bool MovesCompileItems(string worktree, string path)
+	{
+		if (!path.EndsWith(".csproj", StringComparison.Ordinal)
+			&& !path.EndsWith(".props", StringComparison.Ordinal)
+			&& !path.EndsWith(".targets", StringComparison.Ordinal))
+		{
+			return false;
+		}
+
+		string file = Path.Combine(worktree, path);
+		if (!File.Exists(file))
+		{
+			return false;
+		}
+
+		string text = File.ReadAllText(file);
+		return MovedCompileItem().IsMatch(text) || text.Contains("EnableDefaultCompileItems", StringComparison.Ordinal);
+	}
+
+	// A Compile item that adds or removes files; Update only changes the metadata of ones the project already has.
+	[GeneratedRegex(@"<Compile\s+(Include|Remove)\s*=", RegexOptions.CultureInvariant)]
+	private static partial Regex MovedCompileItem();
 
 	// The folder of the nearest project file above a path relative to the worktree, or the path's own folder when there's
 	// none, relative to the worktree with / separators.
