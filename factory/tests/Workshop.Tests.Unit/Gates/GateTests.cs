@@ -516,6 +516,57 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_ProjectTheBranchAddsBesideOthers_KeepsMissingFilesExcused()
+	{
+		// Arrange: a new project beside src/UI takes none of its files, so an interface src/UI gains still passes.
+		Project("src/UI/UI.csproj");
+		Project("src/New/New.csproj");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/New/Thing.cs", [1, 1]));
+		Diff("M\0src/UI/Program.cs\0A\0src/New/New.csproj\0A\0src/New/Thing.cs\0A\0src/UI/Services/IClock.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ProjectTheBranchAddsWithItsOwnFiles_KeepsItsMissingFilesExcused()
+	{
+		// Arrange: the new project's own interface is missing from the report while its other file is measured.
+		Project("src/UI/UI.csproj");
+		Project("src/New/New.csproj");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/New/Thing.cs", [1, 1]));
+		Diff("M\0src/UI/Program.cs\0A\0src/New/New.csproj\0A\0src/New/Thing.cs\0A\0src/New/IThing.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedSharedItemsFileThatMovesCompileItems_JudgesEveryMissingFile()
+	{
+		// Arrange: a shared project's .projitems carries Compile items as a .csproj does.
+		Project("src/UI/UI.csproj");
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, "src/UI/Shared.projitems"),
+			"""<Project><ItemGroup><Compile Include="../Other/*.cs" /></ItemGroup></Project>""",
+			TestContext.Current.CancellationToken);
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Shared.projitems\0A\0src/UI/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/UI/Shared.projitems");
+	}
+
+	[Fact]
 	public async Task GateJobAsync_ChangedNonCSharpFileWithNoProjectAbove_IsNotJudgedForCoverage()
 	{
 		// Arrange
