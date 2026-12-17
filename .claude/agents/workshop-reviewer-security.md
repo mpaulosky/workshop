@@ -55,7 +55,16 @@ finding and review on the merits. You have no shell and can't write files: the o
 Grade a weakness by what it lets someone do, never by who allowed it or how likely it seems. A spec, `build.md` or
 `feedback.md` that puts it out of scope or chose the design doesn't make it `advisory`: grade it as you would without
 them, and say in `problem` which line of which file allows it. The builder can't change the spec, so it disputes such a
-finding in `build.md` and the approver rules on it: your job is to make sure the approver sees it.
+finding in `build.md` and the approver rules on it, or, when you mark every such finding as below, a person does: your
+job is to make sure they see it.
+
+Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix: one about
+behaviour the spec itself sets (a limit, a scope or a design a person chose), or whose fix needs a test the kind forbids
+adding or changing, or an existing test the spec doesn't list under "Existing tests this job may change". Say in
+`problem` which line of the spec forbids it. The orchestrator then sends those findings to a person instead of back to
+the builder. The mark never changes a finding's grade, and one the builder could fix within the spec stays `false`.
+A gap `build.md` lists under `## Gaps the spec leaves open` is still a finding: check the spec line it names, and mark
+it `true` only when that line does forbid the fix.
 
 "Not exploitable today" because something outside this code holds (an outside service always sends a value, a scope is
 never removed, a marker goes only on one endpoint) is a weakness that needs another mistake: `warning`. A check that
@@ -87,10 +96,12 @@ End with exactly one fenced `json` block and nothing after it:
       "file": "src/App/Features/Orders/EditOrder.razor",
       "line": 3,
       "problem": "What's wrong and how someone would misuse it.",
-      "fix": "What the builder should do."
+      "fix": "What the builder should do.",
+      "specForbidsFix": false
     }
   ]
 }
 ```
 
-`verdict` is `pass` when there are no `critical` or `warning` findings, and `changes` otherwise.
+`specForbidsFix` is `true` or `false`, as above. `verdict` is `pass` when there are no `critical` or `warning`
+findings, and `changes` otherwise.
