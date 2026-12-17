@@ -8,6 +8,7 @@
 // =============================================
 using System.Text.RegularExpressions;
 
+using Workshop.Config;
 using Workshop.Jobs;
 
 namespace Workshop.Tests.Repository.Agents;
@@ -401,14 +402,24 @@ public sealed partial class AgentFilesTests
 	}
 
 	// Skills and agents hand text someone else wrote (issue bodies, diffs, agents' answers) to commands. In a heredoc, a
-	// line of that text can end it and run what follows with the orchestrator's credentials, so no command has one.
+	// line of that text can end it and run what follows with the orchestrator's credentials, so no command has one. Only
+	// the ones the Workshop ships are judged: owned.txt's in its own checkout, factory/workshop.json's owned list in a
+	// repository it's applied to, whose own skills are its own to word.
 	[Fact]
 	public void AgentsAndSkills_Commands_HoldNoHeredoc()
 	{
 		// Arrange
 		string root = RepositoryRoot.Find();
-		IEnumerable<string> files = Directory.EnumerateFiles(Path.Combine(root, ".claude", "agents"), "*.md")
-			.Concat(Directory.EnumerateFiles(Path.Combine(root, ".claude", "skills"), "*.md", SearchOption.AllDirectories));
+		string ownedList = Path.Combine(root, "owned.txt");
+		IReadOnlyList<string> owned = File.Exists(ownedList)
+			? [.. File.ReadAllLines(ownedList).Select(line => line.Trim())
+				.Where(line => line.Length > 0 && !line.StartsWith('#', StringComparison.Ordinal))]
+			: OwnedFiles.ForRepository(root);
+		owned.Should().NotBeEmpty("the Workshop's owned list says which skills and agents it ships");
+		string[] files = [.. Directory.EnumerateFiles(Path.Combine(root, ".claude", "agents"), "*.md")
+			.Concat(Directory.EnumerateFiles(Path.Combine(root, ".claude", "skills"), "*.md", SearchOption.AllDirectories))
+			.Where(file => OwnedFiles.Contains(owned, Path.GetRelativePath(root, file).Replace('\\', '/')))];
+		files.Should().NotBeEmpty("the Workshop ships skills and agents");
 
 		// Act
 		string[] found = [.. files.SelectMany(file => HeredocLines(File.ReadAllText(file))
