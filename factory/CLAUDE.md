@@ -256,4 +256,6 @@
   repository that runs the Workshop: what differs between them goes in `factory/config.json`, and its files carry the
   header with `Solution Name : Workshop`. Don't name this app's paths or pages in it. A test that reads this
   repository's own files (`RepositoryRoot`: its config, agents, skills or hooks) goes in `Workshop.Tests.Repository`,
-  which each repository keeps for itself.
+  which each repository keeps for itself. The Workshop's own checkout builds those tests too, with its own project and
+  `RepositoryRoot`, so `dotnet test` there runs them; one that reads a file only a repository's `factory/config.json`
+  comes with skips when the checkout has none.

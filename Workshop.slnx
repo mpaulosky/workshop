@@ -2,5 +2,6 @@
 	<Folder Name="/factory/">
 		<Project Path="factory/src/Workshop/Workshop.csproj" />
 		<Project Path="factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj" />
+		<Project Path="factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj" />
 	</Folder>
 </Solution>

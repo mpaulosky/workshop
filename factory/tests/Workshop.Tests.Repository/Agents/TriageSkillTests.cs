@@ -53,12 +53,17 @@ public sealed class TriageSkillTests
 			.And.Contain("leave them out of what step 4 writes to GitHub.");
 	}
 
-	// The queue honors only the relationship, so "needs #12" in an issue's text blocks nothing.
+	// The queue honors only the relationship, so "needs #12" in an issue's text blocks nothing. factory/triage.md is
+	// seeded with a target's factory/config.json, so a checkout without that config (the Workshop's own) skips this.
 	[Fact]
 	public void Rules_FilingAnIssue_RecordABlockerAsGitHubsRelationship()
 	{
 		// Arrange
-		string path = Path.Combine(RepositoryRoot.Find(), "factory", "triage.md");
+		string root = RepositoryRoot.Find();
+		Assert.SkipUnless(
+			File.Exists(Path.Combine(root, "factory", "config.json")),
+			"factory/triage.md is a target's own, seeded with its factory/config.json, which this checkout doesn't have.");
+		string path = Path.Combine(root, "factory", "triage.md");
 
 		// Act
 		string rules = File.ReadAllText(path);
