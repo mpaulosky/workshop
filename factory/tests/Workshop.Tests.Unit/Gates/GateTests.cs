@@ -420,6 +420,21 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_ChangedFileOfTheAppHost_IsNotJudgedForCoverage()
+	{
+		// Arrange: checks.sh leaves the AppHost (orchestration, no logic) out of the coverage on purpose.
+		Project("src/UI/UI.csproj");
+		Project("src/AppHost/AppHost.csproj");
+		Diff("M\0src/UI/Program.cs\0M\0src/AppHost/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
 	public async Task GateJobAsync_ChangedFileWithNoProjectAbove_IsJudgedByItsFolder()
 	{
 		// Arrange: no project file above it, so its folder stands in for the project, and no file of src/Tools is listed.
