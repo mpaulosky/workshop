@@ -1913,6 +1913,204 @@ public sealed class GateTests : IDisposable
 			new FixedTime(FixedTime.Noon), _origin, settings);
 	}
 
+	// A round that only disputed findings leaves the head where the last gate passed it: the checks would find the same.
+	[Fact]
+	public async Task GateJobAsync_AgainAtAPassedHeadAndMain_ReusesTheReportWithoutRunningTheChecks()
+	{
+		// Arrange
+		_origin.Answer = FixedOrigin.At(Base).Answer; // GitHub's main isn't the branch's head.
+		await IntakeAsync(JobKind.Feature);
+		await GateAsync();
+		_checks.ClearReceivedCalls();
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Head, Passed = true, ReusedFrom = (DateTimeOffset?)FixedTime.Noon });
+		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+		Folder.ReadGate().Value.Should().BeEquivalentTo(new { Head, Passed = true, At = FixedTime.Noon });
+	}
+
+	[Fact]
+	public async Task GateJobAsync_Pass_RecordsMainTheTierAndTheIntakeItJudgedBy()
+	{
+		// Arrange
+		_origin.Answer = FixedOrigin.At(Base).Answer;
+		await IntakeAsync(JobKind.Feature);
+
+		// Act
+		await GateAsync(merge: true);
+
+		// Assert
+		Folder.ReadGate().Value.Should().BeEquivalentTo(new { Head, Main = Base, Merge = true });
+		Folder.ReadGate().Value!.Intake.Should().MatchRegex("^[0-9a-f]{64}$");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_MergeAfterAPlainPass_RunsTheChecksAgain()
+	{
+		// Arrange
+		await GateAsync();
+		_checks.ClearReceivedCalls();
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(merge: true);
+
+		// Assert
+		outcome.Value!.ReusedFrom.Should().BeNull();
+		await _checks.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("--merge")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_PlainAfterAMergePass_ReusesIt()
+	{
+		// Arrange
+		await GateAsync(merge: true);
+		_checks.ClearReceivedCalls();
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.ReusedFrom.Should().Be(FixedTime.Noon);
+		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	public static TheoryData<string> Changes => ["head", "main", "intake", "dirty", "failed", "protected"];
+
+	[Theory]
+	[MemberData(nameof(Changes))]
+	public async Task GateJobAsync_AgainAfterAChange_RunsTheChecksAgain(string change)
+	{
+		// Arrange
+		await IntakeAsync(JobKind.Feature);
+		if (change == "failed")
+		{
+			_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+				.Returns(new CommandResult(1, PassingChecks(6, 4), string.Empty));
+		}
+
+		if (change == "protected")
+		{
+			await ProtectedFilesAsync(".github/workflows/ci.yml");
+			Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		}
+
+		await GateAsync();
+		_checks.ClearReceivedCalls();
+		switch (change)
+		{
+			case "head":
+				_changes = _changes with { Head = Verified };
+				break;
+			case "main":
+				_origin.Answer = FixedOrigin.At(Verified).Answer;
+				break;
+			case "intake":
+				await IntakeAsync(JobKind.Fix);
+				break;
+			case "dirty":
+				_changes = _changes with { Clean = false };
+				break;
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value?.ReusedFrom.Should().BeNull();
+		await _checks.Received(change == "dirty" ? 0 : 1)
+			.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_PushAtAPassedHead_ReusesThePassAndPushes()
+	{
+		// Arrange
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		await GateAsync();
+		_checks.ClearReceivedCalls();
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, ReusedFrom = (DateTimeOffset?)FixedTime.Noon });
+		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	// A report that itself reused the checks names when they ran, not when it was written.
+	[Fact]
+	public async Task GateJobAsync_AgainAfterAReusedPass_NamesWhenTheChecksRan()
+	{
+		// Arrange
+		DateTimeOffset ran = FixedTime.Noon.AddHours(-2);
+		Folder.WriteGate(
+			new GateReport(
+				Issue, Head, true, FixedTime.Noon.AddHours(-1), [], [], [], Main: Head, Merge: true,
+				Intake: Folder.IntakeFingerprint(), ChecksFrom: ran),
+			PassingChecks(6, 4),
+			null);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.ReusedFrom.Should().Be(ran);
+		Folder.ReadGate().Value!.ChecksFrom.Should().Be(ran);
+	}
+
+	// gate.json is in a folder agents write: a pass one forged may skip checks.sh, never the protected paths' rules.
+	[Fact]
+	public async Task GateJobAsync_ForgedPassAtTheHead_StillHoldsThePushOfAProtectedChange()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		Forge();
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = false, Held = true, ReusedFrom = (DateTimeOffset?)FixedTime.Noon });
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ForgedPassAtTheHead_StillFailsAProtectedChangeIntakeDidntList()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/release.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		Forge();
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.ProtectedPath");
+		outcome.Value.Pushed.Should().BeFalse();
+		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	// A gate.json naming the head, GitHub's main and intake.json as a pass with no protected change would.
+	private void Forge()
+	{
+		Folder.WriteGate(
+			new GateReport(
+				Issue, Head, true, FixedTime.Noon, [], [], [], Main: Head, Merge: true, Intake: Folder.IntakeFingerprint()),
+			PassingChecks(6, 4),
+			null);
+	}
+
 	private Task<Outcome<GateRun>> GateAsync(bool merge = false, bool push = false)
 	{
 		return _sut.GateJobAsync(Issue, merge, push, TestContext.Current.CancellationToken);

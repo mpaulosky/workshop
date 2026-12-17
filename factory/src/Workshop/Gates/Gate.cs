@@ -105,6 +105,7 @@ public sealed partial class Gate(
 	public async Task<Outcome<GateRun>> GateJobAsync(int issue, bool merge, bool push, CancellationToken cancellationToken)
 	{
 		JobFolder folder = folders.For(issue);
+		ChecksRun? lastChecks = LastPassingChecks(folder, merge);
 		folder.DeleteGate();
 		if (!Directory.Exists(folder.Worktree))
 		{
@@ -128,7 +129,9 @@ public sealed partial class Gate(
 		IReadOnlyList<string> protectedFiles = read?.TrustedProtectedFiles(intake.Value?.ProtectedFiles ?? []) ?? [];
 		GateJob job = new(
 			intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles);
-		Outcome<GateResult> judged = await JudgeAsync(folder.Worktree, baseline, job, cancellationToken).ConfigureAwait(false);
+		string? intakeId = folder.IntakeFingerprint();
+		Outcome<GateResult> judged = await JudgeAsync(folder.Worktree, baseline, job, lastChecks, cancellationToken)
+			.ConfigureAwait(false);
 		if (judged.Value is not GateResult result)
 		{
 			return Outcome<GateRun>.Fail(judged.ErrorCode ?? "Gate.Unknown", judged.Message ?? string.Empty);
@@ -140,12 +143,22 @@ public sealed partial class Gate(
 			&& !await GoAheadCoversAsync(folder, result.Head, protectedFiles, cancellationToken).ConfigureAwait(false);
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
-				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held),
+				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held, result.Main, merge, intakeId,
+				result.ChecksFrom),
 			result.Log,
 			folder.ReadChecksSummary());
 		GateRun run = new(
-			issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null, held);
-		if (!push || !result.Passed || held)
+			issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null, held,
+			result.ChecksFrom);
+		return held
+			? Outcome<GateRun>.Ok(run)
+			: await PushIfAskedAsync(folder, run, push, cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task<Outcome<GateRun>> PushIfAskedAsync(
+		JobFolder folder, GateRun run, bool push, CancellationToken cancellationToken)
+	{
+		if (!push || !run.Passed)
 		{
 			return Outcome<GateRun>.Ok(run);
 		}
@@ -155,6 +168,23 @@ public sealed partial class Gate(
 			? run with { Pushed = true }
 			: run with { ErrorCode = pushed.ErrorCode, Message = pushed.Message });
 	}
+
+	// The checks' run behind the last report, when the checks would now run on what they ran on: it passed, held
+	// nothing and listed no protected change, with checks at least as thorough, by the same intake.json. JudgeAsync
+	// reuses it only at the same head and GitHub main, and judges every other rule afresh, since gate.json is in a
+	// folder agents write: a forged report can skip checks.sh, never the protected paths or a push's hold.
+	private static ChecksRun? LastPassingChecks(JobFolder folder, bool merge)
+	{
+		return folder.ReadGate().Value is { Passed: true, Held: false, Main: string main, ProtectedChanged.Count: 0 } last
+			&& (!merge || last.Merge)
+			&& last.Intake == folder.IntakeFingerprint()
+			&& File.Exists(folder.GateLogPath)
+				? new ChecksRun(last.Head, main, last.ChecksFrom ?? last.At, File.ReadAllText(folder.GateLogPath))
+				: null;
+	}
+
+	// A passing run of the checks at a head against a GitHub main, and its log.
+	private sealed record ChecksRun(string Head, string Main, DateTimeOffset At, string Log);
 
 	/// <summary>
 	///   Pushes a held job once a person gave it the go-ahead, as it is and without judging it again: the commit the Gate
@@ -262,7 +292,7 @@ public sealed partial class Gate(
 
 	// Judges the committed state of the worktree.
 	private async Task<Outcome<GateResult>> JudgeAsync(
-		string worktree, TestBaseline? baseline, GateJob job, CancellationToken cancellationToken)
+		string worktree, TestBaseline? baseline, GateJob job, ChecksRun? lastChecks, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(job);
 		JobKind? kind = job.Kind;
@@ -331,8 +361,12 @@ public sealed partial class Gate(
 			failures.Add(notTestFirst);
 		}
 
+		// A passing run at this head against this main gives what a new one would, so only checks.sh is skipped.
+		ChecksRun? reused = lastChecks?.Head == branch.Head && lastChecks.Main == main.Commit ? lastChecks : null;
 		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
-		CommandResult checkRun = await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false);
+		CommandResult checkRun = reused is null
+			? await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false)
+			: new CommandResult(0, reused.Log, string.Empty);
 		// One planted while the checks ran was read by them, so the run can't be judged.
 		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, main.RootBlobs, cancellationToken)
 				.ConfigureAwait(false) is { Count: > 0 } after)
@@ -363,7 +397,8 @@ public sealed partial class Gate(
 		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve.
 		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanPaths, changed.Select(file => file.Path));
 		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], changed.Select(file => file.Path));
-		return Outcome<GateResult>.Ok(new GateResult(branch.Head, failures, log, tests, forPerson, protectedChanged, seen));
+		return Outcome<GateResult>.Ok(new GateResult(
+			branch.Head, failures, log, tests, forPerson, protectedChanged, seen, main.Commit, reused?.At));
 	}
 
 	private async Task<Outcome<TestBaseline>> CountMainAsync(CancellationToken cancellationToken)

@@ -56,15 +56,22 @@
   writes `gate.json` and `gate.log` to `factory/jobs/<issue>/`, with `gate.md`, a copy of the run's
   `TestResults/summary.md`, whenever the checks wrote one. It deletes an earlier `gate.json` and `gate.md` first, and
   keeps a copy of each run's three files in `gates/<k>/`, numbered from 1, so a later run never hides an earlier
-  failure. Only `job.cs` moves a job. It also fails a branch whose first change to code comes before a commit to tests,
-  that leaves a changed code file under 80% line coverage, or that runs fewer tests than `main` did where the branch
-  starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). It fails a committed `*.received.*` snapshot, and
-  a changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the branch adds that's
-  over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file, line and width; lines already on `main`
-  don't count, nor do lines in the files `factory/workshop.json`'s `owned` lists (`OwnedFiles.ForRepository`, read
-  from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its last step, so the Gate's rule
-  is a backstop for a branch pushed past the Checks. A protected or human path that starts with `**/` matches the
-  root's file too, as in a `.gitignore`.
+  failure. It doesn't run `checks.sh` again when the last `gate.json` passed, held nothing and listed no
+  `protectedChanged`, at the worktree's clean head, against the same GitHub `main` (`main`) and the same `intake.json`
+  bytes (`intake`, their SHA-256), with `--merge` only after a `--merge` run (`merge`): it takes that run's `gate.log`
+  as the checks' output, judges every other rule afresh, writes `checksFrom`, and prints `REUSED <issue> checks from
+  <when>` after `PASS`. Agents can write `gate.json` and `gate.log`, as they can the gate's own code: a forged pair can
+  skip `checks.sh`, which CI runs again, and with a planted coverage report the test-count and coverage rules, which CI
+  doesn't, leaving those to the reviewers; never the protected paths' rules or a push's hold. Deleting `gate.json`
+  forces the checks. Only `job.cs` moves a job. It also fails a branch whose first change to code comes before a commit
+  to tests, that leaves a changed code file under 80% line coverage, or that runs fewer tests than `main` did where the
+  branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). It fails a committed `*.received.*`
+  snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the
+  branch adds that's over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file, line and width; lines
+  already on `main` don't count, nor do lines in the files `factory/workshop.json`'s `owned` lists
+  (`OwnedFiles.ForRepository`, read from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its
+  last step, so the Gate's rule is a backstop for a branch pushed past the Checks. A protected or human path that starts
+  with `**/` matches the root's file too, as in a `.gitignore`.
   Before judging a job or counting the baseline, it checks the local `origin/main` against `main` on GitHub
   (`GitHubOriginCheck`), with `gh api` and the `repository` `factory/config.json` names, never `.git/config`'s remote.
   It asks only when the person's `WORKSHOP_TRUSTED_REPOSITORIES`, owner/name entries separated by spaces or
