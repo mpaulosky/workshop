@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Globalization;
+using System.Text.Json;
 
 namespace Workshop.Issues;
 
@@ -176,5 +177,69 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			["api", "-X", "PUT", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/pulls/{number}/merge"),
 				"-f", "merge_method=squash", "-f", $"sha={sha}"],
 			cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<int>> CreateDraftAsync(
+		string branch, string title, string body, CancellationToken cancellationToken)
+	{
+		// With -i gh prints GitHub's status line and headers first, even on a failure: a 5xx with an empty body
+		// otherwise leaves only "unexpected end of JSON input", which hides the status.
+		CommandResult result = await gh.RunAsync(
+			["api", "-i", "-X", "POST", "repos/{owner}/{repo}/pulls", "-f", $"title={title}", "-f", $"head={branch}",
+				"-f", "base=main", "-F", "draft=true", "-f", $"body={body}"],
+			cancellationToken).ConfigureAwait(false);
+		(string? status, string answer) = SplitResponse(result.Output);
+		if (result.ExitCode != 0)
+		{
+			if (status is null)
+			{
+				return GhCalls.Failed<int>(result);
+			}
+
+			string code = status.StartsWith('5', StringComparison.Ordinal) ? "GitHub.ServerError" : "GitHub.Failed";
+			return Outcome<int>.Fail(code, $"GitHub answered HTTP {status}: {result.Error.Trim()}".TrimEnd(' ', ':'));
+		}
+
+		try
+		{
+			return JsonSerializer.Deserialize(answer, WorkshopJson.Default.GitHubCreatedPull) is GitHubCreatedPull created
+				&& created.Number > 0
+				? Outcome<int>.Ok(created.Number)
+				: Outcome<int>.Fail("GitHub.BadResponse", "GitHub named no number for the new pull request.");
+		}
+		catch (JsonException exception)
+		{
+			return Outcome<int>.Fail("GitHub.BadResponse", exception.Message);
+		}
+	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<bool>> SetMilestoneAsync(int number, int milestone, CancellationToken cancellationToken)
+	{
+		// A pull request is an issue to GitHub, and only the issues endpoint sets its milestone.
+		return await GhCalls.RunAsync(
+			gh,
+			["api", "-X", "PATCH", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/issues/{number}"),
+				"-F", string.Create(CultureInfo.InvariantCulture, $"milestone={milestone}")],
+			cancellationToken).ConfigureAwait(false);
+	}
+
+	// Splits gh api -i's output into the status after "HTTP/<version> ", such as "500 Internal Server Error", and the
+	// body after the headers' blank line. Output that doesn't start with a status line has none.
+	private static (string? Status, string Body) SplitResponse(string output)
+	{
+		string text = output.Replace("\r\n", "\n", StringComparison.Ordinal);
+		if (!text.StartsWith("HTTP/", StringComparison.Ordinal))
+		{
+			return (null, text);
+		}
+
+		int lineEnd = text.IndexOf('\n', StringComparison.Ordinal);
+		string statusLine = lineEnd < 0 ? text : text[..lineEnd];
+		int space = statusLine.IndexOf(' ', StringComparison.Ordinal);
+		string? status = space < 0 ? null : statusLine[(space + 1)..].Trim();
+		int blank = text.IndexOf("\n\n", StringComparison.Ordinal);
+		return (status, blank < 0 ? string.Empty : text[(blank + 2)..]);
 	}
 }

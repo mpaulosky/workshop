@@ -41,6 +41,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		       job next
 		       job merge <issue>
 		       job sync
+		       job pr <issue> --title <title> --body-file <file>
 		       job answer <issue> <role>    (the answer on stdin; role: intake, approver, code, security, ux, ui)
 		""";
 
@@ -94,6 +95,9 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 						number, role, await (input ?? Console.In).ReadToEndAsync(cancellationToken).ConfigureAwait(false)),
 					file => $"SAVED {file}"),
 			["sync"] => PrintSync(await pipeline.SyncAsync(cancellationToken).ConfigureAwait(false)),
+			["pr", string issue, "--title", string title, "--body-file", string bodyFile]
+				when TryParseIssue(issue, out int number) =>
+				await OpenPullRequestAsync(number, title, bodyFile, cancellationToken).ConfigureAwait(false),
 			_ => PrintUsage(),
 		};
 	}
@@ -120,6 +124,25 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		return Print(
 			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict, goAhead).ConfigureAwait(false),
 			_ => null);
+	}
+
+	private async Task<int> OpenPullRequestAsync(
+		int issue, string title, string bodyFile, CancellationToken cancellationToken)
+	{
+		string body;
+		try
+		{
+			body = await File.ReadAllTextAsync(bodyFile, cancellationToken).ConfigureAwait(false);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+		{
+			return Refuse("Job.BodyUnreadable", exception.Message);
+		}
+
+		return Print(
+			await pipeline.OpenPullRequestAsync(issue, title, body, cancellationToken).ConfigureAwait(false),
+			pull => string.Create(
+				CultureInfo.InvariantCulture, $"{(pull.Created ? "OPENED" : "EXISTS")} {pull.Number}"));
 	}
 
 	private static string? ListLines(IReadOnlyList<Job> jobs)
