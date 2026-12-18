@@ -57,6 +57,32 @@ public sealed class JobReportTests
 		report.Should().Contain("| 2026-12-06 14:30 | Approve | 10 min | merged | 2 | Squash-merged PR #57 |");
 	}
 
+	[Theory]
+	[InlineData(JobStage.Review, JobStage.Escalated, false, "escalated to a person")]
+	[InlineData(JobStage.Escalated, JobStage.Rejected, false, "rejected")]
+	[InlineData(JobStage.Intake, JobStage.NeedsInfo, false, "asked for more information")]
+	[InlineData(JobStage.Approve, JobStage.Merged, false, "merged")]
+	[InlineData(JobStage.Build, JobStage.Delivered, false, "delivered")]
+	[InlineData(JobStage.NeedsInfo, JobStage.Intake, false, "answered")]
+	[InlineData(JobStage.Escalated, JobStage.Approve, false, "go-ahead from a person")]
+	[InlineData(JobStage.Escalated, JobStage.Build, false, "sent back to Build by a person")]
+	[InlineData(JobStage.Approve, JobStage.Build, true, "sent back: conflicts with main")]
+	[InlineData(JobStage.Gate, JobStage.Build, false, "sent back to Build")]
+	[InlineData(JobStage.Review, JobStage.Build, false, "sent back to Build")]
+	[InlineData(JobStage.Approve, JobStage.Build, false, "sent back to Build")]
+	[InlineData(JobStage.Spec, JobStage.Build, false, "passed")]
+	public void Write_Move_SaysHowTheStepCameOut(JobStage from, JobStage to, bool conflict, string outcome)
+	{
+		// Arrange
+		Job job = new(42, "Add a thing", to, 1, [new JobEvent(from, to, Otlp.At(10), null, Conflict: conflict)]);
+
+		// Act
+		string report = JobReport.Write(job, Activity(), null);
+
+		// Assert
+		report.Should().Contain($"| 2026-12-06 12:10 | {from} | — | {outcome} |");
+	}
+
 	[Fact]
 	public void Write_ActiveJob_ShowsTheStepItIsOnAndNoPullRequestYet()
 	{

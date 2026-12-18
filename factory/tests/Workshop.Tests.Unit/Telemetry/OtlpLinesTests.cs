@@ -62,6 +62,7 @@ public sealed class OtlpLinesTests
 		// Arrange
 		string line = Otlp.Logs(
 			Otlp.AgentResult("toolu_1", "#42 reviewer-code", 5),
+			Otlp.AgentResult("toolu_2", "#42 builder round 1", 5, session: "another-session"),
 			Otlp.Log("claude_code.tool_result", 6, ("session.id", Otlp.Session), ("tool_name", "Bash")),
 			Otlp.Log("claude_code.api_request", 7, ("session.id", Otlp.Session)));
 

@@ -98,7 +98,32 @@ public sealed class TelemetryCli(
 		}
 		IEnumerable<string> lines = Directory.EnumerateFiles(folder, "*.jsonl")
 			.Order(StringComparer.Ordinal)
-			.SelectMany(File.ReadLines);
+			.SelectMany(ReadShared);
 		return OtlpLines.Read(lines, sessions);
+	}
+
+	// The collector may be writing the newest file, or rotating it away, while this reads: open it so the writer can
+	// go on, and leave out a file that can't be opened, saying so, rather than failing the report.
+	private IEnumerable<string> ReadShared(string path)
+	{
+		using StreamReader? reader = Open(path);
+		while (reader?.ReadLine() is string line)
+		{
+			yield return line;
+		}
+	}
+
+	private StreamReader? Open(string path)
+	{
+		try
+		{
+			return new StreamReader(
+				new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			error.WriteLine($"SKIPPED {path}: {exception.Message}");
+			return null;
+		}
 	}
 }

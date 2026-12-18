@@ -99,12 +99,7 @@ public static partial class JobReport
 		Line(report, "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
 		foreach (AgentActivity run in agents)
 		{
-			string outcome = run.Succeeded switch
-			{
-				true => "finished",
-				false => "failed",
-				null => "unknown",
-			};
+			string outcome = Said(run.Succeeded, "finished");
 			CultureInfo invariant = CultureInfo.InvariantCulture;
 			Row(
 				report,
@@ -139,12 +134,7 @@ public static partial class JobReport
 		Line(report, "| --- | --- | --- | --- |");
 		foreach (ScriptActivity call in scripts)
 		{
-			string outcome = call.Succeeded switch
-			{
-				true => "passed",
-				false => "failed",
-				null => "unknown",
-			};
+			string outcome = Said(call.Succeeded, "passed");
 			Line(report, $"| {When(call.Start)} | `{call.Call.Replace('`', '\'')}` | {Duration(call.Took)} | {outcome} |");
 		}
 
@@ -194,6 +184,16 @@ public static partial class JobReport
 	private static string Cell(string? text)
 	{
 		return (text ?? string.Empty).ReplaceLineEndings(" ").Replace("|", "\\|", StringComparison.Ordinal);
+	}
+
+	private static string Said(bool? succeeded, string success)
+	{
+		return succeeded switch
+		{
+			true => success,
+			false => "failed",
+			null => "unknown",
+		};
 	}
 
 	private static string Money(decimal usd)
