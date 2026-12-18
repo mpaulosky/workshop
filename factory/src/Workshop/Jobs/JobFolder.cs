@@ -21,7 +21,8 @@ namespace Workshop.Jobs;
 /// <summary>
 ///   One job's folder, <c>factory/jobs/&lt;issue&gt;/</c>, and its worktree. It knows each file's name and schema: a file
 ///   the scripts read back is read typed, and comes back as <c>JobFile.Missing</c> or <c>JobFile.Unreadable</c>, naming
-///   it, when it isn't there or isn't what it should be. <c>spec.md</c>, the logs and the shots are paths only.
+///   it, when it isn't there or isn't what it should be. <c>spec.md</c> and <c>build.md</c> are read as text, and the
+///   logs and the shots are paths only.
 /// </summary>
 public sealed class JobFolder
 {
@@ -251,6 +252,17 @@ public sealed class JobFolder
 	{
 		string notes = System.IO.Path.Combine(Path, "build.md");
 		return File.Exists(notes) ? File.ReadAllText(notes) : null;
+	}
+
+	/// <summary>
+	///   Reads the job's spec, <c>spec.md</c> in its folder, whose criteria the Gate holds the <c>## Fails if</c> table
+	///   to.
+	/// </summary>
+	/// <returns>The spec, or <see langword="null" /> when the job has none.</returns>
+	public string? ReadSpec()
+	{
+		string spec = System.IO.Path.Combine(Path, "spec.md");
+		return File.Exists(spec) ? File.ReadAllText(spec) : null;
 	}
 
 	/// <summary>

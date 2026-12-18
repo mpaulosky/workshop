@@ -84,12 +84,18 @@
   `*.received.*` snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`. It fails, with
   `Gate.UnprovenCriterion`, the rows of the `## Fails if` table in the job's `build.md` (`FailsIfTable`, read through
   `JobFolder.ReadBuildNotes`) whose Failed is `0`, naming each criterion and mutation, and each row it can't read,
-  whatever the checks did; a `build.md` without the table, or none, passes. It fails a `.cs` or
-  `.razor` line the branch adds that's over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file,
-  line and width; lines already on `main` don't count, nor do lines in the files `factory/workshop.json`'s `owned` lists
-  (`OwnedFiles.ForRepository`, read from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its
-  last step, so the Gate's rule is a backstop for a branch pushed past the Checks. A protected or human path that starts
-  with `**/` matches the root's file too, as in a `.gitignore`.
+  whatever the checks did, cutting each cell or line it echoes to 80 characters and listing the criteria it names as
+  the failure's `criteria` in `gate.json`, which `/workshop` reads instead of the message. On a Workshop job whose
+  `spec.md` (`JobFolder.ReadSpec`) names a test for a criterion under `## Acceptance criteria`, it fails a `build.md`
+  without the table, or none, with `Gate.NoFailsIfTable`, and a table without a row for such a criterion with
+  `Gate.NoFailsIfRow`, counting every criterion but one whose `Test:` line says `unproven by the tests this job may
+  touch`; one with no `spec.md`, none listing an unindented numbered criterion there outside fenced blocks, or a fenced
+  block that never closes, fails with `Gate.UnreadableSpec`, which `/workshop` escalates. A manual job's `build.md`
+  passes without the table. It fails a `.cs` or `.razor` line the branch adds that's over 120 columns, a tab counting as
+  2, with `Gate.LongLine` naming each file, line and width; lines already on `main` don't count, nor do lines in the
+  files `factory/workshop.json`'s `owned` lists (`OwnedFiles.ForRepository`, read from the checkout `gate.cs` runs in).
+  `checks.sh` fails the same lines first, as its last step, so the Gate's rule is a backstop for a branch pushed past
+  the Checks. A protected or human path that starts with `**/` matches the root's file too, as in a `.gitignore`.
   Before judging a job or counting the baseline, it checks the local `origin/main` against `main` on GitHub
   (`GitHubOriginCheck`), with `gh api` and the `repository` `factory/config.json` names, never `.git/config`'s remote.
   It asks only when the person's `WORKSHOP_TRUSTED_REPOSITORIES`, owner/name entries separated by spaces or
