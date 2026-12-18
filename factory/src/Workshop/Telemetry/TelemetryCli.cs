@@ -52,8 +52,8 @@ public sealed class TelemetryCli(
 			return BadArguments;
 		}
 
-		JobFolder folder = new JobFolders(repositoryRoot).For(issue);
-		Outcome<Job> read = folder.ReadJob();
+		JobFolders folders = new(repositoryRoot);
+		Outcome<Job> read = folders.For(issue).ReadJob();
 		if (read.Value is not Job job)
 		{
 			await error.WriteLineAsync($"{read.ErrorCode}: {read.Message}".AsMemory(), cancellationToken)
@@ -77,13 +77,15 @@ public sealed class TelemetryCli(
 			activity = JobActivity.Collect(job, Read(telemetryFolder));
 		}
 
-		await File.WriteAllTextAsync(folder.ReportPath, JobReport.Write(job, activity, noTelemetry), cancellationToken)
+		string path = folders.ReportPath(issue);
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!); // The path always has a folder: docs/reports.
+		await File.WriteAllTextAsync(path, JobReport.Write(job, activity, noTelemetry), cancellationToken)
 			.ConfigureAwait(false);
 		int agents = activity?.Agents.Count ?? 0;
 		int scripts = activity?.Scripts.Count ?? 0;
 		string done = string.Create(
 			CultureInfo.InvariantCulture,
-			$"REPORT {issue} {folder.ReportPath} ({agents} agent runs, {scripts} script calls)");
+			$"REPORT {issue} {path} ({agents} agent runs, {scripts} script calls)");
 		await output.WriteLineAsync(done.AsMemory(), cancellationToken).ConfigureAwait(false);
 		return Done;
 	}

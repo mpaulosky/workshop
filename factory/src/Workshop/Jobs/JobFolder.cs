@@ -66,11 +66,6 @@ public sealed class JobFolder
 	/// </summary>
 	public string GateSummaryPath => System.IO.Path.Combine(Path, "gate.md");
 
-	/// <summary>
-	///   Gets the path of the readable report <c>telemetry.cs</c> writes.
-	/// </summary>
-	public string ReportPath => System.IO.Path.Combine(Path, "report.md");
-
 	private string JobPath => System.IO.Path.Combine(Path, "job.json");
 
 	private string IntakePath => System.IO.Path.Combine(Path, "intake.json");

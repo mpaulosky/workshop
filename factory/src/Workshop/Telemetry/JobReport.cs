@@ -43,13 +43,13 @@ public static partial class JobReport
 		Steps(report, job);
 		if (activity is null)
 		{
-			Line(report, $"No session data: {noTelemetry}");
-			return report.ToString();
+			Wrap(report, $"No session data: {noTelemetry}");
+			return Ended(report);
 		}
 
 		Agents(report, activity.Agents);
 		Scripts(report, activity.Scripts);
-		return report.ToString();
+		return Ended(report);
 	}
 
 	private static string PullRequest(Job job)
@@ -77,7 +77,7 @@ public static partial class JobReport
 		if (job.IsActive || job.Stage is JobStage.Intake or JobStage.NeedsInfo)
 		{
 			string since = started is DateTimeOffset at ? "since " + When(at) : None;
-			Line(report, $"| {None} | {job.Stage} | {since} | in progress | {job.Round} |  |");
+			Line(report, $"| {None} | {job.Stage} | {since} | in progress | {job.Round} | {None} |");
 		}
 
 		Line(report);
@@ -180,10 +180,17 @@ public static partial class JobReport
 		return at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 	}
 
-	// Text in a table cell: one line, with its pipes escaped.
+	// Text in a table cell: one line, with its pipes escaped, and a dash for none, since the lint refuses an empty cell.
 	private static string Cell(string? text)
 	{
-		return (text ?? string.Empty).ReplaceLineEndings(" ").Replace("|", "\\|", StringComparison.Ordinal);
+		string cell = (text ?? string.Empty).ReplaceLineEndings(" ").Replace("|", "\\|", StringComparison.Ordinal).Trim();
+		return cell.Length > 0 ? cell : None;
+	}
+
+	// The file ends with one line ending, as the lint asks, not the blank line each section leaves after it.
+	private static string Ended(StringBuilder report)
+	{
+		return report.ToString().TrimEnd('\n') + "\n";
 	}
 
 	private static string Said(bool? succeeded, string success)
@@ -204,6 +211,24 @@ public static partial class JobReport
 	private static void Row(StringBuilder report, params string[] cells)
 	{
 		Line(report, "| " + string.Join(" | ", cells) + " |");
+	}
+
+	// Prose kept within Markdown's 120 columns, broken between words; tables may run longer.
+	private static void Wrap(StringBuilder report, string text)
+	{
+		StringBuilder line = new();
+		foreach (string word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+		{
+			if (line.Length > 0 && line.Length + 1 + word.Length > 120)
+			{
+				Line(report, line.ToString());
+				line.Clear();
+			}
+
+			line.Append(line.Length > 0 ? " " : string.Empty).Append(word);
+		}
+
+		Line(report, line.ToString());
 	}
 
 	private static void Line(StringBuilder report, string text = "")

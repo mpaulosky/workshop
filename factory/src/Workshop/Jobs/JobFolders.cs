@@ -44,6 +44,21 @@ public sealed class JobFolders(string repositoryRoot)
 	public string DashboardPath => Path.Combine(Root, "dashboard.html");
 
 	/// <summary>
+	///   Gets the path of the readable report <c>telemetry.cs</c> writes for <paramref name="issue" />:
+	///   <c>docs/reports/issue-&lt;issue&gt;.md</c>, beside the repository's other documents rather than in the job's
+	///   folder, which git ignores.
+	/// </summary>
+	/// <param name="issue">The issue number.</param>
+	/// <returns>Its path.</returns>
+	public string ReportPath(int issue)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(issue);
+		return Path.Combine(
+			RepositoryRoot, "docs", "reports",
+			"issue-" + issue.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".md");
+	}
+
+	/// <summary>
 	///   Gets the folder of the job for <paramref name="issue" />, whether or not it exists yet.
 	/// </summary>
 	/// <param name="issue">The issue number.</param>

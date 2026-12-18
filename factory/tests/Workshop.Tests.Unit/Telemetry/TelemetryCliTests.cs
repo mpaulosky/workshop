@@ -29,7 +29,7 @@ public sealed class TelemetryCliTests : IDisposable
 		_telemetry.Dispose();
 	}
 
-	private string ReportPath => Path.Combine(_root.Path, "factory", "jobs", "42", "report.md");
+	private string ReportPath => Path.Combine(_root.Path, "docs", "reports", "issue-42.md");
 
 	[Fact]
 	public async Task RunAsync_JobWithTelemetry_WritesTheReportFromThisRepositorysSessionsOnly()
@@ -79,6 +79,7 @@ public sealed class TelemetryCliTests : IDisposable
 		exitCode.Should().Be(0);
 		string report = await File.ReadAllTextAsync(ReportPath, TestContext.Current.CancellationToken);
 		report.Should().Contain("| Intake |").And.Contain(reason);
+		report.Split('\n').Where(line => line is not ['|', ..]).Should().OnlyContain(line => line.Length <= 120);
 	}
 
 	[Fact]

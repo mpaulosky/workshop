@@ -51,7 +51,7 @@ public sealed class JobReportTests
 		// Assert
 		report.Should().Contain("| Ended (UTC) | Step | Took | Outcome | Round | Note |");
 		report.Should().Contain("| 2026-12-06 12:10 | Intake | — | passed | 0 | accepted |");
-		report.Should().Contain("| 2026-12-06 13:20 | Build | 1 h 00 min | passed | 1 |  |");
+		report.Should().Contain("| 2026-12-06 13:20 | Build | 1 h 00 min | passed | 1 | — |");
 		report.Should().Contain("| 2026-12-06 13:21 | Gate | 1 min | sent back: conflicts with main | 1 | conflicts |");
 		report.Should().Contain("| 2026-12-06 13:40 | Review | 5 min | sent back to Build | 1 | changes asked |");
 		report.Should().Contain("| 2026-12-06 14:30 | Approve | 10 min | merged | 2 | Squash-merged PR #57 |");
@@ -100,7 +100,7 @@ public sealed class JobReportTests
 
 		// Assert
 		report.Should().Contain("- Pull request: none recorded in the job's history yet\n");
-		report.Should().Contain("| — | Review | since 2026-12-06 12:31 | in progress | 1 |  |");
+		report.Should().Contain("| — | Review | since 2026-12-06 12:31 | in progress | 1 | — |");
 	}
 
 	[Fact]
@@ -139,6 +139,21 @@ public sealed class JobReportTests
 		report.Should().Contain("| 2026-12-06 14:30 | Approve |");
 		report.Should().Contain("No session data: WORKSHOP_TELEMETRY_DIR isn't set.");
 		report.Should().NotContain("| Started (UTC) | Agent |");
+	}
+
+	[Fact]
+	public void Write_AnyJob_PassesTheMarkdownLintsBlankRules()
+	{
+		// Arrange
+		JobActivity activity = new(
+			[new AgentActivity("builder", "#42 builder", 1, Otlp.At(21), TimeSpan.FromMinutes(1), 1, 1, 1, 1m, 1, 0, true)],
+			[new ScriptActivity("gate", "gate.cs -- 42", Otlp.At(79), TimeSpan.FromSeconds(95), true)]);
+
+		// Act
+		string report = JobReport.Write(s_merged, activity, null);
+
+		// Assert
+		report.Should().EndWith(".\n").And.NotContain("\n\n\n").And.NotContain("|  |");
 	}
 
 	private static JobActivity Activity()

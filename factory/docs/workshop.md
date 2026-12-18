@@ -64,7 +64,7 @@ feedback to an escalated job, or files a new issue.
 | Route | `factory/bin/route.cs` | Risk and surfaces to reviewers and models |
 | Cleanup | `factory/bin/clean.cs` | Deletes merged branches and their worktrees, at a run's start, after each merge and at its end |
 | Doctor | `factory/bin/doctor.cs` | Checks what a repository needs beyond its files (config and its `repository` against `origin`, unfilled seeds, hook, baseline, labels, merge settings, `main`'s rules, CodeQL, secrets); `--fix` makes what it can, only adding, but for a `repository` that doesn't name `origin`, which it corrects |
-| Report | `factory/bin/telemetry.cs` | A job's `report.md`: its issue, pull request and steps from `job.json`, and its agent runs and script calls from Claude Code's OpenTelemetry, kept by a collector in `WORKSHOP_TELEMETRY_DIR` |
+| Report | `factory/bin/telemetry.cs` | A job's `docs/reports/issue-<n>.md`: its issue, pull request and steps from `job.json`, and its agent runs and script calls from Claude Code's OpenTelemetry, kept by a collector in `WORKSHOP_TELEMETRY_DIR` |
 | Screenshots | `factory/bin/shoot.cs` | Playwright for .NET; see "Browser" |
 | Checks | `factory/checks.sh` | The repo's checks; the only stack-specific script |
 | Config | `factory/config.json` | Concurrency, rounds, labels, routing, protected paths, human paths, ports, prices |
