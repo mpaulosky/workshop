@@ -69,11 +69,12 @@ Record every `Fails if:` change you make, variants included, as one row of a tab
 | 2 | `GateTests.GateJobAsync_X_Y` | Compare with `> 1` instead of `> 0` | 1 |
 ```
 
-Criterion is the spec's criterion number, Test the test you expected to fail, Mutation the change you made, and Failed
-the number of tests that failed while it was in place. Give a criterion the spec marks `unproven by the tests this job
-may touch` no row. The Gate reads this table: a row with Failed `0` fails the job with `Gate.UnprovenCriterion`, and so
-does a row it can't read. So a gap you couldn't close keeps its row with `0`, and its criterion goes under
-`## Gaps the spec leaves open` too, which sends the job to a person instead of back to you.
+Criterion is the spec's criterion number, Test the test you expected to fail, Mutation the change you made (write a
+`|` in it as `\|`), and Failed the number of tests that failed while it was in place. Give a criterion the spec marks
+`unproven by the tests this job may touch` no row. The Gate reads this table: a row with Failed `0` fails the job with
+`Gate.UnprovenCriterion`, and so does a row it can't read or a heading that's nearly `## Fails if`. So a gap you
+couldn't close keeps its row with `0`, and its criterion goes under `## Gaps the spec leaves open` too, which sends the
+job to a person instead of back to you.
 
 ## A rule the job turns on
 

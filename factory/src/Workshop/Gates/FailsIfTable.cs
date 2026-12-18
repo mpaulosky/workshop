@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Globalization;
+using System.Text;
 
 namespace Workshop.Gates;
 
@@ -39,7 +40,7 @@ public static class FailsIfTable
 
 		List<string> unproven = [];
 		List<GateFailure> unreadable = [];
-		foreach (string row in Rows(notes))
+		foreach (string row in Rows(notes, unreadable))
 		{
 			string[] cells = Cells(row);
 			if (IsHeaderOrSeparator(cells))
@@ -75,9 +76,11 @@ public static class FailsIfTable
 		return failures;
 	}
 
-	// The table rows under the heading, each trimmed, until a heading of level 1 or 2 ends the section.
-	private static IEnumerable<string> Rows(string notes)
+	// The table rows under the heading, each trimmed, until a heading of level 1 or 2 ends the section. A level-2
+	// heading that's nearly the one, such as "## Fails If", fails rather than letting its table go unjudged.
+	private static List<string> Rows(string notes, List<GateFailure> unreadable)
 	{
+		List<string> rows = [];
 		bool inSection = false;
 		foreach (string raw in notes.ReplaceLineEndings("\n").Split('\n'))
 		{
@@ -86,26 +89,56 @@ public static class FailsIfTable
 				|| line is "#" or "##")
 			{
 				inSection = line == Heading;
+				if (!inSection && line.StartsWith("## ", StringComparison.Ordinal)
+					&& line[2..].TrimStart().StartsWith("fails if", StringComparison.OrdinalIgnoreCase))
+				{
+					unreadable.Add(new GateFailure(
+						Code, $"build.md has a heading the gate can't read as its Fails if table: {line}."));
+				}
+
 				continue;
 			}
 
 			if (inSection && line is ['|', ..])
 			{
-				yield return line;
+				rows.Add(line);
 			}
 		}
+
+		return rows;
 	}
 
-	// A row's cells, without the pipes that open and close it.
+	// A row's cells, without the pipes that open and close it. A pipe written as \| is part of its cell, as in GitHub's
+	// Markdown, so a mutation such as `a \|\| b` stays one cell.
 	private static string[] Cells(string row)
 	{
-		string inner = row[1..];
-		if (inner is [.., '|'])
+		List<string> cells = [];
+		StringBuilder cell = new();
+		for (int i = 1; i < row.Length; i++)
 		{
-			inner = inner[..^1];
+			if (row[i] == '\\' && i + 1 < row.Length && row[i + 1] == '|')
+			{
+				cell.Append('|');
+				i++;
+			}
+			else if (row[i] == '|')
+			{
+				cells.Add(cell.ToString().Trim());
+				cell.Clear();
+			}
+			else
+			{
+				cell.Append(row[i]);
+			}
 		}
 
-		return [.. inner.Split('|').Select(cell => cell.Trim())];
+		// Text after the last pipe is a cell too, when the row doesn't close with one.
+		if (cell.ToString().Trim().Length > 0)
+		{
+			cells.Add(cell.ToString().Trim());
+		}
+
+		return [.. cells];
 	}
 
 	private static bool IsHeaderOrSeparator(string[] cells)
