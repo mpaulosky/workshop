@@ -244,6 +244,16 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
+	///   Reads the builder's notes, <c>build.md</c> in the job's folder, whose <c>## Fails if</c> table the Gate judges.
+	/// </summary>
+	/// <returns>The notes, or <see langword="null" /> when the job has none, as a manual job may not.</returns>
+	public string? ReadBuildNotes()
+	{
+		string notes = System.IO.Path.Combine(Path, "build.md");
+		return File.Exists(notes) ? File.ReadAllText(notes) : null;
+	}
+
+	/// <summary>
 	///   Reads the tests the checks reran and saw pass in the job's worktree, <c>TestResults/flaky.tsv</c>.
 	/// </summary>
 	/// <returns>Each flaky test as <c>Project: Class.Method</c>, or none when the checks listed none.</returns>
