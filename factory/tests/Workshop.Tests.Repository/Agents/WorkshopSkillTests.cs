@@ -435,7 +435,8 @@ public sealed class WorkshopSkillTests
 		gate.Should().Contain("was for it too").And.Contain("\"gate failed again: Gate.ProtectedPath\"");
 	}
 
-	// A criterion only the spec can prove goes to a person instead of spending a Round the builder can't use.
+	// A criterion only the spec can prove goes to a person instead of spending a Round the builder can't use. The
+	// criteria come from the failure's list, since its message copies the builder's text, which may name others.
 	[Fact]
 	public void Body_Gate_UnprovenCriterionTheSpecLeavesOpenEscalatesInsteadOfSendingBack()
 	{
@@ -450,7 +451,9 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		gate.Should().Contain("`Gate.UnprovenCriterion`")
-			.And.Contain("every one of them names criteria (none says a row or heading can't be read")
+			.And.Contain("every one of them lists criteria in its `criteria` in `gate.json`")
+			.And.Contain("never from its message")
+			.And.Contain("(one without, a row or heading the gate can't read, the builder can fix)")
 			.And.Contain("`## Gaps the spec leaves open`")
 			.And.Contain(note)
 			.And.Contain(sendBack);
