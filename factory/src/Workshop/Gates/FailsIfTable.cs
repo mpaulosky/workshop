@@ -15,8 +15,8 @@ namespace Workshop.Gates;
 /// <summary>
 ///   Judges the <c>## Fails if</c> table in a job's <c>build.md</c>: one row per mutation the builder made, as
 ///   <c>| Criterion | Test | Mutation | Failed |</c>, where Failed counts the tests that failed with it in place. A
-///   mutation no test caught leaves its criterion unproven, and so, on a Workshop job, does a criterion the spec names
-///   a test for that the table has no row for.
+///   mutation no test caught leaves its criterion unproven, and so, on a Workshop job, does a criterion the spec
+///   doesn't mark unproven that the table has no row for.
 /// </summary>
 public static class FailsIfTable
 {
@@ -32,7 +32,7 @@ public static class FailsIfTable
 	/// <summary>
 	///   Reads the table under <c>## Fails if</c>, up to the next heading of level 2 or above, and fails each mutation
 	///   that failed no test and each row it can't read. On a Workshop job it also fails a table that's missing, or has
-	///   no row for a criterion, when <c>spec.md</c> names a test for that criterion.
+	///   no row for a criterion <c>spec.md</c> doesn't mark unproven by the tests the job may touch.
 	/// </summary>
 	/// <param name="notes">The text of <c>build.md</c>, or <see langword="null" /> when the job has none.</param>
 	/// <param name="spec">The text of <c>spec.md</c>, or <see langword="null" /> when the job has none.</param>
@@ -42,8 +42,8 @@ public static class FailsIfTable
 	/// <returns>
 	///   One <c>Gate.UnprovenCriterion</c> failure naming every mutation that failed no test, in table order, and one
 	///   more for each row or heading it can't read; one <c>Gate.NoFailsIfTable</c> or <c>Gate.NoFailsIfRow</c> naming
-	///   the criteria the table leaves out; on a Workshop job, <c>Gate.UnreadableSpec</c> when there's no spec, or it
-	///   lists no criterion the gate can read. Each failure about criteria lists them in
+	///   the criteria the table leaves out; on a Workshop job, <c>Gate.UnreadableSpec</c> when there's no spec, it lists
+	///   no criterion the gate can read, or a fenced block in it never closes. Each failure about criteria lists them in
 	///   <see cref="GateFailure.Criteria" />, and each cell or line of the builder's it echoes is cut to 80 characters.
 	/// </returns>
 	public static IReadOnlyList<GateFailure> Judge(string? notes, string? spec, bool manual)
@@ -96,8 +96,8 @@ public static class FailsIfTable
 		return failures;
 	}
 
-	// The failure for the criteria the spec names a test for that the table leaves out, or the table itself. A spec the
-	// gate can't read fails too, so a missing or reworded one can't turn the rule off.
+	// The failure for the criteria the spec doesn't mark unproven that the table leaves out, or the table itself. A spec
+	// the gate can't read fails too, so a missing or reworded one can't turn the rule off.
 	private static GateFailure? Missing(string? spec, List<string>? rows, HashSet<int> recorded)
 	{
 		if (spec is null)
@@ -107,7 +107,16 @@ public static class FailsIfTable
 				"The job has no spec.md, so the gate can't tell which criteria build.md's Fails if table needs rows for.");
 		}
 
-		if (TestedCriteria(spec) is not List<int> tested)
+		List<int>? tested = TestedCriteria(spec, out bool unclosed);
+		if (unclosed)
+		{
+			return new GateFailure(
+				SpecCode,
+				"spec.md has a fenced block that never closes, so the gate can't tell which criteria build.md's Fails if "
+				+ "table needs rows for.");
+		}
+
+		if (tested is null)
 		{
 			return new GateFailure(
 				SpecCode,
@@ -124,7 +133,7 @@ public static class FailsIfTable
 		{
 			return new GateFailure(
 				NoTableCode,
-				$"build.md has no {Heading} table, though spec.md names a test for criteria {string.Join(", ", tested)}: "
+				$"build.md has no {Heading} table, though spec.md's criteria {string.Join(", ", tested)} each need a row: "
 				+ "record each criterion's mutation there.",
 				tested);
 		}
@@ -134,32 +143,38 @@ public static class FailsIfTable
 			? null
 			: new GateFailure(
 				NoRowCode,
-				$"build.md's Fails if table has no row for criteria {string.Join(", ", left)}, though spec.md names a test "
-				+ "for each: record its mutation there.",
+				$"build.md's Fails if table has no row for criteria {string.Join(", ", left)}, which spec.md doesn't mark "
+				+ "unproven: record each one's mutation there.",
 				left);
 	}
 
 	// The numbers of the criteria under the spec's "## Acceptance criteria" that ask for a row, in order, or null when
-	// it lists none. Every criterion asks for one unless a line under it says the tests the job may touch can't prove it,
+	// it lists none. Every criterion asks for one unless its Test: line says the tests the job may touch can't prove it,
 	// so a Test: line written another way still does. Only an unindented "<n>. " starts a criterion, so a numbered
-	// sub-list doesn't, and a fenced block is never read.
-	private static List<int>? TestedCriteria(string spec)
+	// sub-list doesn't, and a fenced block is never read; one that never closes sets unclosed.
+	private static List<int>? TestedCriteria(string spec, out bool unclosed)
 	{
 		SortedDictionary<int, bool> criteria = [];
 		bool inSection = false;
-		bool fenced = false;
+		(char Mark, int Length)? fence = null;
 		int? criterion = null;
 		foreach (string raw in spec.ReplaceLineEndings("\n").Split('\n'))
 		{
 			string line = raw.Trim();
-			if (line.StartsWith("```", StringComparison.Ordinal) || line.StartsWith("~~~", StringComparison.Ordinal))
+			if (fence is (char mark, int length))
 			{
-				fenced = !fenced;
+				// Only a line of the same mark, at least as long, closes it, as in CommonMark.
+				if (line.Length >= length && line.All(c => c == mark))
+				{
+					fence = null;
+				}
+
 				continue;
 			}
 
-			if (fenced)
+			if (Fence(line) is (char, int) opened)
 			{
+				fence = opened;
 				continue;
 			}
 
@@ -181,13 +196,39 @@ public static class FailsIfTable
 				criterion = number;
 				criteria.TryAdd(number, true);
 			}
-			else if (criterion is int current && line.Contains(Unproven, StringComparison.OrdinalIgnoreCase))
+			else if (criterion is int current && IsUnprovenTestLine(line))
 			{
 				criteria[current] = false;
 			}
 		}
 
+		unclosed = fence is not null;
 		return criteria.Count == 0 ? null : [.. criteria.Where(pair => pair.Value).Select(pair => pair.Key)];
+	}
+
+	// The mark and length of the fence a line opens: three or more backticks or tildes, where a backtick fence's info
+	// string holds no backtick, so a line starting with inline code opens none.
+	private static (char Mark, int Length)? Fence(string line)
+	{
+		if (line is not ['`' or '~', ..])
+		{
+			return null;
+		}
+
+		char mark = line[0];
+		int length = line.TakeWhile(c => c == mark).Count();
+		return length < 3 || (mark == '`' && line[length..].Contains('`', StringComparison.Ordinal))
+			? null
+			: (mark, length);
+	}
+
+	// Whether a line is a criterion's Test: line, as a list item or in bold or not, saying the job's tests can't prove
+	// it.
+	private static bool IsUnprovenTestLine(string line)
+	{
+		string test = line.TrimStart('-', '+', '*', ' ');
+		return test.StartsWith("Test:", StringComparison.OrdinalIgnoreCase)
+			&& test[5..].TrimStart('*', ' ').StartsWith(Unproven, StringComparison.OrdinalIgnoreCase);
 	}
 
 	// The table rows under the heading, each trimmed, until a heading of level 1 or 2 ends the section, or null when
