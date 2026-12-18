@@ -707,6 +707,98 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_MutationsThatFailedNoTest_FailsNamingEachCriterionAndMutation()
+	{
+		// Arrange
+		await BuildNotesAsync(FailsIf(
+			"| 1 | `GateTests.A` | Drop the guard | 2 |",
+			"| 2 | `GateTests.B` | Compare with `> 1` instead of `> 0` | 0 |",
+			"| 4 | `GateTests.C` | Skip the second file | 0 |"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(
+			new GateFailure(
+				"Gate.UnprovenCriterion",
+				"Mutations build.md records as failing no test, so their criteria are unproven: criterion 2: Compare with "
+				+ "`> 1` instead of `> 0`; criterion 4: Skip the second file."));
+		Folder.ReadGate().Value!.Failures.Should().Equal(outcome.Value.Failures);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_EveryMutationFailedATest_PassesWithNoUnprovenCriterion()
+	{
+		// Arrange
+		await BuildNotesAsync(FailsIf(
+			"| 1 | `GateTests.A` | Drop the guard | 1 |",
+			"| 2 | `GateTests.B` | Skip the second file | 3 |"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Failures = Array.Empty<GateFailure>() });
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("# Build notes\n\n## Checks\n\nAll green.\n")]
+	[InlineData(
+		"# Build notes\n\n## Fails if\n\n| Criterion | Test | Mutation | Failed |\n| --- | --- | --- | --- |\n"
+		+ "| 1 | `GateTests.A` | Drop the guard | 1 |\n\n## Gaps the spec leaves open\n\n"
+		+ "| Criterion | Test | Mutation | Failed |\n| --- | --- | --- | --- |\n| 3 | `GateTests.C` | Drop it | 0 |\n")]
+	public async Task GateJobAsync_NoFailsIfTable_FailsNoCriterion(string? notes)
+	{
+		// Arrange
+		if (notes is not null)
+		{
+			await BuildNotesAsync(notes);
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Failures = Array.Empty<GateFailure>() });
+	}
+
+	[Theory]
+	[InlineData("| 2 | T | drop the guard | none |")]
+	[InlineData("| 2 | T | drop the guard |")]
+	[InlineData("| two | T | drop the guard | 0 |")]
+	[InlineData("| 2 | T | drop the guard | -1 |")]
+	public async Task GateJobAsync_UnreadableFailsIfRow_FailsNamingTheRow(string row)
+	{
+		// Arrange
+		await BuildNotesAsync(FailsIf($"  {row}  "));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(
+			new GateFailure("Gate.UnprovenCriterion", $"build.md's Fails if table has a row the gate can't read: {row}."));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChecksFailedAndAMutationFailedNoTest_ReportsBoth()
+	{
+		// Arrange
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, string.Empty, string.Empty));
+		await BuildNotesAsync(FailsIf("| 2 | `GateTests.B` | Drop the guard | 0 |"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Select(failure => failure.Code)
+			.Should().Equal("Gate.ChecksFailed", "Gate.UnprovenCriterion");
+	}
+
+	[Fact]
 	public async Task GateJobAsync_FewerTestsThanMain_FailsAsFewerTests()
 	{
 		// Arrange
@@ -2494,6 +2586,20 @@ public sealed class GateTests : IDisposable
 	{
 		Directory.CreateDirectory(Folder.Path);
 		await File.WriteAllTextAsync(Path.Combine(Folder.Path, "intake.json"), json, TestContext.Current.CancellationToken);
+	}
+
+	// The builder's notes, build.md in the job's folder.
+	private async Task BuildNotesAsync(string notes)
+	{
+		Directory.CreateDirectory(Folder.Path);
+		await File.WriteAllTextAsync(Path.Combine(Folder.Path, "build.md"), notes, TestContext.Current.CancellationToken);
+	}
+
+	// build.md with a Fails if table of these rows, and a section after it the rule must not read.
+	private static string FailsIf(params string[] rows)
+	{
+		return "# Build notes\n\n## Fails if\n\n| Criterion | Test | Mutation | Failed |\n| --- | --- | --- | --- |\n"
+			+ string.Join("\n", rows) + "\n\n## Checks\n\nAll green.\n";
 	}
 
 	// A report and a summary from an earlier run, which a new run must never leave behind.
