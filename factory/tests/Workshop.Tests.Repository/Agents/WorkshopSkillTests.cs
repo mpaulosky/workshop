@@ -450,6 +450,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		gate.Should().Contain("`Gate.UnprovenCriterion`")
+			.And.Contain("every one of them names criteria (none says a row or heading can't be read")
 			.And.Contain("`## Gaps the spec leaves open`")
 			.And.Contain(note)
 			.And.Contain(sendBack);

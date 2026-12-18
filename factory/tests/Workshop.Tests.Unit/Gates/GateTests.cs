@@ -782,6 +782,44 @@ public sealed class GateTests : IDisposable
 			new GateFailure("Gate.UnprovenCriterion", $"build.md's Fails if table has a row the gate can't read: {row}."));
 	}
 
+	[Theory]
+	[InlineData("## Fails If")]
+	[InlineData("## Fails if (round 2)")]
+	[InlineData("##  fails if")]
+	[InlineData("## Fails if:")]
+	public async Task GateJobAsync_HeadingNearlyFailsIf_FailsNamingTheHeading(string heading)
+	{
+		// Arrange
+		await BuildNotesAsync(
+			FailsIf("| 2 | `GateTests.B` | Drop the guard | 0 |").Replace("## Fails if", heading, StringComparison.Ordinal));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(
+			new GateFailure(
+				"Gate.UnprovenCriterion",
+				$"build.md has a heading the gate can't read as its Fails if table: {heading}."));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_MutationWithAnEscapedPipe_ReadsItAsOneCell()
+	{
+		// Arrange
+		await BuildNotesAsync(FailsIf(@"| 2 | `GateTests.B` | Use `a \|\| b` | 0 |"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(
+			new GateFailure(
+				"Gate.UnprovenCriterion",
+				"Mutations build.md records as failing no test, so their criteria are unproven: criterion 2: Use "
+				+ "`a || b`."));
+	}
+
 	[Fact]
 	public async Task GateJobAsync_ChecksFailedAndAMutationFailedNoTest_ReportsBoth()
 	{
