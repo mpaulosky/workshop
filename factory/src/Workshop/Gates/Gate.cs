@@ -1019,13 +1019,14 @@ public sealed partial class Gate(
 		string[] moving =
 		[
 			.. changed.Where(file => file.Status != "D" && MovesCompileItems(worktree, file.Path)).Select(file => file.Path),
-			.. added.Where(path => path.EndsWith(".csproj", StringComparison.Ordinal)
+			.. added.Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
 				&& code.Any(file => IsCSharp(file) && TakesFromBelow(worktree, path, file))),
 		];
 		string[] unmeasured =
 		[
 			.. code.Where(path => IsCSharp(path) && !coverage.ContainsKey(path))
 				.Where(path => moving.Length > 0
+					|| UnderObj(path)
 					|| (ProjectFolder(worktree, path) is var project
 						&& !measured.Contains(project)
 						&& !IsMainsAppHost(worktree, project, added))),
@@ -1056,6 +1057,13 @@ public sealed partial class Gate(
 			: new GateFailure("Gate.LowCoverage", $"Line coverage of these changed files is under 80%: {string.Join(", ", low)}.");
 	}
 
+	// checks.sh's -**/obj/** file filter drops a file under any obj folder from the report, though a project's default
+	// glob leaves out only its own top-level obj, so such a file is never excused.
+	private static bool UnderObj(string path)
+	{
+		return path.Split('/').SkipLast(1).Contains("obj", StringComparer.OrdinalIgnoreCase);
+	}
+
 	// The repository's own AppHost: an AppHost.csproj in the project's folder that the branch didn't add.
 	private static bool IsMainsAppHost(string worktree, string project, HashSet<string> added)
 	{
@@ -1076,11 +1084,13 @@ public sealed partial class Gate(
 	// counts, Sdk ones included: such a branch can't have a declaration-only file excused, a cost kept on purpose.
 	private static bool MovesCompileItems(string worktree, string path)
 	{
-		if (!path.EndsWith(".csproj", StringComparison.Ordinal)
-			&& !path.EndsWith(".proj", StringComparison.Ordinal)
-			&& !path.EndsWith(".projitems", StringComparison.Ordinal)
-			&& !path.EndsWith(".props", StringComparison.Ordinal)
-			&& !path.EndsWith(".targets", StringComparison.Ordinal))
+		// MSBuild reads a project's .user file and a Directory.Build.rsp by itself, and either can set anything.
+		if (ReadUnasked.Any(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)))
+		{
+			return true;
+		}
+
+		if (!BuildFiles.Any(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)))
 		{
 			return false;
 		}
@@ -1098,13 +1108,27 @@ public sealed partial class Gate(
 
 	// What else moves items: turning default items off (EnableDefaultItems, EnableDefaultCompileItems), excluding folders
 	// from them, a task that makes items, and an import, which can bring any of these from a file of any name.
-	private static readonly string[] ItemMovers = ["EnableDefault", "DefaultItemExcludes", "CreateItem", "<Import"];
+	// The properties that import a file without an <Import> (CustomBefore…, CustomAfter…, DirectoryBuild…Path) count too,
+	// as does DefaultExcludesInProjectFolder.
+	private static readonly string[] ItemMovers =
+	[
+		"EnableDefault", "DefaultItemExcludes", "DefaultExcludes", "CreateItem", "<Import", "CustomBefore", "CustomAfter",
+		"DirectoryBuild",
+	];
+
+	// MSBuild files whose text is read for what moves items, and ones it reads by itself, which count whatever they hold.
+	private static readonly string[] BuildFiles = [".csproj", ".proj", ".projitems", ".props", ".targets"];
+
+	private static readonly string[] ReadUnasked = [".user", ".rsp"];
 
 	// A Compile item that adds or removes files, whatever its attributes' order and the names' case, both of which
 	// MSBuild ignores; one with only Update changes the metadata of files the project already has.
 	[GeneratedRegex(
 		@"<Compile\b[^>]*\b(Include|Remove)\s*=", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
 	private static partial Regex MovedCompileItem();
+
+	// A project file's extension in any case, as Windows and MSBuild take it.
+	private static readonly EnumerationOptions ProjectFiles = new() { MatchCasing = MatchCasing.CaseInsensitive };
 
 	// The folder of the nearest project file above a path relative to the worktree, or the path's own folder when there's
 	// none, relative to the worktree with / separators.
@@ -1114,7 +1138,7 @@ public sealed partial class Gate(
 		for (string? candidate = folder; !string.IsNullOrEmpty(candidate); candidate = Path.GetDirectoryName(candidate))
 		{
 			string full = Path.Combine(worktree, candidate);
-			if (Directory.Exists(full) && Directory.EnumerateFiles(full, "*.csproj").Any())
+			if (Directory.Exists(full) && Directory.EnumerateFiles(full, "*.csproj", ProjectFiles).Any())
 			{
 				return candidate.Replace(Path.DirectorySeparatorChar, '/');
 			}
