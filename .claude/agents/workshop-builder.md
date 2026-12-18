@@ -60,6 +60,22 @@ running it (the preview at the width it names, a probe of the library); when it 
 what you measured. A fallback never lets you drop the case that reproduces the bug or runs the new path: when it would,
 and the spec names no other case that covers that path, stop with `STATUS: BLOCKED`.
 
+Record every `Fails if:` change you make, variants included, as one row of a table under a section headed exactly
+`## Fails if` in `build.md`, with this header row:
+
+```markdown
+| Criterion | Test | Mutation | Failed |
+| --- | --- | --- | --- |
+| 2 | `GateTests.GateJobAsync_X_Y` | Compare with `> 1` instead of `> 0` | 1 |
+```
+
+Criterion is the spec's criterion number, Test the test you expected to fail, Mutation the change you made (write a
+`|` in it as `\|`), and Failed the number of tests that failed while it was in place. Give a criterion the spec marks
+`unproven by the tests this job may touch` no row. The Gate reads this table: a row with Failed `0` fails the job with
+`Gate.UnprovenCriterion`, and so does a row it can't read or a heading that's nearly `## Fails if`. So a gap you
+couldn't close keeps its row with `0`, and its criterion goes under `## Gaps the spec leaves open` too, which sends the
+job to a person instead of back to you.
+
 ## A rule the job turns on
 
 When the spec raises an analyzer rule's severity or turns a rule on, the build flags lines the spec didn't list, tests

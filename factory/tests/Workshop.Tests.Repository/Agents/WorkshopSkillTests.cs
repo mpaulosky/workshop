@@ -435,6 +435,28 @@ public sealed class WorkshopSkillTests
 		gate.Should().Contain("was for it too").And.Contain("\"gate failed again: Gate.ProtectedPath\"");
 	}
 
+	// A criterion only the spec can prove goes to a person instead of spending a Round the builder can't use.
+	[Fact]
+	public void Body_Gate_UnprovenCriterionTheSpecLeavesOpenEscalatesInsteadOfSendingBack()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string note =
+			"`job.cs move <n> escalated --note \"gate failed: Gate.UnprovenCriterion, a gap only the spec can close\"`";
+		const string sendBack = "`job.cs move <n> build --note \"gate failed: <codes>\"`";
+
+		// Act
+		string gate = SkillText.Between(skill, "### 5. Gate and push", "### 6. Review");
+
+		// Assert
+		gate.Should().Contain("`Gate.UnprovenCriterion`")
+			.And.Contain("every one of them names criteria (none says a row or heading can't be read")
+			.And.Contain("`## Gaps the spec leaves open`")
+			.And.Contain(note)
+			.And.Contain(sendBack);
+		gate.IndexOf(note, StringComparison.Ordinal).Should().BeLessThan(gate.IndexOf(sendBack, StringComparison.Ordinal));
+	}
+
 	// A person reads a held job's change, with every review, before anything reaches GitHub; the issue gets no diff.
 	[Fact]
 	public void Body_Review_EscalatesAHeldJobForAPerson()
