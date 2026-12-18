@@ -46,7 +46,7 @@ workshop-update.yml  (daily 06:17 UTC, or by hand; owned, so every repository ge
 +  .github/workflows/workshop-update.yml
 ```
 
-The docs (`ADOPTING.md`, `README.md`, `factory/docs/workshop.md`) now describe the workflow, and `RELEASE_PR_PAT` needs **issues: write** as well. The design and plan are in `docs/superpowers/`.
+The docs (`ADOPTING.md`, `README.md`, `factory/docs/workshop.md`) now describe the workflow, and `RELEASE_PR_PAT` needs **issues: write** as well. The design and plan were in `docs/superpowers/`, since removed (#265).
 
 ### Evidence
 
