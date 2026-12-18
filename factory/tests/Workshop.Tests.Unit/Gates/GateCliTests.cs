@@ -45,6 +45,11 @@ public sealed class GateCliTests : IDisposable
 				new FixedTime(FixedTime.Noon), _origin, scripts: _checks),
 			_output,
 			_error);
+		Directory.CreateDirectory(JobFolder);
+		// A Workshop job's spec, whose only criterion asks for no Fails if row.
+		File.WriteAllText(
+			Path.Combine(JobFolder, "spec.md"),
+			"## Acceptance criteria\n\n1. One.\n   Test: unproven by the tests this job may touch\n");
 	}
 
 	// A CLI over a branch that changes factory/ci.yml, a protected file, with its tests first.

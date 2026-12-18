@@ -90,7 +90,8 @@ public sealed partial class Gate(
 	///   Gates a job's worktree and writes the report, <c>gate.log</c> and <c>gate.md</c> to its folder. Every rule runs
 	///   even after one fails, so a builder sees everything to fix in one round. The last run's report is removed first,
 	///   so none outlives a run that couldn't judge the job. Besides the checks, it judges the <c>## Fails if</c> table
-	///   in the job's <c>build.md</c> (<see cref="FailsIfTable" />): a mutation no test caught fails the job.
+	///   in the job's <c>build.md</c> (<see cref="FailsIfTable" />): a mutation no test caught fails the job, and so, on
+	///   a Workshop job, does a table that leaves out a criterion its <c>spec.md</c> names a test for.
 	/// </summary>
 	/// <param name="issue">The job's issue number.</param>
 	/// <param name="merge">Whether to run the slow tier too (<c>checks.sh --merge</c>), as before a merge.</param>
@@ -132,7 +133,7 @@ public sealed partial class Gate(
 			intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles);
 		string? intakeId = folder.IntakeFingerprint();
 		Outcome<GateResult> judged = await JudgeAsync(
-				folder.Worktree, baseline, job, lastChecks, folder.ReadBuildNotes(), cancellationToken)
+				folder.Worktree, baseline, job, lastChecks, folder.ReadBuildNotes(), folder.ReadSpec(), cancellationToken)
 			.ConfigureAwait(false);
 		if (judged.Value is not GateResult result)
 		{
@@ -299,6 +300,7 @@ public sealed partial class Gate(
 		GateJob job,
 		ChecksRun? lastChecks,
 		string? buildNotes,
+		string? spec,
 		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(job);
@@ -388,7 +390,7 @@ public sealed partial class Gate(
 
 		// The builder's own record, so it's judged whatever the checks did: a criterion no test proves isn't proven by a
 		// later green run.
-		failures.AddRange(FailsIfTable.Judge(buildNotes));
+		failures.AddRange(FailsIfTable.Judge(buildNotes, spec, job.Manual));
 
 		// Coverage and the test count are read only from a run that passed: a failed build or test run leaves no report
 		// or count worth judging.

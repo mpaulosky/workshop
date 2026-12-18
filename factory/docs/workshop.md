@@ -254,9 +254,14 @@ Every job is built test-first, and the gate and reviewers check that it was.
    is a row of the `## Fails if` table in `build.md` (`| Criterion | Test | Mutation | Failed |`), and the gate fails a
    row whose Failed is `0`, or one it can't read, with `Gate.UnprovenCriterion`, whatever the checks did. When every
    criterion such a failure names is a gap the spec leaves open, `/workshop` escalates the job instead of spending a
-   round on it. A `build.md` without the table, as on a manual job, passes this rule, and a heading that's nearly
-   `## Fails if` fails it. The table is the builder's own record, so the rule catches a gap the builder reported, not
-   one it hid: the code reviewer still checks each criterion's proof.
+   round on it, reading the criteria from the failure's `criteria` list in `gate.json`, not from its message. On a
+   Workshop job, a `build.md` without the table fails with `Gate.NoFailsIfTable`, and a table without a row for a
+   criterion whose `Test:` line the spec doesn't mark unproven with `Gate.NoFailsIfRow`, so a builder can't turn the
+   rule off by leaving the table out, and one whose `spec.md` is missing or lists no criterion the gate can read fails
+   with `Gate.UnreadableSpec`, which `/workshop` escalates, since the builder mustn't rewrite its spec. A manual job's
+   `build.md` without the table passes, and a heading that's nearly `## Fails if` fails it. Each cell or line of the
+   builder's a failure echoes is cut to 80 characters. The table is the builder's own record, so the rule catches a gap
+   the builder reported, not one it hid: the code reviewer still checks each criterion's proof.
 3. The gate checks the commit order: in a `feature`, `change` or `fix` job, a first code change with no test commit
    before it fails the gate.
 4. The gate fails when line coverage of the files the job changed is under 80%. `checks.sh` merges the coverage with

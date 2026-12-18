@@ -54,6 +54,9 @@ public sealed class GateTests : IDisposable
 			new FixedTime(FixedTime.Noon), _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
 			scratchFolder: _scratch.Path);
 		Directory.CreateDirectory(Worktree);
+		// A Workshop job has a spec; this one's only criterion is one the job's tests can't prove, so it asks for no row.
+		Directory.CreateDirectory(Folder.Path);
+		File.WriteAllText(Path.Combine(Folder.Path, "spec.md"), UnprovenSpec);
 		Baseline(new TestBaseline(Base, 10));
 		Git("status", new CommandResult(0, string.Empty, string.Empty));
 		// The main checkout sets no core.hooksPath, so the push runs git's own hooks folder.
@@ -723,8 +726,47 @@ public sealed class GateTests : IDisposable
 			new GateFailure(
 				"Gate.UnprovenCriterion",
 				"Mutations build.md records as failing no test, so their criteria are unproven: criterion 2: Compare with "
-				+ "`> 1` instead of `> 0`; criterion 4: Skip the second file."));
+				+ "`> 1` instead of `> 0`; criterion 4: Skip the second file.",
+				[2, 4]));
 		Folder.ReadGate().Value!.Failures.Should().Equal(outcome.Value.Failures);
+	}
+
+	// Step 5.3 of /workshop reads the criteria from the list, never from the message, which copies the builder's text.
+	[Fact]
+	public async Task GateJobAsync_MutationNamingAnotherCriterion_ListsOnlyTheRowsCriteria()
+	{
+		// Arrange
+		await BuildNotesAsync(FailsIf(
+			"| 2 | `GateTests.B` | Break criterion 3 and criterion 5 too | 0 |",
+			"| 2 | `GateTests.B` | Drop the guard | 0 |",
+			"| 1 | `GateTests.A` | Skip the second file | 0 |"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle().Which.Criteria.Should().Equal(1, 2);
+		Folder.ReadGate().Value!.Failures.Single().Criteria.Should().Equal(1, 2);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_LongBuilderCells_ShortensEachInTheMessage()
+	{
+		// Arrange
+		string mutation = new('m', 200);
+		string row = $"| 2 | {new string('t', 200)} | x | none |";
+		string heading = "## Fails if " + new string('h', 200);
+		await BuildNotesAsync(FailsIf($"| 2 | `GateTests.B` | {mutation} | 0 |", row) + $"\n{heading}\n");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Select(failure => failure.Message).Should().Equal(
+			"Mutations build.md records as failing no test, so their criteria are unproven: criterion 2: "
+			+ new string('m', 79) + "….",
+			"build.md has a heading the gate can't read as its Fails if table: " + heading[..79] + "….",
+			"build.md's Fails if table has a row the gate can't read: " + row[..79] + "….");
 	}
 
 	[Fact]
@@ -817,7 +859,226 @@ public sealed class GateTests : IDisposable
 			new GateFailure(
 				"Gate.UnprovenCriterion",
 				"Mutations build.md records as failing no test, so their criteria are unproven: criterion 2: Use "
-				+ "`a || b`."));
+				+ "`a || b`.",
+				[2]));
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("# Build notes\n\n## Checks\n\nAll green.\n")]
+	public async Task GateJobAsync_WorkshopJobWhoseSpecNamesTestsWithoutAFailsIfTable_FailsNamingTheMissingTable(
+		string? notes)
+	{
+		// Arrange
+		await SpecAsync(Spec);
+		if (notes is not null)
+		{
+			await BuildNotesAsync(notes);
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(
+			new GateFailure(
+				"Gate.NoFailsIfTable",
+				"build.md has no ## Fails if table, though spec.md's criteria 1, 2 each need a row: record each "
+				+ "criterion's mutation there.",
+				[1, 2]));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ManualJobWhoseSpecNamesTestsWithoutAFailsIfTable_Passes()
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		await SpecAsync(Spec);
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Failures = Array.Empty<GateFailure>() });
+	}
+
+	[Fact]
+	public async Task GateJobAsync_FailsIfTableMissingARowForACriterionTheSpecTests_FailsNamingTheCriterion()
+	{
+		// Arrange
+		await SpecAsync(Spec);
+		await BuildNotesAsync(FailsIf("| 2 | `GateTests.B` | Drop the guard | 1 |", "| 4 | `GateTests.D` | Drop it | 1 |"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(
+			new GateFailure(
+				"Gate.NoFailsIfRow",
+				"build.md's Fails if table has no row for criteria 1, which spec.md doesn't mark unproven: record each "
+				+ "one's mutation there.",
+				[1]));
+	}
+
+	// A criterion counts as tested unless its Test: line says the job's tests can't prove it, so a Test: line written
+	// another way still asks for its row, and so does one whose other lines quote the words. Only an unindented number
+	// starts a criterion, and a fenced block is never read, closed only by a fence like the one that opened it.
+	[Theory]
+	[InlineData("   Test: `Workshop.Tests.Unit`, `Workshop.Gates.GateTests`, `GateJobAsync_C_D` (new)",
+		"   **Test:** `GateJobAsync_C_D` (new)")]
+	[InlineData("   Test: `Workshop.Tests.Unit`, `Workshop.Gates.GateTests`, `GateJobAsync_C_D` (new)",
+		"   - Test: `GateJobAsync_C_D` (new)")]
+	[InlineData("   Fails if: drop the guard",
+		"   Fails if: drop the guard\n   ```text\n# Not a heading\n7. Not a criterion\n   ```\n   9. A sub-point")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: mark it unproven by the tests this job may touch")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: drop the guard\n~~~\n## Not a heading\n~~~")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: drop the guard\n```x``` is inline code\n")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: drop the guard\n````markdown\n```\n## Inside\n```\n````")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: drop the guard\n~~~\n```\n## Inside\n~~~")]
+	public async Task GateJobAsync_SpecWrittenLoosely_StillAsksForEachCriterionsRow(string line, string replacement)
+	{
+		// Arrange
+		await SpecAsync(Spec.Replace(line, replacement, StringComparison.Ordinal));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		GateFailure failure = outcome.Value!.Failures.Should().ContainSingle().Which;
+		failure.Code.Should().Be("Gate.NoFailsIfTable");
+		failure.Criteria.Should().Equal(1, 2);
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("## Acceptance Criteria")]
+	[InlineData("## Acceptance criteria (3)")]
+	[InlineData("## Criteria")]
+	public async Task GateJobAsync_WorkshopJobWhoseSpecTheGateCantRead_FailsAsUnreadableSpec(string? heading)
+	{
+		// Arrange
+		if (heading is null)
+		{
+			File.Delete(Path.Combine(Folder.Path, "spec.md"));
+		}
+		else
+		{
+			await SpecAsync(Spec.Replace("## Acceptance criteria", heading, StringComparison.Ordinal));
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(
+			new GateFailure(
+				"Gate.UnreadableSpec",
+				heading is null
+					? "The job has no spec.md, so the gate can't tell which criteria build.md's Fails if table needs rows for."
+					: "spec.md has no numbered criterion under ## Acceptance criteria that the gate can read, so it can't "
+						+ "tell which criteria build.md's Fails if table needs rows for."));
+	}
+
+	// A fence that never closes hides everything after it, criteria included.
+	[Fact]
+	public async Task GateJobAsync_SpecWithAFenceThatNeverCloses_FailsAsUnreadableSpec()
+	{
+		// Arrange
+		await SpecAsync(Spec.Replace(
+			"   Fails if: drop the guard", "   Fails if: drop the guard\n   ```text\n", StringComparison.Ordinal));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(
+			new GateFailure(
+				"Gate.UnreadableSpec",
+				"spec.md has a fenced block that never closes, so the gate can't tell which criteria build.md's Fails if "
+				+ "table needs rows for."));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ManualJobWithoutASpec_Passes()
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		File.Delete(Path.Combine(Folder.Path, "spec.md"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Failures = Array.Empty<GateFailure>() });
+	}
+
+	[Theory]
+	[InlineData(80, 80)]
+	[InlineData(81, 79)]
+	public async Task GateJobAsync_MutationAtTheEchoLimit_EchoesItWholeOrCutsIt(int length, int kept)
+	{
+		// Arrange
+		string mutation = new('m', length);
+		await BuildNotesAsync(FailsIf($"| 2 | `GateTests.B` | {mutation} | 0 |"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Single().Message.Should().Be(
+			"Mutations build.md records as failing no test, so their criteria are unproven: criterion 2: "
+			+ mutation[..kept] + (kept < length ? "…" : string.Empty) + ".");
+	}
+
+	// A character outside the Basic Multilingual Plane is two UTF-16 units, and cutting between them would leave half
+	// of one in gate.json.
+	[Fact]
+	public async Task GateJobAsync_MutationCutInsideASurrogatePair_CutsBeforeThePair()
+	{
+		// Arrange
+		string mutation = new string('m', 78) + "😀" + new string('m', 10);
+		await BuildNotesAsync(FailsIf($"| 2 | `GateTests.B` | {mutation} | 0 |"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Single().Message.Should().Be(
+			"Mutations build.md records as failing no test, so their criteria are unproven: criterion 2: "
+			+ new string('m', 78) + "….");
+	}
+
+	[Theory]
+	[InlineData("   Test: unproven by the tests this job may touch")]
+	[InlineData("   Test: Unproven by the tests this job may touch")]
+	[InlineData("   **Test:** unproven by the tests this job may touch")]
+	[InlineData("   - Test: unproven by the tests this job may touch")]
+	public async Task GateJobAsync_SpecWhoseCriteriaAreAllUnproven_PassesWithoutATable(string test)
+	{
+		// Arrange
+		await SpecAsync(UnprovenSpec.Replace(
+			"   Test: unproven by the tests this job may touch", test, StringComparison.Ordinal));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Failures = Array.Empty<GateFailure>() });
+	}
+
+	[Fact]
+	public async Task GateJobAsync_FailsIfTableWithARowForEveryCriterionTheSpecTests_Passes()
+	{
+		// Arrange
+		await SpecAsync(Spec);
+		await BuildNotesAsync(FailsIf("| 1 | `GateTests.A` | Drop it | 1 |", "| 2 | `GateTests.B` | Drop the guard | 1 |"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Failures = Array.Empty<GateFailure>() });
 	}
 
 	[Fact]
@@ -2631,6 +2892,30 @@ public sealed class GateTests : IDisposable
 	{
 		Directory.CreateDirectory(Folder.Path);
 		await File.WriteAllTextAsync(Path.Combine(Folder.Path, "build.md"), notes, TestContext.Current.CancellationToken);
+	}
+
+	// A spec whose criteria 1 and 2 name a test, 3 is one the job's tests can't prove, and a later section whose
+	// numbered Test: line isn't a criterion.
+	private const string Spec =
+		"# Spec: Gate it (#42)\n\nKind: feature\n\n## Summary\n\n5. Not a criterion.\n   Test: `P`, `C`, `M` (new)\n\n"
+		+ "## Acceptance criteria\n\n"
+		+ "1. One.\n   Test: `Workshop.Tests.Unit`, `Workshop.Gates.GateTests`, `GateJobAsync_A_B` (new)\n"
+		+ "   Fails if: drop the guard\n"
+		+ "2. Two.\n   Test: `Workshop.Tests.Unit`, `Workshop.Gates.GateTests`, `GateJobAsync_C_D` (new)\n"
+		+ "   Fails if: compare with > 1\n"
+		+ "3. Three.\n   Test: unproven by the tests this job may touch\n   Fails if: skip it\n\n"
+		+ "## Files\n\n4. A file.\n   Test: `P`, `C`, `M` (new)\n";
+
+	// A spec whose only criterion the job's tests can't prove.
+	private const string UnprovenSpec =
+		"# Spec: Gate it (#42)\n\n## Acceptance criteria\n\n1. One.\n   Test: unproven by the tests this job may touch\n"
+		+ "   Fails if: drop the guard\n";
+
+	// The job's spec, spec.md in its folder.
+	private async Task SpecAsync(string spec)
+	{
+		Directory.CreateDirectory(Folder.Path);
+		await File.WriteAllTextAsync(Path.Combine(Folder.Path, "spec.md"), spec, TestContext.Current.CancellationToken);
 	}
 
 	// build.md with a Fails if table of these rows, and a section after it the rule must not read.
