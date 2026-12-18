@@ -2,11 +2,13 @@
 # The repository's checks: everything CI would reject, run locally first.
 #
 #   factory/checks.sh          fast tier: lint, restore, build, format, fast test projects
-#   factory/checks.sh --merge  adds the slow tier: the test projects that start the AppHost or drive a browser
+#   factory/checks.sh --merge  adds the slow tier: the test projects that start the AppHost or drive a browser, each
+#                              run stopped after checks.slowTestTimeoutSeconds (1800 by default)
 #   factory/checks.sh --docs   the lints only, for a pull request that changes only release documents
 #   factory/checks.sh --in DIR checks the tree at DIR (a job's worktree) with this copy of the checks
-#   factory/checks.sh --list   restores, then prints the solution and each test project's tier and needs, and runs
-#                              nothing else; a failed restore or a project MSBuild can't read fails it
+#   factory/checks.sh --list   restores, then prints the solution, the slow tier's time limit and each test
+#                              project's tier and needs, and runs nothing else; a failed restore or a project MSBuild
+#                              can't read fails it
 #
 # Nothing here names the repository's projects: they come from its one .slnx at the root, each time it runs, so a
 # project added to the solution is checked without editing this file. A test project is one MSBuild calls one,
@@ -28,6 +30,11 @@
 # from this copy's repository: under --in DIR the width and the owned list are this copy's, never DIR's. It's skipped
 # where origin/main doesn't resolve, as in CI's shallow checkout, where the branch shares no commit with it, as in that
 # checkout after a build fetched origin, and under --docs.
+#
+# Each slow-tier `dotnet test`, a rerun of its failed tests too, runs in its own process group under a time limit:
+# checks.slowTestTimeoutSeconds in this copy's factory/config.json, never DIR's, so a job can't loosen its own, and
+# 1800 seconds without one. Past it the whole group is stopped, and the step fails naming the project, without a
+# rerun. The fast tier has no limit.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
@@ -66,6 +73,25 @@ while (($# > 0)); do
 	esac
 	shift
 done
+
+# The slow tier's time limit, from this copy's config: a whole number of seconds above 0, since 0 can read as no limit.
+slow_limit=1800
+copy_config="$copy_root/factory/config.json"
+if [[ -f "$copy_config" ]]; then
+	if ! command -v jq >/dev/null 2>&1; then
+		echo "checks.sh: missing tool: jq, which reads factory/config.json" >&2
+		exit 1
+	fi
+	configured="$(jq -r '.checks.slowTestTimeoutSeconds // empty' "$copy_config")"
+	if [[ -n "$configured" ]]; then
+		if [[ ! "$configured" =~ ^[1-9][0-9]*$ ]]; then
+			echo "checks.sh: checks.slowTestTimeoutSeconds in factory/config.json must be a whole number of seconds" \
+				"above 0, not '$configured'" >&2
+			exit 1
+		fi
+		slow_limit="$configured"
+	fi
+fi
 
 cd "$tree"
 
@@ -174,6 +200,7 @@ if [[ "$list" == true ]]; then
 	fi
 	printf 'solution\t%s\n' "$solution"
 	printf 'restore\t%s\n' "$(restore_mode)"
+	printf 'slowTestTimeout\t%s\n' "$slow_limit"
 	# The test packages' props come with the restore, so the list is the one a run plans after its own, and a list
 	# without them would leave their projects out: a failed restore fails it.
 	if ! restore >&2; then
@@ -247,6 +274,10 @@ skip() {
 finish() {
 	local code=$?
 	set +e
+	# A limited test run is in its own process group, which an interrupt to the checks doesn't reach.
+	if [[ -n "${limited_group:-}" ]]; then
+		kill -TERM -- "-$limited_group" 2>/dev/null
+	fi
 	if ((code == 0)); then
 		end_step passed
 	elif [[ -n "$current" ]]; then
@@ -420,12 +451,61 @@ for line in "${runs[@]}"; do
 	"$copy_root/factory/install-chromium.sh" "$(dirname "$project")"
 done
 
+# Runs a test project's `dotnet test` (the rest of the arguments): a slow-tier one in its own process group, which a
+# watchdog stops whole once slow_limit seconds pass, TERM first and KILL 10 seconds later, so nothing it started keeps
+# running or holds the output open. It sets timed_out when the watchdog stopped it.
+limited_group=""
+timed_out=false
+run_tests() {
+	local tier="$1" code=0 flag watchdog
+	shift
+	timed_out=false
+	if [[ "$tier" != slow ]]; then
+		"$@"
+		return
+	fi
+	flag="$results/.timed-out"
+	rm -f "$flag"
+	# Job control gives the run its own process group, named by its pid.
+	set -m
+	"$@" </dev/null &
+	limited_group=$!
+	set +m
+	# Stopped early, it stops each sleep it started, the one it may have just started too.
+	(
+		trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
+		sleep "$slow_limit" &
+		wait $!
+		: >"$flag"
+		kill -TERM -- "-$limited_group" 2>/dev/null || true
+		sleep 10 &
+		wait $!
+		kill -KILL -- "-$limited_group" 2>/dev/null || true
+	) >/dev/null 2>&1 &
+	watchdog=$!
+	wait "$limited_group" || code=$?
+	kill -TERM "$watchdog" 2>/dev/null || true
+	wait "$watchdog" 2>/dev/null || true
+	limited_group=""
+	if [[ -f "$flag" ]] && ((code != 0)); then
+		timed_out=true
+	fi
+	rm -f "$flag"
+	return "$code"
+}
+
+# A slow-tier run the limit stopped fails its step, without a rerun.
+fail_timed_out() {
+	echo "checks.sh: $1 timed out after $slow_limit seconds" >&2
+	exit 1
+}
+
 # A project whose tests failed reruns only its failed tests, once, without coverage. A test that passes then is
 # flaky: it's listed in flaky.tsv and the summary, and doesn't fail the checks. The rerun writes to its own folder and
 # its output to a log, printed only when a test fails again, so the summary and the gate's test count stay the first
 # run's. Either way a failure exits with the test run's own code.
 rerun_failed() {
-	local project="$1" name="$2" code="$3" rerun="$results/rerun" methods method
+	local project="$1" name="$2" code="$3" tier="$4" rerun="$results/rerun" methods method
 	if ! methods="$(dotnet run --no-launch-profile "$summary_app" -- --failed "$results/$name.trx")" || [[ -z "$methods" ]]; then
 		echo "checks.sh: $name failed, and its TRX report names no failed test to rerun" >&2
 		exit "$code"
@@ -437,8 +517,12 @@ rerun_failed() {
 	mkdir -p "$rerun"
 	printf '\n%s failed; rerunning its failed tests once:\n%s\n' "$name" "$methods"
 	code=0
-	dotnet test --project "$project" -c Release --no-build --results-directory "$rerun" \
+	run_tests "$tier" dotnet test --project "$project" -c Release --no-build --results-directory "$rerun" \
 		--report-xunit-trx --report-xunit-trx-filename "$name.trx" "${filters[@]}" >"$rerun/$name.log" 2>&1 || code=$?
+	if [[ "$timed_out" == true ]]; then
+		cat "$rerun/$name.log"
+		fail_timed_out "$name"
+	fi
 	if ((code != 0)); then
 		cat "$rerun/$name.log"
 		echo "checks.sh: $name's failed tests failed again" >&2
@@ -459,11 +543,14 @@ for line in "${runs[@]}"; do
 	name="$(basename "$project" .csproj)"
 	step "dotnet test $name"
 	code=0
-	dotnet test --project "$project" -c Release --no-build --results-directory "$results" \
+	run_tests "$tier" dotnet test --project "$project" -c Release --no-build --results-directory "$results" \
 		--coverage --coverage-output-format cobertura --coverage-output "$name.cobertura.xml" \
 		--report-xunit-trx --report-xunit-trx-filename "$name.trx" || code=$?
+	if [[ "$timed_out" == true ]]; then
+		fail_timed_out "$name"
+	fi
 	if ((code != 0)); then
-		rerun_failed "$project" "$name" "$code"
+		rerun_failed "$project" "$name" "$code" "$tier"
 	fi
 done
 

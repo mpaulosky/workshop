@@ -189,6 +189,13 @@ dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .
 **Slow tier, before merge only** (`gate --merge`): `AppHost.Tests.Integration` and `UI.Tests.E2E`, including the
 visual snapshots.
 
+- Each slow-tier `dotnet test`, a rerun of its failed tests too, runs under a time limit:
+  `checks.slowTestTimeoutSeconds`, a whole number of seconds above 0, 1800 by default. It's read from the running
+  copy's `factory/config.json`, never from the tree under `--in`, so a job can't loosen its own, and `--list` prints it
+  as `slowTestTimeout`. Past it, `checks.sh` stops the run's whole process group, fails the step with
+  `checks.sh: <Project> timed out after <n> seconds`, and doesn't rerun the project. A hung AppHost then fails the Merge
+  Gate with `Gate.ChecksFailed` instead of waiting with no end. The fast tier has no limit.
+
 - A test project is any project in the `.slnx` MSBuild calls a test project, whatever its name or folder:
   `IsTestProject` or `IsTestingPlatformApplication` is `true`. The test packages set one once restored
   (`Microsoft.NET.Test.Sdk` sets `IsTestProject`; `xunit.v3` on Microsoft.Testing.Platform sets
