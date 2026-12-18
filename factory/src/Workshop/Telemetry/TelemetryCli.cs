@@ -38,7 +38,9 @@ public sealed class TelemetryCli(
 	/// </summary>
 	/// <param name="args">The issue number.</param>
 	/// <param name="cancellationToken">Stops the run.</param>
-	/// <returns>0 when it wrote the report, 1 when there's no job to report on, 2 when the arguments were wrong.</returns>
+	/// <returns>
+	///   0 when it wrote the report, 1 when there's no job to report on, 2 when the arguments were wrong.
+	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
@@ -77,20 +79,23 @@ public sealed class TelemetryCli(
 
 		await File.WriteAllTextAsync(folder.ReportPath, JobReport.Write(job, activity, noTelemetry), cancellationToken)
 			.ConfigureAwait(false);
-		await output.WriteLineAsync(
-			string.Create(
-				CultureInfo.InvariantCulture,
-				$"REPORT {issue} {folder.ReportPath} ({activity?.Agents.Count ?? 0} agent runs, {activity?.Scripts.Count ?? 0} script calls)")
-				.AsMemory(),
-			cancellationToken).ConfigureAwait(false);
+		int agents = activity?.Agents.Count ?? 0;
+		int scripts = activity?.Scripts.Count ?? 0;
+		string done = string.Create(
+			CultureInfo.InvariantCulture,
+			$"REPORT {issue} {folder.ReportPath} ({agents} agent runs, {scripts} script calls)");
+		await output.WriteLineAsync(done.AsMemory(), cancellationToken).ConfigureAwait(false);
 		return Done;
 	}
 
 	private TelemetryData Read(string folder)
 	{
-		HashSet<string> sessions = Directory.Exists(projectsFolder)
-			? [.. Directory.EnumerateFiles(projectsFolder, "*.jsonl").Select(Path.GetFileNameWithoutExtension).OfType<string>()]
-			: [];
+		HashSet<string> sessions = new(StringComparer.Ordinal);
+		if (Directory.Exists(projectsFolder))
+		{
+			sessions.UnionWith(Directory.EnumerateFiles(projectsFolder, "*.jsonl").Select(Path.GetFileNameWithoutExtension)
+				.OfType<string>());
+		}
 		IEnumerable<string> lines = Directory.EnumerateFiles(folder, "*.jsonl")
 			.Order(StringComparer.Ordinal)
 			.SelectMany(File.ReadLines);

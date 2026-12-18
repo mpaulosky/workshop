@@ -69,8 +69,8 @@ public static partial class JobReport
 		foreach (JobEvent move in job.History)
 		{
 			string took = started is DateTimeOffset since ? Duration(move.At - since) : None;
-			Line(report,
-				$"| {When(move.At)} | {move.From} | {took} | {Outcome(move)} | {JobActivity.RoundAt(job, move.At.AddTicks(-1))} | {Cell(move.Note)} |");
+			string round = JobActivity.RoundAt(job, move.At.AddTicks(-1)).ToString(CultureInfo.InvariantCulture);
+			Row(report, When(move.At), move.From.ToString(), took, Outcome(move), round, Cell(move.Note));
 			started = move.At;
 		}
 
@@ -94,8 +94,8 @@ public static partial class JobReport
 			return;
 		}
 
-		Line(report,
-			"| Started (UTC) | Agent | Round | Took | Model calls | Tokens in / out | Cost | Tool calls (failed) | Outcome |");
+		Row(report, "Started (UTC)", "Agent", "Round", "Took", "Model calls", "Tokens in / out", "Cost",
+			"Tool calls (failed)", "Outcome");
 		Line(report, "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
 		foreach (AgentActivity run in agents)
 		{
@@ -105,13 +105,22 @@ public static partial class JobReport
 				false => "failed",
 				null => "unknown",
 			};
-			Line(report, string.Create(
-				CultureInfo.InvariantCulture,
-				$"| {When(run.Start)} | {Cell(run.Role)} | {run.Round} | {Duration(run.Took)} | {run.ModelCalls} | {run.InputTokens:N0} / {run.OutputTokens:N0} | ${run.CostUsd:0.00} | {run.ToolCalls} ({run.FailedToolCalls}) | {outcome} |"));
+			CultureInfo invariant = CultureInfo.InvariantCulture;
+			Row(
+				report,
+				When(run.Start),
+				Cell(run.Role),
+				run.Round.ToString(invariant),
+				Duration(run.Took),
+				run.ModelCalls.ToString(invariant),
+				string.Create(invariant, $"{run.InputTokens:N0} / {run.OutputTokens:N0}"),
+				Money(run.CostUsd),
+				string.Create(invariant, $"{run.ToolCalls} ({run.FailedToolCalls})"),
+				outcome);
 		}
 
 		Line(report);
-		Line(report, string.Create(CultureInfo.InvariantCulture, $"Agents cost ${agents.Sum(run => run.CostUsd):0.00} in all."));
+		Line(report, $"Agents cost {Money(agents.Sum(run => run.CostUsd))} in all.");
 		Line(report);
 	}
 
@@ -185,6 +194,16 @@ public static partial class JobReport
 	private static string Cell(string? text)
 	{
 		return (text ?? string.Empty).ReplaceLineEndings(" ").Replace("|", "\\|", StringComparison.Ordinal);
+	}
+
+	private static string Money(decimal usd)
+	{
+		return string.Create(CultureInfo.InvariantCulture, $"${usd:0.00}");
+	}
+
+	private static void Row(StringBuilder report, params string[] cells)
+	{
+		Line(report, "| " + string.Join(" | ", cells) + " |");
 	}
 
 	private static void Line(StringBuilder report, string text = "")

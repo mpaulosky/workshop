@@ -36,7 +36,8 @@ public sealed class TelemetryCliTests : IDisposable
 	{
 		// Arrange
 		StartJob();
-		await File.WriteAllTextAsync(Path.Combine(_projects.Path, Otlp.Session + ".jsonl"), string.Empty, TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			Path.Combine(_projects.Path, Otlp.Session + ".jsonl"), string.Empty, TestContext.Current.CancellationToken);
 		await File.WriteAllLinesAsync(Path.Combine(_telemetry.Path, "claude-code.jsonl"),
 		[
 			Otlp.Spans(
@@ -114,7 +115,8 @@ public sealed class TelemetryCliTests : IDisposable
 
 	private void StartJob()
 	{
-		Job job = new(42, "Add a thing", JobStage.Spec, 0, [new JobEvent(JobStage.Intake, JobStage.Spec, Otlp.At(3), null)]);
+		Job job = new(
+			42, "Add a thing", JobStage.Spec, 0, [new JobEvent(JobStage.Intake, JobStage.Spec, Otlp.At(3), null)]);
 		new JobFolders(_root.Path).For(42).WriteJob(job);
 	}
 }

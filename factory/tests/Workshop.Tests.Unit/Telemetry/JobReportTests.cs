@@ -92,8 +92,11 @@ public sealed class JobReportTests
 		string report = JobReport.Write(s_merged, activity, null);
 
 		// Assert
-		report.Should().Contain("| Started (UTC) | Agent | Round | Took | Model calls | Tokens in / out | Cost | Tool calls (failed) | Outcome |");
-		report.Should().Contain("| 2026-12-06 12:21 | builder | 1 | 12 min 34 s | 31 | 120,000 / 9,500 | $1.23 | 40 (2) | finished |");
+		report.Should().Contain(
+			"| Started (UTC) | Agent | Round | Took | Model calls | Tokens in / out | Cost | Tool calls (failed) | "
+			+ "Outcome |");
+		report.Should().Contain(
+			"| 2026-12-06 12:21 | builder | 1 | 12 min 34 s | 31 | 120,000 / 9,500 | $1.23 | 40 (2) | finished |");
 		report.Should().Contain("| Started (UTC) | Script | Took | Outcome |");
 		report.Should().Contain("| 2026-12-06 13:19 | `gate.cs -- 42 --push` | 1 min 35 s | failed |");
 		report.Should().Contain("Agents cost $1.23 in all.");

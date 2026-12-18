@@ -18,12 +18,16 @@ namespace Workshop.Telemetry;
 /// <param name="Start">When the orchestrator called it.</param>
 /// <param name="Took">From the call to the run's last span.</param>
 /// <param name="ModelCalls">Its requests to the model.</param>
-/// <param name="InputTokens">The input tokens of those requests, read from the cache and written to it included.</param>
+/// <param name="InputTokens">
+///   The input tokens of those requests, those read from the cache and written to it included.
+/// </param>
 /// <param name="OutputTokens">Their output tokens.</param>
 /// <param name="CostUsd">What Claude Code priced them at.</param>
 /// <param name="ToolCalls">The tools it called.</param>
 /// <param name="FailedToolCalls">How many of those failed.</param>
-/// <param name="Succeeded">Whether the Agent call itself succeeded; <see langword="null" /> when it isn't known.</param>
+/// <param name="Succeeded">
+///   Whether the Agent call itself succeeded; <see langword="null" /> when it isn't known.
+/// </param>
 public sealed record AgentActivity(
 	string Role,
 	string Description,

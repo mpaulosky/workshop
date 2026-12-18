@@ -41,12 +41,15 @@ internal static class Otlp
 		params (string Key, object Value)[] attributes)
 	{
 		string parentPart = parent is null ? string.Empty : $"\"parentSpanId\":\"{parent}\",";
-		return $$"""{"traceId":"{{trace}}","spanId":"{{id}}",{{parentPart}}"name":"{{name}}","kind":1,"startTimeUnixNano":"{{Nanos(startMinutes)}}","endTimeUnixNano":"{{Nanos(endMinutes)}}","status":{},"attributes":[{{Attributes(attributes)}}]}""";
+		return $"{{\"traceId\":\"{trace}\",\"spanId\":\"{id}\",{parentPart}\"name\":\"{name}\",\"kind\":1,"
+			+ $"\"startTimeUnixNano\":\"{Nanos(startMinutes)}\",\"endTimeUnixNano\":\"{Nanos(endMinutes)}\","
+			+ $"\"status\":{{}},\"attributes\":[{Attributes(attributes)}]}}";
 	}
 
 	public static string Log(string name, double minutes, params (string Key, object Value)[] attributes)
 	{
-		return $$"""{"timeUnixNano":"{{Nanos(minutes)}}","body":{"stringValue":"{{name}}"},"traceId":"t","spanId":"s","attributes":[{{Attributes(attributes)}}]}""";
+		return $"{{\"timeUnixNano\":\"{Nanos(minutes)}\",\"body\":{{\"stringValue\":\"{name}\"}},"
+			+ $"\"traceId\":\"t\",\"spanId\":\"s\",\"attributes\":[{Attributes(attributes)}]}}";
 	}
 
 	// An Agent call the orchestrator named, as Claude Code logs it once the call returns.

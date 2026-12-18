@@ -15,8 +15,8 @@ using Workshop.Jobs;
 namespace Workshop.Telemetry;
 
 /// <summary>
-///   What Claude Code's telemetry shows of one job: the agent runs the orchestrator named <c>#&lt;issue&gt; &lt;role&gt;</c>
-///   and the calls of <c>factory/bin</c> scripts that named the issue.
+///   What Claude Code's telemetry shows of one job: the agent runs the orchestrator named
+///   <c>#&lt;issue&gt; &lt;role&gt;</c> and the calls of <c>factory/bin</c> scripts that named the issue.
 /// </summary>
 /// <param name="Agents">The agent runs, by when they started.</param>
 /// <param name="Scripts">The script calls, by when they started.</param>
@@ -163,12 +163,14 @@ public sealed partial record JobActivity(IReadOnlyList<AgentActivity> Agents, IR
 		return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal usd) ? usd : 0;
 	}
 
-	[GeneratedRegex(@"^#(?<issue>[0-9]+) (?<role>[a-z][a-z-]*)", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+	[GeneratedRegex(
+		@"^#(?<issue>[0-9]+) (?<role>[a-z][a-z-]*)", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
 	private static partial Regex AgentDescription();
 
 	// factory/bin/<script>.cs -- [verb] <issue> [more], up to a pipe, a redirection such as 2>&1, or the next command.
 	[GeneratedRegex(
-		@"factory/bin/(?<call>(?<script>[a-z]+)\.cs -- (?:[a-z-]+ )?(?<issue>[0-9]+)(?![0-9])(?:[^|;&<> ]| (?![0-9]*[<>]))*)",
+		@"factory/bin/(?<call>(?<script>[a-z]+)\.cs -- (?:[a-z-]+ )?(?<issue>[0-9]+)(?![0-9])"
+		+ @"(?:[^|;&<> ]| (?![0-9]*[<>]))*)",
 		RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
 	private static partial Regex ScriptCommand();
 }

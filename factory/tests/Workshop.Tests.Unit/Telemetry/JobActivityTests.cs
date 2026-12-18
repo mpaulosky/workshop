@@ -38,7 +38,8 @@ public sealed class JobActivityTests
 					("tool_use_id", "toolu_1")),
 				Otlp.Span("t1", "agent-run", "agent", "claude_code.tool.execution", 21, 21.1, Session(), ("success", "true")),
 				Otlp.Span("t1", "llm-1", "agent-run", "claude_code.llm_request", 21.5, 23, Session(), ("cost_usd", 0.5),
-					("input_tokens", 1000L), ("output_tokens", 200L), ("cache_read_tokens", 50_000L), ("cache_creation_tokens", 4000L)),
+					("input_tokens", 1000L), ("output_tokens", 200L), ("cache_read_tokens", 50_000L),
+					("cache_creation_tokens", 4000L)),
 				Otlp.Span("t1", "bash", "agent-run", "claude_code.tool", 24, 25, Session(), ("tool_name", "Bash")),
 				Otlp.Span("t1", "bash-run", "bash", "claude_code.tool.execution", 24, 25, Session(), ("success", "false")),
 				Otlp.Span("t1", "llm-2", "agent-run", "claude_code.llm_request", 26, 30, Session(), ("cost_usd", 0.25),
@@ -86,7 +87,8 @@ public sealed class JobActivityTests
 		string[] lines =
 		[
 			Otlp.Spans(
-				ScriptSpan("t1", "g", "dotnet run --no-launch-profile factory/bin/gate.cs -- 42 --push 2>&1 | tail -15", 39, 40),
+				ScriptSpan(
+					"t1", "g", "dotnet run --no-launch-profile factory/bin/gate.cs -- 42 --push 2>&1 | tail -15", 39, 40),
 				Otlp.Span("t1", "g-run", "g", "claude_code.tool.execution", 39, 40, Session(), ("success", "false")),
 				ScriptSpan("t1", "m", "dotnet run --no-launch-profile factory/bin/job.cs -- move 42 review", 44, 44.5),
 				Otlp.Span("t1", "m-run", "m", "claude_code.tool.execution", 44, 44.5, Session(), ("success", "true")),

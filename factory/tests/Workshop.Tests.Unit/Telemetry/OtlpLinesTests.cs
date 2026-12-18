@@ -35,7 +35,9 @@ public sealed class OtlpLinesTests
 		span.Name.Should().Be("claude_code.llm_request");
 		span.Start.Should().Be(Otlp.At(1));
 		span.End.Should().Be(Otlp.At(3));
-		span.Attributes.Should().Contain("cost_usd", "0.25").And.Contain("input_tokens", "1200").And.Contain("success", "true");
+		span.Attributes.Should().Contain("cost_usd", "0.25")
+			.And.Contain("input_tokens", "1200")
+			.And.Contain("success", "true");
 		span.Attributes.Should().NotContainKey("user.email");
 	}
 
