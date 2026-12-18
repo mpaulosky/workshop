@@ -473,7 +473,7 @@ public sealed class WorkshopSkillTests
 		string gate = SkillText.Between(skill, "### 5. Gate and push", "### 6. Review");
 
 		// Assert
-		gate.Should().Contain("When the failures include `Gate.UnreadableSpec`").And.Contain(note);
+		gate.Should().Contain("when the failures include `Gate.UnreadableSpec`").And.Contain(note);
 		gate.IndexOf(note, StringComparison.Ordinal).Should().BeLessThan(gate.IndexOf(sendBack, StringComparison.Ordinal));
 	}
 

@@ -26,6 +26,7 @@ public static class FailsIfTable
 	private const string Code = "Gate.UnprovenCriterion";
 	private const string NoTableCode = "Gate.NoFailsIfTable";
 	private const string NoRowCode = "Gate.NoFailsIfRow";
+	private const string SpecCode = "Gate.UnreadableSpec";
 	private const int MaxEcho = 80;
 
 	/// <summary>
@@ -41,7 +42,8 @@ public static class FailsIfTable
 	/// <returns>
 	///   One <c>Gate.UnprovenCriterion</c> failure naming every mutation that failed no test, in table order, and one
 	///   more for each row or heading it can't read; one <c>Gate.NoFailsIfTable</c> or <c>Gate.NoFailsIfRow</c> naming
-	///   the criteria the table leaves out. Each failure about criteria lists them in
+	///   the criteria the table leaves out; on a Workshop job, <c>Gate.UnreadableSpec</c> when there's no spec, or it
+	///   lists no criterion the gate can read. Each failure about criteria lists them in
 	///   <see cref="GateFailure.Criteria" />, and each cell or line of the builder's it echoes is cut to 80 characters.
 	/// </returns>
 	public static IReadOnlyList<GateFailure> Judge(string? notes, string? spec, bool manual)
@@ -86,7 +88,7 @@ public static class FailsIfTable
 		}
 
 		failures.AddRange(unreadable);
-		if (!manual && spec is not null && Missing(TestedCriteria(spec), rows, recorded) is GateFailure missing)
+		if (!manual && Missing(spec, rows, recorded) is GateFailure missing)
 		{
 			failures.Add(missing);
 		}
@@ -94,9 +96,25 @@ public static class FailsIfTable
 		return failures;
 	}
 
-	// The failure for the criteria the spec names a test for that the table leaves out, or the table itself.
-	private static GateFailure? Missing(List<int> tested, List<string>? rows, HashSet<int> recorded)
+	// The failure for the criteria the spec names a test for that the table leaves out, or the table itself. A spec the
+	// gate can't read fails too, so a missing or reworded one can't turn the rule off.
+	private static GateFailure? Missing(string? spec, List<string>? rows, HashSet<int> recorded)
 	{
+		if (spec is null)
+		{
+			return new GateFailure(
+				SpecCode,
+				"The job has no spec.md, so the gate can't tell which criteria build.md's Fails if table needs rows for.");
+		}
+
+		if (TestedCriteria(spec) is not List<int> tested)
+		{
+			return new GateFailure(
+				SpecCode,
+				$"spec.md has no numbered criterion under {CriteriaHeading} that the gate can read, so it can't tell which "
+				+ "criteria build.md's Fails if table needs rows for.");
+		}
+
 		if (tested.Count == 0)
 		{
 			return null;
@@ -121,16 +139,30 @@ public static class FailsIfTable
 				left);
 	}
 
-	// The numbers of the criteria under the spec's "## Acceptance criteria" whose Test: line names a test, in order: a
-	// criterion marked unproven by the tests the job may touch names none, so the table gives it no row.
-	private static List<int> TestedCriteria(string spec)
+	// The numbers of the criteria under the spec's "## Acceptance criteria" that ask for a row, in order, or null when
+	// it lists none. Every criterion asks for one unless a line under it says the tests the job may touch can't prove it,
+	// so a Test: line written another way still does. Only an unindented "<n>. " starts a criterion, so a numbered
+	// sub-list doesn't, and a fenced block is never read.
+	private static List<int>? TestedCriteria(string spec)
 	{
-		SortedSet<int> tested = [];
+		SortedDictionary<int, bool> criteria = [];
 		bool inSection = false;
+		bool fenced = false;
 		int? criterion = null;
 		foreach (string raw in spec.ReplaceLineEndings("\n").Split('\n'))
 		{
 			string line = raw.Trim();
+			if (line.StartsWith("```", StringComparison.Ordinal) || line.StartsWith("~~~", StringComparison.Ordinal))
+			{
+				fenced = !fenced;
+				continue;
+			}
+
+			if (fenced)
+			{
+				continue;
+			}
+
 			if (IsSectionHeading(line))
 			{
 				inSection = line == CriteriaHeading;
@@ -143,19 +175,19 @@ public static class FailsIfTable
 				continue;
 			}
 
-			int dot = line.IndexOf(". ", StringComparison.Ordinal);
-			if (dot > 0 && int.TryParse(line[..dot], NumberStyles.None, CultureInfo.InvariantCulture, out int number))
+			int dot = raw.IndexOf(". ", StringComparison.Ordinal);
+			if (dot > 0 && int.TryParse(raw[..dot], NumberStyles.None, CultureInfo.InvariantCulture, out int number))
 			{
 				criterion = number;
+				criteria.TryAdd(number, true);
 			}
-			else if (criterion is int current && line.StartsWith("Test:", StringComparison.Ordinal)
-				&& !line[5..].Trim().StartsWith(Unproven, StringComparison.OrdinalIgnoreCase))
+			else if (criterion is int current && line.Contains(Unproven, StringComparison.OrdinalIgnoreCase))
 			{
-				tested.Add(current);
+				criteria[current] = false;
 			}
 		}
 
-		return [.. tested];
+		return criteria.Count == 0 ? null : [.. criteria.Where(pair => pair.Value).Select(pair => pair.Key)];
 	}
 
 	// The table rows under the heading, each trimmed, until a heading of level 1 or 2 ends the section, or null when
@@ -201,7 +233,14 @@ public static class FailsIfTable
 	// The builder's text, cut so one long cell can't swell gate.json and gate.md.
 	private static string Shorten(string text)
 	{
-		return text.Length <= MaxEcho ? text : string.Concat(text.AsSpan(0, MaxEcho - 1), "…");
+		if (text.Length <= MaxEcho)
+		{
+			return text;
+		}
+
+		// Never between the two halves of a character outside the Basic Multilingual Plane.
+		int kept = char.IsHighSurrogate(text[MaxEcho - 2]) ? MaxEcho - 2 : MaxEcho - 1;
+		return string.Concat(text.AsSpan(0, kept), "…");
 	}
 
 	// A row's cells, without the pipes that open and close it. A pipe written as \| is part of its cell, as in GitHub's
