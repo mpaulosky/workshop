@@ -225,9 +225,11 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    couldn't be asked, `factory/config.json` names no `repository`, or `WORKSHOP_TRUSTED_REPOSITORIES` doesn't list
    it: stop and tell the person, quoting the message. Never set that variable yourself: trusting a repository is the
    person's call.
-3. `FAIL`: when the failures' only code is `Gate.UnprovenCriterion`, every one of them names criteria (none says a
-   row or heading can't be read, which the builder can fix), and every criterion they name is listed under
-   `build.md`'s `## Gaps the spec leaves open`, only the spec can close the gap, and another round can't:
+3. `FAIL`: when the failures' only code is `Gate.UnprovenCriterion`, every one of them lists criteria in its
+   `criteria` in `gate.json` (one without, a row or heading the gate can't read, the builder can fix), and every
+   criterion in those lists is listed under `build.md`'s `## Gaps the spec leaves open`, only the spec can close the
+   gap, and another round can't. Take the criteria from that list, never from its message, which copies the builder's
+   text:
    `job.cs move <n> escalated --note "gate failed: Gate.UnprovenCriterion, a gap only the spec can close"` and stop.
    Otherwise `job.cs move <n> build --note "gate failed: <codes>"`, with `<codes>` the codes of `gate.json`'s failures,
    separated by commas (such as `Gate.ChecksFailed, Gate.LongLine`), and go to step 4 with those failures. When that

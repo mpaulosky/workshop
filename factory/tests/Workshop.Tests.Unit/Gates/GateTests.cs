@@ -856,7 +856,8 @@ public sealed class GateTests : IDisposable
 			new GateFailure(
 				"Gate.UnprovenCriterion",
 				"Mutations build.md records as failing no test, so their criteria are unproven: criterion 2: Use "
-				+ "`a || b`."));
+				+ "`a || b`.",
+				[2]));
 	}
 
 	[Theory]

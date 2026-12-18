@@ -15,32 +15,42 @@ namespace Workshop.Gates;
 /// <summary>
 ///   Judges the <c>## Fails if</c> table in a job's <c>build.md</c>: one row per mutation the builder made, as
 ///   <c>| Criterion | Test | Mutation | Failed |</c>, where Failed counts the tests that failed with it in place. A
-///   mutation no test caught leaves its criterion unproven.
+///   mutation no test caught leaves its criterion unproven, and so, on a Workshop job, does a criterion the spec names
+///   a test for that the table has no row for.
 /// </summary>
 public static class FailsIfTable
 {
 	private const string Heading = "## Fails if";
+	private const string CriteriaHeading = "## Acceptance criteria";
+	private const string Unproven = "unproven by the tests this job may touch";
 	private const string Code = "Gate.UnprovenCriterion";
+	private const string NoTableCode = "Gate.NoFailsIfTable";
+	private const string NoRowCode = "Gate.NoFailsIfRow";
+	private const int MaxEcho = 80;
 
 	/// <summary>
 	///   Reads the table under <c>## Fails if</c>, up to the next heading of level 2 or above, and fails each mutation
-	///   that failed no test and each row it can't read.
+	///   that failed no test and each row it can't read. On a Workshop job it also fails a table that's missing, or has
+	///   no row for a criterion, when <c>spec.md</c> names a test for that criterion.
 	/// </summary>
 	/// <param name="notes">The text of <c>build.md</c>, or <see langword="null" /> when the job has none.</param>
+	/// <param name="spec">The text of <c>spec.md</c>, or <see langword="null" /> when the job has none.</param>
+	/// <param name="manual">
+	///   Whether a person runs the job, whose notes needn't have the table: then the spec asks for nothing.
+	/// </param>
 	/// <returns>
 	///   One <c>Gate.UnprovenCriterion</c> failure naming every mutation that failed no test, in table order, and one
-	///   more for each row it can't read; none when there's no such table.
+	///   more for each row or heading it can't read; one <c>Gate.NoFailsIfTable</c> or <c>Gate.NoFailsIfRow</c> naming
+	///   the criteria the table leaves out. Each failure about criteria lists them in
+	///   <see cref="GateFailure.Criteria" />, and each cell or line of the builder's it echoes is cut to 80 characters.
 	/// </returns>
-	public static IReadOnlyList<GateFailure> Judge(string? notes)
+	public static IReadOnlyList<GateFailure> Judge(string? notes, string? spec, bool manual)
 	{
-		if (notes is null)
-		{
-			return [];
-		}
-
-		List<string> unproven = [];
+		List<(int Criterion, string Mutation)> unproven = [];
 		List<GateFailure> unreadable = [];
-		foreach (string row in Rows(notes, unreadable))
+		HashSet<int> recorded = [];
+		List<string>? rows = notes is null ? null : Rows(notes, unreadable);
+		foreach (string row in rows ?? [])
 		{
 			string[] cells = Cells(row);
 			if (IsHeaderOrSeparator(cells))
@@ -53,13 +63,15 @@ public static class FailsIfTable
 				|| criterion < 1
 				|| !int.TryParse(cells[3], NumberStyles.None, CultureInfo.InvariantCulture, out int failed))
 			{
-				unreadable.Add(new GateFailure(Code, $"build.md's Fails if table has a row the gate can't read: {row}."));
+				unreadable.Add(
+					new GateFailure(Code, $"build.md's Fails if table has a row the gate can't read: {Shorten(row)}."));
 				continue;
 			}
 
+			recorded.Add(criterion);
 			if (failed == 0)
 			{
-				unproven.Add($"criterion {criterion}: {cells[2]}");
+				unproven.Add((criterion, cells[2]));
 			}
 		}
 
@@ -69,31 +81,103 @@ public static class FailsIfTable
 			failures.Add(new GateFailure(
 				Code,
 				"Mutations build.md records as failing no test, so their criteria are unproven: "
-				+ $"{string.Join("; ", unproven)}."));
+				+ $"{string.Join("; ", unproven.Select(row => $"criterion {row.Criterion}: {Shorten(row.Mutation)}"))}.",
+				[.. unproven.Select(row => row.Criterion).Distinct().Order()]));
 		}
 
 		failures.AddRange(unreadable);
+		if (!manual && spec is not null && Missing(TestedCriteria(spec), rows, recorded) is GateFailure missing)
+		{
+			failures.Add(missing);
+		}
+
 		return failures;
 	}
 
-	// The table rows under the heading, each trimmed, until a heading of level 1 or 2 ends the section. A level-2
-	// heading that's nearly the one, such as "## Fails If", fails rather than letting its table go unjudged.
-	private static List<string> Rows(string notes, List<GateFailure> unreadable)
+	// The failure for the criteria the spec names a test for that the table leaves out, or the table itself.
+	private static GateFailure? Missing(List<int> tested, List<string>? rows, HashSet<int> recorded)
+	{
+		if (tested.Count == 0)
+		{
+			return null;
+		}
+
+		if (rows is null)
+		{
+			return new GateFailure(
+				NoTableCode,
+				$"build.md has no {Heading} table, though spec.md names a test for criteria {string.Join(", ", tested)}: "
+				+ "record each criterion's mutation there.",
+				tested);
+		}
+
+		List<int> left = [.. tested.Where(criterion => !recorded.Contains(criterion))];
+		return left.Count == 0
+			? null
+			: new GateFailure(
+				NoRowCode,
+				$"build.md's Fails if table has no row for criteria {string.Join(", ", left)}, though spec.md names a test "
+				+ "for each: record its mutation there.",
+				left);
+	}
+
+	// The numbers of the criteria under the spec's "## Acceptance criteria" whose Test: line names a test, in order: a
+	// criterion marked unproven by the tests the job may touch names none, so the table gives it no row.
+	private static List<int> TestedCriteria(string spec)
+	{
+		SortedSet<int> tested = [];
+		bool inSection = false;
+		int? criterion = null;
+		foreach (string raw in spec.ReplaceLineEndings("\n").Split('\n'))
+		{
+			string line = raw.Trim();
+			if (IsSectionHeading(line))
+			{
+				inSection = line == CriteriaHeading;
+				criterion = null;
+				continue;
+			}
+
+			if (!inSection)
+			{
+				continue;
+			}
+
+			int dot = line.IndexOf(". ", StringComparison.Ordinal);
+			if (dot > 0 && int.TryParse(line[..dot], NumberStyles.None, CultureInfo.InvariantCulture, out int number))
+			{
+				criterion = number;
+			}
+			else if (criterion is int current && line.StartsWith("Test:", StringComparison.Ordinal)
+				&& !line[5..].Trim().StartsWith(Unproven, StringComparison.OrdinalIgnoreCase))
+			{
+				tested.Add(current);
+			}
+		}
+
+		return [.. tested];
+	}
+
+	// The table rows under the heading, each trimmed, until a heading of level 1 or 2 ends the section, or null when
+	// there's no such heading. A level-2 heading that's nearly the one, such as "## Fails If", fails rather than
+	// letting its table go unjudged.
+	private static List<string>? Rows(string notes, List<GateFailure> unreadable)
 	{
 		List<string> rows = [];
+		bool found = false;
 		bool inSection = false;
 		foreach (string raw in notes.ReplaceLineEndings("\n").Split('\n'))
 		{
 			string line = raw.Trim();
-			if (line.StartsWith("# ", StringComparison.Ordinal) || line.StartsWith("## ", StringComparison.Ordinal)
-				|| line is "#" or "##")
+			if (IsSectionHeading(line))
 			{
 				inSection = line == Heading;
+				found |= inSection;
 				if (!inSection && line.StartsWith("## ", StringComparison.Ordinal)
 					&& line[2..].TrimStart().StartsWith("fails if", StringComparison.OrdinalIgnoreCase))
 				{
 					unreadable.Add(new GateFailure(
-						Code, $"build.md has a heading the gate can't read as its Fails if table: {line}."));
+						Code, $"build.md has a heading the gate can't read as its Fails if table: {Shorten(line)}."));
 				}
 
 				continue;
@@ -105,7 +189,19 @@ public static class FailsIfTable
 			}
 		}
 
-		return rows;
+		return found ? rows : null;
+	}
+
+	private static bool IsSectionHeading(string line)
+	{
+		return line.StartsWith("# ", StringComparison.Ordinal) || line.StartsWith("## ", StringComparison.Ordinal)
+			|| line is "#" or "##";
+	}
+
+	// The builder's text, cut so one long cell can't swell gate.json and gate.md.
+	private static string Shorten(string text)
+	{
+		return text.Length <= MaxEcho ? text : string.Concat(text.AsSpan(0, MaxEcho - 1), "…");
 	}
 
 	// A row's cells, without the pipes that open and close it. A pipe written as \| is part of its cell, as in GitHub's
