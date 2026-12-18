@@ -460,6 +460,23 @@ public sealed class WorkshopSkillTests
 		gate.IndexOf(note, StringComparison.Ordinal).Should().BeLessThan(gate.IndexOf(sendBack, StringComparison.Ordinal));
 	}
 
+	// The builder works from the spec but mustn't rewrite it, so a spec the gate can't read goes to a person.
+	[Fact]
+	public void Body_Gate_UnreadableSpecEscalates()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string note = "`job.cs move <n> escalated --note \"gate failed: Gate.UnreadableSpec\"`";
+		const string sendBack = "`job.cs move <n> build --note \"gate failed: <codes>\"`";
+
+		// Act
+		string gate = SkillText.Between(skill, "### 5. Gate and push", "### 6. Review");
+
+		// Assert
+		gate.Should().Contain("When the failures include `Gate.UnreadableSpec`").And.Contain(note);
+		gate.IndexOf(note, StringComparison.Ordinal).Should().BeLessThan(gate.IndexOf(sendBack, StringComparison.Ordinal));
+	}
+
 	// A person reads a held job's change, with every review, before anything reaches GitHub; the issue gets no diff.
 	[Fact]
 	public void Body_Review_EscalatesAHeldJobForAPerson()
