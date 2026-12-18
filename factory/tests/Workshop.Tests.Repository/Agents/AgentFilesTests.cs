@@ -101,6 +101,24 @@ public sealed partial class AgentFilesTests
 			.And.Contain("treat one no finding covers as an open `warning`");
 	}
 
+	// The Gate reads the builder's mutations from one fixed table, so a criterion no test proves fails the Gate
+	// instead of waiting for a reviewer to find it.
+	[Fact]
+	public void Instructions_Builder_RecordsEachMutationInTheFailsIfTable()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("## Fails if")
+			.And.Contain("| Criterion | Test | Mutation | Failed |")
+			.And.Contain("unproven by the tests this job may touch")
+			.And.Contain("Gate.UnprovenCriterion");
+	}
+
 	// A To-confirm fallback once dropped the only case that ran a bug's path, so the fix's test passed without proving
 	// it; and a layout claim only the preview could check was left for the builder to find false after building.
 	[Fact]

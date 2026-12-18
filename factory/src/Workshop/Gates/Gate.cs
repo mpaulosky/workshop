@@ -89,7 +89,8 @@ public sealed partial class Gate(
 	/// <summary>
 	///   Gates a job's worktree and writes the report, <c>gate.log</c> and <c>gate.md</c> to its folder. Every rule runs
 	///   even after one fails, so a builder sees everything to fix in one round. The last run's report is removed first,
-	///   so none outlives a run that couldn't judge the job.
+	///   so none outlives a run that couldn't judge the job. Besides the checks, it judges the <c>## Fails if</c> table
+	///   in the job's <c>build.md</c> (<see cref="FailsIfTable" />): a mutation no test caught fails the job.
 	/// </summary>
 	/// <param name="issue">The job's issue number.</param>
 	/// <param name="merge">Whether to run the slow tier too (<c>checks.sh --merge</c>), as before a merge.</param>
@@ -130,7 +131,8 @@ public sealed partial class Gate(
 		GateJob job = new(
 			intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles);
 		string? intakeId = folder.IntakeFingerprint();
-		Outcome<GateResult> judged = await JudgeAsync(folder.Worktree, baseline, job, lastChecks, cancellationToken)
+		Outcome<GateResult> judged = await JudgeAsync(
+				folder.Worktree, baseline, job, lastChecks, folder.ReadBuildNotes(), cancellationToken)
 			.ConfigureAwait(false);
 		if (judged.Value is not GateResult result)
 		{
@@ -292,7 +294,12 @@ public sealed partial class Gate(
 
 	// Judges the committed state of the worktree.
 	private async Task<Outcome<GateResult>> JudgeAsync(
-		string worktree, TestBaseline? baseline, GateJob job, ChecksRun? lastChecks, CancellationToken cancellationToken)
+		string worktree,
+		TestBaseline? baseline,
+		GateJob job,
+		ChecksRun? lastChecks,
+		string? buildNotes,
+		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(job);
 		JobKind? kind = job.Kind;
@@ -378,6 +385,10 @@ public sealed partial class Gate(
 			failures.Add(new GateFailure(
 				"Gate.ChecksFailed", $"factory/checks.sh exited with {checkRun.ExitCode}; see gate.log."));
 		}
+
+		// The builder's own record, so it's judged whatever the checks did: a criterion no test proves isn't proven by a
+		// later green run.
+		failures.AddRange(FailsIfTable.Judge(buildNotes));
 
 		// Coverage and the test count are read only from a run that passed: a failed build or test run leaves no report
 		// or count worth judging.

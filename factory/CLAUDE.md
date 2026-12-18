@@ -81,7 +81,10 @@
   imports (`CustomBefore…`, `CustomAfter…`, `DirectoryBuild…`), in any case or attribute order; that changes a `.user`
   or `.rsp` file, which MSBuild reads by itself; or that adds a project above a changed file's own. A missing file under
   a nested `obj` folder, which the coverage's `-**/obj/**` filter drops, is never excused. It fails a committed
-  `*.received.*` snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or
+  `*.received.*` snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`. It fails, with
+  `Gate.UnprovenCriterion`, the rows of the `## Fails if` table in the job's `build.md` (`FailsIfTable`, read through
+  `JobFolder.ReadBuildNotes`) whose Failed is `0`, naming each criterion and mutation, and each row it can't read,
+  whatever the checks did; a `build.md` without the table, or none, passes. It fails a `.cs` or
   `.razor` line the branch adds that's over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file,
   line and width; lines already on `main` don't count, nor do lines in the files `factory/workshop.json`'s `owned` lists
   (`OwnedFiles.ForRepository`, read from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its
