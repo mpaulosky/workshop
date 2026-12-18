@@ -70,10 +70,20 @@
   doesn't, leaving those to the reviewers; never the protected paths' rules or a push's hold. Deleting `gate.json`
   forces the checks. Only `job.cs` moves a job. It also fails a branch whose first change to code comes before a commit
   to tests, that leaves a changed code file under 80% line coverage, or that runs fewer tests than `main` did where the
-  branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). It fails a committed `*.received.*`
-  snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or `.razor` line the
-  branch adds that's over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file, line and width; lines
-  already on `main` don't count, nor do lines in the files `factory/workshop.json`'s `owned` lists
+  branch starts (`factory/jobs/main-tests.json`, from `gate.cs --baseline`). A changed C# file missing from the merged
+  coverage passes as one with no executable lines only while the report lists another file of its project (the folder of
+  the nearest `*.csproj` above it, or its own folder): otherwise no test measured the project, as when its assembly's
+  name matches the coverage's `-*.Tests*` filter, and it fails with `Gate.NotMeasured`. The AppHost, which the coverage
+  leaves out on purpose, isn't judged, but only one whose `AppHost.csproj` the branch didn't add. A branch that can
+  compile a file from a measured project's folder into an assembly the coverage leaves out gets no missing file excused:
+  one that changes a `.csproj`, `.proj`, `.projitems`, `.props` or `.targets` file with a `<Compile>` that includes or
+  removes, `EnableDefault…`, `DefaultItemExcludes`, `DefaultExcludes…`, `CreateItem`, an `<Import>` or a property that
+  imports (`CustomBefore…`, `CustomAfter…`, `DirectoryBuild…`), in any case or attribute order; that changes a `.user`
+  or `.rsp` file, which MSBuild reads by itself; or that adds a project above a changed file's own. A missing file under
+  a nested `obj` folder, which the coverage's `-**/obj/**` filter drops, is never excused. It fails a committed
+  `*.received.*` snapshot, and a changed `*.verified.*` baseline unless intake flagged `ui`. It fails a `.cs` or
+  `.razor` line the branch adds that's over 120 columns, a tab counting as 2, with `Gate.LongLine` naming each file,
+  line and width; lines already on `main` don't count, nor do lines in the files `factory/workshop.json`'s `owned` lists
   (`OwnedFiles.ForRepository`, read from the checkout `gate.cs` runs in). `checks.sh` fails the same lines first, as its
   last step, so the Gate's rule is a backstop for a branch pushed past the Checks. A protected or human path that starts
   with `**/` matches the root's file too, as in a `.gitignore`.

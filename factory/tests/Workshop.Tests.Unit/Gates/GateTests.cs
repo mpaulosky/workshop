@@ -387,6 +387,254 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
+	public async Task GateJobAsync_ChangedFileOfAProjectMissingFromCoverage_FailsAsNotMeasured()
+	{
+		// Arrange: src/Lib.Testsupport matches checks.sh's -*.Tests* filter, so none of its files is in the report.
+		Project("src/UI/UI.csproj");
+		Project("src/Lib.Testsupport/Lib.Testsupport.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/Lib.Testsupport/Service.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(new GateFailure(
+			"Gate.NotMeasured",
+			"These changed files' projects have no file in the merged coverage, so no test measured them: "
+				+ "src/Lib.Testsupport/Service.cs. Test the project, or rename it if its assembly's name contains "
+				+ ".Tests, which the coverage leaves out."));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedFileMissingFromCoverageInAMeasuredProject_Passes()
+	{
+		// Arrange: an interface has no executable lines, so the report leaves it out while it lists its project's others.
+		Project("src/UI/UI.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Services/IClock.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedFileOfTheAppHost_IsNotJudgedForCoverage()
+	{
+		// Arrange: checks.sh leaves the AppHost (orchestration, no logic) out of the coverage on purpose.
+		Project("src/UI/UI.csproj");
+		Project("src/AppHost/AppHost.csproj");
+		Diff("M\0src/UI/Program.cs\0M\0src/AppHost/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_AppHostTheBranchAdds_IsJudgedForCoverage()
+	{
+		// Arrange: a job's own AppHost.csproj, which checks.sh's -AppHost filter would drop, earns no exemption.
+		Project("src/UI/UI.csproj");
+		Project("src/Billing/AppHost.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/Billing/AppHost.csproj\0A\0src/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/Billing/Invoice.cs");
+	}
+
+	[Theory]
+	[InlineData("""<Compile Remove="Billing/**" />""")]
+	[InlineData("""<Compile Condition="'$(X)' == ''" Include="../Other/*.cs" />""")]
+	[InlineData("""<compile include="../Other/*.cs" />""")]
+	[InlineData("""<Compile Update="A.cs" Include="../Other/*.cs" />""")]
+	[InlineData("""<PropertyGroup><enabledefaultcompileitems>false</enabledefaultcompileitems></PropertyGroup>""")]
+	[InlineData("""<PropertyGroup><EnableDefaultItems>false</EnableDefaultItems></PropertyGroup>""")]
+	[InlineData("""<PropertyGroup><DefaultItemExcludes>Billing/**</DefaultItemExcludes></PropertyGroup>""")]
+	[InlineData("""<Target Name="T"><CreateItem Include="../Other/*.cs" /></Target>""")]
+	[InlineData("""<Import Project="../Other/items.txt" />""")]
+	[InlineData("""<CustomAfterMicrosoftCommonTargets>x</CustomAfterMicrosoftCommonTargets>""")]
+	[InlineData("""<PropertyGroup><DirectoryBuildTargetsPath>x.txt</DirectoryBuildTargetsPath></PropertyGroup>""")]
+	[InlineData("""<DefaultExcludesInProjectFolder>B/**</DefaultExcludesInProjectFolder>""")]
+	public async Task GateJobAsync_ChangedBuildFileThatMovesCompileItems_JudgesEveryMissingFile(string item)
+	{
+		// Arrange: src/UI is measured, but the branch's project file moves its compile items, so a file missing from the
+		// report may have been compiled into an assembly the coverage leaves out. MSBuild ignores the case of names and
+		// the order of attributes.
+		Project("src/UI/UI.csproj");
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, "src/UI/UI.csproj"),
+			$"""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>{item}</ItemGroup></Project>""",
+			TestContext.Current.CancellationToken);
+		Diff("M\0src/UI/Program.cs\0M\0src/UI/UI.csproj\0A\0src/UI/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/UI/Billing/Invoice.cs").And.Contain("src/UI/UI.csproj");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedBuildFileThatOnlyUpdatesCompileItems_KeepsMissingFilesExcused()
+	{
+		// Arrange: Update changes an item's metadata and moves no file, so an interface missing from the report passes.
+		Project("src/UI/UI.csproj");
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, "src/UI/UI.csproj"),
+			"""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Update="Strings.Designer.cs" /></ItemGroup></Project>""",
+			TestContext.Current.CancellationToken);
+		Diff("M\0src/UI/Program.cs\0M\0src/UI/UI.csproj\0A\0src/UI/Services/IClock.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ProjectTheBranchAddsAboveAMeasuredOne_JudgesEveryMissingFile()
+	{
+		// Arrange: a project added in a parent folder compiles src/UI's files through its default glob, into an assembly
+		// the coverage may leave out, while src/UI still looks measured.
+		Project("src/UI/UI.csproj");
+		Project("src/Billing.Tests.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/Billing.Tests.csproj\0A\0src/UI/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/UI/Billing/Invoice.cs").And.Contain("src/Billing.Tests.csproj");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ProjectTheBranchAddsBesideOthers_KeepsMissingFilesExcused()
+	{
+		// Arrange: a new project beside src/UI takes none of its files, so an interface src/UI gains still passes.
+		Project("src/UI/UI.csproj");
+		Project("src/New/New.csproj");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/New/Thing.cs", [1, 1]));
+		Diff("M\0src/UI/Program.cs\0A\0src/New/New.csproj\0A\0src/New/Thing.cs\0A\0src/UI/Services/IClock.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ProjectTheBranchAddsWithItsOwnFiles_KeepsItsMissingFilesExcused()
+	{
+		// Arrange: the new project's own interface is missing from the report while its other file is measured.
+		Project("src/UI/UI.csproj");
+		Project("src/New/New.csproj");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/New/Thing.cs", [1, 1]));
+		Diff("M\0src/UI/Program.cs\0A\0src/New/New.csproj\0A\0src/New/Thing.cs\0A\0src/New/IThing.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedSharedItemsFileThatMovesCompileItems_JudgesEveryMissingFile()
+	{
+		// Arrange: a shared project's .projitems carries Compile items as a .csproj does.
+		Project("src/UI/UI.csproj");
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, "src/UI/Shared.projitems"),
+			"""<Project><ItemGroup><Compile Include="../Other/*.cs" /></ItemGroup></Project>""",
+			TestContext.Current.CancellationToken);
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Shared.projitems\0A\0src/UI/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/UI/Shared.projitems");
+	}
+
+	[Theory]
+	[InlineData("src/UI/UI.csproj.user")]
+	[InlineData("src/Directory.Build.rsp")]
+	[InlineData("src/UI/UI.CSPROJ")]
+	public async Task GateJobAsync_ChangedBuildFileMSBuildReadsUnasked_JudgesEveryMissingFile(string buildFile)
+	{
+		// Arrange: MSBuild reads a project's .user file and a Directory.Build.rsp by itself, and either can move items.
+		Project("src/UI/UI.csproj");
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, buildFile),
+			"""<Project><ItemGroup><Compile Remove="Billing/**" /></ItemGroup></Project>""",
+			TestContext.Current.CancellationToken);
+		Diff($"M\0src/UI/Program.cs\0A\0{buildFile}\0A\0src/UI/Billing/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain(buildFile);
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedFileUnderANestedObjFolder_IsJudgedForCoverage()
+	{
+		// Arrange: checks.sh's -**/obj/** file filter drops it from the report, though src/UI's glob still compiles it.
+		Project("src/UI/UI.csproj");
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Billing/obj/Invoice.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/UI/Billing/obj/Invoice.cs");
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedNonCSharpFileWithNoProjectAbove_IsNotJudgedForCoverage()
+	{
+		// Arrange
+		Project("src/UI/UI.csproj");
+		Diff("M\0src/UI/Program.cs\0M\0src/Directory.Build.props\0A\0src/README.md\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Passed.Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ChangedFileWithNoProjectAbove_IsJudgedByItsFolder()
+	{
+		// Arrange: no project file above it, so its folder stands in for the project, and no file of src/Tools is listed.
+		Diff("M\0src/UI/Program.cs\0A\0src/Tools/Script.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle(failure => failure.Code == "Gate.NotMeasured")
+			.Which.Message.Should().Contain("src/Tools/Script.cs");
+	}
+
+	[Fact]
 	public async Task GateJobAsync_DeletedCodeFile_IsNotJudgedForCoverage()
 	{
 		// Arrange
@@ -1693,6 +1941,14 @@ public sealed class GateTests : IDisposable
 	}
 
 	private string CoveragePath => Path.Combine(Worktree, "TestResults", "coverage", "Cobertura.xml");
+
+	// An empty project file in the worktree, which marks its folder as one project's.
+	private void Project(string path)
+	{
+		string file = Path.Combine(Worktree, path);
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		File.WriteAllText(file, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+	}
 
 	// Writes a merged Cobertura report as ReportGenerator does: absolute file names, one class per entry, and a hit
 	// count per line numbered from 1.
