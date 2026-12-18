@@ -206,6 +206,17 @@
   `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
   of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
   `isSidechain`, so no agent run is counted twice.
+- `telemetry.cs <issue>` writes `factory/jobs/<issue>/report.md` (`JobFolder.ReportPath`), a page a person reads:
+  the issue and the pull request its history names (`PR #<n>` in a move's note), each move of `job.json` as a step
+  with when it ended, how long it took, its outcome and round (`JobReport`), and, from Claude Code's OpenTelemetry as
+  an OpenTelemetry Collector keeps it in `*.jsonl` files (OTLP JSON, one batch a line) in the person's
+  `WORKSHOP_TELEMETRY_DIR`, the job's agent runs and the `factory/bin` script calls that named the issue
+  (`JobActivity`). `OtlpLines` keeps only spans of the sessions Claude Code has a transcript of in this repository's
+  `projects/` folder, found as `cost.cs` finds them, with a few attributes, and each Agent call's description. A run
+  is an Agent call the orchestrator named `#<issue> <role>`: its `tool_use_id` finds its `claude_code.tool` span, and
+  the subagent's spans nest under it, so its time, model calls, tokens (the cache's included), cost and tool calls
+  are the spans under it. Without the folder the report keeps the steps and says why there's no session data. It only
+  reads, but for the report.
 - `retro.cs [--since <issue> | --since <yyyy-mm-dd>]` counts what happened to the jobs (every one, or those from an
   issue on, or started on a day or later) from their folders and prints Markdown for `/workshop retro`: how they ended,
   Rounds and send-backs, escalations, the `risks` each escalating approval listed and why a person dropped one, cost
