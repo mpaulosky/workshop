@@ -883,7 +883,7 @@ public sealed class GateTests : IDisposable
 		outcome.Value!.Failures.Should().Equal(
 			new GateFailure(
 				"Gate.NoFailsIfTable",
-				"build.md has no ## Fails if table, though spec.md names a test for criteria 1, 2: record each "
+				"build.md has no ## Fails if table, though spec.md's criteria 1, 2 each need a row: record each "
 				+ "criterion's mutation there.",
 				[1, 2]));
 	}
@@ -916,13 +916,14 @@ public sealed class GateTests : IDisposable
 		outcome.Value!.Failures.Should().Equal(
 			new GateFailure(
 				"Gate.NoFailsIfRow",
-				"build.md's Fails if table has no row for criteria 1, though spec.md names a test for each: record its "
-				+ "mutation there.",
+				"build.md's Fails if table has no row for criteria 1, which spec.md doesn't mark unproven: record each "
+				+ "one's mutation there.",
 				[1]));
 	}
 
-	// A criterion counts as tested unless the spec says the job's tests can't prove it, so a Test: line written another
-	// way still asks for its row. Only an unindented number starts a criterion, and a fenced block is never read.
+	// A criterion counts as tested unless its Test: line says the job's tests can't prove it, so a Test: line written
+	// another way still asks for its row, and so does one whose other lines quote the words. Only an unindented number
+	// starts a criterion, and a fenced block is never read, closed only by a fence like the one that opened it.
 	[Theory]
 	[InlineData("   Test: `Workshop.Tests.Unit`, `Workshop.Gates.GateTests`, `GateJobAsync_C_D` (new)",
 		"   **Test:** `GateJobAsync_C_D` (new)")]
@@ -930,6 +931,11 @@ public sealed class GateTests : IDisposable
 		"   - Test: `GateJobAsync_C_D` (new)")]
 	[InlineData("   Fails if: drop the guard",
 		"   Fails if: drop the guard\n   ```text\n# Not a heading\n7. Not a criterion\n   ```\n   9. A sub-point")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: mark it unproven by the tests this job may touch")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: drop the guard\n~~~\n## Not a heading\n~~~")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: drop the guard\n```x``` is inline code\n")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: drop the guard\n````markdown\n```\n## Inside\n```\n````")]
+	[InlineData("   Fails if: drop the guard", "   Fails if: drop the guard\n~~~\n```\n## Inside\n~~~")]
 	public async Task GateJobAsync_SpecWrittenLoosely_StillAsksForEachCriterionsRow(string line, string replacement)
 	{
 		// Arrange
@@ -972,6 +978,25 @@ public sealed class GateTests : IDisposable
 					? "The job has no spec.md, so the gate can't tell which criteria build.md's Fails if table needs rows for."
 					: "spec.md has no numbered criterion under ## Acceptance criteria that the gate can read, so it can't "
 						+ "tell which criteria build.md's Fails if table needs rows for."));
+	}
+
+	// A fence that never closes hides everything after it, criteria included.
+	[Fact]
+	public async Task GateJobAsync_SpecWithAFenceThatNeverCloses_FailsAsUnreadableSpec()
+	{
+		// Arrange
+		await SpecAsync(Spec.Replace(
+			"   Fails if: drop the guard", "   Fails if: drop the guard\n   ```text\n", StringComparison.Ordinal));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		outcome.Value!.Failures.Should().Equal(
+			new GateFailure(
+				"Gate.UnreadableSpec",
+				"spec.md has a fenced block that never closes, so the gate can't tell which criteria build.md's Fails if "
+				+ "table needs rows for."));
 	}
 
 	[Fact]
@@ -1024,11 +1049,16 @@ public sealed class GateTests : IDisposable
 			+ new string('m', 78) + "….");
 	}
 
-	[Fact]
-	public async Task GateJobAsync_SpecWhoseCriteriaAreAllUnproven_PassesWithoutATable()
+	[Theory]
+	[InlineData("   Test: unproven by the tests this job may touch")]
+	[InlineData("   Test: Unproven by the tests this job may touch")]
+	[InlineData("   **Test:** unproven by the tests this job may touch")]
+	[InlineData("   - Test: unproven by the tests this job may touch")]
+	public async Task GateJobAsync_SpecWhoseCriteriaAreAllUnproven_PassesWithoutATable(string test)
 	{
 		// Arrange
-		await SpecAsync(UnprovenSpec);
+		await SpecAsync(UnprovenSpec.Replace(
+			"   Test: unproven by the tests this job may touch", test, StringComparison.Ordinal));
 
 		// Act
 		Outcome<GateRun> outcome = await GateAsync();
