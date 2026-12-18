@@ -8,14 +8,16 @@
 // =============================================
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.Versioning;
 
 namespace Workshop.Tests.Unit.Ci;
 
 // checks.sh's time limit on the slow tier: this copy of checks.sh, copied into a scratch folder with the config each
 // test writes beside it, runs on a scratch tree whose dotnet and docker are fakes first on PATH. The fake dotnet runs
-// each project's tests as a file in its folder says: pass, fail, hang (a child sleep it waits for) or slow (5 seconds,
-// then a pass); a rerun of failed tests reads <Project>.rerun instead.
+// each project's tests as a file in its folder says: pass, fail, slow (5 seconds, then a pass) or one of three hangs,
+// each a child sleep it waits for: hang, hang-exits-0 (it answers TERM by exiting 0) and hang-child-ignores-term (the
+// child ignores TERM, so only KILL ends it). A rerun of failed tests reads <Project>.rerun instead.
 [UnsupportedOSPlatform("windows")]
 public sealed class ChecksSlowTierTests : IDisposable
 {
@@ -54,6 +56,18 @@ public sealed class ChecksSlowTierTests : IDisposable
 				sleep 300 &
 				wait $!
 				;;
+			hang-exits-0)
+				trap 'exit 0' TERM
+				sleep 300 &
+				wait $!
+				;;
+			hang-child-ignores-term)
+				(
+					trap '' TERM
+					exec sleep 300
+				) &
+				wait $!
+				;;
 			fail) exit 1 ;;
 			slow) sleep 5 ;;
 			esac
@@ -75,19 +89,22 @@ public sealed class ChecksSlowTierTests : IDisposable
 		_scratch.Dispose();
 	}
 
-	[Fact]
-	public async Task Checks_SlowProjectHangs_FailsWithinTheLimitNamingTheProject()
+	[Theory]
+	[InlineData("hang")]
+	[InlineData("hang-exits-0")]
+	[InlineData("hang-child-ignores-term")]
+	public async Task Checks_SlowProjectHangs_FailsWithinTheLimitNamingTheProject(string hang)
 	{
 		// Arrange
 		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 3 } }""", Slow);
-		await BehaveAsync("AppHost.Tests.Integration", "hang");
+		await BehaveAsync("AppHost.Tests.Integration", hang);
 
 		// Act
-		(int exitCode, string output) = await ChecksAsync("--merge", "--in", Tree);
+		(int exitCode, string output, string errors) = await ChecksAsync("--merge", "--in", Tree);
 
 		// Assert
-		exitCode.Should().NotBe(0, output);
-		output.Should().Contain("checks.sh: AppHost.Tests.Integration timed out after 3 seconds\n");
+		exitCode.Should().NotBe(0, output + errors);
+		errors.Split('\n').Should().Contain("checks.sh: AppHost.Tests.Integration timed out after 3 seconds");
 		string[] steps = await File.ReadAllLinesAsync(
 			Path.Combine(Tree, "TestResults", "steps.tsv"), TestContext.Current.CancellationToken);
 		steps.Should().Contain(step =>
@@ -103,14 +120,14 @@ public sealed class ChecksSlowTierTests : IDisposable
 		await BehaveAsync("AppHost.Tests.Integration", "hang");
 
 		// Act
-		(int exitCode, string output) = await ChecksAsync("--merge", "--in", Tree);
+		(int exitCode, string output, string errors) = await ChecksAsync("--merge", "--in", Tree);
 
 		// Assert
-		exitCode.Should().NotBe(0, output);
+		exitCode.Should().NotBe(0, output + errors);
 		string[] calls = await File.ReadAllLinesAsync(
 			Path.Combine(FakeBin, "calls"), TestContext.Current.CancellationToken);
 		calls.Should().Equal("test AppHost.Tests.Integration");
-		output.Should().NotContain("rerunning its failed tests");
+		(output + errors).Should().NotContain("rerunning its failed tests");
 	}
 
 	[Fact]
@@ -122,11 +139,11 @@ public sealed class ChecksSlowTierTests : IDisposable
 		await BehaveAsync("AppHost.Tests.Integration.rerun", "hang");
 
 		// Act
-		(int exitCode, string output) = await ChecksAsync("--merge", "--in", Tree);
+		(int exitCode, string output, string errors) = await ChecksAsync("--merge", "--in", Tree);
 
 		// Assert
-		exitCode.Should().NotBe(0, output);
-		output.Should().Contain("checks.sh: AppHost.Tests.Integration timed out after 3 seconds\n");
+		exitCode.Should().NotBe(0, output + errors);
+		errors.Split('\n').Should().Contain("checks.sh: AppHost.Tests.Integration timed out after 3 seconds");
 		string[] calls = await File.ReadAllLinesAsync(
 			Path.Combine(FakeBin, "calls"), TestContext.Current.CancellationToken);
 		calls.Should().Equal("test AppHost.Tests.Integration", "test AppHost.Tests.Integration.rerun");
@@ -140,11 +157,11 @@ public sealed class ChecksSlowTierTests : IDisposable
 		await BehaveAsync("Domain.Tests.Unit", "slow");
 
 		// Act
-		(int exitCode, string output) = await ChecksAsync("--merge", "--in", Tree);
+		(int exitCode, string output, string errors) = await ChecksAsync("--merge", "--in", Tree);
 
 		// Assert
-		exitCode.Should().Be(0, output);
-		output.Should().NotContain("timed out");
+		exitCode.Should().Be(0, output + errors);
+		(output + errors).Should().NotContain("timed out");
 	}
 
 	[Theory]
@@ -157,11 +174,11 @@ public sealed class ChecksSlowTierTests : IDisposable
 		await SetUpAsync(config, Slow);
 
 		// Act
-		(int exitCode, string output) = await ChecksAsync("--list", "--in", Tree);
+		(int exitCode, string output, string errors) = await ChecksAsync("--list", "--in", Tree);
 
 		// Assert
-		exitCode.Should().Be(0, output);
-		output.Split('\n').Should().Contain($"slowTestTimeout\t{expected}");
+		exitCode.Should().Be(0, output + errors);
+		LineAfterRestore(output).Should().Be($"slowTestTimeout\t{expected}");
 	}
 
 	[Fact]
@@ -176,11 +193,11 @@ public sealed class ChecksSlowTierTests : IDisposable
 			TestContext.Current.CancellationToken);
 
 		// Act
-		(int exitCode, string output) = await ChecksAsync("--list", "--in", Tree);
+		(int exitCode, string output, string errors) = await ChecksAsync("--list", "--in", Tree);
 
 		// Assert
-		exitCode.Should().Be(0, output);
-		output.Split('\n').Should().Contain("slowTestTimeout\t90");
+		exitCode.Should().Be(0, output + errors);
+		LineAfterRestore(output).Should().Be("slowTestTimeout\t90");
 	}
 
 	[Theory]
@@ -188,18 +205,41 @@ public sealed class ChecksSlowTierTests : IDisposable
 	[InlineData("-5", "-5")]
 	[InlineData("\"abc\"", "abc")]
 	[InlineData("1.5", "1.5")]
+	[InlineData("false", "false")]
+	[InlineData("\"\"", "")]
 	public async Task List_SlowTestTimeoutNotAPositiveWholeNumber_FailsNamingTheKey(string json, string shown)
 	{
 		// Arrange
 		await SetUpAsync($$"""{ "checks": { "slowTestTimeoutSeconds": {{json}} } }""", Slow);
 
 		// Act
-		(int exitCode, string output) = await ChecksAsync("--list", "--in", Tree);
+		(int exitCode, string output, string errors) = await ChecksAsync("--list", "--in", Tree);
 
 		// Assert
-		exitCode.Should().NotBe(0, output);
-		output.Split('\n').Should().Contain("checks.sh: checks.slowTestTimeoutSeconds in factory/config.json must be a "
+		exitCode.Should().NotBe(0, output + errors);
+		errors.Split('\n').Should().Contain("checks.sh: checks.slowTestTimeoutSeconds in factory/config.json must be a "
 			+ $"whole number of seconds above 0, not '{shown}'");
+	}
+
+	[Fact]
+	public async Task Checks_InterruptedDuringASlowRun_StopsTheRunAndItsWatchdog()
+	{
+		// Arrange: a limit no other test uses, so the watchdog's own sleep is this test's.
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 257 } }""", Slow);
+		await BehaveAsync("AppHost.Tests.Integration", "hang");
+		// What checks.sh prints before the hang fits in the pipe, so its output is read only once it's signalled.
+		using Process checks = Start("bash", [Path.Combine(Copy, "factory", "checks.sh"), "--merge", "--in", Tree]);
+		await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "calls")));
+
+		// Act
+		(int signalled, string signalOutput, string signalErrors) =
+			await RunAsync(Tree, "kill", ["-TERM", checks.Id.ToString(CultureInfo.InvariantCulture)]);
+		(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
+
+		// Assert
+		signalled.Should().Be(0, signalOutput + signalErrors);
+		exitCode.Should().NotBe(0, output + errors);
+		await UntilAsync(async () => (await RunAsync(Tree, "pgrep", ["-f", "^sleep 257$"])).ExitCode == 1);
 	}
 
 	// The copy of checks.sh with its config (none when null), the tree with its .slnx and projects, and the fakes.
@@ -214,8 +254,8 @@ public sealed class ChecksSlowTierTests : IDisposable
 		}
 
 		Directory.CreateDirectory(Tree);
-		(int initialised, string initOutput) = await RunAsync(Tree, "git", ["init", "-q", "-b", "main"]);
-		initialised.Should().Be(0, initOutput);
+		(int initialised, string initOutput, string initErrors) = await RunAsync(Tree, "git", ["init", "-q", "-b", "main"]);
+		initialised.Should().Be(0, initOutput + initErrors);
 		await File.WriteAllTextAsync(Path.Combine(Tree, "Tree.slnx"), "<Solution />\n", cancellationToken);
 		foreach (string project in projects)
 		{
@@ -245,18 +285,53 @@ public sealed class ChecksSlowTierTests : IDisposable
 		File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 	}
 
-	private Task<(int ExitCode, string Output)> ChecksAsync(params string[] args)
+	private Task<(int ExitCode, string Output, string Errors)> ChecksAsync(params string[] args)
 	{
 		return RunAsync(Tree, "bash", [Path.Combine(Copy, "factory", "checks.sh"), .. args]);
 	}
 
-	// Waits at most 60 seconds for the run to exit and close its output, then kills what's left of it and fails, so a
-	// limit that leaves a process holding the output open fails the test instead of hanging it.
-	private async Task<(int ExitCode, string Output)> RunAsync(string folder, string program, string[] args)
+	// The line --list prints right after its restore line.
+	private static string LineAfterRestore(string output)
+	{
+		string[] lines = output.Split('\n');
+		int restore = Array.FindIndex(lines, line => line.StartsWith("restore\t", StringComparison.Ordinal));
+		restore.Should().BeGreaterThanOrEqualTo(0, output);
+		return restore + 1 < lines.Length ? lines[restore + 1] : "";
+	}
+
+	// Checks a condition every 100 ms, failing after 30 seconds.
+	private static async Task UntilAsync(Func<bool> condition)
+	{
+		await UntilAsync(() => Task.FromResult(condition()));
+	}
+
+	private static async Task UntilAsync(Func<Task<bool>> condition)
+	{
+		for (int tries = 0; tries < 300; tries++)
+		{
+			if (await condition())
+			{
+				return;
+			}
+
+			await Task.Delay(100, TestContext.Current.CancellationToken);
+		}
+
+		throw new TimeoutException("The condition didn't hold within 30 seconds.");
+	}
+
+	private async Task<(int ExitCode, string Output, string Errors)> RunAsync(
+		string folder, string program, string[] args)
+	{
+		using Process process = Start(program, args, folder);
+		return await FinishAsync(process, $"{program} {string.Join(' ', args)}");
+	}
+
+	private Process Start(string program, string[] args, string? folder = null)
 	{
 		ProcessStartInfo start = new(program)
 		{
-			WorkingDirectory = folder,
+			WorkingDirectory = folder ?? Tree,
 			RedirectStandardOutput = true,
 			RedirectStandardError = true,
 		};
@@ -275,22 +350,27 @@ public sealed class ChecksSlowTierTests : IDisposable
 		start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
 		start.Environment["GITHUB_ACTIONS"] = null;
 		start.Environment["PATH"] = $"{FakeBin}:{Environment.GetEnvironmentVariable("PATH")}";
+		return Process.Start(start) ?? throw new InvalidOperationException($"{program} didn't start.");
+	}
 
+	// Waits at most 60 seconds for the run to exit and close its output, then kills what's left of it and fails, so a
+	// limit that leaves a process holding the output open fails the test instead of hanging it.
+	private static async Task<(int ExitCode, string Output, string Errors)> FinishAsync(Process process, string what)
+	{
 		using CancellationTokenSource bound = CancellationTokenSource.CreateLinkedTokenSource(
 			TestContext.Current.CancellationToken);
 		bound.CancelAfter(TimeSpan.FromSeconds(60));
-		using Process process = Process.Start(start) ?? throw new InvalidOperationException($"{program} didn't start.");
 		try
 		{
 			Task<string> stdout = process.StandardOutput.ReadToEndAsync(bound.Token);
 			Task<string> stderr = process.StandardError.ReadToEndAsync(bound.Token);
 			await process.WaitForExitAsync(bound.Token);
-			return (process.ExitCode, await stdout + await stderr);
+			return (process.ExitCode, await stdout, await stderr);
 		}
 		catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
 		{
 			process.Kill(entireProcessTree: true);
-			throw new TimeoutException($"{program} {string.Join(' ', args)} didn't exit and close its output in 60 seconds.");
+			throw new TimeoutException($"{what} didn't exit and close its output in 60 seconds.");
 		}
 	}
 
