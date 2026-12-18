@@ -32,9 +32,10 @@
 # checkout after a build fetched origin, and under --docs.
 #
 # Each slow-tier `dotnet test`, a rerun of its failed tests too, runs in its own process group under a time limit:
-# checks.slowTestTimeoutSeconds in this copy's factory/config.json, never DIR's, so a job can't loosen its own, and
-# 1800 seconds without one. Past it the whole group is stopped, and the step fails naming the project, without a
-# rerun. The fast tier has no limit.
+# checks.slowTestTimeoutSeconds in this copy's factory/config.json, never DIR's, so a job can't change the number, and
+# 1800 seconds without one. Past it the whole group is stopped, KILL following TERM, and the step fails naming the
+# project, without a rerun, whatever the run's exit code. The fast tier has no limit, and a project's own references
+# decide its tier, so the limit guards against a hang, not against a job that moves its tests out of the slow tier.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
@@ -82,8 +83,11 @@ if [[ -f "$copy_config" ]]; then
 		echo "checks.sh: missing tool: jq, which reads factory/config.json" >&2
 		exit 1
 	fi
-	configured="$(jq -r '.checks.slowTestTimeoutSeconds // empty' "$copy_config")"
+	# A missing or null key takes the default; any other value, false and "" too, must pass the check. The = keeps ""
+	# apart from a missing key.
+	configured="$(jq -r '.checks.slowTestTimeoutSeconds | if . == null then empty else "=" + tostring end' "$copy_config")"
 	if [[ -n "$configured" ]]; then
+		configured="${configured#=}"
 		if [[ ! "$configured" =~ ^[1-9][0-9]*$ ]]; then
 			echo "checks.sh: checks.slowTestTimeoutSeconds in factory/config.json must be a whole number of seconds" \
 				"above 0, not '$configured'" >&2
@@ -274,10 +278,15 @@ skip() {
 finish() {
 	local code=$?
 	set +e
-	# A limited test run is in its own process group, which an interrupt to the checks doesn't reach.
-	if [[ -n "${limited_group:-}" ]]; then
-		kill -TERM -- "-$limited_group" 2>/dev/null
+	# A limited test run is in its own process group, which an interrupt to the checks doesn't reach, and its watchdog
+	# would otherwise outlive the checks.
+	if [[ -n "${limited_watchdog:-}" ]]; then
+		kill -TERM "$limited_watchdog" 2>/dev/null
 	fi
+	if [[ -n "${limited_group:-}" ]]; then
+		stop_group "$limited_group"
+	fi
+	rm -f "$results/.timed-out"
 	if ((code == 0)); then
 		end_step passed
 	elif [[ -n "$current" ]]; then
@@ -451,13 +460,25 @@ for line in "${runs[@]}"; do
 	"$copy_root/factory/install-chromium.sh" "$(dirname "$project")"
 done
 
+# Stops a process group: TERM, then KILL once 10 seconds pass with any of it left.
+stop_group() {
+	local tries
+	kill -TERM -- "-$1" 2>/dev/null || return 0
+	for ((tries = 0; tries < 100; tries++)); do
+		kill -0 -- "-$1" 2>/dev/null || return 0
+		sleep 0.1
+	done
+	kill -KILL -- "-$1" 2>/dev/null || true
+}
+
 # Runs a test project's `dotnet test` (the rest of the arguments): a slow-tier one in its own process group, which a
 # watchdog stops whole once slow_limit seconds pass, TERM first and KILL 10 seconds later, so nothing it started keeps
-# running or holds the output open. It sets timed_out when the watchdog stopped it.
+# running or holds the output open. It sets timed_out when the watchdog stopped it, whatever the run's exit code.
 limited_group=""
+limited_watchdog=""
 timed_out=false
 run_tests() {
-	local tier="$1" code=0 flag watchdog
+	local tier="$1" code=0 flag
 	shift
 	timed_out=false
 	if [[ "$tier" != slow ]]; then
@@ -482,15 +503,22 @@ run_tests() {
 		wait $!
 		kill -KILL -- "-$limited_group" 2>/dev/null || true
 	) >/dev/null 2>&1 &
-	watchdog=$!
+	limited_watchdog=$!
 	wait "$limited_group" || code=$?
-	kill -TERM "$watchdog" 2>/dev/null || true
-	wait "$watchdog" 2>/dev/null || true
-	limited_group=""
-	if [[ -f "$flag" ]] && ((code != 0)); then
+	# The run's first process can end on TERM while a child that ignores it holds on: stop what's left of the group
+	# before the watchdog, which would KILL it.
+	if [[ -f "$flag" ]]; then
 		timed_out=true
+		stop_group "$limited_group"
 	fi
+	kill -TERM "$limited_watchdog" 2>/dev/null || true
+	wait "$limited_watchdog" 2>/dev/null || true
+	limited_watchdog=""
+	limited_group=""
 	rm -f "$flag"
+	if [[ "$timed_out" == true ]]; then
+		return 1
+	fi
 	return "$code"
 }
 
