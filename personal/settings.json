@@ -53,7 +53,8 @@
 		"anthropic-skills:morning": "off",
 		"anthropic-skills:skill-creator": "off",
 		"anthropic-skills:import-memory": "off",
-		"mattpocock-skills:tdd": "off"
+		"mattpocock-skills:tdd": "off",
+		"mattpocock-skills:triage": "off"
 	},
 	"extraKnownMarketplaces": {
 		"mattpocock": { "source": { "source": "github", "repo": "mattpocock/skills" } },
