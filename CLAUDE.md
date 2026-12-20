@@ -11,19 +11,18 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md` start basic, with comments saying what each repository
   fills in.
 - `apply.sh` reads a target only from its `.slnx` and its files: never hard-code a repository's paths or projects.
-- Run `dotnet build Workshop.slnx`, `dotnet format Workshop.slnx --verify-no-changes`, the engine's tests, the
-  repository tests (`Workshop.Tests.Repository`, which this checkout builds against its own agents, skills and hooks),
-  `tests/apply.test.sh`, the line width (`dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .`, which
-  fails with `Gate.LongLine` on a C# or Razor line the branch's commits add past 120 columns since `origin/main`, as
-  `checks.sh`'s last step does), when the release workflows or scripts change, `tests/release.test.sh`, and when
-  `personal/` changes, `tests/personal.test.sh` before a push; CI runs the same but the line width, which only the
-  pre-push hook runs, and `apply.test.sh` with `--full`.
+- `factory/checks.sh` runs the build, the format check, the engine and repository tests and the line width. The
+  pre-push hook runs it, and so does the Stop hook, which sends you back to work while it fails. It leaves out
+  `tests/apply.test.sh`, so run that before a push, plus `tests/release.test.sh` when the release workflows or scripts
+  change and `tests/personal.test.sh` when `personal/` changes. CI runs `apply.test.sh --full`.
 - `plugins/` (published through `.claude-plugin/marketplace.json`) and `personal/` go into `~/.claude`, never into a
   repository the Workshop is applied to, so neither is in `owned.txt`. Change the person's controls there, not in
   `~/.claude`. A machine gets the plugin only at the release `personal/settings.json` pins
   (`extraKnownMarketplaces.workshop.source.ref`): once a release carries a plugin change, bump the pin in a pull
   request of its own, and the person runs `personal/install.sh` after reading it.
 - The repo uses pnpm for Node tooling; npm is refused.
+- Reading a `.env` file and the git commands that lose uncommitted work (`--hard`, `clean`, `restore`, `stash drop`,
+  `checkout --`) are denied in `.claude/settings.json`: commit or work in a worktree instead.
 - Commit subjects are `<type>(<scope>): <Summary>`.
 - Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`) and a milestone, which
   `Milestone` asks for: the `main` ruleset merges it once `Checks`, `Milestone` and `Targets` pass on an up-to-date
