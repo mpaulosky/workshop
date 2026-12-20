@@ -8,7 +8,10 @@
 #   - merges personal/settings.json into ~/.claude/settings.json: objects merge, lists gain the entries they lack, and
 #     a value set on both sides keeps the machine's own, so this machine's paths, endpoints and grants stay as they are.
 #     The shared settings grant nothing in the sandbox: each machine's grants are its person's own call;
-#   - registers the Workshop's plugin marketplace and installs its dotnet plugin, through the claude CLI.
+#   - registers the Workshop's plugin marketplace at the release personal/settings.json pins, and installs its dotnet
+#     plugin, through the claude CLI. The pin is this checkout's to set, so it replaces the machine's; a new pin moves
+#     the marketplace and the plugin to it, and nothing else does: a merge to main reaches no machine until a person
+#     bumps the pin and runs this.
 #
 # Pull, read what changed under personal/, then run it. Running it again changes nothing that's already in place.
 #
@@ -62,7 +65,8 @@ if [[ -f "$settings" ]]; then
 			elif (a | type) == "array" and (b | type) == "array" then a + (b - a)
 			elif a == null then b
 			else a end;
-		merge($mine[0]; $shared[0])')"
+		merge($mine[0]; $shared[0])
+		| .extraKnownMarketplaces.workshop = $shared[0].extraKnownMarketplaces.workshop')"
 	if ! jq -e -n --argjson a "$merged" --slurpfile b "$settings" '$a == $b[0]' >/dev/null; then
 		say "merge $fragment into $settings"
 		if ! $dry_run; then
@@ -82,17 +86,35 @@ else
 	fi
 fi
 
-# The dotnet plugin, from the Workshop's marketplace on GitHub, so every machine installs the same released copy.
+# The dotnet plugin, from the Workshop's marketplace on GitHub at the pinned release, so every machine runs the same
+# reviewed copy. The ref last installed is kept beside the settings, so only a new pin re-adds and updates.
+pin="$(jq -r '.extraKnownMarketplaces.workshop.source.ref' "$fragment")"
+pinned="$claude_dir/workshop-marketplace-ref"
 if ! command -v claude >/dev/null; then
-	say "no claude CLI on PATH: run 'claude plugin marketplace add mpaulosky/workshop' and" \
+	say "no claude CLI on PATH: run 'claude plugin marketplace add mpaulosky/workshop#$pin' and" \
 		"'claude plugin install dotnet@workshop' once it is"
 	exit 0
 fi
+moved=false
 if ! grep -qw workshop <<<"$(claude plugin marketplace list 2>/dev/null)"; then
-	say "add marketplace mpaulosky/workshop"
-	$dry_run || claude plugin marketplace add mpaulosky/workshop
+	say "add marketplace mpaulosky/workshop#$pin"
+	$dry_run || claude plugin marketplace add "mpaulosky/workshop#$pin"
+	moved=true
+elif [[ "$(cat "$pinned" 2>/dev/null)" != "$pin" ]]; then
+	say "move marketplace workshop to $pin"
+	if ! $dry_run; then
+		claude plugin marketplace remove workshop
+		claude plugin marketplace add "mpaulosky/workshop#$pin"
+	fi
+	moved=true
 fi
 if ! grep -q dotnet@workshop <<<"$(claude plugin list 2>/dev/null)"; then
 	say "install dotnet@workshop"
 	$dry_run || claude plugin install dotnet@workshop
+elif $moved; then
+	say "update dotnet@workshop"
+	$dry_run || claude plugin update dotnet@workshop
+fi
+if $moved && ! $dry_run; then
+	printf '%s\n' "$pin" >"$pinned"
 fi

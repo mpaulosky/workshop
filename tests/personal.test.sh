@@ -40,7 +40,8 @@ printf '%s\n' "$*" >>"$STUB_LOG"
 case "$*" in
 "plugin marketplace list"*) cat "$STUB_STATE/marketplaces" 2>/dev/null ;;
 "plugin list"*) cat "$STUB_STATE/plugins" 2>/dev/null ;;
-"plugin marketplace add mpaulosky/workshop"*) echo workshop >>"$STUB_STATE/marketplaces" ;;
+"plugin marketplace add mpaulosky/workshop#"*) echo workshop >>"$STUB_STATE/marketplaces" ;;
+"plugin marketplace remove workshop"*) : >"$STUB_STATE/marketplaces" ;;
 "plugin install dotnet@workshop"*) echo dotnet@workshop >>"$STUB_STATE/plugins" ;;
 esac
 exit 0
@@ -101,7 +102,11 @@ equals "keeps the machine's own sandbox grants as they are" '["docker *"]' \
 	"$(jq -c '.sandbox.excludedCommands' "$settings")"
 equals "the shared settings grant nothing in the sandbox" null "$(jq '.sandbox' "$repo/personal/settings.json")"
 equals "keeps the settings readable only by their owner" 600 "$(stat -c %a "$settings")"
-check "registers the Workshop marketplace" grep -qx 'plugin marketplace add mpaulosky/workshop' "$work/calls"
+pin="$(jq -r .extraKnownMarketplaces.workshop.source.ref "$repo/personal/settings.json")"
+check "the shared settings pin the Workshop marketplace to a release tag" \
+	grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$pin"
+check "registers the Workshop marketplace at the pinned release" \
+	grep -qx "plugin marketplace add mpaulosky/workshop#$pin" "$work/calls"
 check "installs the dotnet plugin" grep -qx 'plugin install dotnet@workshop' "$work/calls"
 
 # --- A second run changes nothing ----------------------------------------------------------------------------------
@@ -111,6 +116,18 @@ calls_before="$(grep -cE 'add|install' "$work/calls")"
 install "$repo/personal/install.sh" >/dev/null
 equals "a second run changes nothing" "$after_first" "$(snapshot)"
 equals "a second run adds and installs nothing" "$calls_before" "$(grep -cE 'add|install' "$work/calls")"
+
+# --- A new pin moves the marketplace and the plugin to it ---------------------------------------------------------
+
+jq --tab '.extraKnownMarketplaces.workshop.source.ref = "v9.9.9"' "$repo/personal/settings.json" >"$work/bumped"
+cp "$work/bumped" "$repo/personal/settings.json"
+install "$repo/personal/install.sh" >/dev/null
+equals "a new pin replaces the machine's pin" v9.9.9 \
+	"$(jq -r .extraKnownMarketplaces.workshop.source.ref "$settings")"
+check "re-adds the marketplace at the new pin" grep -qx 'plugin marketplace add mpaulosky/workshop#v9.9.9' "$work/calls"
+check "updates the installed plugin" grep -qx 'plugin update dotnet@workshop' "$work/calls"
+cp "$source_dir/personal/settings.json" "$repo/personal/settings.json"
+install "$repo/personal/install.sh" >/dev/null
 
 # --- A change in the checkout reaches ~/.claude only when the person runs the install -----------------------------
 

@@ -1,6 +1,7 @@
 {
 	"name": "dotnet",
-	"version": "0.1.0",
 	"description": "Skills for .NET work in any repository: test-first development, xUnit v3, test strategy, adding test projects, inspecting APIs, mapping a solution and repairing a build.",
-	"author": { "name": "mpaulosky" }
+	"author": {
+		"name": "mpaulosky"
+	}
 }

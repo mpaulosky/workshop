@@ -20,7 +20,9 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   pre-push hook runs, and `apply.test.sh` with `--full`.
 - `plugins/` (published through `.claude-plugin/marketplace.json`) and `personal/` go into `~/.claude`, never into a
   repository the Workshop is applied to, so neither is in `owned.txt`. Change the person's controls there, not in
-  `~/.claude`.
+  `~/.claude`. A machine gets the plugin only at the release `personal/settings.json` pins
+  (`extraKnownMarketplaces.workshop.source.ref`): once a release carries a plugin change, bump the pin in a pull
+  request of its own, and the person runs `personal/install.sh` after reading it.
 - The repo uses pnpm for Node tooling; npm is refused.
 - Commit subjects are `<type>(<scope>): <Summary>`.
 - Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`) and a milestone, which

@@ -40,7 +40,7 @@
 	},
 	"extraKnownMarketplaces": {
 		"mattpocock": { "source": { "source": "github", "repo": "mattpocock/skills" } },
-		"workshop": { "source": { "source": "github", "repo": "mpaulosky/workshop" } }
+		"workshop": { "source": { "source": "github", "repo": "mpaulosky/workshop", "ref": "v0.3.8" } }
 	},
 	"enabledPlugins": {
 		"mattpocock-skills@mattpocock": true,
