@@ -509,7 +509,9 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
 
   Before committing a fix, list what it changed (`git -C .worktrees/<n> diff --name-only`, and for a merge the
   conflicted files): a fix that touches a file matching `protectedPaths` or `humanPaths` in `factory/config.json` is
-  thrown away (`git -C .worktrees/<n> merge --abort` or `git -C .worktrees/<n> checkout -- .`), and the job parks.
+  not committed. Abort a merge (`git -C .worktrees/<n> merge --abort`); leave any other fix uncommitted, since the
+  settings deny the commands that discard work, and name its changed files in `feedback.md` and the report for the
+  person to discard. The job parks.
   After a format or line fix, run step 7.4.2 again. A conflict fix is new code in the branch, so Review runs again:
   `job.cs move <n> build --conflict --note "conflict fixed: both sides kept"`, commit the merge, `job.cs move <n> gate`,
   and run the job from step 5. Anything else, or a fix that doesn't make the failure go away, parks the
