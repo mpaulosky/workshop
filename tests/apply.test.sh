@@ -1303,6 +1303,15 @@ contains "counts a folder changed during the run when there's no list to mark it
 	"$(stop_run n)"
 listed
 equals "leaves out a folder the passing run created and removed a file in" " exit=0" "$(stop_run n)"
+start n1
+record full
+sleep 0.03 && echo "int n;" >"$tree/web/new.cs"
+listed
+contains "still sees a file made during the run and kept, in that folder" "exit=2" "$(stop_run n1)"
+command rm "$tree/web/new.cs"
+start n
+record full
+listed
 sleep 0.03 && command rm "$tree/web/w.cs"
 contains "sees a file deleted after the pass" "exit=2" "$(stop_run n)"
 start n2

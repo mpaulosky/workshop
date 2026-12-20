@@ -120,13 +120,14 @@ def read_ignored(tree):
     return {path for path in text.split("\0") if path}, info.st_mtime_ns
 
 
-def changed_after(tree, line, run_end=0):
+def changed_after(tree, line, since_pass=False):
     """The paths in the worktree modified after line (nanoseconds); a folder's path ends in /. None past the budget.
-    A git-ignored path the passing run listed is left out while it's no newer than the list. With run_end, the end of
-    the passing run that started at line, a folder last changed during the run is the run's own and is left out too;
-    the files in it are still judged on their own."""
+    A git-ignored path the passing run listed is left out while it's no newer than the list. With since_pass, line is
+    the passing run's start, and the list, written as the run passed, marks its end: a folder last changed between
+    them is the run's own and is left out too, while the files in it are still judged on their own."""
     deadline, seen, changed = time.monotonic() + BUDGET_SECONDS, 0, []
     ignored, listed_at = read_ignored(tree)
+    run_end = listed_at if since_pass else 0
 
     def as_listed(path, info):
         return path in ignored and info.st_mtime_ns <= listed_at
@@ -263,8 +264,7 @@ def main():
     session_docs = all(is_doc(p) for p in session)
     if record is not None:
         kind, line = record
-        # The list is written as the run passes, so its time is the run's end; checks-passed holds its start.
-        after = changed_after(tree, line, read_ignored(tree)[1])
+        after = changed_after(tree, line, since_pass=True)
         if after is None:
             return 0
         if not after and (kind == "full" or session_docs):
