@@ -9,7 +9,9 @@ fsmonitor, a promisor remote's fetch). So it reads files and their modification 
 A passing factory/checks.sh writes TestResults/checks-passed, "full" or "docs" (a --docs run), timed at the moment the
 run started. The worktree changed after it when a file or folder in it was modified later; a folder stands in for what
 was removed from it. Build output, packages, test results and git's own folder are skipped (SKIPPED), and so is a folder
-change that their own creation explains. With no record, the session's start, which this hook notes at SessionStart, is
+change that their own creation explains. So is a git-ignored file or folder the run wrote, such as a build's generated
+CSS, while it's as the run left it: the run lists them in TestResults/checks-ignored, since git, which this hook doesn't
+run, judges what's ignored. With no record, the session's start, which this hook notes at SessionStart, is
 the line, so a session that changed nothing isn't sent back; a worktree made during the session looks changed, so its
 first stop asks for the checks. Then it exits 2 telling Claude to run the checks itself, in its own sandboxed shell. A
 "docs" record covers a session that changed only Markdown at the root or under docs/; a "full" record covers everything
@@ -40,6 +42,8 @@ import time
 
 TRIES = 3
 RECORD = os.path.join("TestResults", "checks-passed")
+IGNORED = os.path.join("TestResults", "checks-ignored")
+IGNORED_LIMIT = 1 << 20
 SKIPPED = {".git", "bin", "obj", "node_modules", "TestResults", ".worktrees", ".vs", ".idea", ".pnpm-store",
            "__pycache__", "coverage"}
 SKIPPED_PATHS = {os.path.join(".claude", "worktrees"), os.path.join("factory", "jobs")}
@@ -99,35 +103,61 @@ def worktree(cwd, project):
     return folder if linked and common and common == own else None
 
 
+def read_ignored(tree):
+    """The git-ignored paths the passing run listed, and the list's time, or an empty set; a folder's path ends in /."""
+    try:
+        fd = os.open(os.path.join(tree, IGNORED), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return set(), 0
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > IGNORED_LIMIT:
+            return set(), 0
+        text = file.read(IGNORED_LIMIT).decode("utf-8", "surrogateescape")
+    return {path for path in text.split("\0") if path}, info.st_mtime_ns
+
+
 def changed_after(tree, line):
-    """The paths in the worktree modified after line (nanoseconds); a folder's path ends in /. None past the budget."""
+    """The paths in the worktree modified after line (nanoseconds); a folder's path ends in /. None past the budget.
+    A git-ignored path the passing run listed is left out while it's no newer than the list."""
     deadline, seen, changed = time.monotonic() + BUDGET_SECONDS, 0, []
+    ignored, listed_at = read_ignored(tree)
+
+    def as_listed(path, info):
+        return path in ignored and info.st_mtime_ns <= listed_at
     for folder, folders, files in os.walk(tree, followlinks=False):
         relative = os.path.relpath(folder, tree)
         relative = "" if relative == "." else relative
         skipped = [name for name in folders if name in SKIPPED or os.path.join(relative, name) in SKIPPED_PATHS]
         folders[:] = [name for name in folders if name not in skipped]
         try:
-            folder_time = os.lstat(folder).st_mtime_ns
+            folder_info = os.lstat(folder)
         except OSError:
             continue
-        if folder_time > line:
-            # Creating a skipped folder (obj/, TestResults/) touches its parent; that's no change to the code.
+        folder_time = folder_info.st_mtime_ns
+        if folder_time > line and not as_listed(relative + "/", folder_info):
+            # Creating a skipped folder (obj/, TestResults/), or a listed file or folder, touches its parent; that's no
+            # change to the code.
             explained = 0
-            for name in skipped:
+            for name in skipped + [name for name in folders + files if os.path.join(relative, name) in ignored or
+                                   os.path.join(relative, name) + "/" in ignored]:
                 try:
-                    explained = max(explained, os.lstat(os.path.join(folder, name)).st_ctime_ns)
+                    info = os.lstat(os.path.join(folder, name))
                 except OSError:
-                    pass
+                    continue
+                if name in skipped or info.st_mtime_ns <= listed_at:
+                    explained = max(explained, info.st_ctime_ns)
             if explained < folder_time:
                 changed.append(relative + "/")
         for name in files:
             seen += 1
+            path = os.path.join(relative, name)
             try:
-                if os.lstat(os.path.join(folder, name)).st_mtime_ns > line:
-                    changed.append(os.path.join(relative, name))
+                info = os.lstat(os.path.join(folder, name))
             except OSError:
-                pass
+                continue
+            if info.st_mtime_ns > line and not as_listed(path, info):
+                changed.append(path)
         if seen > BUDGET_ENTRIES or time.monotonic() > deadline:
             return None
     return changed

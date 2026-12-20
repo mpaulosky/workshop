@@ -41,7 +41,8 @@
 # skipped and say so.
 #
 # A run that passes writes TestResults/checks-passed: "full" or "docs", and the commit it started on, timed at the
-# run's start. The Stop hook (.claude/hooks/on-stop.py) reads it to let Claude stop; a new run removes it first.
+# run's start, and TestResults/checks-ignored, the git-ignored files the run wrote. The Stop hook
+# (.claude/hooks/on-stop.py) reads them to let Claude stop; a new run removes them first.
 #
 # Each step's outcome and time go to TestResults/steps.tsv, and each test project writes a TRX report there. As it
 # exits, it runs factory/bin/summary.cs, which turns them into TestResults/summary.md; CI shows that on the run's page.
@@ -239,8 +240,21 @@ mkdir -p "$results"
 touch "$results/.started"
 started_commit="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 
-# A pass: the record the Stop hook reads, with the commit and the time the run started on.
+# The git-ignored files and folders the run wrote, such as a build's generated CSS, NUL-separated and relative to the
+# tree, for the Stop hook to leave out of what changed after the pass. It prunes the folders the hook skips anyway
+# (SKIPPED and SKIPPED_PATHS in .claude/hooks/on-stop.py), so build output doesn't swell the list. Git judges what's
+# ignored here, since the hook runs no programs. An incomplete list only means the hook asks for the checks again.
+list_ignored() {
+	find . -mindepth 1 \( -name .git -o -name bin -o -name obj -o -name node_modules -o -name TestResults \
+		-o -name .worktrees -o -name .vs -o -name .idea -o -name .pnpm-store -o -name __pycache__ -o -name coverage \
+		-o -path ./.claude/worktrees -o -path ./factory/jobs \) -prune -o -newer "$results/.started" -printf '%P\0' |
+		git check-ignore -z --stdin | sort -z || true
+}
+
+# A pass: the record the Stop hook reads, with the commit and the time the run started on, after the list of the
+# git-ignored files the run wrote.
 record_pass() {
+	list_ignored >"$results/checks-ignored"
 	printf '%s %s\n' "$1" "$started_commit" >"$results/checks-passed"
 	touch -r "$results/.started" "$results/checks-passed"
 }

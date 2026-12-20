@@ -1264,6 +1264,27 @@ mkdir -p "$tree/sub/obj" "$tree/sub/bin" "$tree/sub/TestResults" "$tree/node_mod
 echo built >"$tree/sub/obj/project.assets.json" && echo built >"$tree/sub/bin/app.dll"
 echo results >"$tree/sub/TestResults/run.trx" && echo pkg >"$tree/node_modules/x/index.js"
 equals "doesn't count build output, packages or test results as a change" " exit=0" "$(stop_run c3)"
+# A passing run lists the git-ignored files it wrote, such as a build's generated CSS, NUL-separated; the hook leaves
+# them out while they're as the run left them.
+listed() { sleep 0.03 && printf '%s\0' "$@" >"$tree/TestResults/checks-ignored"; }
+mkdir -p "$tree/wwwroot/css"
+start m
+record full
+edit wwwroot/css/app.css generated
+contains "counts a git-ignored file the run wrote but didn't list (the control)" "exit=2" "$(stop_run m)"
+listed wwwroot/css/app.css
+equals "leaves out a git-ignored file the passing run listed, and its folder" " exit=0" "$(stop_run m)"
+edit wwwroot/css/app.css again
+contains "sees a listed file changed after the run listed it" "exit=2" "$(stop_run m)"
+listed wwwroot/css/app.css
+command rm "$tree/TestResults/checks-ignored" && ln -s "$stop_work/forged-list" "$tree/TestResults/checks-ignored"
+printf 'wwwroot/css/app.css\0' >"$stop_work/forged-list"
+contains "takes no list that isn't a plain file" "exit=2" "$(stop_run m)"
+command rm "$tree/TestResults/checks-ignored"
+listed wwwroot/css/app.css
+edit wwwroot/css/site.css
+contains "sees a file beside a listed one that isn't on the list" "exit=2" "$(stop_run m)"
+command rm -r "$tree/wwwroot"
 start d
 rm -rf "$tree/TestResults" && mkdir "$tree/TestResults"
 edit lib.cs
@@ -1352,10 +1373,19 @@ check "never runs the project's checks" test ! -e "$stop_work/checks-ran"
 # The record comes from checks.sh itself: a passing run writes it, timed at its start; a failing one leaves none.
 recorded="$stop_work/recorded"
 git init -q -b main "$recorded" && echo "# Notes" >"$recorded/README.md"
+printf 'gen/\n*.css\n' >"$recorded/.gitignore"
 git -C "$recorded" add -A && git -C "$recorded" -c user.name=t -c user.email=t@example.com commit -q -m first
+# Files dated after the run's start stand in for what a build writes during it.
+mkdir -p "$recorded/gen" "$recorded/web" "$recorded/bin"
+for file in gen/out.js web/app.css web/old.css web/new.txt bin/app.css; do echo x >"$recorded/$file"; done
+for file in gen/out.js web/app.css web/new.txt bin/app.css; do touch -d "@$(($(date +%s) + 3600))" "$recorded/$file"; done
+touch -d "@1000000000" "$recorded/web/old.css"
 "$source_dir/factory/checks.sh" --docs --in "$recorded" >"$stop_work/checks.log" 2>&1 || fail "the documents' checks pass"
 equals "a passing run records its kind and commit" "docs $(git -C "$recorded" rev-parse HEAD)" \
 	"$(cat "$recorded/TestResults/checks-passed" 2>/dev/null)"
+equals "and lists only the git-ignored files written during it, outside the folders the hook skips" \
+	"gen/out.js web/app.css" "$(tr '\0' ' ' <"$recorded/TestResults/checks-ignored" 2>/dev/null | sed 's/ $//')"
+command rm -r "$recorded/gen" "$recorded/web" "$recorded/bin"
 equals "timed at the run's start" "$(stat -c %Y.%y "$recorded/TestResults/.started" 2>/dev/null)" \
 	"$(stat -c %Y.%y "$recorded/TestResults/checks-passed" 2>/dev/null)"
 # shellcheck disable=SC2016 # the bad script's own text, which shellcheck must flag
