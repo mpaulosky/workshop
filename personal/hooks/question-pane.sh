@@ -40,6 +40,7 @@ Stop)
 	)
 
 	# -d keeps the keyboard in Claude Code's pane. The file's path is passed as an argument, never as shell text.
+	# shellcheck disable=SC2016 # $1 and $(tput cols) expand in the new pane's shell, not here.
 	pane=$(tmux split-window -d -h -l 40% -t "$TMUX_PANE" -P -F '#{pane_id}' \
 		bash -c 'fold -s -w "$(tput cols)" "$1" | less' question "$file" 2>/dev/null) || exit 0
 	tmux set-option -p -t "$pane" @claude_question_for "$TMUX_PANE" 2>/dev/null
