@@ -2,13 +2,11 @@
   "permissions": {
     "deny": [
       "SendMessage",
-      "Read(.env)",
-      "Read(.env.local)",
-      "Read(.env.development)",
-      "Read(.env.production)",
-      "Read(.env.*.local)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
       "Bash(git * --hard*)",
       "Bash(git checkout -- *)",
+      "Bash(git checkout * -- *)",
       "Bash(git checkout .)",
       "Bash(git checkout -f*)",
       "Bash(git switch -f*)",
@@ -18,7 +16,11 @@
       "Bash(git stash drop*)",
       "Bash(git stash clear*)",
       "Bash(git -C * checkout -- *)",
+      "Bash(git -C * checkout * -- *)",
       "Bash(git -C * checkout .)",
+      "Bash(git -C * checkout -f*)",
+      "Bash(git -C * switch -f*)",
+      "Bash(git -C * switch --discard-changes*)",
       "Bash(git -C * restore *)",
       "Bash(git -C * clean*)",
       "Bash(git -C * stash drop*)",
@@ -29,10 +31,11 @@
       "Bash(gh api *pulls/*/merge*)",
       "Bash(gh api *rulesets*)",
       "Bash(gh api *branches/*/protection*)",
-      "Edit(/.claude/hooks/**)",
-      "Edit(/.claude/settings*.json)",
-      "Edit(/.github/hooks/**)",
-      "Edit(/factory/checks.sh)"
+      "Edit(**/.claude/hooks/**)",
+      "Edit(**/.claude/settings*.json)",
+      "Edit(**/.github/hooks/**)",
+      "Edit(**/.github/workflows/**)",
+      "Edit(**/factory/checks.sh)"
     ]
   },
   "hooks": {
@@ -42,6 +45,10 @@
           {
             "type": "command",
             "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/temp-space.py\""
+          },
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py\""
           }
         ]
       }

@@ -100,7 +100,9 @@ only when you run the install. Change these files here, never in `~/.claude`.
 The shared settings also tell auto mode what you trust (`autoMode`): the GitHub repositories, and opening a pull
 request with auto-merge armed, each only in the Workshop and the repositories in `ci.yml`'s `target` matrix, whose
 `main` ruleset gates the merge. Each list keeps `"$defaults"`, since a list without it replaces Anthropic's rules. A
-merge that skips the ruleset, and copying code between repositories, stay things auto mode asks about. Add a
+merge that skips the ruleset, a change to a ruleset, copying code between repositories, and auto-merge for a pull
+request that changes `.claude/`, `.github/`, `factory/`, `personal/`, `plugins/`, `apply.sh` or `owned.txt` (code that
+runs outside the sandbox or decides what passes, which no review gates) stay things auto mode asks about. Add a
 repository to both lists when the Workshop is applied to it.
 
 The plugin comes from this repository's marketplace at the release `personal/settings.json` pins, never from `main`,

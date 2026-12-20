@@ -12,9 +12,9 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   fills in.
 - `apply.sh` reads a target only from its `.slnx` and its files: never hard-code a repository's paths or projects.
 - `factory/checks.sh` runs the build, the format check, the engine and repository tests and the line width. The
-  pre-push hook runs it, and the Stop hook sends you back to run it when the tree changed since it last passed. It leaves out
-  `tests/apply.test.sh`, so run that before a push, plus `tests/release.test.sh` when the release workflows or scripts
-  change and `tests/personal.test.sh` when `personal/` changes. CI runs `apply.test.sh --full`.
+  pre-push hook runs it, and the Stop hook sends you back to run it when a worktree changed since it last passed. It
+  leaves out `tests/apply.test.sh`, so run that before a push, plus `tests/release.test.sh` when the release workflows
+  or scripts change and `tests/personal.test.sh` when `personal/` changes. CI runs `apply.test.sh --full`.
 - `plugins/` (published through `.claude-plugin/marketplace.json`) and `personal/` go into `~/.claude`, never into a
   repository the Workshop is applied to, so neither is in `owned.txt`. Change the person's controls there, not in
   `~/.claude`. A machine gets the plugin only at the release `personal/settings.json` pins
