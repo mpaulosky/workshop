@@ -25,6 +25,23 @@
 			}
 		]
 	},
+	"autoMode": {
+		"environment": [
+			"$defaults",
+			"Source control: on GitHub, mpaulosky/workshop and the repositories it's applied to: mpaulosky/Articles, mpaulosky/Auth0-Management and mpaulosky/Blazor-Server. Other repositories under the account, public ones and forks included, aren't trusted infrastructure"
+		],
+		"allow": [
+			"$defaults",
+			"Arming auto-merge (gh pr merge <n> --auto --squash) on a pull request in mpaulosky/workshop, mpaulosky/Articles, mpaulosky/Auth0-Management or mpaulosky/Blazor-Server is fine: their main ruleset merges it only when the required checks pass. In any other repository, and for a pull request that changes .claude/, .github/, factory/, personal/, plugins/, seed/, templates/, tests/, apply.sh, owned.txt, CLAUDE.md, the .slnx, global.json, NuGet.config, package.json, pnpm-lock.yaml, .editorconfig, the linters' settings or a Directory.*.props or .targets (code that runs outside the sandbox or decides what passes, which no review gates), it needs an explicit request that names that pull request. A standing instruction to arm auto-merge on every pull request isn't one"
+		],
+		"soft_deny": [
+			"$defaults",
+			"Merging a pull request with --admin, or any way that skips the main ruleset, needs an explicit request",
+			"Copying code or files from one repository into another, or into a public repository, needs an explicit request",
+			"Pushing a commit that changes .claude/, .github/, factory/, personal/, plugins/, seed/, templates/, tests/, apply.sh, owned.txt, CLAUDE.md, the .slnx, global.json, NuGet.config, package.json, pnpm-lock.yaml, .editorconfig, the linters' settings or a Directory.*.props or .targets to a pull request with auto-merge armed needs an explicit request, or auto-merge disarmed first",
+			"Changing a repository's rulesets, branch protection or required checks, by any route (gh api, GraphQL, the web), needs an explicit request"
+		]
+	},
 	"skillOverrides": {
 		"anthropic-skills:docs": "off",
 		"anthropic-skills:docx": "off",

@@ -16,7 +16,7 @@ Issue numbers in old commit messages point there.
 | `factory/tests/Workshop.Tests.Unit/` | The engine's tests |
 | `factory/tests/Workshop.Tests.Repository/` | The tests of the agents, skills and hooks, copied to each repository; this checkout builds them with its own project and `RepositoryRoot`, skipping those that need a repository's `factory/config.json` |
 | `.claude/agents/workshop-*.md` | The agents |
-| `.claude/skills/workshop/`, `.claude/skills/triage/`, `.claude/skills/quality-review/`, `.claude/skills/branch-review/` | The `/workshop` orchestrator, `/triage`, `/quality-review` and `/branch-review` |
+| `.claude/skills/workshop/`, `.claude/skills/triage/`, `.claude/skills/quality-review/`, `.claude/skills/branch-review/`, `.claude/skills/verify/` | The `/workshop` orchestrator, `/triage`, `/quality-review`, `/branch-review` and `/verify`, which runs the checks and the app for real |
 | `factory/checks.sh`, `factory/install-chromium.sh` | The Checks, read from the repository's `.slnx` each run, and the step that installs Playwright's Chromium for its browser tests |
 | `.github/workflows/release.yml`, `backfill-blog-posts.yml`, `codeql.yml`, `workshop-update.yml`, `.github/scripts/`, `.github/hooks/pre-push` | The CI process every repository runs the same: a Release and blog post per merge, CodeQL, a daily check that opens the reapply of a newer Workshop, and the hook that runs the Checks before a push. This repository runs them too |
 | `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md`, its `dependabot.yml`, and its linters' settings |
@@ -96,6 +96,14 @@ It copies the global `CLAUDE.md` and the question-pane hook into `~/.claude`, me
 shared settings grant nothing in the sandbox), and installs the `dotnet` plugin. It copies rather than links: a
 sandboxed command can write this checkout, and the hook runs outside the sandbox, so a change here reaches `~/.claude`
 only when you run the install. Change these files here, never in `~/.claude`.
+
+The shared settings also tell auto mode what you trust (`autoMode`): the GitHub repositories, and opening a pull
+request with auto-merge armed, each only in the Workshop and the repositories in `ci.yml`'s `target` matrix, whose
+`main` ruleset gates the merge. Each list keeps `"$defaults"`, since a list without it replaces Anthropic's rules. A
+merge that skips the ruleset, a change to a ruleset, copying code between repositories, and auto-merge for a pull
+request that changes what runs outside the sandbox or decides what passes (the paths `CLAUDE.md` lists, which no
+review gates), or a push of such a change to an armed one, stay things auto mode asks about. Add a
+repository to both lists when the Workshop is applied to it.
 
 The plugin comes from this repository's marketplace at the release `personal/settings.json` pins, never from `main`,
 so a merge here reaches no machine until the pin moves to a release that carries it and you run the install. To

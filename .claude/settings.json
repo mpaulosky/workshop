@@ -1,7 +1,41 @@
 {
   "permissions": {
     "deny": [
-      "SendMessage"
+      "SendMessage",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout * -- *)",
+      "Bash(git checkout .)",
+      "Bash(git checkout -f*)",
+      "Bash(git switch -f*)",
+      "Bash(git switch --discard-changes*)",
+      "Bash(git restore *)",
+      "Bash(git clean*)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git -C * checkout -- *)",
+      "Bash(git -C * checkout * -- *)",
+      "Bash(git -C * checkout .)",
+      "Bash(git -C * checkout -f*)",
+      "Bash(git -C * switch -f*)",
+      "Bash(git -C * switch --discard-changes*)",
+      "Bash(git -C * restore *)",
+      "Bash(git -C * clean*)",
+      "Bash(git -C * stash drop*)",
+      "Bash(git -C * stash clear*)"
+    ],
+    "ask": [
+      "Bash(gh pr merge*--admin*)",
+      "Bash(gh api *pulls/*/merge*)",
+      "Bash(gh api *rulesets*)",
+      "Bash(gh api *branches/*/protection*)",
+      "Edit(**/.claude/hooks/**)",
+      "Edit(**/.claude/settings*.json)",
+      "Edit(**/.github/hooks/**)",
+      "Edit(**/.github/workflows/**)",
+      "Edit(**/factory/checks.sh)"
     ]
   },
   "hooks": {
@@ -11,6 +45,11 @@
           {
             "type": "command",
             "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/temp-space.py\""
+          },
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py\"",
+            "timeout": 60
           }
         ]
       }
@@ -29,6 +68,24 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py\"",
+            "timeout": 60
+          }
+        ]
+      }
     ]
+  },
+  "sandbox": {
+    "filesystem": {
+      "denyWrite": [
+        "./.claude/hooks"
+      ]
+    }
   }
 }

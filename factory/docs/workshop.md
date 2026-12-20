@@ -71,6 +71,8 @@ feedback to an escalated job, or files a new issue.
 | Repository tests | `factory/tests/Workshop.Tests.Repository/` | This repository's config, agents, skills and hooks |
 | Main-checkout hook | `.claude/hooks/main-checkout.py` | Refuses a Bash command that would change a main checkout; see below |
 | Temporary-space hook | `.claude/hooks/temp-space.py` | Warns when the temporary folder is nearly full; see below |
+| Stop hook | `.claude/hooks/on-stop.py` | Sends Claude back to run `checks.sh` when a worktree changed since it passed; see below |
+| Verify skill | `.claude/skills/verify/SKILL.md` | Runs the checks and the app for real, and reports what it saw |
 
 The scripts are C# file-based apps (`dotnet run --no-launch-profile factory/bin/job.cs -- <args>`), so the Workshop
 needs only the .NET SDK, `gh` and pnpm, which the app needs anyway. Every run of one passes `--no-launch-profile`, so a
@@ -82,12 +84,32 @@ it. The main-checkout hook, a `PreToolUse` hook on Bash, refuses `git pull`, `ch
 `reset`, `rebase`, `stash` and `cherry-pick` where git's `--git-dir` and `--git-common-dir` are the same, and lets them
 run in a worktree. `apply.sh` merges its entry into a repository's `.claude/settings.json`, keeping the rest.
 `/workshop` keeps its own main checkout up to date with `WORKSHOP_PULL=1 git pull --ff-only`: that prefix lets a pull,
-and only a pull, run. The hook guards against a slip, not an adversary, and needs `python3`. Claude Code runs it from
-the project's own `.claude/hooks`, which its sandbox keeps sandboxed commands from writing.
+and only a pull, run. The hook guards against a slip, not an adversary, and needs `python3`. Claude Code runs every
+hook from the project's own `.claude/hooks`, outside the sandbox. The sandbox doesn't protect that folder by itself
+(it protects `.claude/commands` and `.claude/agents`), so the Workshop's settings deny sandboxed commands writing it
+(`sandbox.filesystem.denyWrite`, which `apply.sh` merges into a repository's settings like the rules). Otherwise a
+sandboxed command could rewrite a hook, and Claude Code would run the new one unsandboxed. Change a hook in a worktree,
+or by hand.
 
 When `$TMPDIR` or `/tmp` has under 2 GB free, command output starts to disappear without a word. The temporary-space
 hook checks at session start and before each Bash call, and shows the person a warning naming the folder and its
 largest entries, for them to choose what to delete. It only warns: it never deletes or blocks a call.
+
+When Claude stops in a worktree of the project's repository, the Stop hook sends it back to run `checks.sh --in
+<tree>` itself when the worktree changed since the checks last passed. A passing run writes `TestResults/checks-passed`
+(`full`, or `docs` under `--docs`), timed at the run's start so a change made during the run isn't covered. The hook
+compares that time with each file's and folder's in the worktree, skipping build output, packages, test results and
+`.git`; a folder stands in for what was removed from it. With no record, the session's start, which the hook notes at
+`SessionStart`, is the line, so a session that changed nothing isn't sent back, though a worktree made during the
+session is asked for the checks once. A `docs` pass covers a session that changed only Markdown at the root or under
+`docs/`.
+
+The hook runs no program, git included: it runs outside the sandbox, and a sandboxed command can write `checks.sh`, the
+build files, `.gitattributes` and `.git/config`, through which git runs commands of the repository's choosing. It tells
+a worktree of the project's repository from its `.git` file and git's `commondir` file. A forged record, or a change
+that keeps its old modification time, only lets Claude stop early: the pre-push hook and CI run the checks again. It
+leaves the main checkout alone, which is other sessions', and after 3 times sending Claude back without a pass it lets
+Claude stop. It runs when a session stops, not when a subagent the session started does.
 
 A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a
 prompt asking for a compact answer. `.claude/settings.json` denies `SendMessage`, and `apply.sh` adds each deny rule

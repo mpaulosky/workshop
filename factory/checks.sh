@@ -40,6 +40,9 @@
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
 #
+# A run that passes writes TestResults/checks-passed: "full" or "docs", and the commit it started on, timed at the
+# run's start. The Stop hook (.claude/hooks/on-stop.py) reads it to let Claude stop; a new run removes it first.
+#
 # Each step's outcome and time go to TestResults/steps.tsv, and each test project writes a TRX report there. As it
 # exits, it runs factory/bin/summary.cs, which turns them into TestResults/summary.md; CI shows that on the run's page.
 # See factory/docs/workshop.md, "Checks".
@@ -232,6 +235,15 @@ results="$PWD/TestResults"
 steps_file="$results/steps.tsv"
 rm -rf "$results"
 mkdir -p "$results"
+# The run's start, which a pass records as its time: a change made while the checks ran isn't covered by them.
+touch "$results/.started"
+started_commit="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
+
+# A pass: the record the Stop hook reads, with the commit and the time the run started on.
+record_pass() {
+	printf '%s %s\n' "$1" "$started_commit" >"$results/checks-passed"
+	touch -r "$results/.started" "$results/checks-passed"
+}
 
 # Microseconds since the epoch, from bash's own clock; EPOCHREALTIME's separator follows the locale.
 now_us() {
@@ -387,6 +399,7 @@ fi
 if [[ "$docs" == true ]]; then
 	skip ".NET restore, build, format and tests (--docs)"
 	skip "Line width (--docs)"
+	record_pass docs
 	printf '\nAll checks passed.\n'
 	exit 0
 fi
@@ -394,6 +407,7 @@ fi
 if [[ -z "$solution" ]]; then
 	skip ".NET restore, build, format and tests (no .slnx at the root yet)"
 	line_width
+	record_pass full
 	printf '\nAll checks passed.\n'
 	exit 0
 fi
@@ -605,4 +619,5 @@ fi
 
 line_width
 
+record_pass full
 printf '\nAll checks passed.\n'

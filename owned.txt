@@ -32,6 +32,7 @@ factory/labels.tsv
 .github/hooks/pre-push
 .claude/hooks/main-checkout.py
 .claude/hooks/temp-space.py
+.claude/hooks/on-stop.py
 .claude/agents/workshop-approver.md
 .claude/agents/workshop-builder.md
 .claude/agents/workshop-intake.md
@@ -43,4 +44,5 @@ factory/labels.tsv
 .claude/skills/branch-review/
 .claude/skills/quality-review/
 .claude/skills/triage/
+.claude/skills/verify/
 .claude/skills/workshop/

@@ -10,8 +10,8 @@
 #     this repository runs differently, such as .github/workflows/ci.yml. It refuses, listing how they differ, to
 #     replace a target's own copy it never wrote until the target's factory/config.json has the ci section;
 #   - writes each seed file (seed/) only where the target has none, so the target's own edits stay;
-#   - merges the Workshop's hooks and deny rules (.claude/settings.json) into the target's .claude/settings.json,
-#     keeping the rest;
+#   - merges the Workshop's hooks, deny and ask rules and sandbox write denials (.claude/settings.json) into the
+#     target's .claude/settings.json, keeping the rest;
 #   - reads the target's one .slnx for what's specific to it: the Gate's code and test folders (a project whose name
 #     contains Test is on the test side) and the solution itself, which it protects; checks.sh reads the solution's
 #     test projects each time it runs, so nothing here needs updating when a project is added;
@@ -203,9 +203,10 @@ for file in "${retired[@]}"; do
 	command rm -f -- "$target/$file"
 done
 
-# Settings: the Workshop's hooks and deny rules merged into the target's .claude/settings.json, which keeps everything
-# else it has. A hook naming one of the Workshop's .claude/hooks scripts is the Workshop's, so it's replaced, never
-# doubled; an entry left with no hooks goes. A deny rule the target lacks is added after its own.
+# Settings: the Workshop's hooks, deny rules and ask rules merged into the target's .claude/settings.json, which keeps
+# everything else it has. A hook naming one of the Workshop's .claude/hooks scripts is the Workshop's, so it's
+# replaced, never doubled; an entry left with no hooks goes. A deny or ask rule, or a path the sandbox may not write
+# (sandbox.filesystem.denyWrite, which keeps sandboxed commands off the hooks), the target lacks is added after its own.
 settings="$target/.claude/settings.json"
 mkdir -p "$(dirname "$settings")"
 if [[ -L "$settings" || (-e "$settings" && ! -f "$settings") ]]; then
@@ -220,8 +221,12 @@ if ! jq --indent 2 --slurpfile workshop "$source_dir/.claude/settings.json" --ar
 	reduce ($workshop[0].hooks // {} | to_entries[]) as $event (.;
 		.hooks[$event.key] = ([(.hooks[$event.key] // [])[] | .hooks |= map(select(workshops | not))
 			| select(.hooks | length > 0)] + $event.value))
-	| (($workshop[0].permissions.deny // []) - (.permissions.deny // [])) as $missing
-	| if ($missing | length) > 0 then .permissions.deny = ((.permissions.deny // []) + $missing) else . end' \
+	| reduce ("deny", "ask") as $list (.;
+		(($workshop[0].permissions[$list] // []) - (.permissions[$list] // [])) as $missing
+		| if ($missing | length) > 0 then .permissions[$list] = ((.permissions[$list] // []) + $missing) else . end)
+	| (($workshop[0].sandbox.filesystem.denyWrite // []) - (.sandbox.filesystem.denyWrite // [])) as $missing
+	| if ($missing | length) > 0 then .sandbox.filesystem.denyWrite = ((.sandbox.filesystem.denyWrite // []) + $missing)
+		else . end' \
 	"$settings" >"$merged" || ! jq -e 'type == "object"' "$merged" >/dev/null; then
 	rm -f "$merged"
 	echo "apply: merging the Workshop's settings into $settings didn't give a JSON object" >&2
