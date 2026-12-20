@@ -4,6 +4,7 @@ This directory contains concise release-review posts for merged PR releases.
 
 | Date | Title | Tags |
 | ---- | ----- | ---- |
+| 2026-12-20 | [Release v0.3.8: Release v0.3.8](2026-12-20-pr-268-release-v0-3-8-release-v0-3-8.md) | release,automation |
 | 2026-12-18 | [Release v0.3.7: Release v0.3.7](2026-12-18-pr-262-release-v0-3-7-release-v0-3-7.md) | release,automation |
 | 2026-12-18 | [Release v0.3.6: Release v0.3.6](2026-12-18-pr-255-release-v0-3-6-release-v0-3-6.md) | release,automation |
 | 2026-12-17 | [Release v0.3.5: Release v0.3.5](2026-12-17-pr-250-release-v0-3-5-release-v0-3-5.md) | release,automation |
