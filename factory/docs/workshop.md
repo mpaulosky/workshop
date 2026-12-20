@@ -580,8 +580,9 @@ Each step is one small issue and PR, in this order:
 ## Decisions
 
 - **Merge method: squash** (`gh pr merge --squash`), decided 2026-12-06.
-- **Concurrency: 2**, decided 2026-12-07 as a trial; it was 1. Two jobs are built and reviewed side by side and merged
-  one at a time. The second brings in `main` before its next gate, and goes back to the builder if their changes
+- **Concurrency: 4**, decided 2026-12-20, the starting value a repository's `factory/config.json` gets; it was 2 from
+  2026-12-07, a trial that held, and 1 before that. Up to four jobs are built and reviewed side by side and merged one
+  at a time. Each later one brings in `main` before its next gate, and goes back to the builder if their changes
   conflict. Change it only by a decision recorded here.
 - **Everything is checked locally before a push**, decided 2026-12-06: lints, build and tests run in the gate, and the
   branch is pushed only when they pass.
