@@ -1281,6 +1281,12 @@ command rm "$tree/TestResults/checks-ignored" && ln -s "$stop_work/forged-list" 
 printf 'wwwroot/css/app.css\0' >"$stop_work/forged-list"
 contains "takes no list that isn't a plain file" "exit=2" "$(stop_run m)"
 command rm "$tree/TestResults/checks-ignored"
+start m2
+record full
+sleep 0.03 && mkdir "$tree/wwwroot/cache"
+contains "counts a git-ignored folder the run made but didn't list (the control)" "exit=2" "$(stop_run m2)"
+listed wwwroot/css/app.css wwwroot/cache/
+equals "leaves out a git-ignored folder the passing run listed, and its parent" " exit=0" "$(stop_run m2)"
 listed wwwroot/css/app.css
 edit wwwroot/css/site.css
 contains "sees a file beside a listed one that isn't on the list" "exit=2" "$(stop_run m)"
@@ -1378,13 +1384,13 @@ git -C "$recorded" add -A && git -C "$recorded" -c user.name=t -c user.email=t@e
 # Files dated after the run's start stand in for what a build writes during it.
 mkdir -p "$recorded/gen" "$recorded/web" "$recorded/bin"
 for file in gen/out.js web/app.css web/old.css web/new.txt bin/app.css; do echo x >"$recorded/$file"; done
-for file in gen/out.js web/app.css web/new.txt bin/app.css; do touch -d "@$(($(date +%s) + 3600))" "$recorded/$file"; done
+for file in gen gen/out.js web/app.css web/new.txt bin/app.css; do touch -d "@$(($(date +%s) + 3600))" "$recorded/$file"; done
 touch -d "@1000000000" "$recorded/web/old.css"
 "$source_dir/factory/checks.sh" --docs --in "$recorded" >"$stop_work/checks.log" 2>&1 || fail "the documents' checks pass"
 equals "a passing run records its kind and commit" "docs $(git -C "$recorded" rev-parse HEAD)" \
 	"$(cat "$recorded/TestResults/checks-passed" 2>/dev/null)"
-equals "and lists only the git-ignored files written during it, outside the folders the hook skips" \
-	"gen/out.js web/app.css" "$(tr '\0' ' ' <"$recorded/TestResults/checks-ignored" 2>/dev/null | sed 's/ $//')"
+equals "and lists the git-ignored files and folders (ending in /) written during it, outside the ones the hook skips" \
+	"gen/ gen/out.js web/app.css" "$(tr '\0' ' ' <"$recorded/TestResults/checks-ignored" 2>/dev/null | sed 's/ $//')"
 command rm -r "$recorded/gen" "$recorded/web" "$recorded/bin"
 equals "timed at the run's start" "$(stat -c %Y.%y "$recorded/TestResults/.started" 2>/dev/null)" \
 	"$(stat -c %Y.%y "$recorded/TestResults/checks-passed" 2>/dev/null)"

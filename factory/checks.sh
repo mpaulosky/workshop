@@ -241,13 +241,14 @@ touch "$results/.started"
 started_commit="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 
 # The git-ignored files and folders the run wrote, such as a build's generated CSS, NUL-separated and relative to the
-# tree, for the Stop hook to leave out of what changed after the pass. It prunes the folders the hook skips anyway
+# tree, a folder ending in /, for the Stop hook to leave out of what changed after the pass. It prunes the folders the hook skips anyway
 # (SKIPPED and SKIPPED_PATHS in .claude/hooks/on-stop.py), so build output doesn't swell the list. Git judges what's
 # ignored here, since the hook runs no programs. An incomplete list only means the hook asks for the checks again.
 list_ignored() {
 	find . -mindepth 1 \( -name .git -o -name bin -o -name obj -o -name node_modules -o -name TestResults \
 		-o -name .worktrees -o -name .vs -o -name .idea -o -name .pnpm-store -o -name __pycache__ -o -name coverage \
-		-o -path ./.claude/worktrees -o -path ./factory/jobs \) -prune -o -newer "$results/.started" -printf '%P\0' |
+		-o -path ./.claude/worktrees -o -path ./factory/jobs \) -prune -o -newer "$results/.started" \
+		\( -type d -printf '%P/\0' -o -printf '%P\0' \) |
 		git check-ignore -z --stdin | sort -z || true
 }
 
