@@ -28,6 +28,9 @@ Issue numbers in old commit messages point there.
 | `tests/release.test.sh` | Tests the release cadence: `release.yml`'s and the Checks' steps on stand-ins for `gh`, and the blog post |
 | `tests/target.sh` | Reapplies this clone to a real repository that applies the Workshop and builds it, with its repository tests |
 | `tests/reapplied.sh` | Says whether a change touches what a reapply copies, so CI builds the targets only then |
+| `.claude-plugin/marketplace.json`, `plugins/dotnet/` | The Workshop's plugin marketplace and its `dotnet` plugin: the .NET skills every project uses, installed into `~/.claude`, never applied to a repository |
+| `personal/` | The person's own Claude Code controls (the global `CLAUDE.md`, the question-pane hook and the settings every machine shares) and `install.sh`, which puts them into `~/.claude` |
+| `tests/personal.test.sh` | Tests `personal/install.sh` on a made-up home folder |
 
 ## Applying it to a repository
 
@@ -71,6 +74,26 @@ dotnet test --project factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.cspr
 dotnet test --project factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj
 tests/apply.test.sh          # apply.sh on made-up repositories; --full also runs their checks.sh (minutes)
 tests/release.test.sh        # the release cadence's workflow steps and blog post
+tests/personal.test.sh       # personal/install.sh on a made-up home folder
+```
+
+## Your own Claude Code controls
+
+What applies to a repository lives in its `.claude/` and arrives with `apply.sh`. What applies to you in every
+project lives here too, and goes into `~/.claude` instead:
+
+```bash
+personal/install.sh --dry-run   # what it would link, merge and install
+personal/install.sh             # from the main checkout, never a worktree
+```
+
+It links `~/.claude/CLAUDE.md` and the question-pane hook to `personal/`, merges `personal/settings.json` into
+`~/.claude/settings.json` (the machine's own values win, so paths, endpoints and sandbox grants stay local), and
+installs the `dotnet` plugin. Change these files here, never in `~/.claude`, and pull to update them. To install the
+plugin alone:
+
+```text
+/plugin install dotnet --marketplace mpaulosky/workshop
 ```
 
 ## Changing the Workshop

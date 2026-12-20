@@ -1,0 +1,52 @@
+{
+	"env": {
+		"DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+		"DOTNET_NOLOGO": "1"
+	},
+	"hooks": {
+		"Stop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "\"$HOME/.claude/hooks/question-pane.sh\""
+					}
+				]
+			}
+		],
+		"UserPromptSubmit": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "\"$HOME/.claude/hooks/question-pane.sh\""
+					}
+				]
+			}
+		]
+	},
+	"sandbox": {
+		"excludedCommands": ["gh *", "git push *", "git -C * push *", "git worktree *"]
+	},
+	"skillOverrides": {
+		"anthropic-skills:docs": "off",
+		"anthropic-skills:docx": "off",
+		"anthropic-skills:pptx": "off",
+		"anthropic-skills:xlsx": "off",
+		"anthropic-skills:google-workspace": "off",
+		"anthropic-skills:pdf": "off",
+		"anthropic-skills:setup-writing-style": "off",
+		"anthropic-skills:morning": "off",
+		"anthropic-skills:skill-creator": "off",
+		"anthropic-skills:import-memory": "off",
+		"mattpocock-skills:tdd": "off"
+	},
+	"extraKnownMarketplaces": {
+		"mattpocock": { "source": { "source": "github", "repo": "mattpocock/skills" } },
+		"workshop": { "source": { "source": "github", "repo": "mpaulosky/workshop" } }
+	},
+	"enabledPlugins": {
+		"mattpocock-skills@mattpocock": true,
+		"dotnet@workshop": true
+	}
+}
