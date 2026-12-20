@@ -84,8 +84,12 @@ it. The main-checkout hook, a `PreToolUse` hook on Bash, refuses `git pull`, `ch
 `reset`, `rebase`, `stash` and `cherry-pick` where git's `--git-dir` and `--git-common-dir` are the same, and lets them
 run in a worktree. `apply.sh` merges its entry into a repository's `.claude/settings.json`, keeping the rest.
 `/workshop` keeps its own main checkout up to date with `WORKSHOP_PULL=1 git pull --ff-only`: that prefix lets a pull,
-and only a pull, run. The hook guards against a slip, not an adversary, and needs `python3`. Claude Code runs it from
-the project's own `.claude/hooks`, which its sandbox keeps sandboxed commands from writing.
+and only a pull, run. The hook guards against a slip, not an adversary, and needs `python3`. Claude Code runs every
+hook from the project's own `.claude/hooks`, outside the sandbox. The sandbox doesn't protect that folder by itself
+(it protects `.claude/commands` and `.claude/agents`), so the Workshop's settings deny sandboxed commands writing it
+(`sandbox.filesystem.denyWrite`, which `apply.sh` merges into a repository's settings like the rules). Otherwise a
+sandboxed command could rewrite a hook, and Claude Code would run the new one unsandboxed. Change a hook in a worktree,
+or by hand.
 
 When `$TMPDIR` or `/tmp` has under 2 GB free, command output starts to disappear without a word. The temporary-space
 hook checks at session start and before each Bash call, and shows the person a warning naming the folder and its

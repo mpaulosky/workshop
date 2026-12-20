@@ -7,24 +7,28 @@ build files, .gitattributes and .git/config, through which git runs commands of 
 fsmonitor, a promisor remote's fetch). So it reads files and their modification times itself, and nothing else.
 
 A passing factory/checks.sh writes TestResults/checks-passed, "full" or "docs" (a --docs run), timed at the moment the
-run started. The worktree changed after it when a file or folder in it was modified later; a folder stands in for
-what was removed from it. Build output, packages, test results and git's own folder are skipped (SKIPPED), and so is a
-folder change that their own creation explains. With no record, the session's start, which this hook notes at
-SessionStart, is the line, so a session that changed nothing isn't sent back; a worktree made during the session looks
-changed, so its first stop asks for the checks. Then it exits 2 telling Claude to run the checks itself, in its own
-sandboxed shell. A "docs" record covers a session that changed only Markdown at the root or under docs/; a "full"
-record covers everything before it.
+run started. The worktree changed after it when a file or folder in it was modified later; a folder stands in for what
+was removed from it. Build output, packages, test results and git's own folder are skipped (SKIPPED), and so is a folder
+change that their own creation explains. With no record, the session's start, which this hook notes at SessionStart, is
+the line, so a session that changed nothing isn't sent back; a worktree made during the session looks changed, so its
+first stop asks for the checks. Then it exits 2 telling Claude to run the checks itself, in its own sandboxed shell. A
+"docs" record covers a session that changed only Markdown at the root or under docs/; a "full" record covers everything
+before it.
 
-The record is the worktree's to write, so a forged one, or a change made with its old modification time kept, only
-lets Claude stop early: the pre-push hook and CI run the checks again, and they decide. It acts only in a linked
-worktree of the project's own repository, which it tells from the worktree's .git file and git's commondir file; the
-main checkout is other sessions'. After 3 times sending Claude back in a session without a pass between, it lets
-Claude stop and says so. Anything that goes wrong, or a worktree too large to look through in time, lets Claude stop:
-a check that can't run isn't a failure.
+The record is the worktree's to write, so a forged one, or a change made with its old modification time kept, only lets
+Claude stop early: the pre-push hook and CI run the checks again, and they decide. It acts only in a linked worktree of
+the project's own repository, which it tells from git's own records (the worktree's .git file, and the commondir and
+gitdir files in the repository's worktrees/ folder); the main checkout is other sessions'. A worktree whose path holds a
+quote, a backtick, a $ or a backslash is left alone, since its path goes into the command Claude is told to run. The
+hook itself runs from the project's .claude/hooks, which the project's settings keep sandboxed commands from writing
+(sandbox.filesystem.denyWrite): otherwise a sandboxed command could rewrite the hook. After 3 times sending Claude back
+in a session without a pass between, it lets Claude stop and says so. Anything that goes wrong, or a worktree too large
+to look through in time, lets Claude stop: a check that can't run isn't a failure.
 
-The session's start and count are kept in $XDG_RUNTIME_DIR/workshop-stop or ~/.cache/workshop-stop, used only when
-it's a real folder the person owns and only they can open; WORKSHOP_STOP_STATE names another, for its tests. Without
-one, or without a session id, it never sends Claude back.
+The session's start and count are kept in $XDG_RUNTIME_DIR/workshop-stop or ~/.cache/workshop-stop, used only when it's
+a real folder the person owns and only they can open; WORKSHOP_STOP_STATE names another, for its tests. A file in it
+that isn't the person's own plain file with one name is ignored, and each write replaces the file rather than writing
+through whatever is at its name. Without such a folder, or without a session id, it never sends Claude back.
 """
 
 import json
@@ -56,7 +60,9 @@ def read_text(path, limit=4096):
 
 
 def common_dir(checkout):
-    """The repository's shared git folder for a checkout, and whether the checkout is a linked worktree."""
+    """The repository's shared git folder for a checkout, and whether the checkout is a linked worktree. A linked
+    worktree counts only when git's own records agree: its folder is under the shared folder's worktrees/, and that
+    folder's gitdir file names this checkout's .git, so a folder a sandboxed command made can't pass as one."""
     dot_git = os.path.join(checkout, ".git")
     try:
         info = os.lstat(dot_git)
@@ -67,9 +73,17 @@ def common_dir(checkout):
     text = read_text(dot_git)
     if not text or not text.startswith("gitdir:"):
         return None, False
-    git_dir = os.path.join(checkout, text[len("gitdir:"):].strip())
+    git_dir = os.path.realpath(os.path.join(checkout, text[len("gitdir:"):].strip()))
     common = (read_text(os.path.join(git_dir, "commondir")) or "").strip()
-    return (os.path.realpath(os.path.join(git_dir, common)) if common else None), True
+    if not common:
+        return None, False
+    common = os.path.realpath(os.path.join(git_dir, common))
+    back = (read_text(os.path.join(git_dir, "gitdir")) or "").strip()
+    if os.path.dirname(git_dir) != os.path.join(common, "worktrees") or not back:
+        return None, False
+    if os.path.realpath(os.path.join(git_dir, back)) != os.path.realpath(dot_git):
+        return None, False
+    return common, True
 
 
 def worktree(cwd, project):
@@ -154,18 +168,28 @@ class State:
             os.close(self.dir_fd)
             raise PermissionError(folder)
         self.name = "".join(c for c in session if c.isalnum() or c in "-_")[:100] + ".json"
+        self.data = {}
         try:
-            fd = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.dir_fd)
-            with os.fdopen(fd, encoding="utf-8") as file:
-                data = json.load(file)
-            self.data = data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            self.data = {}
+            fd = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.dir_fd)
+        except OSError:
+            return
+        with os.fdopen(fd, "rb") as file:
+            info = os.fstat(file.fileno())
+            # Only a plain file of the person's own with no other name: a planted link or pipe is ignored.
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid():
+                try:
+                    data = json.loads(file.read(4096))
+                    self.data = data if isinstance(data, dict) else {}
+                except ValueError:
+                    pass
 
     def save(self):
-        fd = os.open(self.name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600, dir_fd=self.dir_fd)
+        """Writes a new file and renames it over the old name, so nothing planted at the name is written through."""
+        temporary = f".{self.name}.{os.getpid()}.tmp"
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.dir_fd)
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             json.dump(self.data, file)
+        os.replace(temporary, self.name, src_dir_fd=self.dir_fd, dst_dir_fd=self.dir_fd)
 
     def clear_tries(self):
         if self.data.get("tries"):
@@ -192,7 +216,7 @@ def main():
     if not project or not os.path.isfile(os.path.join(project, "factory", "checks.sh")):
         return 0
     tree = worktree(event.get("cwd") or project, project)
-    if tree is None or any(not c.isprintable() for c in tree):
+    if tree is None or any(not c.isprintable() or c in "`$'\"\\" for c in tree):
         return 0
     started = state.data.get("started") if isinstance(state.data.get("started"), int) else None
     record = read_record(tree)

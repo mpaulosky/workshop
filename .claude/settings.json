@@ -48,7 +48,8 @@
           },
           {
             "type": "command",
-            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py\""
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py\"",
+            "timeout": 60
           }
         ]
       }
@@ -79,5 +80,12 @@
         ]
       }
     ]
+  },
+  "sandbox": {
+    "filesystem": {
+      "denyWrite": [
+        "./.claude/hooks"
+      ]
+    }
   }
 }

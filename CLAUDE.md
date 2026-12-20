@@ -21,11 +21,12 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   (`extraKnownMarketplaces.workshop.source.ref`): once a release carries a plugin change, bump the pin in a pull
   request of its own, and the person runs `personal/install.sh` after reading it.
 - The repo uses pnpm for Node tooling; npm is refused.
-- `.claude/settings.json` denies reading `.env` files with the Read tool and the git commands that lose uncommitted
-  work (`--hard`, `clean`, `restore`, `stash drop`, `checkout --`): undo with an edit, and unstage with
-  `git reset -- <path>`. Its ask rules, on the hooks, settings, workflows and `checks.sh`, cover the edit tools only,
-  so a shell command can still change those files. The rules match a command's text or a tool's path, so they guard
-  against a slip, not an attacker; keep secrets out of the tree.
+- `.claude/settings.json` denies reading `.env` files with the Read tool and the git commands that lose uncommitted work
+  (`--hard`, `clean`, `restore`, `stash drop`, `checkout --`): undo with an edit, and unstage with `git reset --
+  <path>`. Its ask rules, on the hooks, settings, workflows and `checks.sh`, cover the edit tools only, so a shell
+  command can still change those files, except the project root's `.claude/hooks`, which the sandbox may not write
+  (`sandbox.filesystem.denyWrite`): change a hook in a worktree. The rules match a command's text or a tool's path, so
+  they guard against a slip, not an attacker; keep secrets out of the tree.
 - Commit subjects are `<type>(<scope>): <Summary>`.
 - Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`) and a milestone, which
   `Milestone` asks for: the `main` ruleset merges it once `Checks`, `Milestone` and `Targets` pass on an up-to-date

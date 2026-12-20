@@ -1104,6 +1104,7 @@ apply "$target" >/dev/null || fail "applies again over the merged settings"
 equals "adds each deny rule once however often it's applied" 0 "$(jq '.permissions.deny | length - (unique | length)' "$settings")"
 equals "keeps the repository's own deny rule first" "Read(//**/.env)" "$(jq -r '.permissions.deny[0]' "$settings")"
 equals "keeps the repository's own ask rule first" "Bash(own *)" "$(jq -r '.permissions.ask[0]' "$settings")"
+equals "adds the Workshop's sandbox write denials once" '["./.claude/hooks"]' "$(jq -c '.sandbox.filesystem.denyWrite' "$settings")"
 equals "adds the Workshop's ask rules once however often it's applied" 0 "$(jq '.permissions.ask | length - (unique | length)' "$settings")"
 equals "gains every ask rule the Workshop has" 0 \
 	"$(jq -n --slurpfile mine "$settings" --slurpfile shared "$source_dir/.claude/settings.json" \
@@ -1222,12 +1223,14 @@ hook_event() {
 	local out code=0
 	out="$(jq -n --arg cwd "${3:-$tree}" --arg session "$2" --arg event "$1" \
 		'{hook_event_name: $event, cwd: $cwd, session_id: $session}' |
-		CLAUDE_PROJECT_DIR="$project" WORKSHOP_STOP_STATE="$stop_work/state" python3 -I "$stop_hook" 2>&1)" || code=$?
+		CLAUDE_PROJECT_DIR="$project" WORKSHOP_STOP_STATE="$stop_work/state" timeout 20 python3 -I "$stop_hook" 2>&1)" ||
+		code=$?
 	printf '%s exit=%s' "$out" "$code"
 }
 start() { hook_event SessionStart "$1" >/dev/null && sleep 0.03; }
 stop_run() { hook_event Stop "$@"; }
 edit() { sleep 0.03 && mkdir -p "$(dirname "$tree/$1")" && echo "${2:-changed}" >>"$tree/$1"; }
+# Each hook call runs under a time limit, so one that hangs fails its check (exit=124) instead of the suite.
 # A pass the checks would record, a moment after the worktree's last change.
 record() { sleep 0.03 && mkdir -p "$tree/TestResults" && echo "$1" >"$tree/TestResults/checks-passed"; }
 start a
@@ -1269,6 +1272,8 @@ printf 'full\n' >"$stop_work/forged"
 touch -d "@$(($(date +%s) + 3600))" "$stop_work/forged"
 ln -s "$stop_work/forged" "$tree/TestResults/checks-passed"
 contains "takes no record that isn't a plain file" "exit=2" "$(stop_run d)"
+rm -rf "$tree/TestResults" && mkdir "$tree/TestResults" && mkfifo "$tree/TestResults/checks-passed"
+contains "isn't held up by a pipe where the record goes" "exit=2" "$(stop_run d)"
 rm -rf "$tree/TestResults"
 start e
 edit docs/guide.md
@@ -1307,6 +1312,19 @@ equals "leaves the main checkout to the sessions working there" " exit=0" "$(sto
 other="$stop_work/other"
 git init -q -b main "$other" && echo x >"$other/x.cs"
 equals "lets Claude stop in a repository other than the project's" " exit=0" "$(stop_run i "$other")"
+# A folder a sandboxed command made, with a .git file naming the project's repository, isn't one of its worktrees.
+common="$(git -C "$project" rev-parse --path-format=absolute --git-common-dir)"
+fake="$project/sub/fake" && mkdir -p "$fake" "$stop_work/fakegit" && echo "int f;" >"$fake/f.cs"
+echo "gitdir: $stop_work/fakegit" >"$fake/.git" && echo "$common" >"$stop_work/fakegit/commondir"
+echo "$fake/.git" >"$stop_work/fakegit/gitdir"
+equals "takes no made-up git folder for a worktree" " exit=0" "$(stop_run i "$fake")"
+cp "$tree/.git" "$fake/.git"
+equals "takes no .git file that borrows another worktree's" " exit=0" "$(stop_run i "$fake")"
+ticked="$stop_work/tick\`x"
+git -C "$project" worktree add -q -b ticked "$ticked"
+start i2
+sleep 0.03 && echo "int t;" >>"$ticked/lib.cs"
+equals "leaves alone a worktree whose path holds a backtick" " exit=0" "$(stop_run i2 "$ticked")"
 equals "lets Claude stop where the project has no checks" " exit=0" \
 	"$(jq -n --arg cwd "$tree" '{hook_event_name: "Stop", cwd: $cwd, session_id: "i"}' |
 		CLAUDE_PROJECT_DIR="$stop_work/none" WORKSHOP_STOP_STATE="$stop_work/state" python3 -I "$stop_hook" 2>&1 &&
@@ -1315,6 +1333,13 @@ contains "sends Claude back from a folder inside the worktree (the control)" "ex
 chmod 777 "$stop_work/state"
 equals "never sends Claude back without a folder only the person can open" " exit=0" "$(stop_run i)"
 chmod 700 "$stop_work/state"
+# The state folder's files are written by replacing them, so a link planted at a session's name writes nothing through,
+# and a pipe planted there holds nothing up.
+echo "keep me" >"$stop_work/victim" && ln "$stop_work/victim" "$stop_work/state/k.json"
+start k
+equals "writes nothing through a link in the state folder" "keep me" "$(cat "$stop_work/victim")"
+mkfifo "$stop_work/state/l.json"
+equals "isn't held up by a pipe in the state folder" " exit=0" "$(hook_event SessionStart l)"
 # A repository's config can make git run a command (a filter, fsmonitor, a promisor remote's fetch), so the hook runs
 # no git: a git that notes its own run comes first on the PATH.
 mkdir -p "$stop_work/fakebin"
@@ -1344,6 +1369,8 @@ equals "the Workshop's settings run the hook when Claude stops" "$stop_command" 
 	"$(jq -r '.hooks.Stop[].hooks[].command' "$source_dir/.claude/settings.json")"
 equals "and when a session starts, to note its start" "$stop_command" \
 	"$(jq -r '.hooks.SessionStart[].hooks[].command | select(contains("on-stop"))' "$source_dir/.claude/settings.json")"
+equals "the Workshop's settings keep sandboxed commands from writing the hooks" '["./.claude/hooks"]' \
+	"$(jq -c '.sandbox.filesystem.denyWrite' "$source_dir/.claude/settings.json")"
 equals "a reapply copies the hook and the verify skill" 2 \
 	"$(grep -cxE '\.claude/hooks/on-stop\.py|\.claude/skills/verify/' "$source_dir/owned.txt")"
 
