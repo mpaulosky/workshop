@@ -1,6 +1,6 @@
 ---
 name: workshop
-description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, up to two jobs at once, from intake to a merged pull request. /workshop manual <issue> takes a job a person builds through the same pipeline. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback or go-ahead to an escalated job or drops it, or files an issue.
+description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, as many jobs at once as factory/config.json's concurrency allows, from intake to a merged pull request. /workshop manual <issue> takes a job a person builds through the same pipeline. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback or go-ahead to an escalated job or drops it, or files an issue.
 argument-hint: run | manual <issue> [ready] | retro [since <issue or date>] | <question, feedback or new issue>
 disable-model-invocation: true
 ---
@@ -509,7 +509,9 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
 
   Before committing a fix, list what it changed (`git -C .worktrees/<n> diff --name-only`, and for a merge the
   conflicted files): a fix that touches a file matching `protectedPaths` or `humanPaths` in `factory/config.json` is
-  thrown away (`git -C .worktrees/<n> merge --abort` or `git -C .worktrees/<n> checkout -- .`), and the job parks.
+  not committed. Abort a merge (`git -C .worktrees/<n> merge --abort`); leave any other fix uncommitted, since the
+  settings deny the commands that discard work, and name its changed files in `feedback.md` and the report for the
+  person to discard. The job parks.
   After a format or line fix, run step 7.4.2 again. A conflict fix is new code in the branch, so Review runs again:
   `job.cs move <n> build --conflict --note "conflict fixed: both sides kept"`, commit the merge, `job.cs move <n> gate`,
   and run the job from step 5. Anything else, or a fix that doesn't make the failure go away, parks the
