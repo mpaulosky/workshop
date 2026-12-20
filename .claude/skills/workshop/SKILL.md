@@ -1,6 +1,6 @@
 ---
 name: workshop
-description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, up to two jobs at once, from intake to a merged pull request. /workshop manual <issue> takes a job a person builds through the same pipeline. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback or go-ahead to an escalated job or drops it, or files an issue.
+description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, as many jobs at once as factory/config.json's concurrency allows, from intake to a merged pull request. /workshop manual <issue> takes a job a person builds through the same pipeline. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback or go-ahead to an escalated job or drops it, or files an issue.
 argument-hint: run | manual <issue> [ready] | retro [since <issue or date>] | <question, feedback or new issue>
 disable-model-invocation: true
 ---
