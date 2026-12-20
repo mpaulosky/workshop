@@ -23,14 +23,21 @@ the notes on each script, and `factory/docs/workshop.md` the design.
 - The repo uses pnpm for Node tooling; npm is refused.
 - `.claude/settings.json` denies reading `.env` files with the Read tool and the git commands that lose uncommitted
   work (`--hard`, `clean`, `restore`, `stash drop`, `checkout --`): undo with an edit, and unstage with
-  `git reset -- <path>`. The rules match a command's text, so they guard against a slip, not an attacker; keep secrets
-  out of the tree.
+  `git reset -- <path>`. Its ask rules, on the hooks, settings, workflows and `checks.sh`, cover the edit tools only,
+  so a shell command can still change those files. The rules match a command's text or a tool's path, so they guard
+  against a slip, not an attacker; keep secrets out of the tree.
 - Commit subjects are `<type>(<scope>): <Summary>`.
 - Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`) and a milestone, which
   `Milestone` asks for: the `main` ruleset merges it once `Checks`, `Milestone` and `Targets` pass on an up-to-date
   branch, and the milestone's close publishes its Release (`RELEASE_CADENCE` is `milestone` here). `Targets`
   reapplies the branch to each repository in `ci.yml`'s `target` matrix and builds it, when the change touches what a
   reapply copies. Review the branch before the push.
+- Don't arm auto-merge on a pull request that changes what runs outside the sandbox or decides what passes:
+  `.claude/`, `.github/`, `factory/`, `personal/`, `plugins/`, `seed/`, `templates/`, `tests/`, `apply.sh`,
+  `owned.txt`, `CLAUDE.md`, the `.slnx`, `global.json`, `NuGet.config`, `package.json`, `pnpm-lock.yaml`,
+  `.editorconfig`, the linters' settings, or a `Directory.*.props` or `.targets`. No review gates the `main` ruleset,
+  so leave it for the person to read and merge, and say so. When a later commit brings such a change to a pull request
+  that's already armed, disarm it first (`gh pr merge <n> --disable-auto`).
 - That review includes the Workshop's own reviewers, so a branch isn't judged only by the session that wrote it: follow
   `.claude/skills/branch-review/SKILL.md` yourself, starting its reviewers as it says, though its frontmatter leaves
   the skill to a person. Fix or answer each finding before the push.

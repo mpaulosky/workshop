@@ -92,19 +92,20 @@ hook checks at session start and before each Bash call, and shows the person a w
 largest entries, for them to choose what to delete. It only warns: it never deletes or blocks a call.
 
 When Claude stops in a worktree of the project's repository, the Stop hook sends it back to run `checks.sh --in
-<tree>` itself when the tree changed since the checks last passed. A passing run writes `TestResults/checks-passed`:
-`full`, or `docs` under `--docs`, and the commit it ran on, timed at the run's start so a change made during the run
-isn't covered. The hook compares that time with each path git lists (tracked, untracked but not ignored, staged, or
-changed by a commit since the record), using the nearest remaining folder for a path that's gone; with no record, the
-session's start, which the hook notes at `SessionStart`, is the line, so a session that changed nothing isn't sent
-back. A `docs` pass covers a session that changed only Markdown at the root or under `docs/`.
+<tree>` itself when the worktree changed since the checks last passed. A passing run writes `TestResults/checks-passed`
+(`full`, or `docs` under `--docs`), timed at the run's start so a change made during the run isn't covered. The hook
+compares that time with each file's and folder's in the worktree, skipping build output, packages, test results and
+`.git`; a folder stands in for what was removed from it. With no record, the session's start, which the hook notes at
+`SessionStart`, is the line, so a session that changed nothing isn't sent back, though a worktree made during the
+session is asked for the checks once. A `docs` pass covers a session that changed only Markdown at the root or under
+`docs/`.
 
-The hook runs nothing of the tree's: it runs outside the sandbox, and a sandboxed command can write `checks.sh`, the
-build files, `.gitattributes` and `.git/config`. So its git calls only list paths and compare commits, never read a
-file's content (which applies clean filters), with fsmonitor and hooks turned off and git's own variables left out. A
-forged record, or a change that keeps its old modification time, only lets Claude stop early: the pre-push hook and CI
-run the checks again. It leaves the main checkout alone, which is other sessions', and after 3 times sending Claude
-back without a pass it lets Claude stop. It runs when a session stops, not when a subagent the session started does.
+The hook runs no program, git included: it runs outside the sandbox, and a sandboxed command can write `checks.sh`, the
+build files, `.gitattributes` and `.git/config`, through which git runs commands of the repository's choosing. It tells
+a worktree of the project's repository from its `.git` file and git's `commondir` file. A forged record, or a change
+that keeps its old modification time, only lets Claude stop early: the pre-push hook and CI run the checks again. It
+leaves the main checkout alone, which is other sessions', and after 3 times sending Claude back without a pass it lets
+Claude stop. It runs when a session stops, not when a subagent the session started does.
 
 A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a
 prompt asking for a compact answer. `.claude/settings.json` denies `SendMessage`, and `apply.sh` adds each deny rule

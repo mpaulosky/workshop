@@ -1,102 +1,132 @@
 #!/usr/bin/env python3
 """Sends Claude back to run the checks when a worktree it changed hasn't passed them since.
 
-A SessionStart and Stop hook (.claude/settings.json wires both; apply.sh merges them into a target's). It runs nothing
-of the tree's: hooks run outside the sandbox, and a sandboxed command can write factory/checks.sh, the build files,
-.gitattributes and .git/config, so running the checks, the build or a git command that reads files (status, diff
-against the worktree, which apply clean filters) would let a session escape the sandbox by stopping. Its git calls
-only list paths and compare commits (ls-files, diff between trees and the index, rev-parse), with what a repository's
-config can make git run turned off and git's own variables left out of their environment.
+A SessionStart and Stop hook (.claude/settings.json wires both; apply.sh merges them into a target's). It runs no
+program at all, git included. Hooks run outside the sandbox, and a sandboxed command can write factory/checks.sh, the
+build files, .gitattributes and .git/config, through which git runs commands of the repository's choosing (filters,
+fsmonitor, a promisor remote's fetch). So it reads files and their modification times itself, and nothing else.
 
-A passing factory/checks.sh writes TestResults/checks-passed: "full" or "docs" (a --docs run), the commit it ran on,
-and, as its time, the moment the run started. The tree changed after it when a path git lists (tracked, untracked
-but not ignored, or staged), or a path a commit since the record's changed, was modified later; for a path that's
-gone, its nearest folder that's left stands in, since removing a file touches its folder. With no record, the session's
-start is the line instead, so a session that changed nothing isn't sent back. Then it exits 2 telling Claude to run
-the checks itself, in its own sandboxed shell. A change of only the root's and docs/ Markdown needs a "docs" record;
-any other change needs "full". The record is the tree's to write, so a forged one only lets Claude stop early: the
-pre-push hook and CI run the checks again, and they decide. A change made with its old modification time kept (cp -p,
-touch -d) isn't seen, for the same reason.
+A passing factory/checks.sh writes TestResults/checks-passed, "full" or "docs" (a --docs run), timed at the moment the
+run started. The worktree changed after it when a file or folder in it was modified later; a folder stands in for
+what was removed from it. Build output, packages, test results and git's own folder are skipped (SKIPPED), and so is a
+folder change that their own creation explains. With no record, the session's start, which this hook notes at
+SessionStart, is the line, so a session that changed nothing isn't sent back; a worktree made during the session looks
+changed, so its first stop asks for the checks. Then it exits 2 telling Claude to run the checks itself, in its own
+sandboxed shell. A "docs" record covers a session that changed only Markdown at the root or under docs/; a "full"
+record covers everything before it.
 
-It acts only in a linked worktree of the project's own repository, where the Workshop changes code (the main checkout
-is other sessions'). After 3 times sending Claude back in a session without a pass between, it lets Claude stop and
-says so. Anything that goes wrong lets Claude stop: a check that can't run isn't a failure.
+The record is the worktree's to write, so a forged one, or a change made with its old modification time kept, only
+lets Claude stop early: the pre-push hook and CI run the checks again, and they decide. It acts only in a linked
+worktree of the project's own repository, which it tells from the worktree's .git file and git's commondir file; the
+main checkout is other sessions'. After 3 times sending Claude back in a session without a pass between, it lets
+Claude stop and says so. Anything that goes wrong, or a worktree too large to look through in time, lets Claude stop:
+a check that can't run isn't a failure.
 
 The session's start and count are kept in $XDG_RUNTIME_DIR/workshop-stop or ~/.cache/workshop-stop, used only when
 it's a real folder the person owns and only they can open; WORKSHOP_STOP_STATE names another, for its tests. Without
-one, it never sends Claude back.
+one, or without a session id, it never sends Claude back.
 """
 
 import json
 import os
-import re
 import shlex
 import stat
-import subprocess
 import sys
 import time
 
 TRIES = 3
 RECORD = os.path.join("TestResults", "checks-passed")
-SAFE = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath=/dev/null",
-        "-c", "diff.external=", "-c", "submodule.recurse=false"]
-COMMIT = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+SKIPPED = {".git", "bin", "obj", "node_modules", "TestResults", ".worktrees", ".vs", ".idea", ".pnpm-store",
+           "__pycache__", "coverage"}
+SKIPPED_PATHS = {os.path.join(".claude", "worktrees"), os.path.join("factory", "jobs")}
+BUDGET_SECONDS = 20
+BUDGET_ENTRIES = 200_000
 
 
-def git(tree, *args):
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env["GIT_OPTIONAL_LOCKS"] = "0"
-    result = subprocess.run(["git", *SAFE, "-C", tree, *args], capture_output=True, text=True, timeout=30, env=env)
-    return result.stdout if result.returncode == 0 else None
+def read_text(path, limit=4096):
+    """A small plain file's text, never following a link, or None."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            return None
+        return file.read(limit).decode("utf-8", "replace")
+
+
+def common_dir(checkout):
+    """The repository's shared git folder for a checkout, and whether the checkout is a linked worktree."""
+    dot_git = os.path.join(checkout, ".git")
+    try:
+        info = os.lstat(dot_git)
+    except OSError:
+        return None, False
+    if stat.S_ISDIR(info.st_mode):
+        return os.path.realpath(dot_git), False
+    text = read_text(dot_git)
+    if not text or not text.startswith("gitdir:"):
+        return None, False
+    git_dir = os.path.join(checkout, text[len("gitdir:"):].strip())
+    common = (read_text(os.path.join(git_dir, "commondir")) or "").strip()
+    return (os.path.realpath(os.path.join(git_dir, common)) if common else None), True
 
 
 def worktree(cwd, project):
     """The linked worktree of the project's repository that cwd is in, or None."""
-    top = git(cwd, "rev-parse", "--show-toplevel")
-    if not top:
-        return None
-    tree = top.strip()
-    dirs = (git(tree, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir") or "").split("\n")
-    own = git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if len(dirs) < 2 or not dirs[1] or not own:
-        return None
-    same = os.path.realpath(dirs[1]) == os.path.realpath(own.strip())
-    linked = os.path.realpath(dirs[0]) != os.path.realpath(dirs[1])
-    return tree if same and linked else None
+    folder = os.path.realpath(cwd)
+    while not os.path.lexists(os.path.join(folder, ".git")):
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+    common, linked = common_dir(folder)
+    own, _ = common_dir(os.path.realpath(project))
+    return folder if linked and common and common == own else None
 
 
-def listed(output):
-    return [path for path in (output or "").split("\0") if path]
-
-
-def changed_after(tree, line, since_commit):
-    """The paths modified after line (nanoseconds), from what git lists without reading a file's content."""
-    paths = set(listed(git(tree, "ls-files", "-z", "--cached", "--others", "--exclude-standard")))
-    paths.update(listed(git(tree, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")))
-    if since_commit:
-        paths.update(listed(git(tree, "diff", "--name-only", "--no-renames", "-z", since_commit, "HEAD")))
-    root = os.path.realpath(tree)
-    changed = []
-    for path in sorted(paths):
-        if path.startswith("TestResults/"):
+def changed_after(tree, line):
+    """The paths in the worktree modified after line (nanoseconds); a folder's path ends in /. None past the budget."""
+    deadline, seen, changed = time.monotonic() + BUDGET_SECONDS, 0, []
+    for folder, folders, files in os.walk(tree, followlinks=False):
+        relative = os.path.relpath(folder, tree)
+        relative = "" if relative == "." else relative
+        skipped = [name for name in folders if name in SKIPPED or os.path.join(relative, name) in SKIPPED_PATHS]
+        folders[:] = [name for name in folders if name not in skipped]
+        try:
+            folder_time = os.lstat(folder).st_mtime_ns
+        except OSError:
             continue
-        candidate = os.path.join(root, path)
-        while True:
+        if folder_time > line:
+            # Creating a skipped folder (obj/, TestResults/) touches its parent; that's no change to the code.
+            explained = 0
+            for name in skipped:
+                try:
+                    explained = max(explained, os.lstat(os.path.join(folder, name)).st_ctime_ns)
+                except OSError:
+                    pass
+            if explained < folder_time:
+                changed.append(relative + "/")
+        for name in files:
+            seen += 1
             try:
-                modified = os.lstat(candidate).st_mtime_ns
-                break
+                if os.lstat(os.path.join(folder, name)).st_mtime_ns > line:
+                    changed.append(os.path.join(relative, name))
             except OSError:
-                if os.path.realpath(candidate) == root:
-                    modified = 0
-                    break
-                candidate = os.path.dirname(candidate)
-        if modified > line:
-            changed.append(path)
+                pass
+        if seen > BUDGET_ENTRIES or time.monotonic() > deadline:
+            return None
     return changed
 
 
+def is_doc(path):
+    if path.startswith("docs/") and path.endswith("/"):
+        return True
+    return path.endswith(".md") and ("/" not in path or path.startswith("docs/"))
+
+
 def read_record(tree):
-    """The record's kind, commit and time, or None when there's no plain file to read."""
+    """The record's kind and time, or None."""
     try:
         fd = os.open(os.path.join(tree, RECORD), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
@@ -106,13 +136,7 @@ def read_record(tree):
         if not stat.S_ISREG(info.st_mode):
             return None
         words = file.read(100).decode("ascii", "replace").split()
-    kind = words[0] if words else ""
-    commit = words[1] if len(words) > 1 and COMMIT.match(words[1]) else None
-    return (kind, commit, info.st_mtime_ns) if kind in ("full", "docs") else None
-
-
-def is_doc(path):
-    return path.endswith(".md") and ("/" not in path or path.startswith("docs/"))
+    return (words[0], info.st_mtime_ns) if words and words[0] in ("full", "docs") else None
 
 
 class State:
@@ -129,7 +153,7 @@ class State:
         if info.st_uid != os.getuid() or info.st_mode & 0o077:
             os.close(self.dir_fd)
             raise PermissionError(folder)
-        self.name = ("".join(c for c in session if c.isalnum() or c in "-_")[:100] or "session") + ".json"
+        self.name = "".join(c for c in session if c.isalnum() or c in "-_")[:100] + ".json"
         try:
             fd = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.dir_fd)
             with os.fdopen(fd, encoding="utf-8") as file:
@@ -143,11 +167,20 @@ class State:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             json.dump(self.data, file)
 
+    def clear_tries(self):
+        if self.data.get("tries"):
+            self.data["tries"] = 0
+            self.save()
+        return 0
+
 
 def main():
     event = json.load(sys.stdin)
+    session_id = str(event.get("session_id") or "")
+    if not any(c.isalnum() for c in session_id):
+        return 0
     try:
-        state = State(str(event.get("session_id") or ""))
+        state = State(session_id)
     except OSError:
         return 0
     if event.get("hook_event_name") == "SessionStart":
@@ -165,23 +198,23 @@ def main():
     record = read_record(tree)
     if record is None and started is None:
         return 0
-    # What this session changed: a "docs" record covers it only when it's all documents.
-    session = changed_after(tree, started, None) if started is not None else None
-    session_docs = session is not None and all(is_doc(p) for p in session)
-    if record is not None:
-        kind, commit, line = record
-        after = changed_after(tree, line, commit)
-        if not after and (kind == "full" or session_docs):
-            if state.data.get("tries"):
-                state.data["tries"] = 0
-                state.save()
-            return 0
-        pending = after or session or []
-    elif not session:
+    session = changed_after(tree, started) if started is not None else []
+    if session is None:
         return 0
+    session_docs = all(is_doc(p) for p in session)
+    if record is not None:
+        kind, line = record
+        after = changed_after(tree, line)
+        if after is None:
+            return 0
+        if not after and (kind == "full" or session_docs):
+            return state.clear_tries()
+        pending = after if kind == "full" else (after or session)
+        docs = bool(pending) and all(is_doc(p) for p in pending) and (kind == "full" or session_docs)
+    elif not session:
+        return state.clear_tries()
     else:
-        pending = session
-    docs = bool(pending) and all(is_doc(p) for p in pending) and (session is None or session_docs)
+        pending, docs = session, session_docs
     tries = int(state.data.get("tries") or 0)
     if tries >= TRIES:
         message = f"Claude was sent back {TRIES} times to run the checks and stopped without a pass. Run them yourself."

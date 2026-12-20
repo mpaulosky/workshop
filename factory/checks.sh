@@ -40,8 +40,8 @@
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
 #
-# A run that passes writes TestResults/checks-passed: "full" or "docs", and the commit it ran on, timed at the run's
-# start. The Stop hook (.claude/hooks/on-stop.py) reads it to let Claude stop; a new run removes it first.
+# A run that passes writes TestResults/checks-passed: "full" or "docs", and the commit it started on, timed at the
+# run's start. The Stop hook (.claude/hooks/on-stop.py) reads it to let Claude stop; a new run removes it first.
 #
 # Each step's outcome and time go to TestResults/steps.tsv, and each test project writes a TRX report there. As it
 # exits, it runs factory/bin/summary.cs, which turns them into TestResults/summary.md; CI shows that on the run's page.
@@ -237,10 +237,11 @@ rm -rf "$results"
 mkdir -p "$results"
 # The run's start, which a pass records as its time: a change made while the checks ran isn't covered by them.
 touch "$results/.started"
+started_commit="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 
-# A pass: the record the Stop hook reads, with this commit and the run's start as its time.
+# A pass: the record the Stop hook reads, with the commit and the time the run started on.
 record_pass() {
-	printf '%s %s\n' "$1" "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)" >"$results/checks-passed"
+	printf '%s %s\n' "$1" "$started_commit" >"$results/checks-passed"
 	touch -r "$results/.started" "$results/checks-passed"
 }
 

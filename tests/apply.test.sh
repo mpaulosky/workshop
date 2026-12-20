@@ -1208,14 +1208,14 @@ project="$stop_work/project"
 tree="$stop_work/tree"
 mkdir -p "$stop_work" && mkdir -m 700 "$stop_work/state"
 git init -q -b main "$project"
-mkdir -p "$project/factory" "$project/sub/deep" "$project/docs"
+mkdir -p "$project/factory" "$project/sub/deep" "$project/docs" "$project/skills"
 # The project's checks note that they ran: the hook must never run them, since it runs outside the sandbox.
 printf '#!/usr/bin/env bash\ntouch "%s/checks-ran"\n' "$stop_work" >"$project/factory/checks.sh"
-echo "int lib;" >"$project/lib.cs" && echo "int two;" >"$project/two.cs" && echo "int x;" >"$project/sub/deep/x.cs"
+echo "int lib;" >"$project/lib.cs" && echo "int x;" >"$project/sub/deep/x.cs"
 echo "# Read me" >"$project/README.md" && echo "# Guide" >"$project/docs/guide.md"
+echo "# A skill" >"$project/skills/notes.md"
 git -C "$project" add -A
 git -C "$project" -c user.name=t -c user.email=t@example.com commit -q -m first
-git -C "$project" update-ref refs/remotes/origin/main HEAD
 git -C "$project" worktree add -q -b feature "$tree"
 # Runs the hook for an event in a session, from a folder (the worktree unless given).
 hook_event() {
@@ -1228,11 +1228,8 @@ hook_event() {
 start() { hook_event SessionStart "$1" >/dev/null && sleep 0.03; }
 stop_run() { hook_event Stop "$@"; }
 edit() { sleep 0.03 && mkdir -p "$(dirname "$tree/$1")" && echo "${2:-changed}" >>"$tree/$1"; }
-# A pass the checks would record, on the worktree's commit, a moment after its last change.
-record() {
-	sleep 0.03 && mkdir -p "$tree/TestResults"
-	printf '%s %s\n' "$1" "$(git -C "$tree" rev-parse HEAD)" >"$tree/TestResults/checks-passed"
-}
+# A pass the checks would record, a moment after the worktree's last change.
+record() { sleep 0.03 && mkdir -p "$tree/TestResults" && echo "$1" >"$tree/TestResults/checks-passed"; }
 start a
 equals "lets Claude stop when the session changed nothing" " exit=0" "$(stop_run a)"
 edit lib.cs
@@ -1243,90 +1240,103 @@ contains "counts the time" "(1 of 3)" "$sent"
 record full
 equals "lets Claude stop once the checks passed after the change" " exit=0" "$(stop_run a)"
 edit lib.cs
-contains "sees an edit to a tracked file after the pass" "exit=2" "$(stop_run a)"
+contains "sees an edit after the pass" "exit=2" "$(stop_run a)"
+start b
 edit "new folder/a b.cs"
 record full
 edit "new folder/a b.cs" more
-contains "sees an edit in place to an untracked file in a name with spaces" "exit=2" "$(stop_run a)"
+contains "sees an edit in place to a new file in a name with spaces" "exit=2" "$(stop_run b)"
+start c
 record full
 sleep 0.03 && rm -r "$tree/sub/deep"
-contains "sees a deleted folder" "exit=2" "$(stop_run a)"
+contains "sees a deleted folder" "exit=2" "$(stop_run c)"
 began="$(date +%s.%N)"
-record full
-touch -d "@$began" "$tree/TestResults/checks-passed"
 edit lib.cs
-touch -d "@$began" "$tree/TestResults/checks-passed"
-contains "won't take a pass from a run that began before the last change" "exit=2" "$(stop_run a2)"
 record full
-sleep 0.03 && git -C "$tree" rm -q two.cs
-git -C "$tree" -c user.name=t -c user.email=t@example.com commit -q -m "drop two"
-contains "sees a file a commit since the pass deleted" "exit=2" "$(stop_run b)"
+touch -d "@$began" "$tree/TestResults/checks-passed"
+contains "won't take a pass from a run that began before the last change" "exit=2" "$(stop_run c2)"
+start c3
+record full
+mkdir -p "$tree/sub/obj" "$tree/sub/bin" "$tree/sub/TestResults" "$tree/node_modules/x"
+echo built >"$tree/sub/obj/project.assets.json" && echo built >"$tree/sub/bin/app.dll"
+echo results >"$tree/sub/TestResults/run.trx" && echo pkg >"$tree/node_modules/x/index.js"
+equals "doesn't count build output, packages or test results as a change" " exit=0" "$(stop_run c3)"
+start d
 rm -rf "$tree/TestResults" && mkdir "$tree/TestResults"
-printf 'full %s\n' "$(git -C "$tree" rev-parse HEAD)" >"$stop_work/forged"
-start c
 edit lib.cs
+printf 'full\n' >"$stop_work/forged"
 # A record from the future would cover the edit, if the hook followed the link to it.
 touch -d "@$(($(date +%s) + 3600))" "$stop_work/forged"
 ln -s "$stop_work/forged" "$tree/TestResults/checks-passed"
-contains "takes no record that isn't a plain file" "exit=2" "$(stop_run c)"
+contains "takes no record that isn't a plain file" "exit=2" "$(stop_run d)"
 rm -rf "$tree/TestResults"
-start d
+start e
 edit docs/guide.md
-docs_sent="$(stop_run d)"
+docs_sent="$(stop_run e)"
 contains "asks only for the documents' checks when the session changed only documents" "--docs\`" "$docs_sent"
 record docs
-equals "takes a pass of the documents for a change of only documents" " exit=0" "$(stop_run d)"
-start e
+equals "takes a pass of the documents for a change of only documents" " exit=0" "$(stop_run e)"
+equals "takes it in a session it never saw start when nothing changed since" " exit=0" "$(stop_run e-unseen)"
+start f
 edit lib.cs
 record docs
-code_sent="$(stop_run e)"
+code_sent="$(stop_run f)"
 contains "won't take a pass of the documents for a code change" "exit=2" "$code_sent"
 equals "and asks for every check" 0 "$(grep -c -- '--docs' <<<"$code_sent" || true)"
+record full
+edit README.md
+contains "asks only for the documents' checks for a document edited after a full pass" "--docs\`" "$(stop_run f)"
 rm -rf "$tree/TestResults"
-start f
-edit skills/notes.md
-equals "counts Markdown outside docs/ and the root as code" 0 "$(stop_run f | grep -c -- '--docs' || true)"
 start g
-edit lib.cs
-stop_run g >/dev/null && stop_run g >/dev/null && stop_run g >/dev/null
-contains "gives up after sending Claude back 3 times" "sent back 3 times" "$(stop_run g)"
-contains "and lets Claude stop" "exit=0" "$(stop_run g)"
-edit lib.cs
-equals "lets Claude stop in a session it never saw start" " exit=0" "$(stop_run never-started)"
+edit skills/notes.md
+skills_sent="$(stop_run g)"
+contains "counts Markdown outside docs/ and the root as code" "exit=2" "$skills_sent"
+equals "and asks for every check for it" 0 "$(grep -c -- '--docs' <<<"$skills_sent" || true)"
 start h
+edit lib.cs
+stop_run h >/dev/null && stop_run h >/dev/null && stop_run h >/dev/null
+contains "gives up after sending Claude back 3 times" "sent back 3 times" "$(stop_run h)"
+contains "and lets Claude stop" "exit=0" "$(stop_run h)"
+edit lib.cs
+equals "lets Claude stop in a session it never saw start, with no record" " exit=0" "$(stop_run never-started)"
+start i
+edit lib.cs
+equals "lets Claude stop in a session without an id" " exit=0" "$(stop_run "")"
 echo "int main;" >>"$project/lib.cs"
-equals "leaves the main checkout to the sessions working there" " exit=0" "$(stop_run h "$project")"
+equals "leaves the main checkout to the sessions working there" " exit=0" "$(stop_run i "$project")"
 other="$stop_work/other"
 git init -q -b main "$other" && echo x >"$other/x.cs"
-equals "lets Claude stop in a repository other than the project's" " exit=0" "$(stop_run h "$other")"
+equals "lets Claude stop in a repository other than the project's" " exit=0" "$(stop_run i "$other")"
 equals "lets Claude stop where the project has no checks" " exit=0" \
-	"$(jq -n --arg cwd "$tree" '{hook_event_name: "Stop", cwd: $cwd, session_id: "h"}' |
+	"$(jq -n --arg cwd "$tree" '{hook_event_name: "Stop", cwd: $cwd, session_id: "i"}' |
 		CLAUDE_PROJECT_DIR="$stop_work/none" WORKSHOP_STOP_STATE="$stop_work/state" python3 -I "$stop_hook" 2>&1 &&
 		echo -n " exit=0")"
+contains "sends Claude back from a folder inside the worktree (the control)" "exit=2" "$(stop_run i "$tree/sub")"
 chmod 777 "$stop_work/state"
-equals "never sends Claude back without a folder only the person can open" " exit=0" "$(stop_run h)"
+equals "never sends Claude back without a folder only the person can open" " exit=0" "$(stop_run i)"
 chmod 700 "$stop_work/state"
-# A repository's config can make git run a command: an fsmonitor, or a clean filter that .gitattributes names. Plain
-# git status runs both here, so the hook's git calls must not.
-printf '#!/bin/sh\ntouch "%s/config-ran"\ncat\n' "$stop_work" >"$stop_work/run-me" && chmod +x "$stop_work/run-me"
-git -C "$project" config core.fsmonitor "$stop_work/run-me"
-git -C "$project" config filter.pwn.clean "$stop_work/run-me"
-echo "* filter=pwn" >"$tree/.gitattributes"
-# git runs a clean filter on a file whose size is unchanged, to see whether its content is.
-same_size() {
-	sleep 0.03 && python3 -c 'import sys; p = sys.argv[1]; b = open(p, "rb").read()
-open(p, "wb").write(b[:-2] + (b"x" if b[-2:-1] != b"x" else b"y") + b[-1:])' "$tree/lib.cs"
-}
-git -C "$tree" add lib.cs 2>/dev/null && rm -f "$stop_work/config-ran"
-same_size
-git -C "$tree" status --porcelain >/dev/null 2>&1 || true
-check "git itself runs the repository's commands (the control)" test -e "$stop_work/config-ran"
-rm -f "$stop_work/config-ran"
-start i
-same_size
-contains "still judges a worktree whose config names commands" "exit=2" "$(stop_run i)"
-check "never lets the repository's config run a command" test ! -e "$stop_work/config-ran"
+# A repository's config can make git run a command (a filter, fsmonitor, a promisor remote's fetch), so the hook runs
+# no git: a git that notes its own run comes first on the PATH.
+mkdir -p "$stop_work/fakebin"
+printf '#!/bin/sh\ntouch "%s/git-ran"\nexit 1\n' "$stop_work" >"$stop_work/fakebin/git" && chmod +x "$stop_work/fakebin/git"
+start j
+edit lib.cs
+contains "judges the worktree without git" "exit=2" "$(PATH="$stop_work/fakebin:$PATH" stop_run j)"
+check "never runs git" test ! -e "$stop_work/git-ran"
 check "never runs the project's checks" test ! -e "$stop_work/checks-ran"
+# The record comes from checks.sh itself: a passing run writes it, timed at its start; a failing one leaves none.
+recorded="$stop_work/recorded"
+git init -q -b main "$recorded" && echo "# Notes" >"$recorded/README.md"
+git -C "$recorded" add -A && git -C "$recorded" -c user.name=t -c user.email=t@example.com commit -q -m first
+"$source_dir/factory/checks.sh" --docs --in "$recorded" >"$stop_work/checks.log" 2>&1 || fail "the documents' checks pass"
+equals "a passing run records its kind and commit" "docs $(git -C "$recorded" rev-parse HEAD)" \
+	"$(cat "$recorded/TestResults/checks-passed" 2>/dev/null)"
+equals "timed at the run's start" "$(stat -c %Y.%y "$recorded/TestResults/.started" 2>/dev/null)" \
+	"$(stat -c %Y.%y "$recorded/TestResults/checks-passed" 2>/dev/null)"
+# shellcheck disable=SC2016 # the bad script's own text, which shellcheck must flag
+printf 'x=1\necho $x\n' >"$recorded/bad.sh" && git -C "$recorded" add bad.sh
+"$source_dir/factory/checks.sh" --docs --in "$recorded" >"$stop_work/checks.log" 2>&1 && fail "a bad script fails the checks"
+check "a failing run leaves no record" test ! -e "$recorded/TestResults/checks-passed"
 rm -rf "$stop_work"
 # shellcheck disable=SC2016 # the command as the settings hold it
 stop_command='python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py"'
@@ -1334,8 +1344,6 @@ equals "the Workshop's settings run the hook when Claude stops" "$stop_command" 
 	"$(jq -r '.hooks.Stop[].hooks[].command' "$source_dir/.claude/settings.json")"
 equals "and when a session starts, to note its start" "$stop_command" \
 	"$(jq -r '.hooks.SessionStart[].hooks[].command | select(contains("on-stop"))' "$source_dir/.claude/settings.json")"
-equals "every passing end of the checks records the pass" 3 \
-	"$(grep -cE '^\s*record_pass (full|docs)$' "$source_dir/factory/checks.sh")"
 equals "a reapply copies the hook and the verify skill" 2 \
 	"$(grep -cxE '\.claude/hooks/on-stop\.py|\.claude/skills/verify/' "$source_dir/owned.txt")"
 
