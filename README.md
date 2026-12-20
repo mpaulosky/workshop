@@ -83,14 +83,15 @@ What applies to a repository lives in its `.claude/` and arrives with `apply.sh`
 project lives here too, and goes into `~/.claude` instead:
 
 ```bash
-personal/install.sh --dry-run   # what it would link, merge and install
-personal/install.sh             # from the main checkout, never a worktree
+personal/install.sh --dry-run   # what it would copy, merge and install
+personal/install.sh             # after reading what changed under personal/
 ```
 
-It links `~/.claude/CLAUDE.md` and the question-pane hook to `personal/`, merges `personal/settings.json` into
-`~/.claude/settings.json` (the machine's own values win, so paths, endpoints and sandbox grants stay local), and
-installs the `dotnet` plugin. Change these files here, never in `~/.claude`, and pull to update them. To install the
-plugin alone:
+It copies the global `CLAUDE.md` and the question-pane hook into `~/.claude`, merges `personal/settings.json` into
+`~/.claude/settings.json` (the machine's own values win, so paths, endpoints and sandbox grants stay local, and the
+shared settings grant nothing in the sandbox), and installs the `dotnet` plugin. It copies rather than links: a
+sandboxed command can write this checkout, and the hook runs outside the sandbox, so a change here reaches `~/.claude`
+only when you run the install. Change these files here, never in `~/.claude`. To install the plugin alone:
 
 ```text
 /plugin install dotnet --marketplace mpaulosky/workshop

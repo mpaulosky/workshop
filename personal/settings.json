@@ -25,9 +25,6 @@
 			}
 		]
 	},
-	"sandbox": {
-		"excludedCommands": ["gh *", "git push *", "git -C * push *", "git worktree *"]
-	},
 	"skillOverrides": {
 		"anthropic-skills:docs": "off",
 		"anthropic-skills:docx": "off",

@@ -2,14 +2,15 @@
 # Puts the person's own Claude Code controls from this checkout into ~/.claude, so every machine and every project
 # reads one versioned copy:
 #
-#   - links ~/.claude/CLAUDE.md and ~/.claude/hooks/question-pane.sh to the files in personal/, keeping any other file
-#     already there as <name>.bak-<time>;
+#   - copies personal/CLAUDE.md and personal/hooks/question-pane.sh into ~/.claude, keeping a different file already
+#     there as <name>.bak-<time>. Copies, never links: a sandboxed command can write this checkout, and the hook runs
+#     outside the sandbox, so a change here reaches ~/.claude only when the person runs this again;
 #   - merges personal/settings.json into ~/.claude/settings.json: objects merge, lists gain the entries they lack, and
-#     a value set on both sides keeps the machine's own, so this machine's paths, endpoints and grants stay as they are;
+#     a value set on both sides keeps the machine's own, so this machine's paths, endpoints and grants stay as they are.
+#     The shared settings grant nothing in the sandbox: each machine's grants are its person's own call;
 #   - registers the Workshop's plugin marketplace and installs its dotnet plugin, through the claude CLI.
 #
-# Run it from the main checkout, never from a worktree: the links point into the checkout, and a worktree's go when
-# it's removed. Running it again changes nothing that's already in place.
+# Pull, read what changed under personal/, then run it. Running it again changes nothing that's already in place.
 #
 #   personal/install.sh [--dry-run]
 set -euo pipefail
@@ -25,36 +26,30 @@ case "${1:-}" in
 esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-case "$root/" in
-*/.claude/worktrees/* | */.worktrees/*)
-	echo "install: $root is a worktree; run this from the main checkout, which outlives it" >&2
-	exit 1
-	;;
-esac
-
 claude_dir="$HOME/.claude"
 stamp="$(date +%Y%m%d%H%M%S)"
 
 say() { printf '%s\n' "$*"; }
 
-# Links $1 to $2, keeping whatever else was at $1.
-link() {
-	local target="$1" source="$2"
-	if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+# Copies $2 to $1 with mode $3, keeping a different file that was at $1.
+put() {
+	local target="$1" source="$2" mode="$3"
+	if [[ -f "$target" && ! -L "$target" ]] && cmp -s "$source" "$target" &&
+		[[ "$(stat -c %a "$target")" == "$mode" ]]; then
 		return
 	fi
-	say "link $target -> $source"
+	say "copy $source -> $target"
 	$dry_run && return
 	mkdir -p "$(dirname "$target")"
 	if [[ -e "$target" || -L "$target" ]]; then
 		mv -- "$target" "$target.bak-$stamp"
 		say "  kept the old one as $target.bak-$stamp"
 	fi
-	ln -s -- "$source" "$target"
+	install -m "$mode" -- "$source" "$target"
 }
 
-link "$claude_dir/CLAUDE.md" "$root/personal/CLAUDE.md"
-link "$claude_dir/hooks/question-pane.sh" "$root/personal/hooks/question-pane.sh"
+put "$claude_dir/CLAUDE.md" "$root/personal/CLAUDE.md" 644
+put "$claude_dir/hooks/question-pane.sh" "$root/personal/hooks/question-pane.sh" 755
 
 # The machine's settings with the fragment's filled in; the machine's own value wins where both set one.
 settings="$claude_dir/settings.json"
@@ -73,7 +68,9 @@ if [[ -f "$settings" ]]; then
 		if ! $dry_run; then
 			cp -p -- "$settings" "$settings.bak-$stamp"
 			say "  kept the old one as $settings.bak-$stamp"
-			printf '%s\n' "$merged" >"$settings.tmp-$stamp"
+			# Written where only the owner can read it, then given the old file's mode, which may hold secrets in env.
+			(umask 077 && printf '%s\n' "$merged" >"$settings.tmp-$stamp")
+			chmod --reference="$settings" -- "$settings.tmp-$stamp"
 			mv -- "$settings.tmp-$stamp" "$settings"
 		fi
 	fi

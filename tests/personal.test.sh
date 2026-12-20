@@ -26,7 +26,7 @@ check() {
 	if "$@"; then pass; else fail "$name"; fi
 }
 
-# A checkout of the Workshop holding only what the installer reads, so the links it makes point into this folder.
+# A checkout of the Workshop holding only what the installer reads.
 repo="$work/workshop"
 mkdir -p "$repo"
 cp -R "$source_dir/personal" "$repo/personal"
@@ -59,6 +59,7 @@ cat >"$home/.claude/settings.json" <<'JSON'
 	"sandbox": { "excludedCommands": [ "docker *" ] }
 }
 JSON
+chmod 600 "$home/.claude/settings.json"
 
 install() {
 	HOME="$home" PATH="$bin:$PATH" STUB_LOG="$work/calls" STUB_STATE="$work/state" "$@"
@@ -70,19 +71,22 @@ snapshot() { (cd "$home" && find . -exec ls -ld --time-style=+ {} + | sort && ca
 before="$(snapshot)"
 dry="$(install "$repo/personal/install.sh" --dry-run)"
 equals "a dry run leaves ~/.claude as it was" "$before" "$(snapshot)"
-check "a dry run names the CLAUDE.md link" grep -q 'link .*\.claude/CLAUDE.md' <<<"$dry"
-check "a dry run names the hook link" grep -q 'link .*\.claude/hooks/question-pane.sh' <<<"$dry"
+check "a dry run names the CLAUDE.md copy" grep -q 'copy .*\.claude/CLAUDE.md' <<<"$dry"
+check "a dry run names the hook copy" grep -q 'copy .*\.claude/hooks/question-pane.sh' <<<"$dry"
 check "a dry run names the settings merge" grep -q 'merge .*\.claude/settings.json' <<<"$dry"
 check "a dry run names the plugin install" grep -q 'install dotnet@workshop' <<<"$dry"
 changed_nothing() { ! grep -qE 'add|install' "$work/calls" 2>/dev/null; }
 check "a dry run calls no claude command that changes anything" changed_nothing
 
-# --- A run links, merges and installs ------------------------------------------------------------------------------
+# --- A run copies, merges and installs -----------------------------------------------------------------------------
 
+# Copies, never links: a sandboxed command can write the checkout, and a hook runs outside the sandbox.
 install "$repo/personal/install.sh" >/dev/null
-equals "links CLAUDE.md into the checkout" "$repo/personal/CLAUDE.md" "$(readlink "$home/.claude/CLAUDE.md")"
-equals "links the question-pane hook" "$repo/personal/hooks/question-pane.sh" \
-	"$(readlink "$home/.claude/hooks/question-pane.sh")"
+check "copies CLAUDE.md, not a link" test ! -L "$home/.claude/CLAUDE.md"
+check "copies CLAUDE.md as it is" cmp -s "$repo/personal/CLAUDE.md" "$home/.claude/CLAUDE.md"
+check "copies the hook, not a link" test ! -L "$home/.claude/hooks/question-pane.sh"
+check "copies the hook as it is" cmp -s "$repo/personal/hooks/question-pane.sh" "$home/.claude/hooks/question-pane.sh"
+check "the hook can run" test -x "$home/.claude/hooks/question-pane.sh"
 check "keeps the old CLAUDE.md as a backup" grep -qx 'old instructions' "$home"/.claude/CLAUDE.md.bak-*
 settings="$home/.claude/settings.json"
 equals "keeps a local setting" dark "$(jq -r .theme "$settings")"
@@ -93,8 +97,10 @@ equals "keeps the machine's own value where both set one" 0 "$(jq -r .env.DOTNET
 equals "keeps a local Stop hook and adds the shared one" \
 	'local-stop.sh,"$HOME/.claude/hooks/question-pane.sh"' \
 	"$(jq -r '[.hooks.Stop[].hooks[].command] | join(",")' "$settings")"
-equals "keeps a local excluded command first" 'docker *' "$(jq -r '.sandbox.excludedCommands[0]' "$settings")"
-equals "adds the shared excluded commands" true "$(jq '.sandbox.excludedCommands | index("gh *") != null' "$settings")"
+equals "keeps the machine's own sandbox grants as they are" '["docker *"]' \
+	"$(jq -c '.sandbox.excludedCommands' "$settings")"
+equals "the shared settings grant nothing in the sandbox" null "$(jq '.sandbox' "$repo/personal/settings.json")"
+equals "keeps the settings readable only by their owner" 600 "$(stat -c %a "$settings")"
 check "registers the Workshop marketplace" grep -qx 'plugin marketplace add mpaulosky/workshop' "$work/calls"
 check "installs the dotnet plugin" grep -qx 'plugin install dotnet@workshop' "$work/calls"
 
@@ -106,6 +112,16 @@ install "$repo/personal/install.sh" >/dev/null
 equals "a second run changes nothing" "$after_first" "$(snapshot)"
 equals "a second run adds and installs nothing" "$calls_before" "$(grep -cE 'add|install' "$work/calls")"
 
+# --- A change in the checkout reaches ~/.claude only when the person runs the install -----------------------------
+
+echo "planted" >>"$repo/personal/hooks/question-pane.sh"
+unchanged() { ! grep -q planted "$home/.claude/hooks/question-pane.sh"; }
+check "a change in the checkout leaves the installed hook alone" unchanged
+install "$repo/personal/install.sh" >/dev/null
+check "the next install copies the change" grep -q planted "$home/.claude/hooks/question-pane.sh"
+check "and keeps the hook it replaced" bash -c "! grep -q planted '$home'/.claude/hooks/question-pane.sh.bak-*"
+cp "$source_dir/personal/hooks/question-pane.sh" "$repo/personal/hooks/question-pane.sh"
+
 # --- With no settings yet, the fragment is the settings ------------------------------------------------------------
 
 command rm -f "$settings"
@@ -113,13 +129,18 @@ install "$repo/personal/install.sh" >/dev/null
 equals "writes the fragment when there are no settings" \
 	"$(jq -S . "$repo/personal/settings.json")" "$(jq -S . "$settings")"
 
-# --- From a worktree, it refuses: its links would dangle once the worktree goes ------------------------------------
+# --- The question-pane hook keeps its file out of a shared /tmp ---------------------------------------------------
 
-worktree="$work/checkout/.claude/worktrees/some-branch"
-mkdir -p "$worktree"
-cp -R "$source_dir/personal" "$worktree/personal"
-refused() { ! install "$worktree/personal/install.sh" 2>/dev/null; }
-check "refuses to link into a worktree" refused
+cat >"$bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$bin/tmux"
+printf '{"hook_event_name":"Stop","last_assistant_message":"1. ❓ Which one?"}' |
+	env -u XDG_RUNTIME_DIR HOME="$home" PATH="$bin:$PATH" TMUX=x TMUX_PANE=%7 "$source_dir/personal/hooks/question-pane.sh"
+equals "without XDG_RUNTIME_DIR the question goes in a folder only its owner can open" 700 \
+	"$(stat -c %a "$home/.cache/claude-question")"
+check "writes the question there" grep -q 'Which one' "$home/.cache/claude-question/question-7.md"
 
 printf '%d passed, %d failed\n' "$passes" "$failures"
 [[ $failures -eq 0 ]]

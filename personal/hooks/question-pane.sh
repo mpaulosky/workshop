@@ -10,7 +10,14 @@
 
 input=$(cat)
 event=$(jq -r '.hook_event_name // empty' <<<"$input")
-file="${XDG_RUNTIME_DIR:-/tmp}/claude-question-${UID}-${TMUX_PANE#%}.md"
+# XDG_RUNTIME_DIR is the person's own. Without it, a folder only they can open, never a guessable name in a shared /tmp.
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+	file="$XDG_RUNTIME_DIR/claude-question-${UID}-${TMUX_PANE#%}.md"
+else
+	dir="$HOME/.cache/claude-question"
+	{ mkdir -p "$dir" && chmod 700 "$dir"; } 2>/dev/null || exit 0
+	file="$dir/question-${TMUX_PANE#%}.md"
+fi
 
 # The question panes opened for this Claude Code pane, marked with a pane option.
 close_pane() {
