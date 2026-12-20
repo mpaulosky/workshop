@@ -5,8 +5,9 @@
 // beside it from setting its environment. The checks live in Workshop.Gates, where the tests cover them; this file only
 // finds the repository and wires them up. checks.sh runs its other form,
 // gate.cs -- --long-lines <tree>, from its own repository, so the width is that repository's gate.maxLineWidth and the
-// files it leaves out are those its factory/workshop.json lists as owned; with no factory/config.json above, as in the
-// Workshop's own repository, that form judges every file by the Gate's default width.
+// files it leaves out are those its factory/workshop.json lists as owned; with no factory/config.json above, that form
+// judges every file by the Gate's default width, and with no factory/workshop.json, as in the Workshop's own
+// repository, it leaves none out.
 using Workshop;
 using Workshop.Config;
 using Workshop.Gates;

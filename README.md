@@ -116,9 +116,21 @@ install the plugin alone, at that release:
 
 ## Changing the Workshop
 
-The Workshop isn't applied to this repository: it has no `factory/config.json`, so `/workshop` doesn't run here. Its
-safety rests on a job not changing the rules it's judged by (`gate.cs` runs the main checkout's `checks.sh`, not the
-job's), and almost every change here touches the Gate, the agents or the Checks. A person makes them, on a branch:
+The Workshop works this repository's own issues too (`factory/config.json`, `factory/triage.md`, `factory/review.md`),
+but isn't applied to it: there's no `factory/workshop.json`, so nothing reapplies the Workshop onto itself. Its safety
+rests on a job not changing the rules it's judged by (`gate.cs` runs the main checkout's `checks.sh`, not the job's),
+and almost every change here touches the Gate, the agents or the Checks, which `protectedPaths` covers. So for now:
+
+- An issue that names no protected path (`README.md`, `ADOPTING.md`, `LICENSE`) can be labelled `workshop`, and
+  `/workshop run` here carries it to a merged pull request like any app's. Give it the open release milestone.
+- An issue that names a protected path is labelled `manual-run`, and a person makes it, on a branch as below or with
+  `/workshop manual <n>`. Letting the Workshop build such work too, with the Gate holding each push for a person, is
+  #287.
+
+The Gate needs `mpaulosky/workshop` in the person's `WORKSHOP_TRUSTED_REPOSITORIES`, and a baseline test count recorded
+once on a clean `main` (`dotnet run --no-launch-profile factory/bin/gate.cs -- --baseline`).
+
+A person's change, on a branch:
 
 1. Branch off `main` and make the change. Nothing in the engine, agents, skills or `owned.txt` files may name one
    repository; what one needs goes into its `factory/config.json` or `factory/review.md`.

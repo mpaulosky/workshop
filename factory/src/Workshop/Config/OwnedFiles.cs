@@ -19,7 +19,7 @@ public static class OwnedFiles
 {
 	/// <summary>
 	///   Reads the <c>owned</c> list of the repository <c>gate.cs</c> found, from its <c>factory/workshop.json</c>. With
-	///   none found (no <c>factory/config.json</c> above, as in the Workshop's own repository), nothing is owned.
+	///   none found (no <c>factory/config.json</c> above), nothing is owned.
 	///   <c>checks.sh</c> runs <c>gate.cs</c> from its own copy, so under <c>--in</c> the list is the copy's.
 	/// </summary>
 	/// <param name="root">The repository's root, or null when there's none.</param>

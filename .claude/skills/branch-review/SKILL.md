@@ -62,7 +62,7 @@ With `factory/config.json`:
    matching `uiPaths` adds `ux` and `ui`. Give each the model `routing.security`, `routing.ux` or `routing.ui` in
    `factory/config.json` names, as `route.cs` would. A glob starting with `**/` matches a file at the root too.
 
-Without one, as in the Workshop's own repository: `code` with `sonnet`, and `security` with `opus` when the diff touches
+Without one: `code` with `sonnet`, and `security` with `opus` when the diff touches
 sign-in, authorization, tokens, secrets, git hooks, CI workflows or the scripts that push and merge.
 
 ## 5. Get the app ready
