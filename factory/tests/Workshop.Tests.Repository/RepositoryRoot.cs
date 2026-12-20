@@ -9,8 +9,8 @@
 
 namespace Workshop.Tests.Repository;
 
-// The Workshop's own: a target finds its root by its factory/config.json (seed/'s RepositoryRoot.cs), which the
-// Workshop doesn't have, so this one looks for owned.txt, which only the Workshop has.
+// The Workshop's own: a target finds its root by its factory/config.json (seed/'s RepositoryRoot.cs). The Workshop has
+// one too, but this one looks for owned.txt, which only the Workshop has, so these tests never run against a target.
 internal static class RepositoryRoot
 {
 	/// The folder above the test's output that holds owned.txt: the Workshop's checkout.

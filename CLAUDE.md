@@ -42,11 +42,12 @@ the notes on each script, and `factory/docs/workshop.md` the design.
 - That review includes the Workshop's own reviewers, so a branch isn't judged only by the session that wrote it: follow
   `.claude/skills/branch-review/SKILL.md` yourself, starting its reviewers as it says, though its frontmatter leaves
   the skill to a person. Fix or answer each finding before the push.
-- Triage an issue when it's created: give it one triage label (`docs/agents/triage-labels.md`), `ready-for-agent` only
-  when it says what to change and how to tell it's done, and `needs-triage` otherwise.
-- When working "the next open issue", take only one labelled `ready-for-agent`, and skip one labelled `on-hold` or in
-  the `Later` milestone: a person schedules those. Take open `bug` issues first, oldest first, then the rest, oldest
-  first.
+- Triage an issue when it's created with `/triage`, by `factory/triage.md`: one triage label
+  (`docs/agents/triage-labels.md`), `workshop` only when it says what to change and how to tell it's done and names no
+  protected path, `manual-run` when it names one, and `needs-triage` otherwise.
+- When working "the next open issue" by hand, take only one labelled `manual-run`, and skip one labelled `on-hold` or in
+  the `Later` milestone: a person schedules those. `/workshop run` takes the ones labelled `workshop`. Take open `bug`
+  issues first, oldest first, then the rest, oldest first.
 - When work on an issue starts, assign it to the user (`gh issue edit <n> --add-assignee @me`) so it shows as in work.
 
 ## Agent skills
@@ -57,8 +58,8 @@ Issues are tracked in GitHub Issues on `mpaulosky/workshop`, through the `gh` CL
 
 ### Triage labels
 
-The five default triage labels, each named for its role: `needs-triage`, `needs-info`, `ready-for-agent`,
-`ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+The five triage roles map onto the Workshop's labels, as in the repositories it serves: `ready-for-agent` is `workshop`
+and `ready-for-human` is `manual-run`. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 

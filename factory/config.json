@@ -1,0 +1,135 @@
+{
+	"repository": "mpaulosky/workshop",
+	"concurrency": 4,
+	"maxBuildRounds": 3,
+	"labels": {
+		"queue": "workshop",
+		"inProgress": "workshop:in-progress",
+		"needsInfo": "workshop:needs-info",
+		"needsHuman": "workshop:needs-human",
+		"exclusive": [
+			"manual-run",
+			"needs-triage"
+		]
+	},
+	"protectedPaths": [
+		"factory/**",
+		".claude/**",
+		".claude-plugin/**",
+		".github/**",
+		"docs/agents/**",
+		"personal/**",
+		"plugins/**",
+		"seed/**",
+		"templates/**",
+		"tests/**",
+		"apply.sh",
+		"reapply.sh",
+		"owned.txt",
+		"retired.txt",
+		"CLAUDE.md",
+		"Workshop.slnx",
+		"global.json",
+		"NuGet.config",
+		"package.json",
+		"pnpm-lock.yaml",
+		"pnpm-workspace.yaml",
+		".editorconfig",
+		".markdownlint-cli2.jsonc",
+		".gitignore",
+		"**/AGENTS.md",
+		"**/dotnet-tools.json",
+		"**/.yamllint.yml",
+		"**/.htmlvalidate.json",
+		"**/Directory.*.props",
+		"**/Directory.*.targets"
+	],
+	"humanPaths": [],
+	"uiPaths": [],
+	"routing": {
+		"code": {
+			"low": "sonnet",
+			"medium": "sonnet",
+			"high": "sonnet"
+		},
+		"security": "opus",
+		"ux": "sonnet",
+		"ui": "haiku",
+		"spec": {
+			"default": "opus",
+			"overrides": [
+				{
+					"kind": "test-fix",
+					"risk": "low",
+					"model": "sonnet"
+				},
+				{
+					"kind": "refactor",
+					"risk": "low",
+					"model": "sonnet"
+				}
+			]
+		},
+		"builder": {
+			"low": "opus",
+			"medium": "opus",
+			"high": "fable"
+		}
+	},
+	"browser": {
+		"portBase": 5100,
+		"portStride": 10,
+		"palettes": [
+			"blue"
+		]
+	},
+	"dashboard": {
+		"port": 5090
+	},
+	"prices": {
+		"claude-fable-5-2": [
+			{
+				"input": 8,
+				"output": 40,
+				"cacheWrite5m": 10,
+				"cacheWrite1h": 16,
+				"cacheRead": 0.20
+			}
+		],
+		"claude-opus-5-5": [
+			{
+				"input": 4,
+				"output": 20,
+				"cacheWrite5m": 5,
+				"cacheWrite1h": 8,
+				"cacheRead": 0.20
+			}
+		],
+		"claude-sonnet-5-5": [
+			{
+				"input": 2,
+				"output": 10,
+				"cacheWrite5m": 2.50,
+				"cacheWrite1h": 4,
+				"cacheRead": 0.10
+			}
+		],
+		"claude-haiku-5-5": [
+			{
+				"maxPromptTokens": 100000,
+				"input": 0.10,
+				"output": 0.50,
+				"cacheWrite5m": 0.125,
+				"cacheWrite1h": 0.20,
+				"cacheRead": 0.01
+			},
+			{
+				"input": 0.50,
+				"output": 2.50,
+				"cacheWrite5m": 0.625,
+				"cacheWrite1h": 1,
+				"cacheRead": 0.05
+			}
+		]
+	}
+}

@@ -81,8 +81,7 @@ public sealed class OwnedFilesTests : IDisposable
 		owned.Should().Equal("factory/src/");
 	}
 
-	// gate.cs passes null when no factory/config.json is above it, as in the Workshop's own repository, where every
-	// line is judged.
+	// gate.cs passes null when no factory/config.json is above it, where every line is judged.
 	[Fact]
 	public void ForRepository_NoRepository_OwnsNothing()
 	{
