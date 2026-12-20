@@ -33,7 +33,8 @@ public sealed class RepositoryConfigTests
 		WorkshopConfig config = WorkshopConfig.Load(Path.Combine(root, "factory", "config.json")).Value!;
 
 		// Assert
-		foreach (string pattern in config.ProtectedPaths.Concat(config.HumanPaths).Where(pattern => !pattern.StartsWith("**/", StringComparison.Ordinal)))
+		foreach (string pattern in config.ProtectedPaths.Concat(config.HumanPaths)
+			.Where(pattern => !pattern.StartsWith("**/", StringComparison.Ordinal)))
 		{
 			ProtectedPaths.Touched([pattern], files).Should().NotBeEmpty($"{pattern} should match a file");
 		}
