@@ -25,6 +25,20 @@
 			}
 		]
 	},
+	"autoMode": {
+		"environment": [
+			"$defaults",
+			"Source control: the mpaulosky account on GitHub and every repository under it"
+		],
+		"allow": [
+			"$defaults",
+			"Opening a pull request and arming auto-merge with gh pr merge <n> --auto --squash is fine: the main ruleset merges it only when Checks, Milestone and Targets pass"
+		],
+		"soft_deny": [
+			"$defaults",
+			"Merging a pull request with --admin, or any way that skips the main ruleset, needs an explicit request"
+		]
+	},
 	"skillOverrides": {
 		"anthropic-skills:docs": "off",
 		"anthropic-skills:docx": "off",
@@ -39,8 +53,19 @@
 		"mattpocock-skills:tdd": "off"
 	},
 	"extraKnownMarketplaces": {
-		"mattpocock": { "source": { "source": "github", "repo": "mattpocock/skills" } },
-		"workshop": { "source": { "source": "github", "repo": "mpaulosky/workshop", "ref": "v0.3.8" } }
+		"mattpocock": {
+			"source": {
+				"source": "github",
+				"repo": "mattpocock/skills"
+			}
+		},
+		"workshop": {
+			"source": {
+				"source": "github",
+				"repo": "mpaulosky/workshop",
+				"ref": "v0.3.8"
+			}
+		}
 	},
 	"enabledPlugins": {
 		"mattpocock-skills@mattpocock": true,
