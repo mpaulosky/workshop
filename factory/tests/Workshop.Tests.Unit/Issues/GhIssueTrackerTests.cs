@@ -101,6 +101,23 @@ public sealed class GhIssueTrackerTests
 	}
 
 	[Theory]
+	[InlineData(""", "milestone": { "number": 22, "title": "v0.3.13" }""", true)]
+	[InlineData(""", "milestone": null""", false)]
+	[InlineData("", false)]
+	public async Task ListQueuedAsync_Milestone_SaysWhetherTheIssueHasOne(string milestone, bool expected)
+	{
+		// Arrange
+		Answer(new CommandResult(0, $"""[{ "number": 7, "title": "Fix sign-out"{milestone} }]""", string.Empty));
+
+		// Act
+		Outcome<IReadOnlyList<QueuedIssue>> outcome =
+			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Single().HasMilestone.Should().Be(expected);
+	}
+
+	[Theory]
 	[InlineData("""{ "blocked_by": 1, "total_blocked_by": 1 }""", true)]
 	[InlineData("""{ "blocked_by": 0, "total_blocked_by": 1 }""", false)]
 	[InlineData("null", false)]

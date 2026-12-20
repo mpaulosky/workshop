@@ -97,6 +97,20 @@ public sealed class RepositoryConfigTests
 		outcome.Value!.Labels.ExcludedLabels.Should().Contain("on-hold");
 	}
 
+	// This repository releases by milestone, and the Milestone check fails a pull request without one.
+	[Fact]
+	public void Load_TheRepositorysConfig_HoldsIssuesWithoutAMilestone()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.QueueRules.RequireMilestone.Should().BeTrue();
+	}
+
 	// factory/docs/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.
 	[Fact]
 	public void Load_TheRepositorysConfig_AllowsFourJobsAtOnce()

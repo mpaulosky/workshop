@@ -329,6 +329,27 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_QueueWithAMilestoneRequired_PrintsNoMilestoneForAnIssueWithoutOne()
+	{
+		// Arrange
+		JobCli cli = new(
+			new Pipeline(
+				_jobs, s_config with { Queue = new QueueSettings(RequireMilestone: true) }, _issues, _pulls,
+				new FixedTime(FixedTime.Noon)),
+			_output,
+			_error);
+		Queue(new QueuedIssue(7, "Fix sign-out", HasMilestone: false), new QueuedIssue(12, "Add User search"));
+
+		// Act
+		int exitCode = await cli.RunAsync(["queue"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(
+			$"7\tno milestone\tFix sign-out{Environment.NewLine}12\twaiting\tAdd User search{Environment.NewLine}");
+	}
+
+	[Fact]
 	public async Task RunAsync_QueueWhenGitHubFails_IsRefusedWithItsError()
 	{
 		// Arrange
