@@ -9,7 +9,8 @@
 		"needsHuman": "workshop:needs-human",
 		"exclusive": [
 			"manual-run",
-			"needs-triage"
+			"needs-triage",
+			"on-hold"
 		]
 	},
 	"protectedPaths": [
