@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Tests personal/install.sh against a made-up home folder and a stand-in for the claude CLI, so it never touches the
+# person's own ~/.claude.
+#
+#   tests/personal.test.sh
+set -euo pipefail
+
+source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failures=0
+passes=0
+
+pass() { passes=$((passes + 1)); }
+fail() {
+	failures=$((failures + 1))
+	printf 'FAIL: %s\n' "$*" >&2
+}
+equals() {
+	local name="$1" expected="$2" actual="$3"
+	if [[ "$expected" == "$actual" ]]; then pass; else fail "$name: expected [$expected], got [$actual]"; fi
+}
+check() {
+	local name="$1"
+	shift
+	if "$@"; then pass; else fail "$name"; fi
+}
+
+# A checkout of the Workshop holding only what the installer reads, so the links it makes point into this folder.
+repo="$work/workshop"
+mkdir -p "$repo"
+cp -R "$source_dir/personal" "$repo/personal"
+
+# The claude CLI's stand-in logs each call and lists what's installed from its own state files.
+bin="$work/bin"
+mkdir -p "$bin"
+cat >"$bin/claude" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_LOG"
+case "$*" in
+"plugin marketplace list"*) cat "$STUB_STATE/marketplaces" 2>/dev/null ;;
+"plugin list"*) cat "$STUB_STATE/plugins" 2>/dev/null ;;
+"plugin marketplace add mpaulosky/workshop"*) echo workshop >>"$STUB_STATE/marketplaces" ;;
+"plugin install dotnet@workshop"*) echo dotnet@workshop >>"$STUB_STATE/plugins" ;;
+esac
+exit 0
+STUB
+chmod +x "$bin/claude"
+
+# A home whose ~/.claude already has a CLAUDE.md of its own, a hook of its own and settings of its own.
+home="$work/home"
+mkdir -p "$home/.claude/hooks" "$work/state"
+echo "old instructions" >"$home/.claude/CLAUDE.md"
+cat >"$home/.claude/settings.json" <<'JSON'
+{
+	"theme": "dark",
+	"env": { "LOCAL_ONLY": "1" },
+	"hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "local-stop.sh" } ] } ] },
+	"sandbox": { "excludedCommands": [ "docker *" ] }
+}
+JSON
+
+install() {
+	HOME="$home" PATH="$bin:$PATH" STUB_LOG="$work/calls" STUB_STATE="$work/state" "$@"
+}
+snapshot() { (cd "$home" && find . -exec ls -ld --time-style=+ {} + | sort && cat .claude/settings.json); }
+
+# --- A dry run changes nothing ------------------------------------------------------------------------------------
+
+before="$(snapshot)"
+dry="$(install "$repo/personal/install.sh" --dry-run)"
+equals "a dry run leaves ~/.claude as it was" "$before" "$(snapshot)"
+check "a dry run names the CLAUDE.md link" grep -q 'link .*\.claude/CLAUDE.md' <<<"$dry"
+check "a dry run names the hook link" grep -q 'link .*\.claude/hooks/question-pane.sh' <<<"$dry"
+check "a dry run names the settings merge" grep -q 'merge .*\.claude/settings.json' <<<"$dry"
+check "a dry run names the plugin install" grep -q 'install dotnet@workshop' <<<"$dry"
+changed_nothing() { ! grep -qE 'add|install' "$work/calls" 2>/dev/null; }
+check "a dry run calls no claude command that changes anything" changed_nothing
+
+# --- A run links, merges and installs ------------------------------------------------------------------------------
+
+install "$repo/personal/install.sh" >/dev/null
+equals "links CLAUDE.md into the checkout" "$repo/personal/CLAUDE.md" "$(readlink "$home/.claude/CLAUDE.md")"
+equals "links the question-pane hook" "$repo/personal/hooks/question-pane.sh" \
+	"$(readlink "$home/.claude/hooks/question-pane.sh")"
+check "keeps the old CLAUDE.md as a backup" grep -qx 'old instructions' "$home"/.claude/CLAUDE.md.bak-*
+settings="$home/.claude/settings.json"
+equals "keeps a local setting" dark "$(jq -r .theme "$settings")"
+equals "keeps a local env var" 1 "$(jq -r .env.LOCAL_ONLY "$settings")"
+equals "adds the shared env var" 1 "$(jq -r .env.DOTNET_NOLOGO "$settings")"
+# shellcheck disable=SC2016 # $HOME is the hook command's own text, which Claude Code expands
+equals "keeps a local Stop hook and adds the shared one" \
+	'local-stop.sh,"$HOME/.claude/hooks/question-pane.sh"' \
+	"$(jq -r '[.hooks.Stop[].hooks[].command] | join(",")' "$settings")"
+equals "keeps a local excluded command first" 'docker *' "$(jq -r '.sandbox.excludedCommands[0]' "$settings")"
+equals "adds the shared excluded commands" true "$(jq '.sandbox.excludedCommands | index("gh *") != null' "$settings")"
+check "registers the Workshop marketplace" grep -qx 'plugin marketplace add mpaulosky/workshop' "$work/calls"
+check "installs the dotnet plugin" grep -qx 'plugin install dotnet@workshop' "$work/calls"
+
+# --- A second run changes nothing ----------------------------------------------------------------------------------
+
+after_first="$(snapshot)"
+calls_before="$(grep -cE 'add|install' "$work/calls")"
+install "$repo/personal/install.sh" >/dev/null
+equals "a second run changes nothing" "$after_first" "$(snapshot)"
+equals "a second run adds and installs nothing" "$calls_before" "$(grep -cE 'add|install' "$work/calls")"
+
+# --- With no settings yet, the fragment is the settings ------------------------------------------------------------
+
+command rm -f "$settings"
+install "$repo/personal/install.sh" >/dev/null
+equals "writes the fragment when there are no settings" \
+	"$(jq -S . "$repo/personal/settings.json")" "$(jq -S . "$settings")"
+
+# --- From a worktree, it refuses: its links would dangle once the worktree goes ------------------------------------
+
+worktree="$work/checkout/.claude/worktrees/some-branch"
+mkdir -p "$worktree"
+cp -R "$source_dir/personal" "$worktree/personal"
+refused() { ! install "$worktree/personal/install.sh" 2>/dev/null; }
+check "refuses to link into a worktree" refused
+
+printf '%d passed, %d failed\n' "$passes" "$failures"
+[[ $failures -eq 0 ]]
