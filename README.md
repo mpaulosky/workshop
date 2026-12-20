@@ -87,6 +87,10 @@ personal/install.sh --dry-run   # what it would copy, merge and install
 personal/install.sh             # after reading what changed under personal/
 ```
 
+The install is the gate for code that runs on your machine outside the sandbox: pull requests here merge themselves
+once the checks pass, so read what changed under `personal/` and the pin before you run it. Nothing GitHub enforces
+stands in for that read, since every pull request here is opened under your own account.
+
 It copies the global `CLAUDE.md` and the question-pane hook into `~/.claude`, merges `personal/settings.json` into
 `~/.claude/settings.json` (the machine's own values win, so paths, endpoints and sandbox grants stay local, and the
 shared settings grant nothing in the sandbox), and installs the `dotnet` plugin. It copies rather than links: a
