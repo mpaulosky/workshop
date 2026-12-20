@@ -12,7 +12,7 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   fills in.
 - `apply.sh` reads a target only from its `.slnx` and its files: never hard-code a repository's paths or projects.
 - `factory/checks.sh` runs the build, the format check, the engine and repository tests and the line width. The
-  pre-push hook runs it, and so does the Stop hook, which sends you back to work while it fails. It leaves out
+  pre-push hook runs it, and the Stop hook sends you back to run it when the tree changed since it last passed. It leaves out
   `tests/apply.test.sh`, so run that before a push, plus `tests/release.test.sh` when the release workflows or scripts
   change and `tests/personal.test.sh` when `personal/` changes. CI runs `apply.test.sh --full`.
 - `plugins/` (published through `.claude-plugin/marketplace.json`) and `personal/` go into `~/.claude`, never into a
@@ -21,8 +21,10 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   (`extraKnownMarketplaces.workshop.source.ref`): once a release carries a plugin change, bump the pin in a pull
   request of its own, and the person runs `personal/install.sh` after reading it.
 - The repo uses pnpm for Node tooling; npm is refused.
-- Reading a `.env` file and the git commands that lose uncommitted work (`--hard`, `clean`, `restore`, `stash drop`,
-  `checkout --`) are denied in `.claude/settings.json`: commit or work in a worktree instead.
+- `.claude/settings.json` denies reading `.env` files with the Read tool and the git commands that lose uncommitted
+  work (`--hard`, `clean`, `restore`, `stash drop`, `checkout --`): undo with an edit, and unstage with
+  `git reset -- <path>`. The rules match a command's text, so they guard against a slip, not an attacker; keep secrets
+  out of the tree.
 - Commit subjects are `<type>(<scope>): <Summary>`.
 - Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`) and a milestone, which
   `Milestone` asks for: the `main` ruleset merges it once `Checks`, `Milestone` and `Targets` pass on an up-to-date

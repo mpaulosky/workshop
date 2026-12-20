@@ -1068,13 +1068,14 @@ equals "/workshop's every pull carries WORKSHOP_PULL=1" "" \
 	"$(grep -n 'git pull' "$source_dir/.claude/skills/workshop/SKILL.md" | grep -v 'WORKSHOP_PULL=1 git pull' || true)"
 equals "the Workshop's settings deny SendMessage" 1 \
 	"$(jq '[.permissions.deny[] | select(. == "SendMessage")] | length' "$source_dir/.claude/settings.json")"
-equals "the Workshop's settings deny reading a .env file" 1 \
-	"$(jq '[.permissions.deny[] | select(. == "Read(/.env)")] | length' "$source_dir/.claude/settings.json")"
-equals "the Workshop's settings deny the git commands that lose uncommitted work" 5 \
-	"$(jq '[.permissions.deny[] | select(test("^Bash\\(git (\\* --hard|checkout --|stash drop|clean|restore) "))] | length' \
-		"$source_dir/.claude/settings.json")"
-equals "the Workshop's settings ask before an edit to the files that decide what passes" 4 \
-	"$(jq '[.permissions.ask[] | select(startswith("Edit("))] | length' "$source_dir/.claude/settings.json")"
+has_rule() { jq -e --arg list "$1" --arg rule "$2" '.permissions[$list] | index($rule)' "$source_dir/.claude/settings.json" >/dev/null; }
+for rule in 'Read(.env)' 'Read(.env.local)' 'Bash(git * --hard*)' 'Bash(git checkout -- *)' 'Bash(git restore *)' \
+	'Bash(git clean*)' 'Bash(git stash drop*)' 'Bash(git -C * clean*)' 'Bash(git -C * restore *)'; do
+	check "the Workshop's settings deny $rule" has_rule deny "$rule"
+done
+for rule in 'Bash(gh pr merge*--admin*)' 'Bash(gh api *rulesets*)' 'Edit(/.claude/hooks/**)' 'Edit(/factory/checks.sh)'; do
+	check "the Workshop's settings ask before $rule" has_rule ask "$rule"
+done
 equals "the Workshop's settings leave arming auto-merge alone" 0 \
 	"$(jq '[.permissions.deny[], .permissions.ask[] | select(contains("gh pr merge") and (contains("--admin") | not))] | length' \
 		"$source_dir/.claude/settings.json")"
@@ -1197,59 +1198,87 @@ equals "the Workshop's settings check the space at session start" "$space_comman
 	"$(jq -r '.hooks.SessionStart[].hooks[].command' "$source_dir/.claude/settings.json")"
 equals "a reapply copies the hook" yes "$(grep -qx '.claude/hooks/temp-space.py' "$source_dir/owned.txt" && echo yes || echo no)"
 
-# --- The Stop hook sends Claude back while the checks fail --------------------------------------------------------
+# --- The Stop hook sends Claude back to run the checks ----------------------------------------------------------
 
 stop_hook="$source_dir/.claude/hooks/on-stop.py"
 stop_work="$work/stop"
-mkdir -p "$stop_work/project/factory" "$stop_work/state" "$stop_work/repo"
-# A stand-in for the checks: it counts its runs, notes its arguments and exits with the number in the file "exit".
-printf '#!/usr/bin/env bash\necho run >>"%s/runs"\necho "$*" >"%s/args"\necho "checks output" >&2\nexit "$(cat "%s/exit")"\n' \
-	"$stop_work" "$stop_work" "$stop_work" >"$stop_work/project/factory/checks.sh"
-git -C "$stop_work/repo" init -q -b main
-git -C "$stop_work/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first
-git -C "$stop_work/repo" update-ref refs/remotes/origin/main HEAD
-echo 0 >"$stop_work/exit"
+project="$stop_work/project"
+mkdir -p -m 700 "$stop_work/state"
+git init -q -b main "$project"
+mkdir -p "$project/factory"
+echo "int lib;" >"$project/lib.cs"
+# The project's checks note that they ran: the hook must never run them, since it runs outside the sandbox.
+printf '#!/usr/bin/env bash\ntouch "%s/checks-ran"\n' "$stop_work" >"$project/factory/checks.sh"
+git -C "$project" add -A
+git -C "$project" -c user.name=t -c user.email=t@example.com commit -q -m first
+git -C "$project" update-ref refs/remotes/origin/main HEAD
+tree="$project"
 stop_run() {
 	local out code=0
-	out="$(jq -n --arg cwd "$stop_work/repo" --arg session "${1:-s1}" '{cwd: $cwd, session_id: $session}' |
-		CLAUDE_PROJECT_DIR="$stop_work/project" WORKSHOP_STOP_STATE="$stop_work/state" python3 -I "$stop_hook" 2>&1)" || code=$?
+	out="$(jq -n --arg cwd "$tree" --arg session "${1:-s1}" '{cwd: $cwd, session_id: $session}' |
+		CLAUDE_PROJECT_DIR="$project" WORKSHOP_STOP_STATE="$stop_work/state" python3 -I "$stop_hook" 2>&1)" || code=$?
 	printf '%s exit=%s' "$out" "$code"
 }
-runs() { if [[ -f "$stop_work/runs" ]]; then wc -l <"$stop_work/runs" | tr -d ' '; else echo 0; fi; }
-equals "a tree with no change from origin/main isn't checked" " exit=0" "$(stop_run)"
-equals "so the checks never ran" 0 "$(runs)"
-echo "int x;" >"$stop_work/repo/code.cs"
-equals "lets Claude stop when the checks pass" " exit=0" "$(stop_run)"
-equals "runs the checks once on the tree" 1 "$(runs)"
-contains "gives the checks the tree" "--in $stop_work/repo" "$(cat "$stop_work/args")"
-equals "doesn't check a tree again that already passed" " exit=0" "$(stop_run)"
-equals "so the checks ran once" 1 "$(runs)"
-echo "int y;" >>"$stop_work/repo/code.cs"
-echo 1 >"$stop_work/exit"
-failed="$(stop_run)"
-contains "sends Claude back when the checks fail" "exit=2" "$failed"
-contains "shows why" "checks output" "$failed"
-contains "counts the try" "try 1 of 3" "$failed"
-equals "checks the same change again, since it didn't pass" 3 "$(stop_run >/dev/null; runs)"
-stop_run >/dev/null
-contains "gives up after 3 failed tries" "Stopped after 3 failed tries" "$(stop_run)"
-contains "and lets Claude stop" "exit=0" "$(stop_run)"
-equals "without running the checks a fourth time" 4 "$(runs)"
-contains "counts tries for each session on its own" "exit=2" "$(stop_run s2)"
-rm -f "$stop_work/repo/code.cs"
-echo "# notes" >"$stop_work/repo/notes.md"
-echo 0 >"$stop_work/exit"
-stop_run s3 >/dev/null
-contains "checks only the documents when a change is only Markdown" "--docs" "$(cat "$stop_work/args")"
+# A pass the checks would record, a moment after the tree's last change.
+record() { sleep 0.05 && mkdir -p "$tree/TestResults" && echo "$1" >"$tree/TestResults/checks-passed"; }
+equals "lets Claude stop when the tree has no change from origin/main" " exit=0" "$(stop_run)"
+echo "int x;" >"$tree/code.cs"
+sent="$(stop_run)"
+contains "sends Claude back when the checks haven't passed" "exit=2" "$sent"
+contains "tells it to run this project's checks on the tree" "factory/checks.sh --in $tree\`" "$sent"
+contains "counts the time" "(1 of 3)" "$sent"
+record full
+equals "lets Claude stop once the checks passed after the change" " exit=0" "$(stop_run)"
+sleep 0.05 && echo "int y;" >>"$tree/code.cs"
+contains "sends Claude back after an edit since the pass" "exit=2" "$(stop_run)"
+record full
+mkdir -p "$tree/new folder" && sleep 0.05 && echo "int z;" >"$tree/new folder/a b.cs"
+contains "sees an edit inside a new folder, in a name with spaces" "exit=2" "$(stop_run)"
+record full
+sleep 0.05 && rm "$tree/lib.cs"
+contains "sees a deleted file" "exit=2" "$(stop_run)"
+git -C "$tree" checkout -q -- lib.cs
+# A repository's config can make git run a command; the hook's git calls turn that off. The test's own git calls are
+# all above this line, so only the hook could run it.
+printf '#!/bin/sh\ntouch "%s/fsmonitor-ran"\n' "$stop_work" >"$stop_work/fsmonitor" && chmod +x "$stop_work/fsmonitor"
+git -C "$project" config core.fsmonitor "$stop_work/fsmonitor"
+record docs
+contains "won't take a pass of the documents for a code change" "exit=2" "$(stop_run d1)"
+rm -rf "$tree/code.cs" "$tree/new folder" "$tree/TestResults"
+echo "# notes" >"$tree/notes.md"
+docs_sent="$(stop_run d2)"
+contains "asks only for the documents' checks when a change is only Markdown" "--docs\`" "$docs_sent"
+record docs
+equals "takes a pass of the documents for a change of only Markdown" " exit=0" "$(stop_run d2)"
+rm -rf "$tree/TestResults"
+stop_run s2 >/dev/null && stop_run s2 >/dev/null && stop_run s2 >/dev/null
+contains "gives up after sending Claude back 3 times" "sent back 3 times" "$(stop_run s2)"
+contains "and lets Claude stop" "exit=0" "$(stop_run s2)"
+contains "counts each session on its own" "(1 of 3)" "$(stop_run s3)"
+ln -s /etc/passwd "$tree/TestResults" 2>/dev/null || true
+contains "takes no record that isn't a plain file" "exit=2" "$(stop_run s4)"
+rm -f "$tree/TestResults"
+other="$stop_work/other"
+git init -q -b main "$other" && echo x >"$other/x.cs"
+equals "lets Claude stop in a repository other than the project's" " exit=0" "$(tree="$other" stop_run)"
 equals "lets Claude stop where the project has no checks" " exit=0" \
-	"$(jq -n --arg cwd "$stop_work/repo" '{cwd: $cwd}' | CLAUDE_PROJECT_DIR="$stop_work/none" python3 -I "$stop_hook" 2>&1 && echo -n " exit=0")"
-equals "lets Claude stop outside a repository" " exit=0" \
-	"$(jq -n '{cwd: "/"}' | CLAUDE_PROJECT_DIR="$stop_work/project" python3 -I "$stop_hook" 2>&1 && echo -n " exit=0")"
+	"$(jq -n --arg cwd "$tree" '{cwd: $cwd}' | CLAUDE_PROJECT_DIR="$stop_work/none" python3 -I "$stop_hook" 2>&1 &&
+		echo -n " exit=0")"
+equals "lets Claude stop without a project folder" " exit=0" \
+	"$(jq -n --arg cwd "$tree" '{cwd: $cwd}' | env -u CLAUDE_PROJECT_DIR python3 -I "$stop_hook" 2>&1 && echo -n " exit=0")"
+chmod 777 "$stop_work/state"
+contains "keeps no count in a folder others can open, and still sends Claude back" "exit=2" "$(stop_run s5)"
+contains "but only once, without a count" " exit=0" "$(jq -n --arg cwd "$tree" '{cwd: $cwd, session_id: "s5", stop_hook_active: true}' |
+	CLAUDE_PROJECT_DIR="$project" WORKSHOP_STOP_STATE="$stop_work/state" python3 -I "$stop_hook" 2>&1 && echo -n " exit=0")"
+chmod 700 "$stop_work/state"
+check "never runs the project's checks" test ! -e "$stop_work/checks-ran"
+check "never lets the repository's config run a command" test ! -e "$stop_work/fsmonitor-ran"
 rm -rf "$stop_work"
 # shellcheck disable=SC2016 # the command as the settings hold it
 equals "the Workshop's settings run the hook when Claude stops" 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py"' \
 	"$(jq -r '.hooks.Stop[].hooks[].command' "$source_dir/.claude/settings.json")"
-equals "the hook has the 10 minutes Claude Code gives a hook" 600 "$(jq '.hooks.Stop[].hooks[].timeout' "$source_dir/.claude/settings.json")"
+equals "a passing run of the checks writes the record the hook reads" 2 \
+	"$(grep -cE '^\s*echo (full|docs) >"\$results/checks-passed"' "$source_dir/factory/checks.sh")"
 equals "a reapply copies the hook and the verify skill" 2 \
 	"$(grep -cxE '\.claude/hooks/on-stop\.py|\.claude/skills/verify/' "$source_dir/owned.txt")"
 

@@ -40,6 +40,9 @@
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
 #
+# A run that passes writes TestResults/checks-passed, "full" or "docs", which the Stop hook (.claude/hooks/on-stop.py)
+# reads to let Claude stop; a new run removes it first.
+#
 # Each step's outcome and time go to TestResults/steps.tsv, and each test project writes a TRX report there. As it
 # exits, it runs factory/bin/summary.cs, which turns them into TestResults/summary.md; CI shows that on the run's page.
 # See factory/docs/workshop.md, "Checks".
@@ -387,6 +390,7 @@ fi
 if [[ "$docs" == true ]]; then
 	skip ".NET restore, build, format and tests (--docs)"
 	skip "Line width (--docs)"
+	echo docs >"$results/checks-passed"
 	printf '\nAll checks passed.\n'
 	exit 0
 fi
@@ -605,4 +609,5 @@ fi
 
 line_width
 
+echo full >"$results/checks-passed"
 printf '\nAll checks passed.\n'

@@ -71,7 +71,7 @@ feedback to an escalated job, or files a new issue.
 | Repository tests | `factory/tests/Workshop.Tests.Repository/` | This repository's config, agents, skills and hooks |
 | Main-checkout hook | `.claude/hooks/main-checkout.py` | Refuses a Bash command that would change a main checkout; see below |
 | Temporary-space hook | `.claude/hooks/temp-space.py` | Warns when the temporary folder is nearly full; see below |
-| Stop hook | `.claude/hooks/on-stop.py` | Sends Claude back while `checks.sh` fails on the tree it changed; see below |
+| Stop hook | `.claude/hooks/on-stop.py` | Sends Claude back to run `checks.sh` when the tree changed since it passed; see below |
 | Verify skill | `.claude/skills/verify/SKILL.md` | Runs the checks and the app for real, and reports what it saw |
 
 The scripts are C# file-based apps (`dotnet run --no-launch-profile factory/bin/job.cs -- <args>`), so the Workshop
@@ -91,11 +91,14 @@ When `$TMPDIR` or `/tmp` has under 2 GB free, command output starts to disappear
 hook checks at session start and before each Bash call, and shows the person a warning naming the folder and its
 largest entries, for them to choose what to delete. It only warns: it never deletes or blocks a call.
 
-When Claude stops, the Stop hook runs this copy's `checks.sh --in <tree>` on the tree it changed (`--docs` for a change
-of only Markdown) and exits 2 with the end of the output when they fail, so Claude reads why and carries on. It leaves
-a tree alone that has no change from `origin/main`, or that already passed, and after 3 failed tries in a session it
-lets Claude stop: the pre-push hook and CI run the same checks, so a failure still stops the push. A run past 9 minutes
-lets Claude stop too, since Claude Code cancels a hook at 10. It's a `Stop` hook, so it runs when a session stops, not
+When Claude stops, the Stop hook sends it back to run `checks.sh --in <tree>` itself when the tree it changed hasn't
+passed since its last change. A passing run writes `TestResults/checks-passed` (`full`, or `docs` under `--docs`, which
+covers a change of only Markdown), and the hook compares its time with each changed file's. The hook runs nothing of
+the tree's: it runs outside the sandbox, and a sandboxed command can write `checks.sh`, the build files and
+`.git/config`, so running them there would let a session escape the sandbox by stopping. Its git calls turn off what
+a repository's config can make git run. A forged record only lets Claude stop early, since the pre-push hook and CI
+run the checks again. It leaves alone a tree with no change and one outside the project's repository, and after 3
+times sending Claude back without a pass it lets Claude stop. It's a `Stop` hook, so it runs when a session stops, not
 when a subagent the session started does.
 
 A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a

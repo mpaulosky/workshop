@@ -28,15 +28,16 @@
 	"autoMode": {
 		"environment": [
 			"$defaults",
-			"Source control: the mpaulosky account on GitHub and every repository under it"
+			"Source control: on GitHub, mpaulosky/workshop and the repositories it's applied to: mpaulosky/Articles, mpaulosky/Auth0-Management and mpaulosky/Blazor-Server. Other repositories under the account, public ones and forks included, aren't trusted infrastructure"
 		],
 		"allow": [
 			"$defaults",
-			"Opening a pull request and arming auto-merge with gh pr merge <n> --auto --squash is fine: the main ruleset merges it only when Checks, Milestone and Targets pass"
+			"Arming auto-merge (gh pr merge <n> --auto --squash) on a pull request in mpaulosky/workshop, mpaulosky/Articles, mpaulosky/Auth0-Management or mpaulosky/Blazor-Server is fine: their main ruleset merges it only when the required checks pass. In any other repository it needs an explicit request"
 		],
 		"soft_deny": [
 			"$defaults",
-			"Merging a pull request with --admin, or any way that skips the main ruleset, needs an explicit request"
+			"Merging a pull request with --admin, or any way that skips the main ruleset, needs an explicit request",
+			"Copying code or files from one repository into another, or into a public repository, needs an explicit request"
 		]
 	},
 	"skillOverrides": {
@@ -53,19 +54,8 @@
 		"mattpocock-skills:tdd": "off"
 	},
 	"extraKnownMarketplaces": {
-		"mattpocock": {
-			"source": {
-				"source": "github",
-				"repo": "mattpocock/skills"
-			}
-		},
-		"workshop": {
-			"source": {
-				"source": "github",
-				"repo": "mpaulosky/workshop",
-				"ref": "v0.3.8"
-			}
-		}
+		"mattpocock": { "source": { "source": "github", "repo": "mattpocock/skills" } },
+		"workshop": { "source": { "source": "github", "repo": "mpaulosky/workshop", "ref": "v0.3.8" } }
 	},
 	"enabledPlugins": {
 		"mattpocock-skills@mattpocock": true,

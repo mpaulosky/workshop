@@ -97,9 +97,11 @@ shared settings grant nothing in the sandbox), and installs the `dotnet` plugin.
 sandboxed command can write this checkout, and the hook runs outside the sandbox, so a change here reaches `~/.claude`
 only when you run the install. Change these files here, never in `~/.claude`.
 
-The shared settings also tell auto mode what you trust (`autoMode`): the GitHub account's repositories, and opening a pull
-request with auto-merge armed. Each list keeps `"$defaults"` first, since a list without it replaces Anthropic's rules.
-A merge that skips the `main` ruleset stays something auto mode asks about.
+The shared settings also tell auto mode what you trust (`autoMode`): the GitHub repositories, and opening a pull
+request with auto-merge armed, each only in the Workshop and the repositories in `ci.yml`'s `target` matrix, whose
+`main` ruleset gates the merge. Each list keeps `"$defaults"`, since a list without it replaces Anthropic's rules. A
+merge that skips the ruleset, and copying code between repositories, stay things auto mode asks about. Add a
+repository to both lists when the Workshop is applied to it.
 
 The plugin comes from this repository's marketplace at the release `personal/settings.json` pins, never from `main`,
 so a merge here reaches no machine until the pin moves to a release that carries it and you run the install. To

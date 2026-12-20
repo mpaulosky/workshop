@@ -106,8 +106,11 @@ equals "keeps the machine's own auto mode rule first" "Local only: deploying to 
 equals "adds the shared auto mode rules after it" 0 \
 	"$(jq -n --slurpfile mine "$settings" --slurpfile shared "$repo/personal/settings.json" \
 		'($shared[0].autoMode.allow - $mine[0].autoMode.allow) | length')"
-equals "keeps the default auto mode rules in every list" 3 \
-	"$(jq '[.autoMode.environment, .autoMode.allow, .autoMode.soft_deny | select(index("$defaults"))] | length' "$repo/personal/settings.json")"
+equals "keeps the default auto mode rules in every merged list" 3 \
+	"$(jq '[.autoMode.environment, .autoMode.allow, .autoMode.soft_deny | select(index("$defaults"))] | length' "$settings")"
+equals "trusts auto-merge only in the repositories it names" 0 \
+	"$(jq '[.autoMode.allow[] | select(contains("auto-merge") and (contains("mpaulosky/workshop") | not))] | length' \
+		"$repo/personal/settings.json")"
 equals "the shared settings grant nothing in the sandbox" null "$(jq '.sandbox' "$repo/personal/settings.json")"
 equals "keeps the settings readable only by their owner" 600 "$(stat -c %a "$settings")"
 pin="$(jq -r .extraKnownMarketplaces.workshop.source.ref "$repo/personal/settings.json")"

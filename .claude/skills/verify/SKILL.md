@@ -30,7 +30,8 @@ Skip this when the change touches no running behaviour (documents, scripts the c
 2. Start it on a free loopback port, outside the other sessions' ports:
    `ASPNETCORE_URLS=http://127.0.0.1:<port> ASPNETCORE_ENVIRONMENT=Development dotnet run --no-launch-profile
    --project <project>`. Pages that need a sign-in go through the preview host's made-up Admin: `factory/review.md`'s
-   Browser section says how, and no sign-in path is ever added to the app for this.
+   Browser section says how, and no sign-in path is ever added to the app for this. Development loads the person's
+   user-secrets, so prefer the preview host, whose sign-in is made up, over the app's own.
 3. Exercise the change as a user would, with `curl` for a page or an endpoint, or the Playwright MCP tools for a
    flow, and compare what you get with what the issue or spec says. Save a screenshot for anything visual.
 4. Stop the host you started, by its process id, and nothing else.
@@ -39,4 +40,4 @@ Skip this when the change touches no running behaviour (documents, scripts the c
 
 One short block: the commands you ran, what each printed that matters (a test count, a status code, the text on the
 page), what you could not run, and anything that looked wrong even if nothing failed. When something fails, say so
-first.
+first. Never copy headers, cookies, tokens or connection strings into it.
