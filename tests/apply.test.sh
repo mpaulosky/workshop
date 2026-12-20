@@ -245,6 +245,10 @@ for owned in "$target"/.claude/agents/workshop-*.md "$target"/.claude/skills/*/S
 	check "${owned#"$target"/} names no app's specifics" names_no_app "$owned"
 done
 check "leaves out the engine's build output" test ! -e "$target/factory/src/Workshop/obj"
+# The plugins and the person's own controls install into ~/.claude, never into a repository the Workshop is applied to.
+for personal in plugins personal .claude-plugin; do
+	check "copies nothing from $personal/" test ! -e "$target/$personal"
+done
 listed="$(dotnet sln "$target/Demo.slnx" list | tail -n +3)"
 for added in factory/src/Workshop/Workshop.csproj factory/tests/Workshop.Tests.Unit/Workshop.Tests.Unit.csproj \
 	factory/tests/Workshop.Tests.Repository/Workshop.Tests.Repository.csproj; do
