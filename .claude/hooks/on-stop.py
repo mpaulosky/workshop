@@ -11,11 +11,14 @@ run started. The worktree changed after it when a file or folder in it was modif
 was removed from it. Build output, packages, test results and git's own folder are skipped (SKIPPED), and so is a folder
 change that their own creation explains. So is a git-ignored file or folder the run wrote, such as a build's generated
 CSS, while it's as the run left it: the run lists them in TestResults/checks-ignored, since git, which this hook doesn't
-run, judges what's ignored. With no record, the session's start, which this hook notes at SessionStart, is
-the line, so a session that changed nothing isn't sent back; a worktree made during the session looks changed, so its
-first stop asks for the checks. Then it exits 2 telling Claude to run the checks itself, in its own sandboxed shell. A
-"docs" record covers a session that changed only Markdown at the root or under docs/; a "full" record covers everything
-before it.
+run, judges what's ignored. That list is written as the run passes, so its time marks the run's end: a folder last
+changed between the run's start and its end is the run's own, such as one a build step created and removed a temporary
+file in, and isn't counted, though the files in it still are. So a file deleted during a passing run doesn't send Claude
+back; the pre-push hook and CI still run the checks. With no record, the session's start, which this hook notes at
+SessionStart, is the line, so a session that changed nothing isn't sent back; a worktree made during the session looks
+changed, so its first stop asks for the checks. Then it exits 2 telling Claude to run the checks itself, in its own
+sandboxed shell. A "docs" record covers a session that changed only Markdown at the root or under docs/; a "full" record
+covers everything before it.
 
 The record is the worktree's to write, so a forged one, or a change made with its old modification time kept, only lets
 Claude stop early: the pre-push hook and CI run the checks again, and they decide. It acts only in a linked worktree of
@@ -117,9 +120,11 @@ def read_ignored(tree):
     return {path for path in text.split("\0") if path}, info.st_mtime_ns
 
 
-def changed_after(tree, line):
+def changed_after(tree, line, run_end=0):
     """The paths in the worktree modified after line (nanoseconds); a folder's path ends in /. None past the budget.
-    A git-ignored path the passing run listed is left out while it's no newer than the list."""
+    A git-ignored path the passing run listed is left out while it's no newer than the list. With run_end, the end of
+    the passing run that started at line, a folder last changed during the run is the run's own and is left out too;
+    the files in it are still judged on their own."""
     deadline, seen, changed = time.monotonic() + BUDGET_SECONDS, 0, []
     ignored, listed_at = read_ignored(tree)
 
@@ -135,7 +140,7 @@ def changed_after(tree, line):
         except OSError:
             continue
         folder_time = folder_info.st_mtime_ns
-        if folder_time > line and not as_listed(relative + "/", folder_info):
+        if folder_time > line and folder_time > run_end and not as_listed(relative + "/", folder_info):
             # Creating a skipped folder (obj/, TestResults/), or a listed file or folder, touches its parent; that's no
             # change to the code.
             explained = 0
@@ -258,7 +263,8 @@ def main():
     session_docs = all(is_doc(p) for p in session)
     if record is not None:
         kind, line = record
-        after = changed_after(tree, line)
+        # The list is written as the run passes, so its time is the run's end; checks-passed holds its start.
+        after = changed_after(tree, line, read_ignored(tree)[1])
         if after is None:
             return 0
         if not after and (kind == "full" or session_docs):
