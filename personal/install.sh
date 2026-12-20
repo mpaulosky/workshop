@@ -101,7 +101,8 @@ if ! grep -qw workshop <<<"$(claude plugin marketplace list 2>/dev/null)"; then
 	$dry_run || claude plugin marketplace add "mpaulosky/workshop#$pin"
 	moved=true
 elif [[ "$(cat "$pinned" 2>/dev/null)" != "$pin" ]]; then
-	say "move marketplace workshop to $pin"
+	# Removing the marketplace uninstalls its plugins, so the install below brings the plugin back at the new pin.
+	say "move marketplace workshop to $pin, reinstalling its plugins"
 	if ! $dry_run; then
 		claude plugin marketplace remove workshop
 		claude plugin marketplace add "mpaulosky/workshop#$pin"
@@ -111,9 +112,6 @@ fi
 if ! grep -q dotnet@workshop <<<"$(claude plugin list 2>/dev/null)"; then
 	say "install dotnet@workshop"
 	$dry_run || claude plugin install dotnet@workshop
-elif $moved; then
-	say "update dotnet@workshop"
-	$dry_run || claude plugin update dotnet@workshop
 fi
 if $moved && ! $dry_run; then
 	printf '%s\n' "$pin" >"$pinned"

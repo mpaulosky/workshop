@@ -41,7 +41,7 @@ case "$*" in
 "plugin marketplace list"*) cat "$STUB_STATE/marketplaces" 2>/dev/null ;;
 "plugin list"*) cat "$STUB_STATE/plugins" 2>/dev/null ;;
 "plugin marketplace add mpaulosky/workshop#"*) echo workshop >>"$STUB_STATE/marketplaces" ;;
-"plugin marketplace remove workshop"*) : >"$STUB_STATE/marketplaces" ;;
+"plugin marketplace remove workshop"*) : >"$STUB_STATE/marketplaces" && : >"$STUB_STATE/plugins" ;;
 "plugin install dotnet@workshop"*) echo dotnet@workshop >>"$STUB_STATE/plugins" ;;
 esac
 exit 0
@@ -125,7 +125,7 @@ install "$repo/personal/install.sh" >/dev/null
 equals "a new pin replaces the machine's pin" v9.9.9 \
 	"$(jq -r .extraKnownMarketplaces.workshop.source.ref "$settings")"
 check "re-adds the marketplace at the new pin" grep -qx 'plugin marketplace add mpaulosky/workshop#v9.9.9' "$work/calls"
-check "updates the installed plugin" grep -qx 'plugin update dotnet@workshop' "$work/calls"
+equals "reinstalls the plugin the move uninstalled" 2 "$(grep -cx 'plugin install dotnet@workshop' "$work/calls")"
 cp "$source_dir/personal/settings.json" "$repo/personal/settings.json"
 install "$repo/personal/install.sh" >/dev/null
 
