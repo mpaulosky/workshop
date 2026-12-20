@@ -1291,6 +1291,35 @@ listed wwwroot/css/app.css
 edit wwwroot/css/site.css
 contains "sees a file beside a listed one that isn't on the list" "exit=2" "$(stop_run m)"
 command rm -r "$tree/wwwroot"
+# A build step that creates and removes an entry during the run leaves its folder newer than the pass with nothing in
+# it to explain that. The list, written at the pass, marks the run's end, so a folder changed between the record and
+# the list is the run's own.
+mkdir -p "$tree/web" && echo "int w;" >"$tree/web/w.cs" && echo "int k;" >"$tree/web/kept.cs"
+start n
+command rm -f "$tree/TestResults/checks-ignored"
+record full
+sleep 0.03 && echo tmp >"$tree/web/.tmp-build" && command rm "$tree/web/.tmp-build"
+contains "counts a folder changed during the run when there's no list to mark its end (the control)" "exit=2" \
+	"$(stop_run n)"
+listed
+equals "leaves out a folder the passing run created and removed a file in" " exit=0" "$(stop_run n)"
+start n1
+record full
+sleep 0.03 && echo "int n;" >"$tree/web/new.cs"
+listed
+contains "still sees a file made during the run and kept, in that folder" "exit=2" "$(stop_run n1)"
+command rm "$tree/web/new.cs"
+start n
+record full
+listed
+sleep 0.03 && command rm "$tree/web/w.cs"
+contains "sees a file deleted after the pass" "exit=2" "$(stop_run n)"
+start n2
+sleep 0.03 && command rm "$tree/web/kept.cs"
+record docs
+listed
+contains "won't let a documents' pass excuse a code file deleted before the run" "exit=2" "$(stop_run n2)"
+command rm -r "$tree/web" "$tree/TestResults"
 start d
 rm -rf "$tree/TestResults" && mkdir "$tree/TestResults"
 edit lib.cs
