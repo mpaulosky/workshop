@@ -83,6 +83,20 @@ public sealed class RepositoryConfigTests
 		outcome.Value!.Labels.ExcludedLabels.Should().Contain("manual-run");
 	}
 
+	// Here an on-hold issue waits until a person takes the label off, as #287 does until step 1 has run cleanly.
+	[Fact]
+	public void Load_TheRepositorysConfig_KeepsOnHoldIssuesOutOfTheQueue()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.Labels.ExcludedLabels.Should().Contain("on-hold");
+	}
+
 	// factory/docs/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.
 	[Fact]
 	public void Load_TheRepositorysConfig_AllowsFourJobsAtOnce()
