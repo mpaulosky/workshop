@@ -71,6 +71,8 @@ feedback to an escalated job, or files a new issue.
 | Repository tests | `factory/tests/Workshop.Tests.Repository/` | This repository's config, agents, skills and hooks |
 | Main-checkout hook | `.claude/hooks/main-checkout.py` | Refuses a Bash command that would change a main checkout; see below |
 | Temporary-space hook | `.claude/hooks/temp-space.py` | Warns when the temporary folder is nearly full; see below |
+| Stop hook | `.claude/hooks/on-stop.py` | Sends Claude back while `checks.sh` fails on the tree it changed; see below |
+| Verify skill | `.claude/skills/verify/SKILL.md` | Runs the checks and the app for real, and reports what it saw |
 
 The scripts are C# file-based apps (`dotnet run --no-launch-profile factory/bin/job.cs -- <args>`), so the Workshop
 needs only the .NET SDK, `gh` and pnpm, which the app needs anyway. Every run of one passes `--no-launch-profile`, so a
@@ -88,6 +90,13 @@ the project's own `.claude/hooks`, which its sandbox keeps sandboxed commands fr
 When `$TMPDIR` or `/tmp` has under 2 GB free, command output starts to disappear without a word. The temporary-space
 hook checks at session start and before each Bash call, and shows the person a warning naming the folder and its
 largest entries, for them to choose what to delete. It only warns: it never deletes or blocks a call.
+
+When Claude stops, the Stop hook runs this copy's `checks.sh --in <tree>` on the tree it changed (`--docs` for a change
+of only Markdown) and exits 2 with the end of the output when they fail, so Claude reads why and carries on. It leaves
+a tree alone that has no change from `origin/main`, or that already passed, and after 3 failed tries in a session it
+lets Claude stop: the pre-push hook and CI run the same checks, so a failure still stops the push. A run past 9 minutes
+lets Claude stop too, since Claude Code cancels a hook at 10. It's a `Stop` hook, so it runs when a session stops, not
+when a subagent the session started does.
 
 A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a
 prompt asking for a compact answer. `.claude/settings.json` denies `SendMessage`, and `apply.sh` adds each deny rule

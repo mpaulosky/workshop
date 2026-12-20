@@ -1197,6 +1197,62 @@ equals "the Workshop's settings check the space at session start" "$space_comman
 	"$(jq -r '.hooks.SessionStart[].hooks[].command' "$source_dir/.claude/settings.json")"
 equals "a reapply copies the hook" yes "$(grep -qx '.claude/hooks/temp-space.py' "$source_dir/owned.txt" && echo yes || echo no)"
 
+# --- The Stop hook sends Claude back while the checks fail --------------------------------------------------------
+
+stop_hook="$source_dir/.claude/hooks/on-stop.py"
+stop_work="$work/stop"
+mkdir -p "$stop_work/project/factory" "$stop_work/state" "$stop_work/repo"
+# A stand-in for the checks: it counts its runs, notes its arguments and exits with the number in the file "exit".
+printf '#!/usr/bin/env bash\necho run >>"%s/runs"\necho "$*" >"%s/args"\necho "checks output" >&2\nexit "$(cat "%s/exit")"\n' \
+	"$stop_work" "$stop_work" "$stop_work" >"$stop_work/project/factory/checks.sh"
+git -C "$stop_work/repo" init -q -b main
+git -C "$stop_work/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first
+git -C "$stop_work/repo" update-ref refs/remotes/origin/main HEAD
+echo 0 >"$stop_work/exit"
+stop_run() {
+	local out code=0
+	out="$(jq -n --arg cwd "$stop_work/repo" --arg session "${1:-s1}" '{cwd: $cwd, session_id: $session}' |
+		CLAUDE_PROJECT_DIR="$stop_work/project" WORKSHOP_STOP_STATE="$stop_work/state" python3 -I "$stop_hook" 2>&1)" || code=$?
+	printf '%s exit=%s' "$out" "$code"
+}
+runs() { if [[ -f "$stop_work/runs" ]]; then wc -l <"$stop_work/runs" | tr -d ' '; else echo 0; fi; }
+equals "a tree with no change from origin/main isn't checked" " exit=0" "$(stop_run)"
+equals "so the checks never ran" 0 "$(runs)"
+echo "int x;" >"$stop_work/repo/code.cs"
+equals "lets Claude stop when the checks pass" " exit=0" "$(stop_run)"
+equals "runs the checks once on the tree" 1 "$(runs)"
+contains "gives the checks the tree" "--in $stop_work/repo" "$(cat "$stop_work/args")"
+equals "doesn't check a tree again that already passed" " exit=0" "$(stop_run)"
+equals "so the checks ran once" 1 "$(runs)"
+echo "int y;" >>"$stop_work/repo/code.cs"
+echo 1 >"$stop_work/exit"
+failed="$(stop_run)"
+contains "sends Claude back when the checks fail" "exit=2" "$failed"
+contains "shows why" "checks output" "$failed"
+contains "counts the try" "try 1 of 3" "$failed"
+equals "checks the same change again, since it didn't pass" 3 "$(stop_run >/dev/null; runs)"
+stop_run >/dev/null
+contains "gives up after 3 failed tries" "Stopped after 3 failed tries" "$(stop_run)"
+contains "and lets Claude stop" "exit=0" "$(stop_run)"
+equals "without running the checks a fourth time" 4 "$(runs)"
+contains "counts tries for each session on its own" "exit=2" "$(stop_run s2)"
+rm -f "$stop_work/repo/code.cs"
+echo "# notes" >"$stop_work/repo/notes.md"
+echo 0 >"$stop_work/exit"
+stop_run s3 >/dev/null
+contains "checks only the documents when a change is only Markdown" "--docs" "$(cat "$stop_work/args")"
+equals "lets Claude stop where the project has no checks" " exit=0" \
+	"$(jq -n --arg cwd "$stop_work/repo" '{cwd: $cwd}' | CLAUDE_PROJECT_DIR="$stop_work/none" python3 -I "$stop_hook" 2>&1 && echo -n " exit=0")"
+equals "lets Claude stop outside a repository" " exit=0" \
+	"$(jq -n '{cwd: "/"}' | CLAUDE_PROJECT_DIR="$stop_work/project" python3 -I "$stop_hook" 2>&1 && echo -n " exit=0")"
+rm -rf "$stop_work"
+# shellcheck disable=SC2016 # the command as the settings hold it
+equals "the Workshop's settings run the hook when Claude stops" 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py"' \
+	"$(jq -r '.hooks.Stop[].hooks[].command' "$source_dir/.claude/settings.json")"
+equals "the hook has the 10 minutes Claude Code gives a hook" 600 "$(jq '.hooks.Stop[].hooks[].timeout' "$source_dir/.claude/settings.json")"
+equals "a reapply copies the hook and the verify skill" 2 \
+	"$(grep -cxE '\.claude/hooks/on-stop\.py|\.claude/skills/verify/' "$source_dir/owned.txt")"
+
 # --- Launch profiles: every factory/bin script runs without one --------------------------------------------------
 
 # Every run of a factory/bin script, written anywhere the Workshop ships or an agent reads, passes --no-launch-profile

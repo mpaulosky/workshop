@@ -16,7 +16,7 @@ Issue numbers in old commit messages point there.
 | `factory/tests/Workshop.Tests.Unit/` | The engine's tests |
 | `factory/tests/Workshop.Tests.Repository/` | The tests of the agents, skills and hooks, copied to each repository; this checkout builds them with its own project and `RepositoryRoot`, skipping those that need a repository's `factory/config.json` |
 | `.claude/agents/workshop-*.md` | The agents |
-| `.claude/skills/workshop/`, `.claude/skills/triage/`, `.claude/skills/quality-review/`, `.claude/skills/branch-review/` | The `/workshop` orchestrator, `/triage`, `/quality-review` and `/branch-review` |
+| `.claude/skills/workshop/`, `.claude/skills/triage/`, `.claude/skills/quality-review/`, `.claude/skills/branch-review/`, `.claude/skills/verify/` | The `/workshop` orchestrator, `/triage`, `/quality-review`, `/branch-review` and `/verify`, which runs the checks and the app for real |
 | `factory/checks.sh`, `factory/install-chromium.sh` | The Checks, read from the repository's `.slnx` each run, and the step that installs Playwright's Chromium for its browser tests |
 | `.github/workflows/release.yml`, `backfill-blog-posts.yml`, `codeql.yml`, `workshop-update.yml`, `.github/scripts/`, `.github/hooks/pre-push` | The CI process every repository runs the same: a Release and blog post per merge, CodeQL, a daily check that opens the reapply of a newer Workshop, and the hook that runs the Checks before a push. This repository runs them too |
 | `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md`, its `dependabot.yml`, and its linters' settings |
