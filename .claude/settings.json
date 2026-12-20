@@ -1,7 +1,24 @@
 {
   "permissions": {
     "deny": [
-      "SendMessage"
+      "SendMessage",
+      "Read(/.env)",
+      "Read(/.env.local)",
+      "Read(/.env.production)",
+      "Read(.env)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git stash drop *)",
+      "Bash(git clean *)",
+      "Bash(git restore *)"
+    ],
+    "ask": [
+      "Bash(gh pr merge * --admin*)",
+      "Bash(gh api *merge*)",
+      "Edit(/.claude/hooks/**)",
+      "Edit(/.claude/settings*.json)",
+      "Edit(/.github/hooks/**)",
+      "Edit(/factory/checks.sh)"
     ]
   },
   "hooks": {

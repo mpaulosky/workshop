@@ -1066,7 +1066,18 @@ contains "says to work in a worktree" "git worktree add <dir> -b <branch> origin
 # /workshop's own pulls into its main checkout carry the prefix, so the hook lets them run.
 equals "/workshop's every pull carries WORKSHOP_PULL=1" "" \
 	"$(grep -n 'git pull' "$source_dir/.claude/skills/workshop/SKILL.md" | grep -v 'WORKSHOP_PULL=1 git pull' || true)"
-equals "the Workshop's settings deny SendMessage" '["SendMessage"]' "$(jq -c '.permissions.deny' "$source_dir/.claude/settings.json")"
+equals "the Workshop's settings deny SendMessage" 1 \
+	"$(jq '[.permissions.deny[] | select(. == "SendMessage")] | length' "$source_dir/.claude/settings.json")"
+equals "the Workshop's settings deny reading a .env file" 1 \
+	"$(jq '[.permissions.deny[] | select(. == "Read(/.env)")] | length' "$source_dir/.claude/settings.json")"
+equals "the Workshop's settings deny the git commands that lose uncommitted work" 5 \
+	"$(jq '[.permissions.deny[] | select(test("^Bash\\(git (\\* --hard|checkout --|stash drop|clean|restore) "))] | length' \
+		"$source_dir/.claude/settings.json")"
+equals "the Workshop's settings ask before an edit to the files that decide what passes" 4 \
+	"$(jq '[.permissions.ask[] | select(startswith("Edit("))] | length' "$source_dir/.claude/settings.json")"
+equals "the Workshop's settings leave arming auto-merge alone" 0 \
+	"$(jq '[.permissions.deny[], .permissions.ask[] | select(contains("gh pr merge") and (contains("--admin") | not))] | length' \
+		"$source_dir/.claude/settings.json")"
 # shellcheck disable=SC2016 # the command as the settings hold it
 equals "the Workshop's settings run the hook before Bash" 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/main-checkout.py"' \
 	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(contains("main-checkout"))' \
@@ -1075,7 +1086,7 @@ equals "the Workshop's settings run the hook before Bash" 'python3 -I "$CLAUDE_P
 # A target's settings keep what they have, and gain the Workshop's hook once, however often it's applied.
 target="$(fixture settings)"
 mkdir -p "$target/.claude"
-jq -n '{permissions: {deny: ["Read(//**/.env)"]},
+jq -n '{permissions: {deny: ["Read(//**/.env)"], ask: ["Bash(own *)"]},
 	hooks: {PreToolUse: [{matcher: "Edit", hooks: [{type: "command", command: "./own.sh"}]}]}}' >"$target/.claude/settings.json"
 git -C "$target" add -A && git -C "$target" commit -q -m "own settings"
 apply "$target" >/dev/null || fail "applies over the repository's own settings"
@@ -1087,8 +1098,13 @@ equals "keeps the repository's own hooks" "./own.sh" \
 check "copies the hook" test -f "$target/.claude/hooks/main-checkout.py"
 git -C "$target" add -A && git -C "$target" commit -q -m applied
 apply "$target" >/dev/null || fail "applies again over the merged settings"
-equals "denies SendMessage once however often it's applied" '["Read(//**/.env)","SendMessage"]' \
-	"$(jq -c '.permissions.deny' "$settings")"
+equals "adds each deny rule once however often it's applied" 0 "$(jq '.permissions.deny | length - (unique | length)' "$settings")"
+equals "keeps the repository's own deny rule first" "Read(//**/.env)" "$(jq -r '.permissions.deny[0]' "$settings")"
+equals "keeps the repository's own ask rule first" "Bash(own *)" "$(jq -r '.permissions.ask[0]' "$settings")"
+equals "adds the Workshop's ask rules once however often it's applied" 0 "$(jq '.permissions.ask | length - (unique | length)' "$settings")"
+equals "gains every ask rule the Workshop has" 0 \
+	"$(jq -n --slurpfile mine "$settings" --slurpfile shared "$source_dir/.claude/settings.json" \
+		'($shared[0].permissions.ask - $mine[0].permissions.ask) | length')"
 equals "wires the Workshop's hook once" 1 \
 	"$(jq '[.hooks.PreToolUse[] | select(.hooks[].command | contains(".claude/hooks/main-checkout.py"))] | length' "$settings")"
 equals "changes nothing on a second apply" "" "$(git -C "$target" status --porcelain)"
@@ -1126,6 +1142,9 @@ target="$(fixture odd-deny)"
 mkdir -p "$target/.claude" && echo '{"permissions": {"deny": "Read(.env)"}}' >"$target/.claude/settings.json"
 git -C "$target" add -A && git -C "$target" commit -q -m "odd deny"
 equals "refuses settings whose deny rules aren't a list" 1 "$(apply "$target" >/dev/null 2>&1 && echo 0 || echo 1)"
+echo '{"permissions": {"ask": "Bash(own *)"}}' >"$target/.claude/settings.json"
+git -C "$target" add -A && git -C "$target" commit -q -m "odd ask"
+equals "refuses settings whose ask rules aren't a list" 1 "$(apply "$target" >/dev/null 2>&1 && echo 0 || echo 1)"
 equals "leaves no merge file behind" "" "$(find "$target/.claude" -name 'settings.json.*')"
 target="$(fixture planted-link)"
 mkdir -p "$target/.claude" && echo '{}' >"$target/.claude/settings.json" && echo outside >"$work/outside"
