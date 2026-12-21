@@ -506,7 +506,10 @@ jobs:
   # this never closes one. Its own job, so only its token may write issues.
   next-milestone:
     needs: release
-    if: needs.release.result == 'success' && github.event_name == 'milestone' && vars.RELEASE_CADENCE == 'milestone'
+    # Tied to main on its own, not only through plan's if, so loosening that can't widen this token.
+    if: >-
+      github.ref == 'refs/heads/main' && needs.release.result == 'success' && github.event_name == 'milestone'
+      && vars.RELEASE_CADENCE == 'milestone'
     runs-on: ubuntu-latest
     permissions:
       issues: write

@@ -301,6 +301,10 @@ equals "opens none when one has the name already" "created []
 The milestone v0.3.13 already exists, so none was opened." "$(next_milestone v0.3.12 $'v0.3.13\n')"
 equals "counts a Release-prefixed name, in any case, as the same" "created []
 The milestone v0.3.13 already exists, so none was opened." "$(next_milestone v0.3.12 $'release V0.3.13\n')"
+equals "rolls the patch number over" "created [v0.3.10]
+Opened the milestone v0.3.10 for the next Release." "$(next_milestone v0.3.9 "")"
+equals "counts a title that differs at a dot as another" "created [v0.3.13]
+Opened the milestone v0.3.13 for the next Release." "$(next_milestone v0.3.12 $'v0x3x13\n')"
 equals "opens none when the newest tag isn't a version" "created []
 The newest Release's tag, nightly, isn't a version, so no milestone was opened." "$(next_milestone nightly "")"
 equals "opens none when there's no Release to read" "created []
@@ -316,7 +320,7 @@ print(" ".join(job["if"].split()))
 PY
 equals "the next milestone's job" "release
 issues:write
-needs.release.result == 'success' && github.event_name == 'milestone' && vars.RELEASE_CADENCE == 'milestone'" \
+github.ref == 'refs/heads/main' && needs.release.result == 'success' && github.event_name == 'milestone' && vars.RELEASE_CADENCE == 'milestone'" \
 	"$(cat "$work/next-job.txt")"
 
 # --- The blog post --------------------------------------------------------------------------------------------------
