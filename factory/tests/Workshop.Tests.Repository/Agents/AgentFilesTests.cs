@@ -368,8 +368,8 @@ public sealed partial class AgentFilesTests
 			.And.Contain("add that test's file under `## Files`")
 			.And.Contain("Mark the file `(protected)` only when `intake.json`'s `protectedFiles` already lists it")
 			.And.Contain("write `BLOCKED:`, naming the file and the test")
-			.And.Contain("when the file is protected and `protectedFiles` doesn't list it, when the kind forbids the test, or "
-				+ "when the repository has no way to test the behavior")
+			.And.Contain("when the file is protected and `protectedFiles` doesn't list it, when the kind forbids the test, "
+				+ "or when the repository has no way to test the behavior")
 			.And.Contain("Never leave a named criterion `unproven`");
 	}
 

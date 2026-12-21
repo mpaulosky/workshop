@@ -707,7 +707,8 @@ public sealed class WorkshopSkillTests
 
 		// Act
 		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
-		string exhausted = SkillText.Between(review, "On `Job.TestsExhausted`", "and every `critical` and `warning` finding in every answer has");
+		string exhausted = SkillText.Between(
+			review, "On `Job.TestsExhausted`", "and every `critical` and `warning` finding in every answer has");
 
 		// Assert
 		exhausted.Should().Contain("file a follow-up issue for the missing tests")
