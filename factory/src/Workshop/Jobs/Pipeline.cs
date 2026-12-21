@@ -467,6 +467,15 @@ public sealed class Pipeline(
 					$"Say why job {issue} is rejected, with --note: its issue is closed with that reason."));
 		}
 
+		if (replacement < 1)
+		{
+			return Outcome<Job>.Fail(
+				"Job.ReplacedByInvalid",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"{replacement} is no issue number: name the issue that replaces issue {issue}."));
+		}
+
 		if (replacement == issue)
 		{
 			return Outcome<Job>.Fail(

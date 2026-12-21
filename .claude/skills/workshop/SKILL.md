@@ -210,9 +210,11 @@ one, as before.
      person on that or any other refusal.
    - `needs-info`: comment the questions on the issue (`gh api -X POST repos/{owner}/{repo}/issues/<n>/comments -f
      body=...`), then `job.cs move <n> needsinfo`. Go back to step 1.
-   - `reject`: `job.cs move <n> rejected --note "<reason>"`. The move posts the reason on the issue and closes it as
-     not planned, so don't post it yourself. A warning it prints on stderr (it still exits 0) is something GitHub
-     refused after the job was rejected: tell the person. Go back to step 1.
+   - `reject`: `job.cs move <n> rejected --note '<reason>'`. The reason quotes the issue, which others wrote, so pass
+     it in single quotes, with each `'` in it written `'\''`, and never in double quotes, where a `$(...)` or a
+     backtick in it would run. The move posts the reason on the issue and closes it as not planned, so don't post it
+     yourself. A warning it prints on stderr (it still exits 0) is something GitHub refused after the job was
+     rejected: tell the person. Go back to step 1.
 
 ### 3. Spec (stage Spec)
 
