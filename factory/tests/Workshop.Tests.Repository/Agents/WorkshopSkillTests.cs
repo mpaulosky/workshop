@@ -1005,6 +1005,45 @@ public sealed class WorkshopSkillTests
 		asItCame.Should().ContainSingle().Which.Code.Should().Be("Gate.UnreadableSpec");
 	}
 
+	// Follow-ups filed into the open release kept it from shipping, so where releases go by milestone each waits in the
+	// next one for a person to schedule.
+	[Fact]
+	public void Body_FileAFollowUp_PutsItInTheMilestoneAfterTheOpenRelease()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string section = SkillText.Between(skill, "## File a follow-up", "## /workshop run");
+
+		// Assert
+		section.Should().Contain("`queue.requireMilestone`")
+			.And.Contain("the milestone after the open release")
+			.And.Contain("milestones?state=all")
+			.And.Contain("gh api -X POST 'repos/{owner}/{repo}/milestones'")
+			.And.Contain("-F milestone=<number>")
+			.And.Contain("file it without a milestone and say so in the report");
+	}
+
+	// Every follow-up goes the same way, so each place that files one points at the one section.
+	[Theory]
+	[InlineData("- file a follow-up issue for what can wait", "- drop it (")]
+	[InlineData("3. When `spec.md` starts with `BLOCKED:`", "4. Research.")]
+	[InlineData("On `Job.TestsExhausted`, the job has had its send-backs for tests", "Stop and ask the person.")]
+	[InlineData("When the approver's `followUps` isn't empty", "### 8. Next")]
+	[InlineData("6. Ask the person which suggestions to file", "## /workshop with anything else")]
+	public void Body_EachFollowUpFiled_FollowsFileAFollowUp(string from, string to)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, from, to);
+
+		// Assert
+		step.Should().Contain("[File a follow-up](#file-a-follow-up)");
+	}
+
 	private static string ReadSkill()
 	{
 		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));
