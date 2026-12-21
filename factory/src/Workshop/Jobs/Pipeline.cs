@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 using Workshop.Config;
@@ -1006,8 +1007,9 @@ public sealed class Pipeline(
 
 	// A note comes from whoever ran the move, and GitHub renders the comment as Markdown. A newline or a line or
 	// paragraph separator in it would turn the comment into more than its one line, and a format character (a bidi
-	// override, a zero-width space) would reorder or hide what it says, so each becomes a space. A note that's blank
-	// after that is no note.
+	// override, a zero-width space, a tag character) would reorder or hide what it says, so each becomes a space. The
+	// note is read by code point, so one outside the BMP is judged whole rather than as two surrogate halves. A note
+	// that's blank after that is no note.
 	private static string OneLine(string? note)
 	{
 		if (string.IsNullOrWhiteSpace(note))
@@ -1015,19 +1017,26 @@ public sealed class Pipeline(
 			return string.Empty;
 		}
 
-		string line = string.Create(note.Length, note, static (span, source) =>
+		StringBuilder builder = new(note.Length);
+		foreach (Rune rune in note.EnumerateRunes())
 		{
-			for (int i = 0; i < source.Length; i++)
+			if (BreaksOrHides(rune))
 			{
-				span[i] = BreaksOrHides(source[i]) ? ' ' : source[i];
+				builder.Append(' ');
 			}
-		});
+			else
+			{
+				builder.Append(rune);
+			}
+		}
+
+		string line = builder.ToString();
 		return string.IsNullOrWhiteSpace(line) ? string.Empty : line;
 	}
 
-	private static bool BreaksOrHides(char character)
+	private static bool BreaksOrHides(Rune rune)
 	{
-		return char.GetUnicodeCategory(character)
+		return Rune.GetUnicodeCategory(rune)
 			is UnicodeCategory.Control
 			or UnicodeCategory.LineSeparator
 			or UnicodeCategory.ParagraphSeparator
