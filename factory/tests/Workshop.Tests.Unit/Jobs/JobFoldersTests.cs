@@ -395,6 +395,11 @@ public sealed class JobFoldersTests : IDisposable
 	public void ReadReviews_ReviewersAnswers_ReadsEachByReviewerInNameOrder()
 	{
 		// Arrange
+		Folders.For(42).WriteJob(Job.Start(42, "Add User search") with
+		{
+			Stage = JobStage.Review,
+			History = [new JobEvent(JobStage.Gate, JobStage.Review, FixedTime.Noon, null)],
+		});
 		WriteFile("review-security.json", """{ "issue": 42, "reviewer": "security", "verdict": "changes" }""");
 		WriteFile("review-code.json", """{ "issue": 42, "reviewer": "code", "verdict": "pass", "findings": [] }""");
 		WriteFile("review-ux.json", "not json");
@@ -410,6 +415,99 @@ public sealed class JobFoldersTests : IDisposable
 			("security", "changes", null),
 			("ui", null, "JobFile.Unreadable"),
 			("ux", null, "JobFile.Unreadable"));
+	}
+
+	// A send-back for tests and a --conflict move keep the Round, so its answers stay in the folder: one from before
+	// the latest move to Review judged an earlier diff.
+	[Theory]
+	[InlineData("tests")]
+	[InlineData("conflict")]
+	[InlineData("neither")]
+	public void ReadReviews_AnswerWrittenBeforeTheLatestMoveToReview_IsLeftOut(string moves)
+	{
+		// Arrange
+		JobEvent first = new(JobStage.Gate, JobStage.Review, Clock(10, 0), null);
+		JobEvent latest = new(JobStage.Gate, JobStage.Review, Clock(10, 40), null);
+		IReadOnlyList<JobEvent> history = moves switch
+		{
+			"tests" =>
+			[
+				first,
+				new JobEvent(JobStage.Review, JobStage.Spec, Clock(10, 10), null, Tests: true),
+				new JobEvent(JobStage.Spec, JobStage.Build, Clock(10, 20), null),
+				new JobEvent(JobStage.Build, JobStage.Gate, Clock(10, 30), null),
+				latest,
+			],
+			"conflict" =>
+			[
+				first,
+				new JobEvent(JobStage.Review, JobStage.Approve, Clock(10, 10), null),
+				new JobEvent(JobStage.Approve, JobStage.Build, Clock(10, 20), null, Conflict: true),
+				new JobEvent(JobStage.Build, JobStage.Gate, Clock(10, 30), null),
+				latest,
+			],
+			_ => [latest],
+		};
+		Folders.For(42).WriteJob(Job.Start(42, "Add User search") with { Stage = JobStage.Review, History = history });
+		WriteReview("code", "changes", Clock(10, 5));
+		WriteReview("security", "pass", Clock(10, 45));
+
+		// Act
+		IReadOnlyList<ReviewAnswer> reviews = Folders.For(42).ReadReviews();
+
+		// Assert
+		reviews.Select(review => (review.Reviewer, review.Review.Value?.Verdict)).Should().Equal(("security", "pass"));
+	}
+
+	[Fact]
+	public void ReadReviews_AnswerWrittenAfterTheLatestMoveToReview_IsRead()
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Job.Start(42, "Add User search") with
+		{
+			Stage = JobStage.Approve,
+			History =
+			[
+				new JobEvent(JobStage.Gate, JobStage.Review, Clock(10, 0), null),
+				new JobEvent(JobStage.Review, JobStage.Approve, Clock(10, 20), null),
+			],
+		});
+		WriteReview("code", "pass", Clock(10, 10));
+
+		// Act
+		IReadOnlyList<ReviewAnswer> reviews = Folders.For(42).ReadReviews();
+
+		// Assert
+		reviews.Select(review => (review.Reviewer, review.Review.Value?.Verdict)).Should().Equal(("code", "pass"));
+	}
+
+	[Theory]
+	[InlineData("no job")]
+	[InlineData("no move to Review")]
+	public void ReadReviews_NoJobOrNoMoveToReview_ReadsEveryAnswer(string job)
+	{
+		// Arrange
+		if (job == "no move to Review")
+		{
+			Folders.For(42).WriteJob(Job.Start(42, "Add User search") with
+			{
+				Stage = JobStage.Gate,
+				History =
+				[
+					new JobEvent(JobStage.Intake, JobStage.Spec, Clock(9, 30), null),
+					new JobEvent(JobStage.Spec, JobStage.Build, Clock(9, 40), null),
+					new JobEvent(JobStage.Build, JobStage.Gate, Clock(9, 50), null),
+				],
+			});
+		}
+
+		WriteReview("code", "pass", Clock(9, 0));
+
+		// Act
+		IReadOnlyList<ReviewAnswer> reviews = Folders.For(42).ReadReviews();
+
+		// Assert
+		reviews.Select(review => (review.Reviewer, review.Review.Value?.Verdict)).Should().Equal(("code", "pass"));
 	}
 
 	// Step 6.7 of the workshop skill sends findings to a person only when every critical and warning one says the spec
@@ -763,6 +861,18 @@ public sealed class JobFoldersTests : IDisposable
 			"shots/shots.json" => (folder.ReadShots().ErrorCode, folder.ReadShots().Message),
 			_ => (Folders.ReadBaseline().ErrorCode, Folders.ReadBaseline().Message),
 		};
+	}
+
+	private static DateTimeOffset Clock(int hour, int minute)
+	{
+		return new DateTimeOffset(2026, 12, 6, hour, minute, 0, TimeSpan.Zero);
+	}
+
+	private void WriteReview(string reviewer, string verdict, DateTimeOffset writtenAt)
+	{
+		string name = $"review-{reviewer}.json";
+		WriteFile(name, $$"""{ "issue": 42, "reviewer": "{{reviewer}}", "verdict": "{{verdict}}", "findings": [] }""");
+		File.SetLastWriteTimeUtc(Path.Combine(JobsFolder, "42", name), writtenAt.UtcDateTime);
 	}
 
 	private void WriteFile(string name, string text)
