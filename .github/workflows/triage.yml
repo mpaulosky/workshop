@@ -15,16 +15,16 @@ name: Triage
   issues:
     types: [opened]
 
-# issues: the proposal's comment and the needs-triage label. contents: the checkout Claude reads.
-permissions:
-  issues: write # zizmor: ignore[excessive-permissions] both jobs are this workflow's own, and the second one writes.
-  contents: read
+# Nothing at this level: each job grants only what it needs.
+permissions: {}
 
 jobs:
   author:
     name: Author
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # It only reads the author's permission on the repository.
+    permissions: {}
     outputs:
       trusted: ${{ steps.permission.outputs.trusted }}
     steps:
@@ -62,6 +62,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: triage
+    # issues: the proposal's comment and the needs-triage label. contents: the checkout Claude reads.
+    permissions:
+      issues: write
+      contents: read
     steps:
       - name: Look for the API key
         id: key
