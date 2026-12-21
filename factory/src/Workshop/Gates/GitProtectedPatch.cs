@@ -20,7 +20,7 @@ namespace Workshop.Gates;
 ///   each hunk to the 10 lines on each side of it, and the same lines added at another place change it. The files'
 ///   modes and paths at the head are joined to the two, and not their contents, so a merge of <c>main</c> that changes
 ///   only lines further from the job's hunks keeps the id. The diff is against the <c>main</c> commit it's given, never
-///   a name the worktree resolves.
+///   a name the worktree resolves, and no replace ref stands another object in for one it reads.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
@@ -28,6 +28,10 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 	// The lines of context on each side of a hunk: git's default, and the wide one that ties a hunk to its place.
 	private const int NarrowContext = 3;
 	private const int WideContext = 10;
+
+	// Sandboxed commands can write the worktree's .git, so its replace refs and grafts aren't asked: the main commit
+	// it's given, the merge base and the head's tree are read as the objects they are.
+	private const string NoReplace = "--no-replace-objects";
 
 	/// <inheritdoc />
 	public async Task<Outcome<string>> ReadAsync(
@@ -57,7 +61,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 		// Each file's mode and path at the head, without its object id: the mode says whether a script runs, and the
 		// file's other lines aren't the job's, so a merge of main that changes them keeps this.
 		CommandResult tree = await git.RunAsync(
-			["--literal-pathspecs", "-C", worktree, "ls-tree", "-r", "--full-tree", head, "--", .. files],
+			[NoReplace, "--literal-pathspecs", "-C", worktree, "ls-tree", "-r", "--full-tree", head, "--", .. files],
 			cancellationToken).ConfigureAwait(false);
 		if (tree.ExitCode != 0)
 		{
@@ -67,7 +71,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 		// ls-tree prints "<mode> <type> <object>\t<path>" for each entry.
 		IEnumerable<string> entries = tree.Output
 			.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-			.Select(entry => $"{entry.Split(' ')[0]} {entry.Split('\t', 2)[^1]}");
+			.Select(entry => entry.Split('\t', 2))
+			.Select(entry => $"{entry[0].Split(' ')[0]} {entry[^1]}");
 		string modes = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', entries))));
 		return Outcome<string>.Ok($"{narrow.Value}-{wide.Value}-{modes}");
 	}
@@ -77,11 +82,12 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 		string worktree, string main, string head, IReadOnlyList<string> files, int context,
 		CancellationToken cancellationToken)
 	{
-		// No external diff or text conversion, so the id is git's own diff of the bytes, whatever the worktree configures,
-		// and literal pathspecs, so an entry is a file's name and never a pattern such as :(exclude).
+		// No external diff or text conversion, and every file read as text, so the id is git's own diff of the lines,
+		// whatever the worktree configures or its attributes call binary, and literal pathspecs, so an entry is a file's
+		// name and never a pattern such as :(exclude).
 		CommandResult diff = await git.RunAsync(
-			["--literal-pathspecs", "-C", worktree, "diff", $"-U{context}", "--no-color", "--no-ext-diff", "--no-textconv",
-				"--full-index", $"{main}...{head}", "--", .. files],
+			[NoReplace, "--literal-pathspecs", "-C", worktree, "diff", $"-U{context}", "--no-color", "--no-ext-diff",
+				"--no-textconv", "--text", "--full-index", $"{main}...{head}", "--", .. files],
 			cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
