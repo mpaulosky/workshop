@@ -27,13 +27,18 @@ public sealed class GitBranchChangesTests
 		Git(["status", "--porcelain"], new CommandResult(0, string.Empty, string.Empty));
 		Git(["rev-parse", "HEAD"], new CommandResult(0, Head + "\n", string.Empty));
 		Git(
-			["diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
+			["--no-replace-objects", "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
 			new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/Program Tests.cs\0", string.Empty));
 		Git(
-			["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "origin/main...HEAD", "--", "*.cs", "*.razor"],
+			[
+				"--no-replace-objects", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+				"origin/main...HEAD", "--", "*.cs", "*.razor",
+			],
 			new CommandResult(0, "--- a/src/UI/Program.cs\n+++ b/src/UI/Program.cs\n@@ -4,0 +5 @@\n+app.Run();\n", string.Empty));
 		Git(["--no-replace-objects", "merge-base", "origin/main", "HEAD"], new CommandResult(0, Base + "\n", string.Empty));
-		Git(["rev-list", "--reverse", "--no-merges", "origin/main..HEAD"], new CommandResult(0, "t1\nc1\n", string.Empty));
+		Git(
+			["--no-replace-objects", "rev-list", "--reverse", "--no-merges", "origin/main..HEAD"],
+			new CommandResult(0, "t1\nc1\n", string.Empty));
 		Commit("t1", "tests/UI.Tests.Unit/Program Tests.cs\0");
 		Commit("c1", "src/UI/Program.cs\0tests/UI.Tests.Unit/Program Tests.cs\0");
 	}
@@ -74,13 +79,18 @@ public sealed class GitBranchChangesTests
 		// Arrange
 		const string main = "e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4";
 		Git(
-			["diff", "-z", "--name-status", "--no-renames", $"{main}...HEAD"],
+			["--no-replace-objects", "diff", "-z", "--name-status", "--no-renames", $"{main}...HEAD"],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
-			["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", $"{main}...HEAD", "--", "*.cs", "*.razor"],
+			[
+				"--no-replace-objects", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+				$"{main}...HEAD", "--", "*.cs", "*.razor",
+			],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(["--no-replace-objects", "merge-base", main, "HEAD"], new CommandResult(0, main + "\n", string.Empty));
-		Git(["rev-list", "--reverse", "--no-merges", $"{main}..HEAD"], new CommandResult(0, string.Empty, string.Empty));
+		Git(
+			["--no-replace-objects", "rev-list", "--reverse", "--no-merges", $"{main}..HEAD"],
+			new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
 		Outcome<BranchChanges> outcome = await _sut.ReadAsync(Worktree, main, TestContext.Current.CancellationToken);
@@ -110,10 +120,10 @@ public sealed class GitBranchChangesTests
 	{
 		// Arrange
 		Git(
-			["diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
+			["--no-replace-objects", "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
-			["rev-list", "--reverse", "--no-merges", "origin/main..HEAD"],
+			["--no-replace-objects", "rev-list", "--reverse", "--no-merges", "origin/main..HEAD"],
 			new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
@@ -169,9 +179,58 @@ public sealed class GitBranchChangesTests
 		outcome.Should().BeEquivalentTo(new { ErrorCode = "Git.Failed", Message = "fatal: bad pathspec" });
 	}
 
+	[Fact]
+	public async Task ReadAsync_MainReplacedByAnotherCommit_ReportsOnlyTheBranchsOwnChanges()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = Path.Combine(folder.Path, "repo");
+		await RealGit(git, folder.Path, "init", "--initial-branch=main", root);
+		await RealGit(git, root, "config", "user.email", "tests@example.invalid");
+		await RealGit(git, root, "config", "user.name", "Tests");
+		await RealGit(git, root, "config", "commit.gpgsign", "false");
+		await RealGit(git, root, "config", "core.hooksPath", "no-hooks");
+		string start = await CommitFileAsync(git, root, "start.txt", "start");
+		string main = await CommitFileAsync(git, root, "m.txt", "main");
+		await RealGit(git, root, "checkout", "-b", "replacement", start);
+		string replacement = await CommitFileAsync(git, root, "other.txt", "replacement");
+		await RealGit(git, root, "checkout", "-b", "branch", main);
+		await CommitFileAsync(git, root, "branch.txt", "branch");
+		await RealGit(git, root, "replace", main, replacement);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Changed.Should().Equal(new ChangedFile("A", "branch.txt"));
+	}
+
+	[Fact]
+	public async Task ReadAsync_ReadsObjects_IgnoresReplaceRefsOnEveryObjectRead()
+	{
+		// Arrange
+		List<IReadOnlyList<string>> calls = [];
+		_git.When(git => git.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()))
+			.Do(call => calls.Add(call.Arg<IReadOnlyList<string>>()));
+
+		// Act
+		await _sut.ReadAsync(Worktree, "origin/main", TestContext.Current.CancellationToken);
+
+		// Assert
+		string[] objectReads = ["diff", "rev-list", "diff-tree"];
+		List<IReadOnlyList<string>> reads = [.. calls.Where(args => objectReads.Contains(CommandOf(args)))];
+		reads.Select(CommandOf).Should().BeEquivalentTo(["diff", "diff", "rev-list", "diff-tree", "diff-tree"]);
+		reads.Should().AllSatisfy(args => args[2].Should().Be("--no-replace-objects", string.Join(' ', args)));
+	}
+
 	private void Commit(string sha, string files)
 	{
-		Git(["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", sha], new CommandResult(0, files, string.Empty));
+		Git(
+			["--no-replace-objects", "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", sha],
+			new CommandResult(0, files, string.Empty));
 	}
 
 	// Answers exactly this git command run in the worktree.
@@ -186,5 +245,21 @@ public sealed class GitBranchChangesTests
 	private static string? CommandOf(IReadOnlyList<string> args)
 	{
 		return args.Skip(2).FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal));
+	}
+
+	// Commits one new file in a real repository, and answers the commit's id.
+	private static async Task<string> CommitFileAsync(ICommandRunner git, string root, string file, string message)
+	{
+		await File.WriteAllTextAsync(Path.Combine(root, file), message + "\n", TestContext.Current.CancellationToken);
+		await RealGit(git, root, "add", file);
+		await RealGit(git, root, "commit", "-m", message);
+		return (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+	}
+
+	private static async Task<string> RealGit(ICommandRunner git, string folder, params string[] args)
+	{
+		CommandResult result = await git.RunAsync(["-C", folder, .. args], TestContext.Current.CancellationToken);
+		result.ExitCode.Should().Be(0, result.Error);
+		return result.Output;
 	}
 }
