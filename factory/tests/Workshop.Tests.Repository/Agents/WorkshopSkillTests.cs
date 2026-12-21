@@ -479,7 +479,7 @@ public sealed class WorkshopSkillTests
 		step.Should().Contain(filing);
 		step.IndexOf(question, StringComparison.Ordinal).Should().BeInRange(
 			0, step.IndexOf(filing, StringComparison.Ordinal), "the question names the repository before the filing");
-		Regex.Split(step, @"(?<=[.:;])\s+").Where(ReadsTheFileAtFilingTime).Should().BeEmpty(
+		Regex.Split(step, @"(?<=[.;])\s+").Where(ReadsTheFileAtFilingTime).Should().BeEmpty(
 			"the issue goes where the question showed, so no sentence reads `factory/workshop.json` at filing time");
 	}
 
@@ -925,7 +925,8 @@ public sealed class WorkshopSkillTests
 
 	// A sentence reads factory/workshop.json at filing time when it names the file, has the agent get something out of
 	// it (read it, look it up, open, load, check or consult it, or take, get, use, fetch or pull it from there) without
-	// "don't", "do not", "never", "not" or "without" right before, and names the `gh` call or the filing.
+	// "don't", "do not", "never", "not" or "without" right before, and names the `gh` call or the filing. The
+	// sentences are split only at '.' and ';', so a colon doesn't part the filing time from the read.
 	private static bool ReadsTheFileAtFilingTime(string sentence)
 	{
 		const string readsTheFile = @"(?<!\b(?:don't|do not|never|not|without) )\b(?:re-?)?(?:"
@@ -936,7 +937,7 @@ public sealed class WorkshopSkillTests
 		return sentence.Contains("`factory/workshop.json`", StringComparison.Ordinal)
 			&& Regex.IsMatch(sentence, readsTheFile, RegexOptions.IgnoreCase)
 			&& Regex.IsMatch(
-				sentence, @"`gh`|\bfiling\b|\byou file\b|(?<!offer to )\bfile (?:it|each|the issue)\b",
+				sentence, @"`gh`|\bfiling\b|\bfiled\b|\byou file\b|(?<!offer to )\bfile (?:it|each|the issue)\b",
 				RegexOptions.IgnoreCase);
 	}
 
