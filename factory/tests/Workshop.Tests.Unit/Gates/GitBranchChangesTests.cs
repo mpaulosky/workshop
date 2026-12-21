@@ -31,8 +31,8 @@ public sealed class GitBranchChangesTests
 			new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/Program Tests.cs\0", string.Empty));
 		Git(
 			[
-				"--no-replace-objects", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "origin/main...HEAD", "--", "*.cs",
-				"*.razor",
+				"--no-replace-objects", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+				"origin/main...HEAD", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, "--- a/src/UI/Program.cs\n+++ b/src/UI/Program.cs\n@@ -4,0 +5 @@\n+app.Run();\n", string.Empty));
 		Git(["--no-replace-objects", "merge-base", "origin/main", "HEAD"], new CommandResult(0, Base + "\n", string.Empty));
@@ -83,8 +83,8 @@ public sealed class GitBranchChangesTests
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
 			[
-				"--no-replace-objects", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", $"{main}...HEAD", "--", "*.cs",
-				"*.razor",
+				"--no-replace-objects", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+				$"{main}...HEAD", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(["--no-replace-objects", "merge-base", main, "HEAD"], new CommandResult(0, main + "\n", string.Empty));
