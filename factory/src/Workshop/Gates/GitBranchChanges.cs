@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using Microsoft.Win32.SafeHandles;
+
 using Workshop.Issues;
 
 namespace Workshop.Gates;
@@ -112,29 +114,81 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 
 	// A grafts file gives commits other parents too, and git has no option that leaves it unread. So git is asked
 	// which file it would read, as a full path, since a relative one is relative to the worktree and not to this
-	// process's folder (in a linked worktree it's the common folder's), and one that holds anything fails the read.
-	// Answers null when there's nothing to refuse.
+	// process's folder (in a linked worktree it's the common folder's), and anything there but an empty plain file
+	// fails the read. That full path is what a symbolic link leads to, so git is asked for the path as written too,
+	// which names the link itself. Answers null when there's nothing to refuse.
 	private async Task<Outcome<BranchChanges>?> RefuseGraftsAsync(string worktree, CancellationToken cancellationToken)
 	{
-		CommandResult path = await GitAsync(
-			worktree, ["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"], cancellationToken)
-			.ConfigureAwait(false);
-		if (path.ExitCode != 0)
+		string[] paths = new string[2];
+		string[][] lookups = [["--path-format=absolute"], []];
+		for (int lookup = 0; lookup < lookups.Length; lookup++)
 		{
-			return Failed(path);
+			CommandResult path = await GitAsync(
+				worktree, ["rev-parse", .. lookups[lookup], "--git-path", "info/grafts"], cancellationToken)
+				.ConfigureAwait(false);
+			if (path.ExitCode != 0)
+			{
+				return Failed(path);
+			}
+
+			// No path isn't "no grafts file": the file can't be looked at, so nothing is known about it.
+			paths[lookup] = path.Output.Trim();
+			if (paths[lookup].Length == 0)
+			{
+				return Outcome<BranchChanges>.Fail("Git.Failed", "git rev-parse printed no path for the grafts file.");
+			}
 		}
 
-		// No path isn't "no grafts file": the file can't be looked at, so nothing is known about it.
-		string file = path.Output.Trim();
-		if (file.Length == 0)
+		// The path as written is relative to the worktree, which may itself be relative to this process's folder.
+		string file = paths[0];
+		string written = Path.GetFullPath(paths[1], Path.GetFullPath(worktree));
+		if (new FileInfo(written).LinkTarget is not null)
 		{
-			return Outcome<BranchChanges>.Fail("Git.Failed", "git rev-parse printed no path for the grafts file.");
+			return NotPlain(written);
 		}
 
-		return new FileInfo(file) is { Exists: true, Length: > 0 }
-			? Outcome<BranchChanges>.Fail(
-				"Git.Failed", $"{file} gives commits other parents than their own, so the diff can't be trusted.")
-			: null;
+		return HoldsGrafts(file) switch
+		{
+			null => null,
+			true => Outcome<BranchChanges>.Fail(
+				"Git.Failed", $"{file} gives commits other parents than their own, so the diff can't be trusted."),
+			false => NotPlain(file),
+		};
+	}
+
+	private static Outcome<BranchChanges> NotPlain(string file)
+	{
+		return Outcome<BranchChanges>.Fail(
+			"Git.Failed", $"{file} isn't a plain file, so what git reads from it can't be checked.");
+	}
+
+	// Whether the grafts file holds anything: null when nothing is there or it's an empty plain file, and false when
+	// it's something whose length says nothing about what git would read from it. A pipe has no length and still
+	// hands git a graft, and so does a /proc/<pid>/cmdline file, so a length alone proves nothing.
+	private static bool? HoldsGrafts(string file)
+	{
+		if (!File.Exists(file) && !Directory.Exists(file))
+		{
+			return null;
+		}
+
+		try
+		{
+			// Opened for reading and writing, though nothing is written: opening a pipe only to read it waits for a
+			// writer. The handle then says what was opened, whatever the path names by now.
+			using SafeFileHandle handle = File.OpenHandle(file, FileMode.Open, FileAccess.ReadWrite);
+			if (handle.Type != FileHandleType.RegularFile)
+			{
+				return false;
+			}
+
+			return RandomAccess.GetLength(handle) > 0 ? true : null;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			// A folder, or a file this user may not write: it can't be looked at, so it's refused.
+			return false;
+		}
 	}
 
 	private static Outcome<BranchChanges> Failed(CommandResult result)
