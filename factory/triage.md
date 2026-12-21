@@ -32,7 +32,8 @@ Followed by `/triage` and by the Workshop when it files an issue.
   unnoticed.
 - **Milestone:** this repository releases by milestone, so give a `workshop` issue the open release milestone: its pull
   request takes the issue's, and the `Milestone` check fails one without. `job.cs next` leaves one without in the queue
-  (`queue.requireMilestone`).
+  (`queue.requireMilestone`). A follow-up the Workshop files sits in the milestone after the open release (`/workshop`'s
+  "File a follow-up"): leave it there until a person schedules it, and move it to the open release only to work it now.
 - **Tracking issues** take no state label: `manual-run` would have a person build one with `/workshop manual <n>`.
 
 ## Commands
