@@ -502,8 +502,30 @@ public sealed class WorkshopSkillTests
 		step.Should().Contain(filing);
 		step.IndexOf(question, StringComparison.Ordinal).Should().BeInRange(
 			0, step.IndexOf(filing, StringComparison.Ordinal), "the question names the repository before the filing");
-		Regex.Matches(step, Regex.Escape("`factory/workshop.json`")).Should().HaveCount(
-			3, "the step reads the file for `owned`, reads it for the question, and forbids reading it again");
+		Regex.Split(step, @"(?<=[.;])\s+").Where(ReadsTheFileAtFilingTime).Should().BeEmpty(
+			"the issue goes where the question showed, so no sentence reads `factory/workshop.json` at filing time");
+	}
+
+	// The person approves the body they read, so the issue filed carries that text, and a changed body is read again.
+	[Fact]
+	public void Body_Retro_FilesTheBodyExactlyAsShownAndShowsAChangedBodyAgain()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string shown = "Before filing each issue, in this repository or in the one `source` names, show the person "
+			+ "its full body.";
+		const string asShown = "File each body exactly as the person was shown it, passing `gh` that same text, never one "
+			+ "written again; when anything in it changes before filing, show the person the changed body and file only "
+			+ "once they've seen it.";
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain(asShown);
+		step.IndexOf(asShown, StringComparison.Ordinal).Should().BeGreaterThan(
+			step.IndexOf(shown, StringComparison.Ordinal), "the body is shown before the rule on filing it as shown");
 	}
 
 	// An issue filed in this repository is as public as its tracker, so the person reads every body before it goes out.
@@ -1092,6 +1114,24 @@ public sealed class WorkshopSkillTests
 				+ "only with a test of the library.`");
 		quoted.Should().BeEmpty();
 		asItCame.Should().ContainSingle().Which.Code.Should().Be("Gate.UnreadableSpec");
+	}
+
+	// A sentence reads factory/workshop.json at filing time when it names the file, has the agent get something out of
+	// it (read it, look it up, open, load, check or consult it, or take, get, use, fetch or pull it from there) without
+	// "don't", "do not", "never", "not" or "without" right before, and names the `gh` call or the filing. The
+	// sentences are split only at '.' and ';', so a colon doesn't part the filing time from the read.
+	private static bool ReadsTheFileAtFilingTime(string sentence)
+	{
+		const string readsTheFile = @"(?<!\b(?:don't|do not|never|not|without) )\b(?:re-?)?(?:"
+			+ @"read(?:s|ing)?|look(?:s|ing)?(?: \S+){0,3}? up|(?:open|load|check|consult)(?:s|ed|ing)?"
+			+ @"|(?:take|takes|taking|get|gets|getting|use|uses|using|fetch|fetches|fetching|pull|pulls|pulling)\b.*?\bfrom"
+			+ @")\b";
+
+		return sentence.Contains("`factory/workshop.json`", StringComparison.Ordinal)
+			&& Regex.IsMatch(sentence, readsTheFile, RegexOptions.IgnoreCase)
+			&& Regex.IsMatch(
+				sentence, @"`gh`|\bfiling\b|\bfiled\b|\byou file\b|(?<!offer to )\bfile (?:it|each|the issue)\b",
+				RegexOptions.IgnoreCase);
 	}
 
 	// A go-ahead pins the job's protected changes and the lines around them, not the whole file, so main changing other

@@ -641,7 +641,9 @@ the person picks in step 6: you move no job and change no file.
    before the `gh` call: a rewrite since the question would send the issue to another repository. In an issue filed in
    the repository `source` names, leave out what's specific to this app (its private paths, its issues' text, its jobs'
    findings), since that repository may be public.
-   Before filing each issue, in this repository or in the one `source` names, show the person its full body.
+   Before filing each issue, in this repository or in the one `source` names, show the person its full body. File each
+   body exactly as the person was shown it, passing `gh` that same text, never one written again; when anything in it
+   changes before filing, show the person the changed body and file only once they've seen it.
 
 ## /workshop with anything else
 
