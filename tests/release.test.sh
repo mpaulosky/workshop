@@ -269,6 +269,60 @@ equals "of two milestones, only the one that disagrees warns" \
 	"::warning::The milestone \"Release v1.3.0\" names v1.3.0, but this Release is v1.2.0.
 Release v1.2.0: Release v1.2.0, Release v1.3.0" "$(create_warnings "Release v1.2.0, Release v1.3.0")"
 
+# --- release.yml's "Open the next milestone" ------------------------------------------------------------------------
+
+# After a milestone's close publishes its Release, the next patch milestone opens, named from the newest Release's tag,
+# so a pull request always has one to take. The stand-in gh answers the newest Release's tag with LATEST_TAG, lists the
+# milestones in MILESTONES (one title a line), and records a created milestone's title in CREATED.
+release="$source_dir/.github/workflows/release.yml"
+step_script "$release" "Open the next milestone" >"$work/next-milestone.sh"
+mkdir -p "$work/next-bin"
+cat >"$work/next-bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+"api repos/o/r/releases/latest --jq .tag_name") [[ -n "$LATEST_TAG" ]] || exit 1; printf '%s\n' "$LATEST_TAG" ;;
+"api --paginate repos/o/r/milestones?state=all&per_page=100 --jq .[].title") printf '%s' "$MILESTONES" ;;
+"api -X POST repos/o/r/milestones -f title="*) printf '%s' "${6#title=}" >"$CREATED" ;;
+*) exit 1 ;;
+esac
+SH
+chmod +x "$work/next-bin/gh"
+# The newest Release's tag and the milestones' titles; prints what it created, then the run's summary.
+next_milestone() {
+	rm -f "$work/created" "$work/summary"
+	env -i PATH="$work/next-bin:$PATH" LATEST_TAG="$1" MILESTONES="$2" CREATED="$work/created" REPOSITORY=o/r \
+		GITHUB_STEP_SUMMARY="$work/summary" bash -e "$work/next-milestone.sh" >/dev/null 2>&1 || echo "exit $?"
+	printf 'created [%s]\n' "$(cat "$work/created" 2>/dev/null)"
+	cat "$work/summary" 2>/dev/null
+}
+equals "opens the next patch milestone" "created [v0.3.13]
+Opened the milestone v0.3.13 for the next Release." "$(next_milestone v0.3.12 $'v0.3.11\nv0.3.12\n')"
+equals "opens none when one has the name already" "created []
+The milestone v0.3.13 already exists, so none was opened." "$(next_milestone v0.3.12 $'v0.3.13\n')"
+equals "counts a Release-prefixed name, in any case, as the same" "created []
+The milestone v0.3.13 already exists, so none was opened." "$(next_milestone v0.3.12 $'release V0.3.13\n')"
+equals "rolls the patch number over" "created [v0.3.10]
+Opened the milestone v0.3.10 for the next Release." "$(next_milestone v0.3.9 "")"
+equals "counts a title that differs at a dot as another" "created [v0.3.13]
+Opened the milestone v0.3.13 for the next Release." "$(next_milestone v0.3.12 $'v0x3x13\n')"
+equals "opens none when the newest tag isn't a version" "created []
+The newest Release's tag, nightly, isn't a version, so no milestone was opened." "$(next_milestone nightly "")"
+equals "opens none when there's no Release to read" "created []
+No Release's tag could be read, so no milestone was opened." "$(next_milestone "" "")"
+
+# It runs only after a milestone's close released, in a job of its own whose token may write issues and nothing else.
+python3 - "$release" >"$work/next-job.txt" <<'PY'
+import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["next-milestone"]
+print(job["needs"])
+print(" ".join(sorted(f"{k}:{v}" for k, v in job["permissions"].items())))
+print(" ".join(job["if"].split()))
+PY
+equals "the next milestone's job" "release
+issues:write
+github.ref == 'refs/heads/main' && needs.release.result == 'success' && github.event_name == 'milestone' && vars.RELEASE_CADENCE == 'milestone'" \
+	"$(cat "$work/next-job.txt")"
+
 # --- The blog post --------------------------------------------------------------------------------------------------
 
 if post_output="$(cd "$source_dir/tests" && dotnet run --file release_post.test.cs 2>&1)"; then
