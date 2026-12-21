@@ -144,6 +144,11 @@ What only a person does:
    auto-merge armed up to date when `main` moves, and `workshop-update.yml` opens each reapply of a newer Workshop with
    it. A token without issues can still open the reapply's issue but not label it, so the workflow's run fails at its
    label step and names the missing access.
+
+   In the Workshop's own repository, which alone has `triage.yml` for now, `ANTHROPIC_API_KEY` in the `triage`
+   environment lets the workflow comment a triage proposal on each new issue. It's an environment of its own, apart
+   from `release`'s, so the job that runs Claude on an issue's text reads no other secret. Restrict it to `main`: an
+   issue's run is on the default branch. Without it, `triage.yml` skips triage and passes.
 2. **The first Release**: each merge to `main` runs `release.yml` on its push, which tags the next `vX.Y.Z`, publishes
    a Release and opens a blog pull request (`docs/blogs/`) that merges itself. It releases every merged pull request
    owed one since the newest Release, so until there is one, a merge releases nothing. Start the first by hand, naming
