@@ -78,6 +78,16 @@ Before you answer, read each `advisory` finding again. One whose `problem` says 
 read or change data they shouldn't, or that a check stops working when something else changes, is a `warning` or
 `critical`: change its grade, whatever made you write it as advisory. A new package stays `advisory` as point 7 says.
 
+## The whole class
+
+For every `critical` or `warning` finding, name the rule it breaks in `problem`, and search the diff and the code it
+touches for every other place that breaks the same rule before you answer: a finding that reports one place of many
+costs the job a Round for each of the others. List every place you find, this one included, in `instances`, each as a
+file and line (`src/A.cs:12`) or the setting or input it's in, and make `fix` close the whole class where one change
+can (one helper, one setting, one shared rule) rather than patch each place. From Round 2 on, read the earlier Rounds'
+findings at `factory/jobs/<issue>/rounds/<round>/review-*.json`, and set `repeats` to the first earlier Round whose
+finding named the same rule; leave it `null` when none did. An `advisory` finding may leave both out.
+
 ## Your answer
 
 Keep each finding short, so the whole answer comes back: `problem` and `fix` are one sentence each, a quote is at
@@ -97,11 +107,13 @@ End with exactly one fenced `json` block and nothing after it:
       "line": 3,
       "problem": "What's wrong and how someone would misuse it.",
       "fix": "What the builder should do.",
-      "specForbidsFix": false
+      "specForbidsFix": false,
+      "instances": ["src/App/Features/Orders/EditOrder.razor:3"],
+      "repeats": null
     }
   ]
 }
 ```
 
-`specForbidsFix` is `true` or `false`, as above. `verdict` is `pass` when there are no `critical` or `warning`
-findings, and `changes` otherwise.
+`specForbidsFix` is `true` or `false`, and `instances` and `repeats` are as above. `verdict` is `pass` when there
+are no `critical` or `warning` findings, and `changes` otherwise.

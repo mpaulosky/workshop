@@ -59,6 +59,18 @@ characters of the head it was given at, and a conflict move says the round was k
 A comment GitHub refuses is only a warning on stderr: the start or move stands, `job.cs` exits 0, and the comment isn't
 posted again. The move to Merged that `job.cs merge` and `job.cs sync` make isn't commented yet.
 
+A reviewer reports a problem's whole class, not the one place it saw: a job once spent five Rounds on one rule, a place
+a Round, because each review named only the first instance it found. So for each `critical` or `warning` finding the
+code, security, UI and UX reviewers name the rule it breaks in `problem`, search the diff and the code it touches for
+every other place that breaks it, list them all in the finding's `instances` (an array of text, such as
+`src/A.cs:12` or a setting's name), and give a `fix` that closes the class where one change can. From Round 2 on,
+`/workshop` points them at the earlier Rounds' answers in `rounds/<round>/review-*.json`, and a finding that names a
+rule an earlier Round named sets `repeats` to that Round. The builder fixes every instance a finding lists, or the
+whole class with one change, and says which under `## Classes fixed` in `build.md`. Both fields are optional, and
+`JobFolder.ReadAnswers` ignores a malformed value rather than failing the answer: an `instances` that isn't an array
+reads as none and keeps only its text entries otherwise, and a `repeats` that isn't a whole number below the finding's
+own Round reads as none. `retro.cs` counts, per job, the findings that repeat an earlier Round's rule.
+
 ## Pieces
 
 | Piece | Path | Notes |

@@ -221,7 +221,8 @@
 - `retro.cs [--since <issue> | --since <yyyy-mm-dd>]` counts what happened to the jobs (every one, or those from an
   issue on, or started on a day or later) from their folders and prints Markdown for `/workshop retro`: how they ended,
   Rounds and send-backs, escalations, the `risks` each escalating approval listed and why a person dropped one, cost
-  by role and Kind, every Round's findings (`JobFolder.ReadAnswers` reads `rounds/` too) and follow-ups. It only
+  by role and Kind, every Round's findings (`JobFolder.ReadAnswers` reads `rounds/` too), per job how many findings
+  repeat an earlier Round's rule (`### Repeated rules`, from each finding's `repeats`) and follow-ups. It only
   reads; an answer it can't read is listed under "Not counted".
 - `summary.cs <results folder>` writes `summary.md` there from `checks.sh`'s `steps.tsv` (outcome, milliseconds and
   name per step), the test projects' `*.trx` reports and `coverage/SummaryGithub.md`. It lists at most 30 failed tests,
