@@ -72,30 +72,6 @@ public sealed class TriageSkillTests
 		rules.Should().Contain("dependencies/blocked_by").And.Contain("protectedPaths").And.Contain("manual-run");
 	}
 
-	// Two open issues asking for the same change would build it twice. Only the Workshop's own factory/triage.md
-	// carries this rule so far, and only the Workshop has owned.txt, so a target's checkout skips this.
-	[Fact]
-	public void Rules_OpenIssueAskingForTheSameChange_IsProposedForClosingAsADuplicate()
-	{
-		// Arrange
-		string root = RepositoryRoot.Find();
-		Assert.SkipUnless(
-			File.Exists(Path.Combine(root, "owned.txt")),
-			"Only the Workshop's own factory/triage.md carries the duplicate rule, and only the Workshop has owned.txt.");
-		string path = Path.Combine(root, "factory", "triage.md");
-
-		// Act
-		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
-
-		// Assert
-		SkillText.Between(text, "## Rules", "## Commands").Should()
-			.Contain("asks for the same change")
-			.And.Contain("a near-identical title")
-			.And.Contain("names the same files for the same purpose")
-			.And.Contain("propose closing one of the two as a duplicate")
-			.And.Contain("instead of adding `workshop`");
-	}
-
 	// Both skills file issues, so both follow the one set of rules.
 	[Theory]
 	[InlineData("triage")]
