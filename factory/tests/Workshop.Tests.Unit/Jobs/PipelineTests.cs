@@ -1308,6 +1308,26 @@ public sealed class PipelineTests : IDisposable
 		}
 	}
 
+	[Theory]
+	[InlineData(4, true)]
+	[InlineData(5, false)]
+	public void SaveAnswer_JobAtAnotherRound_ChecksRepeatsAgainstThatRound(int repeats, bool saved)
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", JobStage.Review, 5, []));
+		string answer = $$"""
+			{ "issue": 42, "reviewer": "code", "verdict": "changes",
+			  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "repeats": {{repeats}} } ] }
+			""";
+
+		// Act
+		Outcome<string> outcome = _pipeline.SaveAnswer(42, "code", answer);
+
+		// Assert
+		(outcome.Value is not null).Should().Be(saved);
+		outcome.ErrorCode.Should().Be(saved ? null : "Answer.MalformedFinding");
+	}
+
 	// Starts issue 42's job with `new` or `next`, or moves it from Intake to Spec.
 	private async Task<Outcome<Job>> StartOrMoveAsync(string command)
 	{
