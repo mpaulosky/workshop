@@ -396,6 +396,12 @@ Workshop's own engine included, is pinned by
 runs: the test projects and the linter settings come from the branch, so the person's read of the held push is what
 guards those.
 
+Here `humanPaths` includes the pre-push hook (`.github/hooks/**`), because it runs outside the sandbox like
+`.claude/hooks/**`. The agents (`.claude/agents/**`), `factory/bin/gate.cs` and the Gate's code
+(`factory/src/Workshop/Gates/**`) stay out of it. Every change to them is protected, so a person reads it, with its
+reviews, while the push is held, and the security reviewer looks at tools an agent gains and at checks the Gate
+loosens. A second stop at Approve would make nearly every engine job wait twice and tell the person nothing new.
+
 `Directory.Packages.props` stays open, but the approver escalates any new package.
 
 ## The manual track
