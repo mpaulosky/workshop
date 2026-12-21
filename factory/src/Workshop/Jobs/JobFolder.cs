@@ -193,8 +193,8 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
-	///   Saves the questions <see cref="ResearchQuestions.Read" /> checked as <c>research-questions.json</c>, replacing the
-	///   file whole: the typed records, never the text they were read from.
+	///   Saves the questions <see cref="ResearchQuestions.Read" /> checked as <c>research-questions.json</c>, replacing
+	///   the file whole: the typed records, never the text they were read from.
 	/// </summary>
 	/// <param name="questions">The checked questions.</param>
 	public void WriteResearchQuestions(ResearchQuestionSet questions)
