@@ -6,6 +6,7 @@
 // Solution Name : Workshop
 // Project Name :  Workshop.Tests.Repository
 // =============================================
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Workshop.Tests.Repository.Agents;
@@ -94,15 +95,17 @@ public sealed class TriageSkillTests
 		skill.Should().NotContain("mpaulosky");
 	}
 
-	// The Workshop files issues by these commands too, so its follow-ups reach the Project as triaged issues do.
+	// The Workshop files issues by these commands too, so its follow-ups reach the Project as triaged issues do. A
+	// repository whose config names no Project, or that was seeded before this rule, has nothing to add them to.
 	[Fact]
 	public void Commands_FilingAnIssue_AddsItToTheConfiguredProject()
 	{
 		// Arrange
 		string root = RepositoryRoot.Find();
+		string config = Path.Combine(root, "factory", "config.json");
 		Assert.SkipUnless(
-			File.Exists(Path.Combine(root, "factory", "config.json")),
-			"factory/triage.md is a target's own, seeded with its factory/config.json, which this checkout doesn't have.");
+			File.Exists(config) && NamesAProject(config),
+			"factory/triage.md is a target's own, and only one whose factory/config.json names a project adds to it.");
 
 		// Act
 		string rules = Regex.Replace(File.ReadAllText(Path.Combine(root, "factory", "triage.md")), @"\s+", " ");
@@ -111,6 +114,13 @@ public sealed class TriageSkillTests
 		rules[rules.IndexOf("## Commands", StringComparison.Ordinal)..].Should()
 			.Contain("gh project item-add <number> --owner <owner> --url <issue url>")
 			.And.Contain("`project` in `factory/config.json`");
+	}
+
+	// Only the config's own top-level key counts: browser.preview.project names a .NET project, not a GitHub one.
+	private static bool NamesAProject(string config)
+	{
+		using JsonDocument document = JsonDocument.Parse(File.ReadAllText(config));
+		return document.RootElement.TryGetProperty("project", out _);
 	}
 
 	// A repository applied from now on starts from the seed's rules, so its filed issues reach its Project too.
