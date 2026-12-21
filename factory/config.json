@@ -98,7 +98,7 @@
 		]
 	},
 	"dashboard": {
-		"port": 5090
+		"port": 5093
 	},
 	"prices": {
 		"claude-fable-5-2": [
