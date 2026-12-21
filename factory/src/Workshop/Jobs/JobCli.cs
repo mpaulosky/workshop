@@ -34,6 +34,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		usage: job new <issue> <title> [--manual]
 		       job move <issue> <stage> [--note <text>]
 		       job move <issue> build --conflict [--note <text>]
+		       job move <issue> spec --tests [--note <text>]
 		       job move <issue> delivered --note <text>
 		       job move <issue> approve --go-ahead <head> [--note <text>]
 		       job go-ahead <issue>
@@ -73,6 +74,10 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 				await MoveAsync(number, "build", null, cancellationToken, conflict: true).ConfigureAwait(false),
 			["move", string issue, "build", "--conflict", "--note", string note] when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, "build", note, cancellationToken, conflict: true).ConfigureAwait(false),
+			["move", string issue, "spec", "--tests"] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "spec", null, cancellationToken, tests: true).ConfigureAwait(false),
+			["move", string issue, "spec", "--tests", "--note", string note] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "spec", note, cancellationToken, tests: true).ConfigureAwait(false),
 			["move", string issue, "approve", "--go-ahead", string head] when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, "approve", null, cancellationToken, goAhead: head).ConfigureAwait(false),
 			["move", string issue, "approve", "--go-ahead", string head, "--note", string note]
@@ -121,7 +126,8 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		string? note,
 		CancellationToken cancellationToken,
 		bool conflict = false,
-		string? goAhead = null)
+		string? goAhead = null,
+		bool tests = false)
 	{
 		// Enum.TryParse also accepts numbers, which would let "3" name a stage.
 		if (!Enum.TryParse(stageName, ignoreCase: true, out JobStage stage) || char.IsDigit(stageName[0]))
@@ -130,7 +136,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		}
 
 		return PrintJob(
-			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict, goAhead).ConfigureAwait(false),
+			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict, goAhead, tests).ConfigureAwait(false),
 			_ => null);
 	}
 

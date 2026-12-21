@@ -378,6 +378,10 @@ public sealed class Pipeline(
 	///   job escalates again. On a Workshop job whose Gate listed <c>protectedChanged</c>, it also records the id of the
 	///   protected changes at that head, which the push and the go-ahead then check.
 	/// </param>
+	/// <param name="tests">
+	///   A send-back for tests, from Review to Spec, which keeps the round. It trusts the protected files the job's
+	///   earlier move to Spec checked, and doesn't read <c>intake.json</c> again.
+	/// </param>
 	/// <returns>The moved job, or why it didn't move: the job left as it was.</returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
@@ -385,7 +389,8 @@ public sealed class Pipeline(
 		string? note,
 		CancellationToken cancellationToken,
 		bool conflict = false,
-		string? goAhead = null)
+		string? goAhead = null,
+		bool tests = false)
 	{
 		CommentWarning = null;
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
@@ -394,7 +399,8 @@ public sealed class Pipeline(
 			return loaded;
 		}
 
-		Outcome<Job> moved = job.MoveTo(stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict, goAhead);
+		Outcome<Job> moved = job.MoveTo(
+			stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict, goAhead, tests);
 		if (moved.Value is not Job next)
 		{
 			return moved;
@@ -402,9 +408,18 @@ public sealed class Pipeline(
 
 		// The Gate lets a Workshop job change the protected files intake listed, so only an author who could push them
 		// may have them listed; an organisation's read-only members can't. The move records the list it checked, and
-		// the Gate trusts no other.
+		// the Gate trusts no other. A send-back for tests is no second intake, so it checks nothing and carries forward
+		// the list the job's earlier move to Spec checked: intake.json, which may have changed since, isn't read.
 		JobFolder folder = folders.For(issue);
-		if (next.Stage == JobStage.Spec && next.Track == JobTrack.Workshop)
+		if (tests && next.Stage == JobStage.Spec && next.Track == JobTrack.Workshop)
+		{
+			if (job.History.LastOrDefault(move => move.To == JobStage.Spec)?.ProtectedFiles is { Count: > 0 } files)
+			{
+				next = next with { History = [.. next.History.SkipLast(1), next.History[^1] with { ProtectedFiles = files }] };
+				moved = Outcome<Job>.Ok(next);
+			}
+		}
+		else if (next.Stage == JobStage.Spec && next.Track == JobTrack.Workshop)
 		{
 			Outcome<IReadOnlyList<string>> trusted = await CheckProtectedAuthorAsync(folder, issue, cancellationToken)
 				.ConfigureAwait(false);
@@ -454,7 +469,8 @@ public sealed class Pipeline(
 		}
 
 		Save(next);
-		await CommentAsync(next, MoveComment(job, next, note, conflict, goAhead), cancellationToken).ConfigureAwait(false);
+		await CommentAsync(next, MoveComment(job, next, note, conflict, goAhead, tests), cancellationToken)
+			.ConfigureAwait(false);
 		return moved;
 	}
 
@@ -1048,11 +1064,12 @@ public sealed class Pipeline(
 	}
 
 	// One line, and nothing from the job's files: the move, the round, the go-ahead's short head and the note.
-	private static string MoveComment(Job from, Job to, string? note, bool conflict, string? goAhead)
+	private static string MoveComment(Job from, Job to, string? note, bool conflict, string? goAhead, bool tests)
 	{
 		string how = goAhead is not null
 			? $" at {goAhead[..ShortHeadLength]}"
-			: conflict ? " (conflict, Round kept)" : string.Empty;
+			: conflict ? " (conflict, Round kept)"
+			: tests ? " (tests, Round kept)" : string.Empty;
 		string line = OneLine(note);
 		string why = line.Length == 0 ? string.Empty : ": " + CodeSpan(line);
 		return string.Create(

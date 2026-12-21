@@ -215,6 +215,76 @@ public sealed class PipelineTests : IDisposable
 		Directory.Exists(Path.Combine(folder, "rounds")).Should().BeFalse();
 	}
 
+	// A send-back for tests keeps the Round, and so does the build that follows it: the Round's reviews stay where they
+	// are, for the same Round's next reviews to replace.
+	[Fact]
+	public async Task MoveAsync_BuildAfterASendBackForTests_KeepsTheRoundAndFilesNothing()
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", JobStage.Review, 2, []));
+		string folder = Path.Combine(_folder.Path, "factory", "jobs", "42");
+		await File.WriteAllTextAsync(Path.Combine(folder, "review-code.json"), """{ "verdict": "changes" }""",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<Job> sentBack = await _pipeline.MoveAsync(42, JobStage.Spec, "tests: 1, 3",
+			TestContext.Current.CancellationToken, tests: true);
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Build, null, TestContext.Current.CancellationToken);
+
+		// Assert
+		sentBack.Value.Should().BeEquivalentTo(new { Stage = JobStage.Spec, Round = 2 });
+		moved.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 2 });
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 2 });
+		Directory.Exists(Path.Combine(folder, "rounds")).Should().BeFalse();
+		File.Exists(Path.Combine(folder, "review-code.json")).Should().BeTrue();
+	}
+
+	// A send-back for tests is no second intake: it trusts the protected files the first move to Spec checked, and
+	// nothing intake.json says since.
+	[Theory]
+	[InlineData("""{ "kind": "change", "protectedFiles": [".github/workflows/ci.yml", "global.json"] }""")]
+	[InlineData("not json")]
+	public async Task MoveAsync_SendBackForTests_CarriesTheEarlierCheckedProtectedFilesForward(string intake)
+	{
+		// Arrange
+		JobEvent spec = new(
+			JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted", ProtectedFiles: [".github/workflows/ci.yml"]);
+		Save(new Job(42, "Pin the CI image", JobStage.Review, 2, [spec]));
+		await File.WriteAllTextAsync(
+			Path.Combine(_jobs.For(42).Path, "intake.json"), intake, TestContext.Current.CancellationToken);
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", "admin")));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Spec, "tests: 1, 3", TestContext.Current.CancellationToken, tests: true);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull();
+		moved.Value!.History[^1].ProtectedFiles.Should().Equal(".github/workflows/ci.yml");
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(JobStage.Spec);
+		saved.History[^1].Should().BeEquivalentTo(new JobEvent(
+			JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1, 3", ProtectedFiles: [".github/workflows/ci.yml"],
+			Tests: true));
+		saved.TrustedProtectedFiles([".github/workflows/ci.yml", "global.json"]).Should().Equal(".github/workflows/ci.yml");
+		await _issues.DidNotReceiveWithAnyArgs().ReadAuthorAsync(default, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task MoveAsync_SendBackForTests_SaysSoInTheComment()
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Review, Round = 2 });
+
+		// Act
+		await _pipeline.MoveAsync(42, JobStage.Spec, "tests: 1, 3", TestContext.Current.CancellationToken, tests: true);
+
+		// Assert
+		await _issues.Received(1).CommentAsync(
+			42, "Workshop: Review → Spec (tests, Round kept), Round 2: `tests: 1, 3`.", Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
 	[Fact]
 	public async Task MoveAsync_IllegalMoveToBuild_FilesNothing()
 	{
