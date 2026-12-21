@@ -222,7 +222,8 @@
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
-  failing; `/workshop` then escalates the job at Approve instead of spawning the approver. The ones that match
+  failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver: a held
+  push's go-ahead decides them too. The ones that match
   `uiPaths` go into `gate.json` as `uiPaths`, also without failing.
   Code and tests are the folders in `gate.codeFolders` and `gate.testFolders` (`src/` and `tests/` without them), and
   the line limit is `gate.maxLineWidth`.

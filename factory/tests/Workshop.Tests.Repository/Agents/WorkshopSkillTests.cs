@@ -701,7 +701,7 @@ public sealed class WorkshopSkillTests
 	}
 
 	// The go-ahead on a held job pushes the head the person read, as it is, pull request or not, then the job goes
-	// through step 7.1, so humanPaths still escalate and the approver still answers.
+	// through step 7.1, so the approver still answers.
 	[Fact]
 	public void Body_GoAheadOnAHeldJob_ReleasesTheHeadThePersonSaw()
 	{
@@ -719,7 +719,8 @@ public sealed class WorkshopSkillTests
 		generic.Should().Contain("A held job takes the next bullet instead.");
 	}
 
-	// Right after a held job's release, the go-ahead covers only the protected changes: the approver still answers.
+	// Right after a held job's release, the approver still answers, and once it approves, the go-ahead decides the
+	// humanPaths too, so the person isn't asked twice about one diff.
 	[Fact]
 	public void Body_Approve_AReleasedHeldJobStillMeetsTheApprover()
 	{
@@ -730,8 +731,96 @@ public sealed class WorkshopSkillTests
 		string approve = SkillText.Between(skill, "### 7. Approve and merge", "2. `changes`");
 
 		// Assert
-		approve.Should().Contain("a go-ahead on a held job that was just released covers only the protected changes")
+		const string release =
+			"But right after a held job's release, the approver still answers: skip this rule then, and go on below.";
+		approve.Should().Contain(release)
+			.And.Contain(
+				"When the approver approves a just-released held job whose `gate.json` lists `humanPaths`, the held-push "
+				+ "go-ahead counts as the person's decision on them: go to step 4.")
 			.And.Contain("A person gave the go-ahead on the protected changes gate.json lists as protectedChanged.");
+		approve.IndexOf(release, StringComparison.Ordinal)
+			.Should().BeLessThan(approve.IndexOf("Otherwise spawn `workshop-approver`", StringComparison.Ordinal));
+	}
+
+	// A job that touches a humanPaths file but was never held has no person's word on it, so it still stops for one
+	// before the approver runs.
+	[Fact]
+	public void Body_Approve_EscalatesHumanPathsOnlyWhenNoGoAheadHolds()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string approve = SkillText.Between(skill, "### 7. Approve and merge", "2. `changes`");
+
+		// Assert
+		const string escalation =
+			"When `factory/jobs/<n>/gate.json` lists any `humanPaths` and no go-ahead holds, a person decides: don't "
+			+ "spawn the approver, and go to step 3 with the reason \"changes files a person decides on:\" followed by "
+			+ "those files.";
+		approve.Should().Contain(escalation);
+		approve.IndexOf(escalation, StringComparison.Ordinal)
+			.Should().BeLessThan(approve.IndexOf("Otherwise spawn `workshop-approver`", StringComparison.Ordinal));
+	}
+
+	// The approver escalates a humanPaths change under its own bullet unless the orchestrator says the go-ahead covers
+	// it, and only a job whose gate.json lists humanPaths gets that sentence.
+	[Fact]
+	public void Body_Approve_TellsTheApproverTheGoAheadCoversHumanPaths()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string approve = SkillText.Between(skill, "### 7. Approve and merge", "2. `changes`");
+		string spawn = SkillText.Between(approve, "Otherwise spawn `workshop-approver`", "Save its answer");
+
+		// Assert
+		spawn.Should().Contain("A person gave the go-ahead on the protected changes gate.json lists as protectedChanged.")
+			.And.Contain(
+				"when `gate.json` lists `humanPaths`, also `The go-ahead also covers the files gate.json lists as "
+				+ "humanPaths.`");
+	}
+
+	// The person's go-ahead on a held push now also merges the humanPaths changes, so the question has to say so.
+	[Fact]
+	public void Body_Review_HeldQuestionSaysTheGoAheadAlsoCoversHumanPaths()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string held = SkillText.Between(
+			skill, "8. When `gate.json` has `held`", "9. Otherwise `job.cs move <n> approve`");
+
+		// Assert
+		held.Should().Contain(
+			"When `gate.json` lists `humanPaths`, say that the go-ahead is also their word to merge the job once it's "
+			+ "green, and name those files.");
+	}
+
+	// The docs describe the same rule as the skill: humanPaths stop a job at Approve only while no go-ahead holds.
+	[Theory]
+	[InlineData(
+		"factory/docs/workshop.md", "A held job stays at Escalated", "the owned files stay out",
+		"`humanPaths` still escalate at Approve")]
+	[InlineData(
+		"factory/docs/workshop.md", "## Escalate to a human", "An escalation, like any other wait",
+		"escalates at Approve without running the approver")]
+	[InlineData(
+		"factory/CLAUDE.md", "It lists the changed files that match `humanPaths`", "The ones that match `uiPaths`",
+		"`/workshop` then escalates the job at Approve instead of spawning the approver")]
+	public void Docs_HumanPaths_EscalateAtApproveOnlyWhenNoGoAheadHolds(
+		string file, string start, string end, string unconditional)
+	{
+		// Arrange
+		string text = ReadCollapsed(file);
+
+		// Act
+		string section = SkillText.Between(text, start, end);
+
+		// Assert
+		section.Should().Contain("only when no go-ahead holds").And.NotContain(unconditional);
 	}
 
 	[Fact]
