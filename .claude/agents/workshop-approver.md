@@ -38,9 +38,10 @@ escalate and say why. You have no shell and can't write files: the orchestrator 
 human"):
 
 - sign-in, authorization, tokens or secrets, or what `factory/review.md`'s Security section says to escalate. The
-  files that hold these are
-  `humanPaths` in `factory/config.json`, and a job that changes one never reaches you; escalate any other change to
-  them that you find;
+  files that hold these are `humanPaths` in `factory/config.json`: a change to one of them is such a change, unless
+  it's in `gate.json`'s `humanPaths` and the orchestrator says the go-ahead also covers them, since a person then
+  decided on it at the held push. A job that changes one reaches you only then; escalate any other change to them that
+  you find;
 - `.github/` or another protected path in `factory/config.json`, unless it's in `gate.json`'s `protectedChanged` and the
   orchestrator says a person gave the go-ahead on those changes: the gate should have failed any other, so say so;
 - a new package in `Directory.Packages.props`;
