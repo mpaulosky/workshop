@@ -59,6 +59,7 @@ public sealed class ReadmeTableTests
 	[InlineData("factory/CLAUDE.md", "factory/CLAUDE.md.bak", false)]
 	[InlineData("factory/src/", "factory/srcx/a.cs", false)]
 	[InlineData("# factory/config.json", "factory/config.json", false)]
+	[InlineData("# factory/", "# factory/config.json", false)]
 	[InlineData(
 		"factory/tests/Workshop.Tests.Repository/Agents/SkillText.cs",
 		"factory/tests/Workshop.Tests.Repository/",
