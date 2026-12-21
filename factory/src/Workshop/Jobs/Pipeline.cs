@@ -36,7 +36,8 @@ public sealed record QueueEntry(QueuedIssue Issue, Job? Job, bool NeedsMilestone
 /// <param name="PullRequest">The pull request it squash-merged.</param>
 /// <param name="Warning">What still needs a person, such as a label GitHub wouldn't remove; otherwise null.</param>
 /// <param name="FreeSlots">
-///   How many more jobs may start: the concurrency minus the jobs still active after the merge, never below 0.
+///   How many more jobs may start: the concurrency minus the jobs still active after the merge, never below 0, and 0
+///   when a job's <c>job.json</c> can't be read.
 /// </param>
 public sealed record MergeResult(Job Job, PullRequest PullRequest, string? Warning, int FreeSlots);
 
@@ -65,7 +66,7 @@ public sealed record OpenedPull(int Number, bool Created);
 /// <param name="Message">The failure's message, or null when it finished.</param>
 /// <param name="FreeSlots">
 ///   How many more jobs may start: the concurrency minus the jobs still active after the sync, finished or stopped,
-///   never below 0.
+///   never below 0, and 0 when a job's <c>job.json</c> can't be read.
 /// </param>
 public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode, string? Message, int FreeSlots);
 
@@ -966,10 +967,18 @@ public sealed class Pipeline(
 		return new SyncResult(ended, errorCode ?? "GitHub.Failed", message ?? string.Empty, FreeSlots());
 	}
 
-	// How many more jobs may start, counted from the jobs as they're saved now.
+	// How many more jobs may start, counted from the jobs as they're saved now. It's counted after a merge or sync
+	// already changed GitHub and the job, so a job.json it can't read reports no slot rather than throwing.
 	private int FreeSlots()
 	{
-		return Math.Max(0, config.Concurrency - folders.ListJobs().Count(job => job.IsActive));
+		try
+		{
+			return Math.Max(0, config.Concurrency - folders.ListJobs().Count(job => job.IsActive));
+		}
+		catch (InvalidDataException)
+		{
+			return 0;
+		}
 	}
 
 	private void Save(Job job)
