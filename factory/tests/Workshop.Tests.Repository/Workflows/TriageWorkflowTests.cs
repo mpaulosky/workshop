@@ -57,18 +57,26 @@ public sealed partial class TriageWorkflowTests
 	}
 
 	[Fact]
-	public void Workflow_Permissions_AreOnlyIssuesWriteAndContentsRead()
+	public void Workflow_Permissions_GrantIssuesWriteOnlyToTheTriageJob()
 	{
 		// Arrange
 		string workflow = Workflow();
 
 		// Act
-		string[] permissions = TopLevel(workflow, "permissions");
+		string[] topLevel = WithoutComments(Section(workflow, "permissions: {}", 0));
+		string[] author = JobPermissions(workflow, "author");
+		string[] triage = JobPermissions(workflow, "triage");
 
 		// Assert
-		permissions.Should().Equal("permissions:", "  issues: write", "  contents: read");
-		// The top-level block is the only one: no job widens its own token.
-		PermissionsKey().Count(workflow).Should().Be(1);
+		// The workflow grants nothing, and each job grants only what it needs: the author job reads the author's
+		// permission, and the triage job posts the proposal and adds the label.
+		topLevel.Should().Equal("permissions: {}");
+		author.Should().Equal("    permissions: {}");
+		triage.Should().Equal("    permissions:", "      issues: write", "      contents: read");
+		// Those three are the only ones: no other job sets its own token.
+		PermissionsKey().Count(workflow).Should().Be(3);
+		// Read from the file's own text, so a suppression in a comment after a line counts too.
+		workflow.Should().NotContain("zizmor: ignore");
 	}
 
 	[Fact]
@@ -311,14 +319,26 @@ public sealed partial class TriageWorkflowTests
 		return string.Join('\n', rest.Prepend(first)) + "\n";
 	}
 
-	// A top-level key's block, without its comments and blank lines. A comment may follow a line too, as zizmor's
-	// own does, which lets the token's permissions stand at the top where every job gets the same two.
+	// A top-level key's block, without its comments and blank lines, and without a comment that follows a line.
 	private static string[] TopLevel(string workflow, string key) =>
 		[.. Lines(Section(workflow, $"{key}:", 0))
 			.Select(line => line.Split(" # ")[0].TrimEnd())
 			.Where(line => line.Trim().Length > 0 && line.TrimStart()[0] != '#')];
 
 	private static string Job(string workflow, string name) => Section(workflow, $"  {name}:", 2);
+
+	// A block's lines as written, without its comment lines and blank lines. A comment after a line stays.
+	private static string[] WithoutComments(string block) =>
+		[.. Lines(block).Where(line => line.Trim().Length > 0 && line.TrimStart()[0] != '#')];
+
+	// A job's own permissions block, from its "permissions" key, which it has once.
+	private static string[] JobPermissions(string workflow, string name)
+	{
+		string job = Job(workflow, name);
+		string[] keys = [.. Lines(job).Where(line => line.StartsWith("    permissions:", StringComparison.Ordinal))];
+		keys.Should().ContainSingle($"the {name} job should set its own permissions once");
+		return WithoutComments(Section(job, keys[0], 4));
+	}
 
 	// The step with this id, from its "- name:" line to the next step.
 	private static string Step(string job, string id)
