@@ -33,6 +33,9 @@ public sealed class GitBranchChangesTests
 		Git(["status", "--porcelain"], new CommandResult(0, string.Empty, string.Empty));
 		Git(["rev-parse", "HEAD"], new CommandResult(0, Head + "\n", string.Empty));
 		Git(
+			["rev-parse", "--git-path", "info/grafts"],
+			new CommandResult(0, ".git/no-such-folder/info/grafts\n", string.Empty));
+		Git(
 			["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"],
 			new CommandResult(0, "/repo/.git/no-such-folder/info/grafts\n", string.Empty));
 		Git(
@@ -317,12 +320,14 @@ public sealed class GitBranchChangesTests
 		// Arrange
 		using TempDirectory folder = new();
 		ProcessCommandRunner git = new("git");
-		(string root, string main, _, string grafts) = await RepositoryWithAGraftAsync(git, folder);
+		(string root, string main, _, _) = await RepositoryWithAGraftAsync(git, folder);
 
 		// The file the link names is empty now, as a /proc/<pid>/cmdline file always says it is, whatever it holds.
+		// Git names the grafts file by what the link leads to, so the link is named as the worktree's own path has it.
 		string target = Path.Combine(folder.Path, "empty");
 		await File.WriteAllTextAsync(target, string.Empty, TestContext.Current.CancellationToken);
-		File.CreateSymbolicLink(grafts, target);
+		string link = Path.Combine(root, ".git", "info", "grafts");
+		File.CreateSymbolicLink(link, target);
 		GitBranchChanges sut = new(git);
 
 		// Act
@@ -331,7 +336,7 @@ public sealed class GitBranchChangesTests
 		// Assert
 		outcome.Value.Should().BeNull();
 		outcome.ErrorCode.Should().Be("Git.Failed");
-		outcome.Message.Should().Be($"{grafts} isn't a plain file, so what git reads from it can't be checked.");
+		outcome.Message.Should().Be($"{link} isn't a plain file, so what git reads from it can't be checked.");
 	}
 
 	[Fact]
@@ -414,6 +419,38 @@ public sealed class GitBranchChangesTests
 
 		// Assert
 		outcome.Should().BeEquivalentTo(new { ErrorCode = "Git.Failed", Message = "fatal: not a git repository" });
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsLookupAsWrittenFails_FailsAsGitFailedWithItsError()
+	{
+		// Arrange
+		Git(["rev-parse", "--git-path", "info/grafts"], new CommandResult(128, string.Empty, "fatal: no path\n"));
+
+		// Act
+		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
+			Worktree, "origin/main", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new { ErrorCode = "Git.Failed", Message = "fatal: no path" });
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsLookupAsWrittenPrintsNoPath_FailsAsGitFailed()
+	{
+		// Arrange
+		Git(["rev-parse", "--git-path", "info/grafts"], new CommandResult(0, "\n", string.Empty));
+
+		// Act
+		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
+			Worktree, "origin/main", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			ErrorCode = "Git.Failed",
+			Message = "git rev-parse printed no path for the grafts file.",
+		});
 	}
 
 	[Fact]
