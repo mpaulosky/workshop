@@ -532,6 +532,9 @@ public sealed class PipelineTests : IDisposable
 		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Rejected);
 		_pipeline.CommentWarning.Should().Be(warning);
 		await _issues.Received(1).CloseAsync(42, "not_planned", Arg.Any<CancellationToken>());
+
+		// A pull request that couldn't be commented is still closed: only a list that failed names none to close.
+		await _pulls.Received(failing == "pull list" ? 0 : 1).CloseAsync(7, Arg.Any<CancellationToken>());
 	}
 
 	[Fact]
