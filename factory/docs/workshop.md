@@ -50,25 +50,25 @@ instead of sending it back. Each time a person sends an escalated job back, it g
 because its branch conflicts with `main` (`job.cs move <n> build --conflict`) keeps its round: its work wasn't wrong,
 `main` moved under it. Those send-backs have their own cap, as many as the rounds, after which `job.cs` refuses with
 `Job.ConflictsExhausted` and the job escalates. A job whose review finds only tests the spec left out of the builder's
-reach (a criterion marked unproven, or behavior no test covers) goes back to Spec instead of to a person
-(`job.cs move <n> spec --tests`): the spec-writer gives each such criterion a test the job may write, and the builder
-writes it in the same round. That send-back for tests keeps the round too, and so does the build after it. It trusts
-no protected file the job's first move to Spec didn't check. It has its own cap as well, as many as the rounds, after
-which `job.cs` refuses with `Job.TestsExhausted`, and `/workshop` files the missing tests as an issue and escalates
-the job. Conflicts and rounds don't count toward that cap, nor send-backs for tests toward theirs. State lives in
-`factory/jobs/<job-id>/` (gitignored), so a new session resumes every job from its stage. `/workshop run` drains the queue; `/workshop manual <n>` takes a job a
-person builds through the same stages (see "The manual track"); `/workshop <anything>` answers questions, passes
-feedback to an escalated job, or files a new issue.
+reach (a criterion marked unproven, or behavior no test covers) goes back to Spec instead of to a person (`job.cs move
+<n> spec --tests`): the spec-writer gives each such criterion a test the job may write, and the builder writes it in the
+same round. That send-back for tests keeps the round too, and so does the build after it. It trusts no protected file
+the job's first move to Spec didn't check. It has its own cap as well, as many as the rounds, after which `job.cs`
+refuses with `Job.TestsExhausted`, and `/workshop` files the missing tests as an issue and escalates the job. Conflicts
+and rounds don't count toward that cap, nor send-backs for tests toward theirs. State lives in `factory/jobs/<job-id>/`
+(gitignored), so a new session resumes every job from its stage. `/workshop run` drains the queue; `/workshop manual
+<n>` takes a job a person builds through the same stages (see "The manual track"); `/workshop <anything>` answers
+questions, passes feedback to an escalated job, or files a new issue.
 
-That folder is on one machine, so the issue carries the job's timeline too. Each start (`job.cs new`, `job.cs next`)
-and each move (`job.cs move`) posts a one-line comment on the issue, once `job.json` is saved: where the job went, its
-round and the move's note, such as ``Workshop: Intake → Spec, Round 0: `accepted`.`` The note is shown as code, with
-its control characters, line and paragraph separators and format characters as spaces, so it can't ping an account,
-link an issue or break the line. A go-ahead adds the first 7 characters of the head it was given at, and a conflict
-move or a send-back for tests says the round was kept. A refused move comments nothing. A comment GitHub refuses is only a warning on stderr:
-the start or move stands, `job.cs` exits 0, and the comment isn't posted again. The move to Merged that `job.cs merge`
-and `job.cs sync` make comments `Workshop: <from> → Merged, Round <n>: PR #<pr>.` after `job.json` is saved, with a
-failed comment only a warning, as for a move.
+That folder is on one machine, so the issue carries the job's timeline too. Each start (`job.cs new`, `job.cs next`) and
+each move (`job.cs move`) posts a one-line comment on the issue, once `job.json` is saved: where the job went, its round
+and the move's note, such as ``Workshop: Intake → Spec, Round 0: `accepted`.`` The note is shown as code, with its
+control characters, line and paragraph separators and format characters as spaces, so it can't ping an account, link an
+issue or break the line. A go-ahead adds the first 7 characters of the head it was given at, and a conflict move or a
+send-back for tests says the round was kept. A refused move comments nothing. A comment GitHub refuses is only a warning
+on stderr: the start or move stands, `job.cs` exits 0, and the comment isn't posted again. The move to Merged that
+`job.cs merge` and `job.cs sync` make comments `Workshop: <from> → Merged, Round <n>: PR #<pr>.` after `job.json` is
+saved, with a failed comment only a warning, as for a move.
 
 A reviewer reports a problem's whole class, not the one place it saw: a job once spent five Rounds on one rule, a place
 a Round, because each review named only the first instance it found. So for each `critical` or `warning` finding the

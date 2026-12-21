@@ -469,7 +469,8 @@ public sealed class Pipeline(
 		}
 
 		Save(next);
-		await CommentAsync(next, MoveComment(job, next, note, conflict, goAhead, tests), cancellationToken).ConfigureAwait(false);
+		await CommentAsync(next, MoveComment(job, next, note, conflict, goAhead, tests), cancellationToken)
+			.ConfigureAwait(false);
 		return moved;
 	}
 
