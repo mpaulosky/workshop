@@ -576,9 +576,14 @@ public sealed class JobFolder
 	// dropped, rather than failing the whole answer.
 	private static string[] Instances(JsonElement? instances)
 	{
-		return instances is { ValueKind: JsonValueKind.Array } array
-			? [.. array.EnumerateArray().Where(entry => entry.ValueKind == JsonValueKind.String).Select(entry => entry.GetString()!)]
-			: [];
+		if (instances is not { ValueKind: JsonValueKind.Array } array)
+		{
+			return [];
+		}
+
+		// Only text entries are kept, and each of them has a string.
+		IEnumerable<JsonElement> texts = array.EnumerateArray().Where(entry => entry.ValueKind == JsonValueKind.String);
+		return [.. texts.Select(entry => entry.GetString()!)];
 	}
 
 	// A finding can repeat only an earlier Round than its own; anything else reads as no repeat.
