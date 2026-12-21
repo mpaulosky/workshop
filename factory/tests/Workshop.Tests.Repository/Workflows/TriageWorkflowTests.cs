@@ -85,13 +85,19 @@ public sealed partial class TriageWorkflowTests
 	// A stand-in gh that answers two calls, and fails any other. One is a listing of repository o/r's open issues, asked
 	// for explicitly and for more than gh's default of 30, from issues.json beside it. Like gh, it answers only the
 	// fields --json names, so a field the step doesn't ask for is one it doesn't get. The other is one account's
-	// permission on o/r, from the collaborators endpoint: an account it doesn't know is a 404, as on GitHub.
+	// permission on o/r, from the collaborators endpoint: an account it doesn't know is a 404, as on GitHub, and a
+	// path that names no single account is refused, so a login the step didn't escape fails the listing.
 	private const string ListingGh = """
 		if [[ "${1:-}" == api ]]; then
 			filter=.
 			if [[ "$#" == 4 && ("$3" == --jq || "$3" == -q) ]]; then
 				filter="$4"
 			elif [[ "$#" != 2 ]]; then
+				echo "gh stand-in: refused '$*'" >&2
+				exit 1
+			fi
+			# One account, escaped into one segment of the path: anything else isn't the collaborators endpoint.
+			if [[ ! "$2" =~ ^repos/o/r/collaborators/[^/]+/permission$ ]]; then
 				echo "gh stand-in: refused '$*'" >&2
 				exit 1
 			fi
