@@ -1048,6 +1048,37 @@ public sealed class WorkshopSkillTests
 			.And.Contain("The name diff doesn't count for a `protectedChanged` file: the protected patch decides");
 	}
 
+	// The move to Rejected comments the note and closes the issue itself, so neither step may do it a second time.
+	[Fact]
+	public void Body_RejectAndDrop_LeaveTheCommentAndTheCloseToTheMove()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string reject = SkillText.Between(skill, "- `reject`:", "### 3. Spec");
+		string drop = SkillText.Between(skill, "**Dropping an escalated job**", "**Cleaning up**");
+
+		// Assert
+		reject.Should().Contain("job.cs move <n> rejected --note").And.NotContain("comment the reason");
+		drop.Should().NotContain("Leave the issue, the pull request")
+			.And.Contain("closes the issue and the job's open pull requests");
+	}
+
+	// A refile that closed as not planned would leave what it blocked waiting on a closed issue's replacement by hand.
+	[Fact]
+	public void Body_DroppingAJobReplacedByAnother_PassesReplacedBy()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string drop = SkillText.Between(skill, "**Dropping an escalated job**", "**Cleaning up**");
+
+		// Assert
+		drop.Should().Contain("--replaced-by <m>");
+	}
+
 	private static string ReadSkill()
 	{
 		return ReadCollapsed(".claude/skills/workshop/SKILL.md");
