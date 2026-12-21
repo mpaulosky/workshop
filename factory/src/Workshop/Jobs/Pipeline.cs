@@ -174,7 +174,7 @@ public sealed class Pipeline(
 			return Outcome<string>.Fail(job.ErrorCode!, job.Message!); // A failed outcome always has both.
 		}
 
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, issue, role);
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, issue, role, job.Value.Round);
 		if (read.Value is not AgentAnswerFile file)
 		{
 			return Outcome<string>.Fail(read.ErrorCode!, read.Message!);
