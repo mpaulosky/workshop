@@ -394,6 +394,30 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
+	public void Render_StageIndicators_ShowInTheirTonesWithTheirKeys()
+	{
+		// Arrange
+		Job build = Moved(Job.Start(7, "x"), JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Build);
+		Job gate = Reached(Job.Start(8, "y"), JobStage.Gate);
+		JobIndicator[] built = [new("round", "round 2", IndicatorTone.Waiting), new("built", "built", IndicatorTone.Done)];
+		JobIndicator[] failed = [new("gate", "gate failed: Gate.LongLine", IndicatorTone.Failed)];
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository,
+			[Dashboard(build, indicators: built), Dashboard(gate, indicators: failed)],
+			s_start,
+			live: false);
+
+		// Assert
+		html.Split('\n').Should().Contain(
+			"""<span class="chips"><span class="chip warn" data-indicator="round">round 2</span>"""
+			+ """<span class="chip good" data-indicator="built">built</span></span>""");
+		html.Should().Contain(
+			"""<span class="chip stop" data-indicator="gate">gate failed: Gate.LongLine</span>""");
+	}
+
+	[Fact]
 	public void Render_JobWithoutIndicators_ShowsNone()
 	{
 		// Arrange

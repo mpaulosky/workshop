@@ -350,7 +350,7 @@ public static class DashboardPage
 		};
 	}
 
-	// The loader lists the answers in the order they arrive: the gate, each reviewer, the approver.
+	// The loader lists the shown Stage's answers: each reviewer's at Review, the approver's at Approve, and the cost.
 	private static IEnumerable<string> Verdicts(IReadOnlyList<JobAnswer> answers)
 	{
 		return answers.Select(answer =>
@@ -365,7 +365,7 @@ public static class DashboardPage
 		});
 	}
 
-	// The steps of the Approve stage, after the answers: yellow while waiting, green once done, red when the checks fail.
+	// The shown Stage's chips, after the answers: yellow while waiting, green once done, red on a failure.
 	private static IEnumerable<string> Indicators(IReadOnlyList<JobIndicator> indicators)
 	{
 		return indicators.Select(indicator =>
