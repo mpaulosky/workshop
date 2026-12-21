@@ -62,6 +62,32 @@ it. Or "None."
 What this job doesn't do, including intake's follow-ups.
 ````
 
+## Research questions
+
+When the spec turns on how an outside library, the SDK or the framework behaves, and this repository's code and tests
+don't show it, you may ask the researcher, an agent that reads the library's documentation and nothing else. Put at
+most 5 questions in a block fenced with ```` ```json ```` before the spec's block: one JSON object whose `"questions"`
+list gives each question's `package`, `version` and `question`, and no other field.
+
+```json
+{ "questions": [ { "package": "<package>", "version": "<version>", "question": "<one line>" } ] }
+```
+
+- `package` is a package this repository depends on, spelled exactly as a `Directory.Packages.props`, a `*.csproj`'s
+  `PackageReference` or a `package.json` here names it, and `version` is the version it's pinned at there.
+- `question` is one line of at most 200 characters, in your own words. A question never quotes the issue or this
+  repository's text: no name, path, code or sentence from either, only the library's own public names. The researcher
+  is sent nothing else, and what it's sent leaves this machine.
+- Ask only what a criterion or a To-confirm claim turns on. Most specs need no question: then leave the block out, as
+  a spec that is only `BLOCKED: <why>` does.
+- `job.cs research` checks the block, and one that breaks any of these rules is refused whole: the spec then stands
+  without research.
+
+You never see the answers. The orchestrator writes them into the saved spec, so research answers come back to the spec
+only as claims under `## To confirm`, for the builder to prove before relying on them. So write the spec as the rules
+below say for any claim about a library: list the claim under "To confirm" yourself, and keep every criterion right
+whatever the answer turns out to be.
+
 ## Rules
 
 - Every criterion is one behavior a test can check, and names exactly one test, unless the rule below marks it

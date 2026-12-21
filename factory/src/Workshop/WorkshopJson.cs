@@ -37,6 +37,8 @@ namespace Workshop;
 [JsonSerializable(typeof(ReviewFile))]
 [JsonSerializable(typeof(ApprovalFile))]
 [JsonSerializable(typeof(JobRoute))]
+[JsonSerializable(typeof(ResearchQuestionSet))]
+[JsonSerializable(typeof(ResearchQuestion))]
 [JsonSerializable(typeof(List<GitHubIssue>))]
 [JsonSerializable(typeof(List<GitHubPullRequest>))]
 [JsonSerializable(typeof(List<GitHubBranchPull>))]

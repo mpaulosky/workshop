@@ -29,6 +29,18 @@
   its `repeats` isn't a Round before the job's current one (`null` reads as none). A new intake answer moves the old
   `intake.json` to `intake-<k>.json`. It writes the agent's text as it is, so the readers in `JobFolder` see what the
   agent wrote.
+- `job.cs research <issue>` checks the questions a job's spec-writer asks the researcher, read on stdin as one JSON
+  object (`{ "questions": [ { "package", "version", "question" } ] }`), and saves them as `research-questions.json`
+  in the job's folder, printing `SAVED research-questions.json`. It goes through `Pipeline.SaveResearch`, which
+  refuses an issue with no job (`Job.NotFound`), and `ResearchQuestions` holds the rules, each refusal with its code:
+  `Research.Unparseable` (not JSON, not an object, a key given twice, no `questions` list), `Research.TooMany` (more
+  than 5), `Research.MalformedQuestion` (a field missing, a blank question, a `version` that isn't 1 to 32 letters,
+  digits and `.-+^~*`), `Research.QuestionTooLong` (over 200 characters), `Research.QuestionNotOneLine` (a control
+  character or a line or paragraph separator) and `Research.UnknownPackage` (a `package` none of the main checkout's
+  `Directory.Packages.props`, `*.csproj` or `package.json` files names, case included; folders named `.git`,
+  `.worktrees`, `.claude`, `node_modules`, `bin` or `obj` aren't read). A refusal names a question by its place, never
+  its text, and saves nothing. It writes the typed questions (`JobFolder.WriteResearchQuestions`), not the text it
+  read, so any other field is dropped: the file is all the researcher is given.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
   ready first, and squash-merges pinned to that head. A workflow run again on the same head leaves its earlier runs

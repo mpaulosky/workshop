@@ -27,6 +27,11 @@ namespace Workshop.Jobs;
 /// </summary>
 public sealed class JobFolder
 {
+	/// <summary>
+	///   The name of the file a job's checked research questions are saved as.
+	/// </summary>
+	public const string ResearchQuestionsFile = "research-questions.json";
+
 	private const string ReviewPrefix = "review-";
 
 	internal JobFolder(int issue, string jobsFolder, string worktreesFolder)
@@ -185,6 +190,18 @@ public sealed class JobFolder
 
 		// Replaces the file whole, so a reader never sees half of it.
 		File.Move(temporary, path, overwrite: true);
+	}
+
+	/// <summary>
+	///   Saves the questions <see cref="ResearchQuestions.Read" /> checked as <c>research-questions.json</c>, replacing the
+	///   file whole: the typed records, never the text they were read from.
+	/// </summary>
+	/// <param name="questions">The checked questions.</param>
+	public void WriteResearchQuestions(ResearchQuestionSet questions)
+	{
+		ArgumentNullException.ThrowIfNull(questions);
+		JobJson.Write(
+			System.IO.Path.Combine(Path, ResearchQuestionsFile), questions, WorkshopJson.Default.ResearchQuestionSet);
 	}
 
 	/// <summary>
