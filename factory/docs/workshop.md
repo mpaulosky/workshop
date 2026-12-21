@@ -470,7 +470,10 @@ Work a person wants to write by hand still goes through the pipeline, so it gets
 pull request like any job. No path requires it: a protected change an author with write access files goes through the
 builder (above). Its issue is labelled `manual-run`, not `workshop`, so the queue never picks it up: a person starts it.
 The seeded config lists `manual-run` in `labels.exclusive`, so `job.cs next`, and with it `/workshop run`, skips it even
-when both labels are on it. `/workshop retro` lists the ones closed without a job.
+when both labels are on it. `/workshop retro` lists the ones closed without a job. The suggestions a person picks from
+a retro it files following `factory/triage.md`, labelled `needs-triage` for a person or `/triage` to label, never
+`workshop`. In a repository with `factory/workshop.json`, a suggestion that changes a file its `owned` list holds goes
+to the repository its `source` names only when the person picks that, and otherwise into the app as `manual-run`.
 
 A reapply of the Workshop is the exception: a person works it outside the manual track, on a branch
 `chore/<issue>-reapply-workshop` whose pull request closes its issue. It replaces the engine, the agents and the Gate,
