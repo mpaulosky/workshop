@@ -11,9 +11,10 @@
   file),
   after `job.json` is saved: `Workshop: Intake (Round 0, Workshop track).` for a start, and
   ``Workshop: <from> → <to>, Round <n>: `<note>`.`` for a move, with `at <7 characters of the head>` after `<to>` on a
-  go-ahead and `(conflict, Round kept)` on a conflict move. The note is in a code span, so an `@` or `#` in it neither
-  pings nor links, with a longer fence when it holds backticks. Its control characters, line and paragraph separators
-  and format characters become spaces, and a note blank after that counts as none. A refused move comments nothing. A
+  go-ahead, `(conflict, Round kept)` on a conflict move and `(tests, Round kept)` on a send-back for tests. The note is
+  in a code span, so an `@` or `#` in it neither pings nor links, with a longer fence when it holds backticks. Its
+  control characters, line and paragraph separators and format characters become spaces, and a note blank after that
+  counts as none. A refused move comments nothing. A
   comment that fails is only a warning: `Pipeline.CommentWarning` holds it, `JobCli` prints it on stderr
   (`Job <issue> is at <stage>, but its issue wasn't commented: <code>: <message>`) and still exits 0, and it isn't
   retried. The moves to Merged that `merge` and `sync` make comment `Workshop: <from> → Merged, Round <n>: PR #<pr>.`
@@ -216,6 +217,12 @@
   `job.cs move <issue> build --conflict` keeps the Round and files nothing, so the Round's next reviews replace its
   answers. `JobEvent.Conflict` marks the move in the history, and `Job.MoveTo` caps those moves at `maxBuildRounds`
   with `Job.ConflictsExhausted`.
+  `job.cs move <issue> spec --tests`, the only move from Review to Spec, sends a job back for the tests its review
+  found missing. It keeps the Round and files nothing too, and so does the `job.cs move <issue> build` that follows
+  it, while the history's latest move is that send-back. `JobEvent.Tests` marks the move, and `Job.MoveTo` caps those
+  moves at `maxBuildRounds` on their own with `Job.TestsExhausted`: conflicts and Rounds don't count toward that cap,
+  nor these moves toward theirs. `Pipeline.MoveAsync` copies the `ProtectedFiles` the job's earlier move to Spec
+  checked onto the send-back and doesn't read `intake.json` for it, so no file becomes trusted after intake.
 - `gate.cs` and `shoot.cs` read a job's branch once, through `IBranchChanges` (`GitBranchChanges`,
   `factory/src/Workshop/Gates/`): its head, where it leaves `origin/main`, whether the worktree is clean, the changed
   files, each commit's files, oldest first, and the lines it adds to C# and Razor files (`git diff -U0`). The Gate's
@@ -252,10 +259,11 @@
   `isSidechain`, so no agent run is counted twice.
 - `retro.cs [--since <issue> | --since <yyyy-mm-dd>]` counts what happened to the jobs (every one, or those from an
   issue on, or started on a day or later) from their folders and prints Markdown for `/workshop retro`: how they ended,
-  Rounds and send-backs, escalations, the `risks` each escalating approval listed and why a person dropped one, cost
-  by role and Kind, every Round's findings (`JobFolder.ReadAnswers` reads `rounds/` too), per job how many findings
-  repeat an earlier Round's rule (`### Repeated rules`, from each finding's `repeats`) and follow-ups. It only
-  reads; an answer it can't read is listed under "Not counted".
+  Rounds and send-backs (to the builder, and under `### Sent back for tests` the ones `JobEvent.Tests` marks),
+  escalations, the `risks` each escalating approval listed and why a person dropped one, cost by role and Kind, every
+  Round's findings (`JobFolder.ReadAnswers` reads `rounds/` too), per job how many findings repeat an earlier Round's
+  rule (`### Repeated rules`, from each finding's `repeats`) and follow-ups. It only reads; an answer it can't read is
+  listed under "Not counted".
 - `summary.cs <results folder>` writes `summary.md` there from `checks.sh`'s `steps.tsv` (outcome, milliseconds and
   name per step), the test projects' `*.trx` reports and `coverage/SummaryGithub.md`. It lists at most 30 failed tests,
   with 5 stack-trace lines each, and lists apart the flaky ones `flaky.tsv` names, counting them as passed.

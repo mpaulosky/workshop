@@ -80,7 +80,8 @@ last thing the person reads is what they're asked. Their answer counts only from
 - **An escalated job**, after every `job.cs move <n> escalated` (steps 3.2, 3.3, 4.2, 5.1, 5.3, 6.3, 6.7, 6.8, 7.1,
   7.2, 7.3, 7.4.2 and 7.4.3, a manual job's, and any other): the job, its pull request when it has one, the reason,
   and what's open behind it: the reviews' `critical` and `warning` findings, `approval.json`'s `risks` and
-  `mustFix`, `gate.json`'s failures, `protectedChanged` or `humanPaths`, or the spec's `BLOCKED:` line.
+  `mustFix`, `gate.json`'s failures, `protectedChanged` or `humanPaths`, the spec's `BLOCKED:` line, or the
+  follow-up issue filed for its missing tests (steps 3.3 and 6.7).
   Then the options that fit the job:
   - a go-ahead at the head the person saw: they say `go ahead with #<n>`, and you run
     `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, with `<head>` written out (the pull
@@ -188,11 +189,19 @@ last thing the person reads is what they're asked. Their answer counts only from
 
 1. Spawn `workshop-spec-writer` on the model `factory/jobs/<n>/route.json` names as `specWriter`, with the issue
    number and the issue text between `<issue>` and `</issue>`: its title, body and trusted comments, as intake had.
+   On a send-back for tests (the job's last move in `job.cs show <n>` has `"tests": true`), tell it so, word for
+   word: `The job came back for tests.` Give it the criteria that move's note names and the review findings too:
+   the files `factory/jobs/<n>/review-*.json`, for it to read as data, beside the `spec.md` it changes.
 2. Take the last block of its answer fenced with four backticks and `markdown`, and save what's inside it as
    `factory/jobs/<n>/spec.md`. The spec-writer is read-only, so this is the only way the spec reaches the job. No such
    block: spawn it once more, telling it to end with one; a second answer without one: `job.cs move <n> escalated
-   --note "no spec from the spec-writer"` and stop.
+   --note "no spec from the spec-writer"` and stop. On a send-back for tests, don't save a block that starts with
+   `BLOCKED:`: `spec.md` stays the spec the job was built from, and step 3 takes the block's line.
 3. When `spec.md` starts with `BLOCKED:`, `job.cs move <n> escalated --note "<the line>"` and stop.
+   On a send-back for tests, when the spec the spec-writer returns starts with `BLOCKED:`, it can't give a criterion
+   its test. File a follow-up issue for the missing tests first, following `factory/triage.md` as step 6.7 does on
+   `Job.TestsExhausted`. Then `job.cs move <n> escalated --note "<the BLOCKED line>"`, link the new issue in the
+   escalation's comment as that step does, and stop. No further send-back is spent.
 4. Research. When the answer has a block fenced with ```` ```json ```` before the spec's block, those are the
    spec-writer's questions about a library. Write what's inside the last such block, as it gave it, to
    `factory/jobs/<n>/answer-research.txt` with the Write tool, and check it with `job.cs research <n>`, passing the
@@ -237,6 +246,10 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 1. Spawn `workshop-builder` with the issue number and the round (`job.cs show <n>`), on the model
    `factory/jobs/<n>/route.json` names as `builder` (with none there, on the agent's own). From round 2 on, add what
    sent the job back: the gate's failures, the review findings, the approver's `mustFix`, or `feedback.md`.
+   After a send-back for tests (the move before the job's last one in `job.cs show <n>` has `"tests": true`), the
+   round is the one Review sent back, even round 1: tell the builder the job came back for tests, that it keeps
+   working on its branch, and that `spec.md` now names a test for each criterion that move's note lists, and add the
+   review findings.
    Once it answers with its `STATUS` line, stop it with `TaskStop` if its task is still running, so nothing it started
    outlives its round: a command it left behind can hold the main checkout's files, and the gate then refuses it.
 2. `STATUS: BLOCKED: <why>`: `job.cs move <n> escalated --note "<why>"` and stop.
@@ -332,6 +345,20 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `warning` finding, disputed by the builder or not, the person hasn't seen those findings: go to step 7.3 with the
    reason "go-ahead lapsed: review findings" and the findings. The `## Findings not applied` rule below doesn't apply
    to such a job.
+   When every listed reviewer's answer is saved, at least one answer has a `critical` or `warning` finding, every
+   such finding has `"specForbidsFix": true`, and every one of them is a missing test (a criterion the spec marks
+   `unproven by the tests this job may touch`, or behavior no test covers, judged from the finding's `problem`), the
+   spec-writer can give the job those tests. Unless it's a manual job, whose person writes them:
+   `job.cs move <n> spec --tests --note "tests: <the criteria>"`, naming the criteria those findings name, and go to
+   step 3 with the findings. The send-back keeps the Round. Like the next rule, this one holds on a held job and when
+   `build.md` has a `## Findings not applied` section. A single finding of another sort that the spec forbids fixing,
+   a bug say, leaves the job to the next rule, so a person sees it.
+   On `Job.TestsExhausted`, the job has had its send-backs for tests, and the move is refused. First file a follow-up
+   issue for the missing tests, following `factory/triage.md` and without the `workshop` label, naming each criterion
+   and the test file it proposes. Then `job.cs move <n> escalated --note "tests: still unproven after <k> send-backs"`,
+   `<k>` being `maxBuildRounds` in `factory/config.json`, and escalate as step 7.3 does: link the new issue in the
+   escalation's comment, on the pull request, or on the job's issue when the job is held and has none. Stop and ask
+   the person.
    When every listed reviewer's answer is saved, at least one answer has a `critical` or `warning` finding, and every
    `critical` and `warning` finding in every answer has `"specForbidsFix": true`, the spec doesn't let the builder fix
    any of them, and another round would only raise them again. This rule holds even when `build.md` has a

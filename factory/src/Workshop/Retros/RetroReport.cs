@@ -104,6 +104,10 @@ public static partial class RetroReport
 
 		Heading(report, "### Sent back to the builder");
 		WriteNotes(report, jobs, move => move.To == JobStage.Build && s_sentBackFrom.Contains(move.From));
+
+		// A send-back for tests keeps the Round, so the Rounds above don't show it.
+		Heading(report, "### Sent back for tests");
+		WriteNotes(report, jobs, move => move.Tests);
 	}
 
 	private static void WriteEscalations(StringBuilder report, IReadOnlyList<RetroJob> jobs)
