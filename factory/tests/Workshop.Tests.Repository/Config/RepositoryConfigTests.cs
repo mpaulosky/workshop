@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Diagnostics;
+using System.Text.Json;
 
 using Workshop.Config;
 using Workshop.Costs;
@@ -135,6 +136,23 @@ public sealed class RepositoryConfigTests
 
 		// Assert
 		outcome.Value!.QueueRules.RequireMilestone.Should().BeTrue();
+	}
+
+	// Triage adds each issue it applies to the GitHub Project the config names. The engine doesn't read that key, so this
+	// is the only place a typo in it fails before an issue is triaged.
+	[Fact]
+	public void Read_TheRepositorysConfig_NamesTheProjectTriageAddsIssuesTo()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		using JsonDocument config = JsonDocument.Parse(File.ReadAllText(path));
+		JsonElement project = config.RootElement.GetProperty("project");
+
+		// Assert
+		project.GetProperty("owner").GetString().Should().Be("mpaulosky");
+		project.GetProperty("number").GetInt32().Should().Be(8);
 	}
 
 	// factory/docs/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.

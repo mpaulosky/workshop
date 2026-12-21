@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Buffers.Binary;
+
 using Workshop.Gates;
 using Workshop.Issues;
 
@@ -18,6 +20,10 @@ public sealed class GitBranchChangesTests
 	private const string Head = "c7695bfe075a996eb6059c6d2713d42fcef2bf2e";
 	private const string Base = "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6";
 
+	// What every read of objects starts with, after -C <worktree>: no replace refs, no commit-graph, no shallow file.
+	private static readonly string[] AsStored =
+		["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", ""];
+
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly GitBranchChanges _sut;
 
@@ -27,17 +33,23 @@ public sealed class GitBranchChangesTests
 		Git(["status", "--porcelain"], new CommandResult(0, string.Empty, string.Empty));
 		Git(["rev-parse", "HEAD"], new CommandResult(0, Head + "\n", string.Empty));
 		Git(
-			["--no-replace-objects", "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
+			["rev-parse", "--git-path", "info/grafts"],
+			new CommandResult(0, ".git/no-such-folder/info/grafts\n", string.Empty));
+		Git(
+			["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"],
+			new CommandResult(0, "/repo/.git/no-such-folder/info/grafts\n", string.Empty));
+		Git(
+			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
 			new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/Program Tests.cs\0", string.Empty));
 		Git(
 			[
-				"--no-replace-objects", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
 				"origin/main...HEAD", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, "--- a/src/UI/Program.cs\n+++ b/src/UI/Program.cs\n@@ -4,0 +5 @@\n+app.Run();\n", string.Empty));
-		Git(["--no-replace-objects", "merge-base", "origin/main", "HEAD"], new CommandResult(0, Base + "\n", string.Empty));
+		Git([.. AsStored, "merge-base", "origin/main", "HEAD"], new CommandResult(0, Base + "\n", string.Empty));
 		Git(
-			["--no-replace-objects", "rev-list", "--reverse", "--no-merges", "origin/main..HEAD"],
+			[.. AsStored, "rev-list", "--reverse", "--no-merges", "origin/main..HEAD"],
 			new CommandResult(0, "t1\nc1\n", string.Empty));
 		Commit("t1", "tests/UI.Tests.Unit/Program Tests.cs\0");
 		Commit("c1", "src/UI/Program.cs\0tests/UI.Tests.Unit/Program Tests.cs\0");
@@ -79,17 +91,17 @@ public sealed class GitBranchChangesTests
 		// Arrange
 		const string main = "e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4";
 		Git(
-			["--no-replace-objects", "diff", "-z", "--name-status", "--no-renames", $"{main}...HEAD"],
+			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"{main}...HEAD"],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
 			[
-				"--no-replace-objects", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
 				$"{main}...HEAD", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, string.Empty, string.Empty));
-		Git(["--no-replace-objects", "merge-base", main, "HEAD"], new CommandResult(0, main + "\n", string.Empty));
+		Git([.. AsStored, "merge-base", main, "HEAD"], new CommandResult(0, main + "\n", string.Empty));
 		Git(
-			["--no-replace-objects", "rev-list", "--reverse", "--no-merges", $"{main}..HEAD"],
+			[.. AsStored, "rev-list", "--reverse", "--no-merges", $"{main}..HEAD"],
 			new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
@@ -120,10 +132,10 @@ public sealed class GitBranchChangesTests
 	{
 		// Arrange
 		Git(
-			["--no-replace-objects", "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
+			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
-			["--no-replace-objects", "rev-list", "--reverse", "--no-merges", "origin/main..HEAD"],
+			[.. AsStored, "rev-list", "--reverse", "--no-merges", "origin/main..HEAD"],
 			new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
@@ -209,27 +221,289 @@ public sealed class GitBranchChangesTests
 	}
 
 	[Fact]
+	public async Task ReadAsync_CommitGraphGivingMainAnotherParent_ReportsTheBranchsOwnChanges()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string start = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		string head = await CommitFileAsync(git, root, "branch.txt", "branch");
+		await RealGit(git, root, "checkout", "main");
+		string mainsParent = await CommitFileAsync(git, root, "m.txt", "main");
+		string main = await CommitFileAsync(git, root, "m2.txt", "main again");
+		await RealGit(git, root, "checkout", "branch");
+		await RealGit(git, root, "commit-graph", "write", "--reachable");
+
+		// Read through this graph, the branch's head is an ancestor of main, so the merge base is the head and the
+		// three-dot diff is empty. merge-base follows the parent main's own commit gets. diff reads the two commits it
+		// is given from their objects and only their ancestors from the graph, so it follows the one main's parent gets.
+		ForgeCommitGraph(root, head, main, mainsParent);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Changed.Should().Equal(new ChangedFile("A", "branch.txt"));
+		outcome.Value.MergeBase.Should().Be(start);
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsFileHoldingAnything_FailsAsGitFailedNamingIt()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string start = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		string head = await CommitFileAsync(git, root, "branch.txt", "branch");
+		await RealGit(git, root, "checkout", "main");
+		string main = await CommitFileAsync(git, root, "m.txt", "main");
+		await RealGit(git, root, "checkout", "branch");
+
+		// The folder as git names it, which is its resolved path where the temporary folder is a symbolic link.
+		string resolved = (await RealGit(git, root, "rev-parse", "--show-toplevel")).Trim();
+		string grafts = Path.Combine(resolved, ".git", "info", "grafts");
+		Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
+		await File.WriteAllTextAsync(grafts, $"{main} {start} {head}\n", TestContext.Current.CancellationToken);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"{grafts} gives commits other parents than their own, so the diff can't be trusted.");
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsFileAPipeThatFeedsAGraft_FailsAsGitFailedNamingIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, string graft, string grafts) = await RepositoryWithAGraftAsync(git, folder);
+
+		// A pipe has no length, and a command the job left running hands each reader the graft.
+		CommandResult made = await new ProcessCommandRunner("mkfifo").RunAsync(
+			[grafts], TestContext.Current.CancellationToken);
+		made.ExitCode.Should().Be(0, made.Error);
+		using CancellationTokenSource stop = new();
+		Task feeder = Task.Run(() => FeedPipe(grafts, graft, stop.Token), TestContext.Current.CancellationToken);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		await stop.CancelAsync();
+		using (File.OpenHandle(grafts, FileMode.Open, FileAccess.ReadWrite))
+		{
+			// A reader, which lets the feeder's open return and see it's stopped.
+			await feeder;
+		}
+
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"{grafts} isn't a plain file, so what git reads from it can't be checked.");
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsFileALinkToAnEmptyFile_FailsAsGitFailedNamingIt()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, _, _) = await RepositoryWithAGraftAsync(git, folder);
+
+		// The file the link names is empty now, as a /proc/<pid>/cmdline file always says it is, whatever it holds.
+		// Git names the grafts file by what the link leads to, so the link is named as the worktree's own path has it.
+		string target = Path.Combine(folder.Path, "empty");
+		await File.WriteAllTextAsync(target, string.Empty, TestContext.Current.CancellationToken);
+		string link = Path.Combine(root, ".git", "info", "grafts");
+		File.CreateSymbolicLink(link, target);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"{link} isn't a plain file, so what git reads from it can't be checked.");
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsFileAFolder_FailsAsGitFailedNamingIt()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, _, string grafts) = await RepositoryWithAGraftAsync(git, folder);
+		Directory.CreateDirectory(grafts);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"{grafts} isn't a plain file, so what git reads from it can't be checked.");
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsFileEmpty_ReportsTheBranchsOwnChanges()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, _, string grafts) = await RepositoryWithAGraftAsync(git, folder);
+		await File.WriteAllTextAsync(grafts, string.Empty, TestContext.Current.CancellationToken);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Changed.Should().Equal(new ChangedFile("A", "branch.txt"));
+	}
+
+	[Fact]
+	public async Task ReadAsync_ShallowFileCuttingABranchCommitsParents_ReportsTheBranchsOwnChanges()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string start = await CommitFileAsync(git, root, "start.txt", "start");
+		string main = await CommitFileAsync(git, root, "m.txt", "main");
+		await RealGit(git, root, "checkout", "-b", "side", start);
+		await CommitFileAsync(git, root, "other.txt", "side");
+		await RealGit(git, root, "checkout", "-b", "branch", main);
+		string first = await CommitFileAsync(git, root, "branch.txt", "branch");
+		await RealGit(git, root, "merge", "-s", "ours", "-m", "merge side", "side");
+
+		// Read through this file, the branch's first commit has no parent, so the branch meets main only at start,
+		// through the side branch, and the diff from there holds main's m.txt too.
+		await File.WriteAllTextAsync(
+			Path.Combine(root, ".git", "shallow"), first + "\n", TestContext.Current.CancellationToken);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Changed.Should().Equal(new ChangedFile("A", "branch.txt"));
+		outcome.Value.MergeBase.Should().Be(main);
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsLookupFails_FailsAsGitFailedWithItsError()
+	{
+		// Arrange
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("--git-path")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(128, string.Empty, "fatal: not a git repository\n"));
+
+		// Act
+		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
+			Worktree, "origin/main", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new { ErrorCode = "Git.Failed", Message = "fatal: not a git repository" });
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsLookupAsWrittenFails_FailsAsGitFailedWithItsError()
+	{
+		// Arrange
+		Git(["rev-parse", "--git-path", "info/grafts"], new CommandResult(128, string.Empty, "fatal: no path\n"));
+
+		// Act
+		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
+			Worktree, "origin/main", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new { ErrorCode = "Git.Failed", Message = "fatal: no path" });
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsLookupAsWrittenPrintsNoPath_FailsAsGitFailed()
+	{
+		// Arrange
+		Git(["rev-parse", "--git-path", "info/grafts"], new CommandResult(0, "\n", string.Empty));
+
+		// Act
+		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
+			Worktree, "origin/main", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			ErrorCode = "Git.Failed",
+			Message = "git rev-parse printed no path for the grafts file.",
+		});
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsLookupPrintsNoPath_FailsAsGitFailed()
+	{
+		// Arrange
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("--git-path")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "\n", string.Empty));
+
+		// Act
+		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
+			Worktree, "origin/main", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			ErrorCode = "Git.Failed",
+			Message = "git rev-parse printed no path for the grafts file.",
+		});
+	}
+
+	[Fact]
 	public async Task ReadAsync_ReadsObjects_IgnoresReplaceRefsOnEveryObjectRead()
 	{
 		// Arrange
+		// Every call is answered, whatever its options, so a read that lost some still runs and is judged below.
 		List<IReadOnlyList<string>> calls = [];
-		_git.When(git => git.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()))
-			.Do(call => calls.Add(call.Arg<IReadOnlyList<string>>()));
+		_git.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				IReadOnlyList<string> args = call.Arg<IReadOnlyList<string>>();
+				calls.Add(args);
+				string output = args.Contains("rev-list") ? "t1\nc1\n"
+					: args.Contains("--git-path") ? "/repo/.git/no-such-folder/info/grafts\n"
+					: string.Empty;
+				return new CommandResult(0, output, string.Empty);
+			});
 
 		// Act
 		await _sut.ReadAsync(Worktree, "origin/main", TestContext.Current.CancellationToken);
 
 		// Assert
-		string[] objectReads = ["diff", "rev-list", "diff-tree"];
+		string[] objectReads = ["diff", "merge-base", "rev-list", "diff-tree"];
 		List<IReadOnlyList<string>> reads = [.. calls.Where(args => objectReads.Contains(CommandOf(args)))];
-		reads.Select(CommandOf).Should().BeEquivalentTo(["diff", "diff", "rev-list", "diff-tree", "diff-tree"]);
-		reads.Should().AllSatisfy(args => args[2].Should().Be("--no-replace-objects", string.Join(' ', args)));
+		reads.Select(CommandOf).Should().Equal("diff", "diff", "merge-base", "rev-list", "diff-tree", "diff-tree");
+		reads.Should().AllSatisfy(args => args.Skip(2).Take(5).Should().Equal(
+			["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", ""], string.Join(' ', args)));
 	}
 
 	private void Commit(string sha, string files)
 	{
 		Git(
-			["--no-replace-objects", "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", sha],
+			[.. AsStored, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", sha],
 			new CommandResult(0, files, string.Empty));
 	}
 
@@ -241,10 +515,108 @@ public sealed class GitBranchChangesTests
 			.Returns(result);
 	}
 
-	// The git command after -C <folder> and any options before it.
+	// The git command after -C <folder> and any options before it. The whole of an object read's options is skipped,
+	// and nothing less, so a call with only a part of them answers no command's name.
 	private static string? CommandOf(IReadOnlyList<string> args)
 	{
-		return args.Skip(2).FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal));
+		IEnumerable<string> rest = args.Skip(2);
+		if (rest.Take(AsStored.Length).SequenceEqual(AsStored))
+		{
+			rest = rest.Skip(AsStored.Length);
+		}
+
+		return rest.FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal));
+	}
+
+	// A new real repository in the folder, on main, that commits without a person's settings.
+	private static async Task<string> NewRepositoryAsync(ICommandRunner git, TempDirectory folder)
+	{
+		string root = Path.Combine(folder.Path, "repo");
+		await RealGit(git, folder.Path, "init", "--initial-branch=main", root);
+		await RealGit(git, root, "config", "user.email", "tests@example.invalid");
+		await RealGit(git, root, "config", "user.name", "Tests");
+		await RealGit(git, root, "config", "commit.gpgsign", "false");
+		await RealGit(git, root, "config", "core.hooksPath", "no-hooks");
+		return root;
+	}
+
+	// A real repository whose branch adds branch.txt and whose main moved on, with the folder of its grafts file made:
+	// its root, main's commit, the line that gives that commit the branch's head as another parent, and the grafts
+	// file's path as git names it, which is the resolved one where the temporary folder is a symbolic link.
+	private static async Task<(string Root, string Main, string Graft, string Grafts)> RepositoryWithAGraftAsync(
+		ICommandRunner git, TempDirectory folder)
+	{
+		string root = await NewRepositoryAsync(git, folder);
+		string start = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		string head = await CommitFileAsync(git, root, "branch.txt", "branch");
+		await RealGit(git, root, "checkout", "main");
+		string main = await CommitFileAsync(git, root, "m.txt", "main");
+		await RealGit(git, root, "checkout", "branch");
+		string resolved = (await RealGit(git, root, "rev-parse", "--show-toplevel")).Trim();
+		string grafts = Path.Combine(resolved, ".git", "info", "grafts");
+		Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
+		return (root, main, $"{main} {start} {head}\n", grafts);
+	}
+
+	// Writes the line to each reader that opens the pipe, until it's stopped. Opening waits for a reader, and a
+	// reader that leaves before the line is written breaks the pipe, which only means the next one gets it.
+	private static void FeedPipe(string pipe, string line, CancellationToken stop)
+	{
+		while (true)
+		{
+			try
+			{
+				using FileStream writer = new(pipe, FileMode.Open, FileAccess.Write);
+				if (stop.IsCancellationRequested)
+				{
+					return;
+				}
+
+				writer.Write(System.Text.Encoding.ASCII.GetBytes(line));
+			}
+			catch (IOException)
+			{
+			}
+		}
+	}
+
+	// Rewrites the commit-graph file git just wrote, as a job's command could: each child also gets the parent as its
+	// second one. The format is git's gitformat-commit-graph: an 8-byte header, a table of each chunk's id and offset,
+	// the chunks, and a checksum only "git commit-graph verify" reads.
+	private static void ForgeCommitGraph(string root, string parent, params string[] children)
+	{
+		const int Oid = 20;
+		const int Record = Oid + 16;
+		string file = Path.Combine(root, ".git", "objects", "info", "commit-graph");
+		byte[] graph = File.ReadAllBytes(file);
+		int ChunkAt(string id)
+		{
+			int entry = Enumerable.Range(0, graph[6])
+				.Select(chunk => 8 + (12 * chunk))
+				.First(entry => System.Text.Encoding.ASCII.GetString(graph, entry, 4) == id);
+			return (int)BinaryPrimitives.ReadUInt64BigEndian(graph.AsSpan(entry + 4));
+		}
+
+		int names = ChunkAt("OIDL");
+		int data = ChunkAt("CDAT");
+		int count = (int)BinaryPrimitives.ReadUInt32BigEndian(graph.AsSpan(ChunkAt("OIDF") + (255 * 4)));
+		int PlaceOf(string commit)
+		{
+			return Enumerable.Range(0, count)
+				.First(place => Convert.ToHexStringLower(graph.AsSpan(names + (Oid * place), Oid)) == commit);
+		}
+
+		// A commit's record: its tree, its first and second parent's places, and 8 bytes of its level and date.
+		foreach (string child in children)
+		{
+			BinaryPrimitives.WriteUInt32BigEndian(
+				graph.AsSpan(data + (Record * PlaceOf(child)) + Oid + 4), (uint)PlaceOf(parent));
+		}
+
+		// Git writes the file read-only, so it's replaced, not written over.
+		File.Delete(file);
+		File.WriteAllBytes(file, graph);
 	}
 
 	// Commits one new file in a real repository, and answers the commit's id.

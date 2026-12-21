@@ -459,12 +459,13 @@ before it's pushed:
    protected changes. A Merge Gate that holds pushes nothing, so the job escalates for a person again instead of
    merging.
 
-A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` still escalate at Approve, and the
-owned files stay out of every job's reach. Every push, held or not, runs with `core.hooksPath` set to the main
-checkout's hooks folder, as an absolute path, so the push never runs hooks from the job's branch. The Gate's checks
-still run the branch's code and tests, as for any job, which is why a person reads a protected change before the
-push and not after. That the Gate runs the main checkout's `checks.sh` and never the branch's, a job that changes the
-Workshop's own engine included, is pinned by
+A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` escalate at Approve only when no
+go-ahead holds, since the go-ahead on a held push is also the person's decision on them, and the owned files stay out
+of every job's reach. Every push, held or not, runs with `core.hooksPath` set to the main checkout's hooks folder, as
+an absolute path, so the push never runs hooks from the job's branch. The Gate's checks still run the branch's code
+and tests, as for any job, which is why a person reads a protected change before the push and not after. That the
+Gate runs the main checkout's `checks.sh` and never the branch's, a job that changes the Workshop's own engine
+included, is pinned by
 `GateTests.GateJobAsync_Checks_RunsTheMainCopyInTheWorktreeAndKeepsItsOutput`. It doesn't cover what that `checks.sh`
 runs: the test projects and the linter settings come from the branch, so the person's read of the held push is what
 guards those.
@@ -698,8 +699,10 @@ secrets. Once the repository is public they become available, and stay optional.
 ## Escalate to a human
 
 A job whose branch changes a file matching `humanPaths` in `factory/config.json` (the sign-in, Admin access and
-Management API token files) escalates at Approve without running the approver: the Gate lists those files in
-`gate.json`, so the rule is the same for every job. The approver also escalates a change that touches sign-in, the Admin
+Management API token files) escalates at Approve, without running the approver, only when no go-ahead holds: the Gate
+lists those files in `gate.json`, so the rule is the same for every job. A held job's go-ahead on its push is also the
+person's decision on them, so right after its release the approver runs, told so, and its approval sends the job on to
+the merge. The approver also escalates a change that touches sign-in, the Admin
 policy, the Management API's scopes or token handling elsewhere, `.github/`, a new package, a snapshot baseline the spec
 didn't ask for, or a spec assumption that's really a product decision.
 
