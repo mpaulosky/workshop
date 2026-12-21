@@ -20,7 +20,8 @@ namespace Workshop.Gates;
 ///   each hunk to the 10 lines on each side of it, and the same lines added at another place change it. The files'
 ///   modes and paths at the head are joined to the two, and not their contents, so a merge of <c>main</c> that changes
 ///   only lines further from the job's hunks keeps the id. The diff is against the <c>main</c> commit it's given, never
-///   a name the worktree resolves, and no replace ref stands another object in for one it reads.
+///   a name the worktree resolves, and the commits and their parents are read as git stores them: no replace ref,
+///   commit-graph or shallow file is asked, and a <c>.git</c> that holds grafts is refused.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
@@ -29,9 +30,12 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 	private const int NarrowContext = 3;
 	private const int WideContext = 10;
 
-	// Sandboxed commands can write the worktree's .git, so its replace refs and grafts aren't asked: the main commit
-	// it's given, the merge base and the head's tree are read as the objects they are.
-	private const string NoReplace = "--no-replace-objects";
+	// Sandboxed commands can write the worktree's .git, so every command that reads git's objects starts with these:
+	// the main commit it's given, the merge base and the head's tree are read as the objects they are. No replace ref
+	// stands another object in for one, the parents come from the commits and not from a commit-graph file, and no
+	// shallow file (an empty name is no file) cuts them off.
+	private static readonly string[] AsStored =
+		["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", string.Empty];
 
 	/// <inheritdoc />
 	public async Task<Outcome<string>> ReadAsync(
@@ -42,6 +46,12 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 		if (files.Count == 0)
 		{
 			return Outcome<string>.Ok(string.Empty);
+		}
+
+		Outcome<string> grafts = await RefuseGraftsAsync(worktree, cancellationToken).ConfigureAwait(false);
+		if (grafts.ErrorCode is not null)
+		{
+			return grafts;
 		}
 
 		Outcome<string> narrow =
@@ -61,7 +71,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 		// Each file's mode and path at the head, without its object id: the mode says whether a script runs, and the
 		// file's other lines aren't the job's, so a merge of main that changes them keeps this.
 		CommandResult tree = await git.RunAsync(
-			[NoReplace, "--literal-pathspecs", "-C", worktree, "ls-tree", "-r", "--full-tree", head, "--", .. files],
+			[.. AsStored, "--literal-pathspecs", "-C", worktree, "ls-tree", "-r", "--full-tree", head, "--", .. files],
 			cancellationToken).ConfigureAwait(false);
 		if (tree.ExitCode != 0)
 		{
@@ -77,6 +87,31 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 		return Outcome<string>.Ok($"{narrow.Value}-{wide.Value}-{modes}");
 	}
 
+	// A grafts file gives commits other parents, as a replace ref does, but git has no option that leaves it unread
+	// (only GIT_GRAFT_FILE, which this can't set). So the file git would read is asked for, and one that holds anything
+	// fails the read.
+	private async Task<Outcome<string>> RefuseGraftsAsync(string worktree, CancellationToken cancellationToken)
+	{
+		CommandResult path = await git.RunAsync(
+			["-C", worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts"],
+			cancellationToken).ConfigureAwait(false);
+		if (path.ExitCode != 0)
+		{
+			return Outcome<string>.Fail("Gate.GitFailed", path.Error.Trim());
+		}
+
+		string file = path.Output.Trim();
+		if (file.Length == 0)
+		{
+			return Outcome<string>.Fail("Gate.GitFailed", "git rev-parse printed no path for the grafts file.");
+		}
+
+		return new FileInfo(file) is { Exists: true, Length: > 0 }
+			? Outcome<string>.Fail(
+				"Gate.GitFailed", $"{file} gives commits other parents than their own, so the diff can't be trusted.")
+			: Outcome<string>.Ok(string.Empty);
+	}
+
 	// The patch-id of the files' diff with that many lines of context, empty when they have no changes.
 	private async Task<Outcome<string>> PatchIdAsync(
 		string worktree, string main, string head, IReadOnlyList<string> files, int context,
@@ -86,7 +121,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 		// whatever the worktree configures or its attributes call binary, and literal pathspecs, so an entry is a file's
 		// name and never a pattern such as :(exclude).
 		CommandResult diff = await git.RunAsync(
-			[NoReplace, "--literal-pathspecs", "-C", worktree, "diff", $"-U{context}", "--no-color", "--no-ext-diff",
+			[.. AsStored, "--literal-pathspecs", "-C", worktree, "diff", $"-U{context}", "--no-color", "--no-ext-diff",
 				"--no-textconv", "--text", "--full-index", $"{main}...{head}", "--", .. files],
 			cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
