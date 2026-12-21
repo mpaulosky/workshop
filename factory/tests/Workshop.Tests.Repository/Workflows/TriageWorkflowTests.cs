@@ -113,7 +113,15 @@ public sealed partial class TriageWorkflowTests
 		checkout.Should()
 			.Contain("        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n")
 			.And.Contain("          persist-credentials: false\n");
-		// The action writes its own token into .git/config for git, so Claude's reads are denied there.
+		// The action writes its own token into the origin URL in .git/config, whatever the checkout persisted. So the
+		// folder is gone before the action starts, which leaves it no repository to configure, and Claude's reads
+		// stay denied there besides.
+		string clean = Step(Job(workflow, "triage"), "clean");
+		Lines(clean).Should()
+			.Contain("        if: steps.key.outputs.set == 'true'")
+			.And.Contain("        run: rm -rf .git");
+		string[] order = [.. StepId().Matches(Job(workflow, "triage")).Select(match => match.Groups["id"].Value)];
+		order.Should().Equal("key", "checkout", "clean", "triage", "comment", "label");
 		ClaudeArgument(triage, "--disallowedTools").Should().Be("\"Read(./.git/**)\"");
 	}
 
