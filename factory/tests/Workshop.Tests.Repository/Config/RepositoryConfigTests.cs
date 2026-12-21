@@ -72,12 +72,15 @@ public sealed class RepositoryConfigTests
 	// reviews. The rest of the engine, the agents and the skills don't, or every engine job would wait there.
 	[Theory]
 	[InlineData(".claude/hooks/on-stop.py", true)]
+	[InlineData(".github/hooks/pre-push", true)]
 	[InlineData(".claude/settings.json", true)]
 	[InlineData(".github/workflows/ci.yml", true)]
 	[InlineData("personal/settings.json", true)]
 	[InlineData("factory/checks.sh", true)]
 	[InlineData(".claude/skills/workshop/SKILL.md", false)]
 	[InlineData("factory/triage.md", false)]
+	[InlineData(".claude/agents/workshop-builder.md", false)]
+	[InlineData("factory/bin/gate.cs", false)]
 	[InlineData("factory/src/Workshop/Gates/Gate.cs", false)]
 	public void Load_TheRepositorysConfig_StopsJobsThatChangeTheSandboxOrTheChecksAtApprove(string path, bool matches)
 	{
