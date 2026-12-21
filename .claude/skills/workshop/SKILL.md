@@ -249,7 +249,10 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    After a send-back for tests (the move before the job's last one in `job.cs show <n>` has `"tests": true`), the
    round is the one Review sent back, even round 1: tell the builder the job came back for tests, that it keeps
    working on its branch, and that `spec.md` now names a test for each criterion that move's note lists, and add the
-   review findings.
+   review findings, as text in its prompt and not as their files' paths. Once the builder is spawned with them,
+   remove the Round's answers, `rm -f factory/jobs/<n>/review-*.json`: the Round is kept, so nothing files them, and
+   they judged the diff before the new tests. Then a reviewer whose answer step 6.6 leaves out shows as missing to the
+   approver, not as its earlier answer.
    Once it answers with its `STATUS` line, stop it with `TaskStop` if its task is still running, so nothing it started
    outlives its round: a command it left behind can hold the main checkout's files, and the gate then refuses it.
 2. `STATUS: BLOCKED: <why>`: `job.cs move <n> escalated --note "<why>"` and stop.
