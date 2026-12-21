@@ -35,6 +35,10 @@
   again at the worktree's head, and one that differs or can't be read ends the go-ahead with `Job.GoAheadLapsed`, so
   a clean merge of `main` that leaves the protected files alone keeps it, and any change to one, `main`'s included,
   doesn't.
+- With `queue.requireMilestone` in `factory/config.json` (`QueueSettings`), `job.cs next` skips a queued issue that has
+  no milestone and its `Queue.Empty` message counts them, and `job.cs queue` shows such an issue as `no milestone`. A
+  repository whose Releases go by milestone sets it: a job's pull request takes its issue's milestone, and the
+  `Milestone` check would fail one without only after all the job's work. Left out, it's off.
 - `job.cs next` doesn't skip an issue for the paths it names: intake judges them, accepting protected files only
   from an author with write access and writing them to `intake.json` as `protectedFiles`. `job.cs move <issue> spec`
   checks that again on a Workshop job whose `intake.json` lists any: it asks GitHub for the issue author's permission

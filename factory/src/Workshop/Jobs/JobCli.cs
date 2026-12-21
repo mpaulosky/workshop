@@ -156,7 +156,8 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		return Lines(queue.Select(entry =>
 		{
 			QueuedIssue issue = entry.Issue;
-			string status = entry.Job?.Stage.ToString() ?? (issue.IsBlocked ? "blocked" : "waiting");
+			string status = entry.Job?.Stage.ToString()
+				?? (issue.IsBlocked ? "blocked" : entry.NeedsMilestone ? "no milestone" : "waiting");
 			return string.Create(CultureInfo.InvariantCulture, $"{issue.Number}\t{status}\t{issue.Title}");
 		}));
 	}

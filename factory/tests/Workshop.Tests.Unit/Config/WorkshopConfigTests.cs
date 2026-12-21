@@ -41,6 +41,34 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value!.GateRules.Should().Be(new GateSettings(MaxLineWidth: 0));
 	}
 
+	// Where releases don't go by milestone, an issue without one is as ready as any other.
+	[Fact]
+	public void Load_NoQueueSettings_RequiresNoMilestone()
+	{
+		// Arrange
+		string path = Write(ValidJson);
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.QueueRules.RequireMilestone.Should().BeFalse();
+	}
+
+	[Fact]
+	public void Load_QueueSettings_ReadsRequireMilestone()
+	{
+		// Arrange
+		string path = Write(ValidJson.Replace(
+			"\"browser\":", "\"queue\": { \"requireMilestone\": true },\n\t\"browser\":", StringComparison.Ordinal));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.QueueRules.RequireMilestone.Should().BeTrue();
+	}
+
 	[Fact]
 	public void Load_NegativeMaxLineWidth_FailsWithConfigInvalid()
 	{

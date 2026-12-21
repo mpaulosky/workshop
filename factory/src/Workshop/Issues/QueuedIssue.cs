@@ -19,8 +19,9 @@ namespace Workshop.Issues;
 ///   The names of every label it carries, as GitHub listed them with it, so <c>next</c> can skip an issue that carries
 ///   one of <c>labels.exclusive</c> without listing that label's issues too.
 /// </param>
+/// <param name="HasMilestone">Whether it has a milestone, which its job's pull request takes.</param>
 public sealed record QueuedIssue(
-	int Number, string Title, bool IsBlocked = false, IReadOnlyList<string>? Labels = null)
+	int Number, string Title, bool IsBlocked = false, IReadOnlyList<string>? Labels = null, bool HasMilestone = true)
 {
 	/// <summary>Whether it carries any of <paramref name="labels" />, in any case, as GitHub matches label names.</summary>
 	/// <param name="labels">The labels to look for.</param>

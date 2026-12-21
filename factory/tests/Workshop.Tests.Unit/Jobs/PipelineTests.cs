@@ -989,6 +989,96 @@ public sealed class PipelineTests : IDisposable
 		next.Message.Should().NotContain("skipped");
 	}
 
+	// Where releases go by milestone, a pull request without one fails the Milestone check after all the job's work, and
+	// the pull request takes its issue's: so an issue without one waits until a person gives it one.
+	[Fact]
+	public async Task NextAsync_MilestoneRequiredAndOldestHasNone_StartsTheNextOne()
+	{
+		// Arrange
+		Pipeline sut = new(
+			_jobs, s_config with { Queue = new QueueSettings(RequireMilestone: true) }, _issues,
+			Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		Queue(new QueuedIssue(7, "Fix sign-out", HasMilestone: false), new QueuedIssue(12, "Add User search"));
+
+		// Act
+		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.Value.Should().BeEquivalentTo(new { Issue = 12 });
+		await _issues.DidNotReceive().AddLabelAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task NextAsync_MilestoneRequiredAndNoIssueHasOne_SaysHowManyWaitForOne()
+	{
+		// Arrange
+		Pipeline sut = new(
+			_jobs, s_config with { Queue = new QueueSettings(RequireMilestone: true) }, _issues,
+			Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		Queue(
+			new QueuedIssue(7, "Fix sign-out", HasMilestone: false),
+			new QueuedIssue(12, "Add User search", HasMilestone: false));
+
+		// Act
+		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Empty");
+		next.Message.Should().Contain("2 waiting for a milestone");
+	}
+
+	[Fact]
+	public async Task NextAsync_MilestoneRequiredAndABlockedIssueHasNone_CountsItAsBlocked()
+	{
+		// Arrange
+		Pipeline sut = new(
+			_jobs, s_config with { Queue = new QueueSettings(RequireMilestone: true) }, _issues,
+			Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		Queue(
+			new QueuedIssue(7, "Fix sign-out", IsBlocked: true, HasMilestone: false),
+			new QueuedIssue(12, "Add User search", HasMilestone: false));
+
+		// Act
+		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Empty");
+		next.Message.Should().Contain("1 blocked").And.Contain("1 waiting for a milestone");
+	}
+
+	[Fact]
+	public async Task NextAsync_MilestoneNotRequired_StartsAnIssueWithoutOne()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out", HasMilestone: false));
+
+		// Act
+		Outcome<Job> next = await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.Value.Should().BeEquivalentTo(new { Issue = 7 });
+	}
+
+	[Fact]
+	public async Task QueueAsync_MilestoneRequired_MarksEachIssueWithoutOne()
+	{
+		// Arrange
+		Pipeline sut = new(
+			_jobs, s_config with { Queue = new QueueSettings(RequireMilestone: true) }, _issues,
+			Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		QueuedIssue fix = new(7, "Fix sign-out", HasMilestone: false);
+		QueuedIssue search = new(12, "Add User search");
+		Queue(fix, search);
+
+		// Act
+		Outcome<IReadOnlyList<QueueEntry>> queue = await sut.QueueAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		queue.Value.Should().BeEquivalentTo(
+			[new QueueEntry(fix, null, NeedsMilestone: true), new QueueEntry(search, null)],
+			options => options.WithStrictOrdering());
+	}
+
 	// Intake decides on an issue that names a protected path: a trusted author's goes on with its protectedFiles.
 	[Fact]
 	public async Task NextAsync_OldestIssueNamesAProtectedPath_StartsIt()

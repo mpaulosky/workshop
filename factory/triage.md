@@ -31,7 +31,8 @@ Followed by `/triage` and by the Workshop when it files an issue.
   is labelled `manual-run`: a person writes it, on a branch as `README.md` says under changing the Workshop, or with
   `/workshop manual <n>`.
 - **Milestone:** this repository releases by milestone, so give a `workshop` issue the open release milestone: its pull
-  request takes the issue's, and the `Milestone` check fails one without.
+  request takes the issue's, and the `Milestone` check fails one without. `job.cs next` leaves one without in the queue
+  (`queue.requireMilestone`).
 - **Tracking issues** take no state label: `manual-run` would have a person build one with `/workshop manual <n>`.
 
 ## Commands
