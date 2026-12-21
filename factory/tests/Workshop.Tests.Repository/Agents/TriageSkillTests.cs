@@ -6,6 +6,7 @@
 // Solution Name : Workshop
 // Project Name :  Workshop.Tests.Repository
 // =============================================
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Workshop.Tests.Repository.Agents;
@@ -70,6 +71,73 @@ public sealed class TriageSkillTests
 
 		// Assert
 		rules.Should().Contain("dependencies/blocked_by").And.Contain("protectedPaths").And.Contain("manual-run");
+	}
+
+	// The skill is the same bytes in every repository, so it takes the Project from the config, and a repository that
+	// names none skips the step. A closed issue has no work left to track.
+	[Fact]
+	public void Apply_TriagedIssue_IsAddedToTheProjectTheConfigNames()
+	{
+		// Arrange
+
+		// Act
+		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+
+		// Assert
+		string apply = SkillText.Between(skill, "## 4. Apply", "Report what changed");
+		apply.Should()
+			.Contain("`project` in `factory/config.json`")
+			.And.Contain("gh project item-add <number> --owner <owner> --url <issue url>")
+			.And.Contain("every issue you applied an outcome to, except one you closed")
+			.And.Contain("With no `project`, skip this")
+			.And.Contain("unless `owner` is a plain GitHub login (letters, digits and single hyphens) and `number` a")
+			.And.Contain("change every Project the account can reach, not only this one");
+		skill.Should().NotContain("mpaulosky");
+	}
+
+	// The Workshop files issues by these commands too, so its follow-ups reach the Project as triaged issues do. A
+	// repository whose config names no Project, or that was seeded before this rule, has nothing to add them to.
+	[Fact]
+	public void Commands_FilingAnIssue_AddsItToTheConfiguredProject()
+	{
+		// Arrange
+		string root = RepositoryRoot.Find();
+		string config = Path.Combine(root, "factory", "config.json");
+		Assert.SkipUnless(
+			File.Exists(config) && NamesAProject(config),
+			"factory/triage.md is a target's own, and only one whose factory/config.json names a project adds to it.");
+
+		// Act
+		string rules = Regex.Replace(File.ReadAllText(Path.Combine(root, "factory", "triage.md")), @"\s+", " ");
+
+		// Assert
+		rules[rules.IndexOf("## Commands", StringComparison.Ordinal)..].Should()
+			.Contain("gh project item-add <number> --owner <owner> --url <issue url>")
+			.And.Contain("`project` in `factory/config.json`");
+	}
+
+	// Only the config's own top-level key counts: browser.preview.project names a .NET project, not a GitHub one.
+	private static bool NamesAProject(string config)
+	{
+		using JsonDocument document = JsonDocument.Parse(File.ReadAllText(config));
+		return document.RootElement.TryGetProperty("project", out _);
+	}
+
+	// A repository applied from now on starts from the seed's rules, so its filed issues reach its Project too.
+	[Fact]
+	public void Commands_SeededRules_AddAFiledIssueToTheConfiguredProject()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "seed", "factory", "triage.md");
+		Assert.SkipUnless(File.Exists(path), "Only the Workshop's own checkout holds the seed.");
+
+		// Act
+		string rules = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		rules[rules.IndexOf("## Commands", StringComparison.Ordinal)..].Should()
+			.Contain("gh project item-add <number> --owner <owner> --url <issue url>")
+			.And.Contain("`project` in `factory/config.json`");
 	}
 
 	// Both skills file issues, so both follow the one set of rules.
