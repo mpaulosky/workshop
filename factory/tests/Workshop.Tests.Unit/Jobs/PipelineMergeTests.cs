@@ -38,6 +38,8 @@ public sealed class PipelineMergeTests : IDisposable
 			.Returns(call => Outcome<JobCost>.Ok(new JobCost(call.Arg<int>(), 0m, [], [])));
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
 		_pulls.GetBranchHeadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(Head));
 		_pulls.MarkReadyAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -417,6 +419,113 @@ public sealed class PipelineMergeTests : IDisposable
 		await _pulls.DidNotReceive().ListCheckRunsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
 		await _pulls.DidNotReceive().SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+	}
+
+	[Fact]
+	public async Task MergeAsync_GreenChecks_CommentsTheMergeOnTheIssue()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+
+		// Act
+		await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		await _issues.Received(1).CommentAsync(
+			42, "Workshop: Approve → Merged, Round 1: PR #7.", Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task MergeAsync_WhenTheCommentIsPosted_TheJobIsAlreadyMerged()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		string? saved = null;
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				Outcome<Job> read = _jobs.For(42).ReadJob();
+				saved = read.Value?.Stage.ToString() ?? read.ErrorCode;
+				return Outcome<bool>.Ok(true);
+			});
+
+		// Act
+		await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		saved.Should().Be("Merged");
+	}
+
+	[Fact]
+	public async Task MergeAsync_WhenTheCommentFails_StillMergesAndWarns()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().BeNull();
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		merged.Value!.Warning.Should().BeNull();
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		await _costs.Received(1).WriteAsync(42, Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+		_pipeline.CommentWarning.Should()
+			.Be("Job 42 is at Merged, but its issue wasn't commented: GitHub.Failed: HTTP 502");
+	}
+
+	[Theory]
+	[InlineData(false, "Job.IllegalMove")]
+	[InlineData(true, "GitHub.Failed")]
+	public async Task MergeAsync_Refused_CommentsNothing(bool approved, string errorCode)
+	{
+		// Arrange
+		if (approved)
+		{
+			AtApprove();
+			Green();
+			_pulls.SquashMergeAsync(7, Head, Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 409"));
+		}
+		else
+		{
+			Save(new Job(42, "Add User search", JobStage.Review, 1, []));
+		}
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be(errorCode);
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task CommentWarning_AfterAFailedMergeCommentThenARefusedMerge_IsCleared()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		string? afterTheMerge = _pipeline.CommentWarning;
+
+		// Act
+		Outcome<MergeResult> refused = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		afterTheMerge.Should().Be("Job 42 is at Merged, but its issue wasn't commented: GitHub.Failed: HTTP 502");
+		refused.ErrorCode.Should().Be("Job.IllegalMove");
+		_pipeline.CommentWarning.Should().BeNull();
 	}
 
 	public static TheoryData<CheckRun[], string> UnmergeableChecks()

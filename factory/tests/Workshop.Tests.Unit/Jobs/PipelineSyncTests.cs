@@ -38,6 +38,8 @@ public sealed class PipelineSyncTests : IDisposable
 			.Returns(call => Outcome<JobCost>.Ok(new JobCost(call.Arg<int>(), 0m, [], [])));
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
 		Open();
 		Merged();
 	}
@@ -205,6 +207,118 @@ public sealed class PipelineSyncTests : IDisposable
 		// Assert
 		synced.ErrorCode.Should().Be("GitHub.Failed");
 		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Escalated);
+	}
+
+	[Theory]
+	[InlineData(JobStage.Escalated, "Workshop: Escalated → Merged, Round 1: PR #7.")]
+	[InlineData(JobStage.Approve, "Workshop: Approve → Merged, Round 1: PR #7.")]
+	[InlineData(JobStage.Review, "Workshop: Review → Merged, Round 1: PR #7.")]
+	public async Task SyncAsync_JobWhosePullRequestWasMerged_CommentsItsEndOnTheIssue(JobStage stage, string body)
+	{
+		// Arrange
+		At(stage);
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+
+		// Act
+		await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		await _issues.Received(1).CommentAsync(42, body, Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task SyncAsync_WhenTheCommentIsPosted_TheJobIsAlreadyMerged()
+	{
+		// Arrange
+		At(JobStage.Approve);
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		string? saved = null;
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				Outcome<Job> read = _jobs.For(42).ReadJob();
+				saved = read.Value?.Stage.ToString() ?? read.ErrorCode;
+				return Outcome<bool>.Ok(true);
+			});
+
+		// Act
+		await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		saved.Should().Be("Merged");
+	}
+
+	[Fact]
+	public async Task SyncAsync_ThatStopsPartWay_CommentsOnlyTheJobsItEnded()
+	{
+		// Arrange
+		JobEvent[] history = [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)];
+		Save(new Job(7, "Fix sign-out", JobStage.Escalated, 1, history));
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, history));
+		Merged(
+			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
+			new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+		_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.ErrorCode.Should().Be("GitHub.Failed");
+		await _issues.Received(1).CommentAsync(
+			7, "Workshop: Escalated → Merged, Round 1: PR #8.", Arg.Any<CancellationToken>());
+		await _issues.DidNotReceive().CommentAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task SyncAsync_WhenCommentsFail_EndsEveryJobAndKeepsEveryWarning()
+	{
+		// Arrange
+		JobEvent[] history = [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)];
+		Save(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
+		Save(new Job(42, "Sign out", JobStage.Approve, 1, history));
+		Merged(
+			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
+			new MergedPull(9, "fix/42-sign-out", s_started.AddHours(1)));
+		_issues.CommentAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		_issues.CommentAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 503"));
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.ErrorCode.Should().BeNull();
+		synced.Ended.Should().HaveCount(2).And.OnlyContain(ended => ended.Warning == null);
+		_jobs.For(7).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		await _issues.ReceivedWithAnyArgs(2).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+		_pipeline.CommentWarning.Should().Be(
+			"Job 7 is at Merged, but its issue wasn't commented: GitHub.Failed: HTTP 502"
+			+ Environment.NewLine
+			+ "Job 42 is at Merged, but its issue wasn't commented: GitHub.Failed: HTTP 503");
+	}
+
+	[Fact]
+	public async Task CommentWarning_AfterAFailedSyncCommentThenASyncWithNothingToEnd_IsCleared()
+	{
+		// Arrange
+		At(JobStage.Approve);
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+		string? afterTheSync = _pipeline.CommentWarning;
+
+		// Act
+		await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		afterTheSync.Should().Be("Job 42 is at Merged, but its issue wasn't commented: GitHub.Failed: HTTP 502");
+		_pipeline.CommentWarning.Should().BeNull();
 	}
 
 	private void At(JobStage stage)

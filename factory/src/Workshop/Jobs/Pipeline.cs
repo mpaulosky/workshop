@@ -68,8 +68,8 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 /// <param name="folders">Where the jobs are kept.</param>
 /// <param name="config">The Workshop's settings.</param>
 /// <param name="issues">
-///   The repository's issues: the queue, the jobs' labels, the comment each start and move leaves on a job's issue,
-///   and an issue's author and their permission on the repository.
+///   The repository's issues: the queue, the jobs' labels, the comment each start, move, merge and synced merge
+///   leaves on a job's issue, and an issue's author and their permission on the repository.
 /// </param>
 /// <param name="pulls">The repository's pull requests, for merging and syncing.</param>
 /// <param name="time">The clock for the history.</param>
@@ -102,9 +102,10 @@ public sealed class Pipeline(
 		[TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)];
 
 	/// <summary>
-	///   Gets the warning the last <see cref="StartAsync" />, <see cref="NextAsync" /> or <see cref="MoveAsync" /> left:
-	///   the job is where the call put it, but GitHub refused the comment on its issue. It's
-	///   <see langword="null" /> when the comment was posted, or the call started or moved nothing.
+	///   Gets the warning the last <see cref="StartAsync" />, <see cref="NextAsync" />, <see cref="MoveAsync" />,
+	///   <see cref="MergeAsync" /> or <see cref="SyncAsync" /> left: the job is where the call put it, but GitHub refused
+	///   the comment on its issue. A sync leaves one line for each job it ended whose comment was refused, in issue
+	///   order. It's <see langword="null" /> when every comment was posted, or the call started, moved or ended nothing.
 	/// </summary>
 	public string? CommentWarning { get; private set; }
 
@@ -501,7 +502,9 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Squash-merges an approved job's one open pull request, pinned to its branch's head and only once every check run
-	///   on it finished green, then moves the job to Merged and clears its label.
+	///   on it finished green, then moves the job to Merged and clears its label. Once the job is saved, it says so in a
+	///   comment on the issue, naming the pull request; a comment GitHub refuses leaves the job merged, with
+	///   <see cref="CommentWarning" /> set.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
@@ -512,6 +515,7 @@ public sealed class Pipeline(
 	/// </returns>
 	public async Task<Outcome<MergeResult>> MergeAsync(int issue, CancellationToken cancellationToken)
 	{
+		CommentWarning = null;
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
 		if (loaded.Value is not Job job)
 		{
@@ -550,6 +554,7 @@ public sealed class Pipeline(
 		// The move was checked above, before anything reached GitHub.
 		Job done = job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), note).Value!;
 		Save(done);
+		await CommentAsync(done, MergedComment(job, done, pull.Number), cancellationToken).ConfigureAwait(false);
 
 		// The pull request is merged whatever happens to the label, so a failure here is only reported.
 		Outcome<bool> cleared = await issues.RemoveLabelAsync(issue, config.Labels.InProgress, cancellationToken)
@@ -704,7 +709,9 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Ends each active job whose pull request a person merged on GitHub: one on the job's branch, merged after the job
-	///   started, with none still open on it.
+	///   started, with none still open on it. Once such a job is saved, it says so in a comment on the issue, naming the
+	///   pull request; a comment GitHub refuses leaves the job ended, with its warning added to
+	///   <see cref="CommentWarning" />.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>
@@ -713,6 +720,8 @@ public sealed class Pipeline(
 	/// </returns>
 	public async Task<SyncResult> SyncAsync(CancellationToken cancellationToken)
 	{
+		CommentWarning = null;
+
 		// A job with no history is still at intake and has no branch.
 		List<Job> waiting = [.. folders.ListJobs().Where(job => job.IsActive && job.History.Count > 0)];
 		List<EndedJob> ended = [];
@@ -754,6 +763,7 @@ public sealed class Pipeline(
 			string note = string.Create(CultureInfo.InvariantCulture, $"PR #{done.Number} was merged outside job.cs");
 			Job recorded = job.RecordMerge(time.GetUtcNow(), note);
 			Save(recorded);
+			await CommentAsync(recorded, MergedComment(job, recorded, done.Number), cancellationToken).ConfigureAwait(false);
 			string? costWarning = await WriteCostAsync(job.Issue, cancellationToken).ConfigureAwait(false);
 			ended.Add(new EndedJob(recorded, done.Number, costWarning));
 		}
@@ -959,11 +969,21 @@ public sealed class Pipeline(
 		Outcome<bool> commented = await issues.CommentAsync(job.Issue, body, cancellationToken).ConfigureAwait(false);
 		if (commented.ErrorCode is not null)
 		{
-			CommentWarning = string.Create(
-				CultureInfo.InvariantCulture,
-				$"Job {job.Issue} is at {job.Stage}, but its issue wasn't commented: "
-				+ $"{commented.ErrorCode}: {commented.Message}");
+			// A sync comments each job it ends, so a warning joins the earlier ones of the same call.
+			CommentWarning = Join(
+				CommentWarning,
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"Job {job.Issue} is at {job.Stage}, but its issue wasn't commented: "
+					+ $"{commented.ErrorCode}: {commented.Message}"));
 		}
+	}
+
+	// Only the stages, the round and the pull request's number: with no code span, GitHub links `#<pr>`.
+	private static string MergedComment(Job from, Job to, int pullRequest)
+	{
+		return string.Create(
+			CultureInfo.InvariantCulture, $"Workshop: {from.Stage} → {to.Stage}, Round {to.Round}: PR #{pullRequest}.");
 	}
 
 	private static string StartComment(Job job)
