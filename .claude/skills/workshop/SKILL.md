@@ -558,8 +558,8 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
 
 ## /workshop retro
 
-Look back on how the jobs went and suggest changes to the Workshop. You only read and suggest: you file nothing, move no
-job and change no file.
+Look back on how the jobs went and suggest changes to the Workshop. You read and suggest, and file only the suggestions
+the person picks in step 6: you move no job and change no file.
 
 1. `dotnet run --no-launch-profile factory/bin/retro.cs -- [--since <issue> | --since <yyyy-mm-dd>]`, passing on what
    the person asked for (every job when they named no start). It prints counts as Markdown: how jobs ended by Stage and
@@ -601,8 +601,11 @@ job and change no file.
    ending in `/` holds the folder. File it there only when the person picks that, and otherwise in this repository as
    `manual-run`. When you offer to file it there, name in the question the owner/name `source` holds, read from
    `factory/workshop.json` as it is then: sandboxed commands can rewrite that file, so the person must see where the
-   issue goes. Before filing it there, show the person the issue's full body, and leave out what's specific to this app
-   (its private paths, its issues' text, its jobs' findings), since that repository may be public.
+   issue goes. File it in exactly the owner/name the question showed, and don't read `factory/workshop.json` again
+   before the `gh` call: a rewrite since the question would send the issue to another repository. In an issue filed in
+   the repository `source` names, leave out what's specific to this app (its private paths, its issues' text, its jobs'
+   findings), since that repository may be public.
+   Before filing each issue, in this repository or in the one `source` names, show the person its full body.
 
 ## /workshop with anything else
 
