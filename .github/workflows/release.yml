@@ -500,6 +500,43 @@ jobs:
           echo "Already released: ${ALREADY_RELEASED}"
           echo "Tag: ${TAG}"
 
+  # With the milestone cadence, a pull request needs a milestone (milestone.yml), so once a milestone's close has
+  # released, the next patch milestone opens and one is always there to take. Named from the newest Release's tag, not
+  # from a milestone's title, which nothing parses. A person renames it for a minor or major Release, and closes it:
+  # this never closes one. Its own job, so only its token may write issues.
+  next-milestone:
+    needs: release
+    if: needs.release.result == 'success' && github.event_name == 'milestone' && vars.RELEASE_CADENCE == 'milestone'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open the next milestone
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if ! LATEST=$(gh api "repos/${REPOSITORY}/releases/latest" --jq .tag_name) || [[ -z "$LATEST" ]]; then
+            echo "No Release's tag could be read, so no milestone was opened." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ ! "$LATEST" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            # %q keeps a tag's own markup or line breaks out of the summary.
+            printf "The newest Release's tag, %s, isn't a version, so no milestone was opened.\n" \
+              "$(printf '%q' "$LATEST")" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          NEXT="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+          # Open or closed, with or without an older "Release " before it, in any case: GitHub refuses a title twice,
+          # and a closed one means the version is spoken for.
+          TITLES=$(gh api --paginate "repos/${REPOSITORY}/milestones?state=all&per_page=100" --jq '.[].title')
+          if grep -qixE "(release )?${NEXT//./\\.}" <<< "$TITLES"; then
+            echo "The milestone ${NEXT} already exists, so none was opened." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api -X POST "repos/${REPOSITORY}/milestones" -f title="$NEXT" > /dev/null
+          echo "Opened the milestone ${NEXT} for the next Release." >> "$GITHUB_STEP_SUMMARY"
+
   # One blog PR per run, not one per released PR. Each would start from main
   # and rewrite the same README and blog tables, so after the first merged the
   # rest would conflict. This job writes a post for every Release that main

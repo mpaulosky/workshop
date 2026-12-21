@@ -410,11 +410,13 @@ title: closing an empty milestone publishes nothing, so the next can be named a 
 milestone's title names a version other than its tag. Its one blog post lists them and gathers their Merge Danger under
 "Before you reapply", so a repository reads what its reapply needs in one place, and a change that needs a target's
 config ships when the milestone closes, not on its own merge. The `Milestone` check fails on a person's pull request
-with no milestone, and a run of `release.yml` by hand still releases at once, for a hotfix. A job's pull request takes
-its issue's milestone, so such a repository sets `queue.requireMilestone` in `factory/config.json`, and `job.cs next`
-leaves an issue without one in the queue until a person gives it one. The check is its own workflow, `milestone.yml`,
-rerun when the milestone or title changes, so CI runs once per push: opening a pull request with its milestone would
-otherwise start CI twice, and the run the other cancelled could stand as its check.
+with no milestone, and a run of `release.yml` by hand still releases at once, for a hotfix. Once a milestone's close has
+released, the `next-milestone` job opens the next patch milestone, named from the newest Release's tag (`v0.3.12` opens
+`v0.3.13`), unless one by that name exists; a person renames it for a bigger bump, and closes it. A job's pull request
+takes its issue's milestone, so such a repository sets `queue.requireMilestone` in `factory/config.json`, and `job.cs
+next` leaves an issue without one in the queue until a person gives it one. The check is its own workflow,
+`milestone.yml`, rerun when the milestone or title changes, so CI runs once per push: opening a pull request with its
+milestone would otherwise start CI twice, and the run the other cancelled could stand as its check.
 
 1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
    Intake and Spec as for any job. Starting it labels the issue `workshop:in-progress` beside `manual-run`. The
