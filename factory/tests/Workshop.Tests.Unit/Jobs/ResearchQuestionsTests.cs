@@ -18,7 +18,21 @@ namespace Workshop.Tests.Unit.Jobs;
 // names, saved from the typed records and never as the text that came in.
 public sealed class ResearchQuestionsTests
 {
-	private static readonly HashSet<string> s_packages = new(StringComparer.Ordinal) { "FluentAssertions", "xunit.v3" };
+	// The longest name a package may have.
+	private static readonly string s_longestPackage = new('p', 214);
+
+	// The last four are names a planted dependency file could add: none is a package's name, so none may pass.
+	private static readonly HashSet<string> s_packages = new(StringComparer.Ordinal)
+	{
+		"FluentAssertions",
+		"xunit.v3",
+		"@scope/pkg_name-2.x",
+		s_longestPackage,
+		new string('p', 215),
+		"Fluent Assertions",
+		"Fluent\u00e9",
+		"Fluent:Assertions",
+	};
 
 	[Fact]
 	public void Read_FiveWellFormedQuestions_AcceptsThemInOrder()
@@ -28,10 +42,10 @@ public sealed class ResearchQuestionsTests
 		string json = $$"""
 			{ "questions": [
 			  { "package": "FluentAssertions", "version": "8.11.0", "question": "Does BeEquivalentTo compare order?" },
-			  { "package": "xunit.v3", "version": "3.2.2", "question": "How is a Theory row skipped?" },
+			  { "package": "@scope/pkg_name-2.x", "version": "3.2.2", "question": "How is a Theory row skipped?" },
 			  { "package": "FluentAssertions", "version": "^8.0.0-rc.1+build", "question": "{{longest}}" },
-			  { "package": "xunit.v3", "version": "3.*", "question": "What does TestContext.Current hold?" },
-			  { "package": "FluentAssertions", "version": "~8", "question": "Is Should() on a null string allowed?" }
+			  { "package": "{{s_longestPackage}}", "version": "3.*", "question": "What does TestContext.Current hold?" },
+			  { "package": "FluentAssertions", "version": "~8", "question": "Is System.Text.Json 8.0.5 or e.g. v3.1 used?" }
 			] }
 			""";
 
@@ -42,10 +56,10 @@ public sealed class ResearchQuestionsTests
 		read.ErrorCode.Should().BeNull(read.Message);
 		read.Value!.Questions.Should().Equal(
 			new ResearchQuestion("FluentAssertions", "8.11.0", "Does BeEquivalentTo compare order?"),
-			new ResearchQuestion("xunit.v3", "3.2.2", "How is a Theory row skipped?"),
+			new ResearchQuestion("@scope/pkg_name-2.x", "3.2.2", "How is a Theory row skipped?"),
 			new ResearchQuestion("FluentAssertions", "^8.0.0-rc.1+build", new string('q', 200)),
-			new ResearchQuestion("xunit.v3", "3.*", "What does TestContext.Current hold?"),
-			new ResearchQuestion("FluentAssertions", "~8", "Is Should() on a null string allowed?"));
+			new ResearchQuestion(new string('p', 214), "3.*", "What does TestContext.Current hold?"),
+			new ResearchQuestion("FluentAssertions", "~8", "Is System.Text.Json 8.0.5 or e.g. v3.1 used?"));
 	}
 
 	[Fact]
@@ -130,6 +144,27 @@ public sealed class ResearchQuestionsTests
 			{ Set(Question(version: "")), "Research.MalformedQuestion" },
 			{ Set(Question(version: "8.11.0;x")), "Research.MalformedQuestion" },
 			{ Set(Question(version: new string('1', 33))), "Research.MalformedQuestion" },
+
+			// Each of these names is in the set, as a planted dependency file would put it there.
+			{ Set(Question(package: new string('p', 215))), "Research.MalformedQuestion" },
+			{ Set(Question(package: "Fluent Assertions")), "Research.MalformedQuestion" },
+			{ Set(Question(package: "Fluent\\u00e9")), "Research.MalformedQuestion" },
+			{ Set(Question(package: "Fluent:Assertions")), "Research.MalformedQuestion" },
+			{ Set(Question(package: "")), "Research.MalformedQuestion" },
+
+			// An address in a question is somewhere for the researcher to go, and a place to carry text to.
+			{ Set(Question(question: "What does https://example.com/a say?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "What does HTTPS://EXAMPLE.COM say?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "Is it at ://x?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "What does www.example say?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "What does WWW.Example say?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "What does example.com say?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "What does Sub.Example.com say?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "Is it at example.com.")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "What does Example.Com/path say?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "What does Example.Com:8080 say?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "What does 203.0.113.7 say?")), "Research.QuestionHoldsAddress" },
+			{ Set(Question(question: "Does (my-host.example.io) answer?")), "Research.QuestionHoldsAddress" },
 		};
 	}
 
@@ -149,6 +184,11 @@ public sealed class ResearchQuestionsTests
 		Write(root, "obj/x.csproj", Project("Planted.Obj"));
 		Write(root, "node_modules/x/package.json", """{ "dependencies": { "planted-module": "1.0.0" } }""");
 		Write(root, ".claude/worktrees/w/x.csproj", Project("Planted.Claude"));
+		Write(root, "factory/jobs/9/x.csproj", Project("Planted.Job"));
+		Write(root, "factory/jobs/9/package.json", """{ "dependencies": { "planted-job-module": "1.0.0" } }""");
+		Write(
+			root, "factory/jobs/Directory.Packages.props",
+			"""<Project><ItemGroup><PackageVersion Include="Planted.JobsFolder" /></ItemGroup></Project>""");
 		Write(root, "broken/Broken.csproj", "<Project><ItemGroup><PackageReference Include=\"Planted.Broken\" /> not XML");
 
 		// Act

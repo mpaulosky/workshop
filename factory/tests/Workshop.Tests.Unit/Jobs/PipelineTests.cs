@@ -1336,9 +1336,7 @@ public sealed class PipelineTests : IDisposable
 	public void SaveResearch_Questions_SavesOnlyAPassingSetInTheJobsFolder()
 	{
 		// Arrange
-		File.WriteAllText(
-			Path.Combine(_folder.Path, "Directory.Packages.props"),
-			"""<Project><ItemGroup><PackageVersion Include="FluentAssertions" Version="8.11.0" /></ItemGroup></Project>""");
+		DependOnFluentAssertions();
 		Save(new Job(42, "Add User search", JobStage.Spec, 0, []));
 		Save(new Job(43, "Add User sort", JobStage.Spec, 0, []));
 		const string Passing = """
@@ -1373,9 +1371,7 @@ public sealed class PipelineTests : IDisposable
 	public void SaveResearch_NoSuchJob_FailsWithJobNotFoundAndWritesNothing()
 	{
 		// Arrange
-		File.WriteAllText(
-			Path.Combine(_folder.Path, "Directory.Packages.props"),
-			"""<Project><ItemGroup><PackageVersion Include="FluentAssertions" Version="8.11.0" /></ItemGroup></Project>""");
+		DependOnFluentAssertions();
 		const string Questions = """
 			{ "questions": [ { "package": "FluentAssertions", "version": "8.11.0", "question": "Does it compare order?" } ] }
 			""";
@@ -1387,6 +1383,14 @@ public sealed class PipelineTests : IDisposable
 		outcome.ErrorCode.Should().Be("Job.NotFound");
 		outcome.Value.Should().BeNull();
 		Directory.Exists(Path.Combine(_folder.Path, "factory", "jobs", "42")).Should().BeFalse();
+	}
+
+	// Gives the repository the one dependency file the research questions are checked against.
+	private void DependOnFluentAssertions()
+	{
+		File.WriteAllText(
+			Path.Combine(_folder.Path, "Directory.Packages.props"),
+			"""<Project><ItemGroup><PackageVersion Include="FluentAssertions" Version="8.11.0" /></ItemGroup></Project>""");
 	}
 
 	// Starts issue 42's job with `new` or `next`, or moves it from Intake to Spec.
