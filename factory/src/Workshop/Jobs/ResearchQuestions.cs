@@ -37,6 +37,7 @@ public static class ResearchQuestions
 	private const int MaxQuestions = 5;
 	private const int MaxQuestionLength = 200;
 	private const int MaxVersionLength = 32;
+	private const int MaxPackageLength = 214;
 	private const string Unparseable = "Research.Unparseable";
 	private const string Malformed = "Research.MalformedQuestion";
 
@@ -44,19 +45,23 @@ public static class ResearchQuestions
 
 	private static readonly string[] s_skippedFolders = [".git", ".worktrees", ".claude", "node_modules", "bin", "obj"];
 
+	// The jobs folder, under the repository's root: agents write it and git ignores it.
+	private static readonly string s_jobsFolder = Path.Combine("factory", "jobs");
+
 	private static readonly string[] s_dependencyKeys =
 		["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
 
 	/// <summary>
 	///   Reads a set of questions: one JSON object with a <c>questions</c> array of at most 5, each a <c>package</c>,
-	///   a <c>version</c> and a one-line <c>question</c> of at most 200 characters. Any other field is dropped.
+	///   a <c>version</c> and a one-line <c>question</c> of at most 200 characters that holds no address. Any other
+	///   field is dropped.
 	/// </summary>
 	/// <param name="json">The whole text, which must be the one JSON object.</param>
 	/// <param name="packages">The packages this repository depends on, from <see cref="Packages" />.</param>
 	/// <returns>
 	///   The questions, or <c>Research.Unparseable</c>, <c>Research.TooMany</c>, <c>Research.MalformedQuestion</c>,
-	///   <c>Research.QuestionTooLong</c>, <c>Research.QuestionNotOneLine</c> or <c>Research.UnknownPackage</c>. A refusal
-	///   names a question by its place, never by its text.
+	///   <c>Research.QuestionTooLong</c>, <c>Research.QuestionNotOneLine</c>, <c>Research.QuestionHoldsAddress</c> or
+	///   <c>Research.UnknownPackage</c>. A refusal names a question by its place, never by its text.
 	/// </returns>
 	public static Outcome<ResearchQuestionSet> Read(string json, IReadOnlySet<string> packages)
 	{
@@ -99,6 +104,15 @@ public static class ResearchQuestions
 						Place(place, "needs a package, a question and a version of 1 to 32 letters, digits and . - + ^ ~ *."));
 				}
 
+				// The dependency files are checked for the name, not for what a name may be: without this bound, a planted
+				// file could make any text of any length a package.
+				if (!IsPackageName(package))
+				{
+					return Fail(
+						Malformed,
+						Place(place, $"needs a package of 1 to {MaxPackageLength} letters, digits and . - _ @ /."));
+				}
+
 				if (question.Length > MaxQuestionLength)
 				{
 					return Fail("Research.QuestionTooLong", Place(place, $"is over {MaxQuestionLength} characters."));
@@ -107,6 +121,13 @@ public static class ResearchQuestions
 				if (question.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029'))
 				{
 					return Fail("Research.QuestionNotOneLine", Place(place, "holds a line break or a control character."));
+				}
+
+				if (HoldsAddress(question))
+				{
+					return Fail(
+						"Research.QuestionHoldsAddress",
+						Place(place, "holds an address: a URL, a host name or a file's name."));
 				}
 
 				if (!packages.Contains(package))
@@ -140,8 +161,8 @@ public static class ResearchQuestions
 	///   Gathers the names of the packages the repository depends on: each <c>Directory.Packages.props</c>'s
 	///   <c>PackageVersion</c>, each <c>*.csproj</c>'s <c>PackageReference</c>, and each <c>package.json</c>'s
 	///   dependencies of any kind. Folders named <c>.git</c>, <c>.worktrees</c>, <c>.claude</c>, <c>node_modules</c>,
-	///   <c>bin</c> or <c>obj</c> aren't read, so a job's worktree or a build's output never adds a name, and a file
-	///   that can't be read or parsed adds none.
+	///   <c>bin</c> or <c>obj</c> aren't read, nor is the jobs folder (<c>factory/jobs</c>), so a job's worktree or
+	///   files, or a build's output, never adds a name, and a file that can't be read or parsed adds none.
 	/// </summary>
 	/// <param name="repositoryRoot">The main checkout.</param>
 	/// <returns>The names, compared ordinally.</returns>
@@ -163,6 +184,7 @@ public static class ResearchQuestions
 				{
 					// A link could lead back up the tree, or out of the repository.
 					if (!s_skippedFolders.Contains(Path.GetFileName(child), StringComparer.Ordinal)
+						&& Path.GetRelativePath(repositoryRoot, child) != s_jobsFolder
 						&& new DirectoryInfo(child).LinkTarget is null)
 					{
 						folders.Push(child);
@@ -251,6 +273,78 @@ public static class ResearchQuestions
 	{
 		return version.Length is >= 1 and <= MaxVersionLength
 			&& version.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+' or '^' or '~' or '*');
+	}
+
+	private static bool IsPackageName(string package)
+	{
+		return package.Length is >= 1 and <= MaxPackageLength
+			&& package.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or '@' or '/');
+	}
+
+	// Whether a question holds somewhere to go: a scheme, a www name, or a run of dotted names that reads as a host.
+	private static bool HoldsAddress(string question)
+	{
+		if (question.Contains("://", StringComparison.Ordinal)
+			|| question.Contains("www.", StringComparison.OrdinalIgnoreCase))
+		{
+			return true;
+		}
+
+		int start = 0;
+		while (start < question.Length)
+		{
+			if (!IsHostCharacter(question[start]))
+			{
+				start++;
+				continue;
+			}
+
+			int end = start;
+			while (end < question.Length && IsHostCharacter(question[end]))
+			{
+				end++;
+			}
+
+			if (IsHost(question[start..end].Trim('.', '-'), question.AsSpan(end)))
+			{
+				return true;
+			}
+
+			start = end;
+		}
+
+		return false;
+	}
+
+	// A host can't be told from a type's dotted name (Example.Com, TestContext.Current) by its letters alone. So a
+	// dotted name counts as a host when it ends as hosts are written and a library's public names rarely are, in a
+	// lower-case label, or when a path or a port follows it, or when it's four numbers.
+	private static bool IsHost(string name, ReadOnlySpan<char> after)
+	{
+		string[] labels = name.Split('.');
+		if (labels.Length < 2 || labels.Any(label => label.Length == 0))
+		{
+			return false;
+		}
+
+		if (labels.Length == 4 && labels.All(label => label.All(char.IsAsciiDigit)))
+		{
+			return true;
+		}
+
+		string last = labels[^1];
+		if (last.Length < 2 || !last.All(char.IsAsciiLetter))
+		{
+			return false;
+		}
+
+		return last.All(char.IsAsciiLetterLower) || after.StartsWith("/")
+			|| (after.Length > 1 && after[0] == ':' && char.IsAsciiDigit(after[1]));
+	}
+
+	private static bool IsHostCharacter(char c)
+	{
+		return char.IsAsciiLetterOrDigit(c) || c is '.' or '-';
 	}
 
 	private static string? Text(JsonElement element, string name)

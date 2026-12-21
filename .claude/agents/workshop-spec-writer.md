@@ -77,7 +77,8 @@ list gives each question's `package`, `version` and `question`, and no other fie
   `PackageReference` or a `package.json` here names it, and `version` is the version it's pinned at there.
 - `question` is one line of at most 200 characters, in your own words. A question never quotes the issue or this
   repository's text: no name, path, code or sentence from either, only the library's own public names. The researcher
-  is sent nothing else, and what it's sent leaves this machine.
+  is sent nothing else, and what it's sent leaves this machine. It holds no address either: no URL, host name or
+  file's name (`appsettings.json`), which is refused; a type's dotted name (`TestContext.Current`) is fine.
 - Ask only what a criterion or a To-confirm claim turns on. Most specs need no question: then leave the block out, as
   a spec that is only `BLOCKED: <why>` does.
 - `job.cs research` checks the block, and one that breaks any of these rules is refused whole: the spec then stands

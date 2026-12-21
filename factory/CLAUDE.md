@@ -35,10 +35,13 @@
   refuses an issue with no job (`Job.NotFound`), and `ResearchQuestions` holds the rules, each refusal with its code:
   `Research.Unparseable` (not JSON, not an object, a key given twice, no `questions` list), `Research.TooMany` (more
   than 5), `Research.MalformedQuestion` (a field missing, a blank question, a `version` that isn't 1 to 32 letters,
-  digits and `.-+^~*`), `Research.QuestionTooLong` (over 200 characters), `Research.QuestionNotOneLine` (a control
-  character or a line or paragraph separator) and `Research.UnknownPackage` (a `package` none of the main checkout's
-  `Directory.Packages.props`, `*.csproj` or `package.json` files names, case included; folders named `.git`,
-  `.worktrees`, `.claude`, `node_modules`, `bin` or `obj` aren't read). A refusal names a question by its place, never
+  digits and `.-+^~*`, a `package` that isn't 1 to 214 letters, digits and `.-_@/`), `Research.QuestionTooLong` (over
+  200 characters), `Research.QuestionNotOneLine` (a control character or a line or paragraph separator),
+  `Research.QuestionHoldsAddress` (`://`, `www.`, four dotted numbers, or a dotted name that ends in a lower-case
+  label or has a path or a port after it, which also refuses a file's name such as `appsettings.json`) and
+  `Research.UnknownPackage` (a `package` none of the main checkout's `Directory.Packages.props`, `*.csproj` or
+  `package.json` files names, case included; `factory/jobs` and folders named `.git`, `.worktrees`, `.claude`,
+  `node_modules`, `bin` or `obj` aren't read). A refusal names a question by its place, never
   its text, and saves nothing. It writes the typed questions (`JobFolder.WriteResearchQuestions`), not the text it
   read, so any other field is dropped: the file is all the researcher is given.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only

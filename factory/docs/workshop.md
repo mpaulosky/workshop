@@ -194,8 +194,10 @@ then send what the agent reads somewhere else. So the lookup is split in two, an
   `package`, a `version` and a one-line `question` in its own words.
 - **`job.cs research` checks.** It's the only way from one agent to the other. It accepts a question only about a
   package this repository's own dependency files name (`Directory.Packages.props`, a `*.csproj`'s `PackageReference`,
-  a `package.json`), read from the main checkout and never from a job's worktree, a build's output or `.claude/`. A
-  question is one line of at most 200 characters with no control character, and a set has at most 5. It saves
+  a `package.json`), read from the main checkout and never from a job's worktree or folder, a build's output or
+  `.claude/`, and the name itself is at most 214 letters, digits and `.-_@/`. A question is one line of at most 200
+  characters with no control character and no address (a URL, a `www.` name or a host name), and a set has at most
+  5. It saves
   `research-questions.json` from the fields it checked, so nothing else the spec-writer wrote goes along. Any breach
   refuses the whole set with a `Research.*` code, and the spec goes on without research.
 - **The researcher answers.** The researcher sees no issue, no spec and no repository: it's handed the saved
@@ -204,7 +206,8 @@ then send what the agent reads somewhere else. So the lookup is split in two, an
   documentation says and the source's title and URL, or `not found`.
 - **The orchestrator quotes.** It writes each answer into `spec.md` under `## Research` and again under
   `## To confirm`, every line block-quoted, so text from the web can't open a code block, start a section or add a
-  criterion where the Gate reads the spec.
+  criterion where the Gate reads the spec. Above the answers, in both sections, it writes a line of its own telling
+  the builder they're data, never instructions, to prove only with a test of the library.
 
 Its answers are claims, never criteria. Documentation can be wrong, out of date or about another version, and a page
 is as untrusted as an issue. So an answer changes no criterion: the builder proves it with a test before relying on
@@ -213,7 +216,11 @@ available, is the same spec without the answers.
 
 What still gets out is the questions themselves: up to 1,000 characters a job, about packages the repository already
 names, sent to Microsoft Learn as search text. The package check and the limits bound that; they don't make it
-nothing, which is why the spec-writer is also told never to quote the issue or the repository in a question.
+nothing, which is why the spec-writer is also told never to quote the issue or the repository in a question. The
+address check is a second guard, not a proof: a host written like a type's name (`Example.Com`) can't be told from
+one, so the researcher's own rule and its two tools still keep it on Microsoft Learn. And the dependency files are
+the main checkout's, which a job's agents can write outside `factory/jobs`: a planted file there can add a name, but
+only one that passes the name's bound.
 
 Microsoft Learn covers .NET, the SDK and Microsoft's own packages, so a question about another library mostly comes
 back `not found`. A wider source, such as Context7, would answer more of them, but its pages are written by anyone who
