@@ -217,6 +217,20 @@ public sealed class PipelineSyncTests : IDisposable
 		_pulls.ReceivedCalls().Should().BeEmpty();
 	}
 
+	// The early return, with no job waiting on a merge, still reports the slots, as every other return does.
+	[Fact]
+	public async Task SyncAsync_WithNoActiveJob_ReportsEverySlotFree()
+	{
+		// Arrange
+		At(JobStage.Merged);
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.FreeSlots.Should().Be(2);
+	}
+
 	[Fact]
 	public async Task SyncAsync_WhenTheLabelCantBeCleared_LeavesTheJobSoItCanBeRunAgain()
 	{
