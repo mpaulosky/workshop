@@ -420,7 +420,8 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be(
-			$"MERGED 42 PR 7 at {Head}{Environment.NewLine}NEXT: 1 slot free; run job.cs next (step 1.4){Environment.NewLine}");
+			$"MERGED 42 PR 7 at {Head}{Environment.NewLine}"
+			+ $"NEXT: 1 slot free; run job.cs next (step 1.4){Environment.NewLine}");
 		_error.ToString().Should().Be(labelFails ? warning + Environment.NewLine : string.Empty);
 	}
 
