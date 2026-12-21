@@ -553,6 +553,30 @@ A repository whose own `ci.yml` differs from the template keeps it until its con
 It prints the difference again when it does replace that copy, for whoever reads the reapply.
 Once `factory/workshop.json` lists the file, it's the Workshop's, and every apply overwrites it.
 
+## The triage proposal
+
+In the Workshop's own repository, `.github/workflows/triage.yml` comments a triage proposal on each new issue, so one
+doesn't wait unlabelled until a person runs `/triage`. It runs when an issue is opened, and only for an author with
+write access: a first job reads the repository's permission for that account from GitHub, and goes on only on `admin`
+or `write`. Without `ANTHROPIC_API_KEY` in the `triage` environment it logs a notice and passes.
+
+Claude (Sonnet, at most 20 turns) only reads the checkout: its tools are `Read`, `Glob` and `Grep`, kept inside the
+checkout and out of `.git`, with no shell, no file changes and no web access. It follows `factory/triage.md` and
+`docs/agents/triage-labels.md`, takes the issue's title and body as data, and answers with one decision (`workshop`,
+`manual-run` or `needs-triage`) and a comment: what the issue lacks for the queue, how to split it and what it's
+blocked by.
+
+The workflow's own steps do the writing, with a token that has `issues: write` and `contents: read` and nothing else:
+
+- They post Claude's comment once, and not at all when the decision isn't one of the three or the comment holds the API
+  key or the token.
+- They add `needs-triage` when that's the decision. It's the only label the workflow can add.
+- They never add `workshop` or `manual-run`, set a blocker or a milestone, remove a label or change the issue's title
+  or body.
+
+So `workshop` stays a person's decision: they apply the proposal with `/triage <n>` or by hand. The workflow isn't
+copied to other repositories yet (it's not in `owned.txt`).
+
 ## GitHub environments
 
 Secrets live in GitHub environments, not repository secrets, so a workflow job reads only the secrets of the
@@ -565,6 +589,7 @@ covers the fast tier: the first test that signs in comes with the slow tier (ste
 | `ci` | Auth0 settings and E2E test users (`TEST_ENV`) | The CI test jobs | `main` and `refs/pull/*/merge` | After going public, with the CI workflow in place |
 | `review` | `CLAUDE_CODE_OAUTH_TOKEN` | A GitHub Claude Review workflow, if one is added | `refs/pull/*/merge` (and `main` under `pull_request_target`) | After going public, with that workflow in place |
 | `release` | `RELEASE_PR_PAT` (fine-grained), and the token for release posts | Release workflows and Update Branches | `main` (and tags `v*` if releases are tag-triggered) | After going public, with a release workflow in place |
+| `triage` | `ANTHROPIC_API_KEY` | `triage.yml`, for the proposal on each new issue | `main` | With `triage.yml` in place |
 
 `update-branches.yml` reads `RELEASE_PR_PAT` too. `main` takes only up-to-date branches, and every merge leaves the
 other open pull requests behind, so on each push to `main` it updates every open pull request that has auto-merge
