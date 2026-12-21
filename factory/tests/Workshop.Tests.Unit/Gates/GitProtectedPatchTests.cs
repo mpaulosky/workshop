@@ -252,7 +252,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Outcome<string> outcome = await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value.Should().NotBeEmpty();
@@ -274,7 +275,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Outcome<string> outcome = await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value.Should().NotBeEmpty();
