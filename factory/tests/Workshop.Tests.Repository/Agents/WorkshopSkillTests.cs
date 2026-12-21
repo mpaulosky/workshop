@@ -615,6 +615,26 @@ public sealed class WorkshopSkillTests
 			.And.Contain("escalate as in step 6.8");
 	}
 
+	// A merge frees a slot, and the orchestrator fills it before it works another job, not only at step 8.
+	[Theory]
+	[InlineData(
+		"4. Fill up to `concurrency`", "### 2. Intake",
+		"Whenever a script prints a `NEXT:` line, do step 1.4 before anything else.")]
+	[InlineData(
+		"4. `MERGED`:", "### 8. Next",
+		"Then, before working any other job, run step 1.4 to fill the slot this job freed.")]
+	public void Body_SlotFreed_SendsTheOrchestratorToStep14First(string start, string end, string sentence)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, start, end);
+
+		// Assert
+		step.Should().Contain(sentence);
+	}
+
 	private static string ReadSkill()
 	{
 		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));
