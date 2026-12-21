@@ -28,6 +28,7 @@ public static partial class AgentAnswer
 {
 	private const string Unparseable = "Answer.Unparseable";
 	private const string MissingField = "Answer.MissingField";
+	private const string MalformedFinding = "Answer.MalformedFinding";
 
 	private static readonly string[] s_reviewers = ["code", "security", "ux", "ui"];
 
@@ -41,11 +42,16 @@ public static partial class AgentAnswer
 	/// <param name="role">
 	///   <c>intake</c>, <c>approver</c>, or a reviewer's name: <c>code</c>, <c>security</c>, <c>ux</c> or <c>ui</c>.
 	/// </param>
+	/// <param name="round">
+	///   The job's current Round: a reviewer's finding may repeat only an earlier one, from 1 up to one before it.
+	/// </param>
 	/// <returns>
 	///   The file to save, or <c>Answer.UnknownRole</c>, <c>Answer.NoJson</c>, <c>Answer.Unparseable</c>,
-	///   <c>Answer.WrongIssue</c>, <c>Answer.WrongRole</c> or <c>Answer.MissingField</c>.
+	///   <c>Answer.WrongIssue</c>, <c>Answer.WrongRole</c>, <c>Answer.MissingField</c> or
+	///   <c>Answer.MalformedFinding</c>, naming the finding whose <c>instances</c> isn't a list of text or whose
+	///   <c>repeats</c> isn't an earlier Round.
 	/// </returns>
-	public static Outcome<AgentAnswerFile> Read(string answer, int issue, string role)
+	public static Outcome<AgentAnswerFile> Read(string answer, int issue, string role, int round)
 	{
 		ArgumentNullException.ThrowIfNull(answer);
 		ArgumentNullException.ThrowIfNull(role);
@@ -93,6 +99,12 @@ public static partial class AgentAnswer
 			if (missing is not null)
 			{
 				return Fail(MissingField, missing);
+			}
+
+			string? malformed = reviewer ? CheckFindings(root, round) : null;
+			if (malformed is not null)
+			{
+				return Fail(MalformedFinding, malformed);
 			}
 		}
 		catch (JsonException exception)
@@ -188,6 +200,39 @@ public static partial class AgentAnswer
 		}
 
 		return null;
+	}
+
+	// A finding's instances and repeats are optional, and null reads as left out; given, each must be well formed.
+	// CheckReview has already found findings to be an array of objects.
+	private static string? CheckFindings(JsonElement root, int round)
+	{
+		int place = 0;
+		foreach (JsonElement finding in root.GetProperty("findings").EnumerateArray())
+		{
+			place++;
+			if (Given(finding, "instances") is JsonElement instances
+				&& (instances.ValueKind != JsonValueKind.Array
+					|| instances.EnumerateArray().Any(entry => entry.ValueKind != JsonValueKind.String)))
+			{
+				return $"Finding {place} has an instances that isn't a list of text.";
+			}
+
+			if (Given(finding, "repeats") is JsonElement repeats
+				&& !(repeats.ValueKind == JsonValueKind.Number && repeats.TryGetInt32(out int earlier)
+					&& earlier >= 1 && earlier < round))
+			{
+				return $"Finding {place} has a repeats that isn't a Round before Round {round}.";
+			}
+		}
+
+		return null;
+	}
+
+	private static JsonElement? Given(JsonElement element, string name)
+	{
+		return element.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null
+			? value
+			: null;
 	}
 
 	private static string? CheckIntake(JsonElement root)

@@ -24,7 +24,9 @@
   through `Pipeline`, and only parsing and output through `JobCli`.
 - `job.cs answer <issue> <role>` saves an agent's answer, read on stdin, as `intake.json`, `approval.json` or
   `review-<reviewer>.json` (`AgentAnswer`): its last fenced `json` block, or its one JSON object when it has no fence,
-  refused unless it names the issue and role and has the fields the role needs. A new intake answer moves the old
+  refused unless it names the issue and role and has the fields the role needs. A reviewer's answer is also refused
+  with `Answer.MalformedFinding`, naming the finding by its place, when a finding's `instances` isn't a list of text or
+  its `repeats` isn't a Round before the job's current one (`null` reads as none). A new intake answer moves the old
   `intake.json` to `intake-<k>.json`. It writes the agent's text as it is, so the readers in `JobFolder` see what the
   agent wrote.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only

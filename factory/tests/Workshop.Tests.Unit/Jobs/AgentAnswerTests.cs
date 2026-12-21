@@ -36,7 +36,7 @@ public sealed class AgentAnswerTests
 			""";
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code", 3);
 
 		// Assert
 		read.Value.Should().NotBeNull();
@@ -51,7 +51,7 @@ public sealed class AgentAnswerTests
 		string answer = $"No problems found.\n\n{Review}\n";
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code", 3);
 
 		// Assert
 		read.Value!.Json.Should().Be(Review);
@@ -64,7 +64,7 @@ public sealed class AgentAnswerTests
 		string answer = $"{Review}\nor\n{Review}";
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code", 3);
 
 		// Assert
 		read.ErrorCode.Should().Be("Answer.Unparseable");
@@ -76,7 +76,7 @@ public sealed class AgentAnswerTests
 		// Arrange
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read("I ran out of time.", 42, "code");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read("I ran out of time.", 42, "code", 3);
 
 		// Assert
 		read.ErrorCode.Should().Be("Answer.NoJson");
@@ -89,7 +89,7 @@ public sealed class AgentAnswerTests
 		string answer = $"```json\n{Review}\n```\n\n```json\n{{ \"issue\": 42, \n```\n";
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, 42, "code", 3);
 
 		// Assert
 		read.ErrorCode.Should().Be("Answer.Unparseable");
@@ -103,7 +103,7 @@ public sealed class AgentAnswerTests
 		// Arrange
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", 3);
 
 		// Assert
 		read.ErrorCode.Should().Be("Answer.Unparseable");
@@ -115,7 +115,7 @@ public sealed class AgentAnswerTests
 		// Arrange
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read("```json\n[1, 2]\n```", 42, "code");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read("```json\n[1, 2]\n```", 42, "code", 3);
 
 		// Assert
 		read.ErrorCode.Should().Be("Answer.Unparseable");
@@ -135,7 +135,7 @@ public sealed class AgentAnswerTests
 		// Arrange
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read($"```json\n{json}\n```", 42, "code");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read($"```json\n{json}\n```", 42, "code", 3);
 
 		// Assert
 		read.ErrorCode.Should().Be(errorCode);
@@ -153,7 +153,7 @@ public sealed class AgentAnswerTests
 			""";
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", 3);
 
 		// Assert
 		read.ErrorCode.Should().Be("Answer.MissingField");
@@ -170,10 +170,91 @@ public sealed class AgentAnswerTests
 			""";
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "ui");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "ui", 3);
 
 		// Assert
 		read.Value!.FileName.Should().Be("review-ui.json");
+	}
+
+	[Theory]
+	[InlineData("critical", """ "specForbidsFix": false, "instances": "src/A.cs:12" """)]
+	[InlineData("critical", """ "specForbidsFix": false, "instances": 3 """)]
+	[InlineData("critical", """ "specForbidsFix": false, "instances": true """)]
+	[InlineData("critical", """ "specForbidsFix": false, "instances": {} """)]
+	[InlineData("critical", """ "specForbidsFix": false, "instances": [3, "src/A.cs:12"] """)]
+	[InlineData("critical", """ "specForbidsFix": false, "instances": [null] """)]
+	[InlineData("advisory", """ "instances": [3, "src/A.cs:12"] """)]
+	public void Read_FindingWithMalformedInstances_RefusesNamingTheFinding(string severity, string fields)
+	{
+		// Arrange
+		string json = SecondFinding(severity, fields);
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", 3);
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.MalformedFinding");
+		read.Message.Should().Be("Finding 2 has an instances that isn't a list of text.");
+	}
+
+	[Theory]
+	[InlineData("\"two\"", 3, "Finding 2 has a repeats that isn't a Round before Round 3.")]
+	[InlineData("\"2\"", 3, "Finding 2 has a repeats that isn't a Round before Round 3.")]
+	[InlineData("0", 3, "Finding 2 has a repeats that isn't a Round before Round 3.")]
+	[InlineData("-1", 3, "Finding 2 has a repeats that isn't a Round before Round 3.")]
+	[InlineData("3", 3, "Finding 2 has a repeats that isn't a Round before Round 3.")]
+	[InlineData("4", 3, "Finding 2 has a repeats that isn't a Round before Round 3.")]
+	[InlineData("1.5", 3, "Finding 2 has a repeats that isn't a Round before Round 3.")]
+	[InlineData("[1]", 3, "Finding 2 has a repeats that isn't a Round before Round 3.")]
+	[InlineData("true", 3, "Finding 2 has a repeats that isn't a Round before Round 3.")]
+	[InlineData("1", 1, "Finding 2 has a repeats that isn't a Round before Round 1.")]
+	public void Read_FindingWithMalformedRepeats_RefusesNamingTheFinding(string repeats, int round, string message)
+	{
+		// Arrange
+		string json = SecondFinding("critical", $""" "specForbidsFix": false, "repeats": {repeats} """);
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", round);
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.MalformedFinding");
+		read.Message.Should().Be(message);
+	}
+
+	[Theory]
+	[InlineData("""
+		{ "issue": 42, "reviewer": "code", "verdict": "changes",
+		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false } ] }
+		""")]
+	[InlineData("""
+		{ "issue": 42, "reviewer": "code", "verdict": "changes",
+		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false,
+		    "instances": null, "repeats": null } ] }
+		""")]
+	[InlineData("""
+		{ "issue": 42, "reviewer": "code", "verdict": "changes",
+		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "instances": [] } ] }
+		""")]
+	[InlineData("""
+		{ "issue": 42, "reviewer": "code", "verdict": "changes",
+		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false,
+		    "instances": ["src/A.cs:12", "Kestrel:Endpoints"], "repeats": 1 } ] }
+		""")]
+	[InlineData("""
+		{ "issue": 42, "reviewer": "code", "verdict": "changes",
+		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "repeats": 2 } ] }
+		""")]
+	public void Read_FindingWithWellFormedOrNoInstancesAndRepeats_IsSaved(string json)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", 3);
+
+		// Assert
+		read.Value.Should().NotBeNull();
+		read.Value!.FileName.Should().Be("review-code.json");
+		read.Value.Json.Should().Be(json);
 	}
 
 	[Theory]
@@ -185,7 +266,7 @@ public sealed class AgentAnswerTests
 		// Arrange
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "intake");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "intake", 3);
 
 		// Assert
 		read.Value!.FileName.Should().Be("intake.json");
@@ -203,7 +284,7 @@ public sealed class AgentAnswerTests
 		// Arrange
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "intake");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "intake", 3);
 
 		// Assert
 		read.ErrorCode.Should().Be("Answer.MissingField");
@@ -219,7 +300,7 @@ public sealed class AgentAnswerTests
 		string json = $$"""{ "issue": 42, "decision": "{{decision}}", "mustFix": [], "followUps": [], "risks": [] }""";
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "approver");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "approver", 3);
 
 		// Assert
 		read.Value!.FileName.Should().Be("approval.json");
@@ -231,7 +312,7 @@ public sealed class AgentAnswerTests
 		// Arrange
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read("""{ "issue": 42, "decision": "accept" }""", 42, "approver");
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read("""{ "issue": 42, "decision": "accept" }""", 42, "approver", 3);
 
 		// Assert
 		read.ErrorCode.Should().Be("Answer.MissingField");
@@ -247,9 +328,20 @@ public sealed class AgentAnswerTests
 		// Arrange
 
 		// Act
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(Review, 42, role);
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(Review, 42, role, 3);
 
 		// Assert
 		read.ErrorCode.Should().Be("Answer.UnknownRole");
+	}
+
+	// A review whose first finding is valid and whose second has the severity and the fields a case gives.
+	private static string SecondFinding(string severity, string fields)
+	{
+		return $$"""
+			{ "issue": 42, "reviewer": "code", "verdict": "changes",
+			  "findings": [
+			    { "severity": "critical", "problem": "x", "specForbidsFix": false },
+			    { "severity": "{{severity}}", "problem": "y", {{fields}} } ] }
+			""";
 	}
 }
