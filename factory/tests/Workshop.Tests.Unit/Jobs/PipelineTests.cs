@@ -554,6 +554,26 @@ public sealed class PipelineTests : IDisposable
 		_pulls.ReceivedCalls().Should().BeEmpty();
 	}
 
+	// JobCli refuses such a number as bad arguments, but the rule is the move's: another caller mustn't reach GitHub.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(-1)]
+	public async Task MoveAsync_ToRejectedReplacedByANumberBelowOne_IsRefused(int replacedBy)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "refiled", TestContext.Current.CancellationToken, replacedBy: replacedBy);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.ReplacedByInvalid");
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Escalated });
+		_issues.ReceivedCalls().Should().BeEmpty();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+	}
+
 	[Fact]
 	public async Task MoveAsync_ToRejectedReplacedBy_GivesTheReplacementTheBlockersItLacks()
 	{
