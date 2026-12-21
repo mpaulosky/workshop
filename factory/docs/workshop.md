@@ -473,8 +473,8 @@ Every change made through the Workshop must be able to come back out. What it ta
   `personal/install.sh` again once the revert has merged.
 - **GitHub itself:** a revert doesn't touch what a change did on GitHub, such as labels, milestones, rulesets or
   repository variables. These rarely change once set, so the pull request template asks, under Merge Danger, for a line
-  naming any such change and how to undo it by hand. That line reaches the Release's blog post under "Before you
-  reapply".
+  naming any such change and how to undo it by hand. Merge Danger reaches the Release's blog post under "Before you
+  reapply", so the line does too.
 
 ## Visual snapshots
 
