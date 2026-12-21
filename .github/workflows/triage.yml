@@ -81,6 +81,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # The action sets git up for a push: it writes its token into the origin URL in .git/config, whatever the
+      # checkout persisted. Claude pushes nothing, so the folder goes first. The action then finds no repository to
+      # configure, logs that and goes on, and the token is never in the checkout.
+      - name: Remove the git folder
+        id: clean
+        if: steps.key.outputs.set == 'true'
+        run: rm -rf .git
+
       # Claude holds three tools that read, and nothing else:
       # - github_token: without it the action trades an OIDC token for its GitHub App's, which needs id-token: write.
       # - --tools is every built-in tool it has, so there is no shell, no file change and no web access.
@@ -88,7 +96,7 @@ jobs:
       #   safety review pass other calls.
       # - --allowedTools and the settings keep reads inside the checkout: a read outside it reaches the runner's
       #   environment, which holds the API key and the token.
-      # - --disallowedTools keeps reads out of .git, where the action writes the token into the origin URL.
+      # - --disallowedTools keeps reads out of .git all the same, should anything put one back.
       # - --setting-sources and --strict-mcp-config leave out the checkout's own settings, hooks and MCP servers.
       - name: Propose triage
         id: triage
