@@ -141,6 +141,29 @@ public sealed class WorkshopSkillTests
 			.BeLessThan(build.IndexOf("`STATUS: BLOCKED: <why>`:", StringComparison.Ordinal));
 	}
 
+	// A send-back for tests keeps the Round, and with it the Round's review-*.json. Left in place, the answer of a
+	// reviewer whose second review step 6.6 leaves out would still say what it said of the earlier diff, and the approver
+	// would read it as a review of commits nobody reviewed.
+	[Fact]
+	public void Body_BuildAfterASendBackForTests_RemovesTheRoundsReviewAnswers()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string build = SkillText.Between(skill, "### 4. Build", "### 5. Gate");
+		string sendBack = SkillText.Between(
+			build, "After a send-back for tests", "Once it answers with its `STATUS` line");
+
+		// Assert
+		sendBack.Should().Contain("remove the Round's answers, `rm -f factory/jobs/<n>/review-*.json`")
+			.And.Contain("shows as missing");
+		sendBack.IndexOf("the review findings", StringComparison.Ordinal).Should().BeInRange(
+			0,
+			sendBack.IndexOf("`rm -f factory/jobs/<n>/review-*.json`", StringComparison.Ordinal),
+			"the builder has the findings before their files go");
+	}
+
 	// A person's job starts like any other, then waits at Build in its own worktree for the person, not the builder.
 	[Fact]
 	public void Body_ManualJob_StartsOnTheManualTrackAndParksAtBuildForThePerson()
