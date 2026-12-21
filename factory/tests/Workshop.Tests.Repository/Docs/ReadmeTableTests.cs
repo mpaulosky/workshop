@@ -6,6 +6,7 @@
 // Solution Name : Workshop
 // Project Name :  Workshop.Tests.Repository
 // =============================================
+using System.Text.RegularExpressions;
 
 namespace Workshop.Tests.Repository.Docs;
 
@@ -141,7 +142,7 @@ public sealed class ReadmeTableTests
 		];
 
 		// Assert
-		wrong.Should().BeEmpty("a row that says apply.sh copies its paths names only paths owned.txt covers, and the reverse");
+		wrong.Should().BeEmpty("each row's claim that apply.sh copies its paths, or doesn't, agrees with owned.txt");
 	}
 
 	[Theory]
@@ -188,20 +189,107 @@ internal enum CopyClaim
 internal sealed record TableRow(IReadOnlyList<string> Paths, CopyClaim Claim);
 
 // Reads README.md's What's here table and owned.txt, as the spec for #299 defines them.
-internal static class WhatsHereTable
+internal static partial class WhatsHereTable
 {
+	private const string Heading = "## What's here";
+
 	/// The paths a Path cell names, with each bare file name resolved in the folder of the nearest earlier path.
-	public static IReadOnlyList<string> Paths(string cell) => throw new NotImplementedException();
+	public static IReadOnlyList<string> Paths(string cell)
+	{
+		ArgumentNullException.ThrowIfNull(cell);
+		List<string> paths = [];
+		string folder = "";
+		foreach (Match match in Backticked().Matches(cell))
+		{
+			string item = match.Groups[1].Value;
+			if (item.Contains('/', StringComparison.Ordinal))
+			{
+				paths.Add(item);
+				folder = item[..(item.LastIndexOf('/', StringComparison.Ordinal) + 1)];
+			}
+			else
+			{
+				paths.Add(folder + item);
+			}
+		}
+
+		return paths;
+	}
 
 	/// The copy claim a row's description makes.
-	public static CopyClaim ClaimOf(string description) => throw new NotImplementedException();
+	public static CopyClaim ClaimOf(string description)
+	{
+		ArgumentNullException.ThrowIfNull(description);
+		if (description.Contains("`apply.sh` doesn't copy", StringComparison.Ordinal))
+		{
+			return CopyClaim.DoesNotCopy;
+		}
+
+		return description.Contains("`apply.sh` copies it", StringComparison.Ordinal)
+			|| description.Contains("`apply.sh` copies them", StringComparison.Ordinal)
+				? CopyClaim.Copies
+				: CopyClaim.None;
+	}
 
 	/// Whether a line of owned.txt covers the path.
-	public static bool Covers(string owned, string path) => throw new NotImplementedException();
+	public static bool Covers(string owned, string path)
+	{
+		ArgumentNullException.ThrowIfNull(owned);
+		ArgumentNullException.ThrowIfNull(path);
+		return owned.Split('\n')
+			.Select(line => line.Trim())
+			.Where(line => line.Length > 0 && !line.StartsWith('#', StringComparison.Ordinal))
+			.Any(line => line == path
+				|| (line.EndsWith('/', StringComparison.Ordinal) && path.StartsWith(line, StringComparison.Ordinal)));
+	}
 
 	/// The rows of the table between "## What's here" and the next "## " heading, header and separator left out.
-	public static IReadOnlyList<TableRow> Rows(string readme) => throw new NotImplementedException();
+	public static IReadOnlyList<TableRow> Rows(string readme)
+	{
+		string[] lines = readme.ReplaceLineEndings("\n").Split('\n');
+		int start = Array.IndexOf(lines, Heading);
+		if (start < 0)
+		{
+			return [];
+		}
+
+		string[] table =
+		[
+			.. lines.Skip(start + 1)
+				.TakeWhile(line => !line.StartsWith("## ", StringComparison.Ordinal))
+				.Where(line => line.StartsWith('|', StringComparison.Ordinal)),
+		];
+
+		// The first row is the header and the second the | --- | --- | separator: neither names a path.
+		return [.. table.Skip(2).Select(Row)];
+	}
 
 	/// Whether the path is in the checkout: a folder for a trailing /, a file matching a glob, or a file.
-	public static bool Exists(string root, string path) => throw new NotImplementedException();
+	public static bool Exists(string root, string path)
+	{
+		string full = Path.Combine(root, path);
+		if (path.EndsWith('/', StringComparison.Ordinal))
+		{
+			return Directory.Exists(full);
+		}
+
+		if (path.Contains('*', StringComparison.Ordinal))
+		{
+			string folder = Path.GetDirectoryName(full)!;
+			return Directory.Exists(folder) && Directory.GetFiles(folder, Path.GetFileName(full)).Length > 0;
+		}
+
+		return File.Exists(full);
+	}
+
+	private static TableRow Row(string line)
+	{
+		// | Path cell | description |: the description is everything after the Path cell.
+		string[] cells = line.Split('|');
+		string description = string.Join('|', cells.Skip(2));
+		return new TableRow(Paths(cells[1]), ClaimOf(description));
+	}
+
+	[GeneratedRegex("`([^`]+)`")]
+	private static partial Regex Backticked();
 }
