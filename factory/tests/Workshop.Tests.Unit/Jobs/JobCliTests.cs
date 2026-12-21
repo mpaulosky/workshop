@@ -39,6 +39,8 @@ public sealed class JobCliTests : IDisposable
 		_issues.AddLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<PullRequest>>.Ok([]));
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok([]));
 		_cli = new JobCli(new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon)), _output, _error);
@@ -506,6 +508,34 @@ public sealed class JobCliTests : IDisposable
 		exitCode.Should().Be(1);
 		_error.ToString().Should().StartWith("Job.BodyUnreadable: ");
 		await _pulls.DidNotReceiveWithAnyArgs().ListForBranchAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(42, false, "Intake", null, "new", "42", "Add User search")]
+	[InlineData(42, false, "Intake", null, "new", "42", "Add User search", "--manual")]
+	[InlineData(42, true, "Spec", null, "move", "42", "spec", "--note", "accepted")]
+	[InlineData(7, false, "Intake", "7", "next")]
+	public async Task RunAsync_WhenTheCommentFails_PrintsAWarningAndExitsZero(
+		int issue, bool saved, string stage, string? printed, params string[] args)
+	{
+		// Arrange
+		if (saved)
+		{
+			_jobs.For(42).WriteJob(Job.Start(42, "Add User search"));
+		}
+
+		Queue(new QueuedIssue(7, "Fix sign-out"));
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(printed is null ? string.Empty : printed + Environment.NewLine);
+		_error.ToString().Should().Be(
+			$"Job {issue} is at {stage}, but its issue wasn't commented: GitHub.Failed: HTTP 502{Environment.NewLine}");
 	}
 
 	private JobCli PullRequestCli(IReadOnlyList<BranchPull> onBranch)

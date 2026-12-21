@@ -245,6 +245,40 @@ public sealed class GhIssueTrackerTests
 	}
 
 	[Theory]
+	[InlineData("Workshop: Intake → Spec, Round 0.")]
+	[InlineData("@factory/config.json")]
+	public async Task CommentAsync_Body_PostsItAsOneRawField(string body)
+	{
+		// Arrange
+		Answer(new CommandResult(0, "{}", string.Empty));
+		string[] expected = ["api", "-X", "POST", "repos/{owner}/{repo}/issues/42/comments", "-f", $"body={body}"];
+
+		// Act
+		Outcome<bool> outcome = await _sut.CommentAsync(42, body, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeTrue();
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(expected)),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task CommentAsync_GhFails_ReturnsGitHubFailed()
+	{
+		// Arrange
+		Answer(new CommandResult(1, string.Empty, "HTTP 502\n"));
+
+		// Act
+		Outcome<bool> outcome =
+			await _sut.CommentAsync(42, "Workshop: Intake → Spec, Round 0.", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("GitHub.Failed");
+		outcome.Message.Should().Be("HTTP 502");
+	}
+
+	[Theory]
 	[InlineData("write", true)]
 	[InlineData("admin", true)]
 	[InlineData("read", false)]

@@ -36,6 +36,8 @@ public sealed class PipelineTests : IDisposable
 		_issues.AddLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		_issues.RemoveLabelAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
 		_pipeline = new Pipeline(
 			_jobs, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon), _patch);
 	}
@@ -86,7 +88,8 @@ public sealed class PipelineTests : IDisposable
 
 		// Assert: a manual job's issue keeps manual-run, so only the in-progress label changes
 		await _issues.Received(1).AddLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
-		_issues.ReceivedCalls().Should().ContainSingle();
+		await _issues.ReceivedWithAnyArgs(1).AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.DidNotReceiveWithAnyArgs().RemoveLabelAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -679,7 +682,8 @@ public sealed class PipelineTests : IDisposable
 		await _pipeline.MoveAsync(42, JobStage.Spec, null, TestContext.Current.CancellationToken);
 
 		// Assert
-		_issues.ReceivedCalls().Should().BeEmpty();
+		await _issues.DidNotReceiveWithAnyArgs().AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.DidNotReceiveWithAnyArgs().RemoveLabelAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -1092,6 +1096,188 @@ public sealed class PipelineTests : IDisposable
 
 		// Assert
 		next.Value.Should().BeEquivalentTo(new { Issue = 7 });
+	}
+
+	[Theory]
+	[InlineData(JobTrack.Workshop, "Workshop: Intake (Round 0, Workshop track).")]
+	[InlineData(JobTrack.Manual, "Workshop: Intake (Round 0, Manual track).")]
+	public async Task StartAsync_NewIssue_CommentsTheStartWithItsTrack(JobTrack track, string expected)
+	{
+		// Arrange
+
+		// Act
+		await _pipeline.StartAsync(42, "Add User search", TestContext.Current.CancellationToken, track);
+
+		// Assert
+		await _issues.Received(1).CommentAsync(42, expected, Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task NextAsync_Queue_CommentsTheStartOnTheStartedIssue()
+	{
+		// Arrange
+		Queue(new QueuedIssue(7, "Fix sign-out", IsBlocked: true), new QueuedIssue(12, "Add User search"));
+
+		// Act
+		await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		await _issues.Received(1).CommentAsync(
+			12, "Workshop: Intake (Round 0, Workshop track).", Arg.Any<CancellationToken>());
+		await _issues.DidNotReceive().CommentAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "accepted", "Workshop: Intake → Spec, Round 0: accepted.")]
+	[InlineData(JobStage.Spec, 0, JobStage.Build, "go", "Workshop: Spec → Build, Round 1: go.")]
+	[InlineData(
+		JobStage.Review, 2, JobStage.Build, "review findings", "Workshop: Review → Build, Round 3: review findings.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, null, "Workshop: Intake → Spec, Round 0.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "", "Workshop: Intake → Spec, Round 0.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "  ", "Workshop: Intake → Spec, Round 0.")]
+	[InlineData(
+		JobStage.Intake, 0, JobStage.Spec, "line one\nline two", "Workshop: Intake → Spec, Round 0: line one line two.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a\tb\r\nc", "Workshop: Intake → Spec, Round 0: a b  c.")]
+	public async Task MoveAsync_SavedMove_CommentsWhereTheJobWentAndWhy(
+		JobStage from, int round, JobStage to, string? note, string expected)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = from, Round = round });
+
+		// Act
+		await _pipeline.MoveAsync(42, to, note, TestContext.Current.CancellationToken);
+
+		// Assert
+		await _issues.Received(1).CommentAsync(42, expected, Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(
+		JobTrack.Manual, JobStage.Escalated, 1, JobStage.Approve, false, GoAheadHead, "merge it when green",
+		"Workshop: Escalated → Approve at 0123456, Round 1: merge it when green.")]
+	[InlineData(
+		JobTrack.Workshop, JobStage.Approve, 2, JobStage.Build, true, null, "conflicts with main",
+		"Workshop: Approve → Build (conflict, Round kept), Round 2: conflicts with main.")]
+	public async Task MoveAsync_GoAheadOrConflict_SaysSoInTheComment(
+		JobTrack track, JobStage from, int round, JobStage to, bool conflict, string? goAhead, string note, string expected)
+	{
+		// Arrange
+		Save(Job.Start(42, "Rotate the release token", track) with { Stage = from, Round = round });
+
+		// Act
+		await _pipeline.MoveAsync(42, to, note, TestContext.Current.CancellationToken, conflict, goAhead);
+
+		// Assert
+		await _issues.Received(1).CommentAsync(42, expected, Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData("new", "Intake")]
+	[InlineData("next", "Intake")]
+	[InlineData("move", "Spec")]
+	public async Task CommentAsync_WhenPosted_TheJobIsAlreadySaved(string command, string expected)
+	{
+		// Arrange
+		string? saved = null;
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				Outcome<Job> read = _jobs.For(call.Arg<int>()).ReadJob();
+				saved = read.Value?.Stage.ToString() ?? read.ErrorCode;
+				return Outcome<bool>.Ok(true);
+			});
+
+		// Act
+		await StartOrMoveAsync(command);
+
+		// Assert
+		saved.Should().Be(expected);
+	}
+
+	[Theory]
+	[InlineData("new", JobStage.Intake)]
+	[InlineData("next", JobStage.Intake)]
+	[InlineData("move", JobStage.Spec)]
+	public async Task CommentAsync_WhenItFails_TheStartOrMoveStillSucceedsAndIsntRetried(
+		string command, JobStage expected)
+	{
+		// Arrange
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+
+		// Act
+		Outcome<Job> outcome = await StartOrMoveAsync(command);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.Stage.Should().Be(expected);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(expected);
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(JobStage.Review, 3, JobStage.Build, "Job.RoundsExhausted")]
+	[InlineData(JobStage.Intake, 0, JobStage.NeedsInfo, "GitHub.Failed")]
+	public async Task MoveAsync_Refused_CommentsNothing(JobStage from, int round, JobStage to, string errorCode)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = from, Round = round });
+		_issues.AddLabelAsync(42, "workshop:needs-info", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 403"));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, to, "why", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be(errorCode);
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	// The warning is the last call's alone: a refused start or move after it must not repeat it.
+	[Theory]
+	[InlineData("new", "Job.AlreadyExists")]
+	[InlineData("next", "Queue.Full")]
+	[InlineData("move", "Job.IllegalMove")]
+	public async Task CommentWarning_AfterAFailedCommentThenARefusedCall_IsCleared(string refused, string errorCode)
+	{
+		// Arrange
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		await StartOrMoveAsync("next");
+		string? warned = _pipeline.CommentWarning;
+
+		// Act
+		Outcome<Job> outcome = refused switch
+		{
+			"new" => await _pipeline.StartAsync(42, "Again", TestContext.Current.CancellationToken),
+			"next" => await _pipeline.NextAsync(TestContext.Current.CancellationToken),
+			_ => await _pipeline.MoveAsync(42, JobStage.Merged, null, TestContext.Current.CancellationToken),
+		};
+
+		// Assert
+		warned.Should().Be("Job 42 is at Intake, but its issue wasn't commented: GitHub.Failed: HTTP 502");
+		outcome.ErrorCode.Should().Be(errorCode);
+		_pipeline.CommentWarning.Should().BeNull();
+	}
+
+	// Starts issue 42's job with `new` or `next`, or moves it from Intake to Spec.
+	private async Task<Outcome<Job>> StartOrMoveAsync(string command)
+	{
+		switch (command)
+		{
+			case "new":
+				return await _pipeline.StartAsync(42, "Add User search", TestContext.Current.CancellationToken);
+			case "next":
+				Queue(new QueuedIssue(42, "Add User search"));
+				return await _pipeline.NextAsync(TestContext.Current.CancellationToken);
+			default:
+				Save(Job.Start(42, "Add User search"));
+				return await _pipeline.MoveAsync(42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+		}
 	}
 
 	private Pipeline Protecting(params string[] paths)
