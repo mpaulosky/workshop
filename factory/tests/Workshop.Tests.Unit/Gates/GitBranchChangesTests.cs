@@ -346,9 +346,18 @@ public sealed class GitBranchChangesTests
 	public async Task ReadAsync_ReadsObjects_IgnoresReplaceRefsOnEveryObjectRead()
 	{
 		// Arrange
+		// Every call is answered, whatever its options, so a read that lost some still runs and is judged below.
 		List<IReadOnlyList<string>> calls = [];
-		_git.When(git => git.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()))
-			.Do(call => calls.Add(call.Arg<IReadOnlyList<string>>()));
+		_git.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				IReadOnlyList<string> args = call.Arg<IReadOnlyList<string>>();
+				calls.Add(args);
+				string output = args.Contains("rev-list") ? "t1\nc1\n"
+					: args.Contains("--git-path") ? "/repo/.git/no-such-folder/info/grafts\n"
+					: string.Empty;
+				return new CommandResult(0, output, string.Empty);
+			});
 
 		// Act
 		await _sut.ReadAsync(Worktree, "origin/main", TestContext.Current.CancellationToken);
