@@ -13,7 +13,7 @@ namespace Workshop.Issues;
 ///   An issue at one end of GitHub's "blocked by" relationship.
 /// </summary>
 /// <param name="Number">The issue number, which names it in a path.</param>
-/// <param name="Id">GitHub's own id for it, which names it as a blocker. It's larger than an <see cref="int" />.</param>
+/// <param name="Id">GitHub's own id for it, which names it as a blocker. It can be over an <see cref="int" />.</param>
 public sealed record LinkedIssue(int Number, long Id);
 
 /// <summary>

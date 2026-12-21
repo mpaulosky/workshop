@@ -22,7 +22,7 @@ namespace Workshop.Issues;
 /// <param name="Dependencies">The counts of GitHub's "blocked by" relationship.</param>
 /// <param name="Labels">The labels it carries.</param>
 /// <param name="Milestone">Its milestone, or <see langword="null" /> when it has none.</param>
-/// <param name="Id">GitHub's own id for it, which names it as a blocker and is larger than an <see cref="int" />.</param>
+/// <param name="Id">GitHub's own id for it, which names it as a blocker. It can be over an <see cref="int" />.</param>
 /// <param name="State"><c>open</c> or <c>closed</c>.</param>
 internal sealed record GitHubIssue(
 	int Number,

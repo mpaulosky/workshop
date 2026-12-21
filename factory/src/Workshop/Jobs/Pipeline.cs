@@ -538,7 +538,9 @@ public sealed class Pipeline(
 
 		Save(next);
 		string comment = MoveComment(job, next, note, conflict, goAhead, tests)
-			+ (replacement is int replacing ? string.Create(CultureInfo.InvariantCulture, $" Replaced by #{replacing}.") : null);
+			+ (replacement is int replacing
+				? string.Create(CultureInfo.InvariantCulture, $" Replaced by #{replacing}.")
+				: null);
 		await CommentAsync(next, comment, cancellationToken).ConfigureAwait(false);
 		if (next.Stage == JobStage.Rejected)
 		{
@@ -595,7 +597,8 @@ public sealed class Pipeline(
 			string named = string.Create(CultureInfo.InvariantCulture, $"its pull request #{pull.Number}");
 
 			// A pull request is an issue to GitHub, so the issue's comment call posts on it.
-			Outcome<bool> commented = await issues.CommentAsync(pull.Number, comment, cancellationToken).ConfigureAwait(false);
+			Outcome<bool> commented = await issues.CommentAsync(pull.Number, comment, cancellationToken)
+				.ConfigureAwait(false);
 			if (commented.ErrorCode is not null)
 			{
 				Warn(job, named + " wasn't commented", commented);

@@ -165,13 +165,15 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 	}
 
 	/// <inheritdoc />
-	public async Task<Outcome<IReadOnlyList<LinkedIssue>>> ListBlockersAsync(int issue, CancellationToken cancellationToken)
+	public async Task<Outcome<IReadOnlyList<LinkedIssue>>> ListBlockersAsync(
+		int issue, CancellationToken cancellationToken)
 	{
 		return await ListLinkedAsync(issue, "blocked_by", cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc />
-	public async Task<Outcome<IReadOnlyList<LinkedIssue>>> ListBlockingAsync(int issue, CancellationToken cancellationToken)
+	public async Task<Outcome<IReadOnlyList<LinkedIssue>>> ListBlockingAsync(
+		int issue, CancellationToken cancellationToken)
 	{
 		return await ListLinkedAsync(issue, "blocking", cancellationToken).ConfigureAwait(false);
 	}
