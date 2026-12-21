@@ -72,6 +72,49 @@ public sealed class PipelineSyncTests : IDisposable
 		synced.Ended.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Job = new { Issue = 42 }, PullRequest = 7 });
 	}
 
+	// A sync that ended a job frees its slot, whether it finished or stopped part-way after ending it.
+	[Theory]
+	[InlineData("finished")]
+	[InlineData("stopped part-way")]
+	public async Task SyncAsync_JobWhosePullRequestWasMerged_ReportsTheFreeSlotsLeftAfterItEnds(string scenario)
+	{
+		// Arrange
+		JobEvent[] history = [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)];
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, history));
+		if (scenario == "finished")
+		{
+			Save(new Job(7, "Fix sign-out", JobStage.Build, 1, history));
+			Merged(new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+		}
+		else
+		{
+			Save(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
+			Merged(
+				new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
+				new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+			_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		}
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		if (scenario == "finished")
+		{
+			synced.ErrorCode.Should().BeNull();
+			_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		}
+		else
+		{
+			synced.ErrorCode.Should().Be("GitHub.Failed");
+			_jobs.For(7).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+			_jobs.For(42).ReadJob().Value!.IsActive.Should().BeTrue();
+		}
+
+		synced.FreeSlots.Should().Be(1);
+	}
+
 	[Fact]
 	public async Task SyncAsync_JobWhosePullRequestWasMerged_WritesItsCostAfterItEnds()
 	{

@@ -419,8 +419,83 @@ public sealed class JobCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		_output.ToString().Should().Be($"MERGED 42 PR 7 at {Head}{Environment.NewLine}");
+		_output.ToString().Should().Be(
+			$"MERGED 42 PR 7 at {Head}{Environment.NewLine}NEXT: 1 slot free; run job.cs next (step 1.4){Environment.NewLine}");
 		_error.ToString().Should().Be(labelFails ? warning + Environment.NewLine : string.Empty);
+	}
+
+	// A merge frees a slot, so the orchestrator is told to fill it before it works another job.
+	[Theory]
+	[InlineData(2, "MERGED 42 PR 7 at abc123", "NEXT: 2 slots free; run job.cs next (step 1.4)")]
+	[InlineData(3, "MERGED 42 PR 7 at abc123", "NEXT: 1 slot free; run job.cs next (step 1.4)")]
+	[InlineData(4, "MERGED 42 PR 7 at abc123")]
+	public async Task RunAsync_Merge_PrintsTheFreeSlotsAfterTheMerge(int others, params string[] lines)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		for (int other = 1; other <= others; other++)
+		{
+			_jobs.For(100 + other).WriteJob(new Job(100 + other, "Another job", JobStage.Build, 1, []));
+		}
+
+		_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok([new PullRequest(7, "feature/42-add-search", Head, false)]));
+		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(Head));
+		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
+		_pulls.SquashMergeAsync(7, Head, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+		JobCli cli = CliWithConcurrency(4);
+
+		// Act
+		int exitCode = await cli.RunAsync(["merge", "42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(Stdout(lines));
+		_error.ToString().Should().BeEmpty();
+	}
+
+	// One NEXT: line for the whole sync, and only when it freed a slot someone can fill.
+	[Theory]
+	[InlineData("two ended", "MERGED 7 PR 8", "MERGED 42 PR 9", "NEXT: 2 slots free; run job.cs next (step 1.4)")]
+	[InlineData("none ended")]
+	[InlineData("still full", "MERGED 7 PR 8")]
+	public async Task RunAsync_Sync_PrintsOneNextLineOnlyWhenItEndedAJobAndASlotIsFree(
+		string scenario, params string[] lines)
+	{
+		// Arrange
+		DateTimeOffset started = FixedTime.Noon.AddHours(-2);
+		JobEvent[] history = [new JobEvent(JobStage.Intake, JobStage.Spec, started, null)];
+		List<MergedPull> merged = [];
+		switch (scenario)
+		{
+			case "two ended":
+				_jobs.For(7).WriteJob(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
+				_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, history));
+				merged.Add(new MergedPull(8, "fix/7-sign-out", started.AddHours(1)));
+				merged.Add(new MergedPull(9, "feature/42-add-search", started.AddHours(1)));
+				break;
+			case "none ended":
+				_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Build, 1, history));
+				break;
+			default:
+				_jobs.For(7).WriteJob(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
+				_jobs.For(41).WriteJob(new Job(41, "Add sign-in", JobStage.Build, 1, history));
+				_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Build, 1, history));
+				merged.Add(new MergedPull(8, "fix/7-sign-out", started.AddHours(1)));
+				break;
+		}
+
+		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok(merged));
+		JobCli cli = CliWithConcurrency(2);
+
+		// Act
+		int exitCode = await cli.RunAsync(["sync"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(Stdout(lines));
+		_error.ToString().Should().BeEmpty();
 	}
 
 	[Fact]
@@ -448,8 +523,8 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData("merge", 0, "MERGED 42 PR 7 at abc123", "Job 42", null)]
-	[InlineData("sync", 0, "MERGED 7 PR 8", "Job 7", null)]
+	[InlineData("merge", 0, "MERGED 42 PR 7 at abc123\nNEXT: 1 slot free; run job.cs next (step 1.4)", "Job 42", null)]
+	[InlineData("sync", 0, "MERGED 7 PR 8\nNEXT: 1 slot free; run job.cs next (step 1.4)", "Job 7", null)]
 	[InlineData("sync part-way", 1, "MERGED 7 PR 8", "Job 7", "GitHub.Failed: HTTP 502")]
 	public async Task RunAsync_MergeOrSyncWhenTheCommentFails_PrintsTheWarningAndKeepsTheExitCode(
 		string scenario, int expectedExit, string printed, string warned, string? refusal)
@@ -493,7 +568,7 @@ public sealed class JobCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(expectedExit);
-		_output.ToString().Should().Be(printed + Environment.NewLine);
+		_output.ToString().Should().Be($"{printed}{Environment.NewLine}".ReplaceLineEndings());
 		string warning = $"{warned} is at Merged, but its issue wasn't commented: GitHub.Failed: HTTP 502";
 		_error.ToString().Should().Be(
 			warning + Environment.NewLine + (refusal is null ? string.Empty : refusal + Environment.NewLine));
@@ -519,7 +594,8 @@ public sealed class JobCliTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0);
-		_output.ToString().Should().Be($"MERGED 7 PR 8{Environment.NewLine}");
+		_output.ToString().Should().Be(
+			$"MERGED 7 PR 8{Environment.NewLine}NEXT: 1 slot free; run job.cs next (step 1.4){Environment.NewLine}");
 		_error.ToString().Should()
 			.Be($"Merged, but its cost.json wasn't written: Cost.Unreadable: transcript locked{Environment.NewLine}");
 	}
@@ -588,6 +664,21 @@ public sealed class JobCliTests : IDisposable
 		_output.ToString().Should().Be(printed is null ? string.Empty : printed + Environment.NewLine);
 		_error.ToString().Should().Be(
 			$"Job {issue} is at {stage}, but its issue wasn't commented: GitHub.Failed: HTTP 502{Environment.NewLine}");
+	}
+
+	// Each line as JobCli writes it, ending in a newline.
+	private static string Stdout(string[] lines)
+	{
+		return string.Concat(lines.Select(line => line + Environment.NewLine));
+	}
+
+	private JobCli CliWithConcurrency(int concurrency)
+	{
+		return new JobCli(
+			new Pipeline(
+				_jobs, s_config with { Concurrency = concurrency }, _issues, _pulls, new FixedTime(FixedTime.Noon)),
+			_output,
+			_error);
 	}
 
 	private JobCli PullRequestCli(IReadOnlyList<BranchPull> onBranch)

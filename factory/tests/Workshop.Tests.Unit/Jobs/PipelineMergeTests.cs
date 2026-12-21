@@ -93,6 +93,32 @@ public sealed class PipelineMergeTests : IDisposable
 		await _issues.Received(1).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
 	}
 
+	// A merge frees the job's slot, so job.cs merge can send the orchestrator to fill it at once.
+	[Theory]
+	[InlineData(0, 4)]
+	[InlineData(2, 2)]
+	[InlineData(3, 1)]
+	[InlineData(5, 0)]
+	public async Task MergeAsync_GreenChecks_ReportsTheFreeSlotsLeftAfterTheMerge(int others, int expected)
+	{
+		// Arrange
+		Pipeline pipeline = new(
+			_jobs, s_config with { Concurrency = 4 }, _issues, _pulls, new FixedTime(FixedTime.Noon), costs: _costs);
+		AtApprove();
+		Green();
+		Save(new Job(99, "Waits on its author", JobStage.NeedsInfo, 1, []));
+		for (int other = 1; other <= others; other++)
+		{
+			Save(new Job(100 + other, "Another job", JobStage.Build, 1, []));
+		}
+
+		// Act
+		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.Value!.FreeSlots.Should().Be(expected);
+	}
+
 	[Fact]
 	public async Task MergeAsync_WhenTheLabelCantBeCleared_StillRecordsTheMergeAndSaysSo()
 	{
