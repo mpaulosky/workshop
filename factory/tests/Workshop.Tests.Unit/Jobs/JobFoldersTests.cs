@@ -720,9 +720,11 @@ public sealed class JobFoldersTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData(false, null)]
-	[InlineData(true, "2026-12-07T01:30:00.0000000+00:00")]
-	public void BuildWrittenAt_BuildNotes_GivesTheirLastWriteTimeOrNull(bool written, string? expected)
+	[InlineData(null)]
+	[InlineData("2026-12-07T01:30:00.0000000+00:00")]
+	// After the file was made, so a creation time, which is never later than the last write, can't pass for it.
+	[InlineData("2099-01-01T00:00:00.0000000+00:00")]
+	public void BuildWrittenAt_BuildNotes_GivesTheirLastWriteTimeOrNull(string? expected)
 	{
 		// Arrange
 		WriteFile("spec.md", "# Spec");
@@ -731,11 +733,12 @@ public sealed class JobFoldersTests : IDisposable
 			Path.Combine(JobsFolder, "42", "spec.md"), new DateTime(2026, 12, 7, 1, 10, 0, DateTimeKind.Utc));
 		File.SetLastWriteTimeUtc(
 			Path.Combine(JobsFolder, "42", "approval.json"), new DateTime(2026, 12, 7, 2, 0, 0, DateTimeKind.Utc));
-		if (written)
+		if (expected is not null)
 		{
 			WriteFile("build.md", "# Build");
 			File.SetLastWriteTimeUtc(
-				Path.Combine(JobsFolder, "42", "build.md"), new DateTime(2026, 12, 7, 1, 30, 0, DateTimeKind.Utc));
+				Path.Combine(JobsFolder, "42", "build.md"),
+				DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture).UtcDateTime);
 		}
 
 		// Act
