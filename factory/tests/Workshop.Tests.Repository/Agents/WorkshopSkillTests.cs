@@ -423,6 +423,41 @@ public sealed class WorkshopSkillTests
 		retro.Should().NotContain("mpaulosky/workshop");
 	}
 
+	// Sandboxed commands can rewrite factory/workshop.json, so the person must see which repository `source` names
+	// before agreeing to send the app's retro details there.
+	[Fact]
+	public void Body_Retro_NamesTheSourceRepositoryInTheQuestionThatOffersIt()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain("When you offer to file it there, name in the question the owner/name `source` holds, read "
+			+ "from `factory/workshop.json` as it is then: sandboxed commands can rewrite that file, so the person must see "
+			+ "where the issue goes.");
+	}
+
+	// The repository `source` names may be public, so nothing specific to the app goes there unseen.
+	[Fact]
+	public void Body_Retro_ShowsTheBodyWithoutAppDetailsBeforeFilingInTheSourceRepository()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain("Before filing it there, show the person the issue's full body, and leave out what's "
+			+ "specific to this app (its private paths, its issues' text, its jobs' findings), since that repository may "
+			+ "be public.");
+	}
+
 	// Intake trusts only the author's permission on the repository, which an organisation's read-only member lacks, and
 	// the Gate trusts intake's protectedFiles, so the orchestrator hands intake the author and checks the list itself.
 	[Fact]
