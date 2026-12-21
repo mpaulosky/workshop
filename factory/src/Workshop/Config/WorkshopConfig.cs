@@ -54,7 +54,9 @@ public sealed record WorkshopConfig(
 	string? Repository = null,
 	QueueSettings? Queue = null)
 {
-	/// <summary>The queue's settings: <see cref="Queue" />, or <see cref="QueueSettings.Default" /> when it's left out.</summary>
+	/// <summary>
+	///   The queue's settings: <see cref="Queue" />, or <see cref="QueueSettings.Default" /> when it's left out.
+	/// </summary>
 	public QueueSettings QueueRules => Queue ?? QueueSettings.Default;
 
 	/// <summary>The port the dashboard serves on when <c>dashboard</c> sets none.</summary>

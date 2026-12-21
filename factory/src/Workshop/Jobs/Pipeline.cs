@@ -416,7 +416,8 @@ public sealed class Pipeline(
 
 		Dictionary<int, Job> jobs = folders.ListJobs().ToDictionary(job => job.Issue);
 		return Outcome<IReadOnlyList<QueueEntry>>.Ok(
-			[.. queue.Select(issue => new QueueEntry(issue, jobs.GetValueOrDefault(issue.Number), WaitsForMilestone(issue)))]);
+			[.. queue.Select(issue =>
+				new QueueEntry(issue, jobs.GetValueOrDefault(issue.Number), WaitsForMilestone(issue)))]);
 	}
 
 	/// <summary>

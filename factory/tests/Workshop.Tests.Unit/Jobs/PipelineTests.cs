@@ -1015,7 +1015,9 @@ public sealed class PipelineTests : IDisposable
 		Pipeline sut = new(
 			_jobs, s_config with { Queue = new QueueSettings(RequireMilestone: true) }, _issues,
 			Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
-		Queue(new QueuedIssue(7, "Fix sign-out", HasMilestone: false), new QueuedIssue(12, "Add User search", HasMilestone: false));
+		Queue(
+			new QueuedIssue(7, "Fix sign-out", HasMilestone: false),
+			new QueuedIssue(12, "Add User search", HasMilestone: false));
 
 		// Act
 		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
