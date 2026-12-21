@@ -224,6 +224,23 @@ public sealed partial class AgentFilesTests
 			.And.Contain("orchestrator says a person gave the go-ahead on those changes");
 	}
 
+	// A person's go-ahead on a held push decides the job's humanPaths too, so the approver doesn't escalate them again,
+	// but one the gate didn't list still goes to a person.
+	[Fact]
+	public void Instructions_Approver_TakesTheGoAheadOnHumanPaths()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-approver.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain(
+				"unless it's in `gate.json`'s `humanPaths` and the orchestrator says the go-ahead also covers them")
+			.And.Contain("escalate any other change to them that you find");
+	}
+
 	// The UX reviewer clicks through the job's app, so it gets a browser and nothing else: its own pinned Playwright MCP
 	// server, in an isolated profile so jobs never share cookies or storage.
 	[Fact]
