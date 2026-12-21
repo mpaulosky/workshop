@@ -220,6 +220,69 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().Be(before);
 	}
 
+	// Sandboxed commands can write the worktree's .git, so a replace ref there could stand another commit in for the
+	// main the origin check verified, one that already holds the branch's protected changes, say. The id is read from
+	// the real objects.
+	[Fact]
+	public async Task ReadAsync_MainCommitReplacedInTheWorktreesGit_KeepsTheIdOfTheRealCommit()
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		string before = (await ReadAsync(main, "HEAD")).Value!;
+		await GitAsync("checkout", "-q", "--orphan", "stand-in");
+		await CommitAsync("a main that never was", (Workflow, "on: [push, pull_request, workflow_dispatch]\n"));
+		await GitAsync("checkout", "-q", "feature/1-ci");
+		await GitAsync("replace", main, "stand-in");
+
+		// Act
+		Outcome<string> after = await ReadAsync(main, "HEAD");
+
+		// Assert
+		before.Should().NotBeEmpty();
+		after.Value.Should().Be(before);
+	}
+
+	// The modes are read from the head's tree, which a replace ref could swap as well: every command that reads git's
+	// objects ignores them, the diffs and the ls-tree.
+	[Fact]
+	public async Task ReadAsync_EveryCommandReadingGitsObjects_IgnoresReplaceRefs()
+	{
+		// Arrange
+		IInputCommandRunner git = AnsweringGit();
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome = await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().NotBeEmpty();
+		await git.Received(2).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args[0] == "--no-replace-objects"),
+			Arg.Any<CancellationToken>());
+		await git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree") && args[0] == "--no-replace-objects"),
+			Arg.Any<CancellationToken>());
+	}
+
+	// An attribute, which the worktree's .git can set too, can mark a protected file binary, and a binary diff holds
+	// none of the file's lines. Both diffs are read as text, so the id never rests on what git prints for a binary file.
+	[Fact]
+	public async Task ReadAsync_DiffsOfTheProtectedFiles_AreReadAsText()
+	{
+		// Arrange
+		IInputCommandRunner git = AnsweringGit();
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome = await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().NotBeEmpty();
+		await git.Received(2).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args.Contains("--text")),
+			Arg.Any<CancellationToken>());
+	}
+
 	// An entry is a file's name: one written as git's pathspec magic can't leave a protected file out of the id.
 	[Fact]
 	public async Task ReadAsync_EntryWrittenAsAPathspecPattern_IsTakenAsAFileName()
@@ -278,6 +341,21 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Assert
 		outcome.ErrorCode.Should().Be("Gate.GitFailed");
 		outcome.Message.Should().NotBeEmpty();
+	}
+
+	// A git that answers every command the pin runs, so a test can read the arguments it was given.
+	private static IInputCommandRunner AnsweringGit()
+	{
+		IInputCommandRunner git = Substitute.For<IInputCommandRunner>();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "a diff", string.Empty));
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("patch-id")), Arg.Any<string>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "1234 0000\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty));
+		return git;
 	}
 
 	private Task<Outcome<string>> ReadAsync(string main, string head)
