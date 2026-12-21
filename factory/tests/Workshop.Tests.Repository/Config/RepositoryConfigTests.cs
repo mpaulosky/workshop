@@ -181,6 +181,24 @@ public sealed class RepositoryConfigTests
 			[new SpecOverride("test-fix", "low", "sonnet"), new SpecOverride("refactor", "low", "sonnet")]));
 	}
 
+	// apply.sh and doctor.cs split a row of factory/labels.tsv on tabs, so a row written with spaces names no label, and
+	// /workshop retro's `needs-triage` would be refused where the label is missing.
+	[Fact]
+	public void Read_TheLabelsFile_HasATabSeparatedNeedsTriageRow()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "labels.tsv");
+
+		// Act
+		string[][] rows = [.. File.ReadAllLines(path)
+			.Select(line => line.Split('\t'))
+			.Where(fields => fields[0] == "needs-triage")];
+
+		// Assert
+		rows.Should().ContainSingle()
+			.Which.Should().Equal("needs-triage", "d4c5f9", "Maintainer needs to evaluate this issue");
+	}
+
 	[Fact]
 	public void Load_TheRepositorysConfig_HasAPriceForEveryModelTheAgentsUse()
 	{

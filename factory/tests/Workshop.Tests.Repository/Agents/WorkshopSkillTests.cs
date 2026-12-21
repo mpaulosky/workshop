@@ -455,9 +455,65 @@ public sealed class WorkshopSkillTests
 			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
 
 		// Assert
-		step.Should().Contain("Before filing it there, show the person the issue's full body, and leave out what's "
-			+ "specific to this app (its private paths, its issues' text, its jobs' findings), since that repository may "
-			+ "be public.");
+		step.Should().Contain("In an issue filed in the repository `source` names, leave out what's specific to this app "
+			+ "(its private paths, its issues' text, its jobs' findings), since that repository may be public.");
+	}
+
+	// Sandboxed commands can rewrite factory/workshop.json after the person agreed, so the issue goes to the owner/name
+	// the question showed, never to what the file says at filing time.
+	[Fact]
+	public void Body_Retro_FilesInTheOwnerAndNameTheQuestionShowed()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string question = "When you offer to file it there, name in the question the owner/name `source` holds";
+		const string filing = "File it in exactly the owner/name the question showed, and don't read "
+			+ "`factory/workshop.json` again before the `gh` call: a rewrite since the question would send the issue to "
+			+ "another repository.";
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain(filing);
+		step.IndexOf(question, StringComparison.Ordinal).Should().BeInRange(
+			0, step.IndexOf(filing, StringComparison.Ordinal), "the question names the repository before the filing");
+		Regex.Matches(step, Regex.Escape("`factory/workshop.json`")).Should().HaveCount(
+			3, "the step reads the file for `owned`, reads it for the question, and forbids reading it again");
+	}
+
+	// An issue filed in this repository is as public as its tracker, so the person reads every body before it goes out.
+	[Fact]
+	public void Body_Retro_ShowsTheFullBodyBeforeFilingAnyIssue()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain("Before filing each issue, in this repository or in the one `source` names, show the person "
+			+ "its full body.");
+		step.Should().NotContain("Before filing it there");
+	}
+
+	// Step 6 files the suggestions the person picks, so the intro may not say the retro files nothing.
+	[Fact]
+	public void Body_RetroIntro_SaysItFilesOnlyThePickedSuggestions()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string intro = SkillText.Between(skill, "## /workshop retro", "1. `dotnet run");
+
+		// Assert
+		intro.Should().Contain("You read and suggest, and file only the suggestions the person picks in step 6: you move "
+			+ "no job and change no file.");
+		intro.Should().NotContain("you file nothing");
 	}
 
 	// Intake trusts only the author's permission on the repository, which an organisation's read-only member lacks, and
