@@ -449,7 +449,8 @@ public sealed class Pipeline(
 		IReadOnlyList<string> exclusive = config.Labels.ExcludedLabels;
 		List<QueuedIssue> unstarted = [.. queue.Where(issue => !started.ContainsKey(issue.Number))];
 		int skipped = unstarted.RemoveAll(issue => issue.Carries(exclusive));
-		int withoutMilestone = unstarted.RemoveAll(WaitsForMilestone);
+		// A blocked issue counts as blocked, as `queue` shows it, whatever its milestone.
+		int withoutMilestone = unstarted.RemoveAll(issue => !issue.IsBlocked && WaitsForMilestone(issue));
 
 		// An issue that names a protected path is intake's to judge: it accepts the protected files a trusted author names.
 		if (unstarted.FirstOrDefault(issue => !issue.IsBlocked) is not QueuedIssue oldest)

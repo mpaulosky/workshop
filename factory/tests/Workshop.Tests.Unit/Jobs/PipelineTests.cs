@@ -1028,6 +1028,25 @@ public sealed class PipelineTests : IDisposable
 	}
 
 	[Fact]
+	public async Task NextAsync_MilestoneRequiredAndABlockedIssueHasNone_CountsItAsBlocked()
+	{
+		// Arrange
+		Pipeline sut = new(
+			_jobs, s_config with { Queue = new QueueSettings(RequireMilestone: true) }, _issues,
+			Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		Queue(
+			new QueuedIssue(7, "Fix sign-out", IsBlocked: true, HasMilestone: false),
+			new QueuedIssue(12, "Add User search", HasMilestone: false));
+
+		// Act
+		Outcome<Job> next = await sut.NextAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		next.ErrorCode.Should().Be("Queue.Empty");
+		next.Message.Should().Contain("1 blocked").And.Contain("1 waiting for a milestone");
+	}
+
+	[Fact]
 	public async Task NextAsync_MilestoneNotRequired_StartsAnIssueWithoutOne()
 	{
 		// Arrange

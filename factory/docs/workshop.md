@@ -412,9 +412,9 @@ milestone's title names a version other than its tag. Its one blog post lists th
 config ships when the milestone closes, not on its own merge. The `Milestone` check fails on a person's pull request
 with no milestone, and a run of `release.yml` by hand still releases at once, for a hotfix. A job's pull request takes
 its issue's milestone, so such a repository sets `queue.requireMilestone` in `factory/config.json`, and `job.cs next`
-leaves an issue without one in the queue until a person gives it one. It's its own workflow,
-`milestone.yml`, rerun when the milestone or title changes, so CI runs once per push: opening a pull request with its
-milestone would otherwise start CI twice, and the run the other cancelled could stand as its check.
+leaves an issue without one in the queue until a person gives it one. The check is its own workflow, `milestone.yml`,
+rerun when the milestone or title changes, so CI runs once per push: opening a pull request with its milestone would
+otherwise start CI twice, and the run the other cancelled could stand as its check.
 
 1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
    Intake and Spec as for any job. Starting it labels the issue `workshop:in-progress` beside `manual-run`. The
