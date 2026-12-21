@@ -1216,6 +1216,49 @@ public sealed class WorkshopSkillTests
 			.And.Contain("The name diff doesn't count for a `protectedChanged` file: the protected patch decides");
 	}
 
+	// The person reading a held change sees what the Gate made of each protected file, and that it decides nothing.
+	[Fact]
+	public void Body_Review_HeldQuestionShowsTheAdvisoryTighteningVerdicts()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string held = SkillText.Between(
+			skill, "8. When `gate.json` has `held`", "9. Otherwise `job.cs move <n> approve`");
+
+		// Assert
+		held.Should().Contain("each with its verdict from `gate.json`'s `tightening`")
+			.And.Contain(
+				"The verdicts are advisory: they decide nothing, and the person reads every file whatever its verdict.")
+			.And.Contain(
+				"the protected files, each with its tightening verdict and reasons, and each reviewer's verdict, with no "
+				+ "diff, since the change isn't public yet")
+			.And.Contain("When `gate.json` lists `humanPaths`, say that the go-ahead is also their word to merge");
+	}
+
+	[Fact]
+	public void Docs_ProtectedPaths_DescribeTheTighteningCheckAsAdvisory()
+	{
+		// Arrange
+		string docs = ReadCollapsed("factory/docs/workshop.md");
+
+		// Act
+		string section = SkillText.Between(docs, "## Protected paths", "## The manual track");
+		string review = SkillText.Between(section, "4. **The person's review.**", "5. **The go-ahead.**");
+		string check = section[section.IndexOf("Here `humanPaths` includes", StringComparison.Ordinal)..];
+
+		// Assert
+		check.Should()
+			.Contain(
+				"The Gate's tightening check is advisory: no verdict fails a job, holds or releases a push, or skips a "
+				+ "person.")
+			.And.Contain("`tightens`").And.Contain("`loosens`").And.Contain("`cantJudge`")
+			.And.Contain("`.github/workflows/").And.Contain("`.claude/settings.json`")
+			.And.Contain("`.claude/agents/*.md`").And.Contain("`factory/checks.sh`");
+		review.Should().Contain("each with its tightening verdict");
+	}
+
 	private static string ReadSkill()
 	{
 		return ReadCollapsed(".claude/skills/workshop/SKILL.md");
