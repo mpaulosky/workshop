@@ -351,6 +351,28 @@ public sealed partial class AgentFilesTests
 			.And.Contain("propose under \"Out of scope\" a follow-up issue");
 	}
 
+	// A send-back for tests asks the spec-writer for tests, never for a wider job: a protected file intake didn't list
+	// stays out of reach, and a criterion it can't give a test ends the send-backs instead of staying unproven.
+	[Fact]
+	public void Instructions_SpecWriter_GivesEachSentBackCriterionATestOrBlocks()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("## On a send-back for tests")
+			.And.Contain("For each criterion the note names, give a test the job may write")
+			.And.Contain("add that test's file under `## Files`")
+			.And.Contain("Mark the file `(protected)` only when `intake.json`'s `protectedFiles` already lists it")
+			.And.Contain("write `BLOCKED:`, naming the file and the test")
+			.And.Contain("when the file is protected and `protectedFiles` doesn't list it, when the kind forbids the test, or "
+				+ "when the repository has no way to test the behavior")
+			.And.Contain("Never leave a named criterion `unproven`");
+	}
+
 	// A finding the spec doesn't let the builder fix is marked, so the orchestrator can send it to a person instead of
 	// spending a round on it; the mark never lowers its grade.
 	[Theory]

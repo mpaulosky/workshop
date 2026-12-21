@@ -669,6 +669,86 @@ public sealed class WorkshopSkillTests
 				"the check comes before the send-back");
 	}
 
+	// A missing test is the one thing the spec forbids that the spec-writer can mend, so only when every blocking
+	// finding is one does the job go back to Spec; a bug the spec forbids fixing still reaches a person.
+	[Fact]
+	public void Body_Review_SendsAJobBackForTestsWhenEveryFindingTheSpecForbidsIsAMissingTest()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+
+		// Assert
+		const string Move = "`job.cs move <n> spec --tests --note \"tests: <the criteria>\"`";
+		review.Should().Contain(Move)
+			.And.Contain("every such finding has `\"specForbidsFix\": true`, and every one of them is a missing test")
+			.And.Contain("a criterion the spec marks `unproven by the tests this job may touch`, or behavior no test covers")
+			.And.Contain("and go to step 3");
+		int move = review.IndexOf(Move, StringComparison.Ordinal);
+		move.Should().BeGreaterThan(
+			review.IndexOf("go-ahead lapsed: review findings", StringComparison.Ordinal), "the go-ahead rule comes first");
+		move.Should().BeLessThan(
+			review.IndexOf("review findings the spec forbids fixing", StringComparison.Ordinal),
+			"a job that can get its tests isn't escalated");
+		move.Should().BeLessThan(
+			review.IndexOf("When `gate.json` has `held`, go to step 8", StringComparison.Ordinal),
+			"a held job that can get its tests goes back for them too");
+	}
+
+	// Send-backs for tests run out as Rounds do, but what's left is a test nobody wrote, so it becomes an issue of its
+	// own before a person is asked.
+	[Fact]
+	public void Body_Review_TestsExhausted_FilesAFollowUpIssueAndEscalates()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+		string exhausted = SkillText.Between(review, "On `Job.TestsExhausted`", "and every `critical` and `warning` finding in every answer has");
+
+		// Assert
+		exhausted.Should().Contain("file a follow-up issue for the missing tests")
+			.And.Contain("without the `workshop` label")
+			.And.Contain("naming each criterion and the test file it proposes")
+			.And.Contain("`<k>` being `maxBuildRounds`")
+			.And.Contain("link the new issue in the escalation's comment")
+			.And.NotContain("review findings after the last round");
+		exhausted.IndexOf("factory/triage.md", StringComparison.Ordinal).Should().BeInRange(
+			0,
+			exhausted.IndexOf(
+				"`job.cs move <n> escalated --note \"tests: still unproven after <k> send-backs\"`", StringComparison.Ordinal),
+			"the issue is filed before the job escalates");
+	}
+
+	// A spec-writer that can't give a criterion its test says so once: the job escalates with the missing tests filed,
+	// instead of going round again.
+	[Fact]
+	public void Body_Spec_BlockedOnASendBackForTests_FilesAFollowUpIssueAndEscalates()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spec = SkillText.Between(skill, "### 3. Spec", "### 4. Build");
+		string handOver = SkillText.Between(spec, "1. Spawn `workshop-spec-writer`", "2. Take the last block");
+		string blocked = SkillText.Between(spec, "3. When `spec.md` starts with `BLOCKED:`", "4. Research.");
+
+		// Assert
+		handOver.Should().Contain("On a send-back for tests")
+			.And.Contain("the criteria that move's note names and the review findings");
+		blocked.Should().Contain("On a send-back for tests")
+			.And.Contain("as step 6.7 does on `Job.TestsExhausted`")
+			.And.Contain("link the new issue in the escalation's comment")
+			.And.Contain("No further send-back is spent.");
+		blocked.IndexOf("factory/triage.md", StringComparison.Ordinal).Should().BeInRange(
+			0,
+			blocked.IndexOf("`job.cs move <n> escalated --note \"<the BLOCKED line>\"`", StringComparison.Ordinal),
+			"the issue is filed before the job escalates");
+	}
+
 	// Step 7 escalates without a round only when every blocking finding is marked, so an answer that leaves the mark out
 	// is asked for again instead of silently costing a round; the engine refuses such a file too.
 	[Fact]
