@@ -78,9 +78,12 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 /// <param name="config">The Workshop's settings.</param>
 /// <param name="issues">
 ///   The repository's issues: the queue, the jobs' labels, the comment each start, move, merge and synced merge
-///   leaves on a job's issue, and an issue's author and their permission on the repository.
+///   leaves on a job's issue, an issue's author and their permission on the repository, and the close of a rejected
+///   job's issue, with the "blocked by" links that move to the issue replacing it.
 /// </param>
-/// <param name="pulls">The repository's pull requests, for merging and syncing.</param>
+/// <param name="pulls">
+///   The repository's pull requests, for merging and syncing, and for closing a rejected job's open ones.
+/// </param>
 /// <param name="time">The clock for the history.</param>
 /// <param name="protectedPatch">
 ///   Reads the id of a branch's protected changes, which a go-ahead on a held job records and must still match; with
@@ -108,6 +111,10 @@ public sealed class Pipeline(
 	Func<TimeSpan, CancellationToken, Task>? delay = null,
 	IOriginCheck? origin = null)
 {
+	// GitHub's reasons for closing a rejected job's issue: dropped, or replaced by another issue.
+	private const string NotPlanned = "not_planned";
+	private const string Duplicate = "duplicate";
+
 	// As much of a go-ahead's head as a comment shows; Job.MoveTo only takes a whole one.
 	private const int ShortHeadLength = 7;
 
@@ -120,6 +127,9 @@ public sealed class Pipeline(
 	///   <see cref="MergeAsync" /> or <see cref="SyncAsync" /> left: the job is where the call put it, but GitHub refused
 	///   the comment on its issue. A sync leaves one line for each job it ended whose comment was refused, in issue
 	///   order. It's <see langword="null" /> when every comment was posted, or the call started, moved or ended nothing.
+	///   A move to Rejected also leaves here, one line each, what GitHub refused after the job was saved: the close of
+	///   its issue, the list of open pull requests, the comment on one of the job's or its close, and the move of its
+	///   "blocked by" links to the issue replacing it, which leaves the issue open.
 	/// </summary>
 	public string? CommentWarning { get; private set; }
 
@@ -389,9 +399,21 @@ public sealed class Pipeline(
 	///   says where the job went, its round and the note in a one-line comment on the issue; a comment GitHub refuses
 	///   leaves the job moved, with <see cref="CommentWarning" /> set.
 	/// </summary>
+	/// <remarks>
+	///   A move to Rejected ends the issue on GitHub too, once the job is saved and the comment posted. It posts the
+	///   same comment on each open pull request on the job's branch and closes it, unmerged, with its branch left. Then
+	///   it closes the issue as <c>not_planned</c>. With <paramref name="replacedBy" />, the comment ends with
+	///   <c>Replaced by #m.</c>, the replacement gets each open blocker of the issue it lacks, each open issue the issue
+	///   blocks is blocked by the replacement instead, and the issue closes as <c>duplicate</c>. A call GitHub refuses
+	///   never undoes the move: it's a line in <see cref="CommentWarning" />, and a link that didn't move leaves the
+	///   issue open, since closing it would free what it blocks.
+	/// </remarks>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="stage">The stage to move to.</param>
-	/// <param name="note">Why, kept in the job's history.</param>
+	/// <param name="note">
+	///   Why, kept in the job's history. A move to Rejected needs one that isn't blank once made one line, as the
+	///   comment shows it.
+	/// </param>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <param name="conflict">A move back to Build for a conflict with <c>main</c>, which keeps the round.</param>
 	/// <param name="goAhead">
@@ -403,7 +425,13 @@ public sealed class Pipeline(
 	///   A send-back for tests, from Review to Spec, which keeps the round. It trusts the protected files the job's
 	///   earlier move to Spec checked, and doesn't read <c>intake.json</c> again.
 	/// </param>
-	/// <returns>The moved job, or why it didn't move: the job left as it was.</returns>
+	/// <param name="replacedBy">
+	///   The issue that replaces this one, on a move to Rejected; any other move ignores it. It can't be the job's own.
+	/// </param>
+	/// <returns>
+	///   The moved job, or why it didn't move, with the job left as it was: <c>Job.NoteRequired</c> and
+	///   <c>Job.ReplacedBySelf</c> among them.
+	/// </returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
 		JobStage stage,
@@ -411,7 +439,8 @@ public sealed class Pipeline(
 		CancellationToken cancellationToken,
 		bool conflict = false,
 		string? goAhead = null,
-		bool tests = false)
+		bool tests = false,
+		int? replacedBy = null)
 	{
 		CommentWarning = null;
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
@@ -425,6 +454,24 @@ public sealed class Pipeline(
 		if (moved.Value is not Job next)
 		{
 			return moved;
+		}
+
+		// The note is the reason the issue is closed with, so it must still say something as the comment shows it.
+		int? replacement = next.Stage == JobStage.Rejected ? replacedBy : null;
+		if (next.Stage == JobStage.Rejected && OneLine(note).Length == 0)
+		{
+			return Outcome<Job>.Fail(
+				"Job.NoteRequired",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"Say why job {issue} is rejected, with --note: its issue is closed with that reason."));
+		}
+
+		if (replacement == issue)
+		{
+			return Outcome<Job>.Fail(
+				"Job.ReplacedBySelf",
+				string.Create(CultureInfo.InvariantCulture, $"Issue {issue} can't replace itself: name the issue that does."));
 		}
 
 		// The Gate lets a Workshop job change the protected files intake listed, so only an author who could push them
@@ -490,9 +537,172 @@ public sealed class Pipeline(
 		}
 
 		Save(next);
-		await CommentAsync(next, MoveComment(job, next, note, conflict, goAhead, tests), cancellationToken)
-			.ConfigureAwait(false);
+		string comment = MoveComment(job, next, note, conflict, goAhead, tests)
+			+ (replacement is int replacing ? string.Create(CultureInfo.InvariantCulture, $" Replaced by #{replacing}.") : null);
+		await CommentAsync(next, comment, cancellationToken).ConfigureAwait(false);
+		if (next.Stage == JobStage.Rejected)
+		{
+			await EndIssueAsync(next, comment, replacement, cancellationToken).ConfigureAwait(false);
+		}
+
 		return moved;
+	}
+
+	// Ends a rejected job's issue on GitHub, after job.json holds it at Rejected: its open pull requests are commented
+	// and closed, its links moved to the issue replacing it, and the issue closed last. Nothing here undoes the move, so
+	// each call GitHub refuses becomes a line of the warning for the person to finish by hand.
+	private async Task EndIssueAsync(Job job, string comment, int? replacedBy, CancellationToken cancellationToken)
+	{
+		await ClosePullRequestsAsync(job, comment, cancellationToken).ConfigureAwait(false);
+		if (replacedBy is int replacement)
+		{
+			// A closed blocker blocks nothing, so closing the issue before its links moved would free what it blocks.
+			Outcome<bool> linked = await MoveLinksAsync(job.Issue, replacement, cancellationToken).ConfigureAwait(false);
+			if (linked.ErrorCode is not null)
+			{
+				Warn(
+					job,
+					string.Create(
+						CultureInfo.InvariantCulture,
+						$"its links weren't moved to #{replacement}, so its issue was left open"),
+					linked);
+				return;
+			}
+		}
+
+		Outcome<bool> closed = await issues
+			.CloseAsync(job.Issue, replacedBy is null ? NotPlanned : Duplicate, cancellationToken)
+			.ConfigureAwait(false);
+		if (closed.ErrorCode is not null)
+		{
+			Warn(job, "its issue wasn't closed", closed);
+		}
+	}
+
+	// Each open pull request on the job's branch gets the move's comment and is closed, never merged; its branch stays
+	// for the person, as clean.cs keeps a branch no pull request merged.
+	private async Task ClosePullRequestsAsync(Job job, string comment, CancellationToken cancellationToken)
+	{
+		Outcome<IReadOnlyList<PullRequest>> listed = await pulls.ListOpenAsync(cancellationToken).ConfigureAwait(false);
+		if (listed.Value is not IReadOnlyList<PullRequest> open)
+		{
+			Warn(job, "its open pull requests couldn't be listed", listed);
+			return;
+		}
+
+		foreach (PullRequest pull in open.Where(pull => IsJobBranch(pull.Branch, job.Issue)))
+		{
+			string named = string.Create(CultureInfo.InvariantCulture, $"its pull request #{pull.Number}");
+
+			// A pull request is an issue to GitHub, so the issue's comment call posts on it.
+			Outcome<bool> commented = await issues.CommentAsync(pull.Number, comment, cancellationToken).ConfigureAwait(false);
+			if (commented.ErrorCode is not null)
+			{
+				Warn(job, named + " wasn't commented", commented);
+			}
+
+			Outcome<bool> closed = await pulls.CloseAsync(pull.Number, cancellationToken).ConfigureAwait(false);
+			if (closed.ErrorCode is not null)
+			{
+				Warn(job, named + " wasn't closed", closed);
+			}
+		}
+	}
+
+	// Gives the replacement each open blocker of the issue it lacks, then makes each open issue the issue blocks wait on
+	// the replacement instead. The replacement is never made to block itself, and its own link to the issue is left: the
+	// issue's close ends it. It stops at the first call GitHub refuses.
+	private async Task<Outcome<bool>> MoveLinksAsync(int issue, int replacement, CancellationToken cancellationToken)
+	{
+		Outcome<IReadOnlyList<LinkedIssue>> listed = await issues.ListBlockersAsync(issue, cancellationToken)
+			.ConfigureAwait(false);
+		if (listed.Value is not IReadOnlyList<LinkedIssue> blockers)
+		{
+			return Fail<bool>(listed.ErrorCode, listed.Message);
+		}
+
+		listed = await issues.ListBlockersAsync(replacement, cancellationToken).ConfigureAwait(false);
+		if (listed.Value is not IReadOnlyList<LinkedIssue> has)
+		{
+			return Fail<bool>(listed.ErrorCode, listed.Message);
+		}
+
+		foreach (LinkedIssue blocker in blockers.Where(blocker =>
+			blocker.Number != replacement && has.All(own => own.Number != blocker.Number)))
+		{
+			Outcome<bool> added = await issues.AddBlockerAsync(replacement, blocker.Id, cancellationToken)
+				.ConfigureAwait(false);
+			if (added.ErrorCode is not null)
+			{
+				return added;
+			}
+		}
+
+		listed = await issues.ListBlockingAsync(issue, cancellationToken).ConfigureAwait(false);
+		if (listed.Value is not IReadOnlyList<LinkedIssue> blocked)
+		{
+			return Fail<bool>(listed.ErrorCode, listed.Message);
+		}
+
+		List<LinkedIssue> waiting = [.. blocked.Where(waits => waits.Number != replacement)];
+		if (waiting.Count == 0)
+		{
+			return Outcome<bool>.Ok(true);
+		}
+
+		listed = await issues.ListBlockingAsync(replacement, cancellationToken).ConfigureAwait(false);
+		if (listed.Value is not IReadOnlyList<LinkedIssue> blocksAlready)
+		{
+			return Fail<bool>(listed.ErrorCode, listed.Message);
+		}
+
+		// A link names its blocker by GitHub's id, never by its number.
+		Outcome<long> issueId = await issues.ReadIdAsync(issue, cancellationToken).ConfigureAwait(false);
+		if (issueId.ErrorCode is not null)
+		{
+			return Fail<bool>(issueId.ErrorCode, issueId.Message);
+		}
+
+		Outcome<long> replacementId = await issues.ReadIdAsync(replacement, cancellationToken).ConfigureAwait(false);
+		if (replacementId.ErrorCode is not null)
+		{
+			return Fail<bool>(replacementId.ErrorCode, replacementId.Message);
+		}
+
+		foreach (LinkedIssue waits in waiting)
+		{
+			// The new link goes on before the old one comes off, so a failure between the two never leaves the issue
+			// waiting on neither.
+			if (blocksAlready.All(own => own.Number != waits.Number))
+			{
+				Outcome<bool> added = await issues.AddBlockerAsync(waits.Number, replacementId.Value, cancellationToken)
+					.ConfigureAwait(false);
+				if (added.ErrorCode is not null)
+				{
+					return added;
+				}
+			}
+
+			Outcome<bool> removed = await issues.RemoveBlockerAsync(waits.Number, issueId.Value, cancellationToken)
+				.ConfigureAwait(false);
+			if (removed.ErrorCode is not null)
+			{
+				return removed;
+			}
+		}
+
+		return Outcome<bool>.Ok(true);
+	}
+
+	// A sync comments each job it ends, and a rejection makes several calls, so a warning joins the earlier ones of the
+	// same call.
+	private void Warn<T>(Job job, string what, Outcome<T> failed)
+	{
+		CommentWarning = Join(
+			CommentWarning,
+			string.Create(
+				CultureInfo.InvariantCulture,
+				$"Job {job.Issue} is at {job.Stage}, but {what}: {failed.ErrorCode}: {failed.Message}"));
 	}
 
 	/// <summary>
@@ -1061,13 +1271,7 @@ public sealed class Pipeline(
 		Outcome<bool> commented = await issues.CommentAsync(job.Issue, body, cancellationToken).ConfigureAwait(false);
 		if (commented.ErrorCode is not null)
 		{
-			// A sync comments each job it ends, so a warning joins the earlier ones of the same call.
-			CommentWarning = Join(
-				CommentWarning,
-				string.Create(
-					CultureInfo.InvariantCulture,
-					$"Job {job.Issue} is at {job.Stage}, but its issue wasn't commented: "
-					+ $"{commented.ErrorCode}: {commented.Message}"));
+			Warn(job, "its issue wasn't commented", commented);
 		}
 	}
 

@@ -152,4 +152,87 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 				"GitHub.BadResponse",
 				string.Create(CultureInfo.InvariantCulture, $"GitHub named no milestone number for #{issue}."));
 	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<bool>> CloseAsync(int issue, string stateReason, CancellationToken cancellationToken)
+	{
+		// -f sends both as plain strings, as the comment's body is sent.
+		return await GhCalls.RunAsync(
+			gh,
+			["api", "-X", "PATCH", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/issues/{issue}"),
+				"-f", "state=closed", "-f", $"state_reason={stateReason}"],
+			cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<IReadOnlyList<LinkedIssue>>> ListBlockersAsync(int issue, CancellationToken cancellationToken)
+	{
+		return await ListLinkedAsync(issue, "blocked_by", cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<IReadOnlyList<LinkedIssue>>> ListBlockingAsync(int issue, CancellationToken cancellationToken)
+	{
+		return await ListLinkedAsync(issue, "blocking", cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<long>> ReadIdAsync(int issue, CancellationToken cancellationToken)
+	{
+		CommandResult read = await gh.RunAsync(
+			["api", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/issues/{issue}"), "--jq", ".id"],
+			cancellationToken).ConfigureAwait(false);
+		if (read.ExitCode != 0)
+		{
+			return GhCalls.Failed<long>(read);
+		}
+
+		return long.TryParse(read.Output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long id) && id > 0
+			? Outcome<long>.Ok(id)
+			: Outcome<long>.Fail(
+				"GitHub.BadResponse", string.Create(CultureInfo.InvariantCulture, $"GitHub named no id for #{issue}."));
+	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<bool>> AddBlockerAsync(int issue, long blockerId, CancellationToken cancellationToken)
+	{
+		// -F sends the id as a number, which GitHub asks for; -f would send it as a string.
+		return await GhCalls.RunAsync(
+			gh,
+			["api", "-X", "POST", DependenciesPath(issue, "blocked_by"),
+				"-F", string.Create(CultureInfo.InvariantCulture, $"issue_id={blockerId}")],
+			cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <inheritdoc />
+	public async Task<Outcome<bool>> RemoveBlockerAsync(int issue, long blockerId, CancellationToken cancellationToken)
+	{
+		return await GhCalls.RunAsync(
+			gh,
+			["api", "-X", "DELETE",
+				string.Create(CultureInfo.InvariantCulture, $"{DependenciesPath(issue, "blocked_by")}/{blockerId}")],
+			cancellationToken).ConfigureAwait(false);
+	}
+
+	private static string DependenciesPath(int issue, string relationship)
+	{
+		return string.Create(
+			CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/issues/{issue}/dependencies/{relationship}");
+	}
+
+	// One page is enough here too: an issue has a handful of links. GitHub lists closed issues among them, which neither
+	// block nor wait, so only the open ones count.
+	private async Task<Outcome<IReadOnlyList<LinkedIssue>>> ListLinkedAsync(
+		int issue, string relationship, CancellationToken cancellationToken)
+	{
+		Outcome<List<GitHubIssue>> listed = await GhCalls.GetAsync(
+			gh,
+			["api", "-X", "GET", DependenciesPath(issue, relationship), "-f", $"per_page={PageSize}"],
+			WorkshopJson.Default.ListGitHubIssue,
+			cancellationToken).ConfigureAwait(false);
+		return listed.Value is List<GitHubIssue> issues
+			? Outcome<IReadOnlyList<LinkedIssue>>.Ok(
+				[.. issues.Where(linked => linked.State == "open").Select(linked => new LinkedIssue(linked.Number, linked.Id))])
+			: GhCalls.Carry<List<GitHubIssue>, IReadOnlyList<LinkedIssue>>(listed);
+	}
 }

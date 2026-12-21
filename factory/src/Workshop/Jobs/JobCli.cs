@@ -36,6 +36,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		       job move <issue> build --conflict [--note <text>]
 		       job move <issue> spec --tests [--note <text>]
 		       job move <issue> delivered --note <text>
+		       job move <issue> rejected --note <text> [--replaced-by <issue>]
 		       job move <issue> approve --go-ahead <head> [--note <text>]
 		       job go-ahead <issue>
 		       job show <issue>
@@ -83,6 +84,9 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 			["move", string issue, "approve", "--go-ahead", string head, "--note", string note]
 				when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, "approve", note, cancellationToken, goAhead: head).ConfigureAwait(false),
+			["move", string issue, "rejected", "--note", string note, "--replaced-by", string replacement]
+				when TryParseIssue(issue, out int number) && TryParseIssue(replacement, out int replacedBy) =>
+				await MoveAsync(number, "rejected", note, cancellationToken, replacedBy: replacedBy).ConfigureAwait(false),
 			["go-ahead", string issue] when TryParseIssue(issue, out int number) =>
 				Print(
 					await pipeline.FindGoAheadAsync(number, cancellationToken).ConfigureAwait(false),
@@ -127,7 +131,8 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		CancellationToken cancellationToken,
 		bool conflict = false,
 		string? goAhead = null,
-		bool tests = false)
+		bool tests = false,
+		int? replacedBy = null)
 	{
 		// Enum.TryParse also accepts numbers, which would let "3" name a stage.
 		if (!Enum.TryParse(stageName, ignoreCase: true, out JobStage stage) || char.IsDigit(stageName[0]))
@@ -136,7 +141,8 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		}
 
 		return PrintJob(
-			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict, goAhead, tests).ConfigureAwait(false),
+			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict, goAhead, tests, replacedBy)
+				.ConfigureAwait(false),
 			_ => null);
 	}
 
@@ -241,8 +247,8 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		return Print(outcome, format);
 	}
 
-	// A start, move, merge or sync whose comment GitHub refused still stands, so it's a warning and the exit code
-	// doesn't change.
+	// A start, move, merge or sync whose comment GitHub refused still stands, and so does a rejection whose issue or pull
+	// request GitHub wouldn't close or whose links it wouldn't move, so it's a warning and the exit code doesn't change.
 	private void PrintCommentWarning()
 	{
 		if (pipeline.CommentWarning is string warning)
