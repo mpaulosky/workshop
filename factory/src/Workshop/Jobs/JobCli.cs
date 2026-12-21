@@ -21,7 +21,9 @@ namespace Workshop.Jobs;
 /// <param name="pipeline">Where every decision about a job is made.</param>
 /// <param name="output">Where results go.</param>
 /// <param name="error">Where refusals, warnings and usage go.</param>
-/// <param name="input">Where <c>answer</c> reads an agent's answer; standard input when none is given.</param>
+/// <param name="input">
+///   Where <c>answer</c> reads an agent's answer and <c>research</c> the questions; standard input when none is given.
+/// </param>
 public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter error, TextReader? input = null)
 {
 	private const int Succeeded = 0;
@@ -43,6 +45,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		       job sync
 		       job pr <issue> --title <title> --body-file <file>
 		       job answer <issue> <role>    (the answer on stdin; role: intake, approver, code, security, ux, ui)
+		       job research <issue>    (the questions on stdin)
 		""";
 
 	/// <summary>
@@ -93,6 +96,11 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 				Print(
 					pipeline.SaveAnswer(
 						number, role, await (input ?? Console.In).ReadToEndAsync(cancellationToken).ConfigureAwait(false)),
+					file => $"SAVED {file}"),
+			["research", string issue] when TryParseIssue(issue, out int number) =>
+				Print(
+					pipeline.SaveResearch(
+						number, await (input ?? Console.In).ReadToEndAsync(cancellationToken).ConfigureAwait(false)),
 					file => $"SAVED {file}"),
 			["sync"] => PrintSync(await pipeline.SyncAsync(cancellationToken).ConfigureAwait(false)),
 			["pr", string issue, "--title", string title, "--body-file", string bodyFile]
