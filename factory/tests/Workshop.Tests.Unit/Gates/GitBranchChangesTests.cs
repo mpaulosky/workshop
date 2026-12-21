@@ -279,6 +279,99 @@ public sealed class GitBranchChangesTests
 	}
 
 	[Fact]
+	public async Task ReadAsync_GraftsFileAPipeThatFeedsAGraft_FailsAsGitFailedNamingIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, string graft, string grafts) = await RepositoryWithAGraftAsync(git, folder);
+
+		// A pipe has no length, and a command the job left running hands each reader the graft.
+		CommandResult made = await new ProcessCommandRunner("mkfifo").RunAsync(
+			[grafts], TestContext.Current.CancellationToken);
+		made.ExitCode.Should().Be(0, made.Error);
+		using CancellationTokenSource stop = new();
+		Task feeder = Task.Run(() => FeedPipe(grafts, graft, stop.Token), TestContext.Current.CancellationToken);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		await stop.CancelAsync();
+		using (File.OpenHandle(grafts, FileMode.Open, FileAccess.ReadWrite))
+		{
+			// A reader, which lets the feeder's open return and see it's stopped.
+			await feeder;
+		}
+
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"{grafts} isn't a plain file, so what git reads from it can't be checked.");
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsFileALinkToAnEmptyFile_FailsAsGitFailedNamingIt()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, _, string grafts) = await RepositoryWithAGraftAsync(git, folder);
+
+		// The file the link names is empty now, as a /proc/<pid>/cmdline file always says it is, whatever it holds.
+		string target = Path.Combine(folder.Path, "empty");
+		await File.WriteAllTextAsync(target, string.Empty, TestContext.Current.CancellationToken);
+		File.CreateSymbolicLink(grafts, target);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"{grafts} isn't a plain file, so what git reads from it can't be checked.");
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsFileAFolder_FailsAsGitFailedNamingIt()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, _, string grafts) = await RepositoryWithAGraftAsync(git, folder);
+		Directory.CreateDirectory(grafts);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"{grafts} isn't a plain file, so what git reads from it can't be checked.");
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsFileEmpty_ReportsTheBranchsOwnChanges()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, _, string grafts) = await RepositoryWithAGraftAsync(git, folder);
+		await File.WriteAllTextAsync(grafts, string.Empty, TestContext.Current.CancellationToken);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Changed.Should().Equal(new ChangedFile("A", "branch.txt"));
+	}
+
+	[Fact]
 	public async Task ReadAsync_ShallowFileCuttingABranchCommitsParents_ReportsTheBranchsOwnChanges()
 	{
 		// Arrange
@@ -408,6 +501,47 @@ public sealed class GitBranchChangesTests
 		await RealGit(git, root, "config", "commit.gpgsign", "false");
 		await RealGit(git, root, "config", "core.hooksPath", "no-hooks");
 		return root;
+	}
+
+	// A real repository whose branch adds branch.txt and whose main moved on, with the folder of its grafts file made:
+	// its root, main's commit, the line that gives that commit the branch's head as another parent, and the grafts
+	// file's path as git names it, which is the resolved one where the temporary folder is a symbolic link.
+	private static async Task<(string Root, string Main, string Graft, string Grafts)> RepositoryWithAGraftAsync(
+		ICommandRunner git, TempDirectory folder)
+	{
+		string root = await NewRepositoryAsync(git, folder);
+		string start = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		string head = await CommitFileAsync(git, root, "branch.txt", "branch");
+		await RealGit(git, root, "checkout", "main");
+		string main = await CommitFileAsync(git, root, "m.txt", "main");
+		await RealGit(git, root, "checkout", "branch");
+		string resolved = (await RealGit(git, root, "rev-parse", "--show-toplevel")).Trim();
+		string grafts = Path.Combine(resolved, ".git", "info", "grafts");
+		Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
+		return (root, main, $"{main} {start} {head}\n", grafts);
+	}
+
+	// Writes the line to each reader that opens the pipe, until it's stopped. Opening waits for a reader, and a
+	// reader that leaves before the line is written breaks the pipe, which only means the next one gets it.
+	private static void FeedPipe(string pipe, string line, CancellationToken stop)
+	{
+		while (true)
+		{
+			try
+			{
+				using FileStream writer = new(pipe, FileMode.Open, FileAccess.Write);
+				if (stop.IsCancellationRequested)
+				{
+					return;
+				}
+
+				writer.Write(System.Text.Encoding.ASCII.GetBytes(line));
+			}
+			catch (IOException)
+			{
+			}
+		}
 	}
 
 	// Rewrites the commit-graph file git just wrote, as a job's command could: each child also gets the parent as its
