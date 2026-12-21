@@ -32,14 +32,17 @@ Followed by `/triage` and by the Workshop when it files an issue.
   unnoticed.
 - **Milestone:** this repository releases by milestone, so give a `workshop` issue the open release milestone: its pull
   request takes the issue's, and the `Milestone` check fails one without. `job.cs next` leaves one without in the queue
-  (`queue.requireMilestone`).
+  (`queue.requireMilestone`). A follow-up the Workshop files sits in the milestone after the open release (`/workshop`'s
+  "File a follow-up"): leave it there until a person schedules it, and move it to the open release only to work it now.
 - **Tracking issues** take no state label: `manual-run` would have a person build one with `/workshop manual <n>`.
 
 ## Commands
 
 The queue can pick up a labelled issue at any time: file without labels, set blockers, then add labels.
 
-- New issue: `gh api -X POST repos/{owner}/{repo}/issues`
+- New issue: `gh api -X POST repos/{owner}/{repo}/issues`, then add it to the Project that `project` in
+  `factory/config.json` names, when it names one: `gh project item-add <number> --owner <owner> --url <issue url>`,
+  only while `owner` is a plain GitHub login and `number` a positive whole number
 - Blocked by: the call takes the blocker's `id` (`gh api repos/{owner}/{repo}/issues/<blocker> --jq .id`), which isn't
   its number: `gh api -X POST repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by -F issue_id=<id>`
 - Labels: `gh api -X POST repos/{owner}/{repo}/issues/<n>/labels -f 'labels[]=<name>'`, or `-X DELETE .../labels/<name>`
