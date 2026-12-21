@@ -537,6 +537,30 @@ public sealed partial class AgentFilesTests
 			.And.Contain("`job.cs research`");
 	}
 
+	// The orchestrator reads NEXT: to run step 1.4 before it works on another job, so each note says when it prints.
+	[Fact]
+	public void Docs_FactoryClaude_MergeAndSyncNotesSayWhenTheNextLinePrints()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "CLAUDE.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string merge = SkillText.Between(text, "- `job.cs merge <issue>`", "- `job.cs move <issue> approve --go-ahead");
+		string sync = SkillText.Between(text, "- `job.cs sync`", "- `gate.cs`");
+
+		// Assert
+		merge.Should().Contain("`NEXT: <k> slot free; run job.cs next (step 1.4)`")
+			.And.Contain("`MergeResult.FreeSlots`")
+			.And.Contain("a `job.json` it can't read makes it 0")
+			.And.Contain("no slot is reported and no `NEXT:` line prints");
+		sync.Should().Contain("prints at most one such `NEXT:` line for the whole run")
+			.And.Contain("`SyncResult.FreeSlots`")
+			.And.Contain("only when it ended at least one job")
+			.And.Contain("a `job.json` it can't read makes it 0")
+			.And.Contain("no slot is reported and no `NEXT:` line prints");
+	}
+
 	// The last cell of a kind's row, from the rules the gate applies.
 	private static IEnumerable<string> Refusals(JobKind kind)
 	{

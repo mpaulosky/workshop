@@ -283,8 +283,15 @@
   error, and its page is opened only if no tab has loaded it in the last 90 seconds; a port another repository's board
   or any other program holds fails, naming the holder, so give each repository that runs the Workshop its own port.
   A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. An escalated job's
-  card counts the `risks` in its `approval.json`, and its panel lists them. A job at Approve, escalated from it, or
-  merged after reaching it shows the stage's steps as chips (`ApproveIndicators`): sync (whether the head of the job's
+  card counts the `risks` in its `approval.json`, and its panel lists them. Each Stage shows its own chips, and a card
+  only its current Stage's (`DashboardJobs`), so moving on clears the last Stage's: an escalated job, or one waiting on
+  its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost that can't be
+  read shows at every Stage. Intake, Spec, Build and Gate show `StageIndicators`, read from the job's files: intake's
+  kind and risk, the spec's criteria as the Gate counts them (`FailsIfTable.CountCriteria`) or `blocked`, the Round
+  with `built` once `build.md` was written since the latest move to Build, and the gate's verdict, its first failure
+  or a held push; a file missing or unreadable shows the Stage's waiting chip. Review shows each reviewer's verdict.
+  A job at Approve, escalated from it, or merged after reaching it shows the stage's steps as chips
+  (`ApproveIndicators`), with the approver's answer when it isn't `approve`: sync (whether the head of the job's
   worktree, or else of its one branch, holds the local `origin/main`, which the dashboard never fetches, reading with
   `--no-replace-objects`), approval (`approval.json`'s `approve`, written after the job's latest move to Approve, or a
   person's go-ahead as `manual approved`, which wins) and GitHub's checks on that head (`CheckRuns.Judge`, as `job.cs
