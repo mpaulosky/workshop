@@ -923,12 +923,18 @@ public sealed class WorkshopSkillTests
 		asItCame.Should().ContainSingle().Which.Code.Should().Be("Gate.UnreadableSpec");
 	}
 
-	// A sentence reads factory/workshop.json at filing time when it names the file, reads it without "don't",
-	// "do not" or "never" before the read, and names the `gh` call or the filing.
+	// A sentence reads factory/workshop.json at filing time when it names the file, has the agent get something out of
+	// it (read it, look it up, open, load, check or consult it, or take, get, use, fetch or pull it from there) without
+	// "don't", "do not", "never", "not" or "without" right before, and names the `gh` call or the filing.
 	private static bool ReadsTheFileAtFilingTime(string sentence)
 	{
+		const string readsTheFile = @"(?<!\b(?:don't|do not|never|not|without) )\b(?:re-?)?(?:"
+			+ @"read(?:s|ing)?|look(?:s|ing)?(?: \S+){0,3}? up|(?:open|load|check|consult)(?:s|ed|ing)?"
+			+ @"|(?:take|takes|taking|get|gets|getting|use|uses|using|fetch|fetches|fetching|pull|pulls|pulling)\b.*?\bfrom"
+			+ @")\b";
+
 		return sentence.Contains("`factory/workshop.json`", StringComparison.Ordinal)
-			&& Regex.IsMatch(sentence, @"(?<!\b(?:don't|do not|never) )\bread\b", RegexOptions.IgnoreCase)
+			&& Regex.IsMatch(sentence, readsTheFile, RegexOptions.IgnoreCase)
 			&& Regex.IsMatch(
 				sentence, @"`gh`|\bfiling\b|\byou file\b|(?<!offer to )\bfile (?:it|each|the issue)\b",
 				RegexOptions.IgnoreCase);
