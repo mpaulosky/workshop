@@ -17,7 +17,7 @@ public sealed partial class TriageWorkflowTests
 {
 	private const string DeniedSecret = "::error::The proposal holds a secret; nothing was posted.";
 
-	// What `gh issue list --json number,title,labels,body,blockedBy` answers, newest first as gh lists them. #50 is the
+	// What `gh issue list` answers with every field the step may ask for, newest first as gh lists them. #50 is the
 	// new issue. #10's body names one file of the scratch checkout twice, among spans that aren't files in it, and a
 	// line written to be taken as an instruction.
 	private const string BodyOfTen =
@@ -61,11 +61,14 @@ public sealed partial class TriageWorkflowTests
 		]
 		""".Replace("<body of 10>", BodyOfTen, StringComparison.Ordinal);
 
-	// A stand-in gh that answers only a listing of the open issues, asked for explicitly and for more than gh's
-	// default of 30, from issues.json beside it. Any other call fails.
+	// A stand-in gh that answers only a listing of repository o/r's open issues, asked for explicitly and for more than
+	// gh's default of 30, from issues.json beside it. Like gh, it answers only the fields --json names, so a field the
+	// step doesn't ask for is one it doesn't get. Any other call fails.
 	private const string ListingGh = """
 		open=false
 		many=false
+		repository="${GH_REPO:-}"
+		fields=""
 		arguments=("$@")
 		for ((at = 0; at < ${#arguments[@]}; at++)); do
 			next="${arguments[at + 1]:-}"
@@ -74,13 +77,24 @@ public sealed partial class TriageWorkflowTests
 				--state=open | *state=open*) open=true ;;
 				--limit | -L) if [[ "$next" =~ ^[0-9]+$ ]] && ((next >= 100)); then many=true; fi ;;
 				--paginate) many=true ;;
+				--repo | -R) repository="$next" ;;
+				--repo=*) repository="${arguments[at]#--repo=}" ;;
+				--json) fields="$next" ;;
+				--json=*) fields="${arguments[at]#--json=}" ;;
 			esac
 		done
 		if [[ "$open" != true || "$many" != true || "${1:-} ${2:-}" != "issue list" ]]; then
 			echo "gh stand-in: refused '$*'" >&2
 			exit 1
 		fi
-		cat "$(dirname "$0")/issues.json"
+		if [[ "$repository" != o/r || -z "$fields" ]]; then
+			echo "gh stand-in: refused '$*': not o/r's issues as JSON" >&2
+			exit 1
+		fi
+		jq --arg fields "$fields" '
+			($fields | split(",")) as $named
+			| map(with_entries(select(.key as $key | $named | index($key) != null)))
+		' "$(dirname "$0")/issues.json"
 		""";
 
 	[Fact]
