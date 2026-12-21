@@ -687,9 +687,9 @@ contains "creates a missing Workshop label" "label create workshop:in-progress -
 contains "creates a missing Dependabot label" "label create dependencies --repo acme/Demo" "$log"
 contains "creates the semver labels" "label create semver:minor --repo acme/Demo" "$log"
 equals "leaves an existing label alone" "" "$(grep -E '^label create (workshop|nuget) ' "$work/gh.log" || true)"
-equals "creates each missing label once" "11" "$(grep -c '^label create' "$work/gh.log")"
+equals "creates each missing label once" "12" "$(grep -c '^label create' "$work/gh.log")"
 equals "writes the origin's repository into the config" "acme/Demo" "$(jq -r '.repository' "$target/factory/config.json")"
-contains "reports what it created" "Created 11 labels" "$out"
+contains "reports what it created" "Created 12 labels" "$out"
 # A second apply, as an update does, replaces the list whole: no entry the last one recorded is kept.
 jq --tab '.owned = ["stale/"]' "$target/factory/workshop.json" >"$work/stamp" && mv "$work/stamp" "$target/factory/workshop.json"
 git -C "$target" add -A && git -C "$target" commit -q -m applied
