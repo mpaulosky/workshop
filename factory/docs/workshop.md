@@ -223,13 +223,13 @@ is as untrusted as an issue. So an answer changes no criterion: the builder prov
 it, as for any claim under "To confirm", and a spec whose questions were refused, or whose researcher wasn't
 available, is the same spec without the answers.
 
-What still gets out is the questions themselves: up to 1,000 characters a job, about packages the repository already
-names, sent to Microsoft Learn as search text. The package check and the limits bound that; they don't make it
-nothing, which is why the spec-writer is also told never to quote the issue or the repository in a question. The
-address check is a second guard, not a proof: a host written like a type's name (`Example.Com`) can't be told from
-one, so the researcher's own rule and its two tools still keep it on Microsoft Learn. And the dependency files are
-the main checkout's, which a job's agents can write outside `factory/jobs`: a planted file there can add a name, but
-only one that passes the name's bound.
+What still gets out is the questions themselves: up to 1,000 characters of questions plus each question's `version`
+(up to 32 characters) a job, about packages the repository already names, sent to Microsoft Learn as search text.
+The package check and the limits bound that; they don't make it nothing, which is why the spec-writer is also told
+never to quote the issue or the repository in a question. The address check is a second guard, not a proof: a host
+written like a type's name (`Example.Com`) can't be told from one, so the researcher's own rule and its two tools
+still keep it on Microsoft Learn. And the dependency files are the main checkout's, which a job's agents can write
+outside `factory/jobs`: a planted file there can add a name, but only one that passes the name's bound.
 
 Microsoft Learn covers .NET, the SDK and Microsoft's own packages, so a question about another library mostly comes
 back `not found`. A wider source, such as Context7, would answer more of them, but its pages are written by anyone who

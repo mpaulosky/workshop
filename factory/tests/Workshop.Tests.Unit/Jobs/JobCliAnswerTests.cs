@@ -162,6 +162,43 @@ public sealed class JobCliAnswerTests : IDisposable
 		_error.ToString().Should().Contain("job answer <issue> <role>");
 	}
 
+	// The `research` route reaches Pipeline.SaveResearch: a set about a package the repository names is saved, and one
+	// about a package it doesn't is refused on stderr, with nothing written.
+	[Theory]
+	[InlineData("FluentAssertions", true)]
+	[InlineData("Unknown.Package", false)]
+	public async Task RunAsync_Research_SavesValidQuestionsAndRefusesAnUnknownPackage(string package, bool saves)
+	{
+		// Arrange
+		StartJob();
+		await File.WriteAllTextAsync(
+			Path.Combine(_folder.Path, "Directory.Packages.props"),
+			"""<Project><ItemGroup><PackageVersion Include="FluentAssertions" Version="8.11.0" /></ItemGroup></Project>""",
+			TestContext.Current.CancellationToken);
+		string questions = $$"""
+			{ "questions": [ { "package": "{{package}}", "version": "8.11.0", "question": "Does it compare order?" } ] }
+			""";
+		string saved = Path.Combine(_jobs.For(42).Path, "research-questions.json");
+
+		// Act
+		int exitCode = await Cli(questions).RunAsync(["research", "42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		if (saves)
+		{
+			exitCode.Should().Be(0, _error.ToString());
+			_output.ToString().Trim().Should().Be("SAVED research-questions.json");
+			File.Exists(saved).Should().BeTrue();
+		}
+		else
+		{
+			exitCode.Should().Be(1);
+			_error.ToString().Should().StartWith("Research.UnknownPackage");
+			_output.ToString().Should().BeEmpty();
+			File.Exists(saved).Should().BeFalse();
+		}
+	}
+
 	private JobCli Cli(string input)
 	{
 		return new JobCli(_pipeline, _output, _error, new StringReader(input));

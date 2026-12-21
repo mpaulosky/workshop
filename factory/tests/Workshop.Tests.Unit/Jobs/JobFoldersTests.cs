@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Globalization;
+
 using Workshop.Costs;
 using Workshop.Gates;
 using Workshop.Jobs;
@@ -715,6 +717,36 @@ public sealed class JobFoldersTests : IDisposable
 
 		// Assert
 		reviews.Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("2026-12-07T01:30:00.0000000+00:00")]
+	// After the file was made, so a creation time, which is never later than the last write, can't pass for it.
+	[InlineData("2099-01-01T00:00:00.0000000+00:00")]
+	public void BuildWrittenAt_BuildNotes_GivesTheirLastWriteTimeOrNull(string? expected)
+	{
+		// Arrange
+		WriteFile("spec.md", "# Spec");
+		WriteFile("approval.json", """{ "decision": "approve" }""");
+		File.SetLastWriteTimeUtc(
+			Path.Combine(JobsFolder, "42", "spec.md"), new DateTime(2026, 12, 7, 1, 10, 0, DateTimeKind.Utc));
+		File.SetLastWriteTimeUtc(
+			Path.Combine(JobsFolder, "42", "approval.json"), new DateTime(2026, 12, 7, 2, 0, 0, DateTimeKind.Utc));
+		if (expected is not null)
+		{
+			WriteFile("build.md", "# Build");
+			File.SetLastWriteTimeUtc(
+				Path.Combine(JobsFolder, "42", "build.md"),
+				DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture).UtcDateTime);
+		}
+
+		// Act
+		DateTimeOffset? at = Folders.For(42).BuildWrittenAt();
+
+		// Assert
+		at?.ToString("o", CultureInfo.InvariantCulture).Should().Be(expected);
+		(at is null).Should().Be(expected is null);
 	}
 
 	private (string? Code, string? Message) Read(string name)

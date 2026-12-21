@@ -21,9 +21,15 @@ namespace Workshop.Dashboards;
 ///   What its agents cost, or <see langword="null" /> before its merge or <c>cost.cs</c> wrote it.
 /// </param>
 /// <param name="Files">Its Markdown and JSON files, other than <c>job.json</c>.</param>
-/// <param name="Answers">The gate's, each reviewer's and the approver's saved answers, in Pipeline order.</param>
+/// <param name="Answers">
+///   The shown Stage's saved answers: each reviewer's at Review, the approver's at Approve; and a cost that can't be
+///   read, at every Stage.
+/// </param>
 /// <param name="Risks">Each open finding the approver's escalation left for the person.</param>
-/// <param name="Indicators">The steps of the Approve stage its card shows (<see cref="ApproveIndicators" />).</param>
+/// <param name="Indicators">
+///   The shown Stage's chips: <see cref="StageIndicators" /> at Intake, Spec, Build and Gate, and the steps of the
+///   Approve stage (<see cref="ApproveIndicators" />) at Approve.
+/// </param>
 public sealed record DashboardJob(
 	Job Job,
 	JobCost? Cost,
