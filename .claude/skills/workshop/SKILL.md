@@ -380,9 +380,10 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       `Job.ConflictsExhausted`).
    2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). A failure:
       `job.cs move <n> build --note "merge gate failed: <codes>"`, as in step 5.3, and go to step 4.
-      `PASS` then `HELD`: the protected changes differ from the ones the go-ahead saw, and nothing was pushed, so
-      don't run `job.cs merge`: save `review.diff` as in step 6.1 and escalate as in step 6.8, with this Round's
-      reviews.
+      `PASS` then `HELD`: the job's protected changes, or a line within 10 lines of them, differ from what the
+      go-ahead saw (a merge of `main` that changes only lines further away doesn't hold the push), and nothing was
+      pushed, so don't run `job.cs merge`: save `review.diff` as in step 6.1 and escalate as in step 6.8, with this
+      Round's reviews.
    3. `job.cs merge <n>`. While it refuses with `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait
       in the background for the pull request's checks, and run it again once the wait exits, for up to 30 minutes
       from the first try:
@@ -625,7 +626,8 @@ job and change no file.
   changes they saw. Then `gate.cs <n> --release`, which pushes that head as it is, without rerunning the checks, and
   prints `PUSHED`; open the draft pull request as in step 5.4 when the branch has none, and go on from step 7.1. The
   go-ahead holds while those changes stay as the person saw them: `job.cs go-ahead <n>` lapses on any other change to
-  them, and a later `gate.cs --push` holds the push again.
+  them or to a line within 10 lines of them, and when GitHub's `main` can't be verified, and a later `gate.cs --push`
+  holds the push again.
 
 ### A go-ahead that holds
 
@@ -636,11 +638,15 @@ gate that sends the job back to Build doesn't make them give it again. `job.cs g
 
 - It holds through the rounds back through Build, the Gate and Review, as long as Review adds no `critical` or
   `warning` finding (step 6.7 escalates the job instead, which ends it) and the files rule below doesn't end it.
-- **The files rule:** the person saw the branch at `<head>`. When `gate.json`'s `humanPaths` or `protectedChanged`
-  names a file that differs between that head and the branch's (`git -C .worktrees/<n> diff --name-only <head> HEAD`),
-  the go-ahead lapsed: step 7.1 escalates the job with the reason "go-ahead lapsed: changes files a person decides on
-  since the go-ahead:" followed by those files. A diff git can't make, such as one naming a head the worktree doesn't
-  have, ends it too, with git's message as the reason.
+- **The files rule:** the person saw the branch at `<head>`. When `gate.json`'s `humanPaths` names a file that
+  differs between that head and the branch's (`git -C .worktrees/<n> diff --name-only <head> HEAD`), the go-ahead
+  lapsed: step 7.1 escalates the job with the reason "go-ahead lapsed: changes files a person decides on since the
+  go-ahead:" followed by those files. A diff git can't make, such as one naming a head the worktree doesn't have, ends
+  it too, with git's message as the reason. The name diff doesn't count for a `protectedChanged` file: the protected
+  patch decides, which `job.cs go-ahead <n>` reads again at the worktree's head, against GitHub's `main`. A merge of
+  `main` that changes only other lines of such a file keeps the go-ahead. It lapses (`Job.GoAheadLapsed`) when the
+  job's protected changes differ from the ones the person saw, when `main` changed them or a line within 10 lines of
+  them, or when GitHub's `main` can't be verified.
 - A clean merge of `main` runs only the merge gate again (step 7.4.2); a conflict fix runs Review again, through
   step 5.
 - An escalation for any reason ends it: the person gives it again, or asks for changes, as for any escalated job.

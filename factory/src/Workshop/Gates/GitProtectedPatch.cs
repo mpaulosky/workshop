@@ -15,15 +15,23 @@ using Workshop.Issues;
 namespace Workshop.Gates;
 
 /// <summary>
-///   Reads a branch's protected changes through <c>git diff</c> and <c>git patch-id</c>, pinned to the files' blobs at
-///   the head, since patch-id ignores line numbers and the same lines added at another place would keep it.
+///   Reads a branch's protected changes through <c>git diff</c> and <c>git patch-id</c>, twice: with git's usual 3
+///   lines of context, and with 10. A patch-id ignores line numbers but hashes the context lines, so the wide one ties
+///   each hunk to the 10 lines on each side of it, and the same lines added at another place change it. The files'
+///   modes and paths at the head are joined to the two, and not their contents, so a merge of <c>main</c> that changes
+///   only lines further from the job's hunks keeps the id. The diff is against the <c>main</c> commit it's given, never
+///   a name the worktree resolves.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 {
+	// The lines of context on each side of a hunk: git's default, and the wide one that ties a hunk to its place.
+	private const int NarrowContext = 3;
+	private const int WideContext = 10;
+
 	/// <inheritdoc />
 	public async Task<Outcome<string>> ReadAsync(
-		string worktree, string head, IReadOnlyList<string> files, CancellationToken cancellationToken)
+		string worktree, string main, string head, IReadOnlyList<string> files, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(files);
 		// With no file after --, git would diff the whole branch.
@@ -32,11 +40,48 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 			return Outcome<string>.Ok(string.Empty);
 		}
 
+		Outcome<string> narrow =
+			await PatchIdAsync(worktree, main, head, files, NarrowContext, cancellationToken).ConfigureAwait(false);
+		if (narrow.Value is not { Length: > 0 })
+		{
+			return narrow;
+		}
+
+		Outcome<string> wide =
+			await PatchIdAsync(worktree, main, head, files, WideContext, cancellationToken).ConfigureAwait(false);
+		if (wide.Value is null)
+		{
+			return wide;
+		}
+
+		// Each file's mode and path at the head, without its object id: the mode says whether a script runs, and the
+		// file's other lines aren't the job's, so a merge of main that changes them keeps this.
+		CommandResult tree = await git.RunAsync(
+			["--literal-pathspecs", "-C", worktree, "ls-tree", "-r", "--full-tree", head, "--", .. files],
+			cancellationToken).ConfigureAwait(false);
+		if (tree.ExitCode != 0)
+		{
+			return Outcome<string>.Fail("Gate.GitFailed", tree.Error.Trim());
+		}
+
+		// ls-tree prints "<mode> <type> <object>\t<path>" for each entry.
+		IEnumerable<string> entries = tree.Output
+			.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+			.Select(entry => $"{entry.Split(' ')[0]} {entry.Split('\t', 2)[^1]}");
+		string modes = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', entries))));
+		return Outcome<string>.Ok($"{narrow.Value}-{wide.Value}-{modes}");
+	}
+
+	// The patch-id of the files' diff with that many lines of context, empty when they have no changes.
+	private async Task<Outcome<string>> PatchIdAsync(
+		string worktree, string main, string head, IReadOnlyList<string> files, int context,
+		CancellationToken cancellationToken)
+	{
 		// No external diff or text conversion, so the id is git's own diff of the bytes, whatever the worktree configures,
 		// and literal pathspecs, so an entry is a file's name and never a pattern such as :(exclude).
 		CommandResult diff = await git.RunAsync(
-			["--literal-pathspecs", "-C", worktree, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index",
-				$"origin/main...{head}", "--", .. files],
+			["--literal-pathspecs", "-C", worktree, "diff", $"-U{context}", "--no-color", "--no-ext-diff", "--no-textconv",
+				"--full-index", $"{main}...{head}", "--", .. files],
 			cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
@@ -60,21 +105,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 
 		// patch-id prints "<id> <commit>"; a diff on its own gives a zero commit, so only the id is kept.
 		string[] words = id.Output.Split(' ', '\n', StringSplitOptions.RemoveEmptyEntries);
-		if (words.Length == 0)
-		{
-			return Outcome<string>.Fail("Gate.GitFailed", "git patch-id printed no id for the protected files' diff.");
-		}
-
-		// Each file's mode and blob at the head: a clean merge of main that leaves them alone keeps these too.
-		CommandResult blobs = await git.RunAsync(
-			["--literal-pathspecs", "-C", worktree, "ls-tree", "-r", "--full-tree", head, "--", .. files],
-			cancellationToken).ConfigureAwait(false);
-		if (blobs.ExitCode != 0)
-		{
-			return Outcome<string>.Fail("Gate.GitFailed", blobs.Error.Trim());
-		}
-
-		string pinned = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(blobs.Output)));
-		return Outcome<string>.Ok($"{words[0]}-{pinned}");
+		return words.Length == 0
+			? Outcome<string>.Fail("Gate.GitFailed", "git patch-id printed no id for the protected files' diff.")
+			: Outcome<string>.Ok(words[0]);
 	}
 }

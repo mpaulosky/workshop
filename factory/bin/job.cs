@@ -39,7 +39,12 @@ GhPullRequests pulls = new(gh);
 string claudeFolder = CostCli.ClaudeFolder(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"));
 IJobCosts costs = JobCosts.For(root.FullName, claudeFolder);
 ProcessCommandRunner git = new("git");
+// A go-ahead's protected changes are read against GitHub's main, checked as gate.cs checks it.
+GitHubOriginCheck origin = new(
+	git, new ProcessCommandRunner("gh"), settings.Repository,
+	TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)));
 Pipeline pipeline = new(
-	folders, settings, issues, pulls, TimeProvider.System, new GitProtectedPatch(git), costs, new GitWorktreeBranch(git));
+	folders, settings, issues, pulls, TimeProvider.System, new GitProtectedPatch(git), costs, new GitWorktreeBranch(git),
+	origin: origin);
 return await new JobCli(pipeline, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

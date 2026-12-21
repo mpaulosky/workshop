@@ -29,10 +29,11 @@ namespace Workshop.Jobs;
 /// </param>
 /// <param name="ProtectedPatch">
 ///   On a go-ahead for a Workshop job whose Gate listed <c>protectedChanged</c>, the <c>git patch-id --verbatim</c> of
-///   <c>git diff origin/main...&lt;head&gt; -- &lt;protectedFiles&gt;</c>, joined with a hash of those files' blobs at
-///   the head: the protected changes the person saw.
-///   The go-ahead holds only while the branch's protected changes still have it. Left out of the file when there's
-///   none.
+///   <c>git diff &lt;main&gt;...&lt;head&gt; -- &lt;protectedFiles&gt;</c> against GitHub's <c>main</c>, read with 3
+///   lines of context (<c>-U3</c>) and with 10 (<c>-U10</c>), joined with a hash of those files' modes and paths at
+///   the head: the protected changes the person saw, and where they stand.
+///   The go-ahead holds only while the branch's protected changes still have it, so a merge of <c>main</c> keeps it
+///   unless it changes the job's hunks or a line within 10 lines of them. Left out of the file when there's none.
 /// </param>
 /// <param name="ProtectedFiles">
 ///   On the move to <see cref="JobStage.Spec" />, the protected files intake listed, which the move checked the issue's

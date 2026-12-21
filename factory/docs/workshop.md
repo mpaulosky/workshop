@@ -439,10 +439,14 @@ before it's pushed:
    the full diff, the reviews and the protected files, and comments a summary on the issue (the files and the
    verdicts, with no diff).
 5. **The go-ahead.** `job.cs move <n> approve --go-ahead <head>` on a held job also records the `git patch-id
-   --verbatim` of `git diff origin/main...<head> -- <protectedFiles>`, joined with a hash of those files' blobs at the
-   head, since a patch-id ignores where in a file a change lands (`JobEvent.ProtectedPatch`). It holds only while the
-   branch's protected changes still have that id, so a clean merge of `main` that leaves those files alone doesn't end
-   it, but any other change to them does, one from `main` included (`Job.GoAheadLapsed`). `gate.cs <n> --release`
+   --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with 3 lines of context and with 10, joined
+   with a hash of those files' modes and paths at the head (`JobEvent.ProtectedPatch`). `<main>` is the commit GitHub
+   answers for `main`, never a name in the checkout, and the move is refused when it can't be verified. A patch-id
+   ignores line numbers but hashes the context lines, so the wide one ties each hunk to the 10 lines on each side of
+   it. The go-ahead holds only while the branch's protected changes still have that id. So a merge of `main` that
+   changes only other lines of those files doesn't end it, lines added above the job's changes included. A change to
+   the job's own protected changes does, and so does a change by `main` to them or to a line within 10 lines of them
+   (`Job.GoAheadLapsed`). `gate.cs <n> --release`
    then pushes the approved head as it is, once it matches the go-ahead and a passing `gate.json`, without rerunning
    the checks. The draft pull request (unless one is open from an earlier Round), the approver, the Merge Gate and the
    merge go on as for any job, and a later Gate run on the job pushes without holding while the go-ahead covers its

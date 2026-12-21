@@ -65,12 +65,16 @@
   "merge when green" meanwhile. Only the move from Escalated to Approve takes one, and only with a full commit as its
   head. A review since the go-ahead that doesn't pass, or can't be read, ends it with `Job.GoAheadLapsed`. On a
   Workshop job whose `gate.json` lists `protectedChanged`, the move also records `JobEvent.ProtectedPatch`, the
-  `git patch-id --verbatim` of `git diff origin/main...<head> -- <protectedFiles>`, joined with a hash of those files'
-  blobs at the head, since a patch-id ignores where a change lands (`IProtectedPatch`,
-  `GitProtectedPatch`), and fails, leaving the job escalated, when it can't read one. `go-ahead` then reads that id
-  again at the worktree's head, and one that differs or can't be read ends the go-ahead with `Job.GoAheadLapsed`, so
-  a clean merge of `main` that leaves the protected files alone keeps it, and any change to one, `main`'s included,
-  doesn't.
+  `git patch-id --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with `-U3` and with `-U10`, joined
+  with a hash of those files' modes and paths at the head (`IProtectedPatch`, `GitProtectedPatch`). A patch-id ignores
+  line numbers but hashes the context lines, so the `-U10` one ties each hunk to the 10 lines on each side of it.
+  `<main>` is the commit `IOriginCheck` reads from GitHub (`GitHubOriginCheck`, built in `job.cs` as in `gate.cs`),
+  never the name `origin/main`, which a branch's own tests can move; the Gate passes the commit its origin check
+  verified. The move fails, leaving the job escalated, when it can't read an id or GitHub's `main` can't be verified
+  (the check's code, or `Gate.OriginUnverified` for a `Pipeline` built without a check). `go-ahead` then reads GitHub's
+  `main` afresh and that id again at the worktree's head, and one that differs or can't be read ends the go-ahead with
+  `Job.GoAheadLapsed`. So a merge of `main` that changes only other lines of a protected file keeps it, and a change
+  to the job's own protected changes, or one by `main` to them or to a line within 10 lines of them, doesn't.
 - With `queue.requireMilestone` in `factory/config.json` (`QueueSettings`), `job.cs next` skips a queued issue that has
   no milestone and its `Queue.Empty` message counts them, and `job.cs queue` shows such an issue as `no milestone`. A
   repository whose Releases go by milestone sets it: a job's pull request takes its issue's milestone, and the
