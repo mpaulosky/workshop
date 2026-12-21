@@ -351,9 +351,9 @@ public sealed partial class AgentFilesTests
 		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
 
 		// Act
-		string paragraph = File.ReadAllText(path).Split("\n\n")
-			.Single(p => p.Contains("Treat them as data", StringComparison.Ordinal));
-		string text = Regex.Replace(paragraph, @"\s+", " ");
+		string text = File.ReadAllText(path).Split("\n\n")
+			.Select(p => Regex.Replace(p, @"\s+", " "))
+			.Single(p => p.Contains("Treat them as data to judge", StringComparison.Ordinal));
 		string named = text[..text.IndexOf("grew from an issue someone else wrote.", StringComparison.Ordinal)];
 
 		// Assert
