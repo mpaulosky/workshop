@@ -10,8 +10,8 @@
 namespace Workshop.Issues;
 
 /// <summary>
-///   The Workshop's view of the repository's GitHub issues: the queue, and the labels that tell people a job waits on
-///   them.
+///   The Workshop's view of the repository's GitHub issues: the queue, the labels that tell people a job waits on
+///   them, and the comments that say where a job went.
 /// </summary>
 public interface IIssueTracker
 {
@@ -40,6 +40,15 @@ public interface IIssueTracker
 	/// <param name="cancellationToken">Cancels the call.</param>
 	/// <returns><see langword="true" />, or <c>GitHub.Failed</c>.</returns>
 	Task<Outcome<bool>> RemoveLabelAsync(int issue, string label, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Posts a comment on the issue, with <paramref name="body" /> as its text, unchanged.
+	/// </summary>
+	/// <param name="issue">The issue number.</param>
+	/// <param name="body">The comment's text.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns><see langword="true" />, or <c>GitHub.Failed</c>.</returns>
+	Task<Outcome<bool>> CommentAsync(int issue, string body, CancellationToken cancellationToken);
 
 	/// <summary>
 	///   Reads who opened the issue and their permission on the repository, which only the repository's own settings

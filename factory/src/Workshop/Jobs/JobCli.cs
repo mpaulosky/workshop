@@ -57,9 +57,9 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		return args switch
 		{
 			["new", string issue, string title] when TryParseIssue(issue, out int number) =>
-				Print(await pipeline.StartAsync(number, title, cancellationToken).ConfigureAwait(false), _ => null),
+				PrintJob(await pipeline.StartAsync(number, title, cancellationToken).ConfigureAwait(false), _ => null),
 			["new", string issue, string title, "--manual"] when TryParseIssue(issue, out int number) =>
-				Print(
+				PrintJob(
 					await pipeline.StartAsync(number, title, cancellationToken, JobTrack.Manual).ConfigureAwait(false),
 					_ => null),
 			["move", string issue, string stage] when TryParseIssue(issue, out int number) =>
@@ -84,7 +84,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 				Print(pipeline.Find(number), job => JsonSerializer.Serialize(job, WorkshopJson.Default.Job)),
 			["list"] => Print(Outcome<IReadOnlyList<Job>>.Ok(pipeline.List()), ListLines),
 			["queue"] => Print(await pipeline.QueueAsync(cancellationToken).ConfigureAwait(false), QueueLines),
-			["next"] => Print(
+			["next"] => PrintJob(
 				await pipeline.NextAsync(cancellationToken).ConfigureAwait(false),
 				job => job.Issue.ToString(CultureInfo.InvariantCulture)),
 			["merge", string issue] when TryParseIssue(issue, out int number) =>
@@ -121,7 +121,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 			return Refuse("Job.UnknownStage", $"There's no stage called '{stageName}'.");
 		}
 
-		return Print(
+		return PrintJob(
 			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict, goAhead).ConfigureAwait(false),
 			_ => null);
 	}
@@ -193,6 +193,17 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		}
 
 		return result.ErrorCode is null ? Succeeded : Refuse(result.ErrorCode, result.Message ?? string.Empty);
+	}
+
+	// A start or move whose comment GitHub refused still stands, so it's a warning and the exit code doesn't change.
+	private int PrintJob(Outcome<Job> outcome, Func<Job, string?> format)
+	{
+		if (pipeline.CommentWarning is string warning)
+		{
+			error.WriteLine(warning);
+		}
+
+		return Print(outcome, format);
 	}
 
 	private int Print<T>(Outcome<T> outcome, Func<T, string?> format)

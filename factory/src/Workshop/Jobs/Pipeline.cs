@@ -68,8 +68,8 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 /// <param name="folders">Where the jobs are kept.</param>
 /// <param name="config">The Workshop's settings.</param>
 /// <param name="issues">
-///   The repository's issues: the queue, the jobs' labels, and an issue's author and their permission on the
-///   repository.
+///   The repository's issues: the queue, the jobs' labels, the comment each start and move leaves on a job's issue,
+///   and an issue's author and their permission on the repository.
 /// </param>
 /// <param name="pulls">The repository's pull requests, for merging and syncing.</param>
 /// <param name="time">The clock for the history.</param>
@@ -94,13 +94,24 @@ public sealed class Pipeline(
 	IWorktreeBranch? branches = null,
 	Func<TimeSpan, CancellationToken, Task>? delay = null)
 {
+	// As much of a go-ahead's head as a comment shows; Job.MoveTo only takes a whole one.
+	private const int ShortHeadLength = 7;
+
 	// Four tries in all, about 14 seconds: GitHub's 5xx spells are mostly brief.
 	private static readonly TimeSpan[] s_retryWaits =
 		[TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)];
 
 	/// <summary>
+	///   Gets the warning the last <see cref="StartAsync" />, <see cref="NextAsync" /> or <see cref="MoveAsync" /> left:
+	///   the job is where the call put it, but GitHub refused the comment on its issue. It's
+	///   <see langword="null" /> when the comment was posted, or the call started or moved nothing.
+	/// </summary>
+	public string? CommentWarning { get; private set; }
+
+	/// <summary>
 	///   Starts a job for an issue at Intake and adds the in-progress label to the issue, leaving its other labels: a
-	///   manual job's issue keeps <c>manual-run</c>.
+	///   manual job's issue keeps <c>manual-run</c>. Once the job is saved, it says so in a comment on the issue; a
+	///   comment GitHub refuses leaves the job started, with <see cref="CommentWarning" /> set.
 	/// </summary>
 	/// <param name="issue">The issue's number.</param>
 	/// <param name="title">The issue's title.</param>
@@ -115,6 +126,7 @@ public sealed class Pipeline(
 		CancellationToken cancellationToken,
 		JobTrack track = JobTrack.Workshop)
 	{
+		CommentWarning = null;
 		if (folders.For(issue).ReadJob().ErrorCode != "Job.NotFound")
 		{
 			return Outcome<Job>.Fail("Job.AlreadyExists", $"There's already a job for issue {issue}.");
@@ -130,6 +142,7 @@ public sealed class Pipeline(
 
 		Job job = Job.Start(issue, title, track);
 		Save(job);
+		await CommentAsync(job, StartComment(job), cancellationToken).ConfigureAwait(false);
 		return Outcome<Job>.Ok(job);
 	}
 
@@ -310,7 +323,9 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
-	///   Moves a job to another stage and gives its issue the label of whoever acts next.
+	///   Moves a job to another stage and gives its issue the label of whoever acts next. Once the move is saved, it
+	///   says where the job went, its round and the note in a one-line comment on the issue; a comment GitHub refuses
+	///   leaves the job moved, with <see cref="CommentWarning" /> set.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="stage">The stage to move to.</param>
@@ -331,6 +346,7 @@ public sealed class Pipeline(
 		bool conflict = false,
 		string? goAhead = null)
 	{
+		CommentWarning = null;
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
 		if (loaded.Value is not Job job)
 		{
@@ -397,6 +413,7 @@ public sealed class Pipeline(
 		}
 
 		Save(next);
+		await CommentAsync(next, MoveComment(job, next, note, conflict, goAhead), cancellationToken).ConfigureAwait(false);
 		return moved;
 	}
 
@@ -423,12 +440,14 @@ public sealed class Pipeline(
 	/// <summary>
 	///   Starts a job for the oldest queued issue that has none, isn't blocked, carries no label in
 	///   <c>labels.exclusive</c> and names no path in <c>protectedPaths</c> in its title or body, while fewer jobs than
-	///   the concurrency are active, and swaps the issue's queue label for the in-progress one.
+	///   the concurrency are active, and swaps the issue's queue label for the in-progress one. Once the job is saved, it
+	///   says so in a comment on the issue, as <see cref="StartAsync" /> does.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>The new job, or <c>Queue.Full</c>, <c>Queue.Empty</c> or GitHub's failure, with no job started.</returns>
 	public async Task<Outcome<Job>> NextAsync(CancellationToken cancellationToken)
 	{
+		CommentWarning = null;
 		IReadOnlyList<Job> jobs = folders.ListJobs();
 		int active = jobs.Count(job => job.IsActive);
 		if (active >= config.Concurrency)
@@ -476,6 +495,7 @@ public sealed class Pipeline(
 
 		Job job = Job.Start(oldest.Number, oldest.Title);
 		Save(job);
+		await CommentAsync(job, StartComment(job), cancellationToken).ConfigureAwait(false);
 		return Outcome<Job>.Ok(job);
 	}
 
@@ -930,5 +950,54 @@ public sealed class Pipeline(
 	private void Save(Job job)
 	{
 		folders.For(job.Issue).WriteJob(job);
+	}
+
+	// Posted only once the job is saved, so the issue never shows a start or move that didn't happen. A comment GitHub
+	// refuses is a warning and isn't tried again: the job's own record is job.json, and the comment only mirrors it.
+	private async Task CommentAsync(Job job, string body, CancellationToken cancellationToken)
+	{
+		Outcome<bool> commented = await issues.CommentAsync(job.Issue, body, cancellationToken).ConfigureAwait(false);
+		if (commented.ErrorCode is not null)
+		{
+			CommentWarning = string.Create(
+				CultureInfo.InvariantCulture,
+				$"Job {job.Issue} is at {job.Stage}, but its issue wasn't commented: "
+				+ $"{commented.ErrorCode}: {commented.Message}");
+		}
+	}
+
+	private static string StartComment(Job job)
+	{
+		return string.Create(
+			CultureInfo.InvariantCulture, $"Workshop: {job.Stage} (Round {job.Round}, {job.Track} track).");
+	}
+
+	// One line, and nothing from the job's files: the move, the round, the go-ahead's short head and the note.
+	private static string MoveComment(Job from, Job to, string? note, bool conflict, string? goAhead)
+	{
+		string how = goAhead is not null
+			? $" at {goAhead[..ShortHeadLength]}"
+			: conflict ? " (conflict, Round kept)" : string.Empty;
+		string why = OneLine(note);
+		return string.Create(
+			CultureInfo.InvariantCulture,
+			$"Workshop: {from.Stage} → {to.Stage}{how}, Round {to.Round}{(why.Length == 0 ? string.Empty : ": " + why)}.");
+	}
+
+	// A note comes from whoever ran the move; a newline in it would turn the comment into more than its one line.
+	private static string OneLine(string? note)
+	{
+		if (string.IsNullOrWhiteSpace(note))
+		{
+			return string.Empty;
+		}
+
+		return string.Create(note.Length, note, static (span, source) =>
+		{
+			for (int i = 0; i < source.Length; i++)
+			{
+				span[i] = char.IsControl(source[i]) ? ' ' : source[i];
+			}
+		});
 	}
 }
