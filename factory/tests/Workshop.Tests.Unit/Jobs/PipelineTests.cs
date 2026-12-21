@@ -638,21 +638,29 @@ public sealed class PipelineTests : IDisposable
 	[Theory]
 	[InlineData("add")]
 	[InlineData("remove")]
+	[InlineData("add to the replacement")]
 	[InlineData("list blockers")]
+	[InlineData("list its blockers")]
 	[InlineData("list blocking")]
+	[InlineData("list its blocking")]
 	[InlineData("read id")]
+	[InlineData("read its id")]
 	public async Task MoveAsync_ToRejectedReplacedByWhenALinkChangeFails_StaysRejectedLeavesTheIssueOpenAndWarns(
 		string failing)
 	{
 		// Arrange
 		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+		Blockers(42, new LinkedIssue(10, 1010));
 		Blocking(42, new LinkedIssue(50, 1050));
 		Outcome<bool> failed = Outcome<bool>.Fail("GitHub.Failed", "HTTP 502");
 		Outcome<IReadOnlyList<LinkedIssue>> noList = Outcome<IReadOnlyList<LinkedIssue>>.Fail("GitHub.Failed", "HTTP 502");
 		switch (failing)
 		{
 			case "add":
-				_issues.AddBlockerAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(failed);
+				_issues.AddBlockerAsync(50, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(failed);
+				break;
+			case "add to the replacement":
+				_issues.AddBlockerAsync(43, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(failed);
 				break;
 			case "remove":
 				_issues.RemoveBlockerAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(failed);
@@ -660,8 +668,17 @@ public sealed class PipelineTests : IDisposable
 			case "list blockers":
 				_issues.ListBlockersAsync(43, Arg.Any<CancellationToken>()).Returns(noList);
 				break;
+			case "list its blockers":
+				_issues.ListBlockersAsync(42, Arg.Any<CancellationToken>()).Returns(noList);
+				break;
 			case "list blocking":
 				_issues.ListBlockingAsync(43, Arg.Any<CancellationToken>()).Returns(noList);
+				break;
+			case "list its blocking":
+				_issues.ListBlockingAsync(42, Arg.Any<CancellationToken>()).Returns(noList);
+				break;
+			case "read its id":
+				_issues.ReadIdAsync(42, Arg.Any<CancellationToken>()).Returns(Outcome<long>.Fail("GitHub.Failed", "HTTP 502"));
 				break;
 			default:
 				_issues.ReadIdAsync(43, Arg.Any<CancellationToken>()).Returns(Outcome<long>.Fail("GitHub.Failed", "HTTP 502"));
