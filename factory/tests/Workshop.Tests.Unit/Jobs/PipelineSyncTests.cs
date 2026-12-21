@@ -115,6 +115,44 @@ public sealed class PipelineSyncTests : IDisposable
 		synced.FreeSlots.Should().Be(1);
 	}
 
+	// The slots are counted after the sync ended jobs, so a job.json that turns unreadable meanwhile must not turn the
+	// sync into a crash, finished or stopped part-way: no slot is reported, and job.cs sync prints no NEXT: line.
+	[Theory]
+	[InlineData("finished")]
+	[InlineData("stopped part-way")]
+	public async Task SyncAsync_WhenAnotherJobTurnsUnreadable_StillReturnsTheJobsItEndedWithNoFreeSlot(string scenario)
+	{
+		// Arrange
+		JobEvent[] history = [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)];
+		Save(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, history));
+		Merged(
+			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
+			new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+		if (scenario != "finished")
+		{
+			_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		}
+
+		_costs.WriteAsync(7, Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				string other = _jobs.For(99).Path;
+				Directory.CreateDirectory(other);
+				File.WriteAllText(Path.Combine(other, "job.json"), "{ not json");
+				return Outcome<JobCost>.Ok(new JobCost(7, 0m, [], []));
+			});
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.ErrorCode.Should().Be(scenario == "finished" ? null : "GitHub.Failed");
+		synced.Ended.Select(job => job.Job.Issue).Should().Equal(scenario == "finished" ? [7, 42] : [7]);
+		synced.FreeSlots.Should().Be(0);
+	}
+
 	[Fact]
 	public async Task SyncAsync_JobWhosePullRequestWasMerged_WritesItsCostAfterItEnds()
 	{

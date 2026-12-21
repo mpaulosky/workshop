@@ -119,6 +119,27 @@ public sealed class PipelineMergeTests : IDisposable
 		merged.Value!.FreeSlots.Should().Be(expected);
 	}
 
+	// The slots are counted after the pull request merged, so an unreadable other job.json must not turn the merge
+	// into a crash: no slot is reported, and job.cs merge prints no NEXT: line.
+	[Fact]
+	public async Task MergeAsync_WhenAnotherJobCantBeRead_StillReturnsTheMergeWithNoFreeSlot()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		string other = _jobs.For(99).Path;
+		Directory.CreateDirectory(other);
+		await File.WriteAllTextAsync(Path.Combine(other, "job.json"), "{ not json", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().BeNull();
+		merged.Value!.Job.Stage.Should().Be(JobStage.Merged);
+		merged.Value.FreeSlots.Should().Be(0);
+	}
+
 	[Fact]
 	public async Task MergeAsync_WhenTheLabelCantBeCleared_StillRecordsTheMergeAndSaysSo()
 	{
