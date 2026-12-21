@@ -122,6 +122,33 @@ public sealed class RetroCliTests : IDisposable
 			"- review findings: 1 (#1)");
 	}
 
+	// A send-back for tests spends no Round, so it's counted apart from the send-backs to the builder, and no other
+	// move to Spec is counted with it.
+	[Fact]
+	public async Task RunAsync_JobsSentBackForTests_ListsThemUnderTheirOwnHeading()
+	{
+		// Arrange
+		Job(
+			1,
+			"feature",
+			[
+				new JobEvent(JobStage.Intake, JobStage.Spec, s_start, "accepted"),
+				new JobEvent(JobStage.Spec, JobStage.Build, s_start.AddMinutes(1), null),
+				new JobEvent(JobStage.Build, JobStage.Gate, s_start.AddMinutes(2), null),
+				new JobEvent(JobStage.Gate, JobStage.Review, s_start.AddMinutes(3), null),
+				new JobEvent(JobStage.Review, JobStage.Spec, s_start.AddMinutes(4), "tests: 1, 3", Tests: true),
+			]);
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		string[] lines = Lines();
+		lines.Should().ContainInOrder("## Rounds", "### Sent back to the builder", "### Sent back for tests");
+		lines[Array.IndexOf(lines, "### Sent back for tests") + 1].Should().Be("- tests: 1, 3: 1 (#1)");
+		lines.Should().NotContain("- accepted: 1 (#1)");
+	}
+
 	[Fact]
 	public async Task RunAsync_EscalatedJobs_GroupsEscalationsByReason()
 	{
@@ -460,8 +487,14 @@ public sealed class RetroCliTests : IDisposable
 		[
 			.. moves.Select((move, index) => new JobEvent(move.From, move.To, s_start.AddMinutes(index), move.Note)),
 		];
-		int round = moves.Count(move => move.To == JobStage.Build);
-		JobStage stage = moves.Length == 0 ? JobStage.Intake : moves[^1].To;
+		Job(issue, kind, history);
+	}
+
+	// The same, for a history with a move the tuples can't say, such as a send-back for tests.
+	private void Job(int issue, string? kind, JobEvent[] history)
+	{
+		int round = history.Count(move => move.To == JobStage.Build);
+		JobStage stage = history.Length == 0 ? JobStage.Intake : history[^1].To;
 		_jobs.For(issue).WriteJob(new Job(issue, $"Job {issue}", stage, round, history));
 		if (kind is not null)
 		{

@@ -17,6 +17,9 @@ namespace Workshop.Gates;
 /// <param name="git">Runs <c>git</c>.</param>
 public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 {
+	// Git's option to read every object as it is, never the one a replace ref names for it.
+	private const string NoReplace = "--no-replace-objects";
+
 	/// <inheritdoc />
 	public async Task<Outcome<BranchChanges>> ReadAsync(
 		string worktree, string main, CancellationToken cancellationToken)
@@ -33,10 +36,13 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 			return Failed(head);
 		}
 
+		// Every read of objects ignores replace refs: a job's commands can write them, and the gate judges the commits
+		// as they are, and reads build files from the merge base's own tree.
 		// The three-dot diff compares with where the branch left main, so a main that moved on adds nothing to it.
 		CommandResult diff = await GitAsync(
-			worktree, ["diff", "-z", "--name-status", "--no-renames", $"{main}...HEAD"], cancellationToken)
-			.ConfigureAwait(false);
+			worktree,
+			[NoReplace, "diff", "-z", "--name-status", "--no-renames", $"{main}...HEAD"],
+			cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
 			return Failed(diff);
@@ -45,23 +51,26 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		// No context lines, so every line after a hunk's header is one it removes or adds.
 		CommandResult lines = await GitAsync(
 			worktree,
-			["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", $"{main}...HEAD", "--", "*.cs", "*.razor"],
+			[
+				NoReplace, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", $"{main}...HEAD", "--", "*.cs",
+				"*.razor",
+			],
 			cancellationToken).ConfigureAwait(false);
 		if (lines.ExitCode != 0)
 		{
 			return Failed(lines);
 		}
 
-		// Replace refs ignored, as the gate reads build files from this commit's own tree.
 		CommandResult mergeBase = await GitAsync(
-			worktree, ["--no-replace-objects", "merge-base", main, "HEAD"], cancellationToken).ConfigureAwait(false);
+			worktree, [NoReplace, "merge-base", main, "HEAD"], cancellationToken).ConfigureAwait(false);
 		if (mergeBase.ExitCode != 0)
 		{
 			return Failed(mergeBase);
 		}
 
 		CommandResult commits = await GitAsync(
-			worktree, ["rev-list", "--reverse", "--no-merges", $"{main}..HEAD"], cancellationToken).ConfigureAwait(false);
+			worktree, [NoReplace, "rev-list", "--reverse", "--no-merges", $"{main}..HEAD"], cancellationToken)
+			.ConfigureAwait(false);
 		if (commits.ExitCode != 0)
 		{
 			return Failed(commits);
@@ -71,7 +80,7 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		foreach (string commit in commits.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
 		{
 			CommandResult files = await GitAsync(
-				worktree, ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit], cancellationToken)
+				worktree, [NoReplace, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit], cancellationToken)
 				.ConfigureAwait(false);
 			if (files.ExitCode != 0)
 			{
