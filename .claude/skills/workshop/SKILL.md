@@ -378,7 +378,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `job.cs move <n> escalated --note "protected paths: held for a person"`. Show the person the full diff
    (`review.diff`), every reviewer's answer and `gate.json`'s `protectedChanged`, and comment a summary on the issue:
    the protected files and each reviewer's verdict, with no diff, since the change isn't public yet. Stop and ask the
-   person ([Ask the person](#ask-the-person)): a go-ahead at `gate.json`'s `head`, changes, or a drop.
+   person ([Ask the person](#ask-the-person)): a go-ahead at `gate.json`'s `head`, changes, or a drop. When
+   `gate.json` lists `humanPaths`, say that the go-ahead is also their word to merge the job once it's green, and name
+   those files.
 9. Otherwise `job.cs move <n> approve`.
 
 ### 7. Approve and merge (stage Approve)
@@ -386,14 +388,17 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 1. When the job had a go-ahead ([A go-ahead that holds](#a-go-ahead-that-holds)): `job.cs go-ahead <n>` refusing with
    `Job.GoAheadLapsed` goes to step 3 with its message as the reason. When it prints `HOLDS`, apply the files rule:
    when it ends the go-ahead, go to step 3 with its reason. Otherwise the person's word still stands: don't spawn the
-   approver, and go to step 4. But a go-ahead on a held job that was just released covers only the protected
-   changes: skip this rule then, and go on below.
-   When `factory/jobs/<n>/gate.json` lists any `humanPaths`, a person decides: don't spawn the approver, and go to
-   step 3 with the reason "changes files a person decides on:" followed by those files.
+   approver, and go to step 4. But right after a held job's release, the approver still answers: skip this rule then,
+   and go on below.
+   When `factory/jobs/<n>/gate.json` lists any `humanPaths` and no go-ahead holds, a person decides: don't spawn the
+   approver, and go to step 3 with the reason "changes files a person decides on:" followed by those files.
    Otherwise spawn `workshop-approver` with the issue number, telling it, right after a held job's release, `A person
-   gave the go-ahead on the protected changes gate.json lists as protectedChanged.` Save its answer with
+   gave the go-ahead on the protected changes gate.json lists as protectedChanged.` and, when `gate.json` lists
+   `humanPaths`, also `The go-ahead also covers the files gate.json lists as humanPaths.` Save its answer with
    [`job.cs answer <n> approver`](#save-an-agents-answer), which writes `approval.json`. On a refusal, spawn it once
    more, telling it what the refusal says; a second refusal: go to step 3 with the reason "approver: no usable answer".
+   When the approver approves a just-released held job whose `gate.json` lists `humanPaths`, the held-push go-ahead
+   counts as the person's decision on them: go to step 4.
 2. `changes`: `job.cs move <n> build --note "approver: changes"` and go to step 4 with `mustFix` (escalate on
    `Job.RoundsExhausted`, as above).
 3. `escalate`: `job.cs move <n> escalated --note "<reason>"`, mark the pull request ready and comment the reason on
