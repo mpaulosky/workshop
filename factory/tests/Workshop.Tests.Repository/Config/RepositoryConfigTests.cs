@@ -148,6 +148,20 @@ public sealed class RepositoryConfigTests
 		outcome.Value!.Concurrency.Should().Be(4);
 	}
 
+	// 5090, 5091 and 5092 are other repositories' boards on this machine, so this repository's board serves on 5093.
+	[Fact]
+	public void Load_TheRepositorysConfig_ServesTheBoardOnItsOwnPort()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.DashboardPort.Should().Be(5093);
+	}
+
 	// factory/docs/workshop.md: low-risk test-fix and refactor jobs write their spec on Sonnet, every other job on Opus.
 	[Fact]
 	public void Load_TheRepositorysConfig_RoutesLowRiskTestFixAndRefactorSpecsToSonnet()
