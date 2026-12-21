@@ -167,6 +167,7 @@ has applied.
 
 | Version | Date | Title | Blog post |
 | ------- | ---- | ----- | --------- |
+| [v0.3.13](https://github.com/mpaulosky/workshop/releases/tag/v0.3.13) | 2026-12-21 | Release v0.3.13: v0.3.13 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-21-pr-293-release-v0-3-13-v0-3-13.md) |
 | [v0.3.12](https://github.com/mpaulosky/workshop/releases/tag/v0.3.12) | 2026-12-20 | Release v0.3.12: V0.3.11 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-20-pr-289-release-v0-3-12-v0-3-11.md) |
 | [v0.3.11](https://github.com/mpaulosky/workshop/releases/tag/v0.3.11) | 2026-12-20 | Release v0.3.11: Release v0.3.11 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-20-pr-281-release-v0-3-11-release-v0-3-11.md) |
 | [v0.3.10](https://github.com/mpaulosky/workshop/releases/tag/v0.3.10) | 2026-12-20 | Release v0.3.10: Release v0.3.10 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-20-pr-278-release-v0-3-10-release-v0-3-10.md) |
@@ -176,7 +177,6 @@ has applied.
 | [v0.3.6](https://github.com/mpaulosky/workshop/releases/tag/v0.3.6) | 2026-12-18 | Release v0.3.6: Release v0.3.6 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-18-pr-255-release-v0-3-6-release-v0-3-6.md) |
 | [v0.3.5](https://github.com/mpaulosky/workshop/releases/tag/v0.3.5) | 2026-12-17 | Release v0.3.5: Release v0.3.5 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-250-release-v0-3-5-release-v0-3-5.md) |
 | [v0.3.4](https://github.com/mpaulosky/workshop/releases/tag/v0.3.4) | 2026-12-17 | Release v0.3.4: Release v0.3.4 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-243-release-v0-3-4-release-v0-3-4.md) |
-| [v0.3.3](https://github.com/mpaulosky/workshop/releases/tag/v0.3.3) | 2026-12-17 | Release v0.3.3: Release v0.3.3 | [Post](https://github.com/mpaulosky/workshop/blob/main/docs/blogs/2026-12-17-pr-231-release-v0-3-3-release-v0-3-3.md) |
 
 <!-- RELEASES_END -->
 <!-- markdownlint-enable -->
