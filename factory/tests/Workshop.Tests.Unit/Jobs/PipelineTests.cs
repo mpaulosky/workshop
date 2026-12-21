@@ -1149,6 +1149,7 @@ public sealed class PipelineTests : IDisposable
 	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a\u202Eb", "Workshop: Intake → Spec, Round 0: `a b`.")]
 	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a\u200Bb", "Workshop: Intake → Spec, Round 0: `a b`.")]
 	[InlineData(JobStage.Intake, 0, JobStage.Spec, "use `x`", "Workshop: Intake → Spec, Round 0: `` use `x` ``.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "`x` used", "Workshop: Intake → Spec, Round 0: `` `x` used ``.")]
 	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a``b", "Workshop: Intake → Spec, Round 0: ```a``b```.")]
 	[InlineData(JobStage.Intake, 0, JobStage.Spec, "\u200B\u202E", "Workshop: Intake → Spec, Round 0.")]
 	public async Task MoveAsync_SavedMove_CommentsWhereTheJobWentAndWhy(
