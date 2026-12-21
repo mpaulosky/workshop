@@ -564,7 +564,10 @@ job and change no file.
    When `factory/workshop.json` exists and a suggestion changes a file its `owned` list holds, say in the suggestion
    that it belongs in the repository its `source` names, since a reapply overwrites that file. A line of `owned`
    ending in `/` holds the folder. File it there only when the person picks that, and otherwise in this repository as
-   `manual-run`.
+   `manual-run`. When you offer to file it there, name in the question the owner/name `source` holds, read from
+   `factory/workshop.json` as it is then: sandboxed commands can rewrite that file, so the person must see where the
+   issue goes. Before filing it there, show the person the issue's full body, and leave out what's specific to this app
+   (its private paths, its issues' text, its jobs' findings), since that repository may be public.
 
 ## /workshop with anything else
 
