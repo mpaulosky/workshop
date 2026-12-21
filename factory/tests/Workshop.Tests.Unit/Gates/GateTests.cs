@@ -1780,7 +1780,7 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, Held = false });
 		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal(".github/workflows/ci.yml");
 		await _patch.DidNotReceiveWithAnyArgs()
-			.ReadAsync(default!, default!, default!, TestContext.Current.CancellationToken);
+			.ReadAsync(default!, default!, default!, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -1800,9 +1800,37 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, Held = false });
 		await _patch.Received(1).ReadAsync(
 			Worktree,
+			Arg.Any<string>(),
 			Head,
 			Arg.Is<IReadOnlyList<string>>(files => files.Count == 1 && files[0] == ".github/workflows/ci.yml"),
 			Arg.Any<CancellationToken>());
+	}
+
+	// A branch's tests can move the checkout's origin/main, and its merge base is the branch's own to choose, so the
+	// protected changes are read against the commit GitHub vouched for.
+	[Fact]
+	public async Task GateJobAsync_PushWithAGoAhead_ReadsTheProtectedPatchAgainstTheVerifiedMain()
+	{
+		// Arrange
+		_origin.Answer = FixedOrigin.At(Verified).Answer;
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		GoAhead(Head, "patch-1");
+		Patch("patch-1");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		await GateAsync(push: true);
+
+		// Assert
+		await _patch.Received(1).ReadAsync(
+			Worktree,
+			Verified,
+			Head,
+			Arg.Is<IReadOnlyList<string>>(files => files.Count == 1 && files[0] == ".github/workflows/ci.yml"),
+			Arg.Any<CancellationToken>());
+		await _patch.ReceivedWithAnyArgs(1)
+			.ReadAsync(default!, default!, default!, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Theory]
@@ -3016,7 +3044,8 @@ public sealed class GateTests : IDisposable
 
 	private void Patch(string id)
 	{
-		_patch.ReadAsync(Worktree, Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+		_patch.ReadAsync(
+				Worktree, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<string>.Ok(id));
 	}
 }

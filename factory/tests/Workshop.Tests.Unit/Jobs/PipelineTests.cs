@@ -14,12 +14,18 @@ using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 using Workshop.Routing;
+using Workshop.Tests.Unit.Gates;
 
 namespace Workshop.Tests.Unit.Jobs;
 
 public sealed class PipelineTests : IDisposable
 {
 	private const string GoAheadHead = "0123456789abcdef0123456789abcdef01234567";
+
+	// GitHub's main as the origin check answers it, a later one, and the one gate.json recorded: each another commit.
+	private const string OriginMain1 = "1111111111111111111111111111111111111111";
+	private const string OriginMain2 = "2222222222222222222222222222222222222222";
+	private const string GatesMain = "3333333333333333333333333333333333333333";
 
 	private static readonly WorkshopConfig s_config = new(
 		1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [], [],
@@ -29,6 +35,7 @@ public sealed class PipelineTests : IDisposable
 	private readonly TempDirectory _folder = new();
 	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
 	private readonly IProtectedPatch _patch = Substitute.For<IProtectedPatch>();
+	private readonly FixedOrigin _origin = FixedOrigin.At(OriginMain1);
 	private readonly JobFolders _jobs;
 	private readonly Pipeline _pipeline;
 
@@ -41,7 +48,8 @@ public sealed class PipelineTests : IDisposable
 		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
 		_pipeline = new Pipeline(
-			_jobs, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon), _patch);
+			_jobs, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon), _patch,
+			origin: _origin);
 	}
 
 	public void Dispose()
@@ -558,9 +566,69 @@ public sealed class PipelineTests : IDisposable
 			.BeEquivalentTo(new { GoAhead = GoAheadHead, ProtectedPatch = "patch-1" });
 		await _patch.Received(1).ReadAsync(
 			_jobs.For(42).Worktree,
+			Arg.Any<string>(),
 			GoAheadHead,
 			Arg.Is<IReadOnlyList<string>>(files => files.Count == 1 && files[0] == ".github/workflows/ci.yml"),
 			Arg.Any<CancellationToken>());
+	}
+
+	// The checkout's origin/main is the branch's tests' to move, and gate.json is the builder's to write, so the
+	// protected changes a go-ahead records are read against the main GitHub answers.
+	[Fact]
+	public async Task MoveAsync_GoAheadOnAHeldJob_ReadsItsProtectedChangesAgainstGitHubsMain()
+	{
+		// Arrange
+		HeldJob();
+		GateNamesItsOwnMain();
+		_patch.ReadAsync(
+				_jobs.For(42).Worktree,
+				OriginMain1,
+				GoAheadHead,
+				Arg.Is<IReadOnlyList<string>>(files => files.Count == 1 && files[0] == ".github/workflows/ci.yml"),
+				Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok("patch-1"));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+
+		// Assert
+		await _patch.Received(1).ReadAsync(
+			_jobs.For(42).Worktree,
+			OriginMain1,
+			GoAheadHead,
+			Arg.Is<IReadOnlyList<string>>(files => files.Count == 1 && files[0] == ".github/workflows/ci.yml"),
+			Arg.Any<CancellationToken>());
+		await _patch.ReceivedWithAnyArgs(1)
+			.ReadAsync(default!, default!, default!, default!, TestContext.Current.CancellationToken);
+		moved.Value!.History[^1].ProtectedPatch.Should().Be("patch-1");
+		_jobs.For(42).ReadJob().Value!.GoAhead!.ProtectedPatch.Should().Be("patch-1");
+	}
+
+	// A go-ahead on protected changes nobody could read against GitHub's main would pin nothing, so the move is refused.
+	[Theory]
+	[InlineData("Gate.OriginMismatch")]
+	[InlineData("Gate.OriginUnverified")]
+	[InlineData(null)]
+	public async Task MoveAsync_GoAheadOnAHeldJobWithoutAVerifiedMain_LeavesItEscalated(string? code)
+	{
+		// Arrange
+		HeldJob();
+		Patch(GoAheadHead, "patch-1");
+		Pipeline pipeline = WithOrigin(code);
+
+		// Act
+		Outcome<Job> moved = await pipeline.MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+
+		// Assert
+		moved.ErrorCode.Should().Be(code ?? "Gate.OriginUnverified");
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(JobStage.Escalated);
+		saved.History.Should().NotContain(move => move.ProtectedPatch != null);
+		await _patch.DidNotReceiveWithAnyArgs()
+			.ReadAsync(default!, default!, default!, default!, TestContext.Current.CancellationToken);
+		_issues.ReceivedCalls().Should().BeEmpty();
 	}
 
 	// A manual job's person wrote its protected changes, so its go-ahead holds no patch to check.
@@ -578,7 +646,7 @@ public sealed class PipelineTests : IDisposable
 		moved.Value!.Stage.Should().Be(JobStage.Approve);
 		moved.Value.History[^1].ProtectedPatch.Should().BeNull();
 		await _patch.DidNotReceiveWithAnyArgs()
-			.ReadAsync(default!, default!, default!, TestContext.Current.CancellationToken);
+			.ReadAsync(default!, default!, default!, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -587,7 +655,8 @@ public sealed class PipelineTests : IDisposable
 		// Arrange
 		HeldJob();
 		_patch.ReadAsync(
-				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(),
+				Arg.Any<CancellationToken>())
 			.Returns(Outcome<string>.Fail("Gate.GitFailed", "bad"));
 
 		// Act
@@ -628,7 +697,8 @@ public sealed class PipelineTests : IDisposable
 		Patch(GoAheadHead, "patch-1");
 		await _pipeline.MoveAsync(
 			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
-		_patch.ReadAsync(Arg.Any<string>(), "HEAD", Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+		_patch.ReadAsync(
+				Arg.Any<string>(), Arg.Any<string>(), "HEAD", Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(current is null ? Outcome<string>.Fail("Gate.GitFailed", "bad") : Outcome<string>.Ok(current));
 
 		// Act
@@ -636,6 +706,70 @@ public sealed class PipelineTests : IDisposable
 
 		// Assert
 		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
+	}
+
+	// main moves on between the go-ahead and the merge, so the protected changes are read against GitHub's main as it
+	// is now: never the commit the go-ahead's move read, nor the one gate.json names.
+	[Fact]
+	public async Task FindGoAhead_ProtectedChangesStillTheApprovedOnes_ReadsThemAgainstGitHubsMainNow()
+	{
+		// Arrange
+		HeldJob();
+		GateNamesItsOwnMain();
+		Patch(GoAheadHead, "patch-1");
+		await _pipeline.MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+		_origin.Answer = FixedOrigin.At(OriginMain2).Answer;
+		_patch.ReadAsync(
+				Arg.Any<string>(), Arg.Any<string>(), "HEAD", Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok("patch-2"));
+		_patch.ReadAsync(
+				Arg.Any<string>(), OriginMain2, "HEAD", Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok("patch-1"));
+
+		// Act
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		found.Value.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
+	}
+
+	// Without GitHub's main there's nothing sure to read the protected changes against, so the go-ahead doesn't hold.
+	[Theory]
+	[InlineData("Gate.OriginMismatch")]
+	[InlineData("Gate.OriginUnverified")]
+	[InlineData(null)]
+	public async Task FindGoAhead_GitHubsMainNotVerified_IsRefusedAsLapsed(string? code)
+	{
+		// Arrange
+		HeldJob();
+		Patch("HEAD", "patch-1");
+		if (code is null)
+		{
+			// A Pipeline without an origin check can't record this go-ahead, so it's saved as one that could wrote it.
+			Job held = _jobs.For(42).ReadJob().Value!;
+			JobEvent given = new(
+				JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "go-ahead", GoAhead: GoAheadHead,
+				ProtectedPatch: "patch-1");
+			Save(held with { Stage = JobStage.Approve, History = [.. held.History, given] });
+		}
+		else
+		{
+			Patch(GoAheadHead, "patch-1");
+			await _pipeline.MoveAsync(
+				42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+		}
+
+		_patch.ClearReceivedCalls();
+		Pipeline pipeline = WithOrigin(code);
+
+		// Act
+		Outcome<JobEvent> found = await pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.GoAheadLapsed");
+		await _patch.DidNotReceiveWithAnyArgs()
+			.ReadAsync(default!, default!, default!, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Theory]
@@ -1543,10 +1677,29 @@ public sealed class PipelineTests : IDisposable
 			null);
 	}
 
+	// The held job's gate.json naming a main of its own, which no read of the protected changes may use.
+	private void GateNamesItsOwnMain()
+	{
+		JobFolder folder = _jobs.For(42);
+		folder.WriteGate(folder.ReadGate().Value! with { Main = GatesMain }, "log", null);
+	}
+
 	private void Patch(string head, string id)
 	{
-		_patch.ReadAsync(Arg.Any<string>(), head, Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+		_patch.ReadAsync(
+				Arg.Any<string>(), Arg.Any<string>(), head, Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<string>.Ok(id));
+	}
+
+	// A Pipeline whose origin check fails with that code, or one built without an origin check when there's none.
+	private Pipeline WithOrigin(string? code)
+	{
+		IPullRequests pulls = Substitute.For<IPullRequests>();
+		return code is null
+			? new Pipeline(_jobs, s_config, _issues, pulls, new FixedTime(FixedTime.Noon), _patch)
+			: new Pipeline(
+				_jobs, s_config, _issues, pulls, new FixedTime(FixedTime.Noon), _patch,
+				origin: new FixedOrigin(Outcome<OriginMain>.Fail(code, "not GitHub's main")));
 	}
 
 	// An escalated job given a go-ahead, sent back to Build by a failed check, and through the Gate and Review again.

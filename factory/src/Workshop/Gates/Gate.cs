@@ -143,7 +143,8 @@ public sealed partial class Gate(
 		// A Workshop job's protected changes are pushed only once a person has seen them: CI runs the branch's own
 		// workflows with the repository's secrets. A go-ahead whose protected changes still match lets the push go on.
 		bool held = push && result.Passed && !manual && result.ProtectedChanged.Count > 0
-			&& !await GoAheadCoversAsync(folder, result.Head, protectedFiles, cancellationToken).ConfigureAwait(false);
+			&& !await GoAheadCoversAsync(folder, result.Main, result.Head, protectedFiles, cancellationToken)
+				.ConfigureAwait(false);
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
 				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held, result.Main, merge, intakeId,
@@ -833,17 +834,19 @@ public sealed partial class Gate(
 	}
 
 	// Whether a go-ahead still holds for these protected changes: one a person gave on them, whose patch id the head's
-	// protected changes still have. Anything it can't read holds the push.
+	// protected changes still have, read against the main GitHub vouched for and never a name the branch's tests can
+	// move. Anything it can't read holds the push.
 	private async Task<bool> GoAheadCoversAsync(
-		JobFolder folder, string head, IReadOnlyList<string> protectedFiles, CancellationToken cancellationToken)
+		JobFolder folder, string main, string head, IReadOnlyList<string> protectedFiles,
+		CancellationToken cancellationToken)
 	{
 		if (protectedPatch is null || folder.ReadJob().Value?.GoAhead?.ProtectedPatch is not string approved)
 		{
 			return false;
 		}
 
-		Outcome<string> current = await protectedPatch.ReadAsync(folder.Worktree, head, protectedFiles, cancellationToken)
-			.ConfigureAwait(false);
+		Outcome<string> current = await protectedPatch
+			.ReadAsync(folder.Worktree, main, head, protectedFiles, cancellationToken).ConfigureAwait(false);
 		return current.Value is string patch && patch.Length > 0 && patch == approved;
 	}
 

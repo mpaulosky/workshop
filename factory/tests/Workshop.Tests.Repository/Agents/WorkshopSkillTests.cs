@@ -1045,9 +1045,57 @@ public sealed class WorkshopSkillTests
 				RegexOptions.IgnoreCase);
 	}
 
+	// A go-ahead pins the job's protected changes and the lines around them, not the whole file, so main changing other
+	// lines of a protected file doesn't make the person give it again. It's read against the main it's given, too.
+	[Theory]
+	[InlineData("factory/docs/workshop.md", "5. **The go-ahead.**", "A held job stays at Escalated")]
+	[InlineData(
+		"factory/CLAUDE.md", "`job.cs move <issue> approve --go-ahead <head>`", "With `queue.requireMilestone`")]
+	[InlineData(
+		".claude/skills/workshop/SKILL.md", "### A go-ahead that holds", "**Changes asked for on an escalated job**")]
+	[InlineData(".claude/skills/workshop/SKILL.md", "**A go-ahead on a held job**", "### A go-ahead that holds")]
+	[InlineData(".claude/skills/workshop/SKILL.md", "2. `gate.cs <n> --merge --push`", "3. `job.cs merge <n>`")]
+	public void Body_GoAheadOnProtectedChanges_SaysMainLapsesItOnlyWithin10LinesOfTheJobsHunks(
+		string file, string start, string end)
+	{
+		// Arrange
+		string text = ReadCollapsed(file);
+
+		// Act
+		string goAhead = SkillText.Between(text, start, end);
+
+		// Assert
+		goAhead.Should().Contain("within 10 lines of")
+			.And.NotContain("blob")
+			.And.NotContain("origin/main...<head>");
+	}
+
+	// The protected patch already says whether a protected file's changes are the ones the person saw, so a name diff
+	// on one, which any merge of main touching the file gives, doesn't end the go-ahead.
+	[Fact]
+	public void Body_GoAheadFilesRule_EndsTheGoAheadOnlyForHumanPaths()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = SkillText.Between(skill, "**The files rule:**", "- A clean merge of `main`");
+
+		// Assert
+		rule.Should().Contain("`gate.json`'s `humanPaths`")
+			.And.Contain("git -C .worktrees/<n> diff --name-only <head> HEAD")
+			.And.NotContain("`humanPaths` or `protectedChanged`")
+			.And.Contain("The name diff doesn't count for a `protectedChanged` file: the protected patch decides");
+	}
+
 	private static string ReadSkill()
 	{
-		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));
+		return ReadCollapsed(".claude/skills/workshop/SKILL.md");
+	}
+
+	private static string ReadCollapsed(string file)
+	{
+		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), file));
 		return Regex.Replace(text, @"\s+", " ");
 	}
 }
