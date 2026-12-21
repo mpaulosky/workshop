@@ -1279,6 +1279,35 @@ public sealed class PipelineTests : IDisposable
 		_pipeline.CommentWarning.Should().BeNull();
 	}
 
+	[Theory]
+	[InlineData(2, true)]
+	[InlineData(3, false)]
+	public void SaveAnswer_FindingRepeatsAgainstTheJobsRound_SavesOnlyAnEarlierRound(int repeats, bool saved)
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", JobStage.Review, 3, []));
+		string answer = $$"""
+			{ "issue": 42, "reviewer": "code", "verdict": "changes",
+			  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "repeats": {{repeats}} } ] }
+			""";
+		string file = Path.Combine(_folder.Path, "factory", "jobs", "42", "review-code.json");
+
+		// Act
+		Outcome<string> outcome = _pipeline.SaveAnswer(42, "code", answer);
+
+		// Assert
+		if (saved)
+		{
+			outcome.Value.Should().Be("review-code.json");
+			File.ReadAllText(file).Should().Be(answer);
+		}
+		else
+		{
+			outcome.ErrorCode.Should().Be("Answer.MalformedFinding");
+			File.Exists(file).Should().BeFalse();
+		}
+	}
+
 	// Starts issue 42's job with `new` or `next`, or moves it from Intake to Spec.
 	private async Task<Outcome<Job>> StartOrMoveAsync(string command)
 	{
