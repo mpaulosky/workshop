@@ -1,5 +1,9 @@
 {
 	"repository": "mpaulosky/workshop",
+	"project": {
+		"owner": "mpaulosky",
+		"number": 8
+	},
 	"concurrency": 4,
 	"maxBuildRounds": 3,
 	"labels": {

@@ -73,5 +73,11 @@ issue.
 - Questions: comment them on the issue and leave it unlabelled.
 - Close: comment the reason, then set `state=closed` with `state_reason` `completed`, `not_planned` or `duplicate`.
 
+Then add every issue you applied an outcome to, except one you closed, to the GitHub Project that `project` in
+`factory/config.json` names (`{ "owner": <login>, "number": <n> }`), new split parts included:
+`gh project item-add <number> --owner <owner> --url <issue url>`. An issue already there stays as it is. With no
+`project`, skip this. A failed call changes nothing else: report it, and when `gh` lacks the `project` scope, say the
+person can run `gh auth refresh -s project`.
+
 Report what changed, and the queue (`dotnet run --no-launch-profile factory/bin/job.cs -- queue`). A new label can take
 a moment to show.
