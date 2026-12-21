@@ -54,10 +54,12 @@ feedback to an escalated job, or files a new issue.
 
 That folder is on one machine, so the issue carries the job's timeline too. Each start (`job.cs new`, `job.cs next`)
 and each move (`job.cs move`) posts a one-line comment on the issue, once `job.json` is saved: where the job went, its
-round and the move's note, such as `Workshop: Intake → Spec, Round 0: accepted.` A go-ahead adds the first 7
-characters of the head it was given at, and a conflict move says the round was kept. A refused move comments nothing.
-A comment GitHub refuses is only a warning on stderr: the start or move stands, `job.cs` exits 0, and the comment isn't
-posted again. The move to Merged that `job.cs merge` and `job.cs sync` make isn't commented yet.
+round and the move's note, such as ``Workshop: Intake → Spec, Round 0: `accepted`.`` The note is shown as code, with
+its control characters, line and paragraph separators and format characters as spaces, so it can't ping an account,
+link an issue or break the line. A go-ahead adds the first 7 characters of the head it was given at, and a conflict
+move says the round was kept. A refused move comments nothing. A comment GitHub refuses is only a warning on stderr:
+the start or move stands, `job.cs` exits 0, and the comment isn't posted again. The move to Merged that `job.cs merge`
+and `job.cs sync` make isn't commented yet.
 
 ## Pieces
 

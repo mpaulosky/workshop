@@ -978,13 +978,16 @@ public sealed class Pipeline(
 		string how = goAhead is not null
 			? $" at {goAhead[..ShortHeadLength]}"
 			: conflict ? " (conflict, Round kept)" : string.Empty;
-		string why = OneLine(note);
+		string line = OneLine(note);
+		string why = line.Length == 0 ? string.Empty : ": " + CodeSpan(line);
 		return string.Create(
-			CultureInfo.InvariantCulture,
-			$"Workshop: {from.Stage} → {to.Stage}{how}, Round {to.Round}{(why.Length == 0 ? string.Empty : ": " + why)}.");
+			CultureInfo.InvariantCulture, $"Workshop: {from.Stage} → {to.Stage}{how}, Round {to.Round}{why}.");
 	}
 
-	// A note comes from whoever ran the move; a newline in it would turn the comment into more than its one line.
+	// A note comes from whoever ran the move, and GitHub renders the comment as Markdown. A newline or a line or
+	// paragraph separator in it would turn the comment into more than its one line, and a format character (a bidi
+	// override, a zero-width space) would reorder or hide what it says, so each becomes a space. A note that's blank
+	// after that is no note.
 	private static string OneLine(string? note)
 	{
 		if (string.IsNullOrWhiteSpace(note))
@@ -992,12 +995,40 @@ public sealed class Pipeline(
 			return string.Empty;
 		}
 
-		return string.Create(note.Length, note, static (span, source) =>
+		string line = string.Create(note.Length, note, static (span, source) =>
 		{
 			for (int i = 0; i < source.Length; i++)
 			{
-				span[i] = char.IsControl(source[i]) ? ' ' : source[i];
+				span[i] = BreaksOrHides(source[i]) ? ' ' : source[i];
 			}
 		});
+		return string.IsNullOrWhiteSpace(line) ? string.Empty : line;
+	}
+
+	private static bool BreaksOrHides(char character)
+	{
+		return char.GetUnicodeCategory(character)
+			is UnicodeCategory.Control
+			or UnicodeCategory.LineSeparator
+			or UnicodeCategory.ParagraphSeparator
+			or UnicodeCategory.Format;
+	}
+
+	// The note as an inline code span, so an @name in it pings nobody and a #12 links nothing. The fence is one
+	// backtick longer than the note's longest run of them, so no run in the note closes it, and a note that starts or
+	// ends with a backtick is padded with a space on each side, which keeps that backtick out of the fence.
+	private static string CodeSpan(string line)
+	{
+		int longest = 0;
+		int run = 0;
+		foreach (char character in line)
+		{
+			run = character == '`' ? run + 1 : 0;
+			longest = Math.Max(longest, run);
+		}
+
+		string fence = new('`', longest + 1);
+		string padding = line[0] == '`' || line[^1] == '`' ? " " : string.Empty;
+		return fence + padding + line + padding + fence;
 	}
 }
