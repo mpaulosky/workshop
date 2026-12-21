@@ -66,7 +66,8 @@ public sealed class ResearchQuestionsTests
 		saved.Should().NotContain("note").And.NotContain("NOTE-VALUE").And.NotContain("extra").And.NotContain("ROOT-VALUE");
 		using JsonDocument document = JsonDocument.Parse(saved);
 		document.RootElement.EnumerateObject().Select(property => property.Name).Should().Equal("questions");
-		JsonElement question = document.RootElement.GetProperty("questions").EnumerateArray().Should().ContainSingle().Subject;
+		JsonElement question =
+			document.RootElement.GetProperty("questions").EnumerateArray().Should().ContainSingle().Subject;
 		question.EnumerateObject().Select(property => property.Name).Should().Equal("package", "version", "question");
 		question.GetProperty("package").GetString().Should().Be("FluentAssertions");
 		question.GetProperty("version").GetString().Should().Be("8.11.0");
