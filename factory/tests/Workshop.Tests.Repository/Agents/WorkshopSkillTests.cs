@@ -141,6 +141,29 @@ public sealed class WorkshopSkillTests
 			.BeLessThan(build.IndexOf("`STATUS: BLOCKED: <why>`:", StringComparison.Ordinal));
 	}
 
+	// A send-back for tests keeps the Round, and with it the Round's review-*.json. Left in place, the answer of a
+	// reviewer whose second review step 6.6 leaves out would still say what it said of the earlier diff, and the approver
+	// would read it as a review of commits nobody reviewed.
+	[Fact]
+	public void Body_BuildAfterASendBackForTests_RemovesTheRoundsReviewAnswers()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string build = SkillText.Between(skill, "### 4. Build", "### 5. Gate");
+		string sendBack = SkillText.Between(
+			build, "After a send-back for tests", "Once it answers with its `STATUS` line");
+
+		// Assert
+		sendBack.Should().Contain("remove the Round's answers, `rm -f factory/jobs/<n>/review-*.json`")
+			.And.Contain("shows as missing");
+		sendBack.IndexOf("the review findings", StringComparison.Ordinal).Should().BeInRange(
+			0,
+			sendBack.IndexOf("`rm -f factory/jobs/<n>/review-*.json`", StringComparison.Ordinal),
+			"the builder has the findings before their files go");
+	}
+
 	// A person's job starts like any other, then waits at Build in its own worktree for the person, not the builder.
 	[Fact]
 	public void Body_ManualJob_StartsOnTheManualTrackAndParksAtBuildForThePerson()
@@ -745,6 +768,87 @@ public sealed class WorkshopSkillTests
 		review.IndexOf("specForbidsFix", StringComparison.Ordinal).Should()
 			.BeLessThan(review.IndexOf("`job.cs move <n> build --note \"review findings\"`", StringComparison.Ordinal),
 				"the check comes before the send-back");
+	}
+
+	// A missing test is the one thing the spec forbids that the spec-writer can mend, so only when every blocking
+	// finding is one does the job go back to Spec; a bug the spec forbids fixing still reaches a person.
+	[Fact]
+	public void Body_Review_SendsAJobBackForTestsWhenEveryFindingTheSpecForbidsIsAMissingTest()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+
+		// Assert
+		const string Move = "`job.cs move <n> spec --tests --note \"tests: <the criteria>\"`";
+		review.Should().Contain(Move)
+			.And.Contain("every such finding has `\"specForbidsFix\": true`, and every one of them is a missing test")
+			.And.Contain("a criterion the spec marks `unproven by the tests this job may touch`, or behavior no test covers")
+			.And.Contain("and go to step 3");
+		int move = review.IndexOf(Move, StringComparison.Ordinal);
+		move.Should().BeGreaterThan(
+			review.IndexOf("go-ahead lapsed: review findings", StringComparison.Ordinal), "the go-ahead rule comes first");
+		move.Should().BeLessThan(
+			review.IndexOf("review findings the spec forbids fixing", StringComparison.Ordinal),
+			"a job that can get its tests isn't escalated");
+		move.Should().BeLessThan(
+			review.IndexOf("When `gate.json` has `held`, go to step 8", StringComparison.Ordinal),
+			"a held job that can get its tests goes back for them too");
+	}
+
+	// Send-backs for tests run out as Rounds do, but what's left is a test nobody wrote, so it becomes an issue of its
+	// own before a person is asked.
+	[Fact]
+	public void Body_Review_TestsExhausted_FilesAFollowUpIssueAndEscalates()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+		string exhausted = SkillText.Between(
+			review, "On `Job.TestsExhausted`", "and every `critical` and `warning` finding in every answer has");
+
+		// Assert
+		exhausted.Should().Contain("file a follow-up issue for the missing tests")
+			.And.Contain("without the `workshop` label")
+			.And.Contain("naming each criterion and the test file it proposes")
+			.And.Contain("`<k>` being `maxBuildRounds`")
+			.And.Contain("link the new issue in the escalation's comment")
+			.And.NotContain("review findings after the last round");
+		exhausted.IndexOf("factory/triage.md", StringComparison.Ordinal).Should().BeInRange(
+			0,
+			exhausted.IndexOf(
+				"`job.cs move <n> escalated --note \"tests: still unproven after <k> send-backs\"`", StringComparison.Ordinal),
+			"the issue is filed before the job escalates");
+	}
+
+	// A spec-writer that can't give a criterion its test says so once: the job escalates with the missing tests filed,
+	// instead of going round again.
+	[Fact]
+	public void Body_Spec_BlockedOnASendBackForTests_FilesAFollowUpIssueAndEscalates()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spec = SkillText.Between(skill, "### 3. Spec", "### 4. Build");
+		string handOver = SkillText.Between(spec, "1. Spawn `workshop-spec-writer`", "2. Take the last block");
+		string blocked = SkillText.Between(spec, "3. When `spec.md` starts with `BLOCKED:`", "4. Research.");
+
+		// Assert
+		handOver.Should().Contain("On a send-back for tests")
+			.And.Contain("the criteria that move's note names and the review findings");
+		blocked.Should().Contain("On a send-back for tests")
+			.And.Contain("as step 6.7 does on `Job.TestsExhausted`")
+			.And.Contain("link the new issue in the escalation's comment")
+			.And.Contain("No further send-back is spent.");
+		blocked.IndexOf("factory/triage.md", StringComparison.Ordinal).Should().BeInRange(
+			0,
+			blocked.IndexOf("`job.cs move <n> escalated --note \"<the BLOCKED line>\"`", StringComparison.Ordinal),
+			"the issue is filed before the job escalates");
 	}
 
 	// Step 7 escalates without a round only when every blocking finding is marked, so an answer that leaves the mark out

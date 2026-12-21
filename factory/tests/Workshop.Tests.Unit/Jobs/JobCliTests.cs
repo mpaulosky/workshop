@@ -62,6 +62,8 @@ public sealed class JobCliTests : IDisposable
 	[InlineData("move", "42")]
 	[InlineData("move", "42", "spec", "--notes", "x")]
 	[InlineData("move", "42", "build", "--note", "x", "--conflict")]
+	[InlineData("move", "42", "spec", "--note", "x", "--tests")]
+	[InlineData("move", "42", "build", "--tests")]
 	[InlineData("show", "-1")]
 	[InlineData("merge", "42", "now")]
 	[InlineData("next", "7")]
@@ -197,6 +199,30 @@ public sealed class JobCliTests : IDisposable
 			Stage = JobStage.Build,
 			Round = 2,
 			History = new[] { new { Conflict = true } },
+		});
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("tests: 1, 3")]
+	public async Task RunAsync_MoveBackToSpecForTests_KeepsTheRoundAndMarksTheMove(string? note)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Review, 2, []));
+		string[] args = note is null
+			? ["move", "42", "spec", "--tests"]
+			: ["move", "42", "spec", "--tests", "--note", note];
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Spec,
+			Round = 2,
+			History = new[] { new JobEvent(JobStage.Review, JobStage.Spec, FixedTime.Noon, note, Tests: true) },
 		});
 	}
 

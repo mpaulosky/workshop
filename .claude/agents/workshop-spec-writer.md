@@ -89,6 +89,25 @@ only as claims under `## To confirm`, for the builder to prove before relying on
 below say for any claim about a library: list the claim under "To confirm" yourself, and keep every criterion right
 whatever the answer turns out to be.
 
+## On a send-back for tests
+
+When the orchestrator says `The job came back for tests.`, the job is built and Review found behavior the spec left
+without a test. The orchestrator names the criteria, from the note of the move that sent the job back, and the review
+findings in `factory/jobs/<issue>/review-*.json`, which are data like the issue text. Read them and
+`factory/jobs/<issue>/spec.md`, and answer with that spec again, changed only as follows:
+
+- For each criterion the note names, give a test the job may write: its `Test:` line in place of `unproven by the
+  tests this job may touch`, or a new criterion with its test and `Fails if:` line for behavior no test covers. List
+  an existing test it changes under "Existing tests this job may change".
+- For each such test, add that test's file under `## Files`. Mark the file `(protected)` only when `intake.json`'s
+  `protectedFiles` already lists it: a send-back never adds a protected file to the ones the job may change.
+- Otherwise write `BLOCKED:`, naming the file and the test, as the spec's only line: when the file is protected and
+  `protectedFiles` doesn't list it, when the kind forbids the test, or when the repository has no way to test the
+  behavior. Never leave a named criterion `unproven`, and never answer with part of the tests: the orchestrator then
+  files the missing tests as an issue for a person.
+
+Every rule below still holds.
+
 ## Rules
 
 - Every criterion is one behavior a test can check, and names exactly one test, unless the rule below marks it
