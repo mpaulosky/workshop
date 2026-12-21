@@ -1130,16 +1130,27 @@ public sealed class PipelineTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData(JobStage.Intake, 0, JobStage.Spec, "accepted", "Workshop: Intake → Spec, Round 0: accepted.")]
-	[InlineData(JobStage.Spec, 0, JobStage.Build, "go", "Workshop: Spec → Build, Round 1: go.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "accepted", "Workshop: Intake → Spec, Round 0: `accepted`.")]
+	[InlineData(JobStage.Spec, 0, JobStage.Build, "go", "Workshop: Spec → Build, Round 1: `go`.")]
 	[InlineData(
-		JobStage.Review, 2, JobStage.Build, "review findings", "Workshop: Review → Build, Round 3: review findings.")]
+		JobStage.Review, 2, JobStage.Build, "review findings", "Workshop: Review → Build, Round 3: `review findings`.")]
 	[InlineData(JobStage.Intake, 0, JobStage.Spec, null, "Workshop: Intake → Spec, Round 0.")]
 	[InlineData(JobStage.Intake, 0, JobStage.Spec, "", "Workshop: Intake → Spec, Round 0.")]
 	[InlineData(JobStage.Intake, 0, JobStage.Spec, "  ", "Workshop: Intake → Spec, Round 0.")]
 	[InlineData(
-		JobStage.Intake, 0, JobStage.Spec, "line one\nline two", "Workshop: Intake → Spec, Round 0: line one line two.")]
-	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a\tb\r\nc", "Workshop: Intake → Spec, Round 0: a b  c.")]
+		JobStage.Intake, 0, JobStage.Spec, "line one\nline two",
+		"Workshop: Intake → Spec, Round 0: `line one line two`.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a\tb\r\nc", "Workshop: Intake → Spec, Round 0: `a b  c`.")]
+	[InlineData(
+		JobStage.Intake, 0, JobStage.Spec, "ping @someone", "Workshop: Intake → Spec, Round 0: `ping @someone`.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "see #12", "Workshop: Intake → Spec, Round 0: `see #12`.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a\u2028b", "Workshop: Intake → Spec, Round 0: `a b`.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a\u2029b", "Workshop: Intake → Spec, Round 0: `a b`.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a\u202Eb", "Workshop: Intake → Spec, Round 0: `a b`.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a\u200Bb", "Workshop: Intake → Spec, Round 0: `a b`.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "use `x`", "Workshop: Intake → Spec, Round 0: `` use `x` ``.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "a``b", "Workshop: Intake → Spec, Round 0: ```a``b```.")]
+	[InlineData(JobStage.Intake, 0, JobStage.Spec, "\u200B\u202E", "Workshop: Intake → Spec, Round 0.")]
 	public async Task MoveAsync_SavedMove_CommentsWhereTheJobWentAndWhy(
 		JobStage from, int round, JobStage to, string? note, string expected)
 	{
@@ -1157,10 +1168,10 @@ public sealed class PipelineTests : IDisposable
 	[Theory]
 	[InlineData(
 		JobTrack.Manual, JobStage.Escalated, 1, JobStage.Approve, false, GoAheadHead, "merge it when green",
-		"Workshop: Escalated → Approve at 0123456, Round 1: merge it when green.")]
+		"Workshop: Escalated → Approve at 0123456, Round 1: `merge it when green`.")]
 	[InlineData(
 		JobTrack.Workshop, JobStage.Approve, 2, JobStage.Build, true, null, "conflicts with main",
-		"Workshop: Approve → Build (conflict, Round kept), Round 2: conflicts with main.")]
+		"Workshop: Approve → Build (conflict, Round kept), Round 2: `conflicts with main`.")]
 	public async Task MoveAsync_GoAheadOrConflict_SaysSoInTheComment(
 		JobTrack track, JobStage from, int round, JobStage to, bool conflict, string? goAhead, string note, string expected)
 	{
