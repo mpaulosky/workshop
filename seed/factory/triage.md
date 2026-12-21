@@ -19,8 +19,9 @@ Followed by `/triage` and by the Workshop when it files an issue.
   two sides of a split. Record it as GitHub's "blocked by" relationship: the queue reads nothing else.
 - **Duplicates:** before an issue goes to the queue, check that no other open issue asks for the same change: one
   with a near-identical title, or one that names the same files for the same purpose. Say which, and propose closing
-  one of the two as a duplicate instead of adding `workshop`: keep the one whose author has write access, and when
-  both authors have it, the earlier one unless the later one is the more complete.
+  one of the two as a duplicate instead of adding `workshop`: keep the one whose author has write access; when both
+  authors have it, the earlier one unless the later one is the more complete; and when neither has it, the earlier
+  one.
 - **`workshop`** leads to code being built and merged, so only a person decides to add it.
 
 <!-- Rules only this repository follows go below. -->

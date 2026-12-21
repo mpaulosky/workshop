@@ -22,7 +22,8 @@ public sealed class TriageDocsTests
 		"- **Duplicates:** before an issue goes to the queue, check that no other open issue asks for the same change: "
 		+ "one with a near-identical title, or one that names the same files for the same purpose. Say which, and "
 		+ "propose closing one of the two as a duplicate instead of adding `workshop`: keep the one whose author has "
-		+ "write access, and when both authors have it, the earlier one unless the later one is the more complete.";
+		+ "write access; when both authors have it, the earlier one unless the later one is the more complete; and "
+		+ "when neither has it, the earlier one.";
 
 	// Only this repository's override goes: the general rule and the Milestone rule around it stay.
 	[Fact]
