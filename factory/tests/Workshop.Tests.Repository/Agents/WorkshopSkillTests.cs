@@ -778,6 +778,23 @@ public sealed class WorkshopSkillTests
 		blocked.Should().BePositive();
 		research.Should().BeGreaterThan(blocked);
 		build.Should().BeGreaterThan(research);
+
+		// Agents can write the job's folder, so the saved file may have changed since SAVED. The orchestrator reads it
+		// once, has job.cs research check that very text, and hands the researcher the text that passed, never the file
+		// read a second time.
+		int once = spec.IndexOf("read `factory/jobs/<n>/research-questions.json` once", StringComparison.Ordinal);
+		int again = spec.IndexOf(
+			"write that exact text to `factory/jobs/<n>/answer-research.txt` with the Write tool and run step 4's command "
+			+ "on it again",
+			StringComparison.Ordinal);
+		int spawn = spec.IndexOf("Spawn `workshop-researcher` with only the contents", StringComparison.Ordinal);
+		int passed = spec.IndexOf(
+			"exactly the text you read and that passed, never a second read of the file", StringComparison.Ordinal);
+		once.Should().BeGreaterThan(research);
+		again.Should().BeGreaterThan(once);
+		spawn.Should().BeGreaterThan(again);
+		passed.Should().BeGreaterThan(spawn);
+		build.Should().BeGreaterThan(passed);
 	}
 
 	// An answer is text from the web, written into the file the Gate reads the criteria from. Block-quoted, none of its

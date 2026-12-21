@@ -1367,6 +1367,14 @@ public sealed class PipelineTests : IDisposable
 		question.GetProperty("package").GetString().Should().Be("FluentAssertions");
 		question.GetProperty("version").GetString().Should().Be("8.11.0");
 		question.GetProperty("question").GetString().Should().Be("Does it compare order?");
+
+		// The orchestrator has the saved text checked once more before the researcher gets it, so the file's own text
+		// must pass and save the same bytes, and a file changed since must be refused as any other set is.
+		string text = File.ReadAllText(saved);
+		_pipeline.SaveResearch(42, text).Value.Should().Be("research-questions.json");
+		File.ReadAllText(saved).Should().Be(text);
+		_pipeline.SaveResearch(42, text.Replace("FluentAssertions", "Unknown.Package", StringComparison.Ordinal))
+			.ErrorCode.Should().Be("Research.UnknownPackage");
 		refused.ErrorCode.Should().Be("Research.UnknownPackage");
 		refused.Value.Should().BeNull();
 		Directory.EnumerateFiles(Path.Combine(_folder.Path, "factory", "jobs", "43")).Select(Path.GetFileName)
