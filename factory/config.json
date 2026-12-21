@@ -54,6 +54,7 @@
 	],
 	"humanPaths": [
 		".claude/hooks/**",
+		".github/hooks/**",
 		".claude/settings.json",
 		".github/workflows/**",
 		"personal/**",
