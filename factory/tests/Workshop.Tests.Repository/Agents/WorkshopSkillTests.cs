@@ -502,8 +502,30 @@ public sealed class WorkshopSkillTests
 		step.Should().Contain(filing);
 		step.IndexOf(question, StringComparison.Ordinal).Should().BeInRange(
 			0, step.IndexOf(filing, StringComparison.Ordinal), "the question names the repository before the filing");
-		Regex.Matches(step, Regex.Escape("`factory/workshop.json`")).Should().HaveCount(
-			3, "the step reads the file for `owned`, reads it for the question, and forbids reading it again");
+		Regex.Split(step, @"(?<=[.;])\s+").Where(ReadsTheFileAtFilingTime).Should().BeEmpty(
+			"the issue goes where the question showed, so no sentence reads `factory/workshop.json` at filing time");
+	}
+
+	// The person approves the body they read, so the issue filed carries that text, and a changed body is read again.
+	[Fact]
+	public void Body_Retro_FilesTheBodyExactlyAsShownAndShowsAChangedBodyAgain()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string shown = "Before filing each issue, in this repository or in the one `source` names, show the person "
+			+ "its full body.";
+		const string asShown = "File each body exactly as the person was shown it, passing `gh` that same text, never one "
+			+ "written again; when anything in it changes before filing, show the person the changed body and file only "
+			+ "once they've seen it.";
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain(asShown);
+		step.IndexOf(asShown, StringComparison.Ordinal).Should().BeGreaterThan(
+			step.IndexOf(shown, StringComparison.Ordinal), "the body is shown before the rule on filing it as shown");
 	}
 
 	// An issue filed in this repository is as public as its tracker, so the person reads every body before it goes out.
@@ -1044,9 +1066,75 @@ public sealed class WorkshopSkillTests
 		step.Should().Contain("[File a follow-up](#file-a-follow-up)");
 	}
 
+	// A sentence reads factory/workshop.json at filing time when it names the file, has the agent get something out of
+	// it (read it, look it up, open, load, check or consult it, or take, get, use, fetch or pull it from there) without
+	// "don't", "do not", "never", "not" or "without" right before, and names the `gh` call or the filing. The
+	// sentences are split only at '.' and ';', so a colon doesn't part the filing time from the read.
+	private static bool ReadsTheFileAtFilingTime(string sentence)
+	{
+		const string readsTheFile = @"(?<!\b(?:don't|do not|never|not|without) )\b(?:re-?)?(?:"
+			+ @"read(?:s|ing)?|look(?:s|ing)?(?: \S+){0,3}? up|(?:open|load|check|consult)(?:s|ed|ing)?"
+			+ @"|(?:take|takes|taking|get|gets|getting|use|uses|using|fetch|fetches|fetching|pull|pulls|pulling)\b.*?\bfrom"
+			+ @")\b";
+
+		return sentence.Contains("`factory/workshop.json`", StringComparison.Ordinal)
+			&& Regex.IsMatch(sentence, readsTheFile, RegexOptions.IgnoreCase)
+			&& Regex.IsMatch(
+				sentence, @"`gh`|\bfiling\b|\bfiled\b|\byou file\b|(?<!offer to )\bfile (?:it|each|the issue)\b",
+				RegexOptions.IgnoreCase);
+	}
+
+	// A go-ahead pins the job's protected changes and the lines around them, not the whole file, so main changing other
+	// lines of a protected file doesn't make the person give it again. It's read against the main it's given, too.
+	[Theory]
+	[InlineData("factory/docs/workshop.md", "5. **The go-ahead.**", "A held job stays at Escalated")]
+	[InlineData(
+		"factory/CLAUDE.md", "`job.cs move <issue> approve --go-ahead <head>`", "With `queue.requireMilestone`")]
+	[InlineData(
+		".claude/skills/workshop/SKILL.md", "### A go-ahead that holds", "**Changes asked for on an escalated job**")]
+	[InlineData(".claude/skills/workshop/SKILL.md", "**A go-ahead on a held job**", "### A go-ahead that holds")]
+	[InlineData(".claude/skills/workshop/SKILL.md", "2. `gate.cs <n> --merge --push`", "3. `job.cs merge <n>`")]
+	public void Body_GoAheadOnProtectedChanges_SaysMainLapsesItOnlyWithin10LinesOfTheJobsHunks(
+		string file, string start, string end)
+	{
+		// Arrange
+		string text = ReadCollapsed(file);
+
+		// Act
+		string goAhead = SkillText.Between(text, start, end);
+
+		// Assert
+		goAhead.Should().Contain("within 10 lines of")
+			.And.NotContain("blob")
+			.And.NotContain("origin/main...<head>");
+	}
+
+	// The protected patch already says whether a protected file's changes are the ones the person saw, so a name diff
+	// on one, which any merge of main touching the file gives, doesn't end the go-ahead.
+	[Fact]
+	public void Body_GoAheadFilesRule_EndsTheGoAheadOnlyForHumanPaths()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = SkillText.Between(skill, "**The files rule:**", "- A clean merge of `main`");
+
+		// Assert
+		rule.Should().Contain("`gate.json`'s `humanPaths`")
+			.And.Contain("git -C .worktrees/<n> diff --name-only <head> HEAD")
+			.And.NotContain("`humanPaths` or `protectedChanged`")
+			.And.Contain("The name diff doesn't count for a `protectedChanged` file: the protected patch decides");
+	}
+
 	private static string ReadSkill()
 	{
-		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md"));
+		return ReadCollapsed(".claude/skills/workshop/SKILL.md");
+	}
+
+	private static string ReadCollapsed(string file)
+	{
+		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), file));
 		return Regex.Replace(text, @"\s+", " ");
 	}
 }

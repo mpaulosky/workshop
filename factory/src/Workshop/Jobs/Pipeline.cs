@@ -92,6 +92,10 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 ///   Waits before a retry of a call GitHub answered 5xx; <see cref="Task.Delay(TimeSpan, CancellationToken)" /> when
 ///   none is given.
 /// </param>
+/// <param name="origin">
+///   Reads GitHub's <c>main</c>, the commit a go-ahead's protected changes are read against; with none, a go-ahead on
+///   a held job can't be given, and one already given on protected changes lapses.
+/// </param>
 public sealed class Pipeline(
 	JobFolders folders,
 	WorkshopConfig config,
@@ -101,7 +105,8 @@ public sealed class Pipeline(
 	IProtectedPatch? protectedPatch = null,
 	IJobCosts? costs = null,
 	IWorktreeBranch? branches = null,
-	Func<TimeSpan, CancellationToken, Task>? delay = null)
+	Func<TimeSpan, CancellationToken, Task>? delay = null,
+	IOriginCheck? origin = null)
 {
 	// As much of a go-ahead's head as a comment shows; Job.MoveTo only takes a whole one.
 	private const int ShortHeadLength = 7;
@@ -269,8 +274,8 @@ public sealed class Pipeline(
 			return Outcome<JobEvent>.Ok(goAhead);
 		}
 
-		// A clean merge of main keeps the protected changes' id; a change to a protected file the person didn't see ends
-		// it.
+		// A merge of main keeps the protected changes' id unless it changes the job's hunks or a line within 10 lines of
+		// them. Any other id ends the go-ahead, and so does one that can't be read, GitHub's main not verified included.
 		Outcome<string> current = await ReadProtectedPatchAsync(folder, job, "HEAD", cancellationToken)
 			.ConfigureAwait(false);
 		return current.Value == approved
@@ -281,7 +286,8 @@ public sealed class Pipeline(
 				+ (current.Message is null ? "." : $" ({current.Message})."));
 	}
 
-	// The id of the protected changes at a commit, over the files intake listed.
+	// The id of the protected changes at a commit, over the files intake listed, read against GitHub's main as it is
+	// now: the checkout's origin/main is a name the branch's tests can move, and gate.json is the builder's to write.
 	private async Task<Outcome<string>> ReadProtectedPatchAsync(
 		JobFolder folder, Job job, string head, CancellationToken cancellationToken)
 	{
@@ -290,8 +296,23 @@ public sealed class Pipeline(
 			return Outcome<string>.Fail("Gate.GitFailed", "No reader for the branch's protected changes was given.");
 		}
 
+		if (origin is null)
+		{
+			return Outcome<string>.Fail(
+				"Gate.OriginUnverified", "No check of GitHub's main was given to read the branch's protected changes against.");
+		}
+
+		Outcome<OriginMain> github = await origin.ReadAsync(folders.RepositoryRoot, cancellationToken)
+			.ConfigureAwait(false);
+		if (github.Value is not OriginMain main)
+		{
+			return Outcome<string>.Fail(
+				github.ErrorCode ?? "Gate.OriginUnverified", github.Message ?? "GitHub's main couldn't be verified.");
+		}
+
 		IReadOnlyList<string> files = job.TrustedProtectedFiles(folder.ReadIntake().Value?.ProtectedFiles ?? []);
-		return await protectedPatch.ReadAsync(folder.Worktree, head, files, cancellationToken).ConfigureAwait(false);
+		return await protectedPatch.ReadAsync(folder.Worktree, main.Commit, head, files, cancellationToken)
+			.ConfigureAwait(false);
 	}
 
 	// The protected files intake listed, once the issue's author is known to be able to push them; none when it listed
