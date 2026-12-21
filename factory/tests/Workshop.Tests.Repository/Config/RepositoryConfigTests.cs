@@ -137,6 +137,23 @@ public sealed class RepositoryConfigTests
 		outcome.Value!.QueueRules.RequireMilestone.Should().BeTrue();
 	}
 
+	// Triage adds each issue it applies to the GitHub Project the config names, which the engine doesn't read: /triage
+	// reads it with jq, so this is the only place a typo in it fails before an issue is triaged.
+	[Fact]
+	public void Read_TheRepositorysConfig_NamesTheProjectTriageAddsIssuesTo()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		using System.Text.Json.JsonDocument config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+		System.Text.Json.JsonElement project = config.RootElement.GetProperty("project");
+
+		// Assert
+		project.GetProperty("owner").GetString().Should().Be("mpaulosky");
+		project.GetProperty("number").GetInt32().Should().Be(8);
+	}
+
 	// factory/docs/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.
 	[Fact]
 	public void Load_TheRepositorysConfig_AllowsFourJobsAtOnce()

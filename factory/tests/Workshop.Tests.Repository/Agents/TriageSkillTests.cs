@@ -72,6 +72,45 @@ public sealed class TriageSkillTests
 		rules.Should().Contain("dependencies/blocked_by").And.Contain("protectedPaths").And.Contain("manual-run");
 	}
 
+	// The skill is the same bytes in every repository, so it takes the Project from the config, and a repository that
+	// names none skips the step. A closed issue has no work left to track.
+	[Fact]
+	public void Apply_TriagedIssue_IsAddedToTheProjectTheConfigNames()
+	{
+		// Arrange
+
+		// Act
+		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+
+		// Assert
+		string apply = SkillText.Between(skill, "## 4. Apply", "Report what changed");
+		apply.Should()
+			.Contain("`project` in `factory/config.json`")
+			.And.Contain("gh project item-add <number> --owner <owner> --url <issue url>")
+			.And.Contain("every issue you applied an outcome to, except one you closed")
+			.And.Contain("With no `project`, skip this");
+		skill.Should().NotContain("mpaulosky");
+	}
+
+	// The Workshop files issues by these commands too, so its follow-ups reach the Project as triaged issues do.
+	[Fact]
+	public void Commands_FilingAnIssue_AddsItToTheConfiguredProject()
+	{
+		// Arrange
+		string root = RepositoryRoot.Find();
+		Assert.SkipUnless(
+			File.Exists(Path.Combine(root, "factory", "config.json")),
+			"factory/triage.md is a target's own, seeded with its factory/config.json, which this checkout doesn't have.");
+
+		// Act
+		string rules = Regex.Replace(File.ReadAllText(Path.Combine(root, "factory", "triage.md")), @"\s+", " ");
+
+		// Assert
+		rules[rules.IndexOf("## Commands", StringComparison.Ordinal)..].Should()
+			.Contain("gh project item-add <number> --owner <owner> --url <issue url>")
+			.And.Contain("`project` in `factory/config.json`");
+	}
+
 	// Both skills file issues, so both follow the one set of rules.
 	[Theory]
 	[InlineData("triage")]
