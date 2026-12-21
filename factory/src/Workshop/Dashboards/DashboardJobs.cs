@@ -16,9 +16,9 @@ namespace Workshop.Dashboards;
 ///   What the board shows of each job, read through <see cref="JobFolder" />: its files, cut to what a page can hold,
 ///   and the chips of the one Stage its card shows, so moving on clears the last Stage's chips. Intake, Spec, Build and
 ///   Gate show <see cref="StageIndicators" />, Review each reviewer's verdict, and Approve its steps
-///   (<see cref="ApproveIndicators" />) with the approver's answer when it isn't the approve they show. An escalated job,
-///   or one waiting on its issue's author, shows the Stage its last move left; a merged job the green Approve steps when
-///   it reached Approve; a rejected or delivered one none. A cost that can't be read shows at every Stage.
+///   (<see cref="ApproveIndicators" />) with the approver's answer when it isn't the approve they show. An escalated
+///   job, or one waiting on its issue's author, shows the Stage its last move left; a merged job the green Approve
+///   steps when it reached Approve; a rejected or delivered one none. A cost that can't be read shows at every Stage.
 /// </summary>
 public static class DashboardJobs
 {
