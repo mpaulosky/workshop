@@ -124,8 +124,9 @@ the milestone after the open release, so the release under way ships without it 
      --jq '.[] | [.number, .state, .title] | @tsv'
    ```
 
-   A release's title is `v<major>.<minor>.<patch>`, in any case, with or without `Release ` before it. The open
-   release is the open one with the lowest version, and the next is its patch plus one: after `v0.3.14`, `v0.3.15`.
+   A release's title is `v<major>.<minor>.<patch>`, in any case, with or without the word `Release` and a space
+   before it. The open release is the open one with the lowest version, and the next is its patch plus one: after
+   `v0.3.14`, `v0.3.15`.
 2. When the next one is open, take its number. When no milestone has its title, create it:
    `gh api -X POST 'repos/{owner}/{repo}/milestones' -f title=v<major>.<minor>.<patch> --jq .number`. The release
    workflow then finds it when the open release ships, and opens no other.
