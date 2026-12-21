@@ -561,6 +561,22 @@ public sealed partial class AgentFilesTests
 			.And.Contain("no slot is reported and no `NEXT:` line prints");
 	}
 
+	[Fact]
+	public void Docs_SpecResearch_BoundsWhatReachesMicrosoftLearnByQuestionsAndVersions()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string section = SkillText.Between(text, "## Spec research", "## Checks");
+
+		// Assert
+		section.Should()
+			.Contain("up to 1,000 characters of questions plus each question's `version` (up to 32 characters)")
+			.And.NotContain("1,000 characters a job");
+	}
+
 	// The last cell of a kind's row, from the rules the gate applies.
 	private static IEnumerable<string> Refusals(JobKind kind)
 	{
