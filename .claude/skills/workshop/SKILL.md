@@ -153,6 +153,7 @@ last thing the person reads is what they're asked. Their answer counts only from
    `Queue.Full` (that many jobs are active) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open
    issue blocks). Its message also names each queued issue that already has a job, which `next` never picks up again.
    An issue that names protected paths isn't skipped: intake judges it.
+   Whenever a script prints a `NEXT:` line, do step 1.4 before anything else.
    With no job left to work, end the run: say that the queue is drained, which issues are still blocked or already have
    a job, or which escalated jobs are the active ones.
 
@@ -380,6 +381,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       and naming the job's issue and pull request. File it without the `workshop` label, for a person to triage,
       following `factory/triage.md`. `job.cs merge` has already written the job's `cost.json`; a line it printed
       to stderr saying it wasn't written goes into the report.
+      Then, before working any other job, run step 1.4 to fill the slot this job freed.
 
 ### 8. Next
 

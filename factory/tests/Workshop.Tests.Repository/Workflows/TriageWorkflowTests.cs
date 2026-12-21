@@ -7,6 +7,7 @@
 // Project Name :  Workshop.Tests.Repository
 // =============================================
 using System.Diagnostics;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Workshop.Tests.Repository.Workflows;
@@ -458,6 +459,94 @@ public sealed partial class TriageWorkflowTests
 		run.ExitCode.Should().Be(0, run.Output);
 	}
 
+	[Theory]
+	[InlineData("## Problem\nIt breaks `a.md`.\n## Files\n- `b.cs`\n")]
+	[InlineData("See `c.md` first.\n## Files\n- `b.cs`\n")]
+	[InlineData("## Problem\r\nIt breaks `a.md`.\r\n## Files\r\n- `b.cs`\r\n")]
+	public async Task Workflow_OpenIssuesStepWithAFilesSection_ListsOnlyTheFilesItNames(string body)
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh, OneIssue(body), SectionFiles);
+
+		// Assert
+		FilesLine(run).Should().Be("  - Files: `b.cs`", run.Output);
+	}
+
+	[Fact]
+	public async Task Workflow_OpenIssuesStep_ListsFilesOnlyUnderHeadingsThatNameFilesOrChange()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+		string body = "## Problem\nIt breaks `a.md`.\n"
+			+ "## Change\nEdit `b.cs`.\n"
+			+ "## Acceptance criteria\n1. `c.md` says so.\n"
+			+ "## Protected files\n- `d.md`\n"
+			+ "## Notes\nAs in `e.md`.\n";
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh, OneIssue(body), SectionFiles);
+
+		// Assert
+		FilesLine(run).Should().Be("  - Files: `b.cs`, `d.md`", run.Output);
+	}
+
+	[Fact]
+	public async Task Workflow_OpenIssuesStepWithoutAFilesOrChangeSection_ListsTheFilesNamedAnywhere()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+		string body = "See `c.md` first.\n## Problem\nIt breaks `a.md`.\n## Notes\nAs in `b.cs`.\n";
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh, OneIssue(body), SectionFiles);
+
+		// Assert
+		FilesLine(run).Should().Be("  - Files: `c.md`, `a.md`, `b.cs`", run.Output);
+	}
+
+	[Theory]
+	[InlineData("## Problem\n### Files\nIt breaks `a.md`.\n## Files\n- `b.cs`\n", "`b.cs`")]
+	[InlineData("## Problem\n```\n## Files\n```\nIt breaks `a.md`.\n## Files\n- `b.cs`\n", "`b.cs`")]
+	[InlineData("## Problem\nSee ## Files `a.md`\n## Files\n- `b.cs`\n", "`b.cs`")]
+	[InlineData("## Files\n- `b.cs`\n### Notes\n- `c.md`\n", "`b.cs`, `c.md`")]
+	[InlineData("## Files\n- `b.cs`\n```\n## Notes\n```\n- `c.md`\n", "`b.cs`, `c.md`")]
+	public async Task Workflow_OpenIssuesStep_OpensSectionsOnlyAtLevelTwoHeadingsOutsideCodeBlocks(
+		string body,
+		string files)
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh, OneIssue(body), SectionFiles);
+
+		// Assert
+		FilesLine(run).Should().Be($"  - Files: {files}", run.Output);
+	}
+
+	[Fact]
+	public void Workflow_OpenIssuesStepComment_SaysItListsOnlyTheFilesUnderAFilesOrChangeHeading()
+	{
+		// Arrange
+		string[] lines = Lines(Workflow());
+		int step = Array.IndexOf(lines, "      - name: List the open issues");
+		step.Should().BeGreaterThan(0, "the workflow should have the step");
+
+		// Act
+		string comment = Normalized(string.Join(' ', Enumerable.Reverse(lines[..step])
+			.TakeWhile(line => line.TrimStart().StartsWith('#', StringComparison.Ordinal))
+			.Reverse()
+			.Select(line => line.TrimStart().TrimStart('#'))));
+
+		// Assert
+		comment.Should().Contain(
+			"only the code spans under a level-2 heading that names Files or Change, since a body names other files"
+			+ " for other reasons");
+	}
+
 	[Fact]
 	public void Workflow_OpenIssuesStep_WritesToNoIssue()
 	{
@@ -512,7 +601,30 @@ public sealed partial class TriageWorkflowTests
 				+ "shared files, and propose a \"blocked by\" link to that issue, or a split.")
 			.And.Contain(
 				"When `open-issues.md` says the open issues couldn't be read, say that the proposal checked no other "
-				+ "open issue for shared files.");
+				+ "open issue for shared files or duplicates.");
+	}
+
+	// Two open issues asking for the same change would build it twice, so the proposal names the likely duplicate and
+	// leaves to a person which one stays, while files shared without the same purpose still only propose a blocker.
+	[Fact]
+	public void Workflow_Prompt_NamesALikelyDuplicateFirstAndDecidesNeedsTriage()
+	{
+		// Arrange
+		string workflow = Workflow();
+
+		// Act
+		string prompt = Normalized(Block(Step(Job(workflow, "triage"), "triage"), "prompt"));
+
+		// Assert
+		prompt.Should()
+			.Contain(
+				"For each open issue there that looks like a duplicate of the new one, by a near-identical title or by "
+				+ "the same files for the same purpose, say so first in the proposal, name it, and decide "
+				+ "`needs-triage`, so a person decides which one stays.")
+			.And.Contain("Sharing files alone isn't a duplicate: propose a blocker for it, as above.")
+			.And.Contain(
+				"For each open issue there that names a file the new issue also names, say so in the proposal, list the "
+				+ "shared files, and propose a \"blocked by\" link to that issue, or a split.");
 	}
 
 	[Theory]
@@ -602,10 +714,44 @@ public sealed partial class TriageWorkflowTests
 
 	private sealed record StepRun(int ExitCode, string Output, string? OpenIssues);
 
+	// The files the section tests' bodies name, each a file of the scratch checkout, so none is dropped for missing.
+	private static readonly string[] SectionFiles = ["a.md", "b.cs", "c.md", "d.md", "e.md"];
+
+	// A listing of one other open issue, #20, by `owner`, so it's listed, with <body>.
+	private static string OneIssue(string body) => $$"""
+		[
+			{
+				"number": 20,
+				"title": "Change a file",
+				"labels": [],
+				"body": "{{JsonEncodedText.Encode(body).Value}}",
+				"blockedBy": { "nodes": [], "totalCount": 0 },
+				"author": { "id": "U1", "is_bot": false, "login": "owner", "name": "Owner" }
+			}
+		]
+		""";
+
+	// The one "Files:" line of open-issues.md, which lists the one issue #20.
+	private static string FilesLine(StepRun run)
+	{
+		run.ExitCode.Should().Be(0, run.Output);
+		run.OpenIssues.Should().NotBeNull(run.Output);
+		string[] lines = Lines(run.OpenIssues!);
+		lines.Should().Contain("- #20 Change a file", run.Output);
+		string[] files = [.. lines.Where(line => line.StartsWith("  - Files:", StringComparison.Ordinal))];
+		files.Should().ContainSingle(run.Output);
+		return files[0];
+	}
+
 	// Runs a step's script as Actions does (bash --noprofile --norc -eo pipefail), in a scratch checkout that holds one
-	// file and one folder, with a file beside the checkout and <gh> as the gh first on PATH. It reports the exit code,
-	// what the script printed, and the open-issues.md it left at the checkout's root, if any.
-	private static async Task<StepRun> RunStepAsync(string script, string gh)
+	// file and one folder, plus <files> at its root, with a file beside the checkout and <gh> as the gh first on PATH,
+	// listing <issues> (OpenIssues when none). It reports the exit code, what the script printed, and the
+	// open-issues.md it left at the checkout's root, if any.
+	private static async Task<StepRun> RunStepAsync(
+		string script,
+		string gh,
+		string? issues = null,
+		IEnumerable<string>? files = null)
 	{
 		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
 		string scratch = Directory.CreateTempSubdirectory("triage-step-test-").FullName;
@@ -620,7 +766,12 @@ public sealed partial class TriageWorkflowTests
 			Directory.CreateDirectory(bin);
 			await File.WriteAllTextAsync(skill, "# Skill\n", cancellationToken);
 			await File.WriteAllTextAsync(Path.Combine(scratch, "outside.md"), "# Outside\n", cancellationToken);
-			await File.WriteAllTextAsync(Path.Combine(bin, "issues.json"), OpenIssues, cancellationToken);
+			await File.WriteAllTextAsync(Path.Combine(bin, "issues.json"), issues ?? OpenIssues, cancellationToken);
+			foreach (string file in files ?? [])
+			{
+				await File.WriteAllTextAsync(Path.Combine(checkout, file), "# File\n", cancellationToken);
+			}
+
 			await File.WriteAllTextAsync(Path.Combine(bin, "gh"), $"#!/usr/bin/env bash\n{gh}\n", cancellationToken);
 			await File.WriteAllTextAsync(Path.Combine(scratch, "step.sh"), script, cancellationToken);
 

@@ -35,7 +35,11 @@ public sealed record QueueEntry(QueuedIssue Issue, Job? Job, bool NeedsMilestone
 /// <param name="Job">The job, now at Merged.</param>
 /// <param name="PullRequest">The pull request it squash-merged.</param>
 /// <param name="Warning">What still needs a person, such as a label GitHub wouldn't remove; otherwise null.</param>
-public sealed record MergeResult(Job Job, PullRequest PullRequest, string? Warning);
+/// <param name="FreeSlots">
+///   How many more jobs may start: the concurrency minus the jobs still active after the merge, never below 0, and 0
+///   when a job's <c>job.json</c> can't be read.
+/// </param>
+public sealed record MergeResult(Job Job, PullRequest PullRequest, string? Warning, int FreeSlots);
 
 /// <summary>
 ///   A job <see cref="Pipeline.SyncAsync" /> ended because its pull request merged outside <c>job.cs</c>.
@@ -60,7 +64,11 @@ public sealed record OpenedPull(int Number, bool Created);
 /// <param name="Ended">The jobs it ended, in issue order.</param>
 /// <param name="ErrorCode">The failure that stopped it, or null when it finished.</param>
 /// <param name="Message">The failure's message, or null when it finished.</param>
-public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode, string? Message);
+/// <param name="FreeSlots">
+///   How many more jobs may start: the concurrency minus the jobs still active after the sync, finished or stopped,
+///   never below 0, and 0 when a job's <c>job.json</c> can't be read.
+/// </param>
+public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode, string? Message, int FreeSlots);
 
 /// <summary>
 ///   Every decision about where a job is in the Pipeline: starting it, moving it, taking the next one from the queue,
@@ -174,7 +182,7 @@ public sealed class Pipeline(
 			return Outcome<string>.Fail(job.ErrorCode!, job.Message!); // A failed outcome always has both.
 		}
 
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, issue, role);
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, issue, role, job.Value.Round);
 		if (read.Value is not AgentAnswerFile file)
 		{
 			return Outcome<string>.Fail(read.ErrorCode!, read.Message!);
@@ -564,7 +572,7 @@ public sealed class Pipeline(
 			? null
 			: $"Merged, but {config.Labels.InProgress} is still on the issue: {cleared.Message}";
 		string? costWarning = await WriteCostAsync(issue, cancellationToken).ConfigureAwait(false);
-		return Outcome<MergeResult>.Ok(new MergeResult(done, pull, Join(warning, costWarning)));
+		return Outcome<MergeResult>.Ok(new MergeResult(done, pull, Join(warning, costWarning), FreeSlots()));
 	}
 
 	/// <summary>
@@ -728,7 +736,7 @@ public sealed class Pipeline(
 		List<EndedJob> ended = [];
 		if (waiting.Count == 0)
 		{
-			return new SyncResult(ended, null, null);
+			return new SyncResult(ended, null, null, FreeSlots());
 		}
 
 		Outcome<IReadOnlyList<PullRequest>> listedOpen = await pulls.ListOpenAsync(cancellationToken).ConfigureAwait(false);
@@ -769,7 +777,7 @@ public sealed class Pipeline(
 			ended.Add(new EndedJob(recorded, done.Number, costWarning));
 		}
 
-		return new SyncResult(ended, null, null);
+		return new SyncResult(ended, null, null, FreeSlots());
 	}
 
 	// The job is merged whatever happens to its cost, so a failure to price it is only reported.
@@ -953,9 +961,24 @@ public sealed class Pipeline(
 		return Outcome<T>.Fail(errorCode ?? "GitHub.Failed", message ?? string.Empty);
 	}
 
-	private static SyncResult Stopped(List<EndedJob> ended, string? errorCode, string? message)
+	// A sync that stops part-way may already have ended jobs, so the slots are counted from the jobs as they are now.
+	private SyncResult Stopped(List<EndedJob> ended, string? errorCode, string? message)
 	{
-		return new SyncResult(ended, errorCode ?? "GitHub.Failed", message ?? string.Empty);
+		return new SyncResult(ended, errorCode ?? "GitHub.Failed", message ?? string.Empty, FreeSlots());
+	}
+
+	// How many more jobs may start, counted from the jobs as they're saved now. It's counted after a merge or sync
+	// already changed GitHub and the job, so a job.json it can't read reports no slot rather than throwing.
+	private int FreeSlots()
+	{
+		try
+		{
+			return Math.Max(0, config.Concurrency - folders.ListJobs().Count(job => job.IsActive));
+		}
+		catch (InvalidDataException)
+		{
+			return 0;
+		}
 	}
 
 	private void Save(Job job)

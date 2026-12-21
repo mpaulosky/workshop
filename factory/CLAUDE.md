@@ -24,7 +24,9 @@
   through `Pipeline`, and only parsing and output through `JobCli`.
 - `job.cs answer <issue> <role>` saves an agent's answer, read on stdin, as `intake.json`, `approval.json` or
   `review-<reviewer>.json` (`AgentAnswer`): its last fenced `json` block, or its one JSON object when it has no fence,
-  refused unless it names the issue and role and has the fields the role needs. A new intake answer moves the old
+  refused unless it names the issue and role and has the fields the role needs. A reviewer's answer is also refused
+  with `Answer.MalformedFinding`, naming the finding by its place, when a finding's `instances` isn't a list of text or
+  its `repeats` isn't a Round before the job's current one (`null` reads as none). A new intake answer moves the old
   `intake.json` to `intake-<k>.json`. It writes the agent's text as it is, so the readers in `JobFolder` see what the
   agent wrote.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
@@ -35,7 +37,12 @@
   largest id, all count. A run without a source, id or suite keeps every run of its name judged, so neither another
   workflow's job of the same name nor a run started by hand hides a failure. A checks state it doesn't know refuses the
   merge with `Merge.ChecksUnknown`. Once merged, it writes the job's `cost.json` as `cost.cs <issue>` does (`JobCosts`);
-  a cost it can't write is a warning on stderr, never a failed merge.
+  a cost it can't write is a warning on stderr, never a failed merge. After its `MERGED <issue> PR <pr> at <head>` line,
+  it prints `NEXT: <k> slot free; run job.cs next (step 1.4)` (`slots` for any `<k>` but 1) when a slot is free, so the
+  orchestrator runs step 1.4 before it works on another job, and no `NEXT:` line when none is (`JobCli.NextLine`). `<k>`
+  is `MergeResult.FreeSlots`, which `Pipeline.FreeSlots` counts from the saved jobs as `concurrency` minus the active
+  ones, never below 0. It's counted after the merge has already changed GitHub and the job, so a `job.json` it can't
+  read makes it 0: no slot is reported and no `NEXT:` line prints, and the merge never fails or throws for that.
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
   or refuses with `Job.NoGoAhead`. It holds until the job escalates again (`Job.GoAhead`), and the board's card shows
@@ -73,7 +80,11 @@
 - `job.cs sync` ends a job whose pull request was merged without `job.cs merge`: a pull request into `main` on the
   job's branch, merged after the job started, with none still open on it. It's the only way to `Merged` besides `merge`
   and the move from `Approve`: a pull request closed without merging doesn't count. It writes each ended job's
-  `cost.json` as `merge` does, with the same warning when it can't.
+  `cost.json` as `merge` does, with the same warning when it can't. After the `MERGED` lines of the jobs it ended, it
+  prints at most one such `NEXT:` line for the whole run, with the count from `SyncResult.FreeSlots`, and only when it
+  ended at least one job and a slot is free, a sync that then stops with an error included: a slot that was already free
+  isn't news. That count is also taken after the sync has already changed GitHub and the jobs, so a `job.json` it can't
+  read makes it 0, no slot is reported and no `NEXT:` line prints, and the sync never fails or throws for that.
 - `gate.cs` runs the main checkout's `checks.sh --in .worktrees/<issue>`, so a job can't weaken its own checks, and
   writes `gate.json` and `gate.log` to `factory/jobs/<issue>/`, with `gate.md`, a copy of the run's
   `TestResults/summary.md`, whenever the checks wrote one. It deletes an earlier `gate.json` and `gate.md` first, and

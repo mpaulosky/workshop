@@ -72,6 +72,87 @@ public sealed class PipelineSyncTests : IDisposable
 		synced.Ended.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Job = new { Issue = 42 }, PullRequest = 7 });
 	}
 
+	// A sync that ended a job frees its slot, whether it finished or stopped part-way after ending it.
+	[Theory]
+	[InlineData("finished")]
+	[InlineData("stopped part-way")]
+	public async Task SyncAsync_JobWhosePullRequestWasMerged_ReportsTheFreeSlotsLeftAfterItEnds(string scenario)
+	{
+		// Arrange
+		JobEvent[] history = [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)];
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, history));
+		if (scenario == "finished")
+		{
+			Save(new Job(7, "Fix sign-out", JobStage.Build, 1, history));
+			Merged(new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+		}
+		else
+		{
+			Save(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
+			Merged(
+				new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
+				new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+			_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		}
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		if (scenario == "finished")
+		{
+			synced.ErrorCode.Should().BeNull();
+			_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		}
+		else
+		{
+			synced.ErrorCode.Should().Be("GitHub.Failed");
+			_jobs.For(7).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+			_jobs.For(42).ReadJob().Value!.IsActive.Should().BeTrue();
+		}
+
+		synced.FreeSlots.Should().Be(1);
+	}
+
+	// The slots are counted after the sync ended jobs, so a job.json that turns unreadable meanwhile must not turn the
+	// sync into a crash, finished or stopped part-way: no slot is reported, and job.cs sync prints no NEXT: line.
+	[Theory]
+	[InlineData("finished")]
+	[InlineData("stopped part-way")]
+	public async Task SyncAsync_WhenAnotherJobTurnsUnreadable_StillReturnsTheJobsItEndedWithNoFreeSlot(string scenario)
+	{
+		// Arrange
+		JobEvent[] history = [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)];
+		Save(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, history));
+		Merged(
+			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
+			new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+		if (scenario != "finished")
+		{
+			_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		}
+
+		_costs.WriteAsync(7, Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				string other = _jobs.For(99).Path;
+				Directory.CreateDirectory(other);
+				File.WriteAllText(Path.Combine(other, "job.json"), "{ not json");
+				return Outcome<JobCost>.Ok(new JobCost(7, 0m, [], []));
+			});
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.ErrorCode.Should().Be(scenario == "finished" ? null : "GitHub.Failed");
+		synced.Ended.Select(job => job.Job.Issue).Should().Equal(scenario == "finished" ? [7, 42] : [7]);
+		synced.FreeSlots.Should().Be(0);
+	}
+
 	[Fact]
 	public async Task SyncAsync_JobWhosePullRequestWasMerged_WritesItsCostAfterItEnds()
 	{
@@ -172,6 +253,20 @@ public sealed class PipelineSyncTests : IDisposable
 		// Assert
 		synced.Should().BeEquivalentTo(new { Ended = Array.Empty<EndedJob>(), ErrorCode = (string?)null });
 		_pulls.ReceivedCalls().Should().BeEmpty();
+	}
+
+	// The early return, with no job waiting on a merge, still reports the slots, as every other return does.
+	[Fact]
+	public async Task SyncAsync_WithNoActiveJob_ReportsEverySlotFree()
+	{
+		// Arrange
+		At(JobStage.Merged);
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.FreeSlots.Should().Be(2);
 	}
 
 	[Fact]
