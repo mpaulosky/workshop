@@ -454,6 +454,75 @@ public sealed class JobFoldersTests : IDisposable
 		reviews.Should().ContainSingle().Which.Review.Value.Should().Be(new Review("changes"));
 	}
 
+	// A mistyped instances or repeats is the reviewer's slip on an optional field, so it mustn't cost the verdict.
+	[Theory]
+	[InlineData("\"instances\": \"src/A.cs:12\"")]
+	[InlineData("\"repeats\": \"two\"")]
+	public void ReadReviews_MalformedInstancesOrRepeats_ReadsTheVerdict(string field)
+	{
+		// Arrange
+		WriteFile("review-code.json", $$"""
+			{ "issue": 42, "reviewer": "code", "verdict": "changes", "findings": [
+			  { "severity": "warning", "problem": "p", "specForbidsFix": false, {{field}} } ] }
+			""");
+
+		// Act
+		IReadOnlyList<ReviewAnswer> reviews = Folders.For(42).ReadReviews();
+
+		// Assert
+		reviews.Should().ContainSingle().Which.Review.Value.Should().Be(new Review("changes"));
+	}
+
+	[Theory]
+	[InlineData(", \"instances\": [\"src/A.cs:12\", \"Kestrel:Endpoints\"], \"repeats\": 1",
+		new[] { "src/A.cs:12", "Kestrel:Endpoints" }, 1)]
+	[InlineData("", new string[0], null)]
+	public void ReadAnswers_FindingWithOrWithoutInstancesAndRepeats_CarriesThemOntoTheFinding(
+		string fields, string[] instances, int? repeats)
+	{
+		// Arrange
+		WriteFile("review-security.json", $$"""
+			{ "issue": 42, "reviewer": "security", "verdict": "changes", "findings": [
+			  { "severity": "warning", "problem": "p", "specForbidsFix": false{{fields}} } ] }
+			""");
+
+		// Act
+		JobAnswers answers = Folders.For(42).ReadAnswers(2);
+
+		// Assert
+		ReviewFinding finding = answers.Findings.Should().ContainSingle().Subject;
+		finding.Instances.Should().Equal(instances);
+		finding.Repeats.Should().Be(repeats);
+	}
+
+	[Theory]
+	[InlineData("\"instances\": \"src/A.cs:12\"", new string[0])]
+	[InlineData("\"instances\": [3, \"src/A.cs:12\", null]", new[] { "src/A.cs:12" })]
+	[InlineData("\"repeats\": \"two\"", new string[0])]
+	[InlineData("\"repeats\": 0", new string[0])]
+	[InlineData("\"repeats\": 2", new string[0])]
+	[InlineData("\"repeats\": 1.5", new string[0])]
+	[InlineData("\"repeats\": [1]", new string[0])]
+	public void ReadAnswers_MalformedInstancesOrRepeats_ReadsTheFindingWithoutThem(string field, string[] instances)
+	{
+		// Arrange
+		WriteFile("review-security.json", $$"""
+			{ "issue": 42, "reviewer": "security", "verdict": "changes", "findings": [
+			  { "severity": "warning", "problem": "p", "specForbidsFix": false, {{field}} } ] }
+			""");
+
+		// Act
+		JobAnswers answers = Folders.For(42).ReadAnswers(2);
+
+		// Assert
+		answers.Unreadable.Should().BeEmpty();
+		ReviewFinding finding = answers.Findings.Should().ContainSingle().Subject;
+		finding.Severity.Should().Be("warning");
+		finding.Problem.Should().Be("p");
+		finding.Instances.Should().Equal(instances);
+		finding.Repeats.Should().BeNull();
+	}
+
 	[Fact]
 	public void RoundFolder_Round_IsItsFolderUnderRounds()
 	{

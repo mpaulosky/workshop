@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using System.Text.Json;
+
 namespace Workshop.Jobs;
 
 /// <summary>
@@ -39,8 +41,21 @@ internal sealed record ReviewFile(string? Verdict, IReadOnlyList<FindingFile?>? 
 /// <param name="SpecForbidsFix">
 ///   Whether the spec forbids the builder's fix, which every critical and warning finding must say.
 /// </param>
+/// <param name="Instances">
+///   Every place that breaks the finding's rule, as the reviewer wrote them. Read as it stands, so a value that isn't
+///   an array of text never fails the whole answer: <see cref="JobFolder.ReadAnswers" /> keeps only its text.
+/// </param>
+/// <param name="Repeats">
+///   The earlier Round whose finding named the same rule, read as it stands for the same reason.
+/// </param>
 internal sealed record FindingFile(
-	string? Severity, string? Axis, string? File, string? Problem, bool? SpecForbidsFix = null);
+	string? Severity,
+	string? Axis,
+	string? File,
+	string? Problem,
+	bool? SpecForbidsFix = null,
+	JsonElement? Instances = null,
+	JsonElement? Repeats = null);
 
 /// <summary>
 ///   <c>approval.json</c> as the orchestrator saved it.

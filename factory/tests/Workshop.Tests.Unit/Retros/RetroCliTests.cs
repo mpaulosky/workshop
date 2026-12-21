@@ -335,6 +335,49 @@ public sealed class RetroCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_RepeatedRules_CountsPerJobTheFindingsThatRepeatAnEarlierRound()
+	{
+		// Arrange
+		(JobStage From, JobStage To, string? Note) back = (JobStage.Review, JobStage.Build, "review findings");
+		Job(7, "feature", back, back, back);
+		WriteAnswer(7, "rounds/2/review-code.json", """
+			{ "issue": 7, "reviewer": "code", "verdict": "changes", "findings": [
+				{ "severity": "warning", "problem": "Asserts a substring", "specForbidsFix": false, "repeats": 1 } ] }
+			""");
+		WriteAnswer(7, "review-code.json", """
+			{ "issue": 7, "reviewer": "code", "verdict": "changes", "findings": [
+				{ "severity": "warning", "problem": "Asserts a substring", "specForbidsFix": false, "repeats": 1 } ] }
+			""");
+		WriteAnswer(7, "review-security.json", """
+			{ "issue": 7, "reviewer": "security", "verdict": "changes", "findings": [
+				{ "severity": "warning", "problem": "Logs the token", "specForbidsFix": false } ] }
+			""");
+		Job(8, "feature", back);
+		WriteAnswer(8, "review-code.json", """
+			{ "issue": 8, "reviewer": "code", "verdict": "changes", "findings": [
+				{ "severity": "warning", "problem": "Long method", "specForbidsFix": false } ] }
+			""");
+		Job(9, "fix", back, back);
+		WriteAnswer(9, "review-ui.json", """
+			{ "issue": 9, "reviewer": "ui", "verdict": "changes", "findings": [
+				{ "severity": "critical", "problem": "Text clipped", "specForbidsFix": false, "repeats": 1 } ] }
+			""");
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		string[] lines = Lines();
+		int start = Array.IndexOf(lines, "### Repeated rules");
+		int end = Array.IndexOf(lines, "## Follow-ups");
+		start.Should().BeGreaterThan(Array.IndexOf(lines, "### Critical and warning findings"));
+		end.Should().BeGreaterThan(start);
+		lines[(start + 1)..end].Should().Equal(
+			"- #7: 2 findings repeat an earlier round's rule",
+			"- #9: 1 finding repeats an earlier round's rule");
+	}
+
+	[Fact]
 	public async Task RunAsync_ApproversFollowUps_CountsThemOncePerJob()
 	{
 		// Arrange

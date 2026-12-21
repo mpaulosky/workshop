@@ -9,6 +9,7 @@
 
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 using Workshop.Ci;
 using Workshop.Costs;
@@ -420,7 +421,8 @@ public sealed class JobFolder
 				{
 					if (finding is { Severity: string severity, Problem: string problem })
 					{
-						findings.Add(new ReviewFinding(round, reviewer, severity, finding.Axis, finding.File, problem));
+						findings.Add(new ReviewFinding(round, reviewer, severity, finding.Axis, finding.File, problem,
+							Instances(finding.Instances), Repeats(finding.Repeats, round)));
 					}
 				}
 			}
@@ -568,6 +570,29 @@ public sealed class JobFolder
 		return finding is { SpecForbidsFix: null, Severity: string severity }
 			&& (severity.Equals("critical", StringComparison.OrdinalIgnoreCase)
 				|| severity.Equals("warning", StringComparison.OrdinalIgnoreCase));
+	}
+
+	// A finding's instances are optional, so one that isn't an array reads as none, and an entry that isn't text is
+	// dropped, rather than failing the whole answer.
+	private static string[] Instances(JsonElement? instances)
+	{
+		if (instances is not { ValueKind: JsonValueKind.Array } array)
+		{
+			return [];
+		}
+
+		// Only text entries are kept, and each of them has a string.
+		IEnumerable<JsonElement> texts = array.EnumerateArray().Where(entry => entry.ValueKind == JsonValueKind.String);
+		return [.. texts.Select(entry => entry.GetString()!)];
+	}
+
+	// A finding can repeat only an earlier Round than its own; anything else reads as no repeat.
+	private static int? Repeats(JsonElement? repeats, int round)
+	{
+		return repeats is { ValueKind: JsonValueKind.Number } number && number.TryGetInt32(out int earlier)
+			&& earlier > 0 && earlier < round
+				? earlier
+				: null;
 	}
 
 	// A list the answer left out reads as empty, and an entry that isn't text is dropped.
