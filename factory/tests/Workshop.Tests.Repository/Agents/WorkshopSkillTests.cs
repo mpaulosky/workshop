@@ -884,7 +884,8 @@ public sealed class WorkshopSkillTests
 		// Assert
 		rule.Should().Contain("`gate.json`'s `humanPaths`")
 			.And.Contain("git -C .worktrees/<n> diff --name-only <head> HEAD")
-			.And.NotContain("`humanPaths` or `protectedChanged`");
+			.And.NotContain("`humanPaths` or `protectedChanged`")
+			.And.Contain("The name diff doesn't count for a `protectedChanged` file: the protected patch decides");
 	}
 
 	private static string ReadSkill()

@@ -143,6 +143,34 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().NotBeEmpty().And.NotBe(before);
 	}
 
+	// Whether git's patch-id hashes a diff's mode lines isn't relied on: with a git whose patch-ids stay the same
+	// across a mode change, the id still changes, since its third part holds each file's mode.
+	[Fact]
+	public async Task ReadAsync_ModeChangeThePatchIdsLeaveOut_ChangesTheId()
+	{
+		// Arrange
+		IInputCommandRunner git = Substitute.For<IInputCommandRunner>();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "a diff", string.Empty));
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("patch-id")), Arg.Any<string>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "1234 0000\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")), Arg.Any<CancellationToken>())
+			.Returns(
+				new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty),
+				new CommandResult(0, $"100755 blob abcd\t{Script}\n", string.Empty));
+		GitProtectedPatch sut = new(git);
+		string before = (await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken)).Value!;
+
+		// Act
+		Outcome<string> after = await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		before.Should().NotBeEmpty();
+		after.Value.Should().NotBeEmpty().And.NotBe(before);
+	}
+
 	// patch-id ignores line numbers, so the same lines added inside another copy of the same block would keep the id of
 	// a diff with git's usual 3 lines of context. The wide-context id is what catches the move: here the 9 lines on each
 	// side of "rm x" are the same at both places, and only the 10th line out differs.
