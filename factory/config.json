@@ -52,7 +52,13 @@
 		"**/.npmrc",
 		"**/.gitattributes"
 	],
-	"humanPaths": [],
+	"humanPaths": [
+		".claude/hooks/**",
+		".claude/settings.json",
+		".github/workflows/**",
+		"personal/**",
+		"factory/checks.sh"
+	],
 	"uiPaths": [],
 	"routing": {
 		"code": {

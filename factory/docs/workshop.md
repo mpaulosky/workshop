@@ -381,7 +381,11 @@ A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` 
 owned files stay out of every job's reach. Every push, held or not, runs with `core.hooksPath` set to the main
 checkout's hooks folder, as an absolute path, so the push never runs hooks from the job's branch. The Gate's checks
 still run the branch's code and tests, as for any job, which is why a person reads a protected change before the
-push and not after.
+push and not after. That the Gate runs the main checkout's `checks.sh` and never the branch's, a job that changes the
+Workshop's own engine included, is pinned by
+`GateTests.GateJobAsync_Checks_RunsTheMainCopyInTheWorktreeAndKeepsItsOutput`. It doesn't cover what that `checks.sh`
+runs: the test projects and the linter settings come from the branch, so the person's read of the held push is what
+guards those.
 
 `Directory.Packages.props` stays open, but the approver escalates any new package.
 
@@ -477,6 +481,9 @@ Every change made through the Workshop must be able to come back out. What it ta
   repository variables. These rarely change once set, so the pull request template asks, under Merge Danger, for a line
   naming any such change and how to undo it by hand. Merge Danger reaches the Release's blog post under "Before you
   reapply", so the line does too.
+- **A change that breaks the Workshop:** once a change to the Workshop's own engine, agents, skills or checks has
+  merged and broken it, it's fixed by hand, with `/workshop manual <n>` or on a plain branch, not by a queued job that
+  the broken Workshop would build and judge.
 
 ## Visual snapshots
 

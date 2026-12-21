@@ -123,13 +123,15 @@ install the plugin alone, at that release:
 The Workshop works this repository's own issues too (`factory/config.json`, `factory/triage.md`, `factory/review.md`),
 but isn't applied to it: there's no `factory/workshop.json`, so nothing reapplies the Workshop onto itself. Its safety
 rests on a job not changing the rules it's judged by (`gate.cs` runs the main checkout's `checks.sh`, not the job's),
-and almost every change here touches the Gate, the agents or the Checks, which `protectedPaths` covers. So for now:
+and almost every change here touches the Gate, the agents or the Checks, which `protectedPaths` covers. So:
 
-- An issue that names no protected path (`README.md`, `ADOPTING.md`, `LICENSE`) can be labelled `workshop`, and
-  `/workshop run` here carries it to a merged pull request like any app's. Give it the open release milestone.
-- An issue that names a protected path is labelled `manual-run`, and a person makes it, on a branch as below or with
-  `/workshop manual <n>`. Letting the Workshop build such work too, with the Gate holding each push for a person, is
-  #287.
+- An issue is labelled `workshop` with the open release milestone whether or not it names a protected path, and
+  `/workshop run` here carries it to a merged pull request like any app's.
+- When the job changes a protected path, the Workshop builds it, but the Gate holds its push (`HELD`): a person reads
+  the held change and gives the go-ahead before it's pushed and merged. A change to the hooks, the settings, the
+  workflows, `personal/` or `factory/checks.sh` (`humanPaths`) also stops at Approve for a person, after CI and the
+  reviews.
+- `manual-run` is for work a person chooses to write by hand, on a branch as below or with `/workshop manual <n>`.
 
 The Gate needs `mpaulosky/workshop` in the person's `WORKSHOP_TRUSTED_REPOSITORIES`, and a baseline test count recorded
 once on a clean `main` (`dotnet run --no-launch-profile factory/bin/gate.cs -- --baseline`).
