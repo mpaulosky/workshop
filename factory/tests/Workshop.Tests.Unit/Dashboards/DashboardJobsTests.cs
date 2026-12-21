@@ -20,11 +20,46 @@ public sealed class DashboardJobsTests : IDisposable
 {
 	private static readonly DateTimeOffset s_start = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
 
+	private static readonly JobStage[] s_toReview = [JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review];
+
+	private static readonly string s_twoCriteria =
+		"# Spec\n\n## Acceptance criteria\n\n1. One.\n   Test: A\n2. Two.\n   Test: B\n";
+
 	private readonly TempDirectory _root = new();
 
 	private JobFolders Folders => new(_root.Path);
 
 	private string Folder => Path.Combine(_root.Path, "factory", "jobs", "42");
+
+	public static TheoryData<JobStage, JobIndicator[], JobAnswer[]> Stages => new()
+	{
+		{
+			JobStage.Build,
+			[new("round", "round 1", IndicatorTone.Waiting), new("built", "built", IndicatorTone.Done)],
+			[]
+		},
+		{ JobStage.Review, [], [new("review-code", "code", "pass")] },
+		{ JobStage.Approve, [new("approval", "approved", IndicatorTone.Done)], [] },
+	};
+
+	public static TheoryData<string, JobIndicator[], JobAnswer[]> Left => new()
+	{
+		{ "escalated from gate", [new("gate", "gate failed: Gate.LongLine", IndicatorTone.Failed)], [] },
+		{ "needs info from intake", [new("intake", "intake: fix · low", IndicatorTone.Done)], [] },
+		{ "escalated from review", [], [new("review-code", "code", "changes")] },
+		{
+			"merged from approve",
+			[
+				new("sync", "synced", IndicatorTone.Done),
+				new("approval", "manual approved", IndicatorTone.Done),
+				new("checks", "checks passed", IndicatorTone.Done),
+			],
+			[]
+		},
+		{ "merged from review", [], [] },
+		{ "rejected from intake", [], [] },
+		{ "delivered from build", [], [] },
+	};
 
 	public DashboardJobsTests()
 	{
@@ -83,9 +118,10 @@ public sealed class DashboardJobsTests : IDisposable
 	}
 
 	[Fact]
-	public void Load_Answers_ReadsTheGateEachReviewerAndTheApproverInPipelineOrder()
+	public void Load_JobAtReview_ShowsOnlyEachReviewersVerdict()
 	{
 		// Arrange
+		Folders.For(42).WriteJob(Moved(Job.Start(42, "Add User search"), s_toReview));
 		File.WriteAllText(Path.Combine(Folder, "approval.json"), """{ "decision": "approve" }""");
 		File.WriteAllText(Path.Combine(Folder, "review-security.json"), """{ "verdict": "changes" }""");
 		File.WriteAllText(Path.Combine(Folder, "review-code.json"), "not json");
@@ -98,10 +134,8 @@ public sealed class DashboardJobsTests : IDisposable
 
 		// Assert
 		jobs.Should().ContainSingle().Which.Answers.Should().Equal(
-			new JobAnswer("gate", "gate", "pass"),
 			new JobAnswer("review-code", "code", null),
-			new JobAnswer("review-security", "security", "changes"),
-			new JobAnswer("approval", "approver", "approve"));
+			new JobAnswer("review-security", "security", "changes"));
 	}
 
 	[Fact]
@@ -119,20 +153,23 @@ public sealed class DashboardJobsTests : IDisposable
 	}
 
 	[Fact]
-	public void Load_UnreadableGate_IsAnAnswerWithoutAVerdict()
+	public void Load_UnreadableGateAtGate_ShowsGating()
 	{
 		// Arrange
+		Folders.For(42).WriteJob(Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Build, JobStage.Gate));
 		File.WriteAllText(Path.Combine(Folder, "gate.json"), "not json");
 
 		// Act
 		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
 
 		// Assert
-		jobs.Should().ContainSingle().Which.Answers.Should().Equal(new JobAnswer("gate", "gate", null));
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("gate", "gating", IndicatorTone.Waiting));
+		jobs[0].Answers.Should().BeEmpty();
 	}
 
 	[Fact]
-	public void Load_JobBeforeApprove_HasNoIndicators()
+	public void Load_JobAtIntakeWithoutIntake_ShowsReading()
 	{
 		// Arrange
 
@@ -140,7 +177,8 @@ public sealed class DashboardJobsTests : IDisposable
 		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
 
 		// Assert
-		jobs.Should().ContainSingle().Which.Indicators.Should().BeEmpty();
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("intake", "reading", IndicatorTone.Waiting));
 	}
 
 	[Fact]
@@ -228,9 +266,94 @@ public sealed class DashboardJobsTests : IDisposable
 
 		// Assert
 		jobs.Should().HaveCount(2);
-		jobs[0].Indicators.Should().BeEmpty();
+		jobs[0].Indicators.Should().Equal(new JobIndicator("intake", "reading", IndicatorTone.Waiting));
 		jobs[1].Indicators.Should().HaveCount(3).And.OnlyContain(indicator => indicator.Tone == IndicatorTone.Done);
 		await probe.DidNotReceive().ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[MemberData(nameof(Stages))]
+	public void Load_JobAtAStage_ShowsOnlyThatStagesChips(
+		JobStage stage, JobIndicator[] indicators, JobAnswer[] answers)
+	{
+		// Arrange
+		JobStage[] path = [JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve];
+		Folders.For(42).WriteJob(
+			Moved(Job.Start(42, "Add User search"), [.. path.TakeWhile(step => step != stage), stage]));
+		Write("intake.json", """{ "issue": 42, "kind": "change", "risk": "medium" }""", 1);
+		Write("spec.md", s_twoCriteria, 6);
+		Write("build.md", "# Build", 11);
+		Write("gate.json", Report(true), 16);
+		Write("review-code.json", """{ "verdict": "pass" }""", 21);
+		Write("approval.json", """{ "decision": "approve" }""", 26);
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(indicators);
+		jobs[0].Answers.Should().Equal(answers);
+	}
+
+	[Theory]
+	[MemberData(nameof(Left))]
+	public void Load_JobWaitingOrFinished_ShowsTheChipsOfTheStageItLeft(
+		string state, JobIndicator[] indicators, JobAnswer[] answers)
+	{
+		// Arrange
+		Job start = Job.Start(42, "Add User search");
+		Job job = state switch
+		{
+			"escalated from gate" => Moved(start, JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Escalated),
+			"needs info from intake" => Moved(start, JobStage.NeedsInfo),
+			"escalated from review" => Moved(start, [.. s_toReview, JobStage.Escalated]),
+			"merged from approve" => Moved(start, [.. s_toReview, JobStage.Approve, JobStage.Merged]),
+			"merged from review" => Moved(start, s_toReview).RecordMerge(s_start.AddHours(1), "Merged by hand"),
+			"rejected from intake" => Moved(start, JobStage.Rejected),
+			_ => Moved(Job.Start(42, "Add User search", JobTrack.Manual), JobStage.Spec, JobStage.Build)
+				.MoveTo(JobStage.Delivered, 3, s_start.AddHours(1), "PR #9").Value!,
+		};
+		Folders.For(42).WriteJob(job);
+		Write("intake.json", """{ "issue": 42, "kind": "fix", "risk": "low" }""", 1);
+		Write("build.md", "# Build", 11);
+		Write("gate.json", Report(false), 16);
+		string verdict = state == "escalated from review" ? "changes" : "pass";
+		Write("review-code.json", $$"""{ "verdict": "{{verdict}}" }""", 21);
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(indicators);
+		jobs[0].Answers.Should().Equal(answers);
+	}
+
+	private static string Report(bool passed)
+	{
+		GateFailure[] failures =
+			passed ? [] : [new("Gate.LongLine", "Too long."), new("Gate.NoFailsIfRow", "No row.")];
+		return JsonSerializer.Serialize(
+			new GateReport(42, "abc123", passed, FixedTime.Noon, failures, []), WorkshopJson.Default.GateReport);
+	}
+
+	private static Job Moved(Job job, params JobStage[] stages)
+	{
+		DateTimeOffset at = s_start;
+		foreach (JobStage stage in stages)
+		{
+			at = at.AddMinutes(5);
+			job = job.MoveTo(stage, 3, at, null).Value!;
+		}
+
+		return job;
+	}
+
+	// Writes a file of the job's folder, last written the given minutes after the first move's start.
+	private void Write(string name, string text, int minutes)
+	{
+		string path = Path.Combine(Folder, name);
+		File.WriteAllText(path, text);
+		File.SetLastWriteTimeUtc(path, s_start.AddMinutes(minutes).UtcDateTime);
 	}
 
 	private static Job AtApprove()
