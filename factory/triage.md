@@ -28,6 +28,9 @@ Followed by `/triage` and by the Workshop when it files an issue.
 - **Milestone:** this repository releases by milestone, so give a `workshop` issue the open release milestone: its pull
   request takes the issue's, and the `Milestone` check fails one without. `job.cs next` leaves one without in the queue
   (`queue.requireMilestone`).
+- **Duplicates:** before an issue goes to the queue, check that no other open issue asks for the same change: one
+  with a near-identical title, or one that names the same files for the same purpose. Say which, and propose closing
+  one of the two as a duplicate, the later one unless it's the more complete, instead of adding `workshop`.
 - **Tracking issues** take no state label: `manual-run` would have a person build one with `/workshop manual <n>`.
 
 ## Commands

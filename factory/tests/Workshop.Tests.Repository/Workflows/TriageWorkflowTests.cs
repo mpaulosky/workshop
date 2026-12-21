@@ -512,7 +512,30 @@ public sealed partial class TriageWorkflowTests
 				+ "shared files, and propose a \"blocked by\" link to that issue, or a split.")
 			.And.Contain(
 				"When `open-issues.md` says the open issues couldn't be read, say that the proposal checked no other "
-				+ "open issue for shared files.");
+				+ "open issue for shared files or duplicates.");
+	}
+
+	// Two open issues asking for the same change would build it twice, so the proposal names the likely duplicate and
+	// leaves to a person which one stays, while files shared without the same purpose still only propose a blocker.
+	[Fact]
+	public void Workflow_Prompt_NamesALikelyDuplicateFirstAndDecidesNeedsTriage()
+	{
+		// Arrange
+		string workflow = Workflow();
+
+		// Act
+		string prompt = Normalized(Block(Step(Job(workflow, "triage"), "triage"), "prompt"));
+
+		// Assert
+		prompt.Should()
+			.Contain(
+				"For each open issue there that looks like a duplicate of the new one, by a near-identical title or by "
+				+ "the same files for the same purpose, say so first in the proposal, name it, and decide "
+				+ "`needs-triage`, so a person decides which one stays.")
+			.And.Contain("Sharing files alone isn't a duplicate: propose a blocker for it, as above.")
+			.And.Contain(
+				"For each open issue there that names a file the new issue also names, say so in the proposal, list the "
+				+ "shared files, and propose a \"blocked by\" link to that issue, or a split.");
 	}
 
 	[Theory]
