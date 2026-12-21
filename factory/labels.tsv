@@ -7,6 +7,7 @@ labels.inProgress	1d76db	The Workshop is working this issue
 labels.needsInfo	FBCA04	The Workshop asked the author a question
 labels.needsHuman	D93F0B	The Workshop needs a human decision on the PR
 manual-run	a65883	An issue that needs to be run manually at the command prompt
+needs-triage	d4c5f9	Maintainer needs to evaluate this issue
 semver:minor	0e8a16	Release the next minor version
 semver:major	b60205	Release the next major version
 docs-only	0075ca	Changes only documents
