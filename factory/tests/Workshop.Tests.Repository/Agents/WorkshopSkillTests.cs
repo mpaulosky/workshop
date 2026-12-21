@@ -355,6 +355,109 @@ public sealed class WorkshopSkillTests
 			.And.Contain("A usage error (exit 2) is reported as one, not as `NONE`, and stops the retro.");
 	}
 
+	// An issue that names protected files can go through the pipeline, so retro leaves the track to triage.
+	[Fact]
+	public void Body_Retro_FilesPickedSuggestionsByTriageAsNeedsTriage()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain("File only those, following `factory/triage.md`, each labelled `needs-triage` so a person or "
+			+ "`/triage` labels it.");
+		step.Should().NotContain("as `manual-run` issues");
+	}
+
+	// The `workshop` label starts an agent on an issue, so only a person may add it to one retro files.
+	[Fact]
+	public void Body_Retro_NeverAddsTheWorkshopLabel()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string neverAdd = "Never add `workshop`: only a person decides to add it.";
+
+		// Act
+		string retro = SkillText.Between(skill, "## /workshop retro", "## /workshop with anything else");
+
+		// Assert
+		retro.Should().Contain(neverAdd);
+		retro.Replace(neverAdd, string.Empty, StringComparison.Ordinal).Should().NotContain("`workshop`");
+	}
+
+	// The Gate holds a protected change for a person, so a change to the Workshop no longer has to be made by hand.
+	[Fact]
+	public void Body_Retro_NoLongerSaysAWorkshopChangeIsMadeByHand()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string retro = SkillText.Between(skill, "## /workshop retro", "## /workshop with anything else");
+
+		// Assert
+		retro.Should().NotContain("made by hand");
+	}
+
+	// A reapply overwrites an owned file, so its change belongs where `source` points, which no engine file may name.
+	[Fact]
+	public void Body_Retro_PointsAnOwnedFileSuggestionAtTheSourceRepository()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+		string retro = SkillText.Between(skill, "## /workshop retro", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain("When `factory/workshop.json` exists and a suggestion changes a file its `owned` list holds, "
+			+ "say in the suggestion that it belongs in the repository its `source` names, since a reapply overwrites that "
+			+ "file.");
+		step.Should().Contain("File it there only when the person picks that, and otherwise in this repository as "
+			+ "`manual-run`.");
+		retro.Should().NotContain("mpaulosky/workshop");
+	}
+
+	// Sandboxed commands can rewrite factory/workshop.json, so the person must see which repository `source` names
+	// before agreeing to send the app's retro details there.
+	[Fact]
+	public void Body_Retro_NamesTheSourceRepositoryInTheQuestionThatOffersIt()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain("When you offer to file it there, name in the question the owner/name `source` holds, read "
+			+ "from `factory/workshop.json` as it is then: sandboxed commands can rewrite that file, so the person must see "
+			+ "where the issue goes.");
+	}
+
+	// The repository `source` names may be public, so nothing specific to the app goes there unseen.
+	[Fact]
+	public void Body_Retro_ShowsTheBodyWithoutAppDetailsBeforeFilingInTheSourceRepository()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(
+			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
+
+		// Assert
+		step.Should().Contain("Before filing it there, show the person the issue's full body, and leave out what's "
+			+ "specific to this app (its private paths, its issues' text, its jobs' findings), since that repository may "
+			+ "be public.");
+	}
+
 	// Intake trusts only the author's permission on the repository, which an organisation's read-only member lacks, and
 	// the Gate trusts intake's protectedFiles, so the orchestrator hands intake the author and checks the list itself.
 	[Fact]
