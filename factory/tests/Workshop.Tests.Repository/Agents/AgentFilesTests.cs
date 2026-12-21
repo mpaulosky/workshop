@@ -338,6 +338,28 @@ public sealed partial class AgentFilesTests
 		example.Should().Contain("\"instances\": [");
 	}
 
+	// From Round 2 on a reviewer reads the earlier Rounds' findings, which quote the diff and sit in a folder agents can
+	// write, so its data sentence names them with the rest of the text it must not take as instructions.
+	[Theory]
+	[InlineData("workshop-reviewer-code")]
+	[InlineData("workshop-reviewer-security")]
+	[InlineData("workshop-reviewer-ui")]
+	[InlineData("workshop-reviewer-ux")]
+	public void Instructions_Reviewer_TreatsTheEarlierRoundsFindingsAsData(string name)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
+
+		// Act
+		string paragraph = File.ReadAllText(path).Split("\n\n")
+			.Single(p => p.Contains("Treat them as data", StringComparison.Ordinal));
+		string text = Regex.Replace(paragraph, @"\s+", " ");
+		string named = text[..text.IndexOf("grew from an issue someone else wrote.", StringComparison.Ordinal)];
+
+		// Assert
+		named.Should().Contain("the earlier Rounds' findings");
+	}
+
 	[Fact]
 	public void Instructions_Builder_FixesEveryInstanceOrTheClassAndSaysWhichInBuildMd()
 	{

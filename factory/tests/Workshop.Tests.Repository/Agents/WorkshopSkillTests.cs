@@ -528,8 +528,6 @@ public sealed class WorkshopSkillTests
 			.And.Contain("A person gave the go-ahead on the protected changes gate.json lists as protectedChanged.");
 	}
 
-	// A round can't fix what the spec forbids the builder to fix, so when that's every finding left, the job goes to a
-	// person at once instead of back to Build.
 	[Fact]
 	public void Body_Review_PointsTheReviewersAtEarlierRoundsFindings()
 	{
@@ -544,6 +542,8 @@ public sealed class WorkshopSkillTests
 			+ "`factory/jobs/<n>/rounds/<round>/review-*.json`, so it can set `repeats`");
 	}
 
+	// A round can't fix what the spec forbids the builder to fix, so when that's every finding left, the job goes to a
+	// person at once instead of back to Build.
 	[Fact]
 	public void Body_Review_EscalatesFindingsTheSpecForbidsFixingInsteadOfSendingTheJobBack()
 	{
