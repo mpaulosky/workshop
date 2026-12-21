@@ -303,9 +303,11 @@ public sealed partial class TriageWorkflowTests
 		return string.Join('\n', rest.Prepend(first)) + "\n";
 	}
 
-	// A top-level key's block, without its comments and blank lines.
+	// A top-level key's block, without its comments and blank lines. A comment may follow a line too, as zizmor's
+	// own does, which lets the token's permissions stand at the top where every job gets the same two.
 	private static string[] TopLevel(string workflow, string key) =>
 		[.. Lines(Section(workflow, $"{key}:", 0))
+			.Select(line => line.Split(" # ")[0].TrimEnd())
 			.Where(line => line.Trim().Length > 0 && line.TrimStart()[0] != '#')];
 
 	private static string Job(string workflow, string name) => Section(workflow, $"  {name}:", 2);
