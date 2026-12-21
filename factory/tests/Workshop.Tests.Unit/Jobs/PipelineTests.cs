@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text.Json;
+
 using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
@@ -1332,6 +1334,77 @@ public sealed class PipelineTests : IDisposable
 		// Assert
 		(outcome.Value is not null).Should().Be(saved);
 		outcome.ErrorCode.Should().Be(saved ? null : "Answer.MalformedFinding");
+	}
+
+	// The questions are checked against the repository's own dependency files, never anything in the jobs folder,
+	// which agents write, and a set that fails the check leaves no file for the researcher to be handed.
+	[Fact]
+	public void SaveResearch_Questions_SavesOnlyAPassingSetInTheJobsFolder()
+	{
+		// Arrange
+		DependOnFluentAssertions();
+		Save(new Job(42, "Add User search", JobStage.Spec, 0, []));
+		Save(new Job(43, "Add User sort", JobStage.Spec, 0, []));
+		const string Passing = """
+			{ "questions": [ { "package": "FluentAssertions", "version": "8.11.0", "question": "Does it compare order?",
+			  "note": "left out" } ] }
+			""";
+		const string Unknown = """
+			{ "questions": [ { "package": "Unknown.Package", "version": "1.0.0", "question": "Does it compare order?" } ] }
+			""";
+		string saved = Path.Combine(_folder.Path, "factory", "jobs", "42", "research-questions.json");
+
+		// Act
+		Outcome<string> passed = _pipeline.SaveResearch(42, Passing);
+		Outcome<string> refused = _pipeline.SaveResearch(43, Unknown);
+
+		// Assert
+		passed.Value.Should().Be("research-questions.json");
+		using JsonDocument document = JsonDocument.Parse(File.ReadAllText(saved));
+		JsonElement question =
+			document.RootElement.GetProperty("questions").EnumerateArray().Should().ContainSingle().Subject;
+		question.EnumerateObject().Select(property => property.Name).Should().Equal("package", "version", "question");
+		question.GetProperty("package").GetString().Should().Be("FluentAssertions");
+		question.GetProperty("version").GetString().Should().Be("8.11.0");
+		question.GetProperty("question").GetString().Should().Be("Does it compare order?");
+
+		// The orchestrator has the saved text checked once more before the researcher gets it, so the file's own text
+		// must pass and save the same bytes, and a file changed since must be refused as any other set is.
+		string text = File.ReadAllText(saved);
+		_pipeline.SaveResearch(42, text).Value.Should().Be("research-questions.json");
+		File.ReadAllText(saved).Should().Be(text);
+		_pipeline.SaveResearch(42, text.Replace("FluentAssertions", "Unknown.Package", StringComparison.Ordinal))
+			.ErrorCode.Should().Be("Research.UnknownPackage");
+		refused.ErrorCode.Should().Be("Research.UnknownPackage");
+		refused.Value.Should().BeNull();
+		Directory.EnumerateFiles(Path.Combine(_folder.Path, "factory", "jobs", "43")).Select(Path.GetFileName)
+			.Should().Equal("job.json");
+	}
+
+	[Fact]
+	public void SaveResearch_NoSuchJob_FailsWithJobNotFoundAndWritesNothing()
+	{
+		// Arrange
+		DependOnFluentAssertions();
+		const string Questions = """
+			{ "questions": [ { "package": "FluentAssertions", "version": "8.11.0", "question": "Does it compare order?" } ] }
+			""";
+
+		// Act
+		Outcome<string> outcome = _pipeline.SaveResearch(42, Questions);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.NotFound");
+		outcome.Value.Should().BeNull();
+		Directory.Exists(Path.Combine(_folder.Path, "factory", "jobs", "42")).Should().BeFalse();
+	}
+
+	// Gives the repository the one dependency file the research questions are checked against.
+	private void DependOnFluentAssertions()
+	{
+		File.WriteAllText(
+			Path.Combine(_folder.Path, "Directory.Packages.props"),
+			"""<Project><ItemGroup><PackageVersion Include="FluentAssertions" Version="8.11.0" /></ItemGroup></Project>""");
 	}
 
 	// Starts issue 42's job with `new` or `next`, or moves it from Intake to Spec.

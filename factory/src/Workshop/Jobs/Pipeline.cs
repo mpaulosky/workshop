@@ -193,6 +193,37 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
+	///   Saves the questions a job's spec-writer asks the researcher, once <see cref="ResearchQuestions.Read" /> finds
+	///   them whole and about packages the repository's own dependency files name.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="questions">The questions' JSON, as the spec-writer gave it.</param>
+	/// <returns>
+	///   The saved file's name, <c>research-questions.json</c>, or the read job's or the questions' failure, with
+	///   nothing written.
+	/// </returns>
+	public Outcome<string> SaveResearch(int issue, string questions)
+	{
+		JobFolder folder = folders.For(issue);
+		Outcome<Job> job = folder.ReadJob();
+		if (job.Value is null)
+		{
+			return Outcome<string>.Fail(job.ErrorCode!, job.Message!); // A failed outcome always has both.
+		}
+
+		// The main checkout's files say what the repository depends on, never the jobs folder, which agents write.
+		Outcome<ResearchQuestionSet> read =
+			ResearchQuestions.Read(questions, ResearchQuestions.Packages(folders.RepositoryRoot));
+		if (read.Value is not ResearchQuestionSet set)
+		{
+			return Outcome<string>.Fail(read.ErrorCode!, read.Message!);
+		}
+
+		folder.WriteResearchQuestions(set);
+		return Outcome<string>.Ok(JobFolder.ResearchQuestionsFile);
+	}
+
+	/// <summary>
 	///   Finds a job's go-ahead, while it holds (<see cref="Job.GoAhead" />).
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>

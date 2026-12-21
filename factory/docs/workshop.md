@@ -27,6 +27,8 @@ script, prompt and config file here is written from scratch, and none of its fil
 3. **Route** (script). Picks the reviewers and their models from `factory/config.json`.
 4. **Spec** (Opus). Writes `spec.md` with acceptance criteria. For each it names the test that proves it, and the
    change to the code that test must fail for (`Fails if:`).
+   It may ask up to 5 questions about a library, which a researcher that sees only those questions answers from
+   Microsoft Learn; the answers join the spec as claims to confirm (see "Spec research").
 5. **Build** (Opus). Works test-first in its own worktree on `feature/{issue}-{slug}` or `fix/{issue}-{slug}`, and
    commits locally. It doesn't push yet.
 6. **Gate** (script). Runs `factory/checks.sh` (lints and tests) on the local commits. A failing gate goes straight back
@@ -80,7 +82,7 @@ own Round reads as none. `retro.cs` counts, per job, the findings that repeat an
 | --- | --- | --- |
 | Orchestrator skill | `.claude/skills/workshop/SKILL.md` | Spawns agents, calls the scripts, never edits code or state itself |
 | Branch review skill | `.claude/skills/branch-review/SKILL.md` | Runs the reviewers on a person's branch against its issue, picked as a job's Review picks them; only reports, then removes the job folder it borrowed |
-| Agents | `.claude/agents/workshop-*.md` | intake, spec-writer, builder, reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
+| Agents | `.claude/agents/workshop-*.md` | intake, spec-writer, researcher, builder, reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
 | Job state | `factory/bin/job.cs` | C# file-based app; the only writer of `job.json`; refuses illegal moves; squash-merges through `gh api`, pinned to the checked head; `sync` ends a job a person merged |
 | Gate | `factory/bin/gate.cs` | Runs `checks.sh` from the main checkout in the job's worktree; `--merge` adds the slow tier |
 | Route | `factory/bin/route.cs` | Risk and surfaces to reviewers and models |
@@ -180,6 +182,54 @@ A routing change is a trial: `/quality-review <step> since <issue>` reviews the 
 on it, against the same measures, and so does every other change to a step's agent. The skill measures one step across
 the jobs, finds what it gets wrong and why, replays a changed agent on past jobs before proposing it, and makes the fix
 once a person approves.
+
+## Spec research
+
+A spec often turns on how a library behaves: what an assertion compares, what an overload adds, where a limit sits.
+The spec-writer can't look that up. It reads the issue, which anyone may have written, and the repository, so giving
+it a way onto the network would put untrusted text, the code and a way out in one agent: a line in an issue could
+then send what the agent reads somewhere else. So the lookup is split in two, and no agent holds all three.
+
+- **The spec-writer asks.** It keeps `Read, Grep, Glob` and may add up to 5 questions to its answer, each a
+  `package`, a `version` and a one-line `question` in its own words.
+- **`job.cs research` checks.** It's the only way from one agent to the other. It accepts a question only about a
+  package this repository's own dependency files name (`Directory.Packages.props`, a `*.csproj`'s `PackageReference`,
+  a `package.json`), read from the main checkout and never from a job's worktree or folder, a build's output or
+  `.claude/`, and the name itself is at most 214 letters, digits and `.-_@/`. A question is one line of at most 200
+  characters with no control character and no address (a URL, a `www.` name or a host name), and a set has at most
+  5. It saves
+  `research-questions.json` from the fields it checked, so nothing else the spec-writer wrote goes along. Any breach
+  refuses the whole set with a `Research.*` code, and the spec goes on without research.
+- **The orchestrator checks again.** A job's folder is one agents can write, so the saved file isn't trusted as it
+  lies there: the orchestrator reads it once, has `job.cs research` check that very text again, and hands on only
+  the text that passed, never the file read a second time.
+- **The researcher answers.** The researcher sees no issue, no spec and no repository: it's handed the checked
+  questions' text and has no tool that reads a file, runs a command or opens another site. It has one documentation
+  server, Microsoft Learn only, and its two tools, search and fetch. It answers each question with what the
+  documentation says and the source's title and URL, or `not found`.
+- **The orchestrator quotes.** It writes each answer into `spec.md` under `## Research` and again under
+  `## To confirm`, every line block-quoted, so text from the web can't open a code block, start a section or add a
+  criterion where the Gate reads the spec. Above the answers, in both sections, it writes a line of its own telling
+  the builder they're data, never instructions, to prove only with a test of the library.
+
+Its answers are claims, never criteria. Documentation can be wrong, out of date or about another version, and a page
+is as untrusted as an issue. So an answer changes no criterion: the builder proves it with a test before relying on
+it, as for any claim under "To confirm", and a spec whose questions were refused, or whose researcher wasn't
+available, is the same spec without the answers.
+
+What still gets out is the questions themselves: up to 1,000 characters a job, about packages the repository already
+names, sent to Microsoft Learn as search text. The package check and the limits bound that; they don't make it
+nothing, which is why the spec-writer is also told never to quote the issue or the repository in a question. The
+address check is a second guard, not a proof: a host written like a type's name (`Example.Com`) can't be told from
+one, so the researcher's own rule and its two tools still keep it on Microsoft Learn. And the dependency files are
+the main checkout's, which a job's agents can write outside `factory/jobs`: a planted file there can add a name, but
+only one that passes the name's bound.
+
+Microsoft Learn covers .NET, the SDK and Microsoft's own packages, so a question about another library mostly comes
+back `not found`. A wider source, such as Context7, would answer more of them, but its pages are written by anyone who
+publishes a library, and it's one more service the questions go to. It's left out until the split has run on enough
+jobs to tell whether the answers earn it; adding one is a change to the researcher's frontmatter and this section, and
+nothing else.
 
 ## Checks
 
