@@ -472,6 +472,16 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
+	///   Says when the builder's notes were saved, so notes from an earlier Round aren't read as this Round's.
+	/// </summary>
+	/// <returns>When <c>build.md</c> was last written, in UTC, or null when there's none.</returns>
+	public DateTimeOffset? BuildWrittenAt()
+	{
+		string notes = System.IO.Path.Combine(Path, "build.md");
+		return File.Exists(notes) ? new DateTimeOffset(File.GetLastWriteTimeUtc(notes), TimeSpan.Zero) : null;
+	}
+
+	/// <summary>
 	///   Reads what the job's agents cost.
 	/// </summary>
 	/// <returns>

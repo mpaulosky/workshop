@@ -96,6 +96,23 @@ public static class FailsIfTable
 		return failures;
 	}
 
+	/// <summary>
+	///   Counts the criteria <c>spec.md</c> lists under <c>## Acceptance criteria</c>, read as <see cref="Judge" /> reads
+	///   them: only an unindented <c>&lt;n&gt;. </c> starts one, a fenced block is never read, and a criterion the tests
+	///   the job may touch can't prove still counts.
+	/// </summary>
+	/// <param name="spec">The text of <c>spec.md</c>.</param>
+	/// <returns>
+	///   How many criteria it lists, or <see langword="null" /> when the gate can't read it: it lists none, or a fenced
+	///   block in it never closes.
+	/// </returns>
+	public static int? CountCriteria(string spec)
+	{
+		ArgumentNullException.ThrowIfNull(spec);
+		SortedDictionary<int, bool>? criteria = Criteria(spec, out bool unclosed);
+		return unclosed ? null : criteria?.Count;
+	}
+
 	// The failure for the criteria the spec doesn't mark unproven that the table leaves out, or the table itself. A spec
 	// the gate can't read fails too, so a missing or reworded one can't turn the rule off.
 	private static GateFailure? Missing(string? spec, List<string>? rows, HashSet<int> recorded)
@@ -150,9 +167,17 @@ public static class FailsIfTable
 
 	// The numbers of the criteria under the spec's "## Acceptance criteria" that ask for a row, in order, or null when
 	// it lists none. Every criterion asks for one unless its Test: line says the tests the job may touch can't prove it,
-	// so a Test: line written another way still does. Only an unindented "<n>. " starts a criterion, so a numbered
-	// sub-list doesn't, and a fenced block is never read; one that never closes sets unclosed.
+	// so a Test: line written another way still does.
 	private static List<int>? TestedCriteria(string spec, out bool unclosed)
+	{
+		SortedDictionary<int, bool>? criteria = Criteria(spec, out unclosed);
+		return criteria is null ? null : [.. criteria.Where(pair => pair.Value).Select(pair => pair.Key)];
+	}
+
+	// Each criterion under the spec's "## Acceptance criteria" by number, true unless its Test: line says the tests the
+	// job may touch can't prove it, or null when it lists none. Only an unindented "<n>. " starts a criterion, so a
+	// numbered sub-list doesn't, and a fenced block is never read; one that never closes sets unclosed.
+	private static SortedDictionary<int, bool>? Criteria(string spec, out bool unclosed)
 	{
 		SortedDictionary<int, bool> criteria = [];
 		bool inSection = false;
@@ -203,7 +228,7 @@ public static class FailsIfTable
 		}
 
 		unclosed = fence is not null;
-		return criteria.Count == 0 ? null : [.. criteria.Where(pair => pair.Value).Select(pair => pair.Key)];
+		return criteria.Count == 0 ? null : criteria;
 	}
 
 	// The mark and length of the fence a line opens: three or more backticks or tildes, where a backtick fence's info

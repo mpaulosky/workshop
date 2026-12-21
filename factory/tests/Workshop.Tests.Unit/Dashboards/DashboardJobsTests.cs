@@ -18,12 +18,12 @@ namespace Workshop.Tests.Unit.Dashboards;
 
 public sealed class DashboardJobsTests : IDisposable
 {
+	private const string TwoCriteria =
+		"# Spec\n\n## Acceptance criteria\n\n1. One.\n   Test: A\n2. Two.\n   Test: B\n";
+
 	private static readonly DateTimeOffset s_start = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
 
 	private static readonly JobStage[] s_toReview = [JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review];
-
-	private static readonly string s_twoCriteria =
-		"# Spec\n\n## Acceptance criteria\n\n1. One.\n   Test: A\n2. Two.\n   Test: B\n";
 
 	private readonly TempDirectory _root = new();
 
@@ -281,7 +281,7 @@ public sealed class DashboardJobsTests : IDisposable
 		Folders.For(42).WriteJob(
 			Moved(Job.Start(42, "Add User search"), [.. path.TakeWhile(step => step != stage), stage]));
 		Write("intake.json", """{ "issue": 42, "kind": "change", "risk": "medium" }""", 1);
-		Write("spec.md", s_twoCriteria, 6);
+		Write("spec.md", TwoCriteria, 6);
 		Write("build.md", "# Build", 11);
 		Write("gate.json", Report(true), 16);
 		Write("review-code.json", """{ "verdict": "pass" }""", 21);
