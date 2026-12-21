@@ -558,7 +558,16 @@ job and change no file.
 5. When a tool could catch the problem, suggest a check (an analyzer, a Gate rule or a `checks.sh` step), not a rule
    for an agent to remember. Suggest an agent or rule change only for what needs judgement.
 6. Ask the person which suggestions to file, in the grilling format. File only those, following `factory/triage.md`,
-   as `manual-run` issues without `workshop`: a change to the Workshop is made by hand.
+   each labelled `needs-triage` so a person or `/triage` labels it. Never add `workshop`: only a person decides to add
+   it. When GitHub refuses the label, as a repository that lacks it may, leave the issue unlabelled and tell the
+   person.
+   When `factory/workshop.json` exists and a suggestion changes a file its `owned` list holds, say in the suggestion
+   that it belongs in the repository its `source` names, since a reapply overwrites that file. A line of `owned`
+   ending in `/` holds the folder. File it there only when the person picks that, and otherwise in this repository as
+   `manual-run`. When you offer to file it there, name in the question the owner/name `source` holds, read from
+   `factory/workshop.json` as it is then: sandboxed commands can rewrite that file, so the person must see where the
+   issue goes. Before filing it there, show the person the issue's full body, and leave out what's specific to this app
+   (its private paths, its issues' text, its jobs' findings), since that repository may be public.
 
 ## /workshop with anything else
 
