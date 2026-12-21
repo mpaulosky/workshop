@@ -39,6 +39,11 @@ namespace Workshop.Jobs;
 ///   author may name. The Gate trusts only these, whatever <c>intake.json</c> lists later. Left out of the file when
 ///   there are none.
 /// </param>
+/// <param name="Tests">
+///   A move back to <see cref="JobStage.Spec" /> from Review, for the spec-writer to give a test to each criterion
+///   Review found untested. It keeps the round, and so does the build that follows it. Left out of the file when
+///   false.
+/// </param>
 public sealed record JobEvent(
 	JobStage From,
 	JobStage To,
@@ -48,4 +53,5 @@ public sealed record JobEvent(
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? GoAhead = null,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? ProtectedPatch = null,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-	IReadOnlyList<string>? ProtectedFiles = null);
+	IReadOnlyList<string>? ProtectedFiles = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Tests = false);

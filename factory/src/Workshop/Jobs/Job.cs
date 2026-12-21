@@ -126,14 +126,15 @@ public sealed record Job(
 
 	/// <summary>
 	///   Moves the job to <paramref name="to" /> when that's a legal move, starting a new build round on each move to
-	///   <see cref="JobStage.Build" />, except one for a conflict with <c>main</c>. Only a manual job at Build or
-	///   Escalated moves to <see cref="JobStage.Delivered" />, and only with a note saying what delivered its change. A
-	///   person drops an escalated job by moving it to <see cref="JobStage.Rejected" />, also only with a note saying
-	///   why.
+	///   <see cref="JobStage.Build" />, except one for a conflict with <c>main</c> and the one from
+	///   <see cref="JobStage.Spec" /> right after a send-back for tests. Only a manual job at Build or Escalated moves
+	///   to <see cref="JobStage.Delivered" />, and only with a note saying what delivered its change. A person drops an
+	///   escalated job by moving it to <see cref="JobStage.Rejected" />, also only with a note saying why.
 	/// </summary>
 	/// <param name="to">The stage to move to.</param>
 	/// <param name="maxBuildRounds">
-	///   The rounds a job gets before a person is asked, and as many send-backs for a conflict with <c>main</c>.
+	///   The rounds a job gets before a person is asked, and as many send-backs for a conflict with <c>main</c>, and as
+	///   many again for tests.
 	/// </param>
 	/// <param name="at">When the move happens.</param>
 	/// <param name="note">Why, for the history.</param>
@@ -145,9 +146,13 @@ public sealed record Job(
 	///   The branch's head when a person gave their go-ahead to merge the job when it's green, which holds until the job
 	///   escalates again: only on the move from <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />.
 	/// </param>
+	/// <param name="tests">
+	///   Review found behavior the spec left untested: a move back to Spec from Review, the only way there, that keeps
+	///   the round, since the builder built what the spec asked for.
+	/// </param>
 	/// <returns>
 	///   The moved job, or <c>Job.IllegalMove</c>, <c>Job.RoundsExhausted</c>, <c>Job.ConflictsExhausted</c>,
-	///   <c>Job.NoteRequired</c> or <c>Job.HeadRequired</c>.
+	///   <c>Job.TestsExhausted</c>, <c>Job.NoteRequired</c> or <c>Job.HeadRequired</c>.
 	/// </returns>
 	public Outcome<Job> MoveTo(
 		JobStage to,
@@ -155,7 +160,8 @@ public sealed record Job(
 		DateTimeOffset at,
 		string? note,
 		bool conflict = false,
-		string? goAhead = null)
+		string? goAhead = null,
+		bool tests = false)
 	{
 		if (goAhead is not null && (Stage != JobStage.Escalated || to != JobStage.Approve || conflict))
 		{
@@ -170,6 +176,12 @@ public sealed record Job(
 			return Outcome<Job>.Fail(
 				"Job.HeadRequired",
 				$"Give the full commit job {Issue}'s go-ahead was given at, the pull request's head the person saw.");
+		}
+
+		// Before any other move is weighed, so the flag is never dropped on a move that's legal without it.
+		if (tests)
+		{
+			return MoveBackForTests(to, maxBuildRounds, at, note, conflict);
 		}
 
 		if (to == JobStage.Delivered && !conflict)
@@ -205,10 +217,12 @@ public sealed record Job(
 				$"Job {Issue} has had its {maxBuildRounds} build rounds; escalate it to a person.");
 		}
 
+		// The build after a send-back for tests goes on with the round Review sent back: only its tests were missing.
+		bool sentBackForTests = Stage == JobStage.Spec && History is [.., { Tests: true }];
 		return Outcome<Job>.Ok(this with
 		{
 			Stage = to,
-			Round = to == JobStage.Build ? Round + 1 : Round,
+			Round = to == JobStage.Build && !sentBackForTests ? Round + 1 : Round,
 			History = [.. History, new JobEvent(Stage, to, at, note, GoAhead: goAhead)],
 		});
 	}
@@ -266,6 +280,31 @@ public sealed record Job(
 		{
 			Stage = to,
 			History = [.. History, new JobEvent(Stage, to, at, note, Conflict: true)],
+		});
+	}
+
+	private Outcome<Job> MoveBackForTests(JobStage to, int maxBuildRounds, DateTimeOffset at, string? note, bool conflict)
+	{
+		if (to != JobStage.Spec || Stage != JobStage.Review || conflict)
+		{
+			return Outcome<Job>.Fail(
+				"Job.IllegalMove",
+				$"Job {Issue} can't move from {Stage} to {to} for tests: only Review sends a job back to Spec for them.");
+		}
+
+		// A send-back for tests keeps the round, so it's capped on its own, as a conflict is: neither counts toward the
+		// other's cap, nor the round toward either.
+		if (History.Count(move => move.Tests) >= maxBuildRounds)
+		{
+			return Outcome<Job>.Fail(
+				"Job.TestsExhausted",
+				$"Job {Issue} has gone back for tests {maxBuildRounds} times; escalate it to a person.");
+		}
+
+		return Outcome<Job>.Ok(this with
+		{
+			Stage = to,
+			History = [.. History, new JobEvent(Stage, to, at, note, Tests: true)],
 		});
 	}
 }

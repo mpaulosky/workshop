@@ -54,6 +54,7 @@ public class JobTests
 		{ JobStage.Build, JobStage.Delivered },
 		{ JobStage.Escalated, JobStage.Delivered },
 		{ JobStage.Delivered, JobStage.Build },
+		{ JobStage.Review, JobStage.Spec },
 	};
 
 	[Fact]
@@ -452,6 +453,96 @@ public class JobTests
 
 		// Assert
 		outcome.ErrorCode.Should().Be("Job.ConflictsExhausted");
+	}
+
+	// Review found behavior the spec left untested: the spec-writer gives it a test, and the Round goes on.
+	[Fact]
+	public void MoveTo_SpecFromReviewForTests_KeepsTheRoundAndRecordsTheSendBack()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = JobStage.Review, Round = 2 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "tests: 1, 3", tests: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Spec,
+			Round = 2,
+			History = new[] { new JobEvent(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1, 3", Tests: true) },
+		});
+	}
+
+	[Theory]
+	[InlineData(JobStage.Gate, JobStage.Spec)]
+	[InlineData(JobStage.Approve, JobStage.Spec)]
+	[InlineData(JobStage.Review, JobStage.Build)]
+	[InlineData(JobStage.Gate, JobStage.Build)]
+	[InlineData(JobStage.Spec, JobStage.Build)]
+	public void MoveTo_TestsOtherThanReviewBackToSpec_IsRefused(JobStage from, JobStage to)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = 1 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(to, MaxRounds, FixedTime.Noon, note: null, tests: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.IllegalMove");
+		outcome.Value.Should().BeNull();
+	}
+
+	// Send-backs for tests keep the Round, so they're capped on their own; conflicts, the Round and the first move to
+	// Spec don't count toward that cap.
+	[Theory]
+	[InlineData(3, 0, 1, "Job.TestsExhausted")]
+	[InlineData(2, 3, 3, null)]
+	public void MoveTo_TestsAfterAsManySendBacksForTestsAsRounds_IsRefusedSoAPersonIsAsked(
+		int sendBacks, int conflicts, int round, string? expectedError)
+	{
+		// Arrange
+		JobEvent accepted = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted");
+		JobEvent sentBack = new(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		JobEvent conflict = new(JobStage.Gate, JobStage.Build, FixedTime.Noon, "conflicts with main", Conflict: true);
+		Job job = Job.Start(42, "Add User search") with
+		{
+			Stage = JobStage.Review,
+			Round = round,
+			History = [accepted, .. Enumerable.Repeat(sentBack, sendBacks), .. Enumerable.Repeat(conflict, conflicts)],
+		};
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "tests: 1", tests: true);
+
+		// Assert
+		JobStage? expectedStage = expectedError is null ? JobStage.Spec : null;
+		int? expectedRound = expectedError is null ? round : null;
+		outcome.ErrorCode.Should().Be(expectedError);
+		(outcome.Value?.Stage).Should().Be(expectedStage);
+		(outcome.Value?.Round).Should().Be(expectedRound);
+	}
+
+	[Fact]
+	public void MoveTo_ConflictAfterSendBacksForTests_IsNotRefused()
+	{
+		// Arrange
+		JobEvent sentBack = new(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		Job job = Job.Start(42, "Add User search") with
+		{
+			Stage = JobStage.Gate,
+			Round = 2,
+			History = [sentBack, sentBack, sentBack],
+		};
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "conflicts with main", conflict: true);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 2 });
+		outcome.Value!.History[^1].Should().Be(
+			new JobEvent(JobStage.Gate, JobStage.Build, FixedTime.Noon, "conflicts with main", Conflict: true));
 	}
 
 	[Theory]
