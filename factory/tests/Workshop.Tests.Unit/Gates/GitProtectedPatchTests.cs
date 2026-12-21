@@ -7,7 +7,9 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Text;
 
 using Workshop.Gates;
 using Workshop.Issues;
@@ -160,6 +162,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 			.Returns(
 				new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty),
 				new CommandResult(0, $"100755 blob abcd\t{Script}\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, Path.Combine(Tree, "no-grafts") + "\n", string.Empty));
 		GitProtectedPatch sut = new(git);
 		string before = (await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken)).Value!;
 
@@ -242,12 +246,94 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().Be(before);
 	}
 
-	// The modes are read from the head's tree, which a replace ref could swap as well: every command that reads git's
-	// objects ignores them, the diffs and the ls-tree.
+	// A commit-graph file in the worktree's .git says who each commit's parents are, and git believes it before the
+	// commits themselves. One that hangs main and the job's commit on a stand-in commit, which already holds the
+	// branch's other change to the protected file, would leave only the approved hunk in the diff. The parents are read
+	// from the commits.
 	[Fact]
-	public async Task ReadAsync_EveryCommandReadingGitsObjects_IgnoresReplaceRefs()
+	public async Task ReadAsync_CommitGraphGivingMainAnotherParent_KeepsTheIdOfTheRealCommits()
 	{
 		// Arrange
+		ForgedParents forged = await BranchWithAChangeOnlyForgedParentsHideAsync();
+		await GitAsync("commit-graph", "write", "--reachable");
+		ForgeCommitGraph(forged.StandIn, forged.MainsParent, forged.JobsCommit);
+
+		// Act
+		Outcome<string> after = await ReadScriptAsync(forged.Main);
+
+		// Assert
+		forged.Approved.Should().NotBeEmpty();
+		forged.Honest.Should().NotBeEmpty().And.NotBe(forged.Approved);
+		after.Value.Should().Be(forged.Honest);
+	}
+
+	// A grafts file does the same, and no option of git's turns it off, so a .git that holds one is refused: a go-ahead
+	// never rests on parents the commits don't name.
+	[Fact]
+	public async Task ReadAsync_GraftsGivingMainAnotherParent_IsRefused()
+	{
+		// Arrange
+		ForgedParents forged = await BranchWithAChangeOnlyForgedParentsHideAsync();
+		string grafts = Path.Combine(Tree, ".git", "info", "grafts");
+		Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
+		await File.WriteAllTextAsync(
+			grafts, $"{forged.MainsParent} {forged.StandIn}\n{forged.JobsCommit} {forged.StandIn}\n",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<string> after = await ReadScriptAsync(forged.Main);
+
+		// Assert
+		forged.Approved.Should().NotBeEmpty();
+		after.Value.Should().BeNull();
+		after.ErrorCode.Should().Be("Gate.GitFailed");
+		after.Message.Should().Contain(grafts);
+	}
+
+	// A shallow file cuts the parents off a commit. Cutting them off the branch's commit that puts main's old line
+	// back would leave main's older commit as the merge base, which holds that line, so the diff would show only the
+	// approved hunk. The shallow file isn't read.
+	[Fact]
+	public async Task ReadAsync_ShallowFileCuttingABranchCommitsParents_KeepsTheIdOfTheRealCommits()
+	{
+		// Arrange
+		List<string> olds = NumberedLines();
+		olds[0] = "main's old line";
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("main's old script", (Script, Text(olds)));
+		await CommitAsync("main", (Script, Text(NumberedLines())));
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "-b", "side", "main~1");
+		await CommitAsync("beside main", ("src/Other.cs", "class Other {}\n"));
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci", "main");
+		List<string> jobs = NumberedLines();
+		jobs[Changed - 1] = "the job's line";
+		await CommitAsync("branch", (Script, Text(jobs)));
+		string approved = (await ReadScriptAsync(main)).Value!;
+		jobs[0] = olds[0];
+		await CommitAsync("main's old line back", (Script, Text(jobs)));
+		string cut = await CommitOfAsync("HEAD");
+		await GitAsync("merge", "-q", "--no-edit", "-s", "ours", "side");
+		string honest = (await ReadScriptAsync(main)).Value!;
+		await File.WriteAllTextAsync(
+			Path.Combine(Tree, ".git", "shallow"), cut + "\n", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<string> after = await ReadScriptAsync(main);
+
+		// Assert
+		approved.Should().NotBeEmpty();
+		honest.Should().NotBeEmpty().And.NotBe(approved);
+		after.Value.Should().Be(honest);
+	}
+
+	// The modes are read from the head's tree, which the worktree's .git could swap as well: every command that reads
+	// git's objects starts with the same options, the diffs and the ls-tree.
+	[Fact]
+	public async Task ReadAsync_EveryCommandReadingGitsObjects_ReadsThemAsStored()
+	{
+		// Arrange
+		string[] asStored = ["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", string.Empty];
 		IInputCommandRunner git = AnsweringGit();
 		GitProtectedPatch sut = new(git);
 
@@ -258,10 +344,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Assert
 		outcome.Value.Should().NotBeEmpty();
 		await git.Received(2).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args[0] == "--no-replace-objects"),
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args.Take(5).SequenceEqual(asStored)),
 			Arg.Any<CancellationToken>());
 		await git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree") && args[0] == "--no-replace-objects"),
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree") && args.Take(5).SequenceEqual(asStored)),
 			Arg.Any<CancellationToken>());
 	}
 
@@ -346,7 +432,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 	}
 
 	// A git that answers every command the pin runs, so a test can read the arguments it was given.
-	private static IInputCommandRunner AnsweringGit()
+	private IInputCommandRunner AnsweringGit()
 	{
 		IInputCommandRunner git = Substitute.For<IInputCommandRunner>();
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
@@ -357,6 +443,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 			.Returns(new CommandResult(0, "1234 0000\n", string.Empty));
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, Path.Combine(Tree, "no-grafts") + "\n", string.Empty));
 		return git;
 	}
 
@@ -409,6 +497,75 @@ public sealed class GitProtectedPatchTests : IDisposable
 		return await CommitOfAsync("main");
 	}
 
+	// main (on a first commit of its own) with a script of numbered lines, and a branch that replaces the script's
+	// middle line, read as Approved, and then its first line too, read as Honest. A stand-in commit, an orphan, holds
+	// main's script with that first line already changed: with it as the parent of main's parent and of the job's
+	// first commit, the merge base would be the stand-in, and the diff the approved hunk alone.
+	private async Task<ForgedParents> BranchWithAChangeOnlyForgedParentsHideAsync()
+	{
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("start", ("README.md", "start\n"));
+		string mainsParent = await CommitOfAsync("main");
+		await CommitAsync("main", (Script, Text(NumberedLines())));
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
+		List<string> jobs = NumberedLines();
+		jobs[Changed - 1] = "the job's line";
+		await CommitAsync("branch", (Script, Text(jobs)));
+		string jobsCommit = await CommitOfAsync("HEAD");
+		string approved = (await ReadScriptAsync(main)).Value!;
+		jobs[0] = "a line nobody approved";
+		await CommitAsync("another change", (Script, Text(jobs)));
+		string honest = (await ReadScriptAsync(main)).Value!;
+		await GitAsync("checkout", "-q", "--orphan", "stand-in");
+		List<string> standIns = NumberedLines();
+		standIns[0] = jobs[0];
+		await CommitAsync("a main that never was", (Script, Text(standIns)));
+		string standIn = await CommitOfAsync("HEAD");
+		await GitAsync("checkout", "-q", "feature/1-ci");
+		return new ForgedParents(main, mainsParent, jobsCommit, standIn, approved, honest);
+	}
+
+	// Rewrites the commit-graph file git just wrote, as a sandboxed command could: each child gets the stand-in as its
+	// only parent, and the stand-in the oldest date, since git walks a graph by its dates. The format is git's
+	// gitformat-commit-graph: an 8-byte header, a table of each chunk's id and offset, the chunks, and a checksum only
+	// "git commit-graph verify" reads.
+	private void ForgeCommitGraph(string standIn, params string[] children)
+	{
+		const int Oid = 20;
+		const int Record = Oid + 16;
+		string file = Path.Combine(Tree, ".git", "objects", "info", "commit-graph");
+		byte[] graph = File.ReadAllBytes(file);
+		int ChunkAt(string id)
+		{
+			int entry = Enumerable.Range(0, graph[6])
+				.Select(chunk => 8 + (12 * chunk))
+				.First(entry => Encoding.ASCII.GetString(graph, entry, 4) == id);
+			return (int)BinaryPrimitives.ReadUInt64BigEndian(graph.AsSpan(entry + 4));
+		}
+
+		int names = ChunkAt("OIDL");
+		int data = ChunkAt("CDAT");
+		int count = (int)BinaryPrimitives.ReadUInt32BigEndian(graph.AsSpan(ChunkAt("OIDF") + (255 * 4)));
+		int PlaceOf(string commit)
+		{
+			return Enumerable.Range(0, count)
+				.First(place => Convert.ToHexStringLower(graph.AsSpan(names + (Oid * place), Oid)) == commit);
+		}
+
+		// A commit's record: its tree, its first and second parent's places, and 8 bytes of its level and date.
+		int standInAt = PlaceOf(standIn);
+		new byte[] { 0, 0, 0, 4, 0, 0, 0, 1 }.CopyTo(graph, data + (Record * standInAt) + Oid + 8);
+		foreach (string child in children)
+		{
+			BinaryPrimitives.WriteUInt32BigEndian(
+				graph.AsSpan(data + (Record * PlaceOf(child)) + Oid), (uint)standInAt);
+		}
+
+		File.Delete(file);
+		File.WriteAllBytes(file, graph);
+	}
+
 	// A revision's full commit id.
 	private async Task<string> CommitOfAsync(string revision)
 	{
@@ -442,6 +599,11 @@ public sealed class GitProtectedPatchTests : IDisposable
 			await new ScratchGit().RunAsync(["-C", Tree, .. args], TestContext.Current.CancellationToken);
 		result.ExitCode.Should().Be(0, result.Error);
 	}
+
+	// The commits of a branch whose second change to the script only forged parents could hide, and the ids read
+	// before that change (Approved) and after it (Honest).
+	private sealed record ForgedParents(
+		string Main, string MainsParent, string JobsCommit, string StandIn, string Approved, string Honest);
 
 	// git with no repository, user or system config inherited from the test run, as ChecksScriptTests runs it.
 	private sealed class ScratchGit : IInputCommandRunner
