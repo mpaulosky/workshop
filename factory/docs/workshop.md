@@ -59,7 +59,8 @@ its control characters, line and paragraph separators and format characters as s
 link an issue or break the line. A go-ahead adds the first 7 characters of the head it was given at, and a conflict
 move says the round was kept. A refused move comments nothing. A comment GitHub refuses is only a warning on stderr:
 the start or move stands, `job.cs` exits 0, and the comment isn't posted again. The move to Merged that `job.cs merge`
-and `job.cs sync` make isn't commented yet.
+and `job.cs sync` make comments `Workshop: <from> → Merged, Round <n>: PR #<pr>.` after `job.json` is saved, with a
+failed comment only a warning, as for a move.
 
 ## Pieces
 

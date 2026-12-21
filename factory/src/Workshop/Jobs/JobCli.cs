@@ -175,6 +175,7 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 			error.WriteLine(warning);
 		}
 
+		PrintCommentWarning();
 		return Print(outcome, merge => string.Create(
 			CultureInfo.InvariantCulture,
 			$"MERGED {merge.Job.Issue} PR {merge.PullRequest.Number} at {merge.PullRequest.HeadSha}"));
@@ -192,18 +193,24 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 			}
 		}
 
+		PrintCommentWarning();
 		return result.ErrorCode is null ? Succeeded : Refuse(result.ErrorCode, result.Message ?? string.Empty);
 	}
 
-	// A start or move whose comment GitHub refused still stands, so it's a warning and the exit code doesn't change.
 	private int PrintJob(Outcome<Job> outcome, Func<Job, string?> format)
+	{
+		PrintCommentWarning();
+		return Print(outcome, format);
+	}
+
+	// A start, move, merge or sync whose comment GitHub refused still stands, so it's a warning and the exit code
+	// doesn't change.
+	private void PrintCommentWarning()
 	{
 		if (pipeline.CommentWarning is string warning)
 		{
 			error.WriteLine(warning);
 		}
-
-		return Print(outcome, format);
 	}
 
 	private int Print<T>(Outcome<T> outcome, Func<T, string?> format)
