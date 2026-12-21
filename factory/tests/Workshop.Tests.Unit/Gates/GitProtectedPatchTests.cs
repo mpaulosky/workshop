@@ -7,7 +7,9 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Text;
 
 using Workshop.Gates;
 using Workshop.Issues;
@@ -18,6 +20,11 @@ namespace Workshop.Tests.Unit.Gates;
 public sealed class GitProtectedPatchTests : IDisposable
 {
 	private const string Workflow = ".github/workflows/ci.yml";
+	private const string Script = "scripts/run.sh";
+
+	// The line of Script the job's branch replaces, counted from 1: its first changed line and its last.
+	private const int Changed = 16;
+	private const int Lines = 31;
 
 	private readonly TempDirectory _scratch = new();
 	private readonly GitProtectedPatch _sut = new(new ScratchGit());
@@ -34,74 +41,334 @@ public sealed class GitProtectedPatchTests : IDisposable
 	public async Task ReadAsync_AfterACleanMergeOfMain_KeepsTheId()
 	{
 		// Arrange
-		await BranchWithAProtectedChangeAsync();
-		string before = (await ReadAsync("HEAD")).Value!;
+		string firstMain = await BranchWithAProtectedChangeAsync();
+		string before = (await ReadAsync(firstMain, "HEAD")).Value!;
 		await GitAsync("checkout", "-q", "main");
 		await CommitAsync("main moves on", ("src/Other.cs", "class Other {}\n"));
 		await GitAsync("update-ref", "refs/remotes/origin/main", "main");
 		await GitAsync("checkout", "-q", "feature/1-ci");
 		await GitAsync("merge", "-q", "--no-edit", "main");
+		string mergedMain = await CommitOfAsync("main");
 
 		// Act
-		Outcome<string> after = await ReadAsync("HEAD");
+		Outcome<string> after = await ReadAsync(mergedMain, "HEAD");
 
 		// Assert
 		before.Should().NotBeEmpty();
 		after.Value.Should().Be(before);
 	}
 
-	[Fact]
-	public async Task ReadAsync_AnotherChangeToAProtectedFile_ChangesTheId()
+	// main changing other lines of a protected file leaves the job's own changes as the person read them, so the
+	// go-ahead holds: lines added above only shift the hunk, and the 11th line above it is outside the pinned context.
+	[Theory]
+	[InlineData(1, false)]
+	[InlineData(Changed - 11, true)]
+	public async Task ReadAsync_MergeOfMainChangingLinesAwayFromTheJobsHunks_KeepsTheId(int line, bool replaces)
 	{
 		// Arrange
-		await BranchWithAProtectedChangeAsync();
-		string before = (await ReadAsync("HEAD")).Value!;
-		await CommitAsync("more", (Workflow, "on: push\njobs: { other: {} }\n"));
+		string firstMain = await BranchChangingTheMiddleOfAScriptAsync();
+		string before = (await ReadScriptAsync(firstMain)).Value!;
+		List<string> mains = NumberedLines();
+		if (replaces)
+		{
+			mains[line - 1] = "main's line";
+		}
+		else
+		{
+			mains.InsertRange(line - 1, ["main's first line", "main's second line"]);
+		}
+
+		string mergedMain = await MergeMainWithAsync(mains);
 
 		// Act
-		Outcome<string> after = await ReadAsync("HEAD");
+		Outcome<string> after = await ReadScriptAsync(mergedMain);
 
 		// Assert
-		after.Value.Should().NotBeEmpty().And.NotBe(before);
+		before.Should().NotBeEmpty();
+		after.Value.Should().Be(before);
 	}
 
-	// A space can change what a command or a workflow does, so the id keeps every byte of the protected changes.
-	[Fact]
-	public async Task ReadAsync_WhitespaceOnlyChangeToAProtectedFile_ChangesTheId()
+	// The person read the job's changes where they stood, so main changing a line within 10 lines of them ends the
+	// go-ahead: the second line above the changed line, the 10th above it, and the 10th below it. (The line right next
+	// to a change can't be tried: git reports a conflict there, never a clean merge.)
+	[Theory]
+	[InlineData(Changed - 2)]
+	[InlineData(Changed - 10)]
+	[InlineData(Changed + 10)]
+	public async Task ReadAsync_MergeOfMainChangingTheLinesAroundTheJobsHunks_ChangesTheId(int line)
 	{
 		// Arrange
-		await BranchWithAProtectedChangeAsync();
-		string before = (await ReadAsync("HEAD")).Value!;
-		await CommitAsync("spaces", (Workflow, "on:  [push, pull_request]\n"));
+		string firstMain = await BranchChangingTheMiddleOfAScriptAsync();
+		string before = (await ReadScriptAsync(firstMain)).Value!;
+		List<string> mains = NumberedLines();
+		mains[line - 1] = "main's line";
+		string mergedMain = await MergeMainWithAsync(mains);
 
 		// Act
-		Outcome<string> after = await ReadAsync("HEAD");
-
-		// Assert
-		after.Value.Should().NotBeEmpty().And.NotBe(before);
-	}
-
-	// patch-id ignores line numbers, so the same lines added inside another copy of the same block would keep it.
-	[Fact]
-	public async Task ReadAsync_SameLinesAddedAtAnotherPlace_ChangesTheId()
-	{
-		// Arrange
-		const string Block = "a\nb\nc\nd\ne\nf\n";
-		const string File = "scripts/run.sh";
-		await GitAsync("init", "-q", "-b", "main");
-		await CommitAsync("main", (File, Block + "1\n2\n3\n4\n5\n6\n7\n8\n" + Block));
-		await GitAsync("update-ref", "refs/remotes/origin/main", "main");
-		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
-		await CommitAsync("first", (File, "a\nb\nc\nrm x\nd\ne\nf\n1\n2\n3\n4\n5\n6\n7\n8\n" + Block));
-		string before = (await _sut.ReadAsync(Tree, "HEAD", [File], TestContext.Current.CancellationToken)).Value!;
-		await CommitAsync("moved", (File, Block + "1\n2\n3\n4\n5\n6\n7\n8\na\nb\nc\nrm x\nd\ne\nf\n"));
-
-		// Act
-		Outcome<string> after = await _sut.ReadAsync(Tree, "HEAD", [File], TestContext.Current.CancellationToken);
+		Outcome<string> after = await ReadScriptAsync(mergedMain);
 
 		// Assert
 		before.Should().NotBeEmpty();
 		after.Value.Should().NotBeEmpty().And.NotBe(before);
+	}
+
+	// A space can change what a command or a workflow does, so the id keeps every byte of the protected changes, and the
+	// executable bit decides whether a script runs at all, so it keeps the file's mode too.
+	[Theory]
+	[InlineData("content")]
+	[InlineData("whitespace")]
+	[InlineData("mode")]
+	public async Task ReadAsync_ChangeToTheJobsProtectedChanges_ChangesTheId(string change)
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		string before = (await ReadAsync(main, "HEAD")).Value!;
+		switch (change)
+		{
+			case "content":
+				await CommitAsync("more", (Workflow, "on: push\njobs: { other: {} }\n"));
+				break;
+			case "whitespace":
+				await CommitAsync("spaces", (Workflow, "on:  [push, pull_request]\n"));
+				break;
+			default:
+				await GitAsync("add", "--chmod=+x", Workflow);
+				await GitAsync("commit", "-q", "-m", "executable");
+				break;
+		}
+
+		// Act
+		Outcome<string> after = await ReadAsync(main, "HEAD");
+
+		// Assert
+		before.Should().NotBeEmpty();
+		after.Value.Should().NotBeEmpty().And.NotBe(before);
+	}
+
+	// Whether git's patch-id hashes a diff's mode lines isn't relied on: with a git whose patch-ids stay the same
+	// across a mode change, the id still changes, since its third part holds each file's mode.
+	[Fact]
+	public async Task ReadAsync_ModeChangeThePatchIdsLeaveOut_ChangesTheId()
+	{
+		// Arrange
+		IInputCommandRunner git = Substitute.For<IInputCommandRunner>();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "a diff", string.Empty));
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("patch-id")), Arg.Any<string>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "1234 0000\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")), Arg.Any<CancellationToken>())
+			.Returns(
+				new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty),
+				new CommandResult(0, $"100755 blob abcd\t{Script}\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, Path.Combine(Tree, "no-grafts") + "\n", string.Empty));
+		GitProtectedPatch sut = new(git);
+		string before = (await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken)).Value!;
+
+		// Act
+		Outcome<string> after = await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		before.Should().NotBeEmpty();
+		after.Value.Should().NotBeEmpty().And.NotBe(before);
+	}
+
+	// patch-id ignores line numbers, so the same lines added inside another copy of the same block would keep the id of
+	// a diff with git's usual 3 lines of context. The wide-context id is what catches the move: here the 9 lines on each
+	// side of "rm x" are the same at both places, and only the 10th line out differs.
+	[Fact]
+	public async Task ReadAsync_SameLinesAddedAtAnotherPlace_ChangesTheId()
+	{
+		// Arrange
+		const string Above = "a1\na2\na3\na4\na5\na6\na7\na8\na9\n";
+		const string Below = "b1\nb2\nb3\nb4\nb5\nb6\nb7\nb8\nb9\n";
+		const string Block = Above + Below;
+		const string Moved = Above + "rm x\n" + Below;
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("main", (Script, "top\n" + Block + "middle\n" + Block + "end\n"));
+		await GitAsync("update-ref", "refs/remotes/origin/main", "main");
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
+		await CommitAsync("first", (Script, "top\n" + Moved + "middle\n" + Block + "end\n"));
+		string before = (await ReadScriptAsync(main)).Value!;
+		await CommitAsync("moved", (Script, "top\n" + Block + "middle\n" + Moved + "end\n"));
+
+		// Act
+		Outcome<string> after = await ReadScriptAsync(main);
+
+		// Assert
+		before.Should().NotBeEmpty();
+		after.Value.Should().NotBeEmpty().And.NotBe(before);
+	}
+
+	// A branch's own tests can move the checkout's origin/main after the origin check, to a commit that holds the
+	// branch's protected changes, say, so they'd leave the diff. The id is read against the commit it's given.
+	[Fact]
+	public async Task ReadAsync_OriginMainMovedAfterTheCheck_KeepsTheIdOfTheGivenMain()
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		string before = (await ReadAsync(main, "HEAD")).Value!;
+		await GitAsync("checkout", "-q", "-b", "moved");
+		await CommitAsync("another change", (Workflow, "on: push\njobs: { other: {} }\n"));
+		await GitAsync("update-ref", "refs/remotes/origin/main", "moved");
+		await GitAsync("checkout", "-q", "feature/1-ci");
+
+		// Act
+		Outcome<string> after = await ReadAsync(main, "HEAD");
+
+		// Assert
+		before.Should().NotBeEmpty();
+		after.Value.Should().Be(before);
+	}
+
+	// Sandboxed commands can write the worktree's .git, so a replace ref there could stand another commit in for the
+	// main the origin check verified, one that already holds the branch's protected changes, say. The id is read from
+	// the real objects.
+	[Fact]
+	public async Task ReadAsync_MainCommitReplacedInTheWorktreesGit_KeepsTheIdOfTheRealCommit()
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		string before = (await ReadAsync(main, "HEAD")).Value!;
+		await GitAsync("checkout", "-q", "--orphan", "stand-in");
+		await CommitAsync("a main that never was", (Workflow, "on: [push, pull_request, workflow_dispatch]\n"));
+		await GitAsync("checkout", "-q", "feature/1-ci");
+		await GitAsync("replace", main, "stand-in");
+
+		// Act
+		Outcome<string> after = await ReadAsync(main, "HEAD");
+
+		// Assert
+		before.Should().NotBeEmpty();
+		after.Value.Should().Be(before);
+	}
+
+	// A commit-graph file in the worktree's .git says who each commit's parents are, and git believes it before the
+	// commits themselves. One that hangs main and the job's commit on a stand-in commit, which already holds the
+	// branch's other change to the protected file, would leave only the approved hunk in the diff. The parents are read
+	// from the commits.
+	[Fact]
+	public async Task ReadAsync_CommitGraphGivingMainAnotherParent_KeepsTheIdOfTheRealCommits()
+	{
+		// Arrange
+		ForgedParents forged = await BranchWithAChangeOnlyForgedParentsHideAsync();
+		await GitAsync("commit-graph", "write", "--reachable");
+		ForgeCommitGraph(forged.StandIn, forged.MainsParent, forged.JobsCommit);
+
+		// Act
+		Outcome<string> after = await ReadScriptAsync(forged.Main);
+
+		// Assert
+		forged.Approved.Should().NotBeEmpty();
+		forged.Honest.Should().NotBeEmpty().And.NotBe(forged.Approved);
+		after.Value.Should().Be(forged.Honest);
+	}
+
+	// A grafts file does the same, and no option of git's turns it off, so a .git that holds one is refused: a go-ahead
+	// never rests on parents the commits don't name.
+	[Fact]
+	public async Task ReadAsync_GraftsGivingMainAnotherParent_IsRefused()
+	{
+		// Arrange
+		ForgedParents forged = await BranchWithAChangeOnlyForgedParentsHideAsync();
+		string grafts = Path.Combine(Tree, ".git", "info", "grafts");
+		Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
+		await File.WriteAllTextAsync(
+			grafts, $"{forged.MainsParent} {forged.StandIn}\n{forged.JobsCommit} {forged.StandIn}\n",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<string> after = await ReadScriptAsync(forged.Main);
+
+		// Assert
+		forged.Approved.Should().NotBeEmpty();
+		after.Value.Should().BeNull();
+		after.ErrorCode.Should().Be("Gate.GitFailed");
+		after.Message.Should().Contain(grafts);
+	}
+
+	// A shallow file cuts the parents off a commit. Cutting them off the branch's commit that puts main's old line
+	// back would leave main's older commit as the merge base, which holds that line, so the diff would show only the
+	// approved hunk. The shallow file isn't read.
+	[Fact]
+	public async Task ReadAsync_ShallowFileCuttingABranchCommitsParents_KeepsTheIdOfTheRealCommits()
+	{
+		// Arrange
+		List<string> olds = NumberedLines();
+		olds[0] = "main's old line";
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("main's old script", (Script, Text(olds)));
+		await CommitAsync("main", (Script, Text(NumberedLines())));
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "-b", "side", "main~1");
+		await CommitAsync("beside main", ("src/Other.cs", "class Other {}\n"));
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci", "main");
+		List<string> jobs = NumberedLines();
+		jobs[Changed - 1] = "the job's line";
+		await CommitAsync("branch", (Script, Text(jobs)));
+		string approved = (await ReadScriptAsync(main)).Value!;
+		jobs[0] = olds[0];
+		await CommitAsync("main's old line back", (Script, Text(jobs)));
+		string cut = await CommitOfAsync("HEAD");
+		await GitAsync("merge", "-q", "--no-edit", "-s", "ours", "side");
+		string honest = (await ReadScriptAsync(main)).Value!;
+		await File.WriteAllTextAsync(
+			Path.Combine(Tree, ".git", "shallow"), cut + "\n", TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<string> after = await ReadScriptAsync(main);
+
+		// Assert
+		approved.Should().NotBeEmpty();
+		honest.Should().NotBeEmpty().And.NotBe(approved);
+		after.Value.Should().Be(honest);
+	}
+
+	// The modes are read from the head's tree, which the worktree's .git could swap as well: every command that reads
+	// git's objects starts with the same options, the diffs and the ls-tree.
+	[Fact]
+	public async Task ReadAsync_EveryCommandReadingGitsObjects_ReadsThemAsStored()
+	{
+		// Arrange
+		string[] asStored = ["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", string.Empty];
+		IInputCommandRunner git = AnsweringGit();
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().NotBeEmpty();
+		await git.Received(2).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args.Take(5).SequenceEqual(asStored)),
+			Arg.Any<CancellationToken>());
+		await git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree") && args.Take(5).SequenceEqual(asStored)),
+			Arg.Any<CancellationToken>());
+	}
+
+	// An attribute, which the worktree's .git can set too, can mark a protected file binary, and a binary diff holds
+	// none of the file's lines. Both diffs are read as text, so the id never rests on what git prints for a binary file.
+	[Fact]
+	public async Task ReadAsync_DiffsOfTheProtectedFiles_AreReadAsText()
+	{
+		// Arrange
+		IInputCommandRunner git = AnsweringGit();
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().NotBeEmpty();
+		await git.Received(2).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args.Contains("--text")),
+			Arg.Any<CancellationToken>());
 	}
 
 	// An entry is a file's name: one written as git's pathspec magic can't leave a protected file out of the id.
@@ -109,13 +376,13 @@ public sealed class GitProtectedPatchTests : IDisposable
 	public async Task ReadAsync_EntryWrittenAsAPathspecPattern_IsTakenAsAFileName()
 	{
 		// Arrange
-		await BranchWithAProtectedChangeAsync();
+		string main = await BranchWithAProtectedChangeAsync();
 		IReadOnlyList<string> files = [Workflow, ":(exclude).github/workflows/ci.yml"];
-		string before = (await _sut.ReadAsync(Tree, "HEAD", files, TestContext.Current.CancellationToken)).Value!;
+		string before = (await _sut.ReadAsync(Tree, main, "HEAD", files, TestContext.Current.CancellationToken)).Value!;
 		await CommitAsync("more", (Workflow, "on: push\njobs: { other: {} }\n"));
 
 		// Act
-		Outcome<string> after = await _sut.ReadAsync(Tree, "HEAD", files, TestContext.Current.CancellationToken);
+		Outcome<string> after = await _sut.ReadAsync(Tree, main, "HEAD", files, TestContext.Current.CancellationToken);
 
 		// Assert
 		before.Should().NotBeEmpty();
@@ -126,12 +393,12 @@ public sealed class GitProtectedPatchTests : IDisposable
 	public async Task ReadAsync_ChangeOutsideTheProtectedFiles_KeepsTheId()
 	{
 		// Arrange
-		await BranchWithAProtectedChangeAsync();
-		string before = (await ReadAsync("HEAD")).Value!;
+		string main = await BranchWithAProtectedChangeAsync();
+		string before = (await ReadAsync(main, "HEAD")).Value!;
 		await CommitAsync("code", ("src/App.cs", "class App { int x; }\n"));
 
 		// Act
-		Outcome<string> after = await ReadAsync("HEAD");
+		Outcome<string> after = await ReadAsync(main, "HEAD");
 
 		// Assert
 		after.Value.Should().Be(before);
@@ -141,10 +408,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 	public async Task ReadAsync_NoProtectedFilesNamed_IsEmpty()
 	{
 		// Arrange
-		await BranchWithAProtectedChangeAsync();
+		string main = await BranchWithAProtectedChangeAsync();
 
 		// Act
-		Outcome<string> outcome = await _sut.ReadAsync(Tree, "HEAD", [], TestContext.Current.CancellationToken);
+		Outcome<string> outcome = await _sut.ReadAsync(Tree, main, "HEAD", [], TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.Value.Should().BeEmpty();
@@ -154,29 +421,163 @@ public sealed class GitProtectedPatchTests : IDisposable
 	public async Task ReadAsync_UnknownHead_FailsWithGitsError()
 	{
 		// Arrange
-		await BranchWithAProtectedChangeAsync();
+		string main = await BranchWithAProtectedChangeAsync();
 
 		// Act
-		Outcome<string> outcome = await ReadAsync("no-such-commit");
+		Outcome<string> outcome = await ReadAsync(main, "no-such-commit");
 
 		// Assert
 		outcome.ErrorCode.Should().Be("Gate.GitFailed");
 		outcome.Message.Should().NotBeEmpty();
 	}
 
-	private Task<Outcome<string>> ReadAsync(string head)
+	// A git that answers every command the pin runs, so a test can read the arguments it was given.
+	private IInputCommandRunner AnsweringGit()
 	{
-		return _sut.ReadAsync(Tree, head, [Workflow], TestContext.Current.CancellationToken);
+		IInputCommandRunner git = Substitute.For<IInputCommandRunner>();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "a diff", string.Empty));
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("patch-id")), Arg.Any<string>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "1234 0000\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, Path.Combine(Tree, "no-grafts") + "\n", string.Empty));
+		return git;
 	}
 
-	// main with a workflow and some code, origin/main at it, and a branch that changes both.
-	private async Task BranchWithAProtectedChangeAsync()
+	private Task<Outcome<string>> ReadAsync(string main, string head)
+	{
+		return _sut.ReadAsync(Tree, main, head, [Workflow], TestContext.Current.CancellationToken);
+	}
+
+	// main with a workflow and some code, origin/main at it, and a branch that changes both. Answers main's commit.
+	private async Task<string> BranchWithAProtectedChangeAsync()
 	{
 		await GitAsync("init", "-q", "-b", "main");
 		await CommitAsync("main", (Workflow, "on: push\n"), ("src/App.cs", "class App {}\n"));
 		await GitAsync("update-ref", "refs/remotes/origin/main", "main");
 		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
 		await CommitAsync("branch", (Workflow, "on: [push, pull_request]\n"), ("src/App.cs", "class App { }\n"));
+		return await CommitOfAsync("main");
+	}
+
+	private Task<Outcome<string>> ReadScriptAsync(string main)
+	{
+		return _sut.ReadAsync(Tree, main, "HEAD", [Script], TestContext.Current.CancellationToken);
+	}
+
+	private static List<string> NumberedLines()
+	{
+		return [.. Enumerable.Range(1, Lines).Select(number => $"line {number:00}")];
+	}
+
+	// main with a script of numbered lines, and a branch that replaces the script's middle line. Answers main's commit.
+	// No origin/main is set: the id is read against the commit it's given.
+	private async Task<string> BranchChangingTheMiddleOfAScriptAsync()
+	{
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("main", (Script, Text(NumberedLines())));
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
+		List<string> jobs = NumberedLines();
+		jobs[Changed - 1] = "the job's line";
+		await CommitAsync("branch", (Script, Text(jobs)));
+		return await CommitOfAsync("main");
+	}
+
+	// main commits its own version of the script, and the branch merges it cleanly. Answers the merged main's commit.
+	private async Task<string> MergeMainWithAsync(List<string> mains)
+	{
+		await GitAsync("checkout", "-q", "main");
+		await CommitAsync("main changes the script", (Script, Text(mains)));
+		await GitAsync("checkout", "-q", "feature/1-ci");
+		await GitAsync("merge", "-q", "--no-edit", "main");
+		return await CommitOfAsync("main");
+	}
+
+	// main (on a first commit of its own) with a script of numbered lines, and a branch that replaces the script's
+	// middle line, read as Approved, and then its first line too, read as Honest. A stand-in commit, an orphan, holds
+	// main's script with that first line already changed: with it as the parent of main's parent and of the job's
+	// first commit, the merge base would be the stand-in, and the diff the approved hunk alone.
+	private async Task<ForgedParents> BranchWithAChangeOnlyForgedParentsHideAsync()
+	{
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("start", ("README.md", "start\n"));
+		string mainsParent = await CommitOfAsync("main");
+		await CommitAsync("main", (Script, Text(NumberedLines())));
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
+		List<string> jobs = NumberedLines();
+		jobs[Changed - 1] = "the job's line";
+		await CommitAsync("branch", (Script, Text(jobs)));
+		string jobsCommit = await CommitOfAsync("HEAD");
+		string approved = (await ReadScriptAsync(main)).Value!;
+		jobs[0] = "a line nobody approved";
+		await CommitAsync("another change", (Script, Text(jobs)));
+		string honest = (await ReadScriptAsync(main)).Value!;
+		await GitAsync("checkout", "-q", "--orphan", "stand-in");
+		List<string> standIns = NumberedLines();
+		standIns[0] = jobs[0];
+		await CommitAsync("a main that never was", (Script, Text(standIns)));
+		string standIn = await CommitOfAsync("HEAD");
+		await GitAsync("checkout", "-q", "feature/1-ci");
+		return new ForgedParents(main, mainsParent, jobsCommit, standIn, approved, honest);
+	}
+
+	// Rewrites the commit-graph file git just wrote, as a sandboxed command could: each child gets the stand-in as its
+	// only parent, and the stand-in the oldest date, since git walks a graph by its dates. The format is git's
+	// gitformat-commit-graph: an 8-byte header, a table of each chunk's id and offset, the chunks, and a checksum only
+	// "git commit-graph verify" reads.
+	private void ForgeCommitGraph(string standIn, params string[] children)
+	{
+		const int Oid = 20;
+		const int Record = Oid + 16;
+		string file = Path.Combine(Tree, ".git", "objects", "info", "commit-graph");
+		byte[] graph = File.ReadAllBytes(file);
+		int ChunkAt(string id)
+		{
+			int entry = Enumerable.Range(0, graph[6])
+				.Select(chunk => 8 + (12 * chunk))
+				.First(entry => Encoding.ASCII.GetString(graph, entry, 4) == id);
+			return (int)BinaryPrimitives.ReadUInt64BigEndian(graph.AsSpan(entry + 4));
+		}
+
+		int names = ChunkAt("OIDL");
+		int data = ChunkAt("CDAT");
+		int count = (int)BinaryPrimitives.ReadUInt32BigEndian(graph.AsSpan(ChunkAt("OIDF") + (255 * 4)));
+		int PlaceOf(string commit)
+		{
+			return Enumerable.Range(0, count)
+				.First(place => Convert.ToHexStringLower(graph.AsSpan(names + (Oid * place), Oid)) == commit);
+		}
+
+		// A commit's record: its tree, its first and second parent's places, and 8 bytes of its level and date.
+		int standInAt = PlaceOf(standIn);
+		new byte[] { 0, 0, 0, 4, 0, 0, 0, 1 }.CopyTo(graph, data + (Record * standInAt) + Oid + 8);
+		foreach (string child in children)
+		{
+			BinaryPrimitives.WriteUInt32BigEndian(
+				graph.AsSpan(data + (Record * PlaceOf(child)) + Oid), (uint)standInAt);
+		}
+
+		File.Delete(file);
+		File.WriteAllBytes(file, graph);
+	}
+
+	// A revision's full commit id.
+	private async Task<string> CommitOfAsync(string revision)
+	{
+		CommandResult result = await new ScratchGit()
+			.RunAsync(["-C", Tree, "rev-parse", "--verify", $"{revision}^{{commit}}"], TestContext.Current.CancellationToken);
+		result.ExitCode.Should().Be(0, result.Error);
+		return result.Output.Trim();
+	}
+
+	private static string Text(List<string> lines)
+	{
+		return string.Concat(lines.Select(line => line + "\n"));
 	}
 
 	private async Task CommitAsync(string message, params (string Path, string Text)[] files)
@@ -198,6 +599,11 @@ public sealed class GitProtectedPatchTests : IDisposable
 			await new ScratchGit().RunAsync(["-C", Tree, .. args], TestContext.Current.CancellationToken);
 		result.ExitCode.Should().Be(0, result.Error);
 	}
+
+	// The commits of a branch whose second change to the script only forged parents could hide, and the ids read
+	// before that change (Approved) and after it (Honest).
+	private sealed record ForgedParents(
+		string Main, string MainsParent, string JobsCommit, string StandIn, string Approved, string Honest);
 
 	// git with no repository, user or system config inherited from the test run, as ChecksScriptTests runs it.
 	private sealed class ScratchGit : IInputCommandRunner
