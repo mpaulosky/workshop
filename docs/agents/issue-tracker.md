@@ -6,8 +6,9 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 - **Create an issue**: `gh issue create --title "..." --body "..." --label <triage label>`. Use a heredoc for multi-line
   bodies. Triage it as it's filed, by `factory/triage.md`: `workshop` when it says what to change and how to tell it's
-  done and names no protected path, `manual-run` when it names one, `needs-triage` otherwise (`triage-labels.md`). Only
-  a `manual-run` issue is taken by hand as "the next open issue"; `/workshop run` takes the `workshop` ones.
+  done, whether or not it names a protected path, `manual-run` only when a person chooses to write it by hand,
+  `needs-triage` otherwise (`triage-labels.md`). Only a `manual-run` issue is taken by hand as "the next open issue";
+  `/workshop run` takes the `workshop` ones.
 - **Read an issue**: `gh issue view <number> --json number,title,author,body,labels,comments`.
 - **List issues**: `gh issue list --state open --json number,title,author,body,labels,comments --jq '[.[] | {number,
   title, author: .author.login, body, labels: [.labels[].name], comments: [.comments[] | {author: .author.login,
