@@ -192,8 +192,10 @@ for the person's go-ahead. `factory/docs/workshop.md` ("The manual track") has t
 
 The seeded `factory/config.json` lists `manual-run` in `labels.exclusive`, so `/workshop run` skips such an issue even
 when it also carries `workshop`. A repository applied before that keeps its own `config.json`: add it there by hand.
-`/workshop retro` lists the `manual-run` issues closed without a job, other than reapplies (below), so work done
-around the manual track shows.
+A repository whose Releases go by milestone (`RELEASE_CADENCE` is `milestone`) also sets `"queue": { "requireMilestone":
+true }`, so `/workshop run` starts no job for an issue without a milestone, whose pull request would fail the
+`Milestone` check. `/workshop retro` lists the `manual-run` issues closed without a job, other than reapplies (below),
+so work done around the manual track shows.
 
 ## Keeping it current
 

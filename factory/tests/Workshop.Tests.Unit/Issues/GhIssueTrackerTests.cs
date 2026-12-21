@@ -81,7 +81,8 @@ public sealed class GhIssueTrackerTests
 			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Value.Should().BeEquivalentTo([new QueuedIssue(7, "Fix sign-out", Labels: []), new QueuedIssue(12, "Add User search", Labels: [])]);
+		outcome.Value.Should().BeEquivalentTo([new QueuedIssue(7, "Fix sign-out", Labels: [], HasMilestone: false),
+			new QueuedIssue(12, "Add User search", Labels: [], HasMilestone: false)]);
 	}
 
 	[Fact]
@@ -107,7 +108,7 @@ public sealed class GhIssueTrackerTests
 	public async Task ListQueuedAsync_Milestone_SaysWhetherTheIssueHasOne(string milestone, bool expected)
 	{
 		// Arrange
-		Answer(new CommandResult(0, $"""[{ "number": 7, "title": "Fix sign-out"{milestone} }]""", string.Empty));
+		Answer(new CommandResult(0, $$"""[{ "number": 7, "title": "Fix sign-out"{{milestone}} }]""", string.Empty));
 
 		// Act
 		Outcome<IReadOnlyList<QueuedIssue>> outcome =
@@ -133,7 +134,7 @@ public sealed class GhIssueTrackerTests
 			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Value.Should().BeEquivalentTo([new QueuedIssue(7, "Fix sign-out", expected, [])]);
+		outcome.Value.Should().BeEquivalentTo([new QueuedIssue(7, "Fix sign-out", expected, [], HasMilestone: false)]);
 	}
 
 	[Fact]
@@ -147,7 +148,7 @@ public sealed class GhIssueTrackerTests
 			await _sut.ListQueuedAsync("workshop", TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Value.Should().BeEquivalentTo([new QueuedIssue(7, "Fix sign-out now", Labels: [])]);
+		outcome.Value.Should().BeEquivalentTo([new QueuedIssue(7, "Fix sign-out now", Labels: [], HasMilestone: false)]);
 	}
 
 	[Fact]

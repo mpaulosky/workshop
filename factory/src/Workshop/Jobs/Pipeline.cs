@@ -23,7 +23,10 @@ namespace Workshop.Jobs;
 /// </summary>
 /// <param name="Issue">The issue labelled for the Workshop.</param>
 /// <param name="Job">Its job, or <see langword="null" /> when it has none yet.</param>
-public sealed record QueueEntry(QueuedIssue Issue, Job? Job);
+/// <param name="NeedsMilestone">
+///   Whether it waits for a milestone: <c>queue.requireMilestone</c> is set and it has none.
+/// </param>
+public sealed record QueueEntry(QueuedIssue Issue, Job? Job, bool NeedsMilestone = false);
 
 /// <summary>
 ///   A merge <see cref="Pipeline.MergeAsync" /> made.
@@ -413,7 +416,7 @@ public sealed class Pipeline(
 
 		Dictionary<int, Job> jobs = folders.ListJobs().ToDictionary(job => job.Issue);
 		return Outcome<IReadOnlyList<QueueEntry>>.Ok(
-			[.. queue.Select(issue => new QueueEntry(issue, jobs.GetValueOrDefault(issue.Number)))]);
+			[.. queue.Select(issue => new QueueEntry(issue, jobs.GetValueOrDefault(issue.Number), WaitsForMilestone(issue)))]);
 	}
 
 	/// <summary>
@@ -445,12 +448,13 @@ public sealed class Pipeline(
 		IReadOnlyList<string> exclusive = config.Labels.ExcludedLabels;
 		List<QueuedIssue> unstarted = [.. queue.Where(issue => !started.ContainsKey(issue.Number))];
 		int skipped = unstarted.RemoveAll(issue => issue.Carries(exclusive));
+		int withoutMilestone = unstarted.RemoveAll(WaitsForMilestone);
 
 		// An issue that names a protected path is intake's to judge: it accepts the protected files a trusted author names.
 		if (unstarted.FirstOrDefault(issue => !issue.IsBlocked) is not QueuedIssue oldest)
 		{
 			return Outcome<Job>.Fail(
-				"Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count, skipped));
+				"Queue.Empty", EmptyQueueMessage(queue, started, unstarted.Count, skipped, withoutMilestone));
 		}
 
 		// Added before the queue label is removed, so a failure between the two never leaves the issue with neither. No
@@ -834,13 +838,17 @@ public sealed class Pipeline(
 		};
 	}
 
+	// Where queue.requireMilestone is set, an issue without a milestone waits for one.
+	private bool WaitsForMilestone(QueuedIssue issue) => config.QueueRules.RequireMilestone && !issue.HasMilestone;
+
 	// An issue gets one job, ever, so a queued issue that already has one is never picked up; say so, or a person who
 	// labels a rejected issue again sees an empty queue and no reason.
 	private string EmptyQueueMessage(
 		IReadOnlyList<QueuedIssue> queue,
 		Dictionary<int, Job> started,
 		int blocked,
-		int skipped)
+		int skipped,
+		int withoutMilestone)
 	{
 		List<Job> withJob = [.. queue.Where(issue => started.ContainsKey(issue.Number)).Select(issue => started[issue.Number])];
 		string message = string.Create(
@@ -851,6 +859,13 @@ public sealed class Pipeline(
 			message += string.Create(
 				CultureInfo.InvariantCulture,
 				$"; {skipped} skipped for carrying {string.Join(" or ", config.Labels.ExcludedLabels)}");
+		}
+
+		if (withoutMilestone > 0)
+		{
+			message += string.Create(
+				CultureInfo.InvariantCulture,
+				$"; {withoutMilestone} waiting for a milestone (queue.requireMilestone), which its pull request takes");
 		}
 
 		if (withJob.Count > 0)

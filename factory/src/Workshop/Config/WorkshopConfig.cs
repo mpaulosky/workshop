@@ -38,6 +38,7 @@ namespace Workshop.Config;
 ///   The repository's <c>owner/name</c> on GitHub, whose <c>main</c> the Gate checks the local <c>origin/main</c>
 ///   against; <c>apply.sh</c> writes it from the origin. Left out, the Gate refuses every job.
 /// </param>
+/// <param name="Queue">How <c>job.cs next</c> picks an issue; left out, <see cref="QueueSettings.Default" />.</param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
@@ -50,8 +51,12 @@ public sealed record WorkshopConfig(
 	DashboardSettings? Dashboard = null,
 	IReadOnlyList<string>? UiPaths = null,
 	CiSettings? Ci = null,
-	string? Repository = null)
+	string? Repository = null,
+	QueueSettings? Queue = null)
 {
+	/// <summary>The queue's settings: <see cref="Queue" />, or <see cref="QueueSettings.Default" /> when it's left out.</summary>
+	public QueueSettings QueueRules => Queue ?? QueueSettings.Default;
+
 	/// <summary>The port the dashboard serves on when <c>dashboard</c> sets none.</summary>
 	public const int DefaultDashboardPort = 5090;
 

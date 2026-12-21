@@ -139,5 +139,8 @@
 				"cacheRead": 0.05
 			}
 		]
+	},
+	"queue": {
+		"requireMilestone": true
 	}
 }
