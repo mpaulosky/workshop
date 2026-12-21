@@ -587,10 +587,12 @@ checkout and out of `.git`, with no shell, no file changes and no web access. It
 blocked by.
 
 Of the other open issues it reads only what a step writes into the checkout before it runs, with the job's token:
-`open-issues.md`, which lists every other open issue's number, title, labels and open blockers and the files in this
-repository its body names, and none of its body's other text. For each one that names a file the new issue also names,
-Claude proposes a "blocked by" link or a split, listing the shared files. When the open issues can't be read, the file
-says so, triage goes on, and the proposal says it checked no other open issue.
+`open-issues.md`, which lists the number, title, labels and open blockers of every other open issue whose author has
+`admin` or `write` permission on the repository, and the files in this repository its body names, and none of its
+body's other text. An issue by anyone else is left out whole, its title included: the step reads each author's
+permission as the first job reads the new issue's author's. For each listed issue that names a file the new issue also
+names, Claude proposes a "blocked by" link or a split, listing the shared files. When the open issues or an author's
+permission can't be read, the file says so, triage goes on, and the proposal says it checked no other open issue.
 
 The workflow's own steps do the writing, with a token that has `issues: write` and `contents: read` and nothing else:
 
