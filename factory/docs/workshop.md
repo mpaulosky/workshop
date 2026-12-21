@@ -455,6 +455,27 @@ failing it would only send the work outside the Workshop. Instead the Manual Gat
 person deciding the merge sees exactly what changed. Test-first, coverage, the test count and the kind's rules still
 apply. `retro.cs` counts manual jobs apart, so a person's rounds don't skew the builder's numbers.
 
+## Backing out
+
+Every change made through the Workshop must be able to come back out. What it takes depends on how far the change got.
+
+- **One job:** a job is one issue and one pull request, squash-merged, so it lands on `main` as one commit, and `git
+  revert` of that commit backs it out, in a pull request of its own like any change. A job's change is never folded into
+  another pull request, so no revert takes something else with it.
+- **Already released:** a revert fixes `main` only. Once the change went out in a Release and the apps reapplied it,
+  backing it out also takes a new Release with the revert in it, and a reapply in each app: its `workshop-update.yml`
+  opens one within a day, or run it by hand, or run `reapply.sh` on the app.
+- **Back to a Release:** each Release is a tag (`vX.Y.Z`), a known point to return to. Don't reset `main`, which the
+  ruleset forbids: revert every commit since that tag in one pull request, release it, and reapply the apps. If the
+  plugin changed since then, move the pin in `personal/settings.json` (`extraKnownMarketplaces.workshop.source.ref`)
+  back to that tag in a pull request of its own, as `CLAUDE.md` asks for any change of the pin.
+- **The person's machine:** a change under `personal/` or `plugins/` that reached a machine is undone there by running
+  `personal/install.sh` again once the revert has merged.
+- **GitHub itself:** a revert doesn't touch what a change did on GitHub, such as labels, milestones, rulesets or
+  repository variables. These rarely change once set, so the pull request template asks, under Merge Danger, for a line
+  naming any such change and how to undo it by hand. That line reaches the Release's blog post under "Before you
+  reapply".
+
 ## Visual snapshots
 
 E2E tests take screenshots with Playwright and compare them byte for byte with `.verified.png` baselines in a
