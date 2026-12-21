@@ -30,8 +30,20 @@ public sealed record JobAnswers(
 /// <param name="Severity">critical, warning or advisory.</param>
 /// <param name="Axis">The code reviewer's spec or standards, or <see langword="null" />.</param>
 /// <param name="File">The file it's about, or <see langword="null" />.</param>
-/// <param name="Problem">What's wrong.</param>
-public sealed record ReviewFinding(int Round, string Reviewer, string Severity, string? Axis, string? File, string Problem);
+/// <param name="Problem">What's wrong, naming the rule it breaks.</param>
+/// <param name="Instances">Every place the reviewer found that breaks the same rule, in the order written.</param>
+/// <param name="Repeats">
+///   The earlier Round whose finding named the same rule, or <see langword="null" /> when it's the first.
+/// </param>
+public sealed record ReviewFinding(
+	int Round,
+	string Reviewer,
+	string Severity,
+	string? Axis,
+	string? File,
+	string Problem,
+	IReadOnlyList<string> Instances,
+	int? Repeats);
 
 /// <summary>
 ///   The approver's answer in one Round.

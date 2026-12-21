@@ -528,6 +528,20 @@ public sealed class WorkshopSkillTests
 			.And.Contain("A person gave the go-ahead on the protected changes gate.json lists as protectedChanged.");
 	}
 
+	[Fact]
+	public void Body_Review_PointsTheReviewersAtEarlierRoundsFindings()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+
+		// Assert
+		review.Should().Contain("From Round 2 on, tell each reviewer to read every earlier Round's findings in "
+			+ "`factory/jobs/<n>/rounds/<round>/review-*.json`, so it can set `repeats`");
+	}
+
 	// A round can't fix what the spec forbids the builder to fix, so when that's every finding left, the job goes to a
 	// person at once instead of back to Build.
 	[Fact]

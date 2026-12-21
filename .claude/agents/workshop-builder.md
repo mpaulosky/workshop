@@ -129,7 +129,11 @@ sometimes wrong, and some guess at behavior the code doesn't have. A gate failur
 1. Check every finding against the code before changing anything: read the file and line it names, and run the test it
    names, when it names one.
 2. Fix the findings you confirm one at a time, running the affected tests after each fix, test-first as above when the
-   fix changes behavior.
+   fix changes behavior. A finding names the rule it breaks and lists in `instances` every place the reviewer found
+   that breaks it: fix every instance it lists, or close the whole class with one change, never only its own `file`
+   and `line`. Say which under `## Classes fixed` in `build.md`, one line per finding with its reviewer, its rule and
+   `every instance` or `the whole class`. An instance you judge wrong goes under `## Findings not applied`, as step 3
+   says, and the others are still fixed.
 3. For a finding you judge wrong, change nothing for it. Under `## Findings not applied` in `build.md`, write the
    finding (reviewer, file and line), why it's wrong, and the evidence: a test result, or the file and line that show
    it. The approver reads that section and either accepts the reason or sends the finding back as `mustFix`.

@@ -202,6 +202,18 @@ public static partial class RetroReport
 			report.AppendLine(Invariant(
 				$"- #{issue} round {finding.Round} {finding.Reviewer} {finding.Severity}{axis} {finding.File ?? "(no file)"}: {OneLine(finding.Problem)}"));
 		}
+
+		// A finding that names an earlier Round's rule is a Round spent on what that Round should have closed.
+		Heading(report, "### Repeated rules");
+		foreach (RetroJob job in jobs)
+		{
+			int repeated = job.Answers.Findings.Count(finding => finding.Repeats is not null);
+			if (repeated > 0)
+			{
+				string what = repeated == 1 ? "1 finding repeats" : Invariant($"{repeated} findings repeat");
+				report.AppendLine(Invariant($"- #{job.Job.Issue}: {what} an earlier round's rule"));
+			}
+		}
 	}
 
 	private static void WriteFollowUps(StringBuilder report, IReadOnlyList<RetroJob> jobs)

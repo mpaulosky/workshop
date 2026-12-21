@@ -283,7 +283,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    --no-launch-profile`. Wait until the URL answers, and stop it once the UX reviewer answers. With no
    `browser.preview`, there's no app to click through: don't spawn the UX reviewer, and tell the approver so.
 5. Spawn every listed reviewer at once, each with its listed model and the issue number; give the UX reviewer the app's
-   URL too.
+   URL too. From Round 2 on, tell each reviewer to read every earlier Round's findings in
+   `factory/jobs/<n>/rounds/<round>/review-*.json`, so it can set `repeats` on a finding that names a rule an earlier
+   Round named.
 6. Save each answer with [`job.cs answer <n> <reviewer>`](#save-an-agents-answer), which writes
    `review-<reviewer>.json`. It refuses an answer that doesn't name this issue and this reviewer, or has no `verdict`
    of `pass` or `changes` or no `findings` list, or a `critical` or `warning` finding without a `specForbidsFix` of
@@ -525,9 +527,9 @@ job and change no file.
 1. `dotnet run --no-launch-profile factory/bin/retro.cs -- [--since <issue> | --since <yyyy-mm-dd>]`, passing on what
    the person asked for (every job when they named no start). It prints counts as Markdown: how jobs ended by Stage and
    Kind, Rounds and why jobs went back to the builder, escalations by reason, cost by role and by Kind, every Round's
-   review findings by reviewer, severity and the code reviewer's axis, the approvers' follow-ups, and any answer it
-   couldn't read. `NONE` means no job matches: say so, run step 2, and stop. A usage error (exit 2) is reported as one,
-   not as `NONE`, and stops the retro.
+   review findings by reviewer, severity and the code reviewer's axis, per job how many findings repeat an earlier
+   Round's rule, the approvers' follow-ups, and any answer it couldn't read. `NONE` means no job matches: say so, run
+   step 2, and stop. A usage error (exit 2) is reported as one, not as `NONE`, and stops the retro.
 2. List the `manual-run` issues closed without a job:
    `gh issue list --label manual-run --state closed --limit 200 --json number,title,closedAt,stateReason,closedByPullRequestsReferences`.
    - Keep only those whose `stateReason` is `COMPLETED`: one closed as not planned or a duplicate was never worked.
