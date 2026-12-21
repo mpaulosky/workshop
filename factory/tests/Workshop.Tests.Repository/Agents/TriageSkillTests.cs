@@ -88,7 +88,9 @@ public sealed class TriageSkillTests
 			.Contain("`project` in `factory/config.json`")
 			.And.Contain("gh project item-add <number> --owner <owner> --url <issue url>")
 			.And.Contain("every issue you applied an outcome to, except one you closed")
-			.And.Contain("With no `project`, skip this");
+			.And.Contain("With no `project`, skip this")
+			.And.Contain("unless `owner` is a plain GitHub login (letters, digits and single hyphens) and `number` a")
+			.And.Contain("change every Project the account can reach, not only this one");
 		skill.Should().NotContain("mpaulosky");
 	}
 
@@ -104,6 +106,23 @@ public sealed class TriageSkillTests
 
 		// Act
 		string rules = Regex.Replace(File.ReadAllText(Path.Combine(root, "factory", "triage.md")), @"\s+", " ");
+
+		// Assert
+		rules[rules.IndexOf("## Commands", StringComparison.Ordinal)..].Should()
+			.Contain("gh project item-add <number> --owner <owner> --url <issue url>")
+			.And.Contain("`project` in `factory/config.json`");
+	}
+
+	// A repository applied from now on starts from the seed's rules, so its filed issues reach its Project too.
+	[Fact]
+	public void Commands_SeededRules_AddAFiledIssueToTheConfiguredProject()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "seed", "factory", "triage.md");
+		Assert.SkipUnless(File.Exists(path), "Only the Workshop's own checkout holds the seed.");
+
+		// Act
+		string rules = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
 
 		// Assert
 		rules[rules.IndexOf("## Commands", StringComparison.Ordinal)..].Should()

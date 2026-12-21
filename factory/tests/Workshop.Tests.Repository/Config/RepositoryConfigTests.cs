@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Diagnostics;
+using System.Text.Json;
 
 using Workshop.Config;
 using Workshop.Costs;
@@ -137,8 +138,8 @@ public sealed class RepositoryConfigTests
 		outcome.Value!.QueueRules.RequireMilestone.Should().BeTrue();
 	}
 
-	// Triage adds each issue it applies to the GitHub Project the config names, which the engine doesn't read: /triage
-	// reads it with jq, so this is the only place a typo in it fails before an issue is triaged.
+	// Triage adds each issue it applies to the GitHub Project the config names. The engine doesn't read that key, so this
+	// is the only place a typo in it fails before an issue is triaged.
 	[Fact]
 	public void Read_TheRepositorysConfig_NamesTheProjectTriageAddsIssuesTo()
 	{
@@ -146,8 +147,8 @@ public sealed class RepositoryConfigTests
 		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
 
 		// Act
-		using System.Text.Json.JsonDocument config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
-		System.Text.Json.JsonElement project = config.RootElement.GetProperty("project");
+		using JsonDocument config = JsonDocument.Parse(File.ReadAllText(path));
+		JsonElement project = config.RootElement.GetProperty("project");
 
 		// Assert
 		project.GetProperty("owner").GetString().Should().Be("mpaulosky");
