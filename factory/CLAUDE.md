@@ -43,7 +43,8 @@
   `package.json` files names, case included; `factory/jobs` and folders named `.git`, `.worktrees`, `.claude`,
   `node_modules`, `bin` or `obj` aren't read). A refusal names a question by its place, never
   its text, and saves nothing. It writes the typed questions (`JobFolder.WriteResearchQuestions`), not the text it
-  read, so any other field is dropped: the file is all the researcher is given.
+  read, so any other field is dropped. Agents can write the job's folder, so `/workshop` reads the saved file once,
+  runs the command again on that text, and gives the researcher only the text that passed, never the file read again.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
   ready first, and squash-merges pinned to that head. A workflow run again on the same head leaves its earlier runs

@@ -200,7 +200,10 @@ then send what the agent reads somewhere else. So the lookup is split in two, an
   5. It saves
   `research-questions.json` from the fields it checked, so nothing else the spec-writer wrote goes along. Any breach
   refuses the whole set with a `Research.*` code, and the spec goes on without research.
-- **The researcher answers.** The researcher sees no issue, no spec and no repository: it's handed the saved
+- **The orchestrator checks again.** A job's folder is one agents can write, so the saved file isn't trusted as it
+  lies there: the orchestrator reads it once, has `job.cs research` check that very text again, and hands on only
+  the text that passed, never the file read a second time.
+- **The researcher answers.** The researcher sees no issue, no spec and no repository: it's handed the checked
   questions' text and has no tool that reads a file, runs a command or opens another site. It has one documentation
   server, Microsoft Learn only, and its two tools, search and fetch. It answers each question with what the
   documentation says and the source's title and URL, or `not found`.

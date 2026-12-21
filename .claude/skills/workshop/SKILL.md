@@ -207,10 +207,14 @@ last thing the person reads is what they're asked. Their answer counts only from
    characters, holding no address, about a package this repository's own dependency files name, and saves only those
    fields. A refusal (a `Research.*` code) saves nothing: don't mend the questions, run it again or ask the
    spec-writer for others.
-5. Only after `SAVED`, and only when the saved file lists a question: Spawn `workshop-researcher` with only the
-   contents of `factory/jobs/<n>/research-questions.json`, never the issue, the spec or a path, described as
-   `#<n> researcher`. It holds the network, so nothing else of the job may reach it; the questions are the ones
-   `job.cs research` saved, never the block the spec-writer wrote.
+5. Only after `SAVED`: read `factory/jobs/<n>/research-questions.json` once, and keep the text you read. Agents can
+   write the job's folder, so the file may no longer be what `job.cs research` saved: write that exact text to
+   `factory/jobs/<n>/answer-research.txt` with the Write tool and run step 4's command on it again. A refusal there
+   counts as step 4's: no research. After that second `SAVED`, and only when the text lists a question: Spawn
+   `workshop-researcher` with only the contents of `factory/jobs/<n>/research-questions.json`, never the issue, the
+   spec or a path, described as `#<n> researcher`. Those contents are exactly the text you read and that passed, never
+   a second read of the file, which may have changed since. It holds the network, so nothing else of the job may
+   reach it, and never the block the spec-writer wrote.
 6. Add a `## Research` section at the end of `spec.md`. Write each answer there under `## Research`, after its
    question, and once more under `## To confirm`, as one more claim there.
    In both sections, write this line of your own, unquoted, right above the answers, word for word, since the builder
