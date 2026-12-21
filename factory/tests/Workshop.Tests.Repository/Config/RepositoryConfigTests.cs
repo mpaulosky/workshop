@@ -68,8 +68,31 @@ public sealed class RepositoryConfigTests
 		outcome.ErrorCode.Should().BeNull();
 	}
 
-	// A manual-run issue is a person's to start with /workshop manual. Excluding its label keeps /workshop run from
-	// claiming it when it also carries the queue label, which would send the builder at protected paths.
+	// The files that run outside the sandbox or decide what passes stop a job at Approve for a person, after CI and the
+	// reviews. The rest of the engine, the agents and the skills don't, or every engine job would wait there.
+	[Theory]
+	[InlineData(".claude/hooks/on-stop.py", true)]
+	[InlineData(".claude/settings.json", true)]
+	[InlineData(".github/workflows/ci.yml", true)]
+	[InlineData("personal/settings.json", true)]
+	[InlineData("factory/checks.sh", true)]
+	[InlineData(".claude/skills/workshop/SKILL.md", false)]
+	[InlineData("factory/triage.md", false)]
+	[InlineData("factory/src/Workshop/Gates/Gate.cs", false)]
+	public void Load_TheRepositorysConfig_StopsJobsThatChangeTheSandboxOrTheChecksAtApprove(string path, bool matches)
+	{
+		// Arrange
+		WorkshopConfig config = WorkshopConfig.Load(Path.Combine(RepositoryRoot.Find(), "factory", "config.json")).Value!;
+
+		// Act
+		IReadOnlyList<string> touched = ProtectedPaths.Touched(config.HumanPaths, [path]);
+
+		// Assert
+		touched.Should().BeEquivalentTo(matches ? [path] : Array.Empty<string>());
+	}
+
+	// A manual-run issue is one a person chose to write by hand, with /workshop manual. Excluding its label keeps
+	// /workshop run from claiming it when it also carries the queue label.
 	[Fact]
 	public void Load_TheRepositorysConfig_KeepsManualRunIssuesOutOfTheQueue()
 	{
@@ -83,7 +106,7 @@ public sealed class RepositoryConfigTests
 		outcome.Value!.Labels.ExcludedLabels.Should().Contain("manual-run");
 	}
 
-	// Here an on-hold issue waits until a person takes the label off, as #287 does until step 1 has run cleanly.
+	// Here an on-hold issue waits until a person takes the label off.
 	[Fact]
 	public void Load_TheRepositorysConfig_KeepsOnHoldIssuesOutOfTheQueue()
 	{

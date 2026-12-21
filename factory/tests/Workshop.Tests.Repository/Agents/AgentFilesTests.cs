@@ -324,6 +324,40 @@ public sealed partial class AgentFilesTests
 		wrong.Should().BeEmpty("each kind's row in \"Tests follow the code\" ends with what the gate refuses for it");
 	}
 
+	// A merged change that breaks the Workshop would be built and judged by the broken Workshop if it were queued, so
+	// its fix is made by hand.
+	[Fact]
+	public void Docs_BackingOut_SaysABrokenWorkshopIsFixedByHand()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		SkillText.Between(text, "## Backing out", "## Visual snapshots").Should()
+			.Contain("**A change that breaks the Workshop:**")
+			.And.Contain("`/workshop manual <n>`");
+	}
+
+	// The Gate runs main's checks.sh, which a test pins, but checks.sh runs the branch's test projects and linter
+	// settings, so the person's read of a held push is what guards those.
+	[Fact]
+	public void Docs_ProtectedPaths_SaysWhatTheMainChecksDontCover()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		SkillText.Between(text, "## Protected paths", "## The manual track").Should()
+			.Contain("GateJobAsync_Checks_RunsTheMainCopyInTheWorktreeAndKeepsItsOutput")
+			.And.Contain("linter settings");
+	}
+
 	// The last cell of a kind's row, from the rules the gate applies.
 	private static IEnumerable<string> Refusals(JobKind kind)
 	{
