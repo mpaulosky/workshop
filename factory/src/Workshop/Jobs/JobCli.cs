@@ -162,6 +162,17 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		}));
 	}
 
+	// A freed slot sends the orchestrator to fill it before it works another job.
+	private static IEnumerable<string> NextLine(int freeSlots)
+	{
+		if (freeSlots > 0)
+		{
+			yield return string.Create(
+				CultureInfo.InvariantCulture,
+				$"NEXT: {freeSlots} {(freeSlots == 1 ? "slot" : "slots")} free; run job.cs next (step 1.4)");
+		}
+	}
+
 	private static string? Lines(IEnumerable<string> lines)
 	{
 		List<string> all = [.. lines];
@@ -176,9 +187,13 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		}
 
 		PrintCommentWarning();
-		return Print(outcome, merge => string.Create(
-			CultureInfo.InvariantCulture,
-			$"MERGED {merge.Job.Issue} PR {merge.PullRequest.Number} at {merge.PullRequest.HeadSha}"));
+		return Print(outcome, merge => Lines(
+		[
+			string.Create(
+				CultureInfo.InvariantCulture,
+				$"MERGED {merge.Job.Issue} PR {merge.PullRequest.Number} at {merge.PullRequest.HeadSha}"),
+			.. NextLine(merge.FreeSlots),
+		]));
 	}
 
 	// A sync that stops part-way has already ended some jobs, so those are printed before the refusal.
@@ -190,6 +205,15 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 			if (ended.Warning is string warning)
 			{
 				error.WriteLine(warning);
+			}
+		}
+
+		// One line for the whole sync, and only when it ended a job: a slot that was already free isn't news.
+		if (result.Ended.Count > 0)
+		{
+			foreach (string line in NextLine(result.FreeSlots))
+			{
+				output.WriteLine(line);
 			}
 		}
 
