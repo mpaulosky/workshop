@@ -447,6 +447,58 @@ public sealed class JobCliTests : IDisposable
 		_error.ToString().Should().Be($"GitHub.Failed: HTTP 502{Environment.NewLine}");
 	}
 
+	[Theory]
+	[InlineData("merge", 0, "MERGED 42 PR 7 at abc123", "Job 42", null)]
+	[InlineData("sync", 0, "MERGED 7 PR 8", "Job 7", null)]
+	[InlineData("sync part-way", 1, "MERGED 7 PR 8", "Job 7", "GitHub.Failed: HTTP 502")]
+	public async Task RunAsync_MergeOrSyncWhenTheCommentFails_PrintsTheWarningAndKeepsTheExitCode(
+		string scenario, int expectedExit, string printed, string warned, string? refusal)
+	{
+		// Arrange
+		DateTimeOffset started = FixedTime.Noon.AddHours(-2);
+		JobEvent[] history = [new JobEvent(JobStage.Intake, JobStage.Spec, started, null)];
+		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		if (scenario == "merge")
+		{
+			_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, []));
+			_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
+				.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok([new PullRequest(7, "feature/42-add-search", Head, false)]));
+			_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>())
+				.Returns(Outcome<string>.Ok(Head));
+			_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
+				.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
+			_pulls.SquashMergeAsync(7, Head, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+		}
+		else
+		{
+			_jobs.For(7).WriteJob(new Job(7, "Fix sign-out", JobStage.Escalated, 1, history));
+			_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok(
+			[
+				new MergedPull(8, "fix/7-sign-out", started.AddHours(1)),
+				new MergedPull(9, "feature/42-add-search", started.AddHours(1)),
+			]));
+		}
+
+		if (scenario == "sync part-way")
+		{
+			_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, history));
+			_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		}
+
+		// Act
+		string[] args = scenario == "merge" ? ["merge", "42"] : ["sync"];
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(expectedExit);
+		_output.ToString().Should().Be(printed + Environment.NewLine);
+		string warning = $"{warned} is at Merged, but its issue wasn't commented: GitHub.Failed: HTTP 502";
+		_error.ToString().Should().Be(
+			warning + Environment.NewLine + (refusal is null ? string.Empty : refusal + Environment.NewLine));
+	}
+
 	[Fact]
 	public async Task RunAsync_SyncWhoseCostCantBeWritten_PrintsTheMergeAndTheWarning()
 	{
