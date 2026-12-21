@@ -6,6 +6,14 @@
   `gh api`, which fills `{owner}/{repo}` from the repository it runs in. `clean.cs` asks for a branch's pull requests
   through `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or `GitHub.BadResponse`
   through `GhCalls`. Tests substitute `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.
+- `job.cs new`, `next` and `move` also call GitHub to comment the start or move on the job's issue in one line
+  (`IIssueTracker.CommentAsync`, the body as one `gh api -f` argument, which never reads a leading `@` as a file),
+  after `job.json` is saved: `Workshop: Intake (Round 0, Workshop track).` for a start, and
+  `Workshop: <from> → <to>, Round <n>: <note>.` for a move, with `at <7 characters of the head>` after `<to>` on a
+  go-ahead and `(conflict, Round kept)` on a conflict move. A note's control characters become spaces. A refused move
+  comments nothing. A comment that fails is only a warning: `Pipeline.CommentWarning` holds it, `JobCli` prints it on
+  stderr (`Job <issue> is at <stage>, but its issue wasn't commented: <code>: <message>`) and still exits 0, and it
+  isn't retried. The moves to Merged that `merge` and `sync` make don't comment yet.
 - `Pipeline` (`factory/src/Workshop/Jobs/`) makes every decision behind `job.cs` (start, move, queue, next, merge,
   sync) and answers with an `Outcome` and its stable code; `JobCli` only parses the arguments and prints. Test the rules
   through `Pipeline`, and only parsing and output through `JobCli`.

@@ -73,6 +73,18 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 	}
 
 	/// <inheritdoc />
+	public async Task<Outcome<bool>> CommentAsync(int issue, string body, CancellationToken cancellationToken)
+	{
+		// -f sends its value as a plain string. -F would read a body that starts with @ as a file to upload.
+		return await GhCalls.RunAsync(
+			gh,
+			["api", "-X", "POST",
+				string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/issues/{issue}/comments"),
+				"-f", $"body={body}"],
+			cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <inheritdoc />
 	public async Task<Outcome<IssueAuthor>> ReadAuthorAsync(int issue, CancellationToken cancellationToken)
 	{
 		CommandResult opened = await gh.RunAsync(
