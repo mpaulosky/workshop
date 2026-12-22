@@ -24,8 +24,9 @@ namespace Workshop.Gates;
 ///   commits a command names, so nothing is read there: each read fetches <c>main</c> and the head into a new bare
 ///   repository in a temporary folder of its own, with <c>transfer.fsckObjects=true</c> and
 ///   <c>fetch.fsckObjects=true</c>, so every object is checked against its id on the way in, reads the diffs and the
-///   modes from that, and removes it as well as it can. A fetch that fails fails the read. The commits and their parents are read as git stores them: no replace ref, commit-graph or shallow file
-///   is asked, and a <c>.git</c> that holds grafts, before the reads or after them, is refused.
+///   modes from that, and removes it as well as it can. A fetch that fails fails the read. The commits and their
+///   parents are read as git stores them: no replace ref, commit-graph or shallow file is asked, and a <c>.git</c>
+///   that holds grafts, before the reads or after them, is refused.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 /// <param name="scratchFolder">
