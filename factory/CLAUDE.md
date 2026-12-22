@@ -114,8 +114,17 @@
   each object is hashed and checked on the way in, reads the diffs and the modes from it, and removes it afterwards,
   leaving behind one it can't remove without changing the read's answer. A fetch that fails fails the read with
   `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before the reads and again after
-  them. A sandboxed agent can write `$TMPDIR` too, so that folder is user-only, not agent-proof, and one grafts file
-  written and removed between the two looks isn't caught. The move fails, leaving the job escalated, when it can't read
+  them; one written there and removed between those two looks isn't caught. A sandboxed agent can write `$TMPDIR` too,
+  so that folder is user-only, not agent-proof, and the read looks at the bare repository twice, failing with
+  `Gate.GitFailed` and no id (`<path> isn't as git init made it, so the diff can't be trusted.`) when it isn't as `git
+  init` made it. The first look, after `init` and before the fetch, refuses anything at `objects/info/alternates` or
+  `info/grafts`, an empty file included; a config `init` wouldn't write, or none (only `[core]` and `[extensions]`
+  with the names `init` sets, such as `bare` and `objectformat`, each with a value of letters and digits); and any
+  object, which is anything under `objects/` but the empty `info` and `pack` folders. The second look, after the last
+  of git's reads, also when the files have no changes, refuses the same two files and a config whose bytes differ from
+  the ones the first look read, not objects, since the fetch put those there. The looks still miss an object planted
+  between the first look and the fetch, a file planted and removed between the looks, and any file they don't name,
+  such as a hook or a ref. The move fails, leaving the job escalated, when it can't read
   an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline` built
   without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and one that
   differs or can't be read ends the go-ahead with `Job.GoAheadLapsed`. So a merge of `main` that changes only other
