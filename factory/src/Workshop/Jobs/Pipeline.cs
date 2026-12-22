@@ -464,7 +464,7 @@ public sealed class Pipeline(
 	///   protected changes at that head, which the push and the go-ahead then check.
 	/// </param>
 	/// <param name="tests">
-	///   A send-back for tests, from Review or Build to Spec, which keeps the round. It trusts the protected files the
+	///   A send-back for tests, from Review, Build or Approve to Spec, which keeps the round. It trusts the protected files the
 	///   job's earlier move to Spec checked, and doesn't read <c>intake.json</c> again.
 	/// </param>
 	/// <param name="replacedBy">
