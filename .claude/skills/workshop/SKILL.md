@@ -50,10 +50,10 @@ The request: $ARGUMENTS
   something of that step is still running for it; a job marked `stalled?` whose agent's task is still running has that
   task stopped with `TaskStop` before its agent is started again. Don't end the run while an agent, a background
   script or one of step 7.4's waits is running, the board apart: with nothing else to do, wait for it to exit.
-- Before you resume a job an earlier session left, read its `factory/jobs/<n>/feedback.md`: when its last words stop
-  the job (a go-ahead taken back, changes or a drop) and `job.cs show <n>` has no move after them, stop the job first,
-  as [/workshop with anything else](#workshop-with-anything-else) says, and ask the person. That file is trusted only
-  to stop a job, never to give a go-ahead.
+- Before you resume or restart a job an earlier session left, read its `factory/jobs/<n>/feedback.md`: when its last
+  words stop the job and `job.cs show <n>` has no move after them, the job is still stopped, as
+  [/workshop with anything else](#workshop-with-anything-else) says. That file is trusted only to stop a job, never to
+  give a go-ahead.
 - An idle run checks on its jobs every 10 minutes, since nothing else tells it that an agent was lost or a slot freed.
   When the run has nothing to do but wait on agents or a person, start `sleep 600` in the background, one at a time.
   The command is only that: it calls no script. When it exits, run `job.cs list`, restarting each job it marks
@@ -844,30 +844,23 @@ the person picks in step 6: you move no job and change no file.
   script exits. Only there, with no head written in the question, the commit to keep is the pull request's head
   (`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read as you read
   their message: no script of that job runs to change them. There too, record it only when the head that bullet reads
-  is still the commit you kept; when it isn't, don't record it, and ask again with the new head. Once the go-ahead is
-  recorded, the job goes on as the bullet above that fits it says: step 7.4, or `gate.cs <n> --release` on a held job.
-- **A go-ahead taken back, changes or a drop on a job that isn't escalated** ("stop #42", "don't merge it", "#42: use a
-  Theory there", "drop #42"): Save the person's words, with the time, to `factory/jobs/<n>/feedback.md` at once. Stop
-  the job's agents: `TaskStop` each one, and in [/workshop run --team](#workshop-run---team) ask its teammate to shut
-  down, with a message to `job-<n>`. Act on no answer that arrives from them afterwards, and take no step forward for
-  the job: no `gate.cs` and no `job.cs merge <n>`. A script already running isn't stopped: read its result when it
-  exits, and do nothing its step says next.
-  As soon as no script runs, run `job.cs move <n> escalated --note "stopped by <person>"`, which ends any go-ahead on
-  disk, then ask the person what they want next ([Ask the person](#ask-the-person)). The stop applies nothing by
-  itself, changes and drops included: their answer takes the bullets below for an escalated job.
-  Start nothing new for the job until Claude Code reports its old agent, or in `--team` its teammate, ended; tell the
-  person when a teammate hasn't ended a few minutes after the request.
-  `job.cs` moves a job to Escalated only from Spec, Build, Gate, Review and Approve, and Escalated leads only to Build,
-  Approve or Rejected, never to Spec, so four Stages differ:
-  - A job at Spec stays there, unless `job.cs go-ahead <n>` prints `HOLDS`, which only the move to Escalated ends, on a
-    job that has the spec of its earlier Round: ask the person, and when they want the job to go on, save their words
-    to `feedback.md` and start the spec-writer again with them, never moving the job to Build without a spec. For a
-    drop there, run `job.cs move <n> escalated --note "dropped by <person>"` first, then drop it as an escalated job.
-  - A job at Intake or NeedsInfo stays there too, and its agent starts again only when the person says so: a drop is
-    `job.cs move <n> rejected --note "<their reason>"`, after `job.cs move <n> intake --note "dropped by <person>"`
-    from NeedsInfo.
-  - A job already at Escalated takes the bullets below.
-  - A job at Merged has merged: say so, and finish step 7.4.4 as it says.
+  is still the commit you kept; when it isn't, don't record it, and ask again with the new head. Never record a
+  go-ahead the person gave before they stopped the job: the stop cancelled it, whatever the Gate's result. Once the
+  go-ahead is recorded, the job goes on as the bullet above that fits it says: step 7.4, or `gate.cs <n> --release` on
+  a held job.
+- **A go-ahead taken back, changes or a drop**, on a job in any Stage, Escalated included ("stop #42", "don't merge
+  it", "#42: use a Theory there", "drop #42"): Save the person's words, with the time, to
+  `factory/jobs/<n>/feedback.md` at once, stop the job's agents (`TaskStop` each one; in
+  [/workshop run --team](#workshop-run---team) ask its teammate `job-<n>` to shut down) and act on no later answer from
+  them. That cancels every go-ahead for the job, saved or recorded: only a new one the person gives after the stop
+  counts. Until the person says what they want, don't restart, resume, move forward, gate or merge the job, whatever
+  step 1.1, step 1.2, the idle check or a script's result says. A job already merged can't be stopped: say so.
+  Once no script runs, a job that has a `spec.md` is moved with
+  `job.cs move <n> escalated --note "stopped by <person>"`, which ends a go-ahead recorded on disk; one without, or one
+  `job.cs` refuses to move, stays where it is. Then, unless the job was at Escalated already and their words say what
+  they want, ask the person ([Ask the person](#ask-the-person)). Start nothing new for the job until Claude Code
+  reports its old agent or teammate ended. Their answer takes the bullets for an escalated job (a go-ahead, changes
+  asked for, dropping); a job that stayed at another Stage goes on only when they say so.
 
 ### A go-ahead that holds
 
