@@ -511,8 +511,9 @@ scalars. A tab in indentation, an anchor, alias, tag or merge key, a flow mappin
 runs past its line and a key given twice are each `cantJudge` with the line, as is settings JSON that doesn't parse
 or gives a key twice. So is a line holding a carriage return that doesn't end it, a next-line character or a line or
 paragraph separator, where GitHub's parser would start a new line. A reason shows the text it quotes from the branch
-on one line, with control and format characters as spaces, and cut at 200 characters. The verdict doesn't judge what code does: a changed `run:` step or a line added to `checks.sh`
-leaves a file `tightens`, so `tightens` means only that none of the above widened.
+on one line, with control and format characters as spaces, and cut at 200 characters. The verdict doesn't judge what
+code does: a changed `run:` step or a line added to `checks.sh` leaves a file `tightens`, so `tightens` means only
+that none of the above widened.
 
 `Directory.Packages.props` stays open, but the approver escalates any new package.
 

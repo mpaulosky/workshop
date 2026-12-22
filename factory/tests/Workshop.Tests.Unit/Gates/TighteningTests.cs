@@ -682,7 +682,13 @@ public sealed class TighteningTests
 			"cantJudge",
 			["changes frontmatter key permission Mode"]
 		},
-		{ Checks, Lines("dotnet\u001b test", "echo done"), Lines("echo done"), "loosens", ["removes line 1: dotnet  test"] },
+		{
+			Checks,
+			Lines("dotnet\u001b test", "echo done"),
+			Lines("echo done"),
+			"loosens",
+			["removes line 1: dotnet  test"]
+		},
 	};
 
 	// The Summary's permission rules the named cases leave out: new jobs, the workflow's own block, and the -all words.
