@@ -74,12 +74,13 @@ public sealed partial class ScriptWiringTests
 		compact.Should().Be("b();");
 	}
 
-	// The code without its // comments and with no whitespace at all.
+	// The code without its // and /* */ comments and with no whitespace at all.
 	private static string Compact(string code) =>
-		Whitespace().Replace(LineComment().Replace(code, string.Empty), string.Empty);
+		Whitespace().Replace(Comment().Replace(code, string.Empty), string.Empty);
 
-	[GeneratedRegex(@"//[^\n]*")]
-	private static partial Regex LineComment();
+	// Both kinds in one pattern: whichever opens first is removed whole, so a marker inside it opens or closes nothing.
+	[GeneratedRegex(@"//[^\n]*|/\*[\s\S]*?\*/")]
+	private static partial Regex Comment();
 
 	[GeneratedRegex(@"\s+")]
 	private static partial Regex Whitespace();
