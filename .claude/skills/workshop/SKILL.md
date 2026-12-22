@@ -134,11 +134,11 @@ last thing the person reads is what they're asked. Their answer counts only from
 
 ## File a follow-up
 
-A follow-up is work a job leaves for later: the approver's `followUps`, one filed alongside a go-ahead, and the missing
-tests an escalation links. Every one goes on one standing issue, titled exactly `Follow-ups` and labelled `on-hold`,
-which the queue never takes, as one comment for each filing. Never open an issue of its own for a follow-up: that grew
-the issue list with every job, and a queued one started a chain of its own. A person promotes a follow-up to an issue
-of its own, with its milestone, when they decide to work it.
+A follow-up is work left for later: the approver's `followUps`, one filed alongside a go-ahead, the missing tests an
+escalation links and the suggestions a person picks in a retro. Every one goes on one standing issue, titled exactly
+`Follow-ups` and labelled `on-hold`, which the queue never takes, as one comment for each filing. Never open an issue of
+its own for a follow-up: that grew the issue list with every job, and a queued one started a chain of its own. A person
+promotes a follow-up to an issue of its own, with its milestone, when they decide to work it.
 
 1. Find the standing issue: the lowest number of
 
@@ -150,13 +150,14 @@ of its own, with its milestone, when they decide to work it.
    With none, create it, following `factory/triage.md`'s commands, with the title `Follow-ups`, the label `on-hold`
    and the body `Follow-ups the Workshop's jobs leave for later, one comment per job. Promote one to an issue of its own
    to work it.`, and take its number.
-2. Write the comment to `factory/jobs/<n>/follow-ups.md` with the Write tool: a first line `From #<n>:`, naming the
-   job's pull request when it has one (`From #<n> (PR #<pr>):`), then one `- [ ] <follow-up>` line for each.
-3. Post it and take its address, deleting the file in the same command:
+2. Write the comment with the Write tool, to `factory/jobs/<n>/follow-ups.md` for a job and to
+   `factory/jobs/retro-follow-ups.md` for a retro, which has no job: a first line `From #<n>:`, naming the job's pull
+   request when it has one (`From #<n> (PR #<pr>):`), or `From the retro of <yyyy-mm-dd>:`, then one `- [ ]
+   <follow-up>` line for each. Write it the moment before step 3, which reads it: agents can write `factory/jobs/`.
+3. Post it and take its address, then delete the file with `rm <the file>` in a command of its own:
 
    ```bash
-   gh api 'repos/{owner}/{repo}/issues/<k>/comments' -F body=@factory/jobs/<n>/follow-ups.md --jq .html_url; \
-     rm factory/jobs/<n>/follow-ups.md
+   gh api 'repos/{owner}/{repo}/issues/<k>/comments' -F body=@<the file> --jq .html_url
    ```
 
    Link that address wherever the step that files it says to link the follow-up. When GitHub refuses the comment, say
@@ -808,22 +809,22 @@ the person picks in step 6: you move no job and change no file.
    a wasted Round before cost.
 5. When a tool could catch the problem, suggest a check (an analyzer, a Gate rule or a `checks.sh` step), not a rule
    for an agent to remember. Suggest an agent or rule change only for what needs judgement.
-6. Ask the person which suggestions to file, in the grilling format. File only those, following `factory/triage.md`,
-   each labelled `needs-triage` so a person or `/triage` labels it, as issues of their own: the person picked them, so
-   they aren't follow-ups for the standing issue. Never add `workshop`: only a person decides to add it. When GitHub
-   refuses the label, as a repository that lacks it may, leave the issue unlabelled and tell the person.
+6. Ask the person which suggestions to file, in the grilling format. File only those, as one comment on the standing
+   issue headed `From the retro of <yyyy-mm-dd>:` ([File a follow-up](#file-a-follow-up)), for a person to promote to
+   an issue of their own. Never add `workshop`: only a person decides to add it.
    When `factory/workshop.json` exists and a suggestion changes a file its `owned` list holds, say in the suggestion
-   that it belongs in the repository its `source` names, since a reapply overwrites that file. A line of `owned`
-   ending in `/` holds the folder. File it there only when the person picks that, and otherwise in this repository as
-   `manual-run`. When you offer to file it there, name in the question the owner/name `source` holds, read from
-   `factory/workshop.json` as it is then: sandboxed commands can rewrite that file, so the person must see where the
-   issue goes. File it in exactly the owner/name the question showed, and don't read `factory/workshop.json` again
-   before the `gh` call: a rewrite since the question would send the issue to another repository. In an issue filed in
-   the repository `source` names, leave out what's specific to this app (its private paths, its issues' text, its jobs'
-   findings), since that repository may be public.
-   Before filing each issue, in this repository or in the one `source` names, show the person its full body. File each
-   body exactly as the person was shown it, passing `gh` that same text, never one written again; when anything in it
-   changes before filing, show the person the changed body and file only once they've seen it.
+   that it belongs in the repository its `source` names, since a reapply overwrites that file. A line of `owned` ending
+   in `/` holds the folder. File it there only when the person picks that, and otherwise on the standing issue. When you
+   offer to file it there, name in the question the owner/name `source` holds, read from `factory/workshop.json` as it
+   is then: sandboxed commands can rewrite that file, so the person must see where the issue goes. File it in exactly
+   the owner/name the question showed, and don't read `factory/workshop.json` again before the `gh` call: a rewrite
+   since the question would send the issue to another repository. In an issue filed in the repository `source` names,
+   leave out what's specific to this app (its private paths, its issues' text, its jobs' findings), since that
+   repository may be public. File it following `factory/triage.md`, labelled `needs-triage` so a person or `/triage`
+   labels it; when GitHub refuses the label, as a repository that lacks it may, leave it unlabelled and tell the person.
+   Before filing each, on the standing issue or as an issue in the one `source` names, show the person its full body.
+   File each body exactly as the person was shown it, passing `gh` that same text, never one written again; when
+   anything in it changes before filing, show the person the changed body and file only once they've seen it.
 
 ## /workshop with anything else
 

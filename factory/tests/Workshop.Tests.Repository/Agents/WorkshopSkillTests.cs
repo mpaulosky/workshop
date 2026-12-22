@@ -501,9 +501,11 @@ public sealed class WorkshopSkillTests
 			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
 
 		// Assert
-		step.Should().Contain("File only those, following `factory/triage.md`, each labelled `needs-triage` so a person or "
-			+ "`/triage` labels it, as issues of their own");
-		step.Should().NotContain("as `manual-run` issues");
+		step.Should().Contain("issue headed `From the retro of <yyyy-mm-dd>:`")
+			.And.Contain("otherwise on the standing issue.")
+			.And.Contain("File it following `factory/triage.md`, labelled `needs-triage`");
+		step.Should().NotContain("as `manual-run` issues")
+			.And.NotContain("as issues of their own: the person picked them");
 	}
 
 	// The `workshop` label starts an agent on an issue, so only a person may add it to one retro files.
@@ -552,8 +554,7 @@ public sealed class WorkshopSkillTests
 		step.Should().Contain("When `factory/workshop.json` exists and a suggestion changes a file its `owned` list holds, "
 			+ "say in the suggestion that it belongs in the repository its `source` names, since a reapply overwrites that "
 			+ "file.");
-		step.Should().Contain("File it there only when the person picks that, and otherwise in this repository as "
-			+ "`manual-run`.");
+		step.Should().Contain("File it there only when the person picks that, and otherwise on the standing issue.");
 		retro.Should().NotContain("mpaulosky/workshop");
 	}
 
@@ -621,8 +622,8 @@ public sealed class WorkshopSkillTests
 	{
 		// Arrange
 		string skill = ReadSkill();
-		const string shown = "Before filing each issue, in this repository or in the one `source` names, show the person "
-			+ "its full body.";
+		const string shown = "Before filing each, on the standing issue or as an issue in the one `source` names, show the "
+			+ "person its full body.";
 		const string asShown = "File each body exactly as the person was shown it, passing `gh` that same text, never one "
 			+ "written again; when anything in it changes before filing, show the person the changed body and file only "
 			+ "once they've seen it.";
@@ -649,8 +650,8 @@ public sealed class WorkshopSkillTests
 			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
 
 		// Assert
-		step.Should().Contain("Before filing each issue, in this repository or in the one `source` names, show the person "
-			+ "its full body.");
+		step.Should().Contain("Before filing each, on the standing issue or as an issue in the one `source` names, show the "
+			+ "person its full body.");
 		step.Should().NotContain("Before filing it there");
 	}
 
@@ -1326,8 +1327,13 @@ public sealed class WorkshopSkillTests
 			.And.Contain("- [ ]")
 			.And.Contain("--jq .html_url")
 			.And.Contain("Never open an issue of its own for a follow-up")
-			.And.Contain("A person promotes");
-		section.Should().NotContain("milestone after the open release");
+			.And.Contain("A person promotes")
+			.And.Contain("--json number,title --jq '.[] | select(.title == \"Follow-ups\") | .number'")
+			.And.Contain("With none, create it, following `factory/triage.md`'s commands")
+			.And.Contain("`From the retro of <yyyy-mm-dd>:`")
+			.And.Contain("`factory/jobs/retro-follow-ups.md` for a retro");
+		section.Should().NotContain("milestone after the open release")
+			.And.NotContain("--jq .html_url; \\");
 	}
 
 	// The approver's follow-ups were one issue per job; they're a comment on the standing issue now.
@@ -1343,7 +1349,7 @@ public sealed class WorkshopSkillTests
 		// Assert
 		step.Should().NotContain("Follow-ups from #<n>")
 			.And.NotContain("file one issue for the job");
-		step.Should().Contain("comment");
+		step.Should().Contain("file them as one comment on the standing issue");
 	}
 
 	// Triage told a person that a filed follow-up waits in the next milestone, which no longer happens.
@@ -1367,6 +1373,7 @@ public sealed class WorkshopSkillTests
 	[InlineData("3. When `spec.md` starts with `BLOCKED:`", "4. Research.")]
 	[InlineData("On `Job.TestsExhausted`, the job has had its send-backs for tests", "Stop and ask the person.")]
 	[InlineData("When the approver's `followUps` isn't empty", "### 8. Next")]
+	[InlineData("6. Ask the person which suggestions to file", "## /workshop with anything else")]
 	public void Body_EachFollowUpFiled_FollowsFileAFollowUp(string from, string to)
 	{
 		// Arrange
