@@ -764,11 +764,13 @@ Each step is one small issue and PR, in this order:
   untrusted text and can message each other, so they get no shell and decide nothing: the lead runs every script,
   makes every move, asks the person at every escalation and starts every agent whose answer decides something
   (intake, the spec-writer, the researcher, the reviewers, the approver), so no verdict passes through a teammate. A
-  teammate may start only `workshop-builder`, and sends its answer back word for word; the Gate judges the commits,
-  whatever that answer claims. A go-ahead still counts only when the person types it to `/workshop` in the lead's
-  session. The lead takes the checkout turn (`job.cs turn`) around the steps that change the main checkout, so a
-  second run can't overlap it. Agent teams are experimental and cost a session per job, so `/workshop run` stays the
-  default.
+  teammate lasts one builder run: it may start only `workshop-builder`, sends its answer back word for word and is
+  shut down, so none is left at Review or Approve; the Gate judges the commits, whatever that answer claims. Whether
+  Claude Code holds a teammate to that one agent isn't documented, so a run refuses until the person has seen it
+  refuse another agent and set `WORKSHOP_TEAMMATE_LIMIT_CONFIRMED=1`. A go-ahead still counts only when the person
+  types it to `/workshop` in the lead's session. The lead takes the checkout turn (`job.cs turn`) around the steps
+  that change the main checkout, so a second run can't overlap it. Agent teams are experimental and cost a session
+  per builder run, so `/workshop run` stays the default.
 - **Everything is checked locally before a push**, decided 2026-12-06: lints, build and tests run in the gate, and the
   branch is pushed only when they pass.
 - **Test-first**, decided 2026-12-06: see "Test-first".
