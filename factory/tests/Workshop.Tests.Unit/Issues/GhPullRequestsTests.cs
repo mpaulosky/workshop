@@ -120,6 +120,42 @@ public sealed class GhPullRequestsTests
 			Arg.Any<CancellationToken>());
 	}
 
+	// A fork's pull request can carry any branch name, so each one says whether its head is the repository it's into.
+	[Fact]
+	public async Task ListOpenAsync_HeadRepository_MarksOnlyThisRepositorysPullRequests()
+	{
+		// Arrange
+		Answer(new CommandResult(0, """
+			[
+			  { "number": 42, "draft": false,
+			    "head": { "ref": "fix/7-a", "sha": "abc", "repo": { "name": "app", "full_name": "octo/app" } },
+			    "base": { "ref": "main", "sha": "000", "repo": { "name": "app", "full_name": "octo/app" } } },
+			  { "number": 43, "draft": false,
+			    "head": { "ref": "fix/7-a", "sha": "def", "repo": { "name": "app", "full_name": "fork/app" } },
+			    "base": { "ref": "main", "sha": "000", "repo": { "name": "app", "full_name": "octo/app" } } },
+			  { "number": 44, "draft": false,
+			    "head": { "ref": "fix/7-a", "sha": "ghi", "repo": null },
+			    "base": { "ref": "main", "sha": "000", "repo": { "name": "app", "full_name": "octo/app" } } },
+			  { "number": 45, "draft": false,
+			    "head": { "ref": "fix/7-a", "sha": "jkl" },
+			    "base": { "ref": "main", "sha": "000" } }
+			]
+			""", string.Empty));
+
+		// Act
+		Outcome<IReadOnlyList<PullRequest>> outcome = await _sut.ListOpenAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Equal(
+			new PullRequest(42, "fix/7-a", "abc", false, true),
+			new PullRequest(43, "fix/7-a", "def", false, false),
+			new PullRequest(44, "fix/7-a", "ghi", false, false),
+			new PullRequest(45, "fix/7-a", "jkl", false, false));
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(ListArgs)),
+			Arg.Any<CancellationToken>());
+	}
+
 	[Fact]
 	public async Task ListCheckRunsAsync_Response_ReturnsEachRunsStatusAndConclusion()
 	{
