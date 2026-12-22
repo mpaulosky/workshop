@@ -13,7 +13,8 @@ using Workshop.Jobs;
 namespace Workshop.Routing;
 
 /// <summary>
-///   Picks a job's spec-writer and builder models, and its reviewers and their models, from intake's triage.
+///   Picks a job's spec-writer, spec reviewer and builder models, and its reviewers and their models, from intake's
+///   triage.
 /// </summary>
 public static class Router
 {
@@ -66,6 +67,21 @@ public static class Router
 			JobKinds.Parse(rule.Kind) == triage.Kind
 			&& string.Equals(rule.Risk, triage.Risk.ToString(), StringComparison.OrdinalIgnoreCase));
 		return match?.Model ?? routing.Spec.Default;
+	}
+
+	/// <summary>
+	///   The spec reviewer's model, never the spec-writer's for the job: <c>routing.specReview</c>'s model, or its
+	///   alternate when the spec-writer runs on that model.
+	/// </summary>
+	/// <param name="triage">Intake's triage.</param>
+	/// <param name="routing">The routing table from <c>factory/config.json</c>.</param>
+	/// <returns>The model alias.</returns>
+	public static string SpecReviewer(Triage triage, ReviewRouting routing)
+	{
+		ArgumentNullException.ThrowIfNull(triage);
+		ArgumentNullException.ThrowIfNull(routing);
+		SpecReviewRouting models = routing.SpecReviewRules;
+		return models.Model == SpecWriter(triage, routing) ? models.Alternate : models.Model;
 	}
 
 	/// <summary>
