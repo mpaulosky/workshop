@@ -178,9 +178,9 @@ public sealed class WorkshopSkillTests
 			.BeLessThan(build.IndexOf("`STATUS: BLOCKED: <why>`:", StringComparison.Ordinal));
 	}
 
-	// A send-back for tests keeps the Round, and with it the Round's review-*.json. Left in place, the answer of a
-	// reviewer whose second review step 6.6 leaves out would still say what it said of the earlier diff, and the approver
-	// would read it as a review of commits nobody reviewed.
+	// A send-back for tests keeps the Round, and with it the Round's review-*.json, which judged the earlier diff. Step 6.5
+	// deletes a listed reviewer's answer before it spawns that reviewer, and step 4.1's removal still clears every answer
+	// of the Round, listed or not, so the approver never reads one as a review of commits nobody reviewed.
 	[Fact]
 	public void Body_BuildAfterASendBackForTests_RemovesTheRoundsReviewAnswers()
 	{
@@ -1369,6 +1369,47 @@ public sealed class WorkshopSkillTests
 			.And.Contain("On a refusal, spawn that reviewer once more, telling it what the refusal says");
 	}
 
+	// A conflict move keeps the Round and files nothing, so the earlier Review's pass of a reviewer whose new answer is
+	// refused twice would still be there, and count as a review of commits nobody reviewed.
+	[Fact]
+	public void Body_Review_DeletesEachListedReviewersAnswerBeforeSpawningIt()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string delete =
+			"5. Delete each listed reviewer's earlier answer, `rm -f factory/jobs/<n>/review-<name>.json`, in every "
+			+ "Review, one after a `--conflict` move included.";
+
+		// Act
+		string step = SkillText.Between(skill, "5. Delete each listed reviewer's", "6. Save each answer");
+
+		// Assert
+		step.IndexOf(delete, StringComparison.Ordinal).Should().BeGreaterThanOrEqualTo(0)
+			.And.BeLessThan(
+				step.IndexOf("spawn every listed reviewer at once", StringComparison.Ordinal),
+				"a deletion after the spawn could remove a new answer");
+	}
+
+	// The second spawn follows a refused answer, and an answer left out after it must show as missing.
+	[Fact]
+	public void Body_Review_DeletesTheReviewersAnswerAgainBeforeTheSecondSpawn()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string delete =
+			"Before the second spawn after a refusal, delete that reviewer's answer again, "
+			+ "`rm -f factory/jobs/<n>/review-<name>.json`.";
+
+		// Act
+		string step = SkillText.Between(skill, "6. Save each answer", "7. When the job's go-ahead holds");
+
+		// Assert
+		step.IndexOf(delete, StringComparison.Ordinal).Should().BeGreaterThanOrEqualTo(0)
+			.And.BeLessThan(
+				step.IndexOf("On a refusal, spawn that reviewer once more", StringComparison.Ordinal),
+				"a deletion after the spawn could remove a new answer");
+	}
+
 	// An answer quotes text others wrote, the issue and the diff, so pasted into a command a line of it could end a
 	// heredoc and run what follows: it reaches job.cs answer only through a file the Write tool wrote.
 	[Fact]
@@ -2191,7 +2232,7 @@ public sealed class WorkshopSkillTests
 		"2. `STATUS: BLOCKED: spec: <the case>`",
 		"Start it as a background agent, and act on its answer when it arrives.")]
 	[InlineData(
-		"5. Spawn every listed reviewer at once",
+		"spawn every listed reviewer at once",
 		"6. Save each answer",
 		"Start them as background agents, and act on each answer when it arrives.")]
 	[InlineData(
