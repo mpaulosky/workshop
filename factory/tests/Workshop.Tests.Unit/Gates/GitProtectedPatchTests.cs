@@ -59,6 +59,29 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().Be(before);
 	}
 
+	// The merge base of main and a branch that merged it lies in main's history, so the checked repository holds that
+	// history too: the read after the merge gives an id, the one from before it, and not the same failure twice.
+	[Fact]
+	public async Task ReadAsync_AfterACleanMergeOfMain_ReadsTheSameIdFromMainsHistory()
+	{
+		// Arrange
+		string firstMain = await BranchWithAProtectedChangeAsync();
+		Outcome<string> before = await ReadAsync(firstMain, "HEAD");
+		await GitAsync("checkout", "-q", "main");
+		await CommitAsync("main moves on", ("src/Other.cs", "class Other {}\n"));
+		await GitAsync("checkout", "-q", "feature/1-ci");
+		await GitAsync("merge", "-q", "--no-edit", "main");
+		string mergedMain = await CommitOfAsync("main");
+
+		// Act
+		Outcome<string> after = await ReadAsync(mergedMain, "HEAD");
+
+		// Assert
+		before.ErrorCode.Should().BeNull(before.Message);
+		after.ErrorCode.Should().BeNull(after.Message);
+		after.Value.Should().NotBeNullOrEmpty().And.Be(before.Value);
+	}
+
 	// main changing other lines of a protected file leaves the job's own changes as the person read them, so the
 	// go-ahead holds: lines added above only shift the hunk, and the 11th line above it is outside the pinned context.
 	[Theory]
@@ -297,9 +320,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// A shallow file cuts the parents off a commit. Cutting them off the branch's commit that puts main's old line
 	// back would leave main's older commit as the merge base, which holds that line, so the diff would show only the
-	// approved hunk. The shallow file isn't read.
+	// approved hunk. The worktree's git still reads its shallow file when it answers the fetch, and the checked
+	// repository takes no head whose history is cut, so the read fails.
 	[Fact]
-	public async Task ReadAsync_ShallowFileCuttingABranchCommitsParents_KeepsTheIdOfTheRealCommits()
+	public async Task ReadAsync_ShallowFileCuttingABranchCommitsParents_IsRefused()
 	{
 		// Arrange
 		List<string> olds = NumberedLines();
@@ -329,7 +353,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Assert
 		approved.Should().NotBeEmpty();
 		honest.Should().NotBeEmpty().And.NotBe(approved);
-		after.Value.Should().Be(honest);
+		after.ErrorCode.Should().Be("Gate.GitFailed");
+		after.Value.Should().BeNull();
 	}
 
 	// git rehashes a commit named on the command line, but not one it only reaches on the way to a merge base. So a
