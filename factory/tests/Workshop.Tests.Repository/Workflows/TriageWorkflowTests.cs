@@ -87,9 +87,12 @@ public sealed partial class TriageWorkflowTests
 	// for explicitly and for more than gh's default of 30, from issues.json beside it. Like gh, it answers only the
 	// fields --json names, so a field the step doesn't ask for is one it doesn't get. The other is one account's
 	// permission on o/r, from the collaborators endpoint: an account it doesn't know is a 404, as on GitHub, and a
-	// path that names no single account is refused, so a login the step didn't escape fails the listing.
+	// path that names no single account is refused, so a login the step didn't escape fails the listing. It appends
+	// one line to api-calls beside it for each `api` call, answered or not: the step captures those calls' output, so
+	// only that file counts them.
 	private const string ListingGh = """
 		if [[ "${1:-}" == api ]]; then
+			echo "${2:-}" >>"$(dirname "$0")/api-calls"
 			filter=.
 			if [[ "$#" == 4 && ("$3" == --jq || "$3" == -q) ]]; then
 				filter="$4"
@@ -459,6 +462,55 @@ public sealed partial class TriageWorkflowTests
 		run.ExitCode.Should().Be(0, run.Output);
 	}
 
+	// Someone who opens issues from many accounts would otherwise spend the job's token, or its ten minutes, on one
+	// permission call an account.
+	[Fact]
+	public async Task Workflow_OpenIssuesStepWithMoreAuthorsThanTheCap_WritesTheNoteWithoutAPermissionCall()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+		string issues = Listing([NewIssue, OwnersFirst, .. Strangers(102, 201)]);
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh, issues);
+
+		// Assert
+		run.ApiCalls.Should().Be(0, run.Output);
+		run.OpenIssues.Should().Be(
+			"# Open issues\n\n"
+			+ "The open issues couldn't be read: more than 100 authors to check. Triage went on without them.\n",
+			run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	// The cap counts the accounts to ask about: not the new issue's author, who isn't asked about here, and not an
+	// account's second issue.
+	[Fact]
+	public async Task Workflow_OpenIssuesStepWithAuthorsUpToTheCap_ChecksEachAuthorOnceAndListsTheirIssues()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+		string issues = Listing([NewIssue, OwnersSecond, .. Strangers(102, 200), OwnersFirst]);
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh, issues);
+
+		// Assert
+		run.ApiCalls.Should().Be(100, run.Output);
+		run.OpenIssues.Should().Be(
+			"# Open issues\n\n"
+			+ "- #101 Edit the skill\n"
+			+ "  - Labels: enhancement, workshop\n"
+			+ "  - Blocked by: #9\n"
+			+ "  - Files: `.claude/skills/workshop/SKILL.md`\n"
+			+ "- #201 Another change\n"
+			+ "  - Labels: none\n"
+			+ "  - Blocked by: none\n"
+			+ "  - Files: none\n",
+			run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
 	[Theory]
 	[InlineData("## Problem\nIt breaks `a.md`.\n## Files\n- `b.cs`\n")]
 	[InlineData("See `c.md` first.\n## Files\n- `b.cs`\n")]
@@ -646,6 +698,10 @@ public sealed partial class TriageWorkflowTests
 		"When a listed issue looks like a duplicate of the new one, by a near-identical title or by the same files for "
 		+ "the same purpose, the proposal says so first, names it and decides `needs-triage`, so a person decides which "
 		+ "one stays.")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"The step checks at most 100 distinct authors: with more, it makes no permission call, and the file says the "
+		+ "open issues couldn't be read.")]
 	public void Docs_TriageWorkflow_SayWhatItDoesAndWhatItNeeds(string file, string phrase)
 	{
 		// Arrange
@@ -720,7 +776,8 @@ public sealed partial class TriageWorkflowTests
 	private static string StepScript(string step) =>
 		string.Join('\n', Lines(RunScript(step)).Skip(1).Select(line => line.Length > 10 ? line[10..] : ""));
 
-	private sealed record StepRun(int ExitCode, string Output, string? OpenIssues);
+	// ApiCalls is how many `gh api` calls the stand-in recorded, which only ListingGh does.
+	private sealed record StepRun(int ExitCode, string Output, string? OpenIssues, int ApiCalls);
 
 	// The files the section tests' bodies name, each a file of the scratch checkout, so none is dropped for missing.
 	private static readonly string[] SectionFiles = ["a.md", "b.cs", "c.md", "d.md", "e.md"];
@@ -739,6 +796,68 @@ public sealed partial class TriageWorkflowTests
 		]
 		""";
 
+	// The new issue, #50, by an account no other issue has: its author isn't one the step asks about.
+	private const string NewIssue = """
+		{
+			"number": 50,
+			"title": "The new issue",
+			"labels": [],
+			"body": "It changes `.claude/skills/workshop/SKILL.md`.",
+			"blockedBy": { "nodes": [], "totalCount": 0 },
+			"author": { "id": "U50", "is_bot": false, "login": "newcomer", "name": "Newcomer" }
+		}
+		""";
+
+	// An issue by `owner`, whom the stand-in gives admin, with labels, an open and a closed blocker and a file.
+	private const string OwnersFirst = """
+		{
+			"number": 101,
+			"title": "Edit the skill",
+			"labels": [
+				{ "id": "L2", "name": "workshop", "description": "", "color": "ededed" },
+				{ "id": "L3", "name": "enhancement", "description": "", "color": "a2eeef" }
+			],
+			"body": "## Files\n- `.claude/skills/workshop/SKILL.md`\n",
+			"blockedBy": {
+				"nodes": [
+					{ "id": "I9", "number": 9, "state": "OPEN", "title": "Nine" },
+					{ "id": "I8", "number": 8, "state": "CLOSED", "title": "Eight" }
+				],
+				"totalCount": 2
+			},
+			"author": { "id": "U1", "is_bot": false, "login": "owner", "name": "Owner" }
+		}
+		""";
+
+	// A second issue by `owner`, so one account has two issues.
+	private const string OwnersSecond = """
+		{
+			"number": 201,
+			"title": "Another change",
+			"labels": [],
+			"body": "",
+			"blockedBy": { "nodes": [], "totalCount": 0 },
+			"author": { "id": "U1", "is_bot": false, "login": "owner", "name": "Owner" }
+		}
+		""";
+
+	// One issue each, numbered <first> to <last>, by as many accounts the stand-in doesn't know (a 404), each naming
+	// the file the new issue names.
+	private static IEnumerable<string> Strangers(int first, int last) =>
+		Enumerable.Range(first, last - first + 1).Select(number => $$"""
+			{
+				"number": {{number}},
+				"title": "A stranger's issue",
+				"labels": [],
+				"body": "It changes `.claude/skills/workshop/SKILL.md` too.",
+				"blockedBy": { "nodes": [], "totalCount": 0 },
+				"author": { "id": "U{{number}}", "is_bot": false, "login": "stranger-{{number}}", "name": "Stranger" }
+			}
+			""");
+
+	// What `gh issue list` answers for these issues.
+	private static string Listing(IEnumerable<string> issues) => $"[{string.Join(',', issues)}]";
+
 	// The one "Files:" line of open-issues.md, which lists the one issue #20.
 	private static string FilesLine(StepRun run)
 	{
@@ -753,8 +872,8 @@ public sealed partial class TriageWorkflowTests
 
 	// Runs a step's script as Actions does (bash --noprofile --norc -eo pipefail), in a scratch checkout that holds one
 	// file and one folder, plus <files> at its root, with a file beside the checkout and <gh> as the gh first on PATH,
-	// listing <issues> (OpenIssues when none). It reports the exit code, what the script printed, and the
-	// open-issues.md it left at the checkout's root, if any.
+	// listing <issues> (OpenIssues when none). It reports the exit code, what the script printed, the
+	// open-issues.md it left at the checkout's root, if any, and how many `gh api` calls the stand-in recorded.
 	private static async Task<StepRun> RunStepAsync(
 		string script,
 		string gh,
@@ -822,7 +941,9 @@ public sealed partial class TriageWorkflowTests
 
 			string written = Path.Combine(checkout, "open-issues.md");
 			string? openIssues = File.Exists(written) ? await File.ReadAllTextAsync(written, cancellationToken) : null;
-			return new StepRun(process.ExitCode, output, openIssues);
+			string recorded = Path.Combine(bin, "api-calls");
+			int apiCalls = File.Exists(recorded) ? (await File.ReadAllLinesAsync(recorded, cancellationToken)).Length : 0;
+			return new StepRun(process.ExitCode, output, openIssues, apiCalls);
 		}
 		finally
 		{
