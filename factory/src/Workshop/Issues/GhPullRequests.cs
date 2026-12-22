@@ -32,8 +32,20 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			cancellationToken).ConfigureAwait(false);
 		return listed.Value is List<GitHubPullRequest> pulls
 			? Outcome<IReadOnlyList<PullRequest>>.Ok(
-				[.. pulls.Select(pull => new PullRequest(pull.Number, pull.Head.Ref, pull.Head.Sha, pull.Draft))])
+				[
+					.. pulls.Select(pull => new PullRequest(
+						pull.Number, pull.Head.Ref, pull.Head.Sha, pull.Draft, IsInThisRepository(pull))),
+				])
 			: GhCalls.Carry<List<GitHubPullRequest>, IReadOnlyList<PullRequest>>(listed);
+	}
+
+	// A fork's branch can carry any name, so a pull request is this repository's only when GitHub names both
+	// repositories and they're the same one, owner included. A deleted fork has none, and counts as a fork.
+	private static bool IsInThisRepository(GitHubPullRequest pull)
+	{
+		return pull.Head.Repo?.FullName is string head
+			&& pull.Base?.Repo?.FullName is string into
+			&& string.Equals(head, into, StringComparison.Ordinal);
 	}
 
 	/// <inheritdoc />

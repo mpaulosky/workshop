@@ -954,16 +954,25 @@ public sealed class GitProtectedPatchTests : IDisposable
 	{
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
-			return RunCoreAsync(args, null, cancellationToken);
+			return RunCoreAsync(args, null, null, cancellationToken);
 		}
 
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, string input, CancellationToken cancellationToken)
 		{
-			return RunCoreAsync(args, input, cancellationToken);
+			return RunCoreAsync(args, input, null, cancellationToken);
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			return RunCoreAsync(args, null, environment, cancellationToken);
 		}
 
 		private static async Task<CommandResult> RunCoreAsync(
-			IReadOnlyList<string> args, string? input, CancellationToken cancellationToken)
+			IReadOnlyList<string> args,
+			string? input,
+			IReadOnlyDictionary<string, string>? environment,
+			CancellationToken cancellationToken)
 		{
 			ProcessStartInfo start = new("git")
 			{
@@ -988,6 +997,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 			start.Environment["GIT_AUTHOR_EMAIL"] = "test@example.invalid";
 			start.Environment["GIT_COMMITTER_NAME"] = "test";
 			start.Environment["GIT_COMMITTER_EMAIL"] = "test@example.invalid";
+			foreach ((string name, string value) in environment ?? new Dictionary<string, string>())
+			{
+				start.Environment[name] = value;
+			}
 
 			using Process process = Process.Start(start) ?? throw new InvalidOperationException("git didn't start.");
 			Task<string> output = process.StandardOutput.ReadToEndAsync(cancellationToken);

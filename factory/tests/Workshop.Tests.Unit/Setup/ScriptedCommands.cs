@@ -49,6 +49,13 @@ internal sealed class ScriptedCommands : ICommandRunner
 			: new CommandResult(1, string.Empty, $"not scripted: {line}");
 	}
 
+	// The variables change neither the answer nor the log.
+	public Task<CommandResult> RunAsync(
+		IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+	{
+		return RunAsync(args, cancellationToken);
+	}
+
 	public bool Ran(string start)
 	{
 		return Calls.Any(call => call.StartsWith(start, StringComparison.Ordinal));

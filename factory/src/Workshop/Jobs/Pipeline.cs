@@ -79,10 +79,11 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 /// <param name="issues">
 ///   The repository's issues: the queue, the jobs' labels, the comment each start, move, merge and synced merge
 ///   leaves on a job's issue, an issue's author and their permission on the repository, and the close of a rejected
-///   job's issue, with the "blocked by" links that move to the issue replacing it.
+///   job's issue, with whether the issue replacing it is open and the "blocked by" links that move to it.
 /// </param>
 /// <param name="pulls">
-///   The repository's pull requests, for merging and syncing, and for closing a rejected job's open ones.
+///   The repository's pull requests, for merging and syncing, and for closing a rejected job's open ones whose head
+///   is in this repository.
 /// </param>
 /// <param name="time">The clock for the history.</param>
 /// <param name="protectedPatch">
@@ -440,8 +441,10 @@ public sealed class Pipeline(
 	/// </summary>
 	/// <remarks>
 	///   A move to Rejected ends the issue on GitHub too, once the job is saved and the comment posted. It posts the
-	///   same comment on each open pull request on the job's branch and closes it, unmerged, with its branch left. Then
-	///   it closes the issue as <c>not_planned</c>. With <paramref name="replacedBy" />, the comment ends with
+	///   same comment on each open pull request on the job's branch whose head is in this repository and closes it,
+	///   unmerged, with its branch left; a fork's, or one whose fork was deleted, is left open and uncommented. Then
+	///   it closes the issue as <c>not_planned</c>. With <paramref name="replacedBy" />, which must be an open issue
+	///   and is read before the labels change or the job is saved, the comment ends with
 	///   <c>Replaced by #m.</c>, the replacement gets each open blocker of the issue it lacks, each open issue the issue
 	///   blocks is blocked by the replacement instead, and the issue closes as <c>duplicate</c>. A call GitHub refuses
 	///   never undoes the move: it's a line in <see cref="CommentWarning" />, and a link that didn't move leaves the
@@ -465,11 +468,13 @@ public sealed class Pipeline(
 	///   job's earlier move to Spec checked, and doesn't read <c>intake.json</c> again.
 	/// </param>
 	/// <param name="replacedBy">
-	///   The issue that replaces this one, on a move to Rejected; any other move ignores it. It can't be the job's own.
+	///   The issue that replaces this one, on a move to Rejected; any other move ignores it. It can't be the job's own,
+	///   and it must be an open issue: not a closed one, and not a pull request.
 	/// </param>
 	/// <returns>
-	///   The moved job, or why it didn't move, with the job left as it was: <c>Job.NoteRequired</c> and
-	///   <c>Job.ReplacedBySelf</c> among them.
+	///   The moved job, or why it didn't move, with the job left as it was: <c>Job.NoteRequired</c>,
+	///   <c>Job.ReplacedByInvalid</c>, <c>Job.ReplacedBySelf</c>, <c>Job.ReplacedByNotOpen</c> for a replacement that
+	///   isn't an open issue, and GitHub's own error for one it can't read, among them.
 	/// </returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
@@ -520,6 +525,26 @@ public sealed class Pipeline(
 			return Outcome<Job>.Fail(
 				"Job.ReplacedBySelf",
 				string.Create(CultureInfo.InvariantCulture, $"Issue {issue} can't replace itself: name the issue that does."));
+		}
+
+		// A closed issue blocks nothing, so the links moved onto one would free what this issue blocks: the replacement
+		// must be an open issue, read before anything changes. A read that fails refuses the move with GitHub's error.
+		if (replacement is int replacing)
+		{
+			Outcome<bool> open = await issues.IsOpenIssueAsync(replacing, cancellationToken).ConfigureAwait(false);
+			if (open.ErrorCode is not null)
+			{
+				return Fail<Job>(open.ErrorCode, open.Message);
+			}
+
+			if (!open.Value)
+			{
+				return Outcome<Job>.Fail(
+					"Job.ReplacedByNotOpen",
+					string.Create(
+						CultureInfo.InvariantCulture,
+						$"#{replacing} isn't an open issue: only an open issue can replace issue {issue}."));
+			}
 		}
 
 		// The Gate lets a Workshop job change the protected files intake listed, so only an author who could push them
@@ -586,8 +611,8 @@ public sealed class Pipeline(
 
 		Save(next);
 		string comment = MoveComment(job, next, note, conflict, goAhead, tests)
-			+ (replacement is int replacing
-				? string.Create(CultureInfo.InvariantCulture, $" Replaced by #{replacing}.")
+			+ (replacement is int replacedWith
+				? string.Create(CultureInfo.InvariantCulture, $" Replaced by #{replacedWith}.")
 				: null);
 		await CommentAsync(next, comment, cancellationToken).ConfigureAwait(false);
 		if (next.Stage == JobStage.Rejected)
@@ -630,7 +655,8 @@ public sealed class Pipeline(
 	}
 
 	// Each open pull request on the job's branch gets the move's comment and is closed, never merged; its branch stays
-	// for the person, as clean.cs keeps a branch no pull request merged.
+	// for the person, as clean.cs keeps a branch no pull request merged. A branch's name is anyone's to pick in a fork,
+	// so only a pull request whose head is in this repository is the job's: any other is left open and uncommented.
 	private async Task ClosePullRequestsAsync(Job job, string comment, CancellationToken cancellationToken)
 	{
 		Outcome<IReadOnlyList<PullRequest>> listed = await pulls.ListOpenAsync(cancellationToken).ConfigureAwait(false);
@@ -640,7 +666,7 @@ public sealed class Pipeline(
 			return;
 		}
 
-		foreach (PullRequest pull in open.Where(pull => IsJobBranch(pull.Branch, job.Issue)))
+		foreach (PullRequest pull in open.Where(pull => pull.InThisRepository && IsJobBranch(pull.Branch, job.Issue)))
 		{
 			string named = string.Create(CultureInfo.InvariantCulture, $"its pull request #{pull.Number}");
 
