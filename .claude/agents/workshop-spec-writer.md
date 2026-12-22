@@ -101,6 +101,8 @@ Read them and `factory/jobs/<issue>/spec.md`, and answer with that spec again, c
   an existing test it changes under "Existing tests this job may change".
 - For each such test, add that test's file under `## Files`. Mark the file `(protected)` only when `intake.json`'s
   `protectedFiles` already lists it: a send-back never adds a protected file to the ones the job may change.
+- A case or finding that needs behavior the issue doesn't ask for isn't yours to add: write `BLOCKED:`, naming it and
+  saying the issue doesn't ask for it, as the spec's only line.
 - Otherwise write `BLOCKED:`, naming the file and the test, as the spec's only line: when the file is protected and
   `protectedFiles` doesn't list it, when the kind forbids the test, or when the repository has no way to test the
   behavior. Never leave a named criterion `unproven`, and never answer with part of the tests: the orchestrator then
