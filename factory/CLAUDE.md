@@ -376,14 +376,19 @@
   criteria as the Gate counts them (`FailsIfTable.CountCriteria`) or `blocked`; the Round, then `tests` and `code`,
   then `proven: <p>/<c>` and `built`; and the gate's verdict, its first failure or a held push. A file missing or
   unreadable shows the Stage's waiting chip. `tests` and `code` come from `LiveBuildProbe` (an `IBuildProbe`), which
-  reads the commits of the job's worktree since the local `origin/main` through `IBranchChanges`, at most once a minute
-  per job and head: `tests` once a commit changes only test folders, which a refactor or test-fix never shows, and
-  `code` once a later commit changes code (any commit, for a kind that skips test-first); a worktree git can't read
-  shows neither. `proven` (`FailsIfTable.CountProven`, amber until every criterion is proven) and `built` (once
-  `FailsIfTable.Judge` passes the table) read only a `build.md` written since the latest move to Build. Review shows a
-  `review-<reviewer>` chip for each reviewer `route.json` names, in its order, `<reviewer>: reviewing` (amber) until
-  it answers since the latest move to Review, then its verdict, `pass` green and any other red, and after them any
-  other reviewer that answered; an answer that can't be read shows no chip, only an answer with no verdict.
+  reads the commits of the job's worktree since the local `origin/main` itself (`rev-list`, then a `diff-tree` per
+  commit), at most once a minute per job and head. The dashboard runs outside the sandbox and a job's agents can write
+  the worktree's git config, so the probe runs no program that config names: it never asks `git status`, its reads turn
+  `core.fsmonitor` and textconv off, and `--no-lazy-fetch` (with `GIT_NO_LAZY_FETCH`) stops a promisor remote's fetch,
+  or fails the read in a git too old to know it. They ignore replace refs, the commit-graph, the shallow file and the
+  grafts file, as `GitBranchChanges` does. `tests` shows once a commit
+  changes only test folders, which a refactor or test-fix never shows, and `code` once a later commit changes code (any
+  commit, for a kind that skips test-first); a worktree git can't read shows neither. `proven`
+  (`FailsIfTable.CountProven`, amber until every criterion is proven) and `built` (once `FailsIfTable.Judge` passes the
+  table) read only a `build.md` written since the latest move to Build. Review shows a `review-<reviewer>` chip for each
+  reviewer `route.json` names, in its order, `<reviewer>: reviewing` (amber) until it answers since the latest move to
+  Review, then its verdict, `pass` green and any other red, and after them any other reviewer that answered; an answer
+  that can't be read shows no chip, only an answer with no verdict.
   A job at Approve, escalated from it, or merged after reaching it shows the stage's steps as chips
   (`ApproveIndicators`), with the approver's answer when it isn't `approve`: sync (whether the head of the job's
   worktree, or else of its one branch, holds the local `origin/main`, which the dashboard never fetches, reading with
