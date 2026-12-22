@@ -376,6 +376,54 @@ public sealed class PipelinePullRequestTests : IDisposable
 		_jobs.For(42).ReadJob().Value!.PullRequest.Should().BeNull();
 	}
 
+	[Fact]
+	public async Task OpenPullRequestAsync_JobMovedWhileOpening_KeepsTheMoveAndSavesTheNumber()
+	{
+		// Arrange
+		Job moved = new Job(42, "Add search", JobStage.Gate, 1, [])
+			.MoveTo(JobStage.Escalated, 3, FixedTime.Noon, "a person decides").Value!;
+		_pulls.CreateDraftAsync(Branch, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				_jobs.For(42).WriteJob(moved);
+				return Outcome<int>.Ok(7);
+			});
+
+		// Act
+		Outcome<OpenedPull> opened = await OpenAsync();
+
+		// Assert
+		opened.ErrorCode.Should().BeNull();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(JobStage.Escalated);
+		saved.History.Should().Equal(moved.History);
+		saved.PullRequest.Should().Be(7);
+	}
+
+	[Fact]
+	public async Task OpenPullRequestAsync_JobUnreadableAfterOpening_StillAnswersThePullRequest()
+	{
+		// Arrange
+		_pulls.CreateDraftAsync(Branch, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				File.WriteAllText(JobJsonPath(), "{ not json");
+				return Outcome<int>.Ok(7);
+			});
+
+		// Act
+		Outcome<OpenedPull> opened = await OpenAsync();
+
+		// Assert
+		opened.Value.Should().Be(new OpenedPull(7, Created: true));
+		(await File.ReadAllTextAsync(JobJsonPath(), TestContext.Current.CancellationToken)).Should().Be("{ not json");
+	}
+
+	private string JobJsonPath()
+	{
+		return Path.Combine(_jobs.For(42).Path, "job.json");
+	}
+
 	private Task<Outcome<OpenedPull>> OpenAsync()
 	{
 		return _pipeline.OpenPullRequestAsync(42, "feat(a): B", "body", TestContext.Current.CancellationToken);
