@@ -33,6 +33,7 @@ factory/labels.tsv
 .claude/hooks/main-checkout.py
 .claude/hooks/temp-space.py
 .claude/hooks/on-stop.py
+.claude/hooks/team-message.py
 .claude/agents/workshop-approver.md
 .claude/agents/workshop-builder.md
 .claude/agents/workshop-intake.md

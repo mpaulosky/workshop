@@ -157,8 +157,16 @@ leaves the main checkout alone, which is other sessions', and after 3 times send
 Claude stop. It runs when a session stops, not when a subagent the session started does.
 
 A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a
-prompt asking for a compact answer. `.claude/settings.json` denies `SendMessage`, and `apply.sh` adds each deny rule
-the Workshop's settings have to a repository's, after its own. A reapply never removes one, so a rule the Workshop
+prompt asking for a compact answer. `/workshop run --team` still needs `SendMessage` between its lead and each job's
+teammate, so a `PreToolUse` hook (`.claude/hooks/team-message.py`) lets it reach only `job-<n>` and `team-lead`, and
+refuses any other recipient, such as an agent's id. Only the lead may reach a `job-<n>`: a call whose hook input names
+an agent (`agent_type` or `agent_id`) may reach only `team-lead`. A teammate in its own tmux pane whose input names
+no agent looks like the lead to the hook, so one job's teammate reaching another's is stopped there only by the
+teammate's own rule to take orders from the lead alone. The hook refuses whatever it can't judge, and the settings
+run it with `|| exit 2`, so one that can't start refuses too. It replaced a deny rule on `SendMessage` (#194), which
+left team mode no way to talk. `apply.sh` adds each deny rule the Workshop's settings have to a repository's, after
+its own, and removes only the ones it lists as retired (`SendMessage`), even one a repository added itself: a
+repository that wants the blanket deny back puts it in its `.claude/settings.local.json`. Any other rule the Workshop
 drops stays in each repository until someone removes it there.
 
 ## Models and routing

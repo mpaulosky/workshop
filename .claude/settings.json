@@ -1,7 +1,6 @@
 {
   "permissions": {
     "deny": [
-      "SendMessage",
       "Read(**/.env)",
       "Read(**/.env.*)",
       "Bash(git * --hard*)",
@@ -65,6 +64,15 @@
           {
             "type": "command",
             "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/temp-space.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/team-message.py\" || exit 2"
           }
         ]
       }
