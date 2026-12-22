@@ -930,6 +930,161 @@ public sealed class GitProtectedPatchTests : IDisposable
 		Directory.EnumerateFileSystemEntries(parent.Path).Should().BeEmpty();
 	}
 
+	// A listed entry passes only as what git makes there. A FIFO, an empty file or a folder in the place of a listed
+	// file is refused, and so is a file in the place of a listed folder. A FIFO at HEAD would otherwise hold the fetch,
+	// which opens it, for as long as whoever planted it likes.
+	[Theory]
+	[InlineData("init", "HEAD", "fifo")]
+	[InlineData("ls-tree", "FETCH_HEAD", "fifo")]
+	[InlineData("ls-tree", "refs/checked/main", "fifo")]
+	[InlineData("ls-tree", "objects/ab/" + KeptObject, "fifo")]
+	[InlineData("ls-tree", "objects/pack/pack-0123abcd.pack", "fifo")]
+	[InlineData("init", "HEAD", "empty")]
+	[InlineData("init", "HEAD", "folder")]
+	[InlineData("ls-tree", "FETCH_HEAD", "folder")]
+	[InlineData("init", "refs/heads", "file")]
+	[InlineData("ls-tree", "refs/tags", "file")]
+	[InlineData("ls-tree", "refs/checked", "file")]
+	public async Task ReadAsync_ListedEntryReplacedByAnotherKind_IsRefused(string after, string entry, string kind)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(entry);
+		Assert.SkipWhen(kind == "fifo" && OperatingSystem.IsWindows(), "Windows has no FIFOs in a folder.");
+		string main = await BranchWithAProtectedChangeAsync();
+		PlantingGit git = new(after, folder => ReplaceBy(In(folder, entry), kind));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Task<Outcome<string>> read = Task.Run(
+			() => sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken),
+			TestContext.Current.CancellationToken);
+		Task waited = await Task.WhenAny(
+			read, Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+		bool held = waited != read;
+		if (held)
+		{
+			// A read held at a FIFO goes on once something writes to it. Opened for reading too, so this never waits
+			// itself for a reader that isn't there.
+			await using FileStream writer = new(
+				In(git.Folder!, entry), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+			await writer.WriteAsync("planted\n"u8.ToArray(), TestContext.Current.CancellationToken);
+		}
+
+		Outcome<string> outcome = await read;
+
+		// Assert
+		held.Should().BeFalse("nothing opens what a look refuses");
+		git.Folder.Should().NotBeNull();
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().Be(NotAsInitMadeIt(In(git.Folder!, entry)));
+		if (after == "init")
+		{
+			git.Commands.Should().NotContain(args => args.Contains("fetch"));
+		}
+	}
+
+	// refs/checked is the fetch's to make, so the first look, which uses init's list, refuses one that's there before
+	// the fetch, naming the folder and not the ref in it.
+	[Fact]
+	public async Task ReadAsync_FetchedRefPlantedBeforeTheFetch_IsRefused()
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		PlantingGit git = new("init", folder => Plant(In(folder, "refs/checked/main"), main + "\n"));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		git.Folder.Should().NotBeNull();
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().Be(NotAsInitMadeIt(In(git.Folder!, "refs/checked")));
+		git.Commands.Should().NotContain(args => args.Contains("fetch"));
+	}
+
+	// A sandboxed command can move the checked repository away and put a link in its place. Removing it then removes
+	// only that link: nothing behind it is the read's to change, so a read-only file there keeps its mode.
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task ReadAsync_CheckedRepositoryReplacedByALink_RemovesOnlyTheLink()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		using TempDirectory outside = new();
+		using TempDirectory parent = new();
+		string kept = Path.Combine(outside.Path, "kept", "file");
+		Plant(kept, "kept\n");
+		File.SetUnixFileMode(kept, UnixFileMode.UserRead);
+		string main = await BranchWithAProtectedChangeAsync();
+		PlantingGit git = new("init", folder =>
+		{
+			Directory.Move(folder, Path.Combine(outside.Path, "moved"));
+			Directory.CreateSymbolicLink(folder, Path.GetDirectoryName(kept)!);
+		});
+		GitProtectedPatch sut = new(git, parent.Path);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		git.Folder.Should().NotBeNull();
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Message.Should().Be(NotAsInitMadeIt(In(git.Folder!, "config")));
+		File.GetUnixFileMode(kept).Should().Be(UnixFileMode.UserRead);
+		(await File.ReadAllTextAsync(kept, TestContext.Current.CancellationToken)).Should().Be("kept\n");
+		Directory.EnumerateFileSystemEntries(parent.Path).Should().BeEmpty();
+	}
+
+	// A folder that vanishes between a look finding it and reading it could have held anything, so it's refused
+	// itself and nothing is thrown. No planting runner can time that, so the walker is asked about a folder that's
+	// already gone.
+	[Fact]
+	public void FirstRefused_FolderThatIsGone_IsRefusedItself()
+	{
+		// Arrange
+		string gone = Path.Combine(Tree, "gone");
+
+		// Act
+		string? refused = GitProtectedPatch.FirstRefused(gone, _ => null);
+
+		// Assert
+		refused.Should().Be(gone);
+	}
+
+	// A config that grows between the look asking its length and reading it is still refused: the read takes one byte
+	// more than the longest config and refuses what fills it. Only a write timed into that instant shows it through a
+	// read, so the reading itself is asked.
+	[Theory]
+	[InlineData(0, false)]
+	[InlineData(1, true)]
+	[InlineData(4096, true)]
+	[InlineData(4097, false)]
+	[InlineData(8192, false)]
+	public void ConfigIn_StreamOfThatManyBytes_IsReadOnlyUpToTheLongestConfig(int length, bool read)
+	{
+		// Arrange
+		byte[] written = [.. Enumerable.Repeat((byte)'\n', length)];
+		using MemoryStream stream = new(written);
+
+		// Act
+		byte[]? config = GitProtectedPatch.ConfigIn(stream);
+
+		// Assert
+		if (read)
+		{
+			config.Should().Equal(written);
+		}
+		else
+		{
+			config.Should().BeNull();
+		}
+	}
+
 	// git reads a config's names without heeding case, so the first look does too: a line init could have written in
 	// another case passes both looks, and the id is the one a read nothing wrote to gives.
 	[Fact]
@@ -1616,6 +1771,41 @@ public sealed class GitProtectedPatchTests : IDisposable
 	{
 		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 		File.WriteAllText(path, text);
+	}
+
+	// Puts something of another kind in the place of an entry of the checked repository, or where one would be: a
+	// FIFO, an empty file, a folder, or a file with a line in it.
+	private static void ReplaceBy(string path, string kind)
+	{
+		if (Directory.Exists(path))
+		{
+			Directory.Delete(path, recursive: true);
+		}
+		else if (File.Exists(path))
+		{
+			File.Delete(path);
+		}
+
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		switch (kind)
+		{
+			case "fifo":
+				using (Process made = Process.Start("mkfifo", [path])!)
+				{
+					made.WaitForExit();
+				}
+
+				break;
+			case "folder":
+				Directory.CreateDirectory(path);
+				break;
+			case "empty":
+				File.WriteAllBytes(path, []);
+				break;
+			default:
+				File.WriteAllText(path, "planted\n");
+				break;
+		}
 	}
 
 	// Ends the name of an entry PlantEntry replaces by a link.
