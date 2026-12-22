@@ -426,8 +426,9 @@ public sealed partial class AgentFilesTests
 			.And.Contain("propose under \"Out of scope\" a follow-up issue");
 	}
 
-	// A send-back for tests asks the spec-writer for tests, never for a wider job: a protected file intake didn't list
-	// stays out of reach, and a criterion it can't give a test ends the send-backs instead of staying unproven.
+	// A send-back for tests asks the spec-writer for tests, never for a wider job: a protected file the job's list
+	// doesn't name stays out of reach, and a criterion it can't give a test ends the send-backs instead of staying
+	// unproven.
 	[Fact]
 	public void Instructions_SpecWriter_GivesEachSentBackCriterionATestOrBlocks()
 	{
@@ -441,11 +442,66 @@ public sealed partial class AgentFilesTests
 		text.Should().Contain("## On a send-back for tests")
 			.And.Contain("For each criterion the note names, give a test the job may write")
 			.And.Contain("add that test's file under `## Files`")
-			.And.Contain("Mark the file `(protected)` only when `intake.json`'s `protectedFiles` already lists it")
+			.And.Contain("Mark the file `(protected)` only when the list of protected files the orchestrator hands you "
+				+ "names it")
 			.And.Contain("write `BLOCKED:`, naming the file and the test")
-			.And.Contain("when the file is protected and `protectedFiles` doesn't list it, when the kind forbids the test, "
+			.And.Contain("when the file is protected and that list doesn't name it, when the kind forbids the test, "
 				+ "or when the repository has no way to test the behavior")
 			.And.Contain("Never leave a named criterion `unproven`");
+	}
+
+	// Agents can write intake.json, so on a send-back the spec-writer trusts only the list the orchestrator hands it.
+	[Fact]
+	public void Instructions_SpecWriterOnASendBackForTests_TakesProtectedFilesOnlyFromTheOrchestratorsList()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string sendBack = SkillText.Between(text, "## On a send-back for tests", "## Rules");
+
+		// Assert
+		sendBack.Should()
+			.Contain("Mark the file `(protected)` only when the list of protected files the orchestrator hands you names it")
+			.And.Contain("when the file is protected and that list doesn't name it, when the kind forbids the test, "
+				+ "or when the repository has no way to test the behavior")
+			.And.NotContain("intake.json")
+			.And.NotContain("protectedFiles");
+	}
+
+	// A first spec gets no list, so it keeps intake's; on a send-back the rule must not override the handed list.
+	[Fact]
+	public void Instructions_SpecWritersFilesRule_UsesTheOrchestratorsListOnlyOnASendBackForTests()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rule = text[text.LastIndexOf("- On a manual job (the orchestrator says so)", StringComparison.Ordinal)..];
+
+		// Assert
+		rule.Should().Contain(
+			"For any other job, the Files name every file in `intake.json`'s `protectedFiles`, each marked `(protected)`, "
+			+ "and no other protected path. On a send-back for tests of such a job, the list the orchestrator hands you "
+			+ "replaces `intake.json`'s here.");
+	}
+
+	// A manual job's moves record no protected files, so its send-back still works from intake's list.
+	[Fact]
+	public void Instructions_SpecWriterOnAManualJobsSendBack_KeepsIntakesProtectedFiles()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string manual = SkillText.Between(text, "On a manual job (the orchestrator says so)", "For any other job");
+
+		// Assert
+		manual.Should().Contain(
+			"On its send-back for tests you're handed no list: use `intake.json`'s `protectedFiles` as that list.");
 	}
 
 	// A fix that needs a criterion or test the spec doesn't name is marked, so the orchestrator sends the job back to
