@@ -41,12 +41,46 @@ public sealed partial class ScriptWiringTests
 			check.Groups["name"].Value, "Pipeline's origin is the GitHubOriginCheck job.cs built");
 	}
 
-	// The code without its // comments and with no whitespace at all.
-	private static string Compact(string code) =>
-		Whitespace().Replace(LineComment().Replace(code, string.Empty), string.Empty);
+	[Fact]
+	public void Compact_BlockCommentedOriginCheck_RemovesOnlyTheComments()
+	{
+		// Arrange
+		const string code =
+			"""
+			a();
+			/*
+			GitHubOriginCheck origin = new(git, gh, settings.Repository,
+				TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)));
+			*/
+			b(); /* c */ d();
+			""";
 
-	[GeneratedRegex(@"//[^\n]*")]
-	private static partial Regex LineComment();
+		// Act
+		string compact = Compact(code);
+
+		// Assert
+		compact.Should().Be("a();b();d();");
+	}
+
+	[Theory]
+	[InlineData("/* https://example */\nb();")]
+	[InlineData("// src/*\nb(); /* c */")]
+	public void Compact_CommentMarkerInsideAComment_FollowsTheOuterComment(string code)
+	{
+		// Act
+		string compact = Compact(code);
+
+		// Assert
+		compact.Should().Be("b();");
+	}
+
+	// The code without its // and /* */ comments and with no whitespace at all.
+	private static string Compact(string code) =>
+		Whitespace().Replace(Comment().Replace(code, string.Empty), string.Empty);
+
+	// Both kinds in one pattern: whichever opens first is removed whole, so a marker inside it opens or closes nothing.
+	[GeneratedRegex(@"//[^\n]*|/\*[\s\S]*?\*/")]
+	private static partial Regex Comment();
 
 	[GeneratedRegex(@"\s+")]
 	private static partial Regex Whitespace();
