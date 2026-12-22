@@ -560,6 +560,96 @@ public sealed class DashboardPageTests
 			.And.NotContain("?done=");
 	}
 
+	[Fact]
+	public void Render_JobWithAPullRequest_ShowsItsNumberOnItsCardAsText()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Review) with { PullRequest = 7 };
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository, [Dashboard(job)], s_start, live: false, gitHubRepository: "acme/auth0-management");
+
+		// Assert
+		string card = Between(html, """data-job="42" """, "</a>");
+		card.Should().NotContain("<a");
+		Between(card, """<span class="card-top">""", """<span class="feature">""").Should().Contain("PR #7");
+	}
+
+	[Theory]
+	[InlineData("acme/auth0-management")]
+	[InlineData(null)]
+	public void Render_JobWithAPullRequest_ShowsItInItsPanelLinkedWhenTheRepositoryIsKnown(string? gitHubRepository)
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Review) with { PullRequest = 7 };
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository, [Dashboard(job)], s_start, live: false, gitHubRepository: gitHubRepository);
+
+		// Assert
+		string drawer = Between(html, """<section class="drawer" id="job-42" """, "</section>");
+		drawer.Should().Contain("PR #7");
+		if (gitHubRepository is null)
+		{
+			html.Should().NotContain("""href="https://github.com""");
+			drawer.Should().NotContain("/pull/");
+		}
+		else
+		{
+			Match link = Regex.Match(drawer, "<a [^>]*href=\"(https://github\\.com/[^\"]*)\"[^>]*>([^<]*)</a>");
+			link.Success.Should().BeTrue("the panel links the pull request");
+			link.Groups[1].Value.Should().Be("https://github.com/acme/auth0-management/pull/7");
+			link.Groups[2].Value.Should().Be("PR #7");
+		}
+	}
+
+	[Fact]
+	public void Render_JobWithoutAPullRequest_ShowsNoPullRequest()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Review);
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository, [Dashboard(job)], s_start, live: false, gitHubRepository: "acme/auth0-management");
+
+		// Assert
+		html.Should().NotContain("PR #").And.NotContain("/pull/");
+	}
+
+	[Fact]
+	public void Render_JobWithAPullRequest_ColoursThePanelsLinkFromTheTheme()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Review) with { PullRequest = 7 };
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository, [Dashboard(job)], s_start, live: false, gitHubRepository: "acme/auth0-management");
+
+		// Assert
+		Between(Between(html, """<section class="drawer" id="job-42" """, "</section>"), "<a href=\"https://", ">")
+			.Should().Contain("data-pull=\"7\"");
+		string style = Between(html, "<style>", "</style>");
+		Regex.IsMatch(style, @"(^|[\s,}])\.panel a\[data-pull\]\s*(,[^{]*)?\{[^}]*\bcolor:\s*var\(--active\)")
+			.Should().BeTrue("the panel's pull request link takes the Theme's accent, not the browser's blue");
+	}
+
+	[Fact]
+	public void Render_CardTop_WrapsWhenItsRowIsFull()
+	{
+		// Arrange
+
+		// Act
+		string html = DashboardPage.Render(Repository, [], s_start, live: false);
+
+		// Assert
+		Regex.IsMatch(Between(html, "<style>", "</style>"), @"\.card-top\s*\{[^}]*\bflex-wrap:\s*wrap")
+			.Should().BeTrue("the card's top line holds the number, PR #<n>, the track and the flag");
+	}
+
 	// Each job finishes a minute after the one before, so the highest issue finished last.
 	private static IEnumerable<DashboardJob> FinishedJobs(int count)
 	{

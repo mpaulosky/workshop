@@ -40,6 +40,11 @@ namespace Workshop.Dashboards;
 ///   Asks git and GitHub whether a job at Approve is synced with <c>main</c> and how its checks stand; with none, its
 ///   card shows only its approval.
 /// </param>
+/// <param name="gitHubRepository">
+///   The repository on GitHub, <c>&lt;owner&gt;/&lt;repo&gt;</c> (<c>repository</c> in <c>factory/config.json</c>),
+///   which a job's panel links its pull request in; with none, the panel names it as plain text. The title and the
+///   served page's header keep <paramref name="repository" />.
+/// </param>
 public sealed class DashboardCli(
 	JobFolders folders,
 	string repository,
@@ -48,7 +53,8 @@ public sealed class DashboardCli(
 	TextWriter output,
 	TextWriter error,
 	IBrowserLauncher browser,
-	IApproveProbe? probe = null)
+	IApproveProbe? probe = null,
+	string? gitHubRepository = null)
 {
 	private const string Usage = "usage: dashboard [--serve [port] [--open]]";
 
@@ -109,7 +115,8 @@ public sealed class DashboardCli(
 		IReadOnlyList<DashboardJob> jobs = await LoadAsync(cancellationToken).ConfigureAwait(false);
 		Directory.CreateDirectory(folders.Root);
 		string page = folders.DashboardPath;
-		string html = DashboardPage.Render(repository, jobs, time.GetUtcNow(), live: false);
+		string html = DashboardPage.Render(
+			repository, jobs, time.GetUtcNow(), live: false, gitHubRepository: gitHubRepository);
 		await File.WriteAllTextAsync(page, html, cancellationToken)
 			.ConfigureAwait(false);
 		await output.WriteLineAsync($"DASHBOARD {page}".AsMemory(), cancellationToken).ConfigureAwait(false);
@@ -234,7 +241,12 @@ public sealed class DashboardCli(
 		{
 			IReadOnlyList<DashboardJob> jobs = await LoadAsync(cancellationToken).ConfigureAwait(false);
 			page = DashboardPage.Render(
-				repository, jobs, time.GetUtcNow(), live: true, DonePage(context.Request.QueryString["done"]));
+				repository,
+				jobs,
+				time.GetUtcNow(),
+				live: true,
+				DonePage(context.Request.QueryString["done"]),
+				gitHubRepository);
 		}
 		catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
 		{
