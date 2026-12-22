@@ -495,6 +495,29 @@ public class JobTests
 		});
 	}
 
+	// The approver found an in-scope follow-up whose fix needs a test the spec doesn't name: the spec-writer adds it
+	// first, and the Round goes on.
+	[Fact]
+	public void MoveTo_SpecFromApproveForTests_KeepsTheRoundAndRecordsTheSendBack()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = JobStage.Approve, Round = 2 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", tests: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Spec,
+			Round = 2,
+			History = new[]
+			{
+				new JobEvent(JobStage.Approve, JobStage.Spec, FixedTime.Noon, "approver: a case", Tests: true),
+			},
+		});
+	}
+
 	// The builder found a case that needs a test the spec doesn't name: the spec-writer adds it, and the Round goes on.
 	[Fact]
 	public void MoveTo_SpecFromBuildForTests_KeepsTheRoundAndRecordsTheSendBack()
@@ -519,11 +542,11 @@ public class JobTests
 
 	[Theory]
 	[InlineData(JobStage.Gate, JobStage.Spec)]
-	[InlineData(JobStage.Approve, JobStage.Spec)]
+	[InlineData(JobStage.Approve, JobStage.Build)]
 	[InlineData(JobStage.Review, JobStage.Build)]
 	[InlineData(JobStage.Gate, JobStage.Build)]
 	[InlineData(JobStage.Spec, JobStage.Build)]
-	public void MoveTo_TestsOtherThanReviewOrBuildBackToSpec_IsRefused(JobStage from, JobStage to)
+	public void MoveTo_TestsOtherThanReviewBuildOrApproveBackToSpec_IsRefused(JobStage from, JobStage to)
 	{
 		// Arrange
 		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = 1 };
