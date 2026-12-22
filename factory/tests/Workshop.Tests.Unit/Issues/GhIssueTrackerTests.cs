@@ -413,7 +413,7 @@ public sealed class GhIssueTrackerTests
 	[Theory]
 	[InlineData("""{ "number": 43, "title": "Open", "state": "open" }""", true)]
 	[InlineData("""{ "number": 43, "title": "Closed", "state": "closed" }""", false)]
-	[InlineData("""{ "number": 43, "title": "A pull request", "state": "open", "pull_request": { "url": "x" } }""", false)]
+	[InlineData("""{ "number": 43, "title": "A pull", "state": "open", "pull_request": { "url": "x" } }""", false)]
 	public async Task IsOpenIssueAsync_Answer_IsTrueOnlyForAnOpenIssue(string answer, bool open)
 	{
 		// Arrange
