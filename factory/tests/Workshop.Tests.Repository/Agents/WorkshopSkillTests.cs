@@ -390,8 +390,8 @@ public sealed class WorkshopSkillTests
 		pick.Should().Contain("A manual job at Build waits on its person: skip it");
 	}
 
-	// A stalled job lost its agent, not its work: a move back would start a new Round and throw the Round's work away. The
-	// step's one move is the escalation once its restarts run out.
+	// A stalled job lost its agent, not its work: a move back would start a new Round and throw the Round's work away.
+	// The step's one move is the escalation once its restarts run out.
 	[Fact]
 	public void Body_StalledJob_StartsItsStageAgentAgainForTheSameRound()
 	{
@@ -415,7 +415,8 @@ public sealed class WorkshopSkillTests
 			.Should().NotContain("job.cs move");
 	}
 
-	// An agent that keeps stopping without reporting costs money and holds a slot, so a person decides after two restarts.
+	// An agent that keeps stopping without reporting costs money and holds a slot, so a person decides after two
+	// restarts.
 	[Fact]
 	public void Body_StalledJobRestartedTwiceInTheRound_EscalatesAndAsksThePerson()
 	{
