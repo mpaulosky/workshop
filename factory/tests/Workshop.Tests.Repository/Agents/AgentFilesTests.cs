@@ -27,6 +27,7 @@ public sealed partial class AgentFilesTests
 	[InlineData("workshop-reviewer-security", "opus", "Read, Grep, Glob")]
 	[InlineData("workshop-reviewer-ui", "haiku", "Read, Grep, Glob")]
 	[InlineData("workshop-approver", "opus", "Read, Grep, Glob")]
+	[InlineData("workshop-job", "opus", "Agent, Bash, Read, Write, Grep, Glob, TaskStop")]
 	public void Frontmatter_Agent_HasItsModelAndOnlyItsTools(string name, string model, string tools)
 	{
 		// Arrange
@@ -38,6 +39,24 @@ public sealed partial class AgentFilesTests
 		// Assert
 		frontmatter.Should().Contain("name", name).And.Contain("model", model).And.Contain("tools", tools);
 		frontmatter.Should().ContainKey("description").And.NotContainKey("disallowedTools").And.NotContainKey("mcpServers");
+	}
+
+	// A job's teammate runs the skill's steps for one job: it reads them from the skill, since a teammate can't invoke a
+	// skill a person must type, and it never touches another job or the steps the lead keeps.
+	[Fact]
+	public void Instructions_JobTeammate_WorksOnlyItsOwnJobByTheSkillsTeamSection()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-job.md");
+
+		// Act
+		string text = string.Join(
+			' ', File.ReadAllText(path).Split((char[])[' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
+
+		// Assert
+		text.Should().Contain(".claude/skills/workshop/SKILL.md").And.Contain("## /workshop run --team")
+			.And.Contain("only its own job").And.Contain("never runs step 1 or step 7.4")
+			.And.Contain("job.cs turn take <n>");
 	}
 
 	// The one piece of wording that is tested: shoot.cs writes its report beside the screenshots, and a UI reviewer sent

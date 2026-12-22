@@ -1264,6 +1264,69 @@ public sealed class WorkshopSkillTests
 		drop.Should().Contain("--replaced-by <m>");
 	}
 
+	// A pane per job: the lead starts one teammate for each job, from its own agent, named so the person and the lead
+	// can tell the panes apart and message them.
+	[Fact]
+	public void Body_RunTeam_StartsOneWorkshopJobTeammatePerJob()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string team = SkillText.Between(skill, "## /workshop run --team", "## /workshop manual");
+
+		// Assert
+		team.Should().Contain("`workshop-job`").And.Contain("`job-<n>`")
+			.And.Contain("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").And.Contain("one teammate per active job");
+	}
+
+	// Four panes share the main checkout: each step that changes it runs only while the job holds the turn.
+	[Fact]
+	public void Body_RunTeam_TakesTheTurnAroundEveryStepThatChangesTheMainCheckout()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string team = SkillText.Between(skill, "## /workshop run --team", "## /workshop manual");
+
+		// Assert
+		team.Should().Contain("job.cs turn take <n>").And.Contain("job.cs turn release <n>")
+			.And.Contain("`Turn.Busy`").And.Contain("steps 5.1 and 5.2").And.Contain("steps 7.4.1 and 7.4.2")
+			.And.Contain("step 7.4.4's pull, `clean.cs` and baseline").And.Contain("never while it waits")
+			.And.Contain("job.cs turn release <n> --force");
+	}
+
+	// The lead keeps what one session must decide for all jobs: which jobs start and which one merges.
+	[Fact]
+	public void Body_RunTeam_LeavesTheMergeAndTheQueueToTheLead()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string team = SkillText.Between(skill, "## /workshop run --team", "## /workshop manual");
+
+		// Assert
+		team.Should().Contain("Only the lead runs step 1 and step 7.4")
+			.And.Contain("ready to merge").And.Contain("back to Build").And.Contain("shut down");
+	}
+
+	// The person answers an escalation where the job's context is, so the teammate asks it there.
+	[Fact]
+	public void Body_RunTeam_AsksAnEscalationInTheJobsOwnPane()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string team = SkillText.Between(skill, "## /workshop run --team", "## /workshop manual");
+
+		// Assert
+		team.Should().Contain("asks the person in its own pane").And.Contain("[Ask the person](#ask-the-person)")
+			.And.Contain("only from the person");
+	}
+
 	private static string ReadSkill()
 	{
 		return ReadCollapsed(".claude/skills/workshop/SKILL.md");
