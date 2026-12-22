@@ -349,6 +349,42 @@ public sealed class AgentAnswerTests
 		read.Value!.FileName.Should().Be("approval.json");
 	}
 
+	// An approval that sends a job back for its in-scope follow-ups says whether their fix needs the spec.
+	[Theory]
+	[InlineData("""{ "issue": 42, "decision": "changes", "mustFix": ["x"], "needsSpec": true }""")]
+	[InlineData("""{ "issue": 42, "decision": "changes", "mustFix": ["x"], "needsSpec": false }""")]
+	[InlineData("""{ "issue": 42, "decision": "approve", "needsSpec": false }""")]
+	[InlineData("""{ "issue": 42, "decision": "changes", "mustFix": ["x"] }""")]
+	public void Read_ApprovalWithAUsableNeedsSpec_SavesIt(string json)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "approver", 3);
+
+		// Assert
+		read.Value!.FileName.Should().Be("approval.json");
+	}
+
+	// needsSpec routes a send-back to Spec, so it means something only on changes, and only as a boolean.
+	[Theory]
+	[InlineData("""{ "issue": 42, "decision": "approve", "needsSpec": true }""")]
+	[InlineData("""{ "issue": 42, "decision": "escalate", "needsSpec": true }""")]
+	[InlineData("""{ "issue": 42, "decision": "changes", "needsSpec": "true" }""")]
+	[InlineData("""{ "issue": 42, "decision": "changes", "needsSpec": null }""")]
+	[InlineData("""{ "issue": 42, "decision": "changes", "needsSpec": 1 }""")]
+	public void Read_ApprovalWithAnUnusableNeedsSpec_RefusesNamingIt(string json)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "approver", 3);
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.MalformedApproval");
+		read.Message.Should().Contain("needsSpec");
+	}
+
 	[Fact]
 	public void Read_ApprovalWithAnotherDecision_Refuses()
 	{
