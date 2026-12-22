@@ -136,7 +136,8 @@
   differ from the ones the first look read, and any other entry neither `init` nor the fetch makes. Both go by an
   allow-list, never a list of bad names: an entry passes only with a listed path as a plain file that isn't empty or
   a real folder, so a link, a FIFO or a file in a folder's place never passes, an unlisted folder (`hooks`, a `.git`)
-  is named itself, and a folder a look can't read is refused, not thrown for. The first list is the files `HEAD` and `config` and the folders `objects`, `objects/info`,
+  is named itself, and a folder a look can't read is refused, not thrown for. The first list is the files `HEAD` and
+  `config` and the folders `objects`, `objects/info`,
   `objects/pack`, `refs` and the empty `refs/heads` and `refs/tags`; the second adds the file `FETCH_HEAD`,
   `refs/checked` with the files `main` and `head`, folders under `objects/` of two hex digits holding files of 38 or
   62, and `pack-<hex>` files in `objects/pack` ending in `.pack`, `.idx` or `.rev`. A listed entry that's missing
