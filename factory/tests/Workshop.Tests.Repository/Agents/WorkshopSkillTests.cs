@@ -1330,7 +1330,9 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		team.Should().Contain("the head step 6.1 saved `review.diff` at").And.Contain("in its own conversation")
-			.And.Contain("before step 7.4.1 merges `main`").And.Contain("`job.cs move <n> escalated --note \"head moved after review\"`");
+			.And.Contain("replaces it each time it saves `review.diff`").And.Contain("before step 7.4.1 merges `main`")
+			.And.Contain("right before step 7.4.3's `job.cs merge`").And.Contain("the head the person's go-ahead names")
+			.And.Contain("holds no reviewed head").And.Contain("--note \"head moved after review\"");
 	}
 
 	// Whether Claude Code holds a teammate to Agent(workshop-builder) is the person's to confirm, in an environment

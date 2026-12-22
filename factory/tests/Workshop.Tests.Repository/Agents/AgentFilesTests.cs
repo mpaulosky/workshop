@@ -54,7 +54,7 @@ public sealed partial class AgentFilesTests
 			' ', File.ReadAllText(path).Split((char[])[' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
 
 		// Assert
-		text.Should().Contain("only its own job").And.Contain("never run a script")
+		text.Should().Contain("only on your own job").And.Contain("never run a script")
 			.And.Contain("only `workshop-builder`").And.Contain("`done #<n> builder`").And.Contain("word for word")
 			.And.Contain("never take a decision").And.Contain("then stop");
 	}
