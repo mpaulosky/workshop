@@ -407,6 +407,163 @@ public sealed class GhIssueTrackerTests
 		outcome.ErrorCode.Should().Be(errorCode);
 	}
 
+	// A blocker's id is GitHub's own, above int.MaxValue for a recent issue, and -F sends it as a number.
+	public static TheoryData<string, string[]> DependencyCalls => new()
+	{
+		{
+			"blockers",
+			["api", "-X", "GET", "repos/{owner}/{repo}/issues/42/dependencies/blocked_by", "-f", "per_page=100"]
+		},
+		{
+			"blocking",
+			["api", "-X", "GET", "repos/{owner}/{repo}/issues/42/dependencies/blocking", "-f", "per_page=100"]
+		},
+		{ "id", ["api", "repos/{owner}/{repo}/issues/43", "--jq", ".id"] },
+		{
+			"add",
+			["api", "-X", "POST", "repos/{owner}/{repo}/issues/50/dependencies/blocked_by", "-F", "issue_id=3000000001"]
+		},
+		{
+			"remove",
+			["api", "-X", "DELETE", "repos/{owner}/{repo}/issues/50/dependencies/blocked_by/3000000001"]
+		},
+	};
+
+	[Theory]
+	[InlineData("not_planned", "state_reason=not_planned", 0)]
+	[InlineData("duplicate", "state_reason=duplicate", 0)]
+	[InlineData("not_planned", "state_reason=not_planned", 1)]
+	public async Task CloseAsync_Reason_PatchesTheIssueClosedWithIt(string reason, string reasonField, int exitCode)
+	{
+		// Arrange
+		Answer(new CommandResult(exitCode, "{}", exitCode == 0 ? string.Empty : "HTTP 502\n"));
+		string[] expected =
+			["api", "-X", "PATCH", "repos/{owner}/{repo}/issues/42", "-f", "state=closed", "-f", reasonField];
+
+		// Act
+		Outcome<bool> outcome = await _sut.CloseAsync(42, reason, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(exitCode == 0 ? null : "GitHub.Failed");
+		outcome.Value.Should().Be(exitCode == 0);
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(expected)),
+			Arg.Any<CancellationToken>());
+		await _gh.ReceivedWithAnyArgs(1).RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[MemberData(nameof(DependencyCalls))]
+	public async Task DependencyCalls_Issue_RunTheirApiCallsAndListOnlyOpenIssues(string call, string[] expected)
+	{
+		// Arrange
+		Answer(new CommandResult(0, DependencyAnswer(call), string.Empty));
+
+		// Act
+		object? answered = await DependencyCallAsync(call);
+
+		// Assert
+		object wanted = call switch
+		{
+			"blockers" or "blocking" => new[] { new LinkedIssue(10, 3000000001) },
+			"id" => 3000000001L,
+			_ => true,
+		};
+		answered.Should().BeEquivalentTo(wanted);
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(expected)),
+			Arg.Any<CancellationToken>());
+		await _gh.ReceivedWithAnyArgs(1).RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData("blockers")]
+	[InlineData("blocking")]
+	[InlineData("id")]
+	[InlineData("add")]
+	[InlineData("remove")]
+	public async Task DependencyCalls_GhFails_ReturnGitHubFailedWithItsError(string call)
+	{
+		// Arrange
+		Answer(new CommandResult(1, string.Empty, "HTTP 502\n"));
+
+		// Act
+		(string? errorCode, string? message) = await DependencyFailureAsync(call);
+
+		// Assert
+		errorCode.Should().Be("GitHub.Failed");
+		message.Should().Be("HTTP 502");
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("null")]
+	[InlineData("0")]
+	[InlineData("-5")]
+	public async Task ReadIdAsync_NoId_ReturnsGitHubBadResponse(string answer)
+	{
+		// Arrange
+		Answer(new CommandResult(0, answer + "\n", string.Empty));
+
+		// Act
+		Outcome<long> outcome = await _sut.ReadIdAsync(43, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("GitHub.BadResponse");
+	}
+
+	// Each list answers one open and one closed issue: a closed blocker blocks nothing, so it isn't one to move.
+	private static string DependencyAnswer(string call)
+	{
+		return call switch
+		{
+			"blockers" or "blocking" => """
+				[
+				  { "number": 10, "id": 3000000001, "title": "Open", "state": "open" },
+				  { "number": 11, "id": 3000000002, "title": "Closed", "state": "closed" }
+				]
+				""",
+			"id" => "3000000001\n",
+			_ => "{}",
+		};
+	}
+
+	private async Task<object?> DependencyCallAsync(string call)
+	{
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		return call switch
+		{
+			"blockers" => (await _sut.ListBlockersAsync(42, cancellationToken)).Value,
+			"blocking" => (await _sut.ListBlockingAsync(42, cancellationToken)).Value,
+			"id" => (await _sut.ReadIdAsync(43, cancellationToken)).Value,
+			"add" => (await _sut.AddBlockerAsync(50, 3000000001, cancellationToken)).Value,
+			_ => (await _sut.RemoveBlockerAsync(50, 3000000001, cancellationToken)).Value,
+		};
+	}
+
+	private async Task<(string? ErrorCode, string? Message)> DependencyFailureAsync(string call)
+	{
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		switch (call)
+		{
+			case "blockers":
+				Outcome<IReadOnlyList<LinkedIssue>> blockers = await _sut.ListBlockersAsync(42, cancellationToken);
+				return (blockers.ErrorCode, blockers.Message);
+			case "blocking":
+				Outcome<IReadOnlyList<LinkedIssue>> blocking = await _sut.ListBlockingAsync(42, cancellationToken);
+				return (blocking.ErrorCode, blocking.Message);
+			case "id":
+				Outcome<long> id = await _sut.ReadIdAsync(43, cancellationToken);
+				return (id.ErrorCode, id.Message);
+			case "add":
+				Outcome<bool> added = await _sut.AddBlockerAsync(50, 3000000001, cancellationToken);
+				return (added.ErrorCode, added.Message);
+			default:
+				Outcome<bool> removed = await _sut.RemoveBlockerAsync(50, 3000000001, cancellationToken);
+				return (removed.ErrorCode, removed.Message);
+		}
+	}
+
 	private void Answer(CommandResult result)
 	{
 		_gh.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(result);

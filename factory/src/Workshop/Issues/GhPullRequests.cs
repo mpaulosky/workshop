@@ -225,6 +225,17 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			cancellationToken).ConfigureAwait(false);
 	}
 
+	/// <inheritdoc />
+	public async Task<Outcome<bool>> CloseAsync(int number, CancellationToken cancellationToken)
+	{
+		// Only the state changes: nothing is merged, and the branch is left for the person.
+		return await GhCalls.RunAsync(
+			gh,
+			["api", "-X", "PATCH", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/pulls/{number}"),
+				"-f", "state=closed"],
+			cancellationToken).ConfigureAwait(false);
+	}
+
 	// Splits gh api -i's output into the status after "HTTP/<version> ", such as "500 Internal Server Error", and the
 	// body after the headers' blank line. Output that doesn't start with a status line has none.
 	private static (string? Status, string Body) SplitResponse(string output)

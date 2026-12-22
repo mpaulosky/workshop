@@ -92,4 +92,12 @@ public interface IPullRequests
 	/// <param name="cancellationToken">Cancels the call.</param>
 	/// <returns><c>true</c>, or <c>GitHub.Failed</c>.</returns>
 	Task<Outcome<bool>> SetMilestoneAsync(int number, int milestone, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Closes a pull request without merging it. Its branch stays.
+	/// </summary>
+	/// <param name="number">The pull request.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns><c>true</c>, or <c>GitHub.Failed</c>.</returns>
+	Task<Outcome<bool>> CloseAsync(int number, CancellationToken cancellationToken);
 }

@@ -472,6 +472,28 @@ public sealed class GhPullRequestsTests
 			Arg.Any<CancellationToken>());
 	}
 
+	// A rejected job's pull request is closed, never merged, and its branch stays for the person.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1)]
+	public async Task CloseAsync_PullRequest_PatchesItClosed(int exitCode)
+	{
+		// Arrange
+		Answer(new CommandResult(exitCode, "{}", exitCode == 0 ? string.Empty : "HTTP 502\n"));
+		string[] expected = ["api", "-X", "PATCH", "repos/{owner}/{repo}/pulls/7", "-f", "state=closed"];
+
+		// Act
+		Outcome<bool> outcome = await _sut.CloseAsync(7, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(exitCode == 0 ? null : "GitHub.Failed");
+		outcome.Value.Should().Be(exitCode == 0);
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(expected)),
+			Arg.Any<CancellationToken>());
+		await _gh.ReceivedWithAnyArgs(1).RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
 	private void Answer(string[] args, CommandResult result)
 	{
 		_gh.RunAsync(Arg.Is<IReadOnlyList<string>>(actual => actual.SequenceEqual(args)), Arg.Any<CancellationToken>())
