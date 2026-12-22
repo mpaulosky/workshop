@@ -519,7 +519,15 @@ public sealed class TighteningTests
 		{ AgentFile(), AgentFile("tools: Read"), "tightens", [] },
 		{ AgentFile("tools:", "  - Read"), AgentFile("tools:", "  - Read", "  - Bash"), "loosens", ["adds tool Bash"] },
 		{ AgentFile("tools: [Read]"), AgentFile("tools: [Read, \"Bash\"]"), "loosens", ["adds tool Bash"] },
-		{ AgentFile("tools: Read"), AgentFile("tools:"), "tightens", [] },
+		{ AgentFile("tools: Read"), AgentFile("tools:"), "loosens", ["removes the tools list"] },
+		{ AgentFile("tools: Read"), AgentFile("tools: \"\""), "loosens", ["removes the tools list"] },
+		{ AgentFile("tools: Read"), AgentFile("tools: ''"), "loosens", ["removes the tools list"] },
+		{ AgentFile("tools: Read"), AgentFile("tools: \" \""), "loosens", ["removes the tools list"] },
+		{ AgentFile("tools: Read"), AgentFile("tools: # none"), "loosens", ["removes the tools list"] },
+		{ null, AgentFile("tools:"), "loosens", ["has no tools list"] },
+		{ null, AgentFile("tools: \"\""), "loosens", ["has no tools list"] },
+		{ AgentFile("tools:"), AgentFile("tools: \"\""), "tightens", [] },
+		{ AgentFile("tools:"), AgentFile("tools: Read"), "tightens", [] },
 		{
 			AgentFile("tools: Read", "mcpServers:", "  - github"),
 			AgentFile("tools: Read", "mcpServers:", "  - github", "  - playwright:", "      command: npx"),
@@ -691,6 +699,31 @@ public sealed class TighteningTests
 		},
 	};
 
+	// The code points a move's note hides (Pipeline.BreaksOrHides) that their Unicode category doesn't give away: each
+	// is a combining mark or a letter, so it's matched by value.
+	public static TheoryData<int> CodePointsHiddenByValue =>
+	[
+		0x034F,
+		0x115F,
+		0x1160,
+		0x17B4,
+		0x17B5,
+		0x180B,
+		0x180C,
+		0x180D,
+		0x180F,
+		0x3164,
+		0xFFA0,
+		.. Enumerable.Range(0xFE00, 16),
+		.. Enumerable.Range(0xE0100, 240),
+	];
+
+	// Their neighbours, and an accent, which a reason keeps as written.
+	public static TheoryData<int> CodePointsKept =>
+	[
+		0x0301, 0x034E, 0x0350, 0x115E, 0x1161, 0x17B3, 0x17B6, 0x180A, 0x1810, 0x3163, 0x3165, 0xFF9F, 0xFFA1, 0xFE10,
+	];
+
 	// The Summary's permission rules the named cases leave out: new jobs, the workflow's own block, and the -all words.
 	[Theory]
 	[MemberData(nameof(PermissionForms))]
@@ -734,6 +767,39 @@ public sealed class TighteningTests
 
 		// Assert
 		judged.Should().BeEquivalentTo(new TighteningVerdict(path, verdict, reasons), Strictly);
+	}
+
+	// A reason hides what a move's note hides, so neither shows text the person can't see.
+	[Theory]
+	[MemberData(nameof(CodePointsHiddenByValue))]
+	public void Judge_ReasonQuotingAnInvisibleCodePoint_ShowsItAsASpace(int codePoint)
+	{
+		// Arrange
+		string entry = $"Bash(a{char.ConvertFromUtf32(codePoint)}b)";
+		string after = $"{{ \"permissions\": {{ \"allow\": [\"{entry}\"] }} }}";
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Settings, "{}", after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(
+			new TighteningVerdict(Settings, "loosens", ["adds permissions.allow \"Bash(a b)\""]), Strictly);
+	}
+
+	[Theory]
+	[MemberData(nameof(CodePointsKept))]
+	public void Judge_ReasonQuotingAVisibleNeighbourOfAHiddenCodePoint_KeepsIt(int codePoint)
+	{
+		// Arrange
+		string entry = $"Bash(a{char.ConvertFromUtf32(codePoint)}b)";
+		string after = $"{{ \"permissions\": {{ \"allow\": [\"{entry}\"] }} }}";
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Settings, "{}", after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(
+			new TighteningVerdict(Settings, "loosens", [$"adds permissions.allow \"{entry}\""]), Strictly);
 	}
 
 	// Each form the Summary says the reader refuses is cantJudge with its line, never skipped.

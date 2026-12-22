@@ -1255,6 +1255,23 @@ public sealed class WorkshopSkillTests
 			+ "text.");
 	}
 
+	// A reason that starts or ends with a backtick would lengthen the fence beside it and leave the span open.
+	[Fact]
+	public void Body_Review_HeldSummaryPadsAReasonThatStartsOrEndsWithABacktick()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string held = SkillText.Between(
+			skill, "8. When `gate.json` has `held`", "9. Otherwise `job.cs move <n> approve`");
+
+		// Assert
+		held.Should().Contain(
+			"When a reason starts or ends with a backtick, put a space between it and the fence on each side, as "
+			+ "`job.cs` does for a move's note, so the span can't be left open.");
+	}
+
 	[Fact]
 	public void Docs_ProtectedPaths_DescribeTheTighteningCheckAsAdvisory()
 	{
