@@ -502,7 +502,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		step.Should().Contain("File only those, following `factory/triage.md`, each labelled `needs-triage` so a person or "
-			+ "`/triage` labels it.");
+			+ "`/triage` labels it, as issues of their own");
 		step.Should().NotContain("as `manual-run` issues");
 	}
 
@@ -1057,13 +1057,12 @@ public sealed class WorkshopSkillTests
 			review, "On `Job.TestsExhausted`", "and every `critical` and `warning` finding in every answer has");
 
 		// Assert
-		exhausted.Should().Contain("file a follow-up issue for the missing tests")
-			.And.Contain("without the `workshop` label")
+		exhausted.Should().Contain("file a follow-up for the missing tests ([File a follow-up](#file-a-follow-up))")
 			.And.Contain("naming each criterion and the test file it proposes")
 			.And.Contain("`<k>` being `maxBuildRounds`")
-			.And.Contain("link the new issue in the escalation's comment")
+			.And.Contain("link the follow-up's comment in the escalation's comment")
 			.And.NotContain("review findings after the last round");
-		exhausted.IndexOf("factory/triage.md", StringComparison.Ordinal).Should().BeInRange(
+		exhausted.IndexOf("[File a follow-up]", StringComparison.Ordinal).Should().BeInRange(
 			0,
 			exhausted.IndexOf(
 				"`job.cs move <n> escalated --note \"tests: still unproven after <k> send-backs\"`", StringComparison.Ordinal),
@@ -1088,9 +1087,9 @@ public sealed class WorkshopSkillTests
 			.And.Contain("the criteria or the case that move's note names");
 		blocked.Should().Contain("On a send-back for tests")
 			.And.Contain("as step 6.7 does on `Job.TestsExhausted`")
-			.And.Contain("link the new issue in the escalation's comment")
+			.And.Contain("link the follow-up's comment in the escalation's comment")
 			.And.Contain("No further send-back is spent.");
-		blocked.IndexOf("factory/triage.md", StringComparison.Ordinal).Should().BeInRange(
+		blocked.IndexOf("[File a follow-up]", StringComparison.Ordinal).Should().BeInRange(
 			0,
 			blocked.IndexOf("`job.cs move <n> escalated --note '<the BLOCKED line>'`", StringComparison.Ordinal),
 			"the issue is filed before the job escalates");
@@ -1364,11 +1363,10 @@ public sealed class WorkshopSkillTests
 
 	// Every follow-up goes the same way, so each place that files one points at the one section.
 	[Theory]
-	[InlineData("- file a follow-up issue for what can wait", "- drop it (")]
+	[InlineData("- file a follow-up for what can wait", "- drop it (")]
 	[InlineData("3. When `spec.md` starts with `BLOCKED:`", "4. Research.")]
 	[InlineData("On `Job.TestsExhausted`, the job has had its send-backs for tests", "Stop and ask the person.")]
 	[InlineData("When the approver's `followUps` isn't empty", "### 8. Next")]
-	[InlineData("6. Ask the person which suggestions to file", "## /workshop with anything else")]
 	public void Body_EachFollowUpFiled_FollowsFileAFollowUp(string from, string to)
 	{
 		// Arrange

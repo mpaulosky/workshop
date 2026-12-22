@@ -104,7 +104,7 @@ last thing the person reads is what they're asked. Their answer counts only from
   7.2, 7.3, 7.4.2 and 7.4.3, a manual job's, and any other): the job, its pull request when it has one, the reason,
   and what's open behind it: the reviews' `critical` and `warning` findings, `approval.json`'s `risks` and
   `mustFix`, `gate.json`'s failures, `protectedChanged` or `humanPaths`, the spec's `BLOCKED:` line, or the
-  follow-up issue filed for its missing tests (steps 3.3 and 6.7).
+  follow-up filed for its missing tests (steps 3.3 and 6.7).
   Then the options that fit the job:
   - a go-ahead at the head the person saw: they say `go ahead with #<n>`, and you run
     `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, with `<head>` written out (the pull
@@ -112,12 +112,12 @@ last thing the person reads is what they're asked. Their answer counts only from
     go-ahead takes ([/workshop with anything else](#workshop-with-anything-else)). A job with no pushed or held head,
     such as one with no spec, has no go-ahead to give;
   - send it back to Build with named changes (`#<n>: <the changes>`), from the open findings;
-  - file a follow-up issue for what can wait ([File a follow-up](#file-a-follow-up)), alongside a go-ahead;
+  - file a follow-up for what can wait ([File a follow-up](#file-a-follow-up)), alongside a go-ahead;
   - drop it (`drop #<n>, <reason>`), which moves it to Rejected.
 
   Suggest the one the evidence supports: a go-ahead when the gate passed and only a person's call is left (`humanPaths`,
   protected changes, a manual job the approver approved), changes when a finding needs code, a go-ahead with a follow-up
-  issue for review findings the spec forbids fixing when the gate passed and they can wait, a drop when the issue is
+  for review findings the spec forbids fixing when the gate passed and they can wait, a drop when the issue is
   replaced or no longer wanted.
 - **A dirty or diverged main checkout** (step 0.1, or a `WORKSHOP_PULL=1 git pull --ff-only` that fails): what's in
   the way: the branch, the files `git status --porcelain` lists, leaving out the empty untracked ones, and the commits
@@ -134,30 +134,33 @@ last thing the person reads is what they're asked. Their answer counts only from
 
 ## File a follow-up
 
-A follow-up is work a job or a retro leaves for later: the approver's `followUps`, one filed alongside a go-ahead, the
-missing tests an escalation links, and a retro suggestion the person picked. It waits for a person to schedule it, so
-it never goes into the release under way. File it following `factory/triage.md`, as the step that files it says.
-When `queue.requireMilestone` in `factory/config.json` is `true`, the repository releases by milestone: give the issue
-the milestone after the open release, so the release under way ships without it and it waits in the next one.
+A follow-up is work a job leaves for later: the approver's `followUps`, one filed alongside a go-ahead, and the missing
+tests an escalation links. Every one goes on one standing issue, titled exactly `Follow-ups` and labelled `on-hold`,
+which the queue never takes, as one comment for each filing. Never open an issue of its own for a follow-up: that grew
+the issue list with every job, and a queued one started a chain of its own. A person promotes a follow-up to an issue
+of its own, with its milestone, when they decide to work it.
 
-1. Read every milestone, open or closed:
+1. Find the standing issue: the lowest number of
 
    ```bash
-   gh api --paginate 'repos/{owner}/{repo}/milestones?state=all&per_page=100' \
-     --jq '.[] | [.number, .state, .title] | @tsv'
+   gh issue list --state open --label on-hold --search 'Follow-ups in:title' --limit 100 \
+     --json number,title --jq '.[] | select(.title == "Follow-ups") | .number'
    ```
 
-   A release's title is `v<major>.<minor>.<patch>`, in any case, with or without the word `Release` and a space
-   before it. The open release is the open one with the lowest version, and the next is its patch plus one: after
-   `v0.3.14`, `v0.3.15`.
-2. When the next one is open, take its number. When no milestone has its title, create it:
-   `gh api -X POST 'repos/{owner}/{repo}/milestones' -f title=v<major>.<minor>.<patch> --jq .number`. The release
-   workflow then finds it when the open release ships, and opens no other.
-3. Create the issue with `-F milestone=<number>` in the same call.
+   With none, create it, following `factory/triage.md`'s commands, with the title `Follow-ups`, the label `on-hold`
+   and the body `Follow-ups the Workshop's jobs leave for later, one comment per job. Promote one to an issue of its own
+   to work it.`, and take its number.
+2. Write the comment to `factory/jobs/<n>/follow-ups.md` with the Write tool: a first line `From #<n>:`, naming the
+   job's pull request when it has one (`From #<n> (PR #<pr>):`), then one `- [ ] <follow-up>` line for each.
+3. Post it and take its address, deleting the file in the same command:
 
-When no milestone is an open release, the next one is closed (its version is spoken for), or GitHub refuses the
-milestone, file it without a milestone and say so in the report. With `queue.requireMilestone` off, file it without
-one, as before.
+   ```bash
+   gh api 'repos/{owner}/{repo}/issues/<k>/comments' -F body=@factory/jobs/<n>/follow-ups.md --jq .html_url; \
+     rm factory/jobs/<n>/follow-ups.md
+   ```
+
+   Link that address wherever the step that files it says to link the follow-up. When GitHub refuses the comment, say
+   so in the report, with the follow-ups, and go on: a follow-up never stops a job.
 
 ## /workshop run
 
@@ -265,10 +268,9 @@ one, as before.
    `BLOCKED:`: `spec.md` stays the spec the job was built from, and step 3 takes the block's line.
 3. When `spec.md` starts with `BLOCKED:`, `job.cs move <n> escalated --note '<the line>'` and stop.
    On a send-back for tests, when the spec the spec-writer returns starts with `BLOCKED:`, it can't give a criterion
-   its test. File a follow-up issue for the missing tests first, following `factory/triage.md` and
-   [File a follow-up](#file-a-follow-up) as step 6.7 does on `Job.TestsExhausted`. Then
-   `job.cs move <n> escalated --note '<the BLOCKED line>'`, link the new issue in the escalation's comment as that step
-   does, and stop. No further send-back is spent.
+   its test. File a follow-up for the missing tests first, as [File a follow-up](#file-a-follow-up) says and as step
+   6.7 does on `Job.TestsExhausted`. Then `job.cs move <n> escalated --note '<the BLOCKED line>'`, link the follow-up's
+   comment in the escalation's comment as that step does, and stop. No further send-back is spent.
 4. Research. When the answer has a block fenced with ```` ```json ```` before the spec's block, those are the
    spec-writer's questions about a library. Write what's inside the last such block, as it gave it, to
    `factory/jobs/<n>/answer-research.txt` with the Write tool, and check it with `job.cs research <n>`, passing the
@@ -328,8 +330,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    case>'`, and stop. Otherwise the builder found a case that needs a test or a criterion the spec doesn't name, and the
    spec-writer adds it, so the spec stays what the job does. `job.cs move <n> spec --tests --note 'spec: <the case>'`
    and go to step 3. The send-back keeps the Round and the builder's commits. On `Job.TestsExhausted`, file a follow-up
-   issue for the case as step 6.7 does, then `job.cs move <n> escalated --note 'spec: <the case>'`, link the issue in
-   the escalation's comment, and stop.
+   for the case as step 6.7 does, then `job.cs move <n> escalated --note 'spec: <the case>'`, link its comment in the
+   escalation's comment, and stop.
 3. `STATUS: BLOCKED: <why>`: `job.cs move <n> escalated --note '<why>'` and stop.
 4. `STATUS: DONE`: `job.cs move <n> gate`.
 
@@ -438,18 +440,17 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `build.md` has a `## Findings not applied` section. A single finding of another sort that the spec forbids fixing,
    a bug say, leaves the job to the next rule, so a person sees it.
    On `Job.TestsExhausted`, the job has had its send-backs for tests, and the move is refused. First file a follow-up
-   issue for the missing tests, following `factory/triage.md` and [File a follow-up](#file-a-follow-up) and without
-   the `workshop` label, naming each criterion and the test file it proposes. Then
-   `job.cs move <n> escalated --note "tests: still unproven after <k> send-backs"`, `<k>` being `maxBuildRounds` in
-   `factory/config.json`, and escalate as step 7.3 does: link the new issue in the escalation's comment, on the pull
-   request, or on the job's issue when the job is held and has none. Stop and ask the person.
+   for the missing tests ([File a follow-up](#file-a-follow-up)), naming each criterion and the test file it proposes.
+   Then `job.cs move <n> escalated --note "tests: still unproven after <k> send-backs"`, `<k>` being `maxBuildRounds` in
+   `factory/config.json`, and escalate as step 7.3 does: link the follow-up's comment in the escalation's comment, on
+   the pull request, or on the job's issue when the job is held and has none. Stop and ask the person.
    When every listed reviewer's answer is saved, any `critical` or `warning` finding has `"needsSpec": true`, and
    none has `"specForbidsFix": true`, a fix needs a criterion or test the spec doesn't name: the spec-writer adds
    them, so the builder builds against the spec rather than adding behavior it never describes. Unless it's a manual
    job, whose person changes its spec: `job.cs move <n> spec --tests --note 'spec: <what the findings need>'`, and go
    to step 3 with every `critical` and `warning` finding. The send-back keeps the Round, like the one above, and holds
    on a held job and when `build.md` has a `## Findings not applied` section. On `Job.TestsExhausted`, file a
-   follow-up issue for what the findings need and escalate, as the paragraph above does.
+   follow-up for what the findings need and escalate, as the paragraph above does.
    When every listed reviewer's answer is saved, at least one answer has a `critical` or `warning` finding, and every
    `critical` and `warning` finding in every answer has `"specForbidsFix": true`, the spec doesn't let the builder fix
    any of them, and another round would only raise them again. This rule holds even when `build.md` has a
@@ -543,11 +544,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       after this step.
       Then `WORKSHOP_PULL=1 git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and
       `gate.cs --baseline`. Run the baseline with `run_in_background`, and read its output when it exits.
-      When the approver's `followUps` isn't empty, file one issue for the job, titled
-      `chore(<scope>): Follow-ups from #<n>` with the job's scope, its body a checklist with one item per follow-up,
-      and naming the job's issue and pull request. File it without the `workshop` label, for a person to triage
-      ([File a follow-up](#file-a-follow-up)). `job.cs merge` has already written the job's `cost.json`; a line it
-      printed to stderr saying it wasn't written goes into the report.
+      When the approver's `followUps` isn't empty, file them as one comment on the standing issue, one checkbox per
+      follow-up ([File a follow-up](#file-a-follow-up)), for a person to promote. `job.cs merge` has already written the
+      job's `cost.json`; a line it printed to stderr saying it wasn't written goes into the report.
       Then, before working any other job, run step 1.4 to fill the slot this job freed.
 
 ### 8. Next
@@ -810,8 +809,8 @@ the person picks in step 6: you move no job and change no file.
 5. When a tool could catch the problem, suggest a check (an analyzer, a Gate rule or a `checks.sh` step), not a rule
    for an agent to remember. Suggest an agent or rule change only for what needs judgement.
 6. Ask the person which suggestions to file, in the grilling format. File only those, following `factory/triage.md`,
-   each labelled `needs-triage` so a person or `/triage` labels it. In this repository, give each the milestone
-   [File a follow-up](#file-a-follow-up) says. Never add `workshop`: only a person decides to add it. When GitHub
+   each labelled `needs-triage` so a person or `/triage` labels it, as issues of their own: the person picked them, so
+   they aren't follow-ups for the standing issue. Never add `workshop`: only a person decides to add it. When GitHub
    refuses the label, as a repository that lacks it may, leave the issue unlabelled and tell the person.
    When `factory/workshop.json` exists and a suggestion changes a file its `owned` list holds, say in the suggestion
    that it belongs in the repository its `source` names, since a reapply overwrites that file. A line of `owned`
