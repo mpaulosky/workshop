@@ -650,8 +650,8 @@ public sealed class WorkshopSkillTests
 			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
 
 		// Assert
-		step.Should().Contain("Before filing each, on the standing issue or as an issue in the one `source` names, show the "
-			+ "person its full body.");
+		step.Should().Contain("Before filing each, on the standing issue or as an issue in the one `source` names, show "
+			+ "the person its full body.");
 		step.Should().NotContain("Before filing it there");
 	}
 
