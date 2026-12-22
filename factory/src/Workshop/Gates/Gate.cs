@@ -148,7 +148,7 @@ public sealed partial class Gate(
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
 				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held, result.Main, merge, intakeId,
-				result.ChecksFrom),
+				result.ChecksFrom, result.Tightening ?? []),
 			result.Log,
 			folder.ReadChecksSummary());
 		GateRun run = new(
@@ -411,8 +411,60 @@ public sealed partial class Gate(
 		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve.
 		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanPaths, changed.Select(file => file.Path));
 		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], changed.Select(file => file.Path));
+		// Advisory, for the person who reads the protected changes: no verdict changes a failure, the hold or the push.
+		IReadOnlyList<TighteningVerdict> tightening = await JudgeTighteningAsync(
+			worktree, branch, protectedChanged, cancellationToken).ConfigureAwait(false);
 		return Outcome<GateResult>.Ok(new GateResult(
-			branch.Head, failures, log, tests, forPerson, protectedChanged, seen, main.Commit, reused?.At));
+			branch.Head, failures, log, tests, forPerson, protectedChanged, seen, main.Commit, reused?.At, tightening));
+	}
+
+	// Each protected file the branch changed, from where the branch left main to its head: the base the changed-file
+	// list and the go-ahead's protected patch use, so a main that moved on isn't counted against the branch.
+	private async Task<IReadOnlyList<TighteningVerdict>> JudgeTighteningAsync(
+		string worktree, BranchChanges branch, IReadOnlyList<string> protectedChanged, CancellationToken cancellationToken)
+	{
+		List<TighteningVerdict> verdicts = [];
+		foreach (string path in protectedChanged)
+		{
+			// An added file has no side before and a deleted one none after, so git isn't asked for it.
+			string? status = branch.Changed.FirstOrDefault(file => file.Path == path)?.Status;
+			(string? Text, string? Unread) before = status == "A"
+				? (null, null)
+				: await ReadAtAsync(worktree, branch.MergeBase, path, cancellationToken).ConfigureAwait(false);
+			(string? Text, string? Unread) after = status == "D" || before.Unread is not null
+				? (null, null)
+				: await ReadAtAsync(worktree, branch.Head, path, cancellationToken).ConfigureAwait(false);
+			// A side git can't read is a file the check can't judge, never a failed gate.
+			verdicts.Add((before.Unread ?? after.Unread) is string unread
+				? new TighteningVerdict(path, Tightening.CantJudge, [unread])
+				: Tightening.Judge(path, before.Text, after.Text));
+		}
+
+		return verdicts;
+	}
+
+	// A file's text in a commit, read from git's objects as they are, never the one a replace ref names; or why it
+	// couldn't be read.
+	private async Task<(string? Text, string? Unread)> ReadAtAsync(
+		string worktree, string commit, string path, CancellationToken cancellationToken)
+	{
+		// Without a commit, ":<path>" would name the index's copy, which is no side of the branch.
+		if (commit.Length == 0)
+		{
+			return (null, "the branch's commits couldn't be named");
+		}
+
+		CommandResult blob = await GitAsync(
+				worktree, ["--no-replace-objects", "cat-file", "blob", $"{commit}:{path}"], cancellationToken)
+			.ConfigureAwait(false);
+		if (blob.ExitCode == 0)
+		{
+			return (blob.Output, null);
+		}
+
+		// Git's error can quote the path, which the branch named: it's shown as the check's other reasons are.
+		string error = blob.Error.Trim();
+		return (null, error.Length > 0 ? Tightening.Shown(error) : $"git exited with {blob.ExitCode}");
 	}
 
 	private async Task<Outcome<TestBaseline>> CountMainAsync(CancellationToken cancellationToken)

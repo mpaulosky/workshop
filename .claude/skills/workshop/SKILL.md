@@ -408,11 +408,16 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    the rest of this step, and the approver rules on them and on every open finding.
 8. When `gate.json` has `held`, a person reads the change before it's pushed:
    `job.cs move <n> escalated --note "protected paths: held for a person"`. Show the person the full diff
-   (`review.diff`), every reviewer's answer and `gate.json`'s `protectedChanged`, and comment a summary on the issue:
-   the protected files and each reviewer's verdict, with no diff, since the change isn't public yet. Stop and ask the
-   person ([Ask the person](#ask-the-person)): a go-ahead at `gate.json`'s `head`, changes, or a drop. When
-   `gate.json` lists `humanPaths`, say that the go-ahead is also their word to merge the job once it's green, and name
-   those files.
+   (`review.diff`), every reviewer's answer and `gate.json`'s `protectedChanged`, each with its verdict from
+   `gate.json`'s `tightening` (`tightens`, `loosens` or `cantJudge`) and that verdict's reasons. The verdicts are
+   advisory: they decide nothing, and the person reads every file whatever its verdict. Comment a summary on the
+   issue: the protected files, each with its tightening verdict and reasons, and each reviewer's verdict, with no
+   diff, since the change isn't public yet. Write each reason in that comment as a code span, fenced with one backtick
+   more than its longest run of them, so an `@name` or a `#12` in it pings nobody and links nothing: a reason quotes
+   the branch's own text. When a reason starts or ends with a backtick, put a space between it and the fence on each
+   side, as `job.cs` does for a move's note, so the span can't be left open. Stop and ask the person
+   ([Ask the person](#ask-the-person)): a go-ahead at `gate.json`'s `head`, changes, or a drop. When `gate.json` lists
+   `humanPaths`, say that the go-ahead is also their word to merge the job once it's green, and name those files.
 9. Otherwise `job.cs move <n> approve`.
 
 ### 7. Approve and merge (stage Approve)

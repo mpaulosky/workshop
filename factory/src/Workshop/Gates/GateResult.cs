@@ -25,6 +25,10 @@ namespace Workshop.Gates;
 /// <param name="ChecksFrom">
 ///   When the earlier passing run whose checks this one reused finished; <see langword="null" /> when they ran.
 /// </param>
+/// <param name="Tightening">
+///   The tightening check's advisory verdict on each of <paramref name="ProtectedChanged" />; <see langword="null" />
+///   counts as none.
+/// </param>
 public sealed record GateResult(
 	string Head,
 	IReadOnlyList<GateFailure> Failures,
@@ -34,7 +38,8 @@ public sealed record GateResult(
 	IReadOnlyList<string> ProtectedChanged,
 	IReadOnlyList<string> UiPaths,
 	string Main,
-	DateTimeOffset? ChecksFrom = null)
+	DateTimeOffset? ChecksFrom = null,
+	IReadOnlyList<TighteningVerdict>? Tightening = null)
 {
 	/// <summary>
 	///   Gets a value indicating whether every check passed.

@@ -1216,6 +1216,84 @@ public sealed class WorkshopSkillTests
 			.And.Contain("The name diff doesn't count for a `protectedChanged` file: the protected patch decides");
 	}
 
+	// The person reading a held change sees what the Gate made of each protected file, and that it decides nothing.
+	[Fact]
+	public void Body_Review_HeldQuestionShowsTheAdvisoryTighteningVerdicts()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string held = SkillText.Between(
+			skill, "8. When `gate.json` has `held`", "9. Otherwise `job.cs move <n> approve`");
+
+		// Assert
+		held.Should().Contain("each with its verdict from `gate.json`'s `tightening`")
+			.And.Contain(
+				"The verdicts are advisory: they decide nothing, and the person reads every file whatever its verdict.")
+			.And.Contain(
+				"the protected files, each with its tightening verdict and reasons, and each reviewer's verdict, with no "
+				+ "diff, since the change isn't public yet")
+			.And.Contain("When `gate.json` lists `humanPaths`, say that the go-ahead is also their word to merge");
+	}
+
+	// A reason quotes text the branch wrote, so in the issue's comment it goes in a code span, where it's only text.
+	[Fact]
+	public void Body_Review_HeldSummaryPutsEachTighteningReasonInACodeSpan()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string held = SkillText.Between(
+			skill, "8. When `gate.json` has `held`", "9. Otherwise `job.cs move <n> approve`");
+
+		// Assert
+		held.Should().Contain(
+			"Write each reason in that comment as a code span, fenced with one backtick more than its longest run of "
+			+ "them, so an `@name` or a `#12` in it pings nobody and links nothing: a reason quotes the branch's own "
+			+ "text.");
+	}
+
+	// A reason that starts or ends with a backtick would lengthen the fence beside it and leave the span open.
+	[Fact]
+	public void Body_Review_HeldSummaryPadsAReasonThatStartsOrEndsWithABacktick()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string held = SkillText.Between(
+			skill, "8. When `gate.json` has `held`", "9. Otherwise `job.cs move <n> approve`");
+
+		// Assert
+		held.Should().Contain(
+			"When a reason starts or ends with a backtick, put a space between it and the fence on each side, as "
+			+ "`job.cs` does for a move's note, so the span can't be left open.");
+	}
+
+	[Fact]
+	public void Docs_ProtectedPaths_DescribeTheTighteningCheckAsAdvisory()
+	{
+		// Arrange
+		string docs = ReadCollapsed("factory/docs/workshop.md");
+
+		// Act
+		string section = SkillText.Between(docs, "## Protected paths", "## The manual track");
+		string review = SkillText.Between(section, "4. **The person's review.**", "5. **The go-ahead.**");
+		string check = section[section.IndexOf("Here `humanPaths` includes", StringComparison.Ordinal)..];
+
+		// Assert
+		check.Should()
+			.Contain(
+				"The Gate's tightening check is advisory: no verdict fails a job, holds or releases a push, or skips a "
+				+ "person.")
+			.And.Contain("`tightens`").And.Contain("`loosens`").And.Contain("`cantJudge`")
+			.And.Contain("`.github/workflows/").And.Contain("`.claude/settings.json`")
+			.And.Contain("`.claude/agents/*.md`").And.Contain("`factory/checks.sh`");
+		review.Should().Contain("each with its tightening verdict");
+	}
+
 	// The move to Rejected comments the note and closes the issue itself, so neither step may do it a second time.
 	[Fact]
 	public void Body_RejectAndDrop_LeaveTheCommentAndTheCloseToTheMove()
