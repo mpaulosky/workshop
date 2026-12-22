@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -56,6 +57,9 @@ public static class Tightening
 	// Deeper nesting than any workflow has: past it the reader refuses the file rather than recurse on.
 	private const int MaxDepth = 64;
 
+	// The most of one piece of a file's text a reason quotes.
+	private const int MaxShown = 200;
+
 	// Past this many cells the removed lines are matched greedily, which still never misses one.
 	private const long MaxTable = 4_000_000;
 
@@ -73,6 +77,10 @@ public static class Tightening
 	private static readonly Permissions s_none = new(null, []);
 	private static readonly SearchValues<char> s_hex = SearchValues.Create("0123456789abcdefABCDEF");
 	private static readonly SearchValues<char> s_blockIndicators = SearchValues.Create("+-123456789");
+
+	// The line breaks YAML knows besides the line feed, and the two Unicode adds: a reader that splits only at line
+	// feeds would take the lines one of them divides for one line.
+	private static readonly SearchValues<char> s_otherBreaks = SearchValues.Create("\r\u0085\u2028\u2029");
 
 	/// <summary>
 	///   Judges one file's change. It never throws: a file it can't read is <c>cantJudge</c> with why.
@@ -131,6 +139,40 @@ public static class Tightening
 			&& !path[AgentsFolder.Length..].Contains('/', StringComparison.Ordinal);
 	}
 
+	/// <summary>
+	///   Text a branch wrote, as a reason shows it: on one line and no longer than 200 characters. The person reads the
+	///   reasons in a terminal and in the issue's comment, where a line break, an escape sequence or a character that
+	///   reorders or hides text would pass for the Workshop's own words.
+	/// </summary>
+	/// <param name="text">The text taken from a file, or from git's answer about one.</param>
+	/// <returns>
+	///   The text with each control, format, line separator, paragraph separator and unassigned character as a space,
+	///   cut at 200 characters with an ellipsis after them.
+	/// </returns>
+	internal static string Shown(string text)
+	{
+		StringBuilder shown = new(Math.Min(text.Length, MaxShown + 1));
+		foreach (Rune rune in text.EnumerateRunes())
+		{
+			// A character outside the BMP is kept or cut whole.
+			if (shown.Length + rune.Utf16SequenceLength > MaxShown)
+			{
+				return shown.Append('…').ToString();
+			}
+
+			bool hides = Rune.GetUnicodeCategory(rune)
+				is UnicodeCategory.Control
+				or UnicodeCategory.Format
+				or UnicodeCategory.LineSeparator
+				or UnicodeCategory.ParagraphSeparator
+				or UnicodeCategory.OtherNotAssigned;
+			shown.Append(hides ? " " : rune.ToString());
+		}
+
+		return shown.ToString();
+	}
+
+	// The lines between line feeds, each without the carriage return that may end it.
 	private static string[] SplitLines(string text)
 	{
 		string[] lines = text.TrimStart('\uFEFF').Split('\n');
@@ -177,13 +219,14 @@ public static class Tightening
 			if (s_riskyTriggers.Contains(trigger, StringComparer.OrdinalIgnoreCase)
 				&& !was.Triggers.Contains(trigger, StringComparer.OrdinalIgnoreCase))
 			{
-				findings.Loosen($"adds trigger {trigger}");
+				findings.Loosen($"adds trigger {Shown(trigger)}");
 			}
 		}
 
 		foreach (string uses in now.Uses.Where(uses => !was.Uses.Contains(uses, StringComparer.Ordinal)))
 		{
-			findings.Loosen(IsPinned(uses) ? $"adds uses {uses}" : $"uses {uses} isn't pinned to a commit SHA");
+			string shown = Shown(uses);
+			findings.Loosen(IsPinned(uses) ? $"adds uses {shown}" : $"uses {shown} isn't pinned to a commit SHA");
 		}
 	}
 
@@ -205,7 +248,7 @@ public static class Tightening
 
 	private static void JudgeJob(WorkflowJob job, Workflow was, Workflow now, Findings findings)
 	{
-		string label = $"job {job.Id}";
+		string label = $"job {Shown(job.Id)}";
 		WorkflowJob? prior = was.Jobs.FirstOrDefault(other => other.Id == job.Id);
 		if (prior is null)
 		{
@@ -254,7 +297,7 @@ public static class Tightening
 		{
 			if (level > (was.All ?? was.Level(scope)))
 			{
-				findings.Loosen($"{label} widens {scope} to {(level == 2 ? "write" : "read")}");
+				findings.Loosen($"{label} widens {Shown(scope)} to {(level == 2 ? "write" : "read")}");
 			}
 		}
 	}
@@ -268,12 +311,15 @@ public static class Tightening
 
 	private static void AddSecrets(string before, string after, Findings findings)
 	{
+		// How many times the file held each line that names secrets another way: a line it gains once more is new.
 		HashSet<string> known = new(StringComparer.Ordinal);
-		HashSet<string> lines = new(StringComparer.Ordinal);
+		Dictionary<string, int> held = new(StringComparer.Ordinal);
 		foreach (string line in SplitLines(before))
 		{
-			lines.Add(line.Trim());
-			ScanSecrets(line, known);
+			if (ScanSecrets(line, known))
+			{
+				held[line.Trim()] = held.GetValueOrDefault(line.Trim()) + 1;
+			}
 		}
 
 		foreach (string line in SplitLines(after))
@@ -285,9 +331,18 @@ public static class Tightening
 				findings.Loosen($"references secrets.{name}");
 			}
 
-			if (other && !lines.Contains(line.Trim()))
+			if (!other)
 			{
-				findings.Loosen($"references secrets in \"{line.Trim()}\"");
+				continue;
+			}
+
+			// Each line from before answers for one line now.
+			string trimmed = line.Trim();
+			int left = held.GetValueOrDefault(trimmed);
+			held[trimmed] = left - 1;
+			if (left <= 0)
+			{
+				findings.Loosen($"references secrets in \"{Shown(trimmed)}\"");
 			}
 		}
 	}
@@ -362,7 +417,7 @@ public static class Tightening
 		YamlEntry[] found = [.. (map.Map ?? []).Where(entry => entry.Key.Equals(key, StringComparison.OrdinalIgnoreCase))];
 		if (found.Length > 1)
 		{
-			findings.Unreadable($"line {found[1].Value.Line}: key {found[1].Key} appears twice");
+			findings.Unreadable($"line {found[1].Value.Line}: key {Shown(found[1].Key)} appears twice");
 		}
 
 		return found.Length == 0 ? null : found[0].Value;
@@ -473,13 +528,15 @@ public static class Tightening
 		}
 		catch (JsonException exception)
 		{
-			findings.Cant($"not JSON: {exception.Message}");
+			findings.Cant($"not JSON: {Shown(exception.Message)}");
 			return null;
 		}
 
 		string? refusal = document.RootElement.ValueKind != JsonValueKind.Object
 			? "not JSON: the root isn't an object"
-			: FindDuplicate(document.RootElement, string.Empty) is string twice ? $"key {twice} appears twice" : null;
+			: FindDuplicate(document.RootElement, string.Empty) is string twice
+				? $"key {Shown(twice)} appears twice"
+				: null;
 		if (refusal is null)
 		{
 			return document;
@@ -553,7 +610,7 @@ public static class Tightening
 			}
 			else if (!Same(old, current))
 			{
-				findings.Cant($"changes {dotted}");
+				findings.Cant($"changes {Shown(dotted)}");
 				// What a judged object held before is still compared, as against an empty one.
 				if (s_settingsObjects.Contains(dotted, StringComparer.Ordinal))
 				{
@@ -603,7 +660,7 @@ public static class Tightening
 
 		foreach (string entry in held.Where(entry => !kept.Contains(entry, StringComparer.Ordinal)))
 		{
-			findings.Loosen($"{verb} {key} \"{entry}\"");
+			findings.Loosen($"{verb} {key} \"{Shown(entry)}\"");
 		}
 	}
 
@@ -674,7 +731,7 @@ public static class Tightening
 		{
 			foreach (string name in names.Where(name => !had.Contains(name, StringComparer.Ordinal)))
 			{
-				findings.Loosen($"adds tool {name}");
+				findings.Loosen($"adds tool {Shown(name)}");
 			}
 		}
 
@@ -686,11 +743,11 @@ public static class Tightening
 				string[] prior = [.. hadServers.Where(server => server.Name == name).Select(server => server.Text)];
 				if (prior.Length == 0)
 				{
-					findings.Loosen($"adds mcpServers server {name}");
+					findings.Loosen($"adds mcpServers server {Shown(name)}");
 				}
 				else if (prior[0] != text)
 				{
-					findings.Loosen($"changes mcpServers server {name}");
+					findings.Loosen($"changes mcpServers server {Shown(name)}");
 				}
 			}
 		}
@@ -700,7 +757,7 @@ public static class Tightening
 		{
 			if (Get(now, key)?.Text != Get(was, key)?.Text)
 			{
-				findings.Cant($"changes frontmatter key {key}");
+				findings.Cant($"changes frontmatter key {Shown(key)}");
 			}
 		}
 	}
@@ -793,7 +850,7 @@ public static class Tightening
 		{
 			if (!kept[index])
 			{
-				findings.Loosen($"removes line {numbers[index] + 1}: {old[numbers[index]].Trim()}");
+				findings.Loosen($"removes line {numbers[index] + 1}: {Shown(old[numbers[index]].Trim())}");
 			}
 		}
 	}
@@ -854,6 +911,15 @@ public static class Tightening
 	// Reads the lines as one YAML document, or reports the first line it doesn't read and answers null.
 	private static YamlNode? ReadYaml(string[] lines, int offset, Findings findings)
 	{
+		// GitHub's parser also ends a line at a lone carriage return, a next line, or a line or paragraph separator,
+		// wherever it stands: in a comment or a block scalar too, which would end there.
+		int broken = Array.FindIndex(lines, line => line.AsSpan().ContainsAny(s_otherBreaks));
+		if (broken >= 0)
+		{
+			findings.Unreadable($"line {broken + offset + 1}: {NotRead}");
+			return null;
+		}
+
 		YamlReader reader = new(lines, offset);
 		YamlNode root = reader.Read();
 		if (reader.Error is null && root.Map is null && !root.IsNothing)
@@ -1128,7 +1194,7 @@ public static class Tightening
 
 				if (mapping.Map!.Any(entry => entry.Key == key))
 				{
-					Refuse(row.Index, $"key {key} appears twice");
+					Refuse(row.Index, $"key {Shown(key)} appears twice");
 					break;
 				}
 

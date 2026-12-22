@@ -457,9 +457,14 @@ public sealed partial class Gate(
 		CommandResult blob = await GitAsync(
 				worktree, ["--no-replace-objects", "cat-file", "blob", $"{commit}:{path}"], cancellationToken)
 			.ConfigureAwait(false);
-		return blob.ExitCode == 0
-			? (blob.Output, null)
-			: (null, blob.Error.Trim() is { Length: > 0 } error ? error : $"git exited with {blob.ExitCode}");
+		if (blob.ExitCode == 0)
+		{
+			return (blob.Output, null);
+		}
+
+		// Git's error can quote the path, which the branch named: it's shown as the check's other reasons are.
+		string error = blob.Error.Trim();
+		return (null, error.Length > 0 ? Tightening.Shown(error) : $"git exited with {blob.ExitCode}");
 	}
 
 	private async Task<Outcome<TestBaseline>> CountMainAsync(CancellationToken cancellationToken)
