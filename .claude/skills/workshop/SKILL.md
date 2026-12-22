@@ -35,9 +35,14 @@ The request: $ARGUMENTS
 - Up to `concurrency` jobs (`factory/config.json`) are active at once. Run their agents side by side, spawning each
   job's next agent in the same turn. Run the scripts one at a time, and take one job at a time through step 7.4, so
   only one is merging: another job that reaches step 7.4 waits there until the first's step 7.4 is done.
-- Step 7.4's waits run in the background (Bash with `run_in_background`), and only ever call `gh`, never a script.
-  Claude Code tells you when one exits. Meanwhile keep working the other jobs up to their own step 7.4. Don't end the
-  run while a wait is running: with nothing else to do, wait for it to exit.
+- Background waits (Bash with `run_in_background`) never call a script: step 7.4's waits call only `gh`, and the idle
+  wait only `sleep`. Claude Code tells you when one exits. Meanwhile keep working the other jobs up to their own step
+  7.4. Don't end the run while one of step 7.4's waits is running: with nothing else to do, wait for it to exit.
+- An idle run checks on its jobs every 10 minutes, since nothing else tells it that an agent was lost or a slot freed.
+  When the run has nothing to do but wait on agents or a person, start `sleep 600` in the background, one at a time.
+  The command is only that: it calls no script. When it exits, run `job.cs list`, restarting each job it marks
+  `stalled?` as step 1.1 says, then do step 1.4. Start it again while the run still only waits. It doesn't apply with
+  no job left to work: step 1.4 ends the run then, without waiting for a sleep still running.
 - Where a job's steps say to stop, that job stops and the others carry on. "Stop and tell the person" stops the run.
   Either way, a run that waits on a person asks them, as [Ask the person](#ask-the-person) says: a comment on GitHub
   or a one-line status isn't enough.
@@ -172,7 +177,10 @@ one, as before.
    prints `MERGED <n> PR <pr>` for each. Then `job.cs list`, which prints each job's track. Resume every job at Intake,
    Spec, Build, Gate, Review or Approve at its stage (below), following [What changes for a manual
    job](#what-changes-for-a-manual-job) for a manual one. A manual job at Build waits on its person: skip it, as an
-   escalated one; it stays active too.
+   escalated one; it stays active too, and it isn't restarted. For each job `job.cs list` marks `stalled?`, start its
+   Stage's agent again, for the same Round, as its stage's step says, without moving the job. Its agent stopped before
+   it reported. Its commits stay, and only the report is redone. Report the restart in one line, such as `#42 Build
+   stalled: started its builder again, Round 2`.
 2. A job at NeedsInfo: read its issue's comments (`gh api repos/{owner}/{repo}/issues/<n>/comments`). When a trusted
    one is newer than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author
    answered"`. A newer comment from anyone else doesn't resume it.
@@ -182,6 +190,8 @@ one, as before.
    issue blocks). Its message also names each queued issue that already has a job, which `next` never picks up again.
    An issue that names protected paths isn't skipped: intake judges it.
    Whenever a script prints a `NEXT:` line, do step 1.4 before anything else.
+   Whenever you wake, when an agent answers or a background wait exits, do step 1.4 before anything else, then carry on
+   with what woke you.
    With no job left to work, end the run: say that the queue is drained, which issues are still blocked or already have
    a job, or which escalated jobs are the active ones.
 
