@@ -22,9 +22,9 @@ namespace Workshop.Gates;
 ///   only lines further from the job's hunks keeps the id. The diff is against the <c>main</c> commit it's given, never
 ///   a name the worktree resolves. Sandboxed commands can write the worktree's <c>.git</c>, and git rehashes only the
 ///   commits a command names, so nothing is read there: each read fetches <c>main</c> and the head into a new bare
-///   repository in a temporary folder of its own, with <c>transfer.fsckObjects=true</c>, so every object is checked
-///   against its id on the way in, reads the diffs and the modes from that, and removes it. A fetch that fails fails
-///   the read. The commits and their parents are read as git stores them: no replace ref, commit-graph or shallow file
+///   repository in a temporary folder of its own, with <c>transfer.fsckObjects=true</c> and
+///   <c>fetch.fsckObjects=true</c>, so every object is checked against its id on the way in, reads the diffs and the
+///   modes from that, and removes it as well as it can. A fetch that fails fails the read. The commits and their parents are read as git stores them: no replace ref, commit-graph or shallow file
 ///   is asked, and a <c>.git</c> that holds grafts, before the reads or after them, is refused.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
@@ -104,21 +104,32 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		return folder;
 	}
 
+	// As well as it can: a file another process holds or a folder made read-only stays behind, as a killed process's
+	// folder does, and never replaces what the read answered or the exception that stopped it.
 	private static void RemoveCheckedFolder(string folder)
 	{
-		DirectoryInfo checkedFolder = new(folder);
-		if (!checkedFolder.Exists)
+		try
 		{
-			return;
-		}
+			DirectoryInfo checkedFolder = new(folder);
+			if (!checkedFolder.Exists)
+			{
+				return;
+			}
 
-		// git stores its objects read-only, which stops a delete on Windows.
-		foreach (FileInfo file in checkedFolder.EnumerateFiles("*", SearchOption.AllDirectories))
+			// git stores its objects read-only, which stops a delete on Windows.
+			foreach (FileInfo file in checkedFolder.EnumerateFiles("*", SearchOption.AllDirectories))
+			{
+				file.Attributes = FileAttributes.Normal;
+			}
+
+			checkedFolder.Delete(recursive: true);
+		}
+		catch (IOException)
 		{
-			file.Attributes = FileAttributes.Normal;
 		}
-
-		checkedFolder.Delete(recursive: true);
+		catch (UnauthorizedAccessException)
+		{
+		}
 	}
 
 	// The id, read from a bare repository made in the folder: main and the head are fetched into it from the
@@ -139,9 +150,13 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		// rewritten under another's id, which a walk in the worktree would believe, never gets here: the fetch fails
 		// instead. A worktree whose shallow file cuts the history gets its ref turned down, and the diff then fails.
 		// The full path, since the fetch runs in the folder, and the whole history, since the merge base is in it.
+		// git asks fetch.fsckObjects first and transfer.fsckObjects only when that's unset, so both are set here: the
+		// command line wins over the person's and the system's config, where a fetch.fsckObjects=false would otherwise
+		// turn the check off.
 		CommandResult fetched = await git.RunAsync(
-			[.. AsStored, "-C", folder, "-c", "transfer.fsckObjects=true", "fetch", "--no-tags", "--quiet", "--",
-				Path.GetFullPath(worktree), $"{main}:{CheckedMain}", $"{head}:{CheckedHead}"],
+			[.. AsStored, "-C", folder, "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "fetch",
+				"--no-tags", "--quiet", "--", Path.GetFullPath(worktree), $"{main}:{CheckedMain}",
+				$"{head}:{CheckedHead}"],
 			cancellationToken).ConfigureAwait(false);
 		if (fetched.ExitCode != 0)
 		{

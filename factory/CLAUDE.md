@@ -96,8 +96,10 @@
   never the name `origin/main`, which a branch's own tests can move; the Gate passes the commit its origin check
   verified. Sandboxed commands can write the worktree's `.git`, and git rehashes only the commits a command names, so
   the patch isn't read there: each read makes a new bare repository in a temporary folder only its user can open,
-  fills it by fetching `<main>` and the head from the worktree with `transfer.fsckObjects=true`, so each object is
-  hashed and checked on the way in, reads the diffs and the modes from it, and removes it afterwards. A fetch that
+  fills it by fetching `<main>` and the head from the worktree with `transfer.fsckObjects=true` and
+  `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
+  each object is hashed and checked on the way in, reads the diffs and the modes from it, and removes it afterwards,
+  leaving behind one it can't remove without changing the read's answer. A fetch that
   fails fails the read with `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before
   the reads and again after them. A sandboxed agent can write `$TMPDIR` too, so that folder is user-only, not
   agent-proof, and one grafts file written and removed between the two looks isn't caught. The move fails, leaving the
