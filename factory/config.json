@@ -153,5 +153,9 @@
 	},
 	"queue": {
 		"requireMilestone": true
+	},
+	"stall": {
+		"marginPercent": 20,
+		"floorMinutes": 5
 	}
 }

@@ -105,7 +105,9 @@ jobs:
       # listed body it takes only the code spans under a level-2 heading that names Files or Change, since a body
       # names other files for other reasons, or every code span of a body with no such heading. Of those only the
       # files of this checkout get through, and of a title one line. A listing that fails leaves a note in the
-      # list's place, and triage goes on.
+      # list's place, and triage goes on. It checks at most 100 distinct authors, one call each, and past that
+      # leaves the note without asking about any: issues opened from many accounts can't use up the token's rate
+      # limit or the job's time.
       - name: List the open issues
         id: open-issues
         if: steps.key.outputs.set == 'true'
@@ -133,6 +135,12 @@ jobs:
             | unique[]
           ' <<<"$issues")"; then
             unread "GitHub's answer wasn't the JSON expected"
+          fi
+          # Each author costs one call, so past 100 of them none is asked about. grep counts the lines that hold a
+          # login, and exits 1 when there's none.
+          count="$(grep -c . <<<"$authors" || true)"
+          if ((count > 100)); then
+            unread "more than 100 authors to check"
           fi
           # Only admin and write count. An account GitHub doesn't know as a user is a 404, which reads as no
           # permission, and so does any answer but those two. Any other failure leaves the note: no issue is listed

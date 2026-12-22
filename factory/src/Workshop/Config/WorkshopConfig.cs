@@ -39,6 +39,10 @@ namespace Workshop.Config;
 ///   against; <c>apply.sh</c> writes it from the origin. Left out, the Gate refuses every job.
 /// </param>
 /// <param name="Queue">How <c>job.cs next</c> picks an issue; left out, <see cref="QueueSettings.Default" />.</param>
+/// <param name="Stall">
+///   How long a job may sit at Intake, Spec or Build before <c>job.cs list</c> marks it stalled; left out,
+///   <see cref="StallSettings.Default" />.
+/// </param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
@@ -52,12 +56,18 @@ public sealed record WorkshopConfig(
 	IReadOnlyList<string>? UiPaths = null,
 	CiSettings? Ci = null,
 	string? Repository = null,
-	QueueSettings? Queue = null)
+	QueueSettings? Queue = null,
+	StallSettings? Stall = null)
 {
 	/// <summary>
 	///   The queue's settings: <see cref="Queue" />, or <see cref="QueueSettings.Default" /> when it's left out.
 	/// </summary>
 	public QueueSettings QueueRules => Queue ?? QueueSettings.Default;
+
+	/// <summary>
+	///   The stall check's settings: <see cref="Stall" />, or <see cref="StallSettings.Default" /> when it's left out.
+	/// </summary>
+	public StallSettings StallRules => Stall ?? StallSettings.Default;
 
 	/// <summary>The port the dashboard serves on when <c>dashboard</c> sets none.</summary>
 	public const int DefaultDashboardPort = 5090;
@@ -158,6 +168,16 @@ public sealed record WorkshopConfig(
 		if (config.Gate is not null && config.Gate.MaxLineWidth < 0)
 		{
 			return "gate.maxLineWidth must be 0 (off) or more";
+		}
+
+		if (config.Stall is { MarginPercent: < 0 })
+		{
+			return "stall.marginPercent must be 0 or more";
+		}
+
+		if (config.Stall is { FloorMinutes: < 0 })
+		{
+			return "stall.floorMinutes must be 0 or more";
 		}
 
 		if (config.Gate?.CodeFolders is { } code && !AreFolders(code))
@@ -273,4 +293,16 @@ public sealed record WorkshopConfig(
 				+ "joined by hyphens, the control that opens it as a regular expression, and a width from "
 				+ $"{OpenState.MinWidth} to {OpenState.MaxWidth}; no two entries name the same route and state";
 	}
+}
+
+/// <summary>
+///   How long a job may sit at Intake, Spec or Build before <c>job.cs list</c> marks it stalled: the Stage's longest
+///   finished run, plus <paramref name="MarginPercent" /> percent of it, never under <paramref name="FloorMinutes" />.
+/// </summary>
+/// <param name="MarginPercent">The percent added to the longest finished run.</param>
+/// <param name="FloorMinutes">The shortest limit, in minutes, and a Stage's limit before any run finished.</param>
+public sealed record StallSettings(int MarginPercent = 20, int FloorMinutes = 5)
+{
+	/// <summary>Gets the settings used when <c>stall</c> is left out.</summary>
+	public static StallSettings Default { get; } = new();
 }
