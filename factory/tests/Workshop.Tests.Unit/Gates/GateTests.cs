@@ -1926,6 +1926,24 @@ public sealed class GateTests : IDisposable
 		Folder.ReadGate().Value!.Passed.Should().BeTrue();
 	}
 
+	// Git's error can quote the branch's own path, so it's shown on one line as the check's other reasons are.
+	[Fact]
+	public async Task GateJobAsync_TighteningReadFailsOverSeveralLines_ReportsGitsErrorOnOneLine()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(128, string.Empty, "fatal: bad\u001b[2J object\nhint: try again\n"));
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(".github/workflows/ci.yml", "cantJudge", ["fatal: bad [2J object hint: try again"])]);
+	}
+
 	// Without a commit, git would read ":<path>" from the index, which is no side of the branch.
 	[Fact]
 	public async Task GateJobAsync_TighteningWithNoMergeBase_ReportsCantJudgeWithoutAskingGit()

@@ -1237,6 +1237,24 @@ public sealed class WorkshopSkillTests
 			.And.Contain("When `gate.json` lists `humanPaths`, say that the go-ahead is also their word to merge");
 	}
 
+	// A reason quotes text the branch wrote, so in the issue's comment it goes in a code span, where it's only text.
+	[Fact]
+	public void Body_Review_HeldSummaryPutsEachTighteningReasonInACodeSpan()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string held = SkillText.Between(
+			skill, "8. When `gate.json` has `held`", "9. Otherwise `job.cs move <n> approve`");
+
+		// Assert
+		held.Should().Contain(
+			"Write each reason in that comment as a code span, fenced with one backtick more than its longest run of "
+			+ "them, so an `@name` or a `#12` in it pings nobody and links nothing: a reason quotes the branch's own "
+			+ "text.");
+	}
+
 	[Fact]
 	public void Docs_ProtectedPaths_DescribeTheTighteningCheckAsAdvisory()
 	{

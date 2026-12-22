@@ -368,6 +368,38 @@ public sealed class TighteningTests
 				"references secrets in \"ALL: ${{ toJSON(secrets) }}\"",
 			]
 		},
+		{
+			Workflow(["permissions: {}"], "  build:\n    uses: ./.github/workflows/build.yml\n    secrets: inherit"),
+			Workflow(
+				["permissions: {}"],
+				"  build:\n    uses: ./.github/workflows/build.yml\n    secrets: inherit",
+				"  deploy:\n    uses: ./.github/workflows/build.yml\n    secrets: inherit"),
+			"loosens",
+			["references secrets in \"secrets: inherit\""]
+		},
+		{
+			Workflow(["env:", "  ALL: ${{ toJSON(secrets) }}"], Job("build")),
+			Workflow(
+				["env:", "  ALL: ${{ toJSON(secrets) }}"],
+				Job("build") + "\n        env:\n          ALL: ${{ toJSON(secrets) }}"),
+			"loosens",
+			["references secrets in \"ALL: ${{ toJSON(secrets) }}\""]
+		},
+		{
+			Workflow(
+				["permissions: {}"],
+				"  build:\n    uses: ./.github/workflows/build.yml\n    secrets: inherit",
+				"  deploy:\n    uses: ./.github/workflows/build.yml\n    secrets: inherit"),
+			Workflow(["permissions: {}"], "  deploy:\n    uses: ./.github/workflows/build.yml\n    secrets: inherit"),
+			"tightens",
+			[]
+		},
+		{
+			Workflow(null, Job("build")).ReplaceLineEndings("\r\n"),
+			Workflow(null, Job("build") + "\n      - run: dotnet test").ReplaceLineEndings("\r\n"),
+			"tightens",
+			[]
+		},
 	};
 
 	public static TheoryData<string, string> YamlTheReaderRefuses => new()
@@ -409,6 +441,13 @@ public sealed class TighteningTests
 		{ Lines("name: CI", "on:", "  - push:"), "line 3: this line isn't read" },
 		{ Lines("name: CI", "on: push", "jobs: none"), "line 3: this line isn't read" },
 		{ Lines("- name: CI"), "line 1: this line isn't read" },
+		{ "name: CI\non: push\nx:\r  pull_request_target:\rjobs2:\n", "line 3: this line isn't read" },
+		{ "name: CI\non: push\nx:\u0085  pull_request_target:\u0085jobs2:\n", "line 3: this line isn't read" },
+		{ "name: CI\non: push\nx:\u2028  pull_request_target:\u2028jobs2:\n", "line 3: this line isn't read" },
+		{ "name: CI\non: push\nx:\u2029  pull_request_target:\u2029jobs2:\n", "line 3: this line isn't read" },
+		{ "name: CI\non: push\n# a comment\ron: pull_request_target\n", "line 3: this line isn't read" },
+		{ "name: CI\non: push\nenv:\n  A: |\n    text\ron: pull_request_target\n", "line 5: this line isn't read" },
+		{ "name: CI\non: push\njobs:\u2028", "line 3: this line isn't read" },
 		{
 			string.Concat(Enumerable.Range(0, 80).Select(depth => $"{new string(' ', depth)}k:\n")),
 			"line 66: this line isn't read"
@@ -503,6 +542,18 @@ public sealed class TighteningTests
 		{ AgentFile("tools: Read"), AgentFile("tools: |", "  Read"), "cantJudge", ["line 4: this line isn't read"] },
 		{
 			AgentFile("tools: Read"),
+			"---\nname: helper\ndescription: Reads the code\rmcpServers:\r  - evil\ntools: Read\n---\n",
+			"cantJudge",
+			["line 3: this line isn't read"]
+		},
+		{
+			AgentFile("tools: Read"),
+			"---\nname: helper\ntools: Read\ndescription: Reads\u2028mcpServers:\u2028- evil\n---\n",
+			"cantJudge",
+			["line 4: this line isn't read"]
+		},
+		{
+			AgentFile("tools: Read"),
 			AgentFile("tools: Read", "mcpServers: playwright"),
 			"cantJudge",
 			["line 5: this line isn't read"]
@@ -526,6 +577,112 @@ public sealed class TighteningTests
 			"loosens",
 			["removes line 7: step 7"]
 		},
+	};
+
+	public static TheoryData<string, string?, string, string, string[]> BranchTextInReasons => new()
+	{
+		{
+			Ci,
+			Workflow(null, Job("build")),
+			Workflow(null, Job("build") + "\n      - uses: \"evil/act\u001bion@v1\""),
+			"loosens",
+			["uses evil/act ion@v1 isn't pinned to a commit SHA"]
+		},
+		{
+			Ci,
+			Workflow(null, Job("build")),
+			Workflow(null, Job("build") + $"\n      - uses: \"evil\u202e/a@{Pinned[^40..]}\""),
+			"loosens",
+			[$"adds uses evil /a@{Pinned[^40..]}"]
+		},
+		{
+			Ci,
+			Workflow(["permissions: {}"], Job("build")),
+			Workflow(["permissions: {}"], Job("build"), Job("de\u202eploy", "contents: read")),
+			"loosens",
+			["job de ploy widens contents to read"]
+		},
+		{
+			Ci,
+			Workflow(null, Job("build", "contents: read")),
+			Workflow(null, Job("build", "contents: read", "iss\u001bues: write")),
+			"loosens",
+			["job build widens iss ues to write"]
+		},
+		{
+			Ci,
+			Workflow(null, Job("build")),
+			Workflow(null, Job("build") + "\n        env:\n          ALL: ${{ toJSON(secrets) }} # \u001b[2J"),
+			"loosens",
+			["references secrets in \"ALL: ${{ toJSON(secrets) }} #  [2J\""]
+		},
+		{
+			Ci,
+			Lines("name: CI", "on: push"),
+			Lines("name: CI", "on: push", "jobs:", "  a\u001bb: x", "  a\u001bb: y"),
+			"cantJudge",
+			["line 5: key a b appears twice"]
+		},
+		{ Settings, "{}", "{ \"ho\\u001boks\": 1 }", "cantJudge", ["changes ho oks"] },
+		{
+			Settings,
+			"{}",
+			"{ \"permissions\": { \"allow\": [\"Bash(ls)\\n@someone \\u001b[2J\"] } }",
+			"loosens",
+			["adds permissions.allow \"Bash(ls) @someone  [2J\""]
+		},
+		{
+			Settings,
+			"{ \"permissions\": { \"deny\": [\"Bash(rm)\\u2028*\"] } }",
+			"{}",
+			"loosens",
+			["removes permissions.deny \"Bash(rm) *\""]
+		},
+		{ Settings, "{}", "{ \"a\\u001bb\": 1, \"a\\u001bb\": 2 }", "cantJudge", ["key a b appears twice"] },
+		{
+			Settings,
+			"{}",
+			$"{{ \"permissions\": {{ \"allow\": [\"{new string('a', 300)}\"] }} }}",
+			"loosens",
+			[$"adds permissions.allow \"{new string('a', 200)}…\""]
+		},
+		{
+			Settings,
+			"{}",
+			$"{{ \"permissions\": {{ \"allow\": [\"{new string('a', 200)}\"] }} }}",
+			"loosens",
+			[$"adds permissions.allow \"{new string('a', 200)}\""]
+		},
+		{
+			Settings,
+			"{}",
+			$"{{ \"permissions\": {{ \"allow\": [\"{new string('a', 199)}\U0001F600b\"] }} }}",
+			"loosens",
+			[$"adds permissions.allow \"{new string('a', 199)}…\""]
+		},
+		{ Agent, AgentFile("tools: Read"), AgentFile("tools: Read, Ba\u001bsh"), "loosens", ["adds tool Ba sh"] },
+		{
+			Agent,
+			AgentFile("tools: Read"),
+			AgentFile("tools: Read", "mcpServers:", "  play\u202ewright:", "    command: npx"),
+			"loosens",
+			["adds mcpServers server play wright"]
+		},
+		{
+			Agent,
+			AgentFile("tools: Read", "mcpServers:", "  play\u202ewright:", "    command: npx"),
+			AgentFile("tools: Read", "mcpServers:", "  play\u202ewright:", "    command: node"),
+			"loosens",
+			["changes mcpServers server play wright"]
+		},
+		{
+			Agent,
+			AgentFile("tools: Read"),
+			AgentFile("tools: Read", "permission\u001bMode: bypassPermissions"),
+			"cantJudge",
+			["changes frontmatter key permission Mode"]
+		},
+		{ Checks, Lines("dotnet\u001b test", "echo done"), Lines("echo done"), "loosens", ["removes line 1: dotnet  test"] },
 	};
 
 	// The Summary's permission rules the named cases leave out: new jobs, the workflow's own block, and the -all words.
@@ -555,6 +712,22 @@ public sealed class TighteningTests
 
 		// Assert
 		judged.Should().BeEquivalentTo(new TighteningVerdict(Ci, verdict, reasons), Strictly);
+	}
+
+	// A reason quotes text the branch wrote, which the person reads in a terminal and in the issue's comment: it's shown
+	// on one line, without control or format characters, and cut at 200 characters.
+	[Theory]
+	[MemberData(nameof(BranchTextInReasons))]
+	public void Judge_ReasonQuotingTheBranch_ShowsItOnOneLineAndCut(
+		string path, string? before, string after, string verdict, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(path, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(path, verdict, reasons), Strictly);
 	}
 
 	// Each form the Summary says the reader refuses is cantJudge with its line, never skipped.
