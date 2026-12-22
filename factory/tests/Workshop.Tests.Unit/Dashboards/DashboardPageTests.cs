@@ -650,6 +650,20 @@ public sealed class DashboardPageTests
 			.Should().BeTrue("the card's top line holds the number, PR #<n>, the track and the flag");
 	}
 
+	[Fact]
+	public void Render_CardNumber_TakesTheTextColourAtALargerSize()
+	{
+		// Arrange
+
+		// Act
+		string html = DashboardPage.Render(Repository, [], s_start, live: false);
+
+		// Assert
+		string rule = Regex.Match(Between(html, "<style>", "</style>"), @"\.card-top \.num\s*\{([^}]*)\}").Groups[1].Value;
+		rule.Should().Contain("color: var(--text)", "the card's number reads at a glance, not in the muted grey");
+		rule.Should().Contain("font-size: 0.875rem", "the card's number is a size up from the 0.75rem meta line");
+	}
+
 	// Each job finishes a minute after the one before, so the highest issue finished last.
 	private static IEnumerable<DashboardJob> FinishedJobs(int count)
 	{
