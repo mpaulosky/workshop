@@ -136,4 +136,56 @@ public sealed class RouterTests
 		// Assert
 		builder.Should().BeNull();
 	}
+
+	// A model that reviews its own spec tends to miss what it missed when writing it. The writer here runs on opus, or by
+	// an override on sonnet or haiku, so each case's model is the writer's for some job.
+	[Theory]
+	[InlineData(null, null)]
+	[InlineData("opus", "fable")]
+	[InlineData("sonnet", "opus")]
+	[InlineData("haiku", "sonnet")]
+	public void SpecReviewer_EveryKindAndRisk_DiffersFromTheSpecWriter(string? model, string? alternate)
+	{
+		// Arrange
+		ReviewRouting routing = WithSpecReview(model, alternate);
+		Triage[] triages = [.. Enum.GetValues<JobKind>()
+			.SelectMany(kind => Enum.GetValues<Risk>().Select(risk => new Triage(kind, risk, [])))];
+
+		// Act
+		Triage[] reviewedByTheirWriter = [.. triages
+			.Where(triage => Router.SpecReviewer(triage, routing) == Router.SpecWriter(triage, routing))];
+
+		// Assert
+		triages.Should().HaveCount(15);
+		reviewedByTheirWriter.Should().BeEmpty();
+	}
+
+	// A low-risk test-fix has its spec written on sonnet, a low-risk refactor on haiku, and a feature on opus. Only the
+	// refactor tells the built-in model from its alternate: the other two writers each run on one of them.
+	[Theory]
+	[InlineData(JobKind.Feature, "opus", "fable", "fable")]
+	[InlineData(JobKind.TestFix, "opus", "fable", "opus")]
+	[InlineData(JobKind.TestFix, "sonnet", "haiku", "haiku")]
+	[InlineData(JobKind.Feature, null, null, "sonnet")]
+	[InlineData(JobKind.TestFix, null, null, "opus")]
+	[InlineData(JobKind.Refactor, null, null, "sonnet")]
+	public void SpecReviewer_ModelAndSpecWriter_TakesTheModelOrTheAlternate(
+		JobKind kind, string? model, string? alternate, string expected)
+	{
+		// Arrange
+		Triage triage = new(kind, Risk.Low, []);
+
+		// Act
+		string specReviewer = Router.SpecReviewer(triage, WithSpecReview(model, alternate));
+
+		// Assert
+		specReviewer.Should().Be(expected);
+	}
+
+	private static ReviewRouting WithSpecReview(string? model, string? alternate)
+	{
+		return model is null || alternate is null
+			? Routing
+			: Routing with { SpecReview = new SpecReviewRouting(model, alternate) };
+	}
 }

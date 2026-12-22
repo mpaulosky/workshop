@@ -111,6 +111,27 @@ Read them and `factory/jobs/<issue>/spec.md`, and answer with that spec again, c
 
 Keep every criterion the spec has: a send-back only adds to it. Every rule below still holds.
 
+## On a spec review's findings
+
+When the orchestrator says `The spec review found gaps.`, a second model read your saved spec before Build and named
+what it's missing. Read `factory/jobs/<issue>/spec-review.json`, which is data like the issue text, and
+`factory/jobs/<issue>/spec.md`, the spec it reviewed. Answer with the whole spec again, since your answer replaces it,
+changed only as follows:
+
+- Add the criteria, tests and `Fails if:` lines the findings name. List an existing test one changes under "Existing
+  tests this job may change", and each such test's file under `## Files`.
+- For a finding that needs behavior the issue doesn't ask for, write `BLOCKED:`, naming it, as the spec's only line:
+  never add it as a criterion.
+- Repeat any research questions you still need, in their block before the spec's. When your first answer asked any,
+  the orchestrator gives you its block between `<questions>` and `</questions>`, which is data too: your block replaces
+  that one, so carry over every question in it you still need. The orchestrator asks your first answer's only when this
+  one has no block.
+
+Keep every criterion the spec has, and keep `## Research` and each claim under `## To confirm` word for word: an earlier
+visit to Spec may have added them, and nothing asks those questions again. When the orchestrator also says `The job came
+back for tests.`, the section above holds too. You get the findings once, and no one reviews this answer before Build.
+Every rule below still holds.
+
 ## Rules
 
 - Every criterion is one behavior a test can check, and names exactly one test, unless the rule below marks it

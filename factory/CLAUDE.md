@@ -52,15 +52,18 @@
 - `Pipeline` (`factory/src/Workshop/Jobs/`) makes every decision behind `job.cs` (start, move, queue, next, merge,
   sync) and answers with an `Outcome` and its stable code; `JobCli` only parses the arguments and prints. Test the rules
   through `Pipeline`, and only parsing and output through `JobCli`.
-- `job.cs answer <issue> <role>` saves an agent's answer, read on stdin, as `intake.json`, `approval.json` or
-  `review-<reviewer>.json` (`AgentAnswer`): its last fenced `json` block, or its one JSON object when it has no fence,
-  refused unless it names the issue and role and has the fields the role needs, a reviewer's `critical` and `warning`
-  findings each with a `specForbidsFix` and a `needsSpec` of `true` or `false`. An approver's answer is refused with
-  `Answer.MalformedApproval` when its `needsSpec` isn't `true` or `false`, or is `true` on a decision other than
-  `changes`; left out, it reads as `false`. A reviewer's answer is also refused with `Answer.MalformedFinding`, naming
-  the finding by its place, when a finding's `instances` isn't a list of text or its `repeats` isn't a Round before the
-  job's current one (`null` reads as none). A new intake answer moves the old `intake.json` to `intake-<k>.json`. It
-  writes the agent's text as it is, so the readers in `JobFolder` see what the agent wrote.
+- `job.cs answer <issue> <role>` saves an agent's answer, read on stdin, as `intake.json`, `spec-review.json`,
+  `approval.json` or `review-<reviewer>.json` (`AgentAnswer`): its last fenced `json` block, or its one JSON object when
+  it has no fence, refused unless it names the issue and role and has the fields the role needs, a reviewer's `critical`
+  and `warning` findings each with a `specForbidsFix` and a `needsSpec` of `true` or `false`. An approver's answer is
+  refused with `Answer.MalformedApproval` when its `needsSpec` isn't `true` or `false`, or is `true` on a decision
+  other than `changes`; left out, it reads as `false`. A reviewer's answer is also refused with
+  `Answer.MalformedFinding`, naming the finding by its place, when a finding's `instances` isn't a list of text or its
+  `repeats` isn't a Round before the job's current one (`null` reads as none). The spec review (`spec-review`) names its
+  role in `role`, not `reviewer`, and needs only a `verdict` of `pass` or `changes` and a `findings` list of objects.
+  Its verdict must agree with its findings: `pass` with any finding, or `changes` with none, is refused with
+  `Answer.MissingField`, which a reviewer's answer isn't. A new intake answer moves the old `intake.json` to
+  `intake-<k>.json`. It writes the agent's text as it is, so the readers in `JobFolder` see what the agent wrote.
 - `job.cs research <issue>` checks the questions a job's spec-writer asks the researcher, read on stdin as one JSON
   object (`{ "questions": [ { "package", "version", "question" } ] }`), and saves them as `research-questions.json`
   in the job's folder, printing `SAVED research-questions.json`. It goes through `Pipeline.SaveResearch`, which
@@ -412,10 +415,11 @@
   (`--setup-github` adds `--fix`).
 - `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` and writes `route.json`: the spec-writer's model
   (`specWriter`, from `routing.spec` in `factory/config.json`, the first override matching the kind and risk or else the
-  default), the builder's (`builder`, from `routing.builder` by risk, left out with no `routing.builder`) and the
-  reviewers with theirs. Once `gate.json` exists, a protected path the branch changed or a `humanPaths` file it touched
-  adds the security reviewer, and a `uiPaths` file adds the UX and UI reviewers, so `/workshop` runs it again at
-  Review. `Router` makes every choice; `RouteCli`
+  default), the spec reviewer's (`specReviewer`, from `routing.specReview`: its `model`, or its `alternate` when `model`
+  is the spec-writer's; `sonnet` and `opus` when it's left out), the builder's (`builder`, from `routing.builder` by
+  risk, left out with no `routing.builder`) and the reviewers with theirs. Once `gate.json` exists, a protected path the
+  branch changed or a `humanPaths` file it touched adds the security reviewer, and a `uiPaths` file adds the UX and UI
+  reviewers, so `/workshop` runs it again at Review. `Router` makes every choice; `RouteCli`
   refuses an intake without all three with `Route.BadIntake`.
 - The engine (`factory/src`, `factory/tests/Workshop.Tests.Unit`, `factory/bin`) is meant to be the same bytes in every
   repository that runs the Workshop: what differs between them goes in `factory/config.json`, and its files carry the

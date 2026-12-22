@@ -31,6 +31,9 @@ public static partial class AgentAnswer
 	private const string MalformedFinding = "Answer.MalformedFinding";
 	private const string MalformedApproval = "Answer.MalformedApproval";
 
+	// The agent that reads the spec before Build, named apart from the reviewers of the diff: it names itself in role.
+	private const string SpecReview = "spec-review";
+
 	private static readonly string[] s_reviewers = ["code", "security", "ux", "ui"];
 
 	private static readonly JsonDocumentOptions s_noDuplicates = new() { AllowDuplicateProperties = false };
@@ -41,14 +44,16 @@ public static partial class AgentAnswer
 	/// <param name="answer">The agent's whole answer.</param>
 	/// <param name="issue">The job's issue, which the answer must name.</param>
 	/// <param name="role">
-	///   <c>intake</c>, <c>approver</c>, or a reviewer's name: <c>code</c>, <c>security</c>, <c>ux</c> or <c>ui</c>.
+	///   <c>intake</c>, <c>spec-review</c>, <c>approver</c>, or a reviewer's name: <c>code</c>, <c>security</c>,
+	///   <c>ux</c> or <c>ui</c>. A reviewer's answer names it in <c>reviewer</c>, and the spec review's in <c>role</c>.
 	/// </param>
 	/// <param name="round">
 	///   The job's current Round: a reviewer's finding may repeat only an earlier one, from 1 up to one before it.
 	/// </param>
 	/// <returns>
 	///   The file to save, or <c>Answer.UnknownRole</c>, <c>Answer.NoJson</c>, <c>Answer.Unparseable</c>,
-	///   <c>Answer.WrongIssue</c>, <c>Answer.WrongRole</c>, <c>Answer.MissingField</c> or
+	///   <c>Answer.WrongIssue</c>, <c>Answer.WrongRole</c>, <c>Answer.MissingField</c> (also for a spec review whose
+	///   verdict contradicts its findings: <c>pass</c> with any, or <c>changes</c> with none) or
 	///   <c>Answer.MalformedFinding</c>, naming the finding whose <c>instances</c> isn't a list of text or whose
 	///   <c>repeats</c> isn't an earlier Round, or <c>Answer.MalformedApproval</c>, for an approval whose
 	///   <c>needsSpec</c> isn't <c>true</c> or <c>false</c>, or is <c>true</c> on a decision other than <c>changes</c>.
@@ -58,11 +63,11 @@ public static partial class AgentAnswer
 		ArgumentNullException.ThrowIfNull(answer);
 		ArgumentNullException.ThrowIfNull(role);
 		bool reviewer = s_reviewers.Contains(role, StringComparer.Ordinal);
-		if (!reviewer && role is not ("intake" or "approver"))
+		if (!reviewer && role is not ("intake" or SpecReview or "approver"))
 		{
 			return Fail(
 				"Answer.UnknownRole",
-				$"There's no role called '{role}': intake, approver, {string.Join(", ", s_reviewers)}.");
+				$"There's no role called '{role}': intake, {SpecReview}, approver, {string.Join(", ", s_reviewers)}.");
 		}
 
 		Outcome<string> json = TakeJson(answer);
@@ -92,9 +97,15 @@ public static partial class AgentAnswer
 				return Fail("Answer.WrongRole", $"The answer doesn't name '{role}' as its reviewer.");
 			}
 
+			if (role == SpecReview && Text(root, "role") != role)
+			{
+				return Fail("Answer.WrongRole", $"The answer doesn't name '{role}' as its role.");
+			}
+
 			string? missing = role switch
 			{
 				"intake" => CheckIntake(root),
+				SpecReview => CheckSpecReview(root),
 				"approver" => CheckDecision(root, "approve", "changes", "escalate"),
 				_ => CheckReview(root),
 			};
@@ -123,6 +134,7 @@ public static partial class AgentAnswer
 		string file = role switch
 		{
 			"intake" => "intake.json",
+			SpecReview => "spec-review.json",
 			"approver" => "approval.json",
 			_ => $"review-{role}.json",
 		};
@@ -178,7 +190,7 @@ public static partial class AgentAnswer
 	}
 
 	// Each check gives what the answer lacks, or null when it has all its role needs.
-	private static string? CheckReview(JsonElement root)
+	private static string? CheckVerdict(JsonElement root)
 	{
 		if (Text(root, "verdict") is not ("pass" or "changes"))
 		{
@@ -190,13 +202,40 @@ public static partial class AgentAnswer
 			return "It has no findings list.";
 		}
 
-		foreach (JsonElement finding in findings.EnumerateArray())
-		{
-			if (finding.ValueKind != JsonValueKind.Object)
-			{
-				return "A finding isn't an object.";
-			}
+		return findings.EnumerateArray().Any(finding => finding.ValueKind != JsonValueKind.Object)
+			? "A finding isn't an object."
+			: null;
+	}
 
+	// The spec review's verdict decides whether the spec-writer runs again, so it must say what its findings say.
+	private static string? CheckSpecReview(JsonElement root)
+	{
+		string? missing = CheckVerdict(root);
+		if (missing is not null)
+		{
+			return missing;
+		}
+
+		bool passes = Text(root, "verdict") == "pass";
+		bool found = root.GetProperty("findings").GetArrayLength() > 0;
+		return (passes, found) switch
+		{
+			(true, true) => "Its verdict is pass, but it has findings: a spec review with findings is changes.",
+			(false, false) => "Its verdict is changes, but it has no findings: a spec review with none is pass.",
+			_ => null,
+		};
+	}
+
+	private static string? CheckReview(JsonElement root)
+	{
+		string? missing = CheckVerdict(root);
+		if (missing is not null)
+		{
+			return missing;
+		}
+
+		foreach (JsonElement finding in root.GetProperty("findings").EnumerateArray())
+		{
 			bool blocking = Text(finding, "severity") is string severity
 				&& (severity.Equals("critical", StringComparison.OrdinalIgnoreCase)
 					|| severity.Equals("warning", StringComparison.OrdinalIgnoreCase));
