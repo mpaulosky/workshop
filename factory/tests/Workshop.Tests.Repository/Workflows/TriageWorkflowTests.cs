@@ -93,8 +93,9 @@ public sealed partial class TriageWorkflowTests
 	// the first page without --paginate, runs the --jq filter on each page, and fails when the filter does. It
 	// appends one line to api-calls beside it for each `api` call, answered or not: the step captures those calls'
 	// output, so only that file counts them. With `collaborators` set, the listing goes wrong instead: `refused` is a
-	// 403 before any page, `cut` a 500 after the first page was printed, `object` an answer that is no list, and
-	// `bare` a first page whose entry for `owner` has no permissions.
+	// 403 before any page, `cut` a 500 after the first page was printed, `object` an answer that is no list, `bare` a
+	// first page whose entry for `owner` has no permissions, `nameless` one whose admin entry has no login, and
+	// `push-text` and `admin-text` one whose entry for `owner` has that one flag as the text "false", the other false.
 	private const string ListingGh = """
 		if [[ "${1:-}" == api ]]; then
 			# One line a call, whatever its arguments: a filter that spans lines adds none.
@@ -145,6 +146,9 @@ public sealed partial class TriageWorkflowTests
 					second=""
 					;;
 				bare) first='[{"login":"owner","role_name":"admin"}]' ;;
+				nameless) first="[$(entry owner admin true true true true true | jq -c 'del(.login)')]" ;;
+				push-text) first="[$(entry owner admin false true '"false"' true true)]" ;;
+				admin-text) first="[$(entry owner admin '"false"' true false true true)]" ;;
 			esac
 			jq -r "$filter" <<<"$first" || exit 1
 			if [[ "${collaborators:-}" == cut ]]; then
@@ -199,6 +203,15 @@ public sealed partial class TriageWorkflowTests
 
 	// The answer is a list whose entry for `owner` has no permissions.
 	private const string BareCollaboratorsGh = "collaborators=bare\n" + ListingGh;
+
+	// The answer is a list whose one entry, an admin's, has no login.
+	private const string NamelessCollaboratorsGh = "collaborators=nameless\n" + ListingGh;
+
+	// The entry for `owner` has `push` as the text "false", which jq takes for true, and `admin` false.
+	private const string PushTextCollaboratorsGh = "collaborators=push-text\n" + ListingGh;
+
+	// The entry for `owner` has `admin` as the text "false", and `push` false.
+	private const string AdminTextCollaboratorsGh = "collaborators=admin-text\n" + ListingGh;
 
 	[Fact]
 	public void Workflow_Trigger_IsOnlyAnOpenedIssue()
@@ -492,6 +505,9 @@ public sealed partial class TriageWorkflowTests
 	[InlineData(CutCollaboratorsGh, "gh failed")]
 	[InlineData(ObjectCollaboratorsGh, "gh failed")]
 	[InlineData(BareCollaboratorsGh, "gh failed")]
+	[InlineData(NamelessCollaboratorsGh, "gh failed")]
+	[InlineData(PushTextCollaboratorsGh, "gh failed")]
+	[InlineData(AdminTextCollaboratorsGh, "gh failed")]
 	public async Task Workflow_OpenIssuesStepWhenTheListingFails_WritesOnlyTheNoteAndSucceeds(string gh, string reason)
 	{
 		// Arrange
