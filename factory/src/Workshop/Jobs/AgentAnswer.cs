@@ -197,6 +197,13 @@ public static partial class AgentAnswer
 			{
 				return "A critical or warning finding has no specForbidsFix of true or false.";
 			}
+
+			// A fix that needs a criterion or test the spec doesn't name sends the job back to Spec, not Build.
+			if (blocking && !(finding.TryGetProperty("needsSpec", out JsonElement needs)
+				&& needs.ValueKind is JsonValueKind.True or JsonValueKind.False))
+			{
+				return "A critical or warning finding has no needsSpec of true or false.";
+			}
 		}
 
 		return null;

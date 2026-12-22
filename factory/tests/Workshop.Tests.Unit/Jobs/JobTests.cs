@@ -320,6 +320,25 @@ public class JobTests
 		job.GoAhead.Should().BeNull();
 	}
 
+	// A send-back to Spec rewrites what the job does, which the person never saw, so it ends the go-ahead as an
+	// escalation does, whether Review or the builder sent it.
+	[Theory]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Review)]
+	public void GoAhead_AfterASendBackToSpec_HasLapsed(JobStage from)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		job = job with { Stage = from };
+
+		// Act
+		job = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "spec: a case", tests: true).Value!;
+
+		// Assert
+		job.GoAhead.Should().BeNull();
+	}
+
 	[Fact]
 	public void GoAhead_GivenAgainAfterOneLapsed_IsTheNewOne()
 	{
@@ -476,13 +495,35 @@ public class JobTests
 		});
 	}
 
+	// The builder found a case that needs a test the spec doesn't name: the spec-writer adds it, and the Round goes on.
+	[Fact]
+	public void MoveTo_SpecFromBuildForTests_KeepsTheRoundAndRecordsTheSendBack()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = JobStage.Build, Round = 2 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "spec: an empty name", tests: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Spec,
+			Round = 2,
+			History = new[]
+			{
+				new JobEvent(JobStage.Build, JobStage.Spec, FixedTime.Noon, "spec: an empty name", Tests: true),
+			},
+		});
+	}
+
 	[Theory]
 	[InlineData(JobStage.Gate, JobStage.Spec)]
 	[InlineData(JobStage.Approve, JobStage.Spec)]
 	[InlineData(JobStage.Review, JobStage.Build)]
 	[InlineData(JobStage.Gate, JobStage.Build)]
 	[InlineData(JobStage.Spec, JobStage.Build)]
-	public void MoveTo_TestsOtherThanReviewBackToSpec_IsRefused(JobStage from, JobStage to)
+	public void MoveTo_TestsOtherThanReviewOrBuildBackToSpec_IsRefused(JobStage from, JobStage to)
 	{
 		// Arrange
 		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = 1 };
@@ -497,21 +538,33 @@ public class JobTests
 
 	// Send-backs for tests keep the Round, so they're capped on their own; conflicts, the Round and the first move to
 	// Spec don't count toward that cap.
+	// Review and the builder share the cap, so send-backs from either count toward it, wherever the next one comes from.
 	[Theory]
-	[InlineData(3, 0, 1, "Job.TestsExhausted")]
-	[InlineData(2, 3, 3, null)]
+	[InlineData(JobStage.Review, 3, 0, 0, 1, "Job.TestsExhausted")]
+	[InlineData(JobStage.Review, 2, 0, 3, 3, null)]
+	[InlineData(JobStage.Build, 0, 3, 0, 1, "Job.TestsExhausted")]
+	[InlineData(JobStage.Build, 2, 1, 0, 2, "Job.TestsExhausted")]
+	[InlineData(JobStage.Review, 1, 2, 0, 2, "Job.TestsExhausted")]
+	[InlineData(JobStage.Build, 1, 1, 3, 2, null)]
 	public void MoveTo_TestsAfterAsManySendBacksForTestsAsRounds_IsRefusedSoAPersonIsAsked(
-		int sendBacks, int conflicts, int round, string? expectedError)
+		JobStage from, int fromReview, int fromBuild, int conflicts, int round, string? expectedError)
 	{
 		// Arrange
 		JobEvent accepted = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted");
-		JobEvent sentBack = new(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		JobEvent reviewSentBack = new(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		JobEvent buildSentBack = new(JobStage.Build, JobStage.Spec, FixedTime.Noon, "spec: a case", Tests: true);
 		JobEvent conflict = new(JobStage.Gate, JobStage.Build, FixedTime.Noon, "conflicts with main", Conflict: true);
 		Job job = Job.Start(42, "Add User search") with
 		{
-			Stage = JobStage.Review,
+			Stage = from,
 			Round = round,
-			History = [accepted, .. Enumerable.Repeat(sentBack, sendBacks), .. Enumerable.Repeat(conflict, conflicts)],
+			History =
+			[
+				accepted,
+				.. Enumerable.Repeat(reviewSentBack, fromReview),
+				.. Enumerable.Repeat(buildSentBack, fromBuild),
+				.. Enumerable.Repeat(conflict, conflicts),
+			],
 		};
 
 		// Act

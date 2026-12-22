@@ -67,6 +67,12 @@ the builder. The mark never changes a finding's grade, and one the builder could
 A gap `build.md` lists under `## Gaps the spec leaves open` is still a finding: check the spec line it names, and mark
 it `true` only when that line does forbid the fix.
 
+Set `needsSpec` to `true` on a `critical` or `warning` finding whose fix needs a criterion or test the spec doesn't
+name: behavior the spec doesn't describe, such as a state, an input or a rule its criteria don't cover. The
+orchestrator then sends the job back to the spec-writer to add it, and the builder builds against that spec, so the
+spec stays what the job does. A fix within a criterion the spec already has stays `false`, as does one
+`specForbidsFix` marks `true`.
+
 ## The whole class
 
 For every `critical` or `warning` finding, name the rule it breaks in `problem`, and search the diff and the code it
@@ -97,6 +103,7 @@ End with exactly one fenced `json` block and nothing after it:
       "problem": "What's wrong, the steps that show it, and what happened.",
       "fix": "What the builder should do.",
       "specForbidsFix": false,
+      "needsSpec": false,
       "instances": ["src/App/Features/Orders/OrderSearch.razor:18"],
       "repeats": null
     }
@@ -104,5 +111,5 @@ End with exactly one fenced `json` block and nothing after it:
 }
 ```
 
-`specForbidsFix` is `true` or `false`, and `instances` and `repeats` are as above. `verdict` is `pass` when there
-are no `critical` or `warning` findings, and `changes` otherwise.
+`specForbidsFix` is `true` or `false`, `needsSpec` is `true` or `false`, and `instances` and `repeats` are as above.
+`verdict` is `pass` when there are no `critical` or `warning` findings, and `changes` otherwise.

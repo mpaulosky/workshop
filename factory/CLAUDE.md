@@ -48,7 +48,8 @@
   through `Pipeline`, and only parsing and output through `JobCli`.
 - `job.cs answer <issue> <role>` saves an agent's answer, read on stdin, as `intake.json`, `approval.json` or
   `review-<reviewer>.json` (`AgentAnswer`): its last fenced `json` block, or its one JSON object when it has no fence,
-  refused unless it names the issue and role and has the fields the role needs. A reviewer's answer is also refused
+  refused unless it names the issue and role and has the fields the role needs, a reviewer's `critical` and `warning`
+  findings each with a `specForbidsFix` and a `needsSpec` of `true` or `false`. A reviewer's answer is also refused
   with `Answer.MalformedFinding`, naming the finding by its place, when a finding's `instances` isn't a list of text or
   its `repeats` isn't a Round before the job's current one (`null` reads as none). A new intake answer moves the old
   `intake.json` to `intake-<k>.json`. It writes the agent's text as it is, so the readers in `JobFolder` see what the
@@ -97,29 +98,29 @@
   read makes it 0: no slot is reported and no `NEXT:` line prints, and the merge never fails or throws for that.
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
-  or refuses with `Job.NoGoAhead`. It holds until the job escalates again (`Job.GoAhead`), and the board's card shows
-  "merge when green" meanwhile. Only the move from Escalated to Approve takes one, and only with a full commit as its
-  head. A review since the go-ahead that doesn't pass, or can't be read, ends it with `Job.GoAheadLapsed`. On a
-  Workshop job whose `gate.json` lists `protectedChanged`, the move also records `JobEvent.ProtectedPatch`, the
-  `git patch-id --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with `-U3` and with `-U10`, joined
-  with a hash of those files' modes and paths at the head (`IProtectedPatch`, `GitProtectedPatch`). A patch-id ignores
-  line numbers but hashes the context lines, so the `-U10` one ties each hunk to the 10 lines on each side of it.
-  `<main>` is the commit `IOriginCheck` reads from GitHub (`GitHubOriginCheck`, built in `job.cs` as in `gate.cs`),
-  never the name `origin/main`, which a branch's own tests can move; the Gate passes the commit its origin check
-  verified. Sandboxed commands can write the worktree's `.git`, and git rehashes only the commits a command names, so
-  the patch isn't read there: each read makes a new bare repository in a temporary folder only its user can open,
-  fills it by fetching `<main>` and the head from the worktree with `transfer.fsckObjects=true` and
-  `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
+  or refuses with `Job.NoGoAhead`. It holds until the job escalates again or goes back to Spec for tests
+  (`Job.GoAhead`), and the board's card shows "merge when green" meanwhile. Only the move from Escalated to Approve
+  takes one, and only with a full commit as its head. A review since the go-ahead that doesn't pass, or can't be read,
+  ends it with `Job.GoAheadLapsed`. On a Workshop job whose `gate.json` lists `protectedChanged`, the move also records
+  `JobEvent.ProtectedPatch`, the `git patch-id --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with
+  `-U3` and with `-U10`, joined with a hash of those files' modes and paths at the head (`IProtectedPatch`,
+  `GitProtectedPatch`). A patch-id ignores line numbers but hashes the context lines, so the `-U10` one ties each hunk
+  to the 10 lines on each side of it. `<main>` is the commit `IOriginCheck` reads from GitHub (`GitHubOriginCheck`,
+  built in `job.cs` as in `gate.cs`), never the name `origin/main`, which a branch's own tests can move; the Gate passes
+  the commit its origin check verified. Sandboxed commands can write the worktree's `.git`, and git rehashes only the
+  commits a command names, so the patch isn't read there: each read makes a new bare repository in a temporary folder
+  only its user can open, fills it by fetching `<main>` and the head from the worktree with `transfer.fsckObjects=true`
+  and `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
   each object is hashed and checked on the way in, reads the diffs and the modes from it, and removes it afterwards,
-  leaving behind one it can't remove without changing the read's answer. A fetch that
-  fails fails the read with `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before
-  the reads and again after them. A sandboxed agent can write `$TMPDIR` too, so that folder is user-only, not
-  agent-proof, and one grafts file written and removed between the two looks isn't caught. The move fails, leaving the
-  job escalated, when it can't read an id or GitHub's `main` can't be verified
-  (the check's code, or `Gate.OriginUnverified` for a `Pipeline` built without a check). `go-ahead` then reads GitHub's
-  `main` afresh and that id again at the worktree's head, and one that differs or can't be read ends the go-ahead with
-  `Job.GoAheadLapsed`. So a merge of `main` that changes only other lines of a protected file keeps it, and a change
-  to the job's own protected changes, or one by `main` to them or to a line within 10 lines of them, doesn't.
+  leaving behind one it can't remove without changing the read's answer. A fetch that fails fails the read with
+  `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before the reads and again after
+  them. A sandboxed agent can write `$TMPDIR` too, so that folder is user-only, not agent-proof, and one grafts file
+  written and removed between the two looks isn't caught. The move fails, leaving the job escalated, when it can't read
+  an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline` built
+  without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and one that
+  differs or can't be read ends the go-ahead with `Job.GoAheadLapsed`. So a merge of `main` that changes only other
+  lines of a protected file keeps it, and a change to the job's own protected changes, or one by `main` to them or to a
+  line within 10 lines of them, doesn't.
 - With `queue.requireMilestone` in `factory/config.json` (`QueueSettings`), `job.cs next` skips a queued issue that has
   no milestone and its `Queue.Empty` message counts them, and `job.cs queue` shows such an issue as `no milestone`. A
   repository whose Releases go by milestone sets it: a job's pull request takes its issue's milestone, and the
@@ -280,12 +281,13 @@
   `job.cs move <issue> build --conflict` keeps the Round and files nothing, so the Round's next reviews replace its
   answers. `JobEvent.Conflict` marks the move in the history, and `Job.MoveTo` caps those moves at `maxBuildRounds`
   with `Job.ConflictsExhausted`.
-  `job.cs move <issue> spec --tests`, the only move from Review to Spec, sends a job back for the tests its review
-  found missing. It keeps the Round and files nothing too, and so does the `job.cs move <issue> build` that follows
-  it, while the history's latest move is that send-back. `JobEvent.Tests` marks the move, and `Job.MoveTo` caps those
-  moves at `maxBuildRounds` on their own with `Job.TestsExhausted`: conflicts and Rounds don't count toward that cap,
-  nor these moves toward theirs. `Pipeline.MoveAsync` copies the `ProtectedFiles` the job's earlier move to Spec
-  checked onto the send-back and doesn't read `intake.json` for it, so no file becomes trusted after intake.
+  `job.cs move <issue> spec --tests`, the only move from Review or Build to Spec, sends a job back for the tests or
+  criteria its review or its builder found the spec doesn't name. It keeps the Round and files nothing too, and so does
+  the `job.cs move <issue> build` that follows it, while the history's latest move is that send-back. `JobEvent.Tests`
+  marks the move, and `Job.MoveTo` caps those moves at `maxBuildRounds` on their own with `Job.TestsExhausted`:
+  conflicts and Rounds don't count toward that cap, nor these moves toward theirs. `Pipeline.MoveAsync` copies the
+  `ProtectedFiles` the job's earlier move to Spec checked onto the send-back and doesn't read `intake.json` for it, so
+  no file becomes trusted after intake.
 - `gate.cs` and `shoot.cs` read a job's branch once, through `IBranchChanges` (`GitBranchChanges`,
   `factory/src/Workshop/Gates/`): its head, where it leaves `origin/main`, whether the worktree is clean, the changed
   files, each commit's files, oldest first, and the lines it adds to C# and Razor files (`git diff -U0`). The Gate's

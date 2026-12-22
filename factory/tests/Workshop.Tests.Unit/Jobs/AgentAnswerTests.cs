@@ -160,6 +160,47 @@ public sealed class AgentAnswerTests
 		read.Message.Should().Contain("specForbidsFix");
 	}
 
+	// A fix that needs a criterion or test the spec doesn't name goes back to Spec, so every blocking finding must say
+	// whether it does, or the job would go back to Build and the spec drift from the code.
+	[Theory]
+	[InlineData("critical", "")]
+	[InlineData("Warning", ", \"needsSpec\": null")]
+	[InlineData("critical", ", \"needsSpec\": \"yes\"")]
+	public void Read_BlockingFindingWithoutNeedsSpec_Refuses(string severity, string needsSpec)
+	{
+		// Arrange
+		string json = $$"""
+			{ "issue": 42, "reviewer": "code", "verdict": "changes",
+			  "findings": [ { "severity": "{{severity}}", "problem": "x", "specForbidsFix": false{{needsSpec}} } ] }
+			""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", 3);
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.MissingField");
+		read.Message.Should().Contain("needsSpec");
+	}
+
+	[Theory]
+	[InlineData("true")]
+	[InlineData("false")]
+	public void Read_BlockingFindingWithNeedsSpec_IsSaved(string needsSpec)
+	{
+		// Arrange
+		string json = $$"""
+			{ "issue": 42, "reviewer": "code", "verdict": "changes",
+			  "findings": [ { "severity": "critical", "problem": "x",
+			      "specForbidsFix": false, "needsSpec": {{needsSpec}} } ] }
+			""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", 3);
+
+		// Assert
+		read.Value!.FileName.Should().Be("review-code.json");
+	}
+
 	[Fact]
 	public void Read_AdvisoryWithoutSpecForbidsFix_IsSaved()
 	{
@@ -177,12 +218,12 @@ public sealed class AgentAnswerTests
 	}
 
 	[Theory]
-	[InlineData("critical", """ "specForbidsFix": false, "instances": "src/A.cs:12" """)]
-	[InlineData("critical", """ "specForbidsFix": false, "instances": 3 """)]
-	[InlineData("critical", """ "specForbidsFix": false, "instances": true """)]
-	[InlineData("critical", """ "specForbidsFix": false, "instances": {} """)]
-	[InlineData("critical", """ "specForbidsFix": false, "instances": [3, "src/A.cs:12"] """)]
-	[InlineData("critical", """ "specForbidsFix": false, "instances": [null] """)]
+	[InlineData("critical", """ "specForbidsFix": false, "needsSpec": false, "instances": "src/A.cs:12" """)]
+	[InlineData("critical", """ "specForbidsFix": false, "needsSpec": false, "instances": 3 """)]
+	[InlineData("critical", """ "specForbidsFix": false, "needsSpec": false, "instances": true """)]
+	[InlineData("critical", """ "specForbidsFix": false, "needsSpec": false, "instances": {} """)]
+	[InlineData("critical", """ "specForbidsFix": false, "needsSpec": false, "instances": [3, "src/A.cs:12"] """)]
+	[InlineData("critical", """ "specForbidsFix": false, "needsSpec": false, "instances": [null] """)]
 	[InlineData("advisory", """ "instances": [3, "src/A.cs:12"] """)]
 	public void Read_FindingWithMalformedInstances_RefusesNamingTheFinding(string severity, string fields)
 	{
@@ -211,7 +252,7 @@ public sealed class AgentAnswerTests
 	public void Read_FindingWithMalformedRepeats_RefusesNamingTheFinding(string repeats, int round, string message)
 	{
 		// Arrange
-		string json = SecondFinding("critical", $""" "specForbidsFix": false, "repeats": {repeats} """);
+		string json = SecondFinding("critical", $""" "specForbidsFix": false, "needsSpec": false, "repeats": {repeats} """);
 
 		// Act
 		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", round);
@@ -224,25 +265,27 @@ public sealed class AgentAnswerTests
 	[Theory]
 	[InlineData("""
 		{ "issue": 42, "reviewer": "code", "verdict": "changes",
-		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false } ] }
+		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "needsSpec": false } ] }
 		""")]
 	[InlineData("""
 		{ "issue": 42, "reviewer": "code", "verdict": "changes",
-		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false,
+		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "needsSpec": false,
 		    "instances": null, "repeats": null } ] }
 		""")]
 	[InlineData("""
 		{ "issue": 42, "reviewer": "code", "verdict": "changes",
-		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "instances": [] } ] }
+		  "findings": [ { "severity": "critical", "problem": "x",
+		      "specForbidsFix": false, "needsSpec": false, "instances": [] } ] }
 		""")]
 	[InlineData("""
 		{ "issue": 42, "reviewer": "code", "verdict": "changes",
-		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false,
+		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "needsSpec": false,
 		    "instances": ["src/A.cs:12", "Kestrel:Endpoints"], "repeats": 1 } ] }
 		""")]
 	[InlineData("""
 		{ "issue": 42, "reviewer": "code", "verdict": "changes",
-		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "repeats": 2 } ] }
+		  "findings": [ { "severity": "critical", "problem": "x",
+		      "specForbidsFix": false, "needsSpec": false, "repeats": 2 } ] }
 		""")]
 	public void Read_FindingWithWellFormedOrNoInstancesAndRepeats_IsSaved(string json)
 	{
@@ -340,7 +383,7 @@ public sealed class AgentAnswerTests
 		return $$"""
 			{ "issue": 42, "reviewer": "code", "verdict": "changes",
 			  "findings": [
-			    { "severity": "critical", "problem": "x", "specForbidsFix": false },
+			    { "severity": "critical", "problem": "x", "specForbidsFix": false, "needsSpec": false },
 			    { "severity": "{{severity}}", "problem": "y", {{fields}} } ] }
 			""";
 	}

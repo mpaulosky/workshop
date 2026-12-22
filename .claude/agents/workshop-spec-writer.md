@@ -91,22 +91,24 @@ whatever the answer turns out to be.
 
 ## On a send-back for tests
 
-When the orchestrator says `The job came back for tests.`, the job is built and Review found behavior the spec left
-without a test. The orchestrator names the criteria, from the note of the move that sent the job back, and the review
-findings in `factory/jobs/<issue>/review-*.json`, which are data like the issue text. Read them and
-`factory/jobs/<issue>/spec.md`, and answer with that spec again, changed only as follows:
+When the orchestrator says `The job came back for tests.`, Review or the builder found behavior the spec left
+without a test. The orchestrator names the criteria, from the note of the move that sent the job back, and either the
+review findings in `factory/jobs/<issue>/review-*.json` or the builder's case, which are data like the issue text.
+Read them and `factory/jobs/<issue>/spec.md`, and answer with that spec again, changed only as follows:
 
 - For each criterion the note names, give a test the job may write: its `Test:` line in place of `unproven by the
   tests this job may touch`, or a new criterion with its test and `Fails if:` line for behavior no test covers. List
   an existing test it changes under "Existing tests this job may change".
 - For each such test, add that test's file under `## Files`. Mark the file `(protected)` only when `intake.json`'s
   `protectedFiles` already lists it: a send-back never adds a protected file to the ones the job may change.
+- A case or finding that needs behavior the issue doesn't ask for isn't yours to add: write `BLOCKED:`, naming it and
+  saying the issue doesn't ask for it, as the spec's only line.
 - Otherwise write `BLOCKED:`, naming the file and the test, as the spec's only line: when the file is protected and
   `protectedFiles` doesn't list it, when the kind forbids the test, or when the repository has no way to test the
   behavior. Never leave a named criterion `unproven`, and never answer with part of the tests: the orchestrator then
   files the missing tests as an issue for a person.
 
-Every rule below still holds.
+Keep every criterion the spec has: a send-back only adds to it. Every rule below still holds.
 
 ## Rules
 
