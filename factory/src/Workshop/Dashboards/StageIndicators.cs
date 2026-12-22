@@ -41,7 +41,9 @@ public static class StageIndicators
 	/// <param name="job">The job.</param>
 	/// <param name="stage">The Stage whose chips its card shows: its own, or the one an escalation left.</param>
 	/// <param name="folder">The job's folder.</param>
-	/// <param name="signals">What the build probe found; <see cref="BuildSignals.Unknown" /> shows no commit chip.</param>
+	/// <param name="signals">
+	///   What the build probe found; <see cref="BuildSignals.Unknown" /> shows no commit chip.
+	/// </param>
 	/// <returns>The Stage's chips; none for a Stage other than Intake, Spec, Build or Gate.</returns>
 	public static IReadOnlyList<JobIndicator> For(Job job, JobStage stage, JobFolder folder, BuildSignals signals)
 	{

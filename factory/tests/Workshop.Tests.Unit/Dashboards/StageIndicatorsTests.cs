@@ -87,11 +87,17 @@ public sealed class StageIndicatorsTests : IDisposable
 	{
 		{
 			"two questions",
-			[new("research", "research: 2 questions", IndicatorTone.Done), new("spec", "spec: 1 criterion", IndicatorTone.Done)]
+			[
+				new("research", "research: 2 questions", IndicatorTone.Done),
+				new("spec", "spec: 1 criterion", IndicatorTone.Done),
+			]
 		},
 		{
 			"one question",
-			[new("research", "research: 1 question", IndicatorTone.Done), new("spec", "spec: 1 criterion", IndicatorTone.Done)]
+			[
+				new("research", "research: 1 question", IndicatorTone.Done),
+				new("spec", "spec: 1 criterion", IndicatorTone.Done),
+			]
 		},
 		{ "older than the move", [new("spec", "spec: 1 criterion", IndicatorTone.Done)] },
 		{ "missing", [new("spec", "spec: 1 criterion", IndicatorTone.Done)] },

@@ -110,8 +110,8 @@ public static class FailsIfTable
 	}
 
 	/// <summary>
-	///   Counts the criteria <see cref="CountCriteria" /> counts that the table under <c>## Fails if</c> proves: each has a
-	///   row <see cref="Judge" /> can read, and none whose Failed is <c>0</c>. A row for a number the spec doesn't list
+	///   Counts the criteria <see cref="CountCriteria" /> counts that the table under <c>## Fails if</c> proves: each has
+	///   a row <see cref="Judge" /> can read, and none whose Failed is <c>0</c>. A row for a number the spec doesn't list
 	///   doesn't count, and neither does a row it can't read.
 	/// </summary>
 	/// <param name="notes">The text of <c>build.md</c>.</param>

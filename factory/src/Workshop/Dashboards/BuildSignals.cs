@@ -17,8 +17,8 @@ namespace Workshop.Dashboards;
 ///   Whether a commit changes only test files, or null when it couldn't tell.
 /// </param>
 /// <param name="Code">
-///   Whether a commit changes code: after the first tests-only commit, for a kind that commits tests first. Null when it
-///   couldn't tell.
+///   Whether a commit changes code: after the first tests-only commit, for a kind that commits tests first. Null when
+///   it couldn't tell.
 /// </param>
 public sealed record BuildSignals(bool? Tests, bool? Code)
 {

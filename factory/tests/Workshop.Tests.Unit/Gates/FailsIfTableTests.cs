@@ -45,7 +45,8 @@ public sealed class FailsIfTableTests
 
 	[Theory]
 	[InlineData(ThreeCriteria, "| 1 | `A` | Break one | 2 |\n", 1)]
-	[InlineData(ThreeCriteria, "| 1 | `A` | Break one | 2 |\n| 2 | `B` | Break two | 1 |\n| 3 | `C` | Break three | 4 |\n", 3)]
+	[InlineData(
+		ThreeCriteria, "| 1 | `A` | Break one | 2 |\n| 2 | `B` | Break two | 1 |\n| 3 | `C` | Break three | 4 |\n", 3)]
 	[InlineData(ThreeCriteria, "| 1 | `A` | Break one | 2 |\n| 1 | `A` | Break it again | 0 |\n", 0)]
 	[InlineData(ThreeCriteria, "| 1 | `A` | Break one | 2 |\n| 4 | `D` | Break four | 1 |\n", 1)]
 	[InlineData(ThreeCriteria, "| 1 | `A` | Break one | 2 |\n| 1 | `A` | Break it again | 1 |\n", 1)]
