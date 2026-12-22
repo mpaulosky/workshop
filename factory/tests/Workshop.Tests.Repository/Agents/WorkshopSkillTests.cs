@@ -1308,10 +1308,10 @@ public sealed class WorkshopSkillTests
 		asItCame.Should().ContainSingle().Which.Code.Should().Be("Gate.UnreadableSpec");
 	}
 
-	// Follow-ups filed into the open release kept it from shipping, so where releases go by milestone each waits in the
-	// next one for a person to schedule.
+	// An issue per job's follow-ups grew the list with every job and started chains once one was queued, so every
+	// follow-up is a comment on one standing issue the queue never takes, until a person promotes it.
 	[Fact]
-	public void Body_FileAFollowUp_PutsItInTheMilestoneAfterTheOpenRelease()
+	public void Body_FileAFollowUp_CommentsOnTheOneStandingFollowUpsIssue()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -1320,12 +1320,46 @@ public sealed class WorkshopSkillTests
 		string section = SkillText.Between(skill, "## File a follow-up", "## /workshop run");
 
 		// Assert
-		section.Should().Contain("`queue.requireMilestone`")
-			.And.Contain("the milestone after the open release")
-			.And.Contain("milestones?state=all")
-			.And.Contain("gh api -X POST 'repos/{owner}/{repo}/milestones'")
-			.And.Contain("-F milestone=<number>")
-			.And.Contain("file it without a milestone and say so in the report");
+		section.Should().Contain("titled exactly `Follow-ups` and labelled `on-hold`")
+			.And.Contain("gh issue list --state open --label on-hold")
+			.And.Contain("one comment")
+			.And.Contain("`From #<n>:`")
+			.And.Contain("- [ ]")
+			.And.Contain("--jq .html_url")
+			.And.Contain("Never open an issue of its own for a follow-up")
+			.And.Contain("A person promotes");
+		section.Should().NotContain("milestone after the open release");
+	}
+
+	// The approver's follow-ups were one issue per job; they're a comment on the standing issue now.
+	[Fact]
+	public void Body_ApproversFollowUps_AreACommentNotAnIssueOfTheirOwn()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "When the approver's `followUps` isn't empty", "### 8. Next");
+
+		// Assert
+		step.Should().NotContain("Follow-ups from #<n>")
+			.And.NotContain("file one issue for the job");
+		step.Should().Contain("comment");
+	}
+
+	// Triage told a person that a filed follow-up waits in the next milestone, which no longer happens.
+	[Fact]
+	public void Triage_Milestone_NoLongerSaysAFollowUpWaitsInTheNextMilestone()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "triage.md");
+		Assert.SkipUnless(File.Exists(path), "factory/triage.md is a target's own.");
+
+		// Act
+		string rules = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		rules.Should().NotContain("sits in the milestone after the open release");
 	}
 
 	// Every follow-up goes the same way, so each place that files one points at the one section.
