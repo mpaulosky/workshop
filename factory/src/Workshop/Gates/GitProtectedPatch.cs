@@ -25,8 +25,10 @@ namespace Workshop.Gates;
 ///   repository in a temporary folder of its own, with <c>transfer.fsckObjects=true</c> and
 ///   <c>fetch.fsckObjects=true</c>, so every object is checked against its id on the way in, reads the diffs and the
 ///   modes from that, and removes it as well as it can. A fetch that fails fails the read. The commits and their
-///   parents are read as git stores them: no replace ref, commit-graph or shallow file is asked, and a <c>.git</c>
-///   that holds grafts, before the reads or after them, is refused. Sandboxed commands can write the temporary folder
+///   parents are read as git stores them: no replace ref, commit-graph or shallow file is asked, and the fetch, the
+///   diffs and the <c>ls-tree</c> run with <c>GIT_GRAFT_FILE=/dev/null</c>, so git reads its grafts from a file that
+///   holds none. A <c>.git</c> that holds grafts, before the reads or after them, is refused all the same, as a
+///   second safeguard. Sandboxed commands can write the temporary folder
 ///   too, so the read looks at its bare repository twice and fails when it holds anything git itself didn't make
 ///   there. Before the fetch it refuses anything at the alternates or grafts path, a config <c>init</c> wouldn't
 ///   write, any object, which the fetch would otherwise never ask for or check, and any other entry <c>init</c>
@@ -36,7 +38,8 @@ namespace Workshop.Gates;
 ///   when it's a plain file of a config's length, so a FIFO or a link planted there is refused unread. Every command
 ///   on that repository names it with <c>--git-dir</c> and runs no hooks from it. The looks still miss an object
 ///   planted between the first one and the fetch, an object replaced after the fetch, a listed entry other than the
-///   config whose contents were changed (a ref, say), and anything planted and removed between the two.
+///   config whose contents were changed (a ref, say), and anything planted and removed between the two. A grafts
+///   file planted and removed like that is still not seen, but it gives no commit other parents in those four reads.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 /// <param name="scratchFolder">
@@ -51,9 +54,22 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// Sandboxed commands can write the worktree's .git, so every command that reads git's objects starts with these,
 	// the fetch from the worktree included: the main commit it's given, the merge base and the head's tree are read as
 	// the objects they are. No replace ref stands another object in for one, the parents come from the commits and not
-	// from a commit-graph file, and no shallow file (an empty name is no file) cuts them off.
+	// from a commit-graph file, and no shallow file (an empty name is no file) cuts them off. A grafts file has no
+	// such option: NoGrafts names the one git reads instead, and git prints a hint on opening any grafts file, that
+	// one included, which would come before its error, so the hint is turned off (advice.graftFileDeprecated).
 	private static readonly string[] AsStored =
-		["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", string.Empty];
+	[
+		"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
+		"--shallow-file", string.Empty,
+	];
+
+	// What each of those commands runs with, the fetch, the two diffs and the ls-tree: git reads its grafts from the
+	// file GIT_GRAFT_FILE names, which holds none, so it never opens the checked repository's info/grafts on those
+	// reads, whatever is written there and whenever. git doesn't hand the variable to the upload-pack the fetch starts
+	// in the worktree, which still reads the worktree's own info/grafts: that one only chooses the objects it sends,
+	// and the parents are read from the commits that arrive.
+	private static readonly Dictionary<string, string> NoGrafts =
+		new(StringComparer.Ordinal) { ["GIT_GRAFT_FILE"] = "/dev/null" };
 
 	// The names git init writes under each section of a new repository's config, on any system and with any object or
 	// ref format. None names a path or a command.
@@ -105,7 +121,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 				return id;
 			}
 
-			// Looked for again after the last of git's reads, as one written while they ran could have shaped them.
+			// Looked for again after the last of git's reads: one written while they ran changed no parents in them, as
+			// they read their grafts from NoGrafts, but nothing that writes one there is trusted with the rest.
 			Outcome<string> written = await RefuseGraftsAsync(worktree, cancellationToken).ConfigureAwait(false);
 			return written.ErrorCode is null ? id : written;
 		}
@@ -123,7 +140,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// changed, and every entry that isn't on the look's list of what git makes, and the first any object. That narrows
 	// what such a command can do without closing it: an object planted between the first look and the fetch, an object
 	// replaced after the fetch, a listed entry other than the config whose contents were changed (a ref, say), and
-	// anything planted and removed between the looks aren't caught.
+	// anything planted and removed between the looks aren't caught. A grafts file planted and removed between them is
+	// still not seen, but it no longer changes what git reads: the fetch, the diffs and the ls-tree read their grafts
+	// from NoGrafts.
 	private string CreateCheckedFolder()
 	{
 		string folder = Path.GetFullPath(Path.Combine(
@@ -476,7 +495,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 			[.. AsStored, .. OnChecked(folder), "-C", folder, "-c", "transfer.fsckObjects=true", "-c",
 				"fetch.fsckObjects=true", "-c", "maintenance.auto=false", "fetch", "--no-tags", "--quiet", "--",
 				Path.GetFullPath(worktree), $"{main}:{CheckedMain}", $"{head}:{CheckedHead}"],
-			cancellationToken).ConfigureAwait(false);
+			NoGrafts, cancellationToken).ConfigureAwait(false);
 		if (fetched.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", fetched.Error.Trim());
@@ -501,7 +520,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		CommandResult tree = await git.RunAsync(
 			[.. AsStored, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "ls-tree", "-r", "--full-tree",
 				CheckedHead, "--", .. files],
-			cancellationToken).ConfigureAwait(false);
+			NoGrafts, cancellationToken).ConfigureAwait(false);
 		if (tree.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", tree.Error.Trim());
@@ -516,9 +535,11 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		return Outcome<string>.Ok($"{narrow.Value}-{wide.Value}-{modes}");
 	}
 
-	// A grafts file gives commits other parents, as a replace ref does, but git has no option that leaves it unread
-	// (only GIT_GRAFT_FILE, which this can't set). So the file git would read is asked for, and one that holds anything
-	// fails the read.
+	// A grafts file gives commits other parents, as a replace ref does, and git has no option that leaves it unread.
+	// The four reads of git's objects (the fetch, the two diffs and the ls-tree) set GIT_GRAFT_FILE=/dev/null, so they
+	// read their grafts from a file that holds none. This look is a second safeguard beside that: the file git would
+	// read in the worktree is asked for, and one that holds anything fails the read. The lookup runs without the
+	// variable, since with it git answers the variable's path and not the worktree's file.
 	private async Task<Outcome<string>> RefuseGraftsAsync(string worktree, CancellationToken cancellationToken)
 	{
 		CommandResult path = await git.RunAsync(
@@ -553,7 +574,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 			[.. AsStored, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "diff", $"-U{context}", "--no-color",
 				"--no-ext-diff", "--no-textconv", "--text", "--full-index", $"{CheckedMain}...{CheckedHead}", "--",
 				.. files],
-			cancellationToken).ConfigureAwait(false);
+			NoGrafts, cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", diff.Error.Trim());
