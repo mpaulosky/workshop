@@ -1327,7 +1327,7 @@ public sealed class WorkshopSkillTests
 		// Assert
 		review.Should().Contain(
 			"A rewrite that starts with `BLOCKED:` isn't saved: `spec.md` stays the spec that was reviewed. Escalate the "
-			+ "job with that line as step 3 says, filing step 3's follow-up issue first on a send-back for tests, and stop.");
+			+ "job with that line as step 3 says, filing step 3's follow-up first on a send-back for tests, and stop.");
 	}
 
 	[Fact]
