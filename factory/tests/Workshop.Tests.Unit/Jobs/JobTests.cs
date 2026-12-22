@@ -619,4 +619,23 @@ public class JobTests
 		moved.Stage.Should().Be(JobStage.Escalated);
 		moved.PullRequest.Should().Be(7);
 	}
+
+	[Theory]
+	[InlineData(JobStage.Gate, JobStage.Build, true, false, JobTrack.Workshop)]
+	[InlineData(JobStage.Review, JobStage.Spec, false, true, JobTrack.Workshop)]
+	[InlineData(JobStage.Build, JobStage.Delivered, false, false, JobTrack.Manual)]
+	public void MoveTo_ConflictTestsOrDeliveryOfAJobWithAPullRequest_KeepsItsNumber(
+		JobStage from, JobStage to, bool conflict, bool tests, JobTrack track)
+	{
+		// Arrange
+		Job job = new Job(42, "Add search", from, 1, [], track) with { PullRequest = 7 };
+
+		// Act
+		Outcome<Job> moved = job.MoveTo(to, MaxRounds, FixedTime.Noon, "why", conflict: conflict, tests: tests);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull();
+		moved.Value!.Stage.Should().Be(to);
+		moved.Value.PullRequest.Should().Be(7);
+	}
 }
