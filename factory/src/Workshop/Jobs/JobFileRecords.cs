@@ -41,6 +41,10 @@ internal sealed record ReviewFile(string? Verdict, IReadOnlyList<FindingFile?>? 
 /// <param name="SpecForbidsFix">
 ///   Whether the spec forbids the builder's fix, which every critical and warning finding must say.
 /// </param>
+/// <param name="NeedsSpec">
+///   Whether the fix needs a criterion or test the spec doesn't name, which sends the job back to Spec; saved answers
+///   must say, but one saved before the field existed reads as null.
+/// </param>
 /// <param name="Instances">
 ///   Every place that breaks the finding's rule, as the reviewer wrote them. Read as it stands, so a value that isn't
 ///   an array of text never fails the whole answer: <see cref="JobFolder.ReadAnswers" /> keeps only its text.
@@ -55,7 +59,8 @@ internal sealed record FindingFile(
 	string? Problem,
 	bool? SpecForbidsFix = null,
 	JsonElement? Instances = null,
-	JsonElement? Repeats = null);
+	JsonElement? Repeats = null,
+	bool? NeedsSpec = null);
 
 /// <summary>
 ///   <c>approval.json</c> as the orchestrator saved it.

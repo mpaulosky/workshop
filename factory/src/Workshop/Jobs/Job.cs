@@ -153,8 +153,8 @@ public sealed record Job(
 	///   escalates again: only on the move from <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />.
 	/// </param>
 	/// <param name="tests">
-	///   Review found behavior the spec left untested: a move back to Spec from Review, the only way there, that keeps
-	///   the round, since the builder built what the spec asked for.
+	///   Review or the builder found behavior the spec left untested: a move back to Spec from Review or Build, the only
+	///   ways there, that keeps the round, so the spec-writer adds the criteria and tests before the builder goes on.
 	/// </param>
 	/// <returns>
 	///   The moved job, or <c>Job.IllegalMove</c>, <c>Job.RoundsExhausted</c>, <c>Job.ConflictsExhausted</c>,
@@ -291,11 +291,11 @@ public sealed record Job(
 
 	private Outcome<Job> MoveBackForTests(JobStage to, int maxBuildRounds, DateTimeOffset at, string? note, bool conflict)
 	{
-		if (to != JobStage.Spec || Stage != JobStage.Review || conflict)
+		if (to != JobStage.Spec || Stage is not (JobStage.Review or JobStage.Build) || conflict)
 		{
 			return Outcome<Job>.Fail(
 				"Job.IllegalMove",
-				$"Job {Issue} can't move from {Stage} to {to} for tests: only Review sends a job back to Spec for them.");
+				$"Job {Issue} can't move from {Stage} to {to} for tests: only Review or Build sends one back to Spec.");
 		}
 
 		// A send-back for tests keeps the round, so it's capped on its own, as a conflict is: neither counts toward the
