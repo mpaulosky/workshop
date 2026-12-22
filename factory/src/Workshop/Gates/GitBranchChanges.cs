@@ -20,10 +20,10 @@ namespace Workshop.Gates;
 public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 {
 	// What every read of objects starts with, so git reads each commit's parents from the commit itself. A job's
-	// commands can write the worktree's .git, and three kinds of state there give a commit other parents, which moves
+	// commands can write the worktree's .git, and four kinds of state there give a commit other parents, which moves
 	// the merge base and so drops changed files from the three-dot diff: a replace ref (--no-replace-objects), a
-	// commit-graph file, which git otherwise trusts for the parents of every commit it walks to (core.commitGraph), and
-	// a shallow file, which cuts a commit's parents off (an empty name is no file). The fourth kind, a grafts file, has
+	// commit-graph file, which git otherwise trusts for the parents of every commit it walks to (core.commitGraph), a
+	// shallow file, which cuts a commit's parents off (an empty name is no file), and a grafts file. That last one has
 	// no option: NoGrafts names the one git reads instead, and git prints a hint on opening any grafts file, that one
 	// included, which would come before its error (advice.graftFileDeprecated).
 	private static readonly string[] AsStored =
