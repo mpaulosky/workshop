@@ -11,8 +11,10 @@ can't read, is refused with exit code 2 and a reason on stderr. Any other tool r
 Only the lead may reach a `job-<n>`: a call whose input names an agent (`agent_type` or `agent_id`, which Claude Code
 adds when the hook fires in a subagent or a teammate) may reach only `team-lead`, so one job's teammate can't steer
 another's. A teammate in its own pane whose input names no agent looks like the lead, and the hook can't tell them
-apart. Anything the hook doesn't expect refuses the message, and the settings run it with `|| exit 2`, so a hook that
-can't start refuses it too.
+apart: Claude Code's team config names a `leadSessionId`, but it often isn't the lead's own session id, so it can't
+tell them apart either. Any session may also name an agent `job-<n>` and keep messaging it, so the hook keeps #194's
+rule as a habit, not as a boundary. Anything the hook doesn't expect refuses the message, and the settings run it with
+`|| exit 2`, so a hook that can't start refuses it too.
 """
 
 import json
