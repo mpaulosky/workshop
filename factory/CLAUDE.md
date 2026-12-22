@@ -106,7 +106,16 @@
   line numbers but hashes the context lines, so the `-U10` one ties each hunk to the 10 lines on each side of it.
   `<main>` is the commit `IOriginCheck` reads from GitHub (`GitHubOriginCheck`, built in `job.cs` as in `gate.cs`),
   never the name `origin/main`, which a branch's own tests can move; the Gate passes the commit its origin check
-  verified. The move fails, leaving the job escalated, when it can't read an id or GitHub's `main` can't be verified
+  verified. Sandboxed commands can write the worktree's `.git`, and git rehashes only the commits a command names, so
+  the patch isn't read there: each read makes a new bare repository in a temporary folder only its user can open,
+  fills it by fetching `<main>` and the head from the worktree with `transfer.fsckObjects=true` and
+  `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
+  each object is hashed and checked on the way in, reads the diffs and the modes from it, and removes it afterwards,
+  leaving behind one it can't remove without changing the read's answer. A fetch that
+  fails fails the read with `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before
+  the reads and again after them. A sandboxed agent can write `$TMPDIR` too, so that folder is user-only, not
+  agent-proof, and one grafts file written and removed between the two looks isn't caught. The move fails, leaving the
+  job escalated, when it can't read an id or GitHub's `main` can't be verified
   (the check's code, or `Gate.OriginUnverified` for a `Pipeline` built without a check). `go-ahead` then reads GitHub's
   `main` afresh and that id again at the worktree's head, and one that differs or can't be read ends the go-ahead with
   `Job.GoAheadLapsed`. So a merge of `main` that changes only other lines of a protected file keeps it, and a change
@@ -115,6 +124,19 @@
   no milestone and its `Queue.Empty` message counts them, and `job.cs queue` shows such an issue as `no milestone`. A
   repository whose Releases go by milestone sets it: a job's pull request takes its issue's milestone, and the
   `Milestone` check would fail one without only after all the job's work. Left out, it's off.
+- `job.cs list` prints `stalled?` after a stalled job's Stage, in the same column (`Build stalled?`), so a job whose
+  agent stopped before it reported shows apart from one still working (`StallCheck`, `factory/src/Workshop/Jobs/`,
+  which `job.cs` hands `JobCli`; `JobCli` only prints its answer). Only Intake, Spec and Build are watched, each with
+  its file: `intake.json`, `spec.md` and `build.md`. A job there is stalled when it has been at the Stage longer than
+  the Stage's limit, counted from its latest move into it; the Stage's file wasn't written at or after that move; and
+  no file in its worktree (`.git` left out) or its job folder was written within the limit. A job in its first run at
+  Intake has no move into it, so only its quiet folder times it, and any `intake.json` counts. A manual job at Build,
+  and a job at any other Stage, is never stalled. A Stage's limit is its longest finished run in every job's
+  `job.json` (from a move into it to the next move, leaving out a run that ended at Escalated, NeedsInfo or
+  Rejected), plus `stall.marginPercent` percent of it, never under `stall.floorMinutes` minutes, which a Stage with no
+  finished run takes (`StallSettings` in `factory/config.json`, 20 and 5 when left out; a negative value is refused
+  with `Config.Invalid`). The history is read only when `list` asks, so a `job.json` it can't read fails no other
+  command.
 - `job.cs next` doesn't skip an issue for the paths it names: intake judges them, accepting protected files only
   from an author with write access and writing them to `intake.json` as `protectedFiles`. `job.cs move <issue> spec`
   checks that again on a Workshop job whose `intake.json` lists any: it asks GitHub for the issue author's permission
@@ -197,7 +219,8 @@
   checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
   baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
   `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them:
-  only those files are held to GitHub's own ids.
+  only those files are held to GitHub's own ids, and only the go-ahead's protected patch (`GitProtectedPatch`) is read
+  from objects a fetch has checked against their ids.
   Before the checks and after them, it refuses the job with `Gate.BuildFileAbove`, naming each, when a build in the
   worktree would read a file above it that no diff shows: a `Directory.Build.*`, `Directory.Solution.*`,
   `Directory.Packages.props`, `global.json`, `pnpm-workspace.yaml`, `nuget.config`, `.editorconfig`, `.globalconfig`
@@ -331,9 +354,19 @@
   only its current Stage's (`DashboardJobs`), so moving on clears the last Stage's: an escalated job, or one waiting on
   its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost that can't be
   read shows at every Stage. Intake, Spec, Build and Gate show `StageIndicators`, read from the job's files: intake's
-  kind and risk, the spec's criteria as the Gate counts them (`FailsIfTable.CountCriteria`) or `blocked`, the Round
-  with `built` once `build.md` was written since the latest move to Build, and the gate's verdict, its first failure
-  or a held push; a file missing or unreadable shows the Stage's waiting chip. Review shows each reviewer's verdict.
+  kind and risk, with `protected: <n> files` (amber) when `intake.json` lists protected files; `research: <n>
+  questions` when `research-questions.json` holds any and was written since the latest move to Spec, then the spec's
+  criteria as the Gate counts them (`FailsIfTable.CountCriteria`) or `blocked`; the Round, then `tests` and `code`,
+  then `proven: <p>/<c>` and `built`; and the gate's verdict, its first failure or a held push. A file missing or
+  unreadable shows the Stage's waiting chip. `tests` and `code` come from `LiveBuildProbe` (an `IBuildProbe`), which
+  reads the commits of the job's worktree since the local `origin/main` through `IBranchChanges`, at most once a minute
+  per job and head: `tests` once a commit changes only test folders, which a refactor or test-fix never shows, and
+  `code` once a later commit changes code (any commit, for a kind that skips test-first); a worktree git can't read
+  shows neither. `proven` (`FailsIfTable.CountProven`, amber until every criterion is proven) and `built` (once
+  `FailsIfTable.Judge` passes the table) read only a `build.md` written since the latest move to Build. Review shows a
+  `review-<reviewer>` chip for each reviewer `route.json` names, in its order, `<reviewer>: reviewing` (amber) until
+  it answers since the latest move to Review, then its verdict, `pass` green and any other red, and after them any
+  other reviewer that answered; an answer that can't be read shows no chip, only an answer with no verdict.
   A job at Approve, escalated from it, or merged after reaching it shows the stage's steps as chips
   (`ApproveIndicators`), with the approver's answer when it isn't `approve`: sync (whether the head of the job's
   worktree, or else of its one branch, holds the local `origin/main`, which the dashboard never fetches, reading with

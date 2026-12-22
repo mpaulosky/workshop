@@ -24,7 +24,12 @@ namespace Workshop.Jobs;
 /// <param name="input">
 ///   Where <c>answer</c> reads an agent's answer and <c>research</c> the questions; standard input when none is given.
 /// </param>
-public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter error, TextReader? input = null)
+/// <param name="stalls">
+///   What tells <c>list</c> which jobs are stalled, so it prints <c>stalled?</c> after their Stage; with none it marks
+///   none.
+/// </param>
+public sealed class JobCli(
+	Pipeline pipeline, TextWriter output, TextWriter error, TextReader? input = null, StallCheck? stalls = null)
 {
 	private const int Succeeded = 0;
 	private const int Refused = 1;
@@ -175,10 +180,14 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 				CultureInfo.InvariantCulture, $"{(pull.Created ? "OPENED" : "EXISTS")} {pull.Number}"));
 	}
 
-	private static string? ListLines(IReadOnlyList<Job> jobs)
+	private string? ListLines(IReadOnlyList<Job> jobs)
 	{
 		return Lines(jobs.Select(job =>
-			string.Create(CultureInfo.InvariantCulture, $"{job.Issue}\t{job.Stage}\t{job.Round}\t{job.Track}\t{job.Title}")));
+		{
+			string stage = stalls?.IsStalled(job) == true ? $"{job.Stage} stalled?" : job.Stage.ToString();
+			return string.Create(
+				CultureInfo.InvariantCulture, $"{job.Issue}\t{stage}\t{job.Round}\t{job.Track}\t{job.Title}");
+		}));
 	}
 
 	private static string? QueueLines(IReadOnlyList<QueueEntry> queue)

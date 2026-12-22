@@ -25,6 +25,10 @@ public sealed class GateTests : IDisposable
 
 	private const int Issue = 42;
 
+	// A workflow whose one job gives itself a permissions block, which a test adds scopes to.
+	private const string CiPath = ".github/workflows/ci.yml";
+	private const string CiWorkflow = "name: CI\non: push\njobs:\n  build:\n    permissions:\n      contents: read\n";
+
 	private readonly TempDirectory _root = new();
 	private readonly TempDirectory _scratch = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
@@ -62,6 +66,9 @@ public sealed class GateTests : IDisposable
 		// The main checkout sets no core.hooksPath, so the push runs git's own hooks folder.
 		Git("config", new CommandResult(1, string.Empty, string.Empty));
 		Git("rev-parse", new CommandResult(0, GitCommonDir + "\n", string.Empty));
+		// The tightening check's read of a file's text at a commit fails unless a test answers it.
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(128, string.Empty, "fatal: invalid object name\n"));
 		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(_ => Outcome<BranchChanges>.Ok(_changes));
 		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]));
@@ -1851,6 +1858,154 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, Held = true });
 	}
 
+	// The verdict compares where the branch left main with its head, as the changed-file list does, so a main that
+	// moved on isn't counted against the branch, and a replace ref can't swap either side.
+	[Fact]
+	public async Task GateJobAsync_ProtectedWorkflowChanged_WritesItsTighteningVerdict()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		FileAt(Base, CiPath, CiWorkflow);
+		FileAt(Head, CiPath, CiWorkflow + "      issues: write\n");
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(".github/workflows/ci.yml", "loosens", ["job build widens issues to write"])]);
+		(await File.ReadAllTextAsync(Path.Combine(Folder.Path, "gate.json"), TestContext.Current.CancellationToken))
+			.Should().Contain("\"tightening\": [");
+	}
+
+	// An added file has nothing before it and a deleted one nothing after, so git is never asked for that side.
+	[Theory]
+	[InlineData(
+		"A", ".claude/agents/helper.md", Head, "---\nname: helper\ntools: Read\n---\n", "loosens", "adds tool Read")]
+	[InlineData("D", CiPath, Base, CiWorkflow, "tightens", null)]
+	public async Task GateJobAsync_ProtectedFileAddedOrDeleted_JudgesTheMissingSideAsAbsent(
+		string status, string path, string commit, string text, string verdict, string? reason)
+	{
+		// Arrange
+		Gate sut = new(
+			_git, _branches, _checks, [".claude/**", ".github/**"], [], _folders, new FixedTime(FixedTime.Noon), _origin,
+			protectedPatch: _patch);
+		await ProtectedFilesAsync(path);
+		Diff($"{status}\0{path}\0M\0src/UI/Program.cs\0");
+		FileAt(commit, path, text);
+
+		// Act
+		await sut.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		Folder.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(path, verdict, reason is null ? [] : [reason])]);
+		await _git.ReceivedWithAnyArgs(1).RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	// The check is advisory, so a side it can't read is reported and the job goes on.
+	[Fact]
+	public async Task GateJobAsync_TighteningReadFails_ReportsCantJudgeWithGitsErrorAndStillPasses()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(128, string.Empty, "fatal: bad object\n"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(".github/workflows/ci.yml", "cantJudge", ["fatal: bad object"])]);
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Failures = Array.Empty<GateFailure>(), ErrorCode = (string?)null });
+		Folder.ReadGate().Value!.Passed.Should().BeTrue();
+	}
+
+	// Git's error can quote the branch's own path, so it's shown on one line as the check's other reasons are.
+	[Fact]
+	public async Task GateJobAsync_TighteningReadFailsOverSeveralLines_ReportsGitsErrorOnOneLine()
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(128, string.Empty, "fatal: bad\u001b[2J object\nhint: try again\n"));
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(".github/workflows/ci.yml", "cantJudge", ["fatal: bad [2J object hint: try again"])]);
+	}
+
+	// Without a commit, git would read ":<path>" from the index, which is no side of the branch.
+	[Fact]
+	public async Task GateJobAsync_TighteningWithNoMergeBase_ReportsCantJudgeWithoutAskingGit()
+	{
+		// Arrange
+		await ProtectedFilesAsync(CiPath);
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		_changes = _changes with { MergeBase = string.Empty };
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(CiPath, "cantJudge", ["the branch's commits couldn't be named"])]);
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_NoProtectedChange_WritesAnEmptyTightening()
+	{
+		// Arrange
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.Tightening.Should().NotBeNull().And.BeEmpty();
+	}
+
+	// No verdict decides anything: a person's go-ahead still releases a loosening change, and a change that only
+	// tightens still waits for a person.
+	[Theory]
+	[InlineData(true, "contents: write", "loosens", true, false)]
+	[InlineData(false, "contents: none", "tightens", false, true)]
+	public async Task GateJobAsync_TighteningVerdicts_LeaveThePassAndTheHoldAsTheyWere(
+		bool goAhead, string scope, string verdict, bool pushed, bool held)
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		if (goAhead)
+		{
+			GoAhead(Head, "patch-1");
+			Patch("patch-1");
+		}
+
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		FileAt(Base, CiPath, CiWorkflow);
+		FileAt(Head, CiPath, CiWorkflow.Replace("contents: read", scope, StringComparison.Ordinal));
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = pushed, Held = held });
+		Folder.ReadGate().Value!.Tightening.Should().ContainSingle().Which.Verdict.Should().Be(verdict);
+		await _git.Received(pushed ? 1 : 0).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
 	// A relative core.hooksPath names the branch's own hooks inside a worktree, so the push runs the main checkout's.
 	[Fact]
 	public async Task GateJobAsync_PushWithARelativeHooksPath_RunsTheMainCheckoutsHooks()
@@ -3040,6 +3195,16 @@ public sealed class GateTests : IDisposable
 			new GateReport(Issue, head, passed, FixedTime.Noon, [], [], [".github/workflows/ci.yml"], Held: passed),
 			"log",
 			null);
+	}
+
+	// A file's text at a commit, as the tightening check reads it from git's objects without replace refs.
+	private void FileAt(string commit, string path, string text)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args.Contains("--no-replace-objects") && args.Contains("cat-file") && args.Contains($"{commit}:{path}")),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, text, string.Empty));
 	}
 
 	private void Patch(string id)

@@ -329,6 +329,28 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_ListWithAStalledJob_PrintsStalledAfterItsStage()
+	{
+		// Arrange
+		DateTimeOffset old = FixedTime.Noon.AddDays(-2);
+		SaveAtBuild(7, "Fix sign-out", FixedTime.Noon.AddMinutes(-1), old);
+		SaveAtBuild(42, "Add User search", FixedTime.Noon.AddHours(-10), old);
+		FixedTime time = new(FixedTime.Noon);
+		JobCli cli = new(
+			new Pipeline(_jobs, s_config, _issues, _pulls, time), _output, _error,
+			stalls: new StallCheck(_jobs, new StallSettings(MarginPercent: 20, FloorMinutes: 5), time));
+
+		// Act
+		int exitCode = await cli.RunAsync(["list"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(
+			$"7\tBuild\t1\tWorkshop\tFix sign-out{Environment.NewLine}"
+				+ $"42\tBuild stalled?\t1\tWorkshop\tAdd User search{Environment.NewLine}");
+	}
+
+	[Fact]
 	public async Task RunAsync_Show_PrintsTheJobAsJson()
 	{
 		// Arrange
@@ -788,5 +810,16 @@ public sealed class JobCliTests : IDisposable
 	{
 		_issues.ListQueuedAsync("workshop", Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<QueuedIssue>>.Ok(issues));
+	}
+
+	// Saves a job that moved to Build at the given time, its job.json last written long ago.
+	private void SaveAtBuild(int issue, string title, DateTimeOffset movedAt, DateTimeOffset written)
+	{
+		JobFolder folder = _jobs.For(issue);
+		folder.WriteJob(new Job(
+			issue, title, JobStage.Build, 1,
+			[new JobEvent(JobStage.Intake, JobStage.Spec, movedAt.AddMinutes(-2), null),
+				new JobEvent(JobStage.Spec, JobStage.Build, movedAt, null)]));
+		File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "job.json"), written.UtcDateTime);
 	}
 }

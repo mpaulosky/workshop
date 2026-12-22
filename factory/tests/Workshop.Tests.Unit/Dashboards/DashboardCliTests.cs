@@ -110,6 +110,30 @@ public sealed class DashboardCliTests : IDisposable
 			.And.Contain("""<span class="chip warn" data-indicator="checks">awaiting checks</span>""");
 	}
 
+	[Fact]
+	public async Task RunAsync_BuildProbeGiven_ShowsTheBuildSignalsOfAJobAtBuild()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search");
+		job = job.MoveTo(JobStage.Spec, 3, FixedTime.Noon, null).Value!;
+		job = job.MoveTo(JobStage.Build, 3, FixedTime.Noon, null).Value!;
+		new JobFolders(_root.Path).For(42).WriteJob(job);
+		IBuildProbe probe = Substitute.For<IBuildProbe>();
+		probe.ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>()).Returns(new BuildSignals(true, true));
+		DashboardCli cli = new(
+			new JobFolders(_root.Path), Repository, WorkshopConfig.DefaultDashboardPort, new FixedTime(FixedTime.Noon),
+			_output, _error, _browser, buildProbe: probe);
+
+		// Act
+		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		(await File.ReadAllTextAsync(Path.Combine(Jobs, "dashboard.html"), TestContext.Current.CancellationToken))
+			.Should().Contain("""<span class="chip good" data-indicator="tests">tests</span>""")
+			.And.Contain("""<span class="chip good" data-indicator="code">code</span>""");
+	}
+
 	[Theory]
 	[InlineData("42")]
 	[InlineData("--serve", "0")]

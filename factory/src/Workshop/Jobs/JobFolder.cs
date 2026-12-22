@@ -205,6 +205,26 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
+	///   Reads the questions the spec-writer asked the researcher, <c>research-questions.json</c>.
+	/// </summary>
+	/// <returns>The questions, or <c>JobFile.Missing</c> or <c>JobFile.Unreadable</c>.</returns>
+	public Outcome<ResearchQuestionSet> ReadResearchQuestions()
+	{
+		return JobJson.Read(System.IO.Path.Combine(Path, ResearchQuestionsFile), WorkshopJson.Default.ResearchQuestionSet);
+	}
+
+	/// <summary>
+	///   Says when the research questions were saved, so questions from before the job's latest move to Spec aren't read
+	///   as this visit's.
+	/// </summary>
+	/// <returns>When <c>research-questions.json</c> was last written, in UTC, or null when there's none.</returns>
+	public DateTimeOffset? ResearchWrittenAt()
+	{
+		string questions = System.IO.Path.Combine(Path, ResearchQuestionsFile);
+		return File.Exists(questions) ? WrittenAt(questions) : null;
+	}
+
+	/// <summary>
 	///   Reads the gate's last verdict.
 	/// </summary>
 	/// <returns>The report, or <c>JobFile.Missing</c> or <c>JobFile.Unreadable</c>.</returns>

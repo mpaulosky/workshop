@@ -453,8 +453,9 @@ before it's pushed:
    has `held`.
 4. **The person's review.** The reviewers judge the held job's local `review.diff`, always with the security reviewer.
    On a pass the job escalates with the note "protected paths: held for a person": the orchestrator shows the person
-   the full diff, the reviews and the protected files, and comments a summary on the issue (the files and the
-   verdicts, with no diff).
+   the full diff, the reviews and the protected files, each with its tightening verdict (below), and comments a
+   summary on the issue (the files, each with its tightening verdict and reasons, and the reviewers' verdicts, with
+   no diff).
 5. **The go-ahead.** `job.cs move <n> approve --go-ahead <head>` on a held job also records the `git patch-id
    --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with 3 lines of context and with 10, joined
    with a hash of those files' modes and paths at the head (`JobEvent.ProtectedPatch`). `<main>` is the commit GitHub
@@ -486,6 +487,39 @@ Here `humanPaths` includes the pre-push hook (`.github/hooks/**`), because it ru
 (`factory/src/Workshop/Gates/**`) stay out of it. Every change to them is protected, so a person reads it, with its
 reviews, while the push is held, and the security reviewer looks at tools an agent gains and at checks the Gate
 loosens. A second stop at Approve would make nearly every engine job wait twice and tell the person nothing new.
+
+For each file in `protectedChanged` the Gate also writes a verdict to `gate.json`'s `tightening` (`Tightening.Judge`):
+`tightens`, `loosens` with reasons, or `cantJudge` with why. It compares the file where the branch left GitHub's
+`main` with the file at the branch's head, both read from git's objects with `--no-replace-objects`; an added file
+has no side before and a deleted one none after. The Gate's tightening check is advisory: no verdict fails a job,
+holds or releases a push, or skips a person. It judges four kinds of file, and any other path is `cantJudge`:
+
+- **Workflows** (`.github/workflows/**/*.yml` and `*.yaml`). The workflow's `permissions:` block and each job's own
+  are judged apart, with levels none, read and write: a scope that rises, `read-all` or `write-all` over less, or a
+  block that's dropped `loosens`, and a new block where the repository's default applied before is `cantJudge`. A
+  new job is compared with no permissions. An added `pull_request_target` or `workflow_run` trigger `loosens` too,
+  as do each `secrets.<NAME>` the file didn't hold, any other new line naming `secrets`, and each new `uses:` value,
+  which is named as unpinned unless its ref is a full 40-character commit id. A deleted workflow `tightens`.
+- **`.claude/settings.json`**. An entry removed from `permissions.deny`, `permissions.ask`,
+  `sandbox.filesystem.denyWrite` or `sandbox.filesystem.denyRead` `loosens`, as does one added to
+  `permissions.allow`, `sandbox.filesystem.allowWrite`, `sandbox.filesystem.allowRead` or
+  `sandbox.excludedCommands`, `sandbox.enabled` no longer true, and the file's removal. Any other key whose value
+  differs, such as `hooks`, is `cantJudge`.
+- **Agents** (`.claude/agents/*.md`, the folder's own files). Only the frontmatter is read: a tool added to `tools`,
+  a new or changed `mcpServers` server, a `tools` list removed and a new agent without one `loosens`, a `tools` key
+  with no value or a blank one counting as no list; a change to any key but `name`, `description`, `model`, `tools`
+  and `mcpServers` is `cantJudge`. A deleted agent `tightens`.
+- **`factory/checks.sh`**. The head must keep every non-blank line from before, as the same line in the same order:
+  one removed or commented out `loosens`, naming its old line number, and so does the file's removal.
+
+There's no YAML package: a strict line reader reads block mappings and sequences of one-line scalars and skips block
+scalars. A tab in indentation, an anchor, alias, tag or merge key, a flow mapping, a scalar or flow sequence that
+runs past its line and a key given twice are each `cantJudge` with the line, as is settings JSON that doesn't parse
+or gives a key twice. So is a line holding a carriage return that doesn't end it, a next-line character or a line or
+paragraph separator, where GitHub's parser would start a new line. A reason shows the text it quotes from the branch
+on one line, with control and format characters and every other code point a move's comment hides as spaces, and cut
+at 200 characters. The verdict doesn't judge what code does: a changed `run:` step or a line added to `checks.sh`
+leaves a file `tightens`, so `tightens` means only that none of the above widened.
 
 `Directory.Packages.props` stays open, but the approver escalates any new package.
 

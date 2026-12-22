@@ -866,6 +866,36 @@ public sealed class JobFoldersTests : IDisposable
 		(at is null).Should().Be(expected is null);
 	}
 
+	[Theory]
+	[InlineData(null)]
+	[InlineData("2026-12-07T01:30:00.0000000+00:00")]
+	// After the file was made, so a creation time, which is never later than the last write, can't pass for it.
+	[InlineData("2099-01-01T00:00:00.0000000+00:00")]
+	public void ResearchWrittenAt_ResearchQuestions_GivesTheirLastWriteTimeOrNull(string? expected)
+	{
+		// Arrange
+		WriteFile("spec.md", "# Spec");
+		WriteFile("build.md", "# Build");
+		File.SetLastWriteTimeUtc(
+			Path.Combine(JobsFolder, "42", "spec.md"), new DateTime(2026, 12, 7, 1, 10, 0, DateTimeKind.Utc));
+		File.SetLastWriteTimeUtc(
+			Path.Combine(JobsFolder, "42", "build.md"), new DateTime(2026, 12, 7, 2, 0, 0, DateTimeKind.Utc));
+		if (expected is not null)
+		{
+			WriteFile(JobFolder.ResearchQuestionsFile, """{ "questions": [] }""");
+			File.SetLastWriteTimeUtc(
+				Path.Combine(JobsFolder, "42", JobFolder.ResearchQuestionsFile),
+				DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture).UtcDateTime);
+		}
+
+		// Act
+		DateTimeOffset? at = Folders.For(42).ResearchWrittenAt();
+
+		// Assert
+		at?.ToString("o", CultureInfo.InvariantCulture).Should().Be(expected);
+		(at is null).Should().Be(expected is null);
+	}
+
 	private (string? Code, string? Message) Read(string name)
 	{
 		JobFolder folder = Folders.For(42);
