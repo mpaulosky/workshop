@@ -1151,6 +1151,11 @@ pane_refused "--agent-name=job-5 as one argument" claude --agent-name=job-5
 pane_refused "--parent-session-id=edbc780a as one argument" claude --parent-session-id=edbc780a
 pane_refused "--agent-name after an argument that isn't UTF-8" claude $'\xff\xfe\xc3' --agent-name job-5
 pane_refused "node with --agent-name" node --agent-name job-5
+# A program whose name only starts with claude isn't Claude: the walk goes on past it to the teammate's Claude.
+wrapper_tree="$(team_tree refused-wrapper 100 claude-wrapper)"
+team_process "$wrapper_tree" 100 1 "${team_live[@]}"
+equals "refuses a pane teammate's SendMessage to another job: a claude-wrapper between the hook and its Claude" 2 \
+	"$(team_code job-6 "" "$wrapper_tree")"
 equals "lets a pane teammate's SendMessage reach the lead" 0 \
 	"$(team_code team-lead "" "$(team_tree live-to-lead 1 "${team_live[@]}")")"
 # The nearest Claude process decides, by its whole arguments: a teammate's Claude above a lead's doesn't count.
@@ -1197,6 +1202,13 @@ unread_tree="$(team_tree unread-ppid 1 "${team_live[@]}")"
 printf 'Name:\tsh\nState:\tS (sleeping)\nPid:\t300\n' >"$unread_tree/300/status"
 unread "the nearest process's status names no parent" "$unread_tree"
 unread "the top of the tree has no Claude process and no flag" "$(team_tree unread-top 1 /usr/bin/tmux new-session)"
+# Parents that lead back to the hook's shell: the walk ends at the first process it has already read, so it is run
+# under a time limit, which answers 124 for a walk that never ends.
+unread_tree="$(team_tree unread-cycle 300 /usr/bin/tmux new-session)"
+cycle_code=0
+team_event job-6 | timeout 20 python3 -I -c "$team_harness" "$team_hook" "$unread_tree" 300 >/dev/null 2>&1 ||
+	cycle_code=$?
+equals "keeps today's rules when it can't read the launching Claude: the parents form a cycle" 0 "$cycle_code"
 # The input's own agent decides first, whatever the process tree says.
 for tree in "$lead_tree" "$work/team-proc/none"; do
 	row="a plain lead's tree"
@@ -1211,15 +1223,21 @@ done
 if [[ -r /proc/self/cmdline ]]; then
 	mkdir -p "$work/team-bin"
 	ln -s "$(command -v bash)" "$work/team-bin/claude"
+	# The first argument is what the hook itself is run with, which the stand-in reads from its environment, so it is
+	# in no command line but the hook's own; the rest are the stand-in's arguments.
 	team_real_code() {
-		local code=0
+		local code=0 hook_arguments="$1"
+		shift
 		# shellcheck disable=SC2016 # the stand-in's own script
-		team_event job-6 | PATH="$work/team-bin:$PATH" claude -c \
-			'python3 -I "$1" >/dev/null 2>&1; code=$?; exit "$code"' claude "$team_hook" "$@" || code=$?
+		team_event job-6 | TEAM_HOOK_ARGUMENTS="$hook_arguments" PATH="$work/team-bin:$PATH" claude -c \
+			'python3 -I "$1" $TEAM_HOOK_ARGUMENTS >/dev/null 2>&1; code=$?; exit "$code"' claude "$team_hook" "$@" ||
+			code=$?
 		printf '%s' "$code"
 	}
-	equals "reads the real process tree when run as a script: teammate" 2 "$(team_real_code --agent-name job-5)"
-	equals "reads the real process tree when run as a script: lead" 0 "$(team_real_code)"
+	equals "reads the real process tree when run as a script: teammate" 2 "$(team_real_code "" --agent-name job-5)"
+	equals "reads the real process tree when run as a script: lead" 0 "$(team_real_code "")"
+	equals "reads the real process tree when run as a script: lead, the hook itself given --agent-name" 0 \
+		"$(team_real_code "--agent-name job-5")"
 else
 	echo "SKIP: reads the real process tree when run as a script: this machine has no /proc/self/cmdline"
 fi
