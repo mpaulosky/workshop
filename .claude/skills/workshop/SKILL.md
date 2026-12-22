@@ -414,9 +414,10 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    issue: the protected files, each with its tightening verdict and reasons, and each reviewer's verdict, with no
    diff, since the change isn't public yet. Write each reason in that comment as a code span, fenced with one backtick
    more than its longest run of them, so an `@name` or a `#12` in it pings nobody and links nothing: a reason quotes
-   the branch's own text. Stop and ask the person ([Ask the person](#ask-the-person)): a go-ahead at `gate.json`'s
-   `head`, changes, or a drop. When `gate.json` lists `humanPaths`, say that the go-ahead is also their word to merge
-   the job once it's green, and name those files.
+   the branch's own text. When a reason starts or ends with a backtick, put a space between it and the fence on each
+   side, as `job.cs` does for a move's note, so the span can't be left open. Stop and ask the person
+   ([Ask the person](#ask-the-person)): a go-ahead at `gate.json`'s `head`, changes, or a drop. When `gate.json` lists
+   `humanPaths`, say that the go-ahead is also their word to merge the job once it's green, and name those files.
 9. Otherwise `job.cs move <n> approve`.
 
 ### 7. Approve and merge (stage Approve)
