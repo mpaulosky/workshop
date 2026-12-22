@@ -29,8 +29,8 @@ public sealed class JobCliTurnTests : IDisposable
 	public JobCliTurnTests()
 	{
 		JobFolders jobs = new(_folder.Path);
-		jobs.For(42).SaveJob(new Job(42, "Add User search", JobStage.Gate, 1, []));
-		jobs.For(43).SaveJob(new Job(43, "Add User sort", JobStage.Gate, 1, []));
+		jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Gate, 1, []));
+		jobs.For(43).WriteJob(new Job(43, "Add User sort", JobStage.Gate, 1, []));
 		_cli = new JobCli(
 			new Pipeline(
 				jobs, s_config, Substitute.For<IIssueTracker>(), Substitute.For<IPullRequests>(),

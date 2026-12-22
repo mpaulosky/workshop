@@ -29,7 +29,7 @@ public sealed class PipelineTurnTests : IDisposable
 		_jobs = new JobFolders(_folder.Path);
 		foreach (int issue in Enumerable.Range(40, 10))
 		{
-			_jobs.For(issue).SaveJob(new Job(issue, $"Job {issue}", JobStage.Gate, 1, []));
+			_jobs.For(issue).WriteJob(new Job(issue, $"Job {issue}", JobStage.Gate, 1, []));
 		}
 	}
 

@@ -48,6 +48,9 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 		       job pr <issue> --title <title> --body-file <file>
 		       job answer <issue> <role>    (the answer on stdin; role: intake, approver, code, security, ux, ui)
 		       job research <issue>    (the questions on stdin)
+		       job turn take <issue>
+		       job turn release <issue> [--force]
+		       job turn show
 		""";
 
 	/// <summary>
@@ -111,6 +114,13 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 					pipeline.SaveResearch(
 						number, await (input ?? Console.In).ReadToEndAsync(cancellationToken).ConfigureAwait(false)),
 					file => $"SAVED {file}"),
+			["turn", "take", string issue] when TryParseIssue(issue, out int number) =>
+				Print(pipeline.TakeTurn(number), holder => $"TAKEN {holder.Issue}"),
+			["turn", "release", string issue] when TryParseIssue(issue, out int number) =>
+				PrintRelease(pipeline.ReleaseTurn(number, force: false)),
+			["turn", "release", string issue, "--force"] when TryParseIssue(issue, out int number) =>
+				PrintRelease(pipeline.ReleaseTurn(number, force: true)),
+			["turn", "show"] => PrintTurn(pipeline.ShowTurn()),
 			["sync"] => PrintSync(await pipeline.SyncAsync(cancellationToken).ConfigureAwait(false)),
 			["pr", string issue, "--title", string title, "--body-file", string bodyFile]
 				when TryParseIssue(issue, out int number) =>
@@ -239,6 +249,34 @@ public sealed class JobCli(Pipeline pipeline, TextWriter output, TextWriter erro
 
 		PrintCommentWarning();
 		return result.ErrorCode is null ? Succeeded : Refuse(result.ErrorCode, result.Message ?? string.Empty);
+	}
+
+	// Print reads a refusal from a missing value, which an int never is, so a release is judged by its code. A forced
+	// release that found no holder it could read has no job to name.
+	private int PrintRelease(Outcome<int> outcome)
+	{
+		if (outcome.ErrorCode is string code)
+		{
+			return Refuse(code, outcome.Message ?? string.Empty);
+		}
+
+		output.WriteLine(
+			outcome.Value > 0 ? string.Create(CultureInfo.InvariantCulture, $"RELEASED {outcome.Value}") : "RELEASED");
+		return Succeeded;
+	}
+
+	private int PrintTurn(Outcome<TurnHolder?> outcome)
+	{
+		if (outcome.ErrorCode is string code)
+		{
+			return Refuse(code, outcome.Message ?? string.Empty);
+		}
+
+		output.WriteLine(
+			outcome.Value is TurnHolder holder
+				? string.Create(CultureInfo.InvariantCulture, $"HELD {holder.Issue} {holder.Since:O}")
+				: "FREE");
+		return Succeeded;
 	}
 
 	private int PrintJob(Outcome<Job> outcome, Func<Job, string?> format)
