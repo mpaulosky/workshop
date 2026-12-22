@@ -46,5 +46,6 @@ GitHubOriginCheck origin = new(
 Pipeline pipeline = new(
 	folders, settings, issues, pulls, TimeProvider.System, new GitProtectedPatch(git), costs, new GitWorktreeBranch(git),
 	origin: origin);
-return await new JobCli(pipeline, Console.Out, Console.Error)
+StallCheck stalls = new(folders, settings.StallRules, TimeProvider.System);
+return await new JobCli(pipeline, Console.Out, Console.Error, stalls: stalls)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

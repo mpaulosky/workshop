@@ -1,0 +1,391 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     StallCheckTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Workshop
+// Project Name :  Workshop.Tests.Unit
+// =============================================
+
+using System.Globalization;
+
+using Workshop.Config;
+using Workshop.Jobs;
+
+namespace Workshop.Tests.Unit.Jobs;
+
+public sealed class StallCheckTests : IDisposable
+{
+	private const int Issue = 42;
+
+	// Older than every limit in these tests.
+	private static readonly DateTimeOffset s_old = FixedTime.Noon.AddDays(-2);
+
+	private readonly TempDirectory _root = new();
+
+	private JobFolders Folders => new(_root.Path);
+
+	private JobFolder Job42 => Folders.For(Issue);
+
+	public static TheoryData<string, JobStage, TimeSpan> Limits => new()
+	{
+		{ "one Build run of 50 minutes", JobStage.Build, TimeSpan.FromMinutes(60) },
+		{ "two Build runs of 50 and 30 minutes", JobStage.Build, TimeSpan.FromMinutes(60) },
+		{ "a Build run of 50 minutes and one of 200 that escalated", JobStage.Build, TimeSpan.FromMinutes(60) },
+		{ "a Spec run of 100 minutes and a Build run of 50", JobStage.Build, TimeSpan.FromMinutes(60) },
+		{ "an Intake run of 40 minutes", JobStage.Intake, TimeSpan.FromMinutes(48) },
+		{ "an Intake run of 40 minutes and one of 200 that needed info", JobStage.Intake, TimeSpan.FromMinutes(48) },
+		{ "an Intake run of 40 minutes and one of 200 that was rejected", JobStage.Intake, TimeSpan.FromMinutes(48) },
+		{ "one Build run of 3 minutes", JobStage.Build, TimeSpan.FromMinutes(5) },
+		{ "no finished Build run", JobStage.Build, TimeSpan.FromMinutes(5) },
+	};
+
+	public void Dispose()
+	{
+		_root.Dispose();
+	}
+
+	[Theory]
+	[MemberData(nameof(Limits))]
+	public void Limit_FinishedRuns_IsTheLongestPlusTheMarginNeverUnderTheFloor(
+		string history, JobStage stage, TimeSpan expected)
+	{
+		// Arrange
+		switch (history)
+		{
+			case "one Build run of 50 minutes":
+				Save(1, JobStage.Gate, [(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 550)]);
+				break;
+			case "two Build runs of 50 and 30 minutes":
+				Save(1, JobStage.Gate, [(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 550)]);
+				Save(2, JobStage.Gate, [(JobStage.Spec, JobStage.Build, 400), (JobStage.Build, JobStage.Gate, 370)]);
+				break;
+			case "a Build run of 50 minutes and one of 200 that escalated":
+				Save(1, JobStage.Gate, [(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 550)]);
+				Save(2, JobStage.Escalated, [(JobStage.Spec, JobStage.Build, 500), (JobStage.Build, JobStage.Escalated, 300)]);
+				break;
+			case "a Spec run of 100 minutes and a Build run of 50":
+				Save(
+					1,
+					JobStage.Gate,
+					[
+						(JobStage.Intake, JobStage.Spec, 700), (JobStage.Spec, JobStage.Build, 600),
+						(JobStage.Build, JobStage.Gate, 550),
+					]);
+				break;
+			case "an Intake run of 40 minutes":
+				Save(
+					1,
+					JobStage.Spec,
+					[
+						(JobStage.Intake, JobStage.NeedsInfo, 700), (JobStage.NeedsInfo, JobStage.Intake, 600),
+						(JobStage.Intake, JobStage.Spec, 560),
+					]);
+				break;
+			case "an Intake run of 40 minutes and one of 200 that needed info":
+				Save(
+					1,
+					JobStage.Spec,
+					[
+						(JobStage.Intake, JobStage.NeedsInfo, 700), (JobStage.NeedsInfo, JobStage.Intake, 600),
+						(JobStage.Intake, JobStage.Spec, 560),
+					]);
+				Save(
+					2,
+					JobStage.NeedsInfo,
+					[(JobStage.Intake, JobStage.NeedsInfo, 900), (JobStage.NeedsInfo, JobStage.Intake, 800),
+						(JobStage.Intake, JobStage.NeedsInfo, 600)]);
+				break;
+			case "an Intake run of 40 minutes and one of 200 that was rejected":
+				Save(
+					1,
+					JobStage.Spec,
+					[
+						(JobStage.Intake, JobStage.NeedsInfo, 700), (JobStage.NeedsInfo, JobStage.Intake, 600),
+						(JobStage.Intake, JobStage.Spec, 560),
+					]);
+				Save(
+					2,
+					JobStage.Rejected,
+					[(JobStage.Intake, JobStage.NeedsInfo, 900), (JobStage.NeedsInfo, JobStage.Intake, 800),
+						(JobStage.Intake, JobStage.Rejected, 600)]);
+				break;
+			case "one Build run of 3 minutes":
+				Save(1, JobStage.Gate, [(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 597)]);
+				break;
+			case "no finished Build run":
+				Save(1, JobStage.Build, [(JobStage.Intake, JobStage.Spec, 700), (JobStage.Spec, JobStage.Build, 600)]);
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(history), history, "No such history.");
+		}
+
+		StallCheck check = Check();
+
+		// Act
+		TimeSpan limit = check.Limit(stage);
+
+		// Assert
+		limit.Should().Be(expected);
+	}
+
+	[Theory]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Spec)]
+	[InlineData(JobStage.Intake)]
+	[InlineData(null)]
+	public void IsStalled_PastTheLimitWithoutTheStagesFileAndQuiet_IsTrue(JobStage? stage)
+	{
+		// Arrange
+		// A null stage is a job still in its first run at Intake: no move into it.
+		Job job = stage switch
+		{
+			JobStage.Build => Save(
+				Issue, JobStage.Build, [(JobStage.Intake, JobStage.Spec, 600), (JobStage.Spec, JobStage.Build, 598)]),
+			JobStage.Spec => Save(Issue, JobStage.Spec, [(JobStage.Intake, JobStage.Spec, 600)]),
+			JobStage.Intake => Save(
+				Issue,
+				JobStage.Intake,
+				[(JobStage.Intake, JobStage.NeedsInfo, 600), (JobStage.NeedsInfo, JobStage.Intake, 500)]),
+			_ => Save(Issue, JobStage.Intake, []),
+		};
+		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().BeTrue();
+	}
+
+	[Fact]
+	public void IsStalled_AtTheStageWithinTheLimit_IsFalse()
+	{
+		// Arrange
+		Job job = Save(Issue, JobStage.Build, [(JobStage.Intake, JobStage.Spec, 10), (JobStage.Spec, JobStage.Build, 2)]);
+		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData("worktree src", false)]
+	[InlineData("job folder", false)]
+	[InlineData("worktree .git", true)]
+	public void IsStalled_FileWrittenWithinTheLimit_CountsOutsideGitOnly(string where, bool expected)
+	{
+		// Arrange
+		Job job = Save(
+			Issue, JobStage.Build, [(JobStage.Intake, JobStage.Spec, 600), (JobStage.Spec, JobStage.Build, 598)]);
+		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
+		WriteInWorktree(Path.Combine(".git", "HEAD"), s_old);
+		DateTimeOffset recent = FixedTime.Noon.AddMinutes(-1);
+		switch (where)
+		{
+			case "worktree src":
+				WriteInWorktree(Path.Combine("src", "Search.cs"), recent);
+				break;
+			case "job folder":
+				WriteInJobFolder("gate.log", recent);
+				break;
+			case "worktree .git":
+				WriteInWorktree(Path.Combine(".git", "index"), recent);
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(where), where, "No such place.");
+		}
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().Be(expected);
+	}
+
+	[Theory]
+	[InlineData("build.md after the latest move to Build", false)]
+	[InlineData("build.md only before the latest move to Build", true)]
+	[InlineData("spec.md only before the send-back for tests", true)]
+	[InlineData("spec.md after the move to Spec", false)]
+	[InlineData("intake.json only before the move back from NeedsInfo", true)]
+	[InlineData("intake.json after the move back from NeedsInfo", false)]
+	[InlineData("intake.json in the first run", false)]
+	public void IsStalled_StagesFile_CountsOnlyWhenWrittenSinceTheLatestMoveIn(string file, bool expected)
+	{
+		// Arrange
+		Job job;
+		switch (file)
+		{
+			case "build.md after the latest move to Build":
+				job = SaveAtBuildInRoundTwo();
+				WriteInJobFolder("build.md", At(390));
+				break;
+			case "build.md only before the latest move to Build":
+				job = SaveAtBuildInRoundTwo();
+				WriteInJobFolder("build.md", At(550));
+				break;
+			case "spec.md only before the send-back for tests":
+				job = Save(
+					Issue,
+					JobStage.Spec,
+					[
+						(JobStage.Intake, JobStage.Spec, 700), (JobStage.Spec, JobStage.Build, 698),
+						(JobStage.Build, JobStage.Gate, 696), (JobStage.Gate, JobStage.Review, 694),
+						(JobStage.Review, JobStage.Spec, 400),
+					],
+					round: 1,
+					testsOnLast: true);
+				WriteInJobFolder("spec.md", At(699));
+				break;
+			case "spec.md after the move to Spec":
+				job = Save(Issue, JobStage.Spec, [(JobStage.Intake, JobStage.Spec, 600)]);
+				WriteInJobFolder("spec.md", At(590));
+				break;
+			case "intake.json only before the move back from NeedsInfo":
+				job = SaveAtIntakeAfterNeedsInfo();
+				WriteInJobFolder("intake.json", At(650));
+				break;
+			case "intake.json after the move back from NeedsInfo":
+				job = SaveAtIntakeAfterNeedsInfo();
+				WriteInJobFolder("intake.json", At(490));
+				break;
+			case "intake.json in the first run":
+				job = Save(Issue, JobStage.Intake, []);
+				WriteInJobFolder("intake.json", s_old);
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(file), file, "No such file.");
+		}
+
+		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().Be(expected);
+	}
+
+	[Fact]
+	public void IsStalled_ManualJobAtBuild_IsFalse()
+	{
+		// Arrange
+		Job job = Save(
+			Issue,
+			JobStage.Build,
+			[(JobStage.Intake, JobStage.Spec, 600), (JobStage.Spec, JobStage.Build, 598)],
+			track: JobTrack.Manual);
+		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Gate)]
+	[InlineData(JobStage.Review)]
+	[InlineData(JobStage.Approve)]
+	[InlineData(JobStage.Escalated)]
+	[InlineData(JobStage.NeedsInfo)]
+	public void IsStalled_UnwatchedStage_IsFalse(JobStage stage)
+	{
+		// Arrange
+		JobStage from = stage == JobStage.NeedsInfo ? JobStage.Intake : JobStage.Build;
+		Job job = Save(Issue, stage, [(JobStage.Intake, JobStage.Spec, 1000), (from, stage, 900)]);
+		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().BeFalse();
+	}
+
+	[Fact]
+	public void Constructor_UnreadableJob_DoesNotThrow()
+	{
+		// Arrange
+		Directory.CreateDirectory(Job42.Path);
+		File.WriteAllText(Path.Combine(Job42.Path, "job.json"), "not a job");
+
+		// Act
+		Func<StallCheck> build = () => new StallCheck(Folders, StallSettings.Default, new FixedTime(FixedTime.Noon));
+
+		// Assert
+		build.Should().NotThrow();
+	}
+
+	private static DateTimeOffset At(int minutesBeforeNoon)
+	{
+		return FixedTime.Noon.AddMinutes(-minutesBeforeNoon);
+	}
+
+	private static void Touch(string path, DateTimeOffset at)
+	{
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		File.WriteAllText(path, at.ToString("O", CultureInfo.InvariantCulture));
+		File.SetLastWriteTimeUtc(path, at.UtcDateTime);
+	}
+
+	private StallCheck Check()
+	{
+		return new StallCheck(
+			Folders, new StallSettings(MarginPercent: 20, FloorMinutes: 5), new FixedTime(FixedTime.Noon));
+	}
+
+	// Saves a job with the given moves, each the given minutes before noon, and ages every file of its folder.
+	private Job Save(
+		int issue,
+		JobStage stage,
+		(JobStage From, JobStage To, int Minutes)[] moves,
+		JobTrack track = JobTrack.Workshop,
+		int round = 1,
+		bool testsOnLast = false)
+	{
+		JobEvent[] history =
+		[
+			.. moves.Select((move, index) => new JobEvent(
+				move.From, move.To, At(move.Minutes), null, Tests: testsOnLast && index == moves.Length - 1)),
+		];
+		Job job = new(issue, $"Job {issue}", stage, round, history, track);
+		JobFolder folder = Folders.For(issue);
+		folder.WriteJob(job);
+		File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "job.json"), s_old.UtcDateTime);
+		return job;
+	}
+
+	private Job SaveAtBuildInRoundTwo()
+	{
+		return Save(
+			Issue,
+			JobStage.Build,
+			[
+				(JobStage.Intake, JobStage.Spec, 700), (JobStage.Spec, JobStage.Build, 698),
+				(JobStage.Build, JobStage.Gate, 696), (JobStage.Gate, JobStage.Build, 400),
+			],
+			round: 2);
+	}
+
+	private Job SaveAtIntakeAfterNeedsInfo()
+	{
+		return Save(
+			Issue, JobStage.Intake, [(JobStage.Intake, JobStage.NeedsInfo, 700), (JobStage.NeedsInfo, JobStage.Intake, 500)]);
+	}
+
+	private void WriteInWorktree(string relativePath, DateTimeOffset at)
+	{
+		Touch(Path.Combine(Job42.Worktree, relativePath), at);
+	}
+
+	private void WriteInJobFolder(string name, DateTimeOffset at)
+	{
+		Touch(Path.Combine(Job42.Path, name), at);
+	}
+}
