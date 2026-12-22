@@ -500,6 +500,28 @@ public sealed class GitProtectedPatchTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>());
 	}
 
+	// With no repository in the folder, git would look for one above it, so nothing is fetched after an init that fails.
+	[Fact]
+	public async Task ReadAsync_InitFails_FailsWithGitsErrorAndFetchesNothing()
+	{
+		// Arrange
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("init")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, string.Empty, "fatal: cannot mkdir\n"));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Message.Should().Be("fatal: cannot mkdir");
+		await git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch") || args.Contains("diff")),
+			Arg.Any<CancellationToken>());
+	}
+
 	// The checked repository is the read's own: none is left behind, whether the read gave an id or failed.
 	[Theory]
 	[InlineData(0)]
