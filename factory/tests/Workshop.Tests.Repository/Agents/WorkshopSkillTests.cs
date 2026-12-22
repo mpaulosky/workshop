@@ -971,6 +971,53 @@ public sealed class WorkshopSkillTests
 
 	// A missing test is the one thing the spec forbids that the spec-writer can mend, so only when every blocking
 	// finding is one does the job go back to Spec; a bug the spec forbids fixing still reaches a person.
+	// A finding whose fix needs a criterion or test the spec doesn't name sends the job back to Spec, so the spec-writer
+	// adds it and the builder builds against the spec, rather than a Round of fixes the spec never describes.
+	[Fact]
+	public void Body_Review_SendsAJobBackToSpecWhenAFixNeedsTheSpec()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+
+		// Assert
+		const string Move = "`job.cs move <n> spec --tests --note \"spec: <what the findings need>\"`";
+		review.Should().Contain(Move)
+			.And.Contain("any `critical` or `warning` finding has `\"needsSpec\": true`")
+			.And.Contain("or a `critical` or `warning` finding without a `needsSpec` of `true` or `false`");
+		int move = review.IndexOf(Move, StringComparison.Ordinal);
+		move.Should().BeGreaterThan(
+			review.IndexOf("`job.cs move <n> spec --tests --note \"tests: <the criteria>\"`", StringComparison.Ordinal),
+			"the send-back for missing tests comes first");
+		move.Should().BeLessThan(
+			review.IndexOf("review findings the spec forbids fixing", StringComparison.Ordinal),
+			"a job the spec-writer can fix isn't escalated");
+		move.Should().BeLessThan(
+			review.IndexOf("`job.cs move <n> build --note \"review findings\"`", StringComparison.Ordinal),
+			"a fix that needs the spec doesn't go to the builder first");
+	}
+
+	// The builder's stop for a case the spec doesn't name sends the job back to Spec in the same Round.
+	[Fact]
+	public void Body_Build_SendsAJobBackToSpecOnTheBuildersCase()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string build = SkillText.Between(skill, "### 4. Build", "### 5. Gate");
+
+		// Assert
+		build.Should().Contain("`STATUS: BLOCKED: spec: <the case>`")
+			.And.Contain("`job.cs move <n> spec --tests --note \"spec: <the case>\"`")
+			.And.Contain("Job.TestsExhausted");
+		build.IndexOf("STATUS: BLOCKED: spec:", StringComparison.Ordinal).Should()
+			.BeLessThan(build.IndexOf("`STATUS: BLOCKED: <why>`", StringComparison.Ordinal),
+				"the builder's spec case is taken before any other block");
+	}
+
 	[Fact]
 	public void Body_Review_SendsAJobBackForTestsWhenEveryFindingTheSpecForbidsIsAMissingTest()
 	{

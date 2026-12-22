@@ -409,6 +409,60 @@ public sealed partial class AgentFilesTests
 			.And.Contain("Never leave a named criterion `unproven`");
 	}
 
+	// A fix that needs a criterion or test the spec doesn't name is marked, so the orchestrator sends the job back to
+	// Spec and the spec-writer adds it, instead of the builder adding behavior the spec never describes.
+	[Theory]
+	[InlineData("workshop-reviewer-code")]
+	[InlineData("workshop-reviewer-security")]
+	[InlineData("workshop-reviewer-ui")]
+	[InlineData("workshop-reviewer-ux")]
+	public void Instructions_Reviewer_MarksAFindingWhoseFixNeedsTheSpec(string name)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{name}.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("\"needsSpec\": false")
+			.And.Contain("Set `needsSpec` to `true` on a `critical` or `warning` finding whose fix needs a criterion or "
+				+ "test the spec doesn't name")
+			.And.Contain("`needsSpec` is `true` or `false`");
+	}
+
+	// A case found while building that needs a test the spec doesn't name goes back to the spec-writer, so the spec
+	// stays what the job builds.
+	[Fact]
+	public void Instructions_Builder_StopsForTheSpecOnACaseItDoesntName()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("`STATUS: BLOCKED: spec: <the case>`")
+			.And.Contain("needs a test or a criterion the spec doesn't name")
+			.And.NotContain("A test the spec doesn't name needs a one-line reason");
+	}
+
+	// Sent back by the builder or with findings that need the spec, the spec-writer adds to the spec and drops nothing.
+	[Fact]
+	public void Instructions_SpecWriter_AddsTheBuildersCaseAndKeepsEveryCriterion()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("the builder's case")
+			.And.Contain("Keep every criterion the spec has");
+	}
+
 	// A finding the spec doesn't let the builder fix is marked, so the orchestrator can send it to a person instead of
 	// spending a round on it; the mark never lowers its grade.
 	[Theory]
