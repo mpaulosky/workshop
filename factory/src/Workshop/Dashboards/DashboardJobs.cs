@@ -23,6 +23,9 @@ namespace Workshop.Dashboards;
 ///   isn't the approve they show. A review answer that can't be read stays an answer with no verdict. An escalated
 ///   job, or one waiting on its issue's author, shows the Stage its last move left; a merged job the green Approve
 ///   steps when it reached Approve; a rejected or delivered one none. A cost that can't be read shows at every Stage.
+///   Given a <see cref="StallCheck" />, a job it says is stalled gets an amber <c>stalled?</c> chip after the shown
+///   Stage's chips; it's asked about the job itself, not the Stage its card shows, and a <c>job.json</c> it can't read
+///   costs only that chip.
 /// </summary>
 public static class DashboardJobs
 {
@@ -36,8 +39,24 @@ public static class DashboardJobs
 	/// <returns>The jobs, as <see cref="JobFolders.ListJobs" /> orders them.</returns>
 	public static IReadOnlyList<DashboardJob> Load(JobFolders folders)
 	{
+		return Load(folders, null);
+	}
+
+	/// <summary>
+	///   Reads every job, with only the chips its folder tells, and the <c>stalled?</c> chip on each one
+	///   <paramref name="stalls" /> says is stalled.
+	/// </summary>
+	/// <param name="folders">The jobs' folders.</param>
+	/// <param name="stalls">Says which jobs are stalled; with none, no card gets the chip.</param>
+	/// <returns>The jobs, as <see cref="JobFolders.ListJobs" /> orders them.</returns>
+	public static IReadOnlyList<DashboardJob> Load(JobFolders folders, StallCheck? stalls)
+	{
 		ArgumentNullException.ThrowIfNull(folders);
-		return [.. folders.ListJobs().Select(job => Read(folders, job, ApproveSignals.Unknown, BuildSignals.Unknown))];
+		return
+		[
+			.. folders.ListJobs()
+				.Select(job => Read(folders, job, ApproveSignals.Unknown, BuildSignals.Unknown, stalls)),
+		];
 	}
 
 	/// <summary>
@@ -65,8 +84,29 @@ public static class DashboardJobs
 	/// <param name="buildProbe">Asks git about a job at Build; with none, none is asked.</param>
 	/// <param name="cancellationToken">Stops the probes.</param>
 	/// <returns>The jobs, as <see cref="JobFolders.ListJobs" /> orders them.</returns>
-	public static async Task<IReadOnlyList<DashboardJob>> LoadAsync(
+	public static Task<IReadOnlyList<DashboardJob>> LoadAsync(
 		JobFolders folders, IApproveProbe? approveProbe, IBuildProbe? buildProbe, CancellationToken cancellationToken)
+	{
+		return LoadAsync(folders, approveProbe, buildProbe, null, cancellationToken);
+	}
+
+	/// <summary>
+	///   Reads every job, asking <paramref name="approveProbe" /> about each one at Approve or escalated from it,
+	///   <paramref name="buildProbe" /> about each one whose card shows Build, for its commits, and
+	///   <paramref name="stalls" /> whether each one is stalled.
+	/// </summary>
+	/// <param name="folders">The jobs' folders.</param>
+	/// <param name="approveProbe">Asks git and GitHub about a job at Approve; with none, none is asked.</param>
+	/// <param name="buildProbe">Asks git about a job at Build; with none, none is asked.</param>
+	/// <param name="stalls">Says which jobs are stalled; with none, no card gets the <c>stalled?</c> chip.</param>
+	/// <param name="cancellationToken">Stops the probes.</param>
+	/// <returns>The jobs, as <see cref="JobFolders.ListJobs" /> orders them.</returns>
+	public static async Task<IReadOnlyList<DashboardJob>> LoadAsync(
+		JobFolders folders,
+		IApproveProbe? approveProbe,
+		IBuildProbe? buildProbe,
+		StallCheck? stalls,
+		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(folders);
 		List<DashboardJob> jobs = [];
@@ -78,13 +118,14 @@ public static class DashboardJobs
 			BuildSignals build = buildProbe is not null && Shown(job) == JobStage.Build
 				? await buildProbe.ReadAsync(job, cancellationToken).ConfigureAwait(false)
 				: BuildSignals.Unknown;
-			jobs.Add(Read(folders, job, approve, build));
+			jobs.Add(Read(folders, job, approve, build, stalls));
 		}
 
 		return jobs;
 	}
 
-	private static DashboardJob Read(JobFolders folders, Job job, ApproveSignals signals, BuildSignals build)
+	private static DashboardJob Read(
+		JobFolders folders, Job job, ApproveSignals signals, BuildSignals build, StallCheck? stalls)
 	{
 		JobFolder folder = folders.For(job.Issue);
 		IReadOnlyList<JobFile> files = [.. folder.ReadTextFiles().Select(Cut)];
@@ -101,6 +142,11 @@ public static class DashboardJobs
 				ApproveIndicators.For(job, approval.Value, folder.ApprovalWrittenAt(), signals),
 			_ => [],
 		};
+		if (Stalled(job, stalls))
+		{
+			indicators = [.. indicators, new JobIndicator("stalled", "stalled?", IndicatorTone.Waiting)];
+		}
+
 		List<JobAnswer> answers = Answers(reviews, shown, approval, cost);
 		// The approval indicator says what an approve chip would, so the card shows it once.
 		if (indicators.Count > 0)
@@ -109,6 +155,25 @@ public static class DashboardJobs
 		}
 
 		return new DashboardJob(job, cost.Value, files, answers, approval.Value?.Risks ?? [], indicators);
+	}
+
+	// Asked about the job itself, not the Stage its card shows. A job.json the check can't read costs only the chip, so
+	// the board still loads.
+	private static bool Stalled(Job job, StallCheck? stalls)
+	{
+		if (stalls is null || job.Stage is JobStage.Merged or JobStage.Rejected or JobStage.Delivered)
+		{
+			return false;
+		}
+
+		try
+		{
+			return stalls.IsStalled(job);
+		}
+		catch (InvalidDataException)
+		{
+			return false;
+		}
 	}
 
 	private static JobFile Cut(JobFile file)

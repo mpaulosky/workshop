@@ -47,5 +47,5 @@ LiveApproveProbe probe = new(folders, git, new GhPullRequests(new ProcessCommand
 LiveBuildProbe build = new(folders, git, new GitBranchChanges(git), settings.GateRules, TimeProvider.System);
 return await new DashboardCli(
 		folders, repository, settings.DashboardPort, TimeProvider.System, Console.Out, Console.Error,
-		new ShellBrowserLauncher(), probe, settings.Repository, build)
+		new ShellBrowserLauncher(), probe, settings.Repository, build, settings.StallRules)
 	.RunAsync(args, stop.Token).ConfigureAwait(false);
