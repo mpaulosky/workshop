@@ -476,13 +476,35 @@ public class JobTests
 		});
 	}
 
+	// The builder found a case that needs a test the spec doesn't name: the spec-writer adds it, and the Round goes on.
+	[Fact]
+	public void MoveTo_SpecFromBuildForTests_KeepsTheRoundAndRecordsTheSendBack()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = JobStage.Build, Round = 2 };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "spec: an empty name", tests: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Spec,
+			Round = 2,
+			History = new[]
+			{
+				new JobEvent(JobStage.Build, JobStage.Spec, FixedTime.Noon, "spec: an empty name", Tests: true),
+			},
+		});
+	}
+
 	[Theory]
 	[InlineData(JobStage.Gate, JobStage.Spec)]
 	[InlineData(JobStage.Approve, JobStage.Spec)]
 	[InlineData(JobStage.Review, JobStage.Build)]
 	[InlineData(JobStage.Gate, JobStage.Build)]
 	[InlineData(JobStage.Spec, JobStage.Build)]
-	public void MoveTo_TestsOtherThanReviewBackToSpec_IsRefused(JobStage from, JobStage to)
+	public void MoveTo_TestsOtherThanReviewOrBuildBackToSpec_IsRefused(JobStage from, JobStage to)
 	{
 		// Arrange
 		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = 1 };
