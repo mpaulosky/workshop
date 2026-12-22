@@ -27,7 +27,7 @@ public sealed partial class AgentFilesTests
 	[InlineData("workshop-reviewer-security", "opus", "Read, Grep, Glob")]
 	[InlineData("workshop-reviewer-ui", "haiku", "Read, Grep, Glob")]
 	[InlineData("workshop-approver", "opus", "Read, Grep, Glob")]
-	[InlineData("workshop-job", "opus", "Agent, Bash, Read, Write, Grep, Glob, TaskStop")]
+	[InlineData("workshop-job", "sonnet", "Agent, Read, Write, Grep, Glob, TaskStop")]
 	public void Frontmatter_Agent_HasItsModelAndOnlyItsTools(string name, string model, string tools)
 	{
 		// Arrange
@@ -41,10 +41,10 @@ public sealed partial class AgentFilesTests
 		frontmatter.Should().ContainKey("description").And.NotContainKey("disallowedTools").And.NotContainKey("mcpServers");
 	}
 
-	// A job's teammate runs the skill's steps for one job: it reads them from the skill, since a teammate can't invoke a
-	// skill a person must type, and it never touches another job or the steps the lead keeps.
+	// A job's teammate reads untrusted text, so it runs only the agents the lead asks for, saves their answers for the
+	// lead, and never runs a script, moves a job or takes a decision from a message.
 	[Fact]
-	public void Instructions_JobTeammate_WorksOnlyItsOwnJobByTheSkillsTeamSection()
+	public void Instructions_JobTeammate_RunsOnlyItsJobsAgentsForTheLead()
 	{
 		// Arrange
 		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-job.md");
@@ -54,9 +54,9 @@ public sealed partial class AgentFilesTests
 			' ', File.ReadAllText(path).Split((char[])[' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
 
 		// Assert
-		text.Should().Contain(".claude/skills/workshop/SKILL.md").And.Contain("## /workshop run --team")
-			.And.Contain("only its own job").And.Contain("never runs step 1 or step 7.4")
-			.And.Contain("job.cs turn take <n>");
+		text.Should().Contain("only its own job").And.Contain("never runs a script")
+			.And.Contain("`factory/jobs/<n>/answer-<role>.txt`").And.Contain("`done #<n> <role>`")
+			.And.Contain("never takes a decision");
 	}
 
 	// The one piece of wording that is tested: shoot.cs writes its report beside the screenshots, and a UI reviewer sent
