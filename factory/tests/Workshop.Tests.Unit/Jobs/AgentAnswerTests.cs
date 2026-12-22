@@ -377,6 +377,67 @@ public sealed class AgentAnswerTests
 		read.ErrorCode.Should().Be("Answer.UnknownRole");
 	}
 
+	// The spec review comes before the diff, so its findings carry none of the marks a review of the diff needs.
+	[Theory]
+	[InlineData("""{ "issue": 42, "role": "spec-review", "verdict": "pass", "findings": [] }""")]
+	[InlineData("""
+		{ "issue": 42, "role": "spec-review", "verdict": "changes",
+		  "findings": [ { "severity": "critical", "problem": "No criterion covers an empty search." } ] }
+		""")]
+	public void Read_GoodSpecReview_SavesSpecReviewJson(string json)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read($"```json\n{json}\n```", 42, "spec-review", 1);
+
+		// Assert
+		read.Value.Should().Be(new AgentAnswerFile("spec-review.json", json));
+	}
+
+	[Theory]
+	[InlineData("""{ "issue": 43, "role": "spec-review", "verdict": "pass", "findings": [] }""", "Answer.WrongIssue")]
+	[InlineData("""{ "role": "spec-review", "verdict": "pass", "findings": [] }""", "Answer.WrongIssue")]
+	[InlineData("""{ "issue": 42, "verdict": "pass", "findings": [] }""", "Answer.WrongRole")]
+	[InlineData("""{ "issue": 42, "role": "code", "verdict": "pass", "findings": [] }""", "Answer.WrongRole")]
+	[InlineData(
+		"""{ "issue": 42, "reviewer": "spec-review", "verdict": "pass", "findings": [] }""", "Answer.WrongRole")]
+	[InlineData("""{ "issue": 42, "role": "spec-review", "findings": [] }""", "Answer.MissingField")]
+	[InlineData(
+		"""{ "issue": 42, "role": "spec-review", "verdict": "approve", "findings": [] }""", "Answer.MissingField")]
+	[InlineData("""{ "issue": 42, "role": "spec-review", "verdict": "pass" }""", "Answer.MissingField")]
+	[InlineData("""{ "issue": 42, "role": "spec-review", "verdict": "pass", "findings": {} }""", "Answer.MissingField")]
+	[InlineData(
+		"""{ "issue": 42, "role": "spec-review", "verdict": "changes", "findings": ["x"] }""", "Answer.MissingField")]
+	[InlineData(
+		"""{ "issue": 42, "role": "spec-review", "verdict": "pass", "findings": [ { "problem": "x" } ] }""",
+		"Answer.MissingField")]
+	[InlineData(
+		"""{ "issue": 42, "role": "spec-review", "verdict": "changes", "findings": [] }""", "Answer.MissingField")]
+	public void Read_SpecReviewThatIsWrong_Refuses(string json, string errorCode)
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read($"```json\n{json}\n```", 42, "spec-review", 1);
+
+		// Assert
+		read.ErrorCode.Should().Be(errorCode);
+	}
+
+	[Fact]
+	public void Read_UnknownRole_ListsSpecReviewAmongTheRoles()
+	{
+		// Arrange
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(Review, 42, "builder", 3);
+
+		// Assert
+		read.Message.Should().Be(
+			"There's no role called 'builder': intake, spec-review, approver, code, security, ux, ui.");
+	}
+
 	// A review whose first finding is valid and whose second has the severity and the fields a case gives.
 	private static string SecondFinding(string severity, string fields)
 	{

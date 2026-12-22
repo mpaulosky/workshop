@@ -25,7 +25,7 @@ namespace Workshop.Config;
 /// <param name="HumanPaths">
 ///   Globs of the paths whose change a person decides on: a job that changes one is escalated at Approve.
 /// </param>
-/// <param name="Routing">Which model each reviewer and the spec-writer run on.</param>
+/// <param name="Routing">Which model each reviewer, the spec-writer, the spec reviewer and the builder run on.</param>
 /// <param name="Browser">Each job's ports and the Palettes of its screenshots.</param>
 /// <param name="Gate">The Gate's line limit and folders; left out, <see cref="GateSettings.Default" />.</param>
 /// <param name="Dashboard">The dashboard's port, when it isn't 5090; optional.</param>
@@ -218,6 +218,16 @@ public sealed record WorkshopConfig(
 			&& !new[] { builder.Low, builder.Medium, builder.High }.All(model => ModelAliases.Contains(model)))
 		{
 			return $"routing.builder needs low, medium and high, each one of {string.Join(", ", ModelAliases)}";
+		}
+
+		// Two different models, so whichever one wrote a job's spec, the other is left to review it.
+		if (routing.SpecReview is { } review
+			&& (!ModelAliases.Contains(review.Model)
+				|| !ModelAliases.Contains(review.Alternate)
+				|| review.Model == review.Alternate))
+		{
+			return "routing.specReview needs a model and a different alternate, each one of "
+				+ string.Join(", ", ModelAliases);
 		}
 
 		return FindSpecProblem(routing.Spec) ?? FindBrowserProblem(config.Browser)
