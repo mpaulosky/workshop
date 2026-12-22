@@ -1926,6 +1926,25 @@ public sealed class GateTests : IDisposable
 		Folder.ReadGate().Value!.Passed.Should().BeTrue();
 	}
 
+	// Without a commit, git would read ":<path>" from the index, which is no side of the branch.
+	[Fact]
+	public async Task GateJobAsync_TighteningWithNoMergeBase_ReportsCantJudgeWithoutAskingGit()
+	{
+		// Arrange
+		await ProtectedFilesAsync(CiPath);
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		_changes = _changes with { MergeBase = string.Empty };
+
+		// Act
+		await GateAsync();
+
+		// Assert
+		Folder.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(CiPath, "cantJudge", ["the branch's commits couldn't be named"])]);
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>());
+	}
+
 	[Fact]
 	public async Task GateJobAsync_NoProtectedChange_WritesAnEmptyTightening()
 	{

@@ -247,6 +247,384 @@ public sealed class TighteningTests
 		},
 	};
 
+	public static TheoryData<string?, string?, string, string[]> PermissionForms => new()
+	{
+		{
+			Workflow(["permissions:", "  contents: read"], Job("build")),
+			Workflow(["permissions:", "  contents: read"], Job("build"), Job("deploy")),
+			"loosens",
+			["job deploy widens contents to read"]
+		},
+		{
+			Workflow(null, Job("build")),
+			Workflow(null, Job("build"), Job("deploy")),
+			"cantJudge",
+			["job deploy has the repository's default permissions"]
+		},
+		{
+			Workflow(["permissions:", "  contents: read"], Job("build")),
+			Workflow(null, Job("build")),
+			"loosens",
+			["workflow drops its permissions"]
+		},
+		{
+			Workflow(null, Job("build")),
+			Workflow(["permissions:", "  contents: read"], Job("build")),
+			"cantJudge",
+			["workflow had the repository's default permissions"]
+		},
+		{
+			Workflow(["permissions:", "  contents: read"], Job("build")),
+			Workflow(["permissions: read-all"], Job("build")),
+			"loosens",
+			["workflow gets read-all"]
+		},
+		{
+			Workflow(["permissions: write-all"], Job("build")),
+			Workflow(["permissions: read-all"], Job("build")),
+			"tightens",
+			[]
+		},
+		{
+			Workflow(["permissions:", "  contents: read"], Job("build")),
+			Workflow(["permissions: {}  # nothing"], Job("build")),
+			"tightens",
+			[]
+		},
+		{
+			Workflow(["permissions:", "  contents: read"], Job("build")),
+			Workflow(["permissions:", "  contents: read"], Job("build", "contents: write")),
+			"loosens",
+			["job build widens contents to write"]
+		},
+		{
+			Workflow(["permissions:", "  contents: read"], Job("build")),
+			Workflow(["Permissions: write-all"], Job("build")),
+			"loosens",
+			["workflow gets write-all"]
+		},
+		{
+			Workflow(null, Job("build", "contents: read")),
+			Workflow(null, Job("build", "contents: read"), Job("deploy", "write-all").Replace(
+				"permissions:\n      write-all", "permissions: write-all", StringComparison.Ordinal)),
+			"loosens",
+			["job deploy gets write-all"]
+		},
+		{
+			null,
+			Workflow(["permissions:", "  contents: write"], Job("build")),
+			"loosens",
+			["job build widens contents to write"]
+		},
+		{ Workflow(["permissions: write-all"], Job("build")), null, "tightens", [] },
+	};
+
+	public static TheoryData<string, string, string, string[]> YamlTheReaderReads => new()
+	{
+		{
+			Workflow(null, Job("build")),
+			Workflow(
+				null,
+				Job("build") + "\n      - run: |\n          cat <<EOF\n          uses: some/action@v1\n\n          EOF"),
+			"tightens",
+			[]
+		},
+		{
+			Lines("name: CI", "on: push", "jobs:", Job("build")),
+			Lines("---", "name: 'CI'", "\"on\": [\"push\", 'pull_request_target'] # both", "jobs:", Job("build")),
+			"loosens",
+			["adds trigger pull_request_target"]
+		},
+		{
+			Lines("name: CI", "on:", "- push", "jobs:", Job("build")),
+			Lines("name: CI", "on:", "- push", "- workflow_run", "jobs:", Job("build")),
+			"loosens",
+			["adds trigger workflow_run"]
+		},
+		{
+			Lines("name: CI", "on: push", "jobs:", "  build:", "    steps:", "    - run: dotnet build"),
+			Lines(
+				"name: CI", "on: push", "jobs:", "  build:", "    steps:", "    - run: dotnet build",
+				"    - uses: \"actions/checkout@v4\" # a tag", "      with:", "        fetch-depth: 0", "    -",
+				"      uses: 'it''s/odd@v1'"),
+			"loosens",
+			["uses actions/checkout@v4 isn't pinned to a commit SHA", "uses it's/odd@v1 isn't pinned to a commit SHA"]
+		},
+		{
+			Workflow(null, Job("build")),
+			Workflow(
+				null,
+				Job("build") + "\n        env:\n          KEY: ${{ secrets['DEPLOY_KEY'] }}\n"
+					+ "          ALL: ${{ toJSON(secrets) }}"),
+			"loosens",
+			[
+				"references secrets in \"KEY: ${{ secrets['DEPLOY_KEY'] }}\"",
+				"references secrets in \"ALL: ${{ toJSON(secrets) }}\"",
+			]
+		},
+	};
+
+	public static TheoryData<string, string> YamlTheReaderRefuses => new()
+	{
+		{ Lines("name: CI", "on: push", "jobs:", "\tbuild: x"), "line 4: a tab in indentation isn't read" },
+		{
+			Lines("name: CI", "on: push", "permissions: *perms"),
+			"line 3: anchors, aliases, tags and merge keys aren't read"
+		},
+		{
+			Lines("name: CI", "on: push", "jobs:", "  <<: *jobs"),
+			"line 4: anchors, aliases, tags and merge keys aren't read"
+		},
+		{ Lines("name: !!str CI", "on: push"), "line 1: anchors, aliases, tags and merge keys aren't read" },
+		{ Lines("name: CI", "  and more", "on: push"), "line 2: this line isn't read" },
+		{ Lines("name: CI", "on: push", "---", "name: Other"), "line 3: this line isn't read" },
+		{ Lines("name: CI", "on: [push,", "  workflow_run]"), "line 2: this line isn't read" },
+		{ Lines("name: \"CI", "on: push"), "line 1: this line isn't read" },
+		{ Lines("name: \"C\\x49\"", "on: push"), "line 1: this line isn't read" },
+		{ Lines("name: CI", "on: { push: {} }"), "line 2: flow mappings aren't read" },
+		{ Lines("name: CI", "on: [push, { workflow_run: {} }]"), "line 2: flow mappings aren't read" },
+		{ Lines("name: CI", "on: [push, &a workflow_run]"), "line 2: anchors, aliases, tags and merge keys aren't read" },
+		{ Lines("name: CI", "on: [push, a: b]"), "line 2: this line isn't read" },
+		{ Lines("name: CI", "on: [push] trailing"), "line 2: this line isn't read" },
+		{ Lines("name: CI", "on: push", "{ jobs: {} }"), "line 3: flow mappings aren't read" },
+		{ Lines("name: CI", "on: push", "? complex", ": value"), "line 3: this line isn't read" },
+		{
+			Lines("name: CI", "on: push", "jobs:", "  build:", "    steps:", "      - - nested"),
+			"line 6: this line isn't read"
+		},
+		{ Lines("name: CI", "on: push", "jobs:", "  build:", "    run: echo a: b"), "line 5: this line isn't read" },
+		{ Lines("name: CI", "on: push", "jobs:", "    build: x", "  deploy: y"), "line 5: this line isn't read" },
+		{
+			Lines("name: CI", "on: push", "permissions:", "  contents: read", "Permissions: write-all"),
+			"line 5: key Permissions appears twice"
+		},
+		{ Lines("name: CI", "on: push", "permissions:", "  contents: admin"), "line 4: this line isn't read" },
+		{ Lines("name: CI", "on: push", "permissions:"), "line 3: this line isn't read" },
+		{ Lines("name: CI", "on:", "  - push:"), "line 3: this line isn't read" },
+		{ Lines("name: CI", "on: push", "jobs: none"), "line 3: this line isn't read" },
+		{ Lines("- name: CI"), "line 1: this line isn't read" },
+		{
+			string.Concat(Enumerable.Range(0, 80).Select(depth => $"{new string(' ', depth)}k:\n")),
+			"line 66: this line isn't read"
+		},
+	};
+
+	public static TheoryData<string?, string?, string, string[]> SettingsForms => new()
+	{
+		{ s_settings, null, "loosens", ["removes the file"] },
+		{
+			null,
+			"{ \"permissions\": { \"allow\": [\"Bash(ls *)\"] } }",
+			"loosens",
+			["adds permissions.allow \"Bash(ls *)\""]
+		},
+		{
+			s_settings,
+			With("[\"Bash(git clean*)\"]", "\"Bash(git clean*)\""),
+			"cantJudge",
+			["permissions.deny isn't a list of strings"]
+		},
+		{ s_settings, With("[\"Bash(ls *)\"]", "[1]"), "cantJudge", ["permissions.allow isn't a list of strings"] },
+		{ s_settings, With("\"enabled\": true,", string.Empty), "loosens", ["turns the sandbox off"] },
+		{
+			With("\"enabled\": true", "\"enabled\": false"),
+			With("\"enabled\": true", "\"enabled\": \"yes\""),
+			"cantJudge",
+			["changes sandbox.enabled"]
+		},
+		{ With("\"enabled\": true", "\"enabled\": false"), s_settings, "tightens", [] },
+		{
+			s_settings,
+			With("\"deny\": [\"Bash(git clean*)\"],", "\"deny\": [], \"deny\": [],"),
+			"cantJudge",
+			["key permissions.deny appears twice"]
+		},
+		{ s_settings, With("{ \"Stop\": [] }", "[{ \"a\": 1, \"a\": 2 }]"), "cantJudge", ["key hooks.a appears twice"] },
+		{ s_settings, "[]", "cantJudge", ["not JSON: the root isn't an object"] },
+		{
+			s_settings,
+			With("\"deny\"", "\"defaultMode\": \"bypassPermissions\", \"deny\""),
+			"cantJudge",
+			["changes permissions.defaultMode"]
+		},
+		{
+			s_settings,
+			With("\"enabled\": true", "\"enabled\": true, \"network\": {}"),
+			"cantJudge",
+			["changes sandbox.network"]
+		},
+		{
+			"{ \"permissions\": { \"deny\": [\"Bash(git clean*)\"], \"ask\": [\"Edit(.github/**)\"] } }",
+			"{ \"permissions\": null }",
+			"loosens",
+			[
+				"removes permissions.deny \"Bash(git clean*)\"",
+				"removes permissions.ask \"Edit(.github/**)\"",
+				"changes permissions",
+			]
+		},
+	};
+
+	public static TheoryData<string?, string?, string, string[]> AgentForms => new()
+	{
+		{ AgentFile("tools: Read"), "Reads the code.\n", "cantJudge", ["no frontmatter"] },
+		{ AgentFile("tools: Read"), "---\nname: helper\n", "cantJudge", ["no frontmatter"] },
+		{ null, AgentFile(), "loosens", ["has no tools list"] },
+		{ AgentFile("tools: Read"), null, "tightens", [] },
+		{ AgentFile(), AgentFile("tools: Read"), "tightens", [] },
+		{ AgentFile("tools:", "  - Read"), AgentFile("tools:", "  - Read", "  - Bash"), "loosens", ["adds tool Bash"] },
+		{ AgentFile("tools: [Read]"), AgentFile("tools: [Read, \"Bash\"]"), "loosens", ["adds tool Bash"] },
+		{ AgentFile("tools: Read"), AgentFile("tools:"), "tightens", [] },
+		{
+			AgentFile("tools: Read", "mcpServers:", "  - github"),
+			AgentFile("tools: Read", "mcpServers:", "  - github", "  - playwright:", "      command: npx"),
+			"loosens",
+			["adds mcpServers server playwright"]
+		},
+		{
+			AgentFile("tools: Read", "permissionMode: default"),
+			AgentFile("tools: Read"),
+			"cantJudge",
+			["changes frontmatter key permissionMode"]
+		},
+		{
+			AgentFile("tools: Read"),
+			AgentFile("tools: &all Read"),
+			"cantJudge",
+			["line 4: anchors, aliases, tags and merge keys aren't read"]
+		},
+		{ AgentFile("tools: Read"), AgentFile("tools:", "  Read: true"), "cantJudge", ["line 5: this line isn't read"] },
+		{ AgentFile("tools: Read"), AgentFile("tools: |", "  Read"), "cantJudge", ["line 4: this line isn't read"] },
+		{
+			AgentFile("tools: Read"),
+			AgentFile("tools: Read", "mcpServers: playwright"),
+			"cantJudge",
+			["line 5: this line isn't read"]
+		},
+	};
+
+	public static TheoryData<string?, string?, string, string[]> ChecksForms => new()
+	{
+		{ s_checks, null, "loosens", ["removes the file"] },
+		{ null, s_checks, "tightens", [] },
+		{
+			Lines("if a; then", "  build", "fi", "if b; then", "  test", "fi"),
+			Lines("if a; then", "  build", "if b; then", "  test", "fi"),
+			"loosens",
+			["removes line 3: fi"]
+		},
+		{ Lines("build", "test"), Lines("  build", "test"), "loosens", ["removes line 1: build"] },
+		{
+			string.Concat(Enumerable.Range(1, 2100).Select(step => $"step {step}\n")),
+			string.Concat(Enumerable.Range(1, 2100).Where(step => step != 7).Select(step => $"step {step}\n")),
+			"loosens",
+			["removes line 7: step 7"]
+		},
+	};
+
+	// The Summary's permission rules the named cases leave out: new jobs, the workflow's own block, and the -all words.
+	[Theory]
+	[MemberData(nameof(PermissionForms))]
+	public void Judge_WorkflowPermissionForms_ReportsWhatEachWidens(
+		string? before, string? after, string verdict, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Ci, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Ci, verdict, reasons), Strictly);
+	}
+
+	// The reader reads quoted names, both sequence styles and comments, and never takes a block scalar's text for keys.
+	[Theory]
+	[MemberData(nameof(YamlTheReaderReads))]
+	public void Judge_YamlTheReaderReads_JudgesWhatItSays(string before, string after, string verdict, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Ci, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Ci, verdict, reasons), Strictly);
+	}
+
+	// Each form the Summary says the reader refuses is cantJudge with its line, never skipped.
+	[Theory]
+	[MemberData(nameof(YamlTheReaderRefuses))]
+	public void Judge_YamlTheReaderRefuses_ReportsCantJudgeWithTheLine(string after, string reason)
+	{
+		// Arrange
+		string before = Lines("name: CI", "on: push");
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Ci, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Ci, "cantJudge", [reason]));
+	}
+
+	[Theory]
+	[MemberData(nameof(SettingsForms))]
+	public void Judge_SettingsForms_ReportsWhatEachWidensOrCantBeJudged(
+		string? before, string? after, string verdict, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Settings, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Settings, verdict, reasons), Strictly);
+	}
+
+	[Theory]
+	[MemberData(nameof(AgentForms))]
+	public void Judge_AgentForms_ReportsWhatEachWidensOrCantBeJudged(
+		string? before, string? after, string verdict, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Agent, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Agent, verdict, reasons), Strictly);
+	}
+
+	// A removed line that others repeat is the one named, and a script too long to table still names it.
+	[Theory]
+	[MemberData(nameof(ChecksForms))]
+	public void Judge_ChecksScriptForms_NamesTheLinesThatWentMissing(
+		string? before, string? after, string verdict, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Checks, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Checks, verdict, reasons), Strictly);
+	}
+
+	[Theory]
+	[InlineData(".claude/agents/nested/helper.md")]
+	[InlineData(".claude/agents/helper.txt")]
+	[InlineData(".github/actions/setup/action.yml")]
+	[InlineData("factory/checks.sh.bak")]
+	public void Judge_PathBesideTheJudgedOnes_IsntJudged(string path)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(path, "a\n", "b\n");
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(path, "cantJudge", ["not a file the check judges"]));
+	}
+
 	[Theory]
 	[MemberData(nameof(PermissionChanges))]
 	public void Judge_WorkflowPermissionsChange_ReportsEachRaisedScope(
