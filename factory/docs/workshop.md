@@ -36,6 +36,9 @@ script, prompt and config file here is written from scratch, and none of its fil
 3. **Route** (script). Picks the reviewers and their models from `factory/config.json`.
 4. **Spec** (Opus). Writes `spec.md` with acceptance criteria. For each it names the test that proves it, and the
    change to the code that test must fail for (`Fails if:`).
+   A second model reviews the saved spec once, before Build, for missing criteria, failure paths no test covers and
+   criteria whose test doesn't say how it fails, and never for behavior the issue doesn't ask for. What it finds goes
+   back to the spec-writer for one rewrite, which nobody reviews again.
    It may ask up to 5 questions about a library, which a researcher that sees only those questions answers from
    Microsoft Learn; the answers join the spec as claims to confirm (see "Spec research").
 5. **Build** (Opus). Works test-first in its own worktree on `feature/{issue}-{slug}` or `fix/{issue}-{slug}`, and
@@ -110,7 +113,7 @@ own Round reads as none. `retro.cs` counts, per job, the findings that repeat an
 | --- | --- | --- |
 | Orchestrator skill | `.claude/skills/workshop/SKILL.md` | Spawns agents, calls the scripts, never edits code or state itself |
 | Branch review skill | `.claude/skills/branch-review/SKILL.md` | Runs the reviewers on a person's branch against its issue, picked as a job's Review picks them; only reports, then removes the job folder it borrowed |
-| Agents | `.claude/agents/workshop-*.md` | intake, spec-writer, researcher, builder, reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
+| Agents | `.claude/agents/workshop-*.md` | intake, spec-writer, reviewer-spec, researcher, builder, reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
 | Job state | `factory/bin/job.cs` | C# file-based app; the only writer of `job.json`; refuses illegal moves; squash-merges through `gh api`, pinned to the checked head; `sync` ends a job a person merged |
 | Gate | `factory/bin/gate.cs` | Runs `checks.sh` from the main checkout in the job's worktree; `--merge` adds the slow tier |
 | Route | `factory/bin/route.cs` | Risk and surfaces to reviewers and models |
@@ -194,9 +197,12 @@ job, whose spec names tests that already exist or code whose behavior doesn't ch
 The table lives in `factory/config.json` under `routing`, as model aliases (`haiku`, `sonnet`, `opus`, `fable`); the
 spec-writer's models are under `routing.spec`, a `default` and `overrides` by kind and risk, the first match winning,
 and the builder's under `routing.builder`, by risk. Without `routing.builder` the builder runs on the model its agent
-file names. `route.cs <issue>` reads intake's `kind`, `risk` and `surfaces` from `factory/jobs/<issue>/intake.json` and
-writes the spec-writer's model (`specWriter`), the builder's (`builder`) and the reviewers to `route.json` beside it.
-At Review it runs again on the Gate's `gate.json`, so routing follows what the branch touched as well as what intake
+file names. The spec reviewer's are under `routing.specReview`, a `model` and an `alternate`: it runs on `model`, or on
+`alternate` for a job whose spec-writer runs on `model`, so a spec is never reviewed by the model that wrote it. Left
+out, they're `sonnet` and `opus`; a configuration that names one model twice is refused. `route.cs <issue>` reads
+intake's `kind`, `risk` and `surfaces` from `factory/jobs/<issue>/intake.json` and writes the spec-writer's model
+(`specWriter`), the spec reviewer's (`specReviewer`), the builder's (`builder`) and the reviewers to `route.json` beside
+it. At Review it runs again on the Gate's `gate.json`, so routing follows what the branch touched as well as what intake
 expected: a protected path or a `humanPaths` file adds the security reviewer, and a file matching `uiPaths` (the
 components, layouts and styles a person sees) adds the UX and UI reviewers.
 
@@ -580,10 +586,10 @@ milestone would otherwise start CI twice, and the run the other cancelled could 
 
 1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
    Intake and Spec as for any job. Starting it labels the issue `workshop:in-progress` beside `manual-run`. The
-   orchestrator tells intake and the spec-writer it's a manual job, outside the issue text, so they accept and spec
-   protected paths they'd otherwise refuse; the issue can't say so for itself. The job then parks at Build, the
-   orchestrator creates its worktree at `.worktrees/<n>` on the usual branch, and reports the spec's criteria. The
-   builder never runs.
+   orchestrator tells intake, the spec-writer and the spec reviewer it's a manual job, outside the issue text, so
+   they accept, spec and pass protected paths they'd otherwise refuse; the issue can't say so for itself. The job
+   then parks at Build, the orchestrator creates its worktree at `.worktrees/<n>` on the usual branch, and reports
+   the spec's criteria. The builder never runs.
 2. **Build.** The person works test-first in that worktree and commits, without pushing. The Workshop doesn't write a
    manual job's change, but the person can ask the orchestrator to: it writes it in the worktree, shows the diff, and
    commits only on the person's word. Either way the builder never runs, and the Gate, reviewers and approver judge
@@ -815,10 +821,10 @@ Each step is one small issue and PR, in this order:
   agent-team teammate's tmux pane (`workshop-job`), so a person can watch one job's longest work. Teammates read
   untrusted text and can message each other, so they get no shell and decide nothing: the lead runs every script,
   makes every move, asks the person at every escalation and starts every agent whose answer decides something
-  (intake, the spec-writer, the researcher, the reviewers, the approver), so no verdict passes through a teammate. A
-  teammate lasts one builder run: it may start only `workshop-builder`, sends its answer back word for word and is
-  shut down, the lead waiting until it ended, so none is left at Review or Approve; the Gate judges the commits,
-  whatever that answer claims, and the lead merges only the head the reviewers saw. Whether
+  (intake, the spec-writer, the spec reviewer, the researcher, the reviewers, the approver), so no verdict passes
+  through a teammate. A teammate lasts one builder run: it may start only `workshop-builder`, sends its answer back
+  word for word and is shut down, the lead waiting until it ended, so none is left at Review or Approve; the Gate judges
+  the commits, whatever that answer claims, and the lead merges only the head the reviewers saw. Whether
   Claude Code holds a teammate to that one agent isn't documented, so a run refuses until the person has seen it
   refuse another agent and set `WORKSHOP_TEAMMATE_LIMIT_CONFIRMED=1`. A go-ahead still counts only when the person
   types it to `/workshop` in the lead's session. The lead takes the checkout turn (`job.cs turn`) around the steps

@@ -666,6 +666,48 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.ErrorCode.Should().Be("Config.Invalid");
 	}
 
+	[Theory]
+	[InlineData(null, "sonnet", "opus")]
+	[InlineData("null", "sonnet", "opus")]
+	[InlineData("{ \"model\": \"fable\", \"alternate\": \"haiku\" }", "fable", "haiku")]
+	public void Load_SpecReviewSetOrLeftOut_GivesItsModels(string? specReview, string model, string alternate)
+	{
+		// Arrange
+		string path = Write(specReview is null ? ValidJson : WithSpecReview(specReview));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.Routing.SpecReviewRules.Should().Be(new SpecReviewRouting(model, alternate));
+	}
+
+	// With the same model twice, a job whose spec that model wrote would have it reviewed by its writer's model.
+	[Theory]
+	[InlineData("{ \"alternate\": \"opus\" }")]
+	[InlineData("{ \"model\": \"sonnet\" }")]
+	[InlineData("{ \"model\": \"gpt\", \"alternate\": \"opus\" }")]
+	[InlineData("{ \"model\": \"sonnet\", \"alternate\": \"gpt\" }")]
+	[InlineData("{ \"model\": \"sonnet\", \"alternate\": \"sonnet\" }")]
+	public void Load_BadSpecReview_FailsNamingIt(string specReview)
+	{
+		// Arrange
+		string path = Write(WithSpecReview(specReview));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain("routing.specReview");
+	}
+
+	private static string WithSpecReview(string specReview)
+	{
+		return ValidJson.Replace("\"spec\":", $"\"specReview\": {specReview},\n\t\t\"spec\":", StringComparison.Ordinal);
+	}
+
 	private string Write(string json)
 	{
 		string path = Path.Combine(_folder.Path, "config.json");
