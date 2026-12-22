@@ -41,6 +41,8 @@ public sealed class GhIssueTrackerTests
 		"api", "repos/{owner}/{repo}/issues/42", "--jq", ".milestone.number // 0",
 	];
 
+	private static readonly string[] IssueArgs = ["api", "repos/{owner}/{repo}/issues/43"];
+
 	private readonly ICommandRunner _gh = Substitute.For<ICommandRunner>();
 	private readonly GhIssueTracker _sut;
 
@@ -405,6 +407,48 @@ public sealed class GhIssueTrackerTests
 
 		// Assert
 		outcome.ErrorCode.Should().Be(errorCode);
+	}
+
+	// GitHub answers the issues endpoint for a pull request's number too, marked by pull_request.
+	[Theory]
+	[InlineData("""{ "number": 43, "title": "Open", "state": "open" }""", true)]
+	[InlineData("""{ "number": 43, "title": "Closed", "state": "closed" }""", false)]
+	[InlineData("""{ "number": 43, "title": "A pull request", "state": "open", "pull_request": { "url": "x" } }""", false)]
+	public async Task IsOpenIssueAsync_Answer_IsTrueOnlyForAnOpenIssue(string answer, bool open)
+	{
+		// Arrange
+		Answer(new CommandResult(0, answer, string.Empty));
+
+		// Act
+		Outcome<bool> outcome = await _sut.IsOpenIssueAsync(43, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value.Should().Be(open);
+		await _gh.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(IssueArgs)),
+			Arg.Any<CancellationToken>());
+		await _gh.ReceivedWithAnyArgs(1).RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(1, "", "gh: Not Found (HTTP 404)", "GitHub.Failed")]
+	[InlineData(0, "<html>", "", "GitHub.BadResponse")]
+	public async Task IsOpenIssueAsync_AnswerItCantRead_Fails(int exitCode, string answer, string error, string errorCode)
+	{
+		// Arrange
+		Answer(new CommandResult(exitCode, answer, error));
+
+		// Act
+		Outcome<bool> outcome = await _sut.IsOpenIssueAsync(43, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(errorCode);
+		outcome.Value.Should().BeFalse();
+		if (exitCode != 0)
+		{
+			outcome.Message.Should().Be(error);
+		}
 	}
 
 	// A blocker's id is GitHub's own, above int.MaxValue for a recent issue, and -F sends it as a number.
