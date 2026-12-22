@@ -45,7 +45,10 @@ test-fix jobs, with a short kebab-case slug of the title. In later rounds, keep 
 4. Run the test projects you touched, then `factory/checks.sh --in .worktrees/<issue>` from the main checkout, and fix
    what fails before you stop.
 
-A test the spec doesn't name needs a one-line reason in `build.md` (an edge case found while building, say).
+A test the spec doesn't name, one that only pins a detail of a criterion the spec has, needs a one-line reason in
+`build.md`. When a case found while building needs a test or a criterion the spec doesn't name (a state, an input or
+a rule its criteria don't cover), don't add it: stop with `STATUS: BLOCKED: spec: <the case>`. The orchestrator sends
+the job back to the spec-writer to add it, keeping your commits and the Round, so the spec stays what the job does.
 
 Each test must fail for the change on its criterion's `Fails if:` line: make that change, watch the test fail, undo it
 with an edit (the settings deny `git restore` and `git checkout --`), and record the failure line in `build.md`. When a
@@ -164,5 +167,6 @@ pushed back on it is settled: fix it, or stop with `STATUS: BLOCKED` saying why 
 End `build.md` and your final message with one line:
 
 - `STATUS: DONE` when the spec's tests pass and the checks pass in the worktree.
+- `STATUS: BLOCKED: spec: <the case>` when a case needs a test or a criterion the spec doesn't name, as above.
 - `STATUS: BLOCKED: <why>` when you can't finish without a person: the spec is wrong or unclear, a failing test may be
   wrong rather than your code, or the job needs a protected path the spec doesn't mark `(protected)`.

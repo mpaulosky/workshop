@@ -1086,7 +1086,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		handOver.Should().Contain("On a send-back for tests")
-			.And.Contain("the criteria that move's note names and the review findings");
+			.And.Contain("the criteria or the case that move's note names");
 		blocked.Should().Contain("On a send-back for tests")
 			.And.Contain("as step 6.7 does on `Job.TestsExhausted`")
 			.And.Contain("link the new issue in the escalation's comment")

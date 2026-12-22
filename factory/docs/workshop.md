@@ -63,7 +63,10 @@ because its branch conflicts with `main` (`job.cs move <n> build --conflict`) ke
 `Job.ConflictsExhausted` and the job escalates. A job whose review finds only tests the spec left out of the builder's
 reach (a criterion marked unproven, or behavior no test covers) goes back to Spec instead of to a person (`job.cs move
 <n> spec --tests`): the spec-writer gives each such criterion a test the job may write, and the builder writes it in the
-same round. That send-back for tests keeps the round too, and so does the build after it. It trusts no protected file
+same round. A review finding whose fix needs a criterion or test the spec doesn't name (`"needsSpec": true`), and a
+case the builder finds that needs one (`STATUS: BLOCKED: spec: <the case>`), go back to Spec the same way, so the
+spec-writer adds it and the spec stays what the job does, rather than the builder adding behavior the spec never
+describes. That send-back for tests keeps the round too, and so does the build after it. It trusts no protected file
 the job's first move to Spec didn't check. It has its own cap as well, as many as the rounds, after which `job.cs`
 refuses with `Job.TestsExhausted`, and `/workshop` files the missing tests as an issue and escalates the job. Conflicts
 and rounds don't count toward that cap, nor send-backs for tests toward theirs. State lives in `factory/jobs/<job-id>/`
