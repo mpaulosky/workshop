@@ -1096,6 +1096,42 @@ public sealed class WorkshopSkillTests
 			"the issue is filed before the job escalates");
 	}
 
+	// Agents can write intake.json, so the spec-writer gets the protected files the Gate trusts: the ones the move to
+	// Spec recorded.
+	[Fact]
+	public void Body_SpecOnASendBackForTests_GivesTheSpecWriterTheProtectedFilesTheMoveRecorded()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spec = SkillText.Between(skill, "### 3. Spec", "### 4. Build");
+		string sendBack = SkillText.Between(spec, "On a send-back for tests", "2. Take the last block");
+
+		// Assert
+		sendBack.Should()
+			.Contain(
+				"On a Workshop job, give it the job's protected files too: the `protectedFiles` of the latest move to Spec in "
+				+ "`job.cs show <n>`. When that move has none, tell it `The job has no protected files.` ")
+			.And.NotContain("intake.json");
+	}
+
+	// A manual job's moves record no protected files, which doesn't mean it has none.
+	[Fact]
+	public void Body_ManualJobsSendBackForTests_GivesTheSpecWriterNoList()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spec = SkillText.Between(skill, "### 3. Spec", "### 4. Build");
+		string sendBack = SkillText.Between(spec, "On a send-back for tests", "2. Take the last block");
+
+		// Assert
+		sendBack.Should().Contain(
+			"On a manual job, give it no list and don't say there are none: its history records none.");
+	}
+
 	// Step 7 escalates without a round only when every blocking finding is marked, so an answer that leaves the mark out
 	// is asked for again instead of silently costing a round; the engine refuses such a file too.
 	[Fact]
