@@ -154,6 +154,21 @@ public sealed class GhIssueTracker(ICommandRunner gh) : IIssueTracker
 	}
 
 	/// <inheritdoc />
+	public async Task<Outcome<bool>> IsOpenIssueAsync(int issue, CancellationToken cancellationToken)
+	{
+		// The whole issue is read and judged here, not in a --jq filter. GitHub answers this endpoint for a pull
+		// request's number too, marked by pull_request, and a pull request is no issue to replace one with.
+		Outcome<GitHubIssue> read = await GhCalls.GetAsync(
+			gh,
+			["api", string.Create(CultureInfo.InvariantCulture, $"repos/{{owner}}/{{repo}}/issues/{issue}")],
+			WorkshopJson.Default.GitHubIssue,
+			cancellationToken).ConfigureAwait(false);
+		return read.Value is GitHubIssue found
+			? Outcome<bool>.Ok(found.PullRequest is null && found.State == "open")
+			: GhCalls.Carry<GitHubIssue, bool>(read);
+	}
+
+	/// <inheritdoc />
 	public async Task<Outcome<bool>> CloseAsync(int issue, string stateReason, CancellationToken cancellationToken)
 	{
 		// -f sends both as plain strings, as the comment's body is sent.
