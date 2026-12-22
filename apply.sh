@@ -207,6 +207,9 @@ done
 # everything else it has. A hook naming one of the Workshop's .claude/hooks scripts is the Workshop's, so it's
 # replaced, never doubled; an entry left with no hooks goes. A deny or ask rule, or a path the sandbox may not write
 # (sandbox.filesystem.denyWrite, which keeps sandboxed commands off the hooks), the target lacks is added after its own.
+# A deny rule the Workshop retired goes, so a reapply can lift it: SendMessage, which the team-message hook now limits
+# to a team's members.
+retired_deny='["SendMessage"]'
 settings="$target/.claude/settings.json"
 mkdir -p "$(dirname "$settings")"
 if [[ -L "$settings" || (-e "$settings" && ! -f "$settings") ]]; then
@@ -216,11 +219,14 @@ fi
 [[ -s "$settings" ]] || printf '{}\n' >"$settings"
 merged="$(mktemp "$target/.claude/settings.json.XXXXXX")"
 hook_scripts="$(printf '%s\n' "${owned[@]}" | { grep '^\.claude/hooks/' || true; } | jq -Rnc '[inputs]')"
-if ! jq --indent 2 --slurpfile workshop "$source_dir/.claude/settings.json" --argjson scripts "$hook_scripts" '
+if ! jq --indent 2 --slurpfile workshop "$source_dir/.claude/settings.json" --argjson scripts "$hook_scripts" \
+	--argjson retired "$retired_deny" '
 	def workshops: (.command // "") as $command | $scripts | any(. as $s | $command | contains($s));
 	reduce ($workshop[0].hooks // {} | to_entries[]) as $event (.;
 		.hooks[$event.key] = ([(.hooks[$event.key] // [])[] | .hooks |= map(select(workshops | not))
 			| select(.hooks | length > 0)] + $event.value))
+	| if (.permissions.deny | type) == "array" then .permissions.deny -= ($retired - ($workshop[0].permissions.deny // []))
+		else . end
 	| reduce ("deny", "ask") as $list (.;
 		(($workshop[0].permissions[$list] // []) - (.permissions[$list] // [])) as $missing
 		| if ($missing | length) > 0 then .permissions[$list] = ((.permissions[$list] // []) + $missing) else . end)
