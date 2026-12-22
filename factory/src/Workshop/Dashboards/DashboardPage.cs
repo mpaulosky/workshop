@@ -79,7 +79,7 @@ public static class DashboardPage
 		a.card:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
 		a.card.live { border-color: var(--active); } a.card.human { border-color: var(--stop); }
 		a.card.finished { opacity: 0.75; }
-		.card-top { display: flex; align-items: center; gap: 0.5rem; }
+		.card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 		.num { font: 0.75rem var(--mono); color: var(--muted); }
 		.track { margin-left: 0.4rem; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
 		  text-transform: uppercase; color: var(--muted); }
@@ -99,6 +99,7 @@ public static class DashboardPage
 		.panel h3 { margin: 0.25rem 2.5rem 0.75rem 0; font-size: 1rem; }
 		.close { position: absolute; top: 1rem; right: 1rem; width: 2rem; height: 2rem; border: 1px solid var(--line);
 		  border-radius: 8px; color: var(--muted); text-align: center; line-height: 1.9rem; text-decoration: none; }
+		.panel a[data-pull] { color: var(--active); }
 		.panel h4 { font-size: 0.8rem; color: var(--muted); margin: 1.25rem 0 0.5rem; }
 		ol.history { margin: 0; padding-left: 1.2rem; font: 0.75rem var(--mono); }
 		ol.history .note { color: var(--muted); }
@@ -136,9 +137,19 @@ public static class DashboardPage
 	///   past the last shows that end. Only the live page links to the others; a written one says how many more there
 	///   are. The totals and the cost by role always count every job.
 	/// </param>
+	/// <param name="gitHubRepository">
+	///   The repository on GitHub, <c>&lt;owner&gt;/&lt;repo&gt;</c> (<c>repository</c> in <c>factory/config.json</c>): a
+	///   job's panel links its pull request there. With none, the panel names the pull request as plain text. A card
+	///   always does, since the card is itself a link.
+	/// </param>
 	/// <returns>The HTML.</returns>
 	public static string Render(
-		string repository, IReadOnlyList<DashboardJob> jobs, DateTimeOffset now, bool live, int donePage = 1)
+		string repository,
+		IReadOnlyList<DashboardJob> jobs,
+		DateTimeOffset now,
+		bool live,
+		int donePage = 1,
+		string? gitHubRepository = null)
 	{
 		ArgumentNullException.ThrowIfNull(jobs);
 		DonePage done = Done(jobs, donePage);
@@ -168,7 +179,7 @@ public static class DashboardPage
 		// Only the cards shown get a panel, so the page stays small however many jobs have finished.
 		foreach (DashboardJob job in jobs.Where(job => !IsDone(job) || done.Shown.Contains(job)))
 		{
-			AppendDrawer(html, job, now);
+			AppendDrawer(html, job, now, gitHubRepository);
 		}
 
 		AppendRoles(html, jobs);
@@ -322,7 +333,7 @@ public static class DashboardPage
 
 		html.Append(CultureInfo.InvariantCulture, $"""
 			<a class="card{state}" data-job="{job.Issue}" href="#job-{job.Issue}">
-			<span class="card-top"><span class="num">{Number(job)}</span>{track}{flag}</span>
+			<span class="card-top"><span class="num">{Number(job)}</span>{PullText(job)}{track}{flag}</span>
 			<span class="feature">{Encode(job.Title)}</span>
 
 			""");
@@ -380,14 +391,16 @@ public static class DashboardPage
 		});
 	}
 
-	private static void AppendDrawer(StringBuilder html, DashboardJob dashboardJob, DateTimeOffset now)
+	private static void AppendDrawer(
+		StringBuilder html, DashboardJob dashboardJob, DateTimeOffset now, string? gitHubRepository)
 	{
 		Job job = dashboardJob.Job;
+		string pull = job.PullRequest is null ? string.Empty : $" · {PullLink(job.PullRequest.Value, gitHubRepository)}";
 		html.Append(CultureInfo.InvariantCulture, $"""
 			<section class="drawer" id="job-{job.Issue}" aria-label="Job {job.Issue}">
 			<a class="scrim" href="#" aria-label="Close"></a>
 			<div class="panel">
-			<p class="num">{Number(job)} · {job.Stage} · {Cost(dashboardJob)} · {Elapsed(job, now)}</p>
+			<p class="num">{Number(job)}{pull} · {job.Stage} · {Cost(dashboardJob)} · {Elapsed(job, now)}</p>
 			<h3>{Encode(job.Title)}</h3>
 			<a class="close" href="#" aria-label="Close">×</a>
 
@@ -489,6 +502,28 @@ public static class DashboardPage
 		return job.Round == 0
 			? string.Create(CultureInfo.InvariantCulture, $"#{job.Issue}")
 			: string.Create(CultureInfo.InvariantCulture, $"#{job.Issue} · round {job.Round}");
+	}
+
+	// The card's pull request, as text: the card is a link to the panel, and a link can't hold another.
+	private static string PullText(Job job)
+	{
+		return job.PullRequest is int number
+			? string.Create(CultureInfo.InvariantCulture, $"<span class=\"num\" data-pull=\"{number}\">PR #{number}</span>")
+			: string.Empty;
+	}
+
+	// The panel's pull request: a link to it on GitHub when the repository is known, or plain text.
+	private static string PullLink(int number, string? gitHubRepository)
+	{
+		string text = string.Create(CultureInfo.InvariantCulture, $"PR #{number}");
+		if (string.IsNullOrWhiteSpace(gitHubRepository))
+		{
+			return text;
+		}
+
+		string path = string.Join('/', gitHubRepository.Split('/').Select(Uri.EscapeDataString));
+		string href = string.Create(CultureInfo.InvariantCulture, $"https://github.com/{path}/pull/{number}");
+		return $"<a href=\"{Encode(href)}\" data-pull=\"{number}\">{text}</a>";
 	}
 
 	private static string Cost(DashboardJob job)

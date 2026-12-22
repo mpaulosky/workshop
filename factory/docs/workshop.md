@@ -40,7 +40,12 @@ script, prompt and config file here is written from scratch, and none of its fil
 6. **Gate** (script). Runs `factory/checks.sh` (lints and tests) on the local commits. A failing gate goes straight back
    to the builder; no reviewer runs and nothing is pushed.
 7. **Push.** Only after the gate passes: the branch is pushed and a draft PR that closes the issue is opened (or
-   updated).
+   updated). Once `job.cs pr` has opened the job's pull request, or found one already open on its branch, `job.json`
+   keeps its number as `pullRequest`, even when the pull request's milestone can't be set; before then, and in a
+   `job.json` written before jobs kept it, the key is left out. The dashboard's card shows it as plain `PR #<n>` beside
+   the issue and round, since the card is itself a link to the job's panel, and the panel links `PR #<n>` to
+   `https://github.com/<repository>/pull/<n>`, from `repository` in `factory/config.json`. With no `repository`, the
+   panel shows it as plain text too. A job with no pull request shows neither.
 8. **Review** (routed, in parallel). Code always; security when intake flags `security`; UX and UI when it flags `ui`.
 9. **Approve** (Opus). APPROVE merges `main` into the branch locally, runs the merge gate (fast and slow tiers) before
    pushing it, waits for CI and squash-merges; ESCALATE marks the PR ready and labels the issue `workshop:needs-human`.
