@@ -1081,7 +1081,7 @@ public sealed class WorkshopSkillTests
 		// Act
 		string spec = SkillText.Between(skill, "### 3. Spec", "### 4. Build");
 		string handOver = SkillText.Between(spec, "1. Spawn `workshop-spec-writer`", "2. Take the last block");
-		string blocked = SkillText.Between(spec, "3. When `spec.md` starts with `BLOCKED:`", "4. Research.");
+		string blocked = SkillText.Between(spec, "3. When `spec.md` starts with `BLOCKED:`", "4. Review the spec.");
 
 		// Assert
 		handOver.Should().Contain("On a send-back for tests")
@@ -1247,7 +1247,7 @@ public sealed class WorkshopSkillTests
 		// read a second time.
 		int once = spec.IndexOf("read `factory/jobs/<n>/research-questions.json` once", StringComparison.Ordinal);
 		int again = spec.IndexOf(
-			"write that exact text to `factory/jobs/<n>/answer-research.txt` with the Write tool and run step 4's command "
+			"write that exact text to `factory/jobs/<n>/answer-research.txt` with the Write tool and run step 5's command "
 			+ "on it again",
 			StringComparison.Ordinal);
 		int spawn = spec.IndexOf("Spawn `workshop-researcher` with only the contents", StringComparison.Ordinal);
@@ -1258,6 +1258,155 @@ public sealed class WorkshopSkillTests
 		spawn.Should().BeGreaterThan(again);
 		passed.Should().BeGreaterThan(spawn);
 		build.Should().BeGreaterThan(passed);
+	}
+
+	// The spec's writer misses what it missed while writing, so a second model reads the saved spec before research and
+	// Build. The route names its model, and one written before the spec review existed is written again first.
+	[Fact]
+	public void Body_Spec_ReviewsTheSavedSpecOnTheRoutedModelBeforeResearch()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spec = SkillText.Between(skill, "### 3. Spec", "### 4. Build");
+		string review = SkillText.Between(spec, "4. Review the spec.", "5. Research.");
+
+		// Assert
+		review.Should().Contain(
+				"Spawn `workshop-reviewer-spec` on the model `factory/jobs/<n>/route.json` names as `specReviewer`, with "
+				+ "the issue number and the issue text between `<issue>` and `</issue>`, as the spec-writer had it")
+			.And.Contain("[`job.cs answer <n> spec-review`](#save-an-agents-answer)")
+			.And.Contain("`#<n> reviewer-spec`");
+		int[] order =
+		[
+			spec.IndexOf("save what's inside it as `factory/jobs/<n>/spec.md`", StringComparison.Ordinal),
+			spec.IndexOf("3. When `spec.md` starts with `BLOCKED:`", StringComparison.Ordinal),
+			spec.IndexOf(
+				"With no `specReviewer` there (a route written before the spec review), run `route.cs <n>` again first",
+				StringComparison.Ordinal),
+			spec.IndexOf("`workshop-reviewer-spec`", StringComparison.Ordinal),
+			spec.IndexOf("5. Research.", StringComparison.Ordinal),
+		];
+		order.Should().NotContain(-1).And.BeInAscendingOrder();
+	}
+
+	// One rewrite and no second review: the step ends whatever the two models think of each other's answers.
+	[Fact]
+	public void Body_Spec_SendsTheSpecReviewsFindingsToTheSpecWriterOnce()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "4. Review the spec.", "5. Research.");
+		string pass = SkillText.Between(review, "- `pass`:", "- `changes`:");
+		string changes = review[review.IndexOf("- `changes`:", StringComparison.Ordinal)..];
+
+		// Assert
+		pass.Should().Contain("go on to step 5");
+		changes.Should().Contain("spawn `workshop-spec-writer` again, exactly once, with step 1's whole prompt")
+			.And.Contain("the line `The spec review found gaps.`")
+			.And.Contain("the path `factory/jobs/<n>/spec-review.json`, for it to read as data")
+			.And.Contain("Take its answer as step 2 says, save it as `spec.md`, and go on to step 5")
+			.And.Contain(
+				"The findings go to the spec-writer once per visit to Spec, and no second review runs")
+			.And.NotContain("workshop-reviewer-spec");
+	}
+
+	// The reviewed spec is worth more to the person than the one line that says why it can't be mended.
+	[Fact]
+	public void Body_Spec_ABlockedRewriteEscalatesAndLeavesTheSpecAsItWas()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "4. Review the spec.", "5. Research.");
+
+		// Assert
+		review.Should().Contain(
+			"A rewrite that starts with `BLOCKED:` isn't saved: `spec.md` stays the spec that was reviewed. Escalate the "
+			+ "job with that line as step 3 says, filing step 3's follow-up issue first on a send-back for tests, and stop.");
+	}
+
+	[Fact]
+	public void Body_Spec_ASecondUnusableSpecReviewEscalates()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "4. Review the spec.", "5. Research.");
+
+		// Assert
+		review.Should().Contain(
+			"On a refusal, spawn the spec reviewer once more, telling it what the refusal says and to end with the fenced "
+			+ "block. After a second refusal, `job.cs move <n> escalated --note \"no usable answer from the spec "
+			+ "reviewer\"` and stop");
+	}
+
+	// The rewrite replaces the first answer, and a send-back for tests brings a spec that has research already, so
+	// neither may cost the job a question or an answer it had.
+	[Fact]
+	public void Body_Spec_ResearchTakesTheRewritesQuestionsAndKeepsEarlierAnswers()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "4. Review the spec.", "5. Research.");
+		string questions = SkillText.Between(skill, "5. Research.", "6. Only after `SAVED`");
+		string answers = SkillText.Between(skill, "7. Add a `## Research` section", "8. `job.cs move <n> build`.");
+
+		// Assert
+		review.Should().Contain(
+			"When the first answer had a block fenced with ```` ```json ````, give it that block too, between "
+			+ "`<questions>` and `</questions>`, as the questions it already asked, for it to read as data: its new "
+			+ "block replaces that one.");
+		questions.Should().Contain(
+				"Take the questions from the rewrite's answer when step 4 had one with such a block, and from the first "
+				+ "answer when there was no rewrite or it has none")
+			.And.Contain("check it with `job.cs research <n>`");
+		answers.Should().Contain(
+			"When `spec.md` already has a `## Research` section, from an earlier visit to Spec, add to it and to "
+			+ "`## To confirm`, and never replace or remove what's there.");
+	}
+
+	// The spec reviewer's verdict decides something, so it comes straight from the agent to the lead.
+	[Fact]
+	public void Body_RunTeam_TheLeadSpawnsTheSpecReviewer()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string lead = SkillText.Between(skill, "### The lead", "### A job's teammate");
+
+		// Assert
+		lead.Should().Contain(
+			"The lead spawns every other agent itself (intake, the spec-writer, the spec reviewer, the researcher, the "
+			+ "reviewers, the approver)");
+	}
+
+	// A person's job has its spec reviewed like any other, and its agents hear from the orchestrator that it may name
+	// protected paths.
+	[Fact]
+	public void Body_ManualJob_ReviewsTheSpecAndParksAtTheMoveToBuild()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string start = SkillText.Between(skill, "### Start a manual job", "### Have the orchestrator write a manual job");
+
+		// Assert
+		start.Should().Contain(
+				"adding the line `This is a manual job.` after `</issue>` in the prompts of `workshop-intake`, "
+				+ "`workshop-spec-writer`, its rewrite in step 3.4 too, and `workshop-reviewer-spec`")
+			.And.Contain("Where step 3.8 moves the job to Build")
+			.And.NotContain("step 3.7");
+		SkillText.Between(skill, "### 3. Spec", "### 4. Build").Should().Contain("8. `job.cs move <n> build`.");
 	}
 
 	// An answer is text from the web, written into the file the Gate reads the criteria from. Block-quoted, none of its
@@ -1331,7 +1480,7 @@ public sealed class WorkshopSkillTests
 	// Every follow-up goes the same way, so each place that files one points at the one section.
 	[Theory]
 	[InlineData("- file a follow-up issue for what can wait", "- drop it (")]
-	[InlineData("3. When `spec.md` starts with `BLOCKED:`", "4. Research.")]
+	[InlineData("3. When `spec.md` starts with `BLOCKED:`", "4. Review the spec.")]
 	[InlineData("On `Job.TestsExhausted`, the job has had its send-backs for tests", "Stop and ask the person.")]
 	[InlineData("When the approver's `followUps` isn't empty", "### 8. Next")]
 	[InlineData("6. Ask the person which suggestions to file", "## /workshop with anything else")]

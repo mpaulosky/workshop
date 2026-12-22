@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text.Json;
+
 using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Jobs;
@@ -55,7 +57,8 @@ public sealed class RouteCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be(
-			$"spec-writer\topus{Environment.NewLine}code\tsonnet{Environment.NewLine}security\topus{Environment.NewLine}");
+			$"spec-writer\topus{Environment.NewLine}spec-reviewer\tsonnet{Environment.NewLine}"
+			+ $"code\tsonnet{Environment.NewLine}security\topus{Environment.NewLine}");
 		string route = await File.ReadAllTextAsync(Path.Combine(JobFolder, "route.json"), TestContext.Current.CancellationToken);
 		route.Should().Contain("\"specWriter\": \"opus\"")
 			.And.Contain("\"model\": \"sonnet\"")
@@ -75,7 +78,8 @@ public sealed class RouteCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be(
-			$"spec-writer\topus{Environment.NewLine}code\thaiku{Environment.NewLine}security\topus{Environment.NewLine}");
+			$"spec-writer\topus{Environment.NewLine}spec-reviewer\tsonnet{Environment.NewLine}"
+			+ $"code\thaiku{Environment.NewLine}security\topus{Environment.NewLine}");
 	}
 
 	[Fact]
@@ -92,7 +96,8 @@ public sealed class RouteCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be(
-			$"spec-writer\topus{Environment.NewLine}code\thaiku{Environment.NewLine}security\topus{Environment.NewLine}");
+			$"spec-writer\topus{Environment.NewLine}spec-reviewer\tsonnet{Environment.NewLine}"
+			+ $"code\thaiku{Environment.NewLine}security\topus{Environment.NewLine}");
 	}
 
 	[Fact]
@@ -110,7 +115,8 @@ public sealed class RouteCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be(
-			$"spec-writer\topus{Environment.NewLine}code\thaiku{Environment.NewLine}ux\tsonnet{Environment.NewLine}"
+			$"spec-writer\topus{Environment.NewLine}spec-reviewer\tsonnet{Environment.NewLine}"
+			+ $"code\thaiku{Environment.NewLine}ux\tsonnet{Environment.NewLine}"
 			+ $"ui\thaiku{Environment.NewLine}");
 	}
 
@@ -164,10 +170,37 @@ public sealed class RouteCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be(
-			$"spec-writer\topus{Environment.NewLine}builder\tfable{Environment.NewLine}code\tsonnet{Environment.NewLine}");
+			$"spec-writer\topus{Environment.NewLine}spec-reviewer\tsonnet{Environment.NewLine}"
+			+ $"builder\tfable{Environment.NewLine}code\tsonnet{Environment.NewLine}");
 		string route = await File.ReadAllTextAsync(
 			Path.Combine(JobFolder, "route.json"), TestContext.Current.CancellationToken);
 		route.Should().Contain("\"builder\": \"fable\"");
+	}
+
+	// The spec's reviewer never runs on its writer's model, so a job whose writer took it gets the alternate.
+	[Fact]
+	public async Task RunAsync_SpecReviewModelIsTheSpecWriters_WritesAndPrintsTheAlternate()
+	{
+		// Arrange
+		await WriteIntakeAsync("""{ "decision": "accept", "kind": "feature", "risk": "medium", "surfaces": [] }""");
+		ReviewRouting routing = Routing with
+		{
+			Builder = new BuilderModels("haiku", "opus", "haiku"),
+			SpecReview = new SpecReviewRouting("opus", "fable"),
+		};
+		RouteCli cli = new(new JobFolders(_root.Path), routing, _output, _error);
+
+		// Act
+		int exitCode = await cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(
+			$"spec-writer\topus{Environment.NewLine}spec-reviewer\tfable{Environment.NewLine}"
+			+ $"builder\topus{Environment.NewLine}code\tsonnet{Environment.NewLine}");
+		string route = await File.ReadAllTextAsync(
+			Path.Combine(JobFolder, "route.json"), TestContext.Current.CancellationToken);
+		JsonElement.Parse(route).GetProperty("specReviewer").GetString().Should().Be("fable");
 	}
 
 	[Fact]
