@@ -759,11 +759,13 @@ Each step is one small issue and PR, in this order:
   2026-12-07, a trial that held, and 1 before that. Up to four jobs are built and reviewed side by side and merged one
   at a time. Each later one brings in `main` before its next gate, and goes back to the builder if their changes
   conflict. Change it only by a decision recorded here.
-- **A pane per job, as a trial**, decided 2026-12-21: `/workshop run --team` runs each active job's agents in an
-  agent-team teammate's tmux pane (`workshop-job`), so a person can watch one job's work. Teammates read untrusted text
-  and can message each other, so they get no shell and decide nothing: the lead runs every script, makes every move
-  and asks the person at every escalation, and a teammate only spawns the agents the lead asks for and sends back
-  their answers word for word. A go-ahead still counts only when the person types it to `/workshop` in the lead's
+- **A pane per job, as a trial**, decided 2026-12-21: `/workshop run --team` runs each active job's builder in an
+  agent-team teammate's tmux pane (`workshop-job`), so a person can watch one job's longest work. Teammates read
+  untrusted text and can message each other, so they get no shell and decide nothing: the lead runs every script,
+  makes every move, asks the person at every escalation and starts every agent whose answer decides something
+  (intake, the spec-writer, the researcher, the reviewers, the approver), so no verdict passes through a teammate. A
+  teammate may start only `workshop-builder`, and sends its answer back word for word; the Gate judges the commits,
+  whatever that answer claims. A go-ahead still counts only when the person types it to `/workshop` in the lead's
   session. The lead takes the checkout turn (`job.cs turn`) around the steps that change the main checkout, so a
   second run can't overlap it. Agent teams are experimental and cost a session per job, so `/workshop run` stays the
   default.
