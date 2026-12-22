@@ -29,7 +29,7 @@ namespace Workshop.Gates;
 ///   that holds grafts, before the reads or after them, is refused. Sandboxed commands can write the temporary folder
 ///   too, so the read looks at its bare repository twice and fails when it holds anything git itself didn't make
 ///   there. Before the fetch it refuses anything at the alternates or grafts path, a config <c>init</c> wouldn't
-///   write, any object, which the fetch would otherwise never ask for or check, and any other entry <c>init</c>
+///   write, which it never opens unless it's a plain file of a config's length, any object, which the fetch would otherwise never ask for or check, and any other entry <c>init</c>
 ///   doesn't make. After the last of git's reads it refuses anything at those two paths, a config whose bytes changed
 ///   since the first look, and any other entry neither <c>init</c> nor the fetch makes. Both go by a list of what's
 ///   allowed, never of what's bad, and a link or a folder they can't read never passes. Every command on that
@@ -70,6 +70,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// The lengths of a loose object's file name: a SHA-1 or a SHA-256 id without the two digits that name its folder.
 	private const int Sha1Name = 38;
 	private const int Sha256Name = 62;
+
+	// More bytes than any config init writes, which is a few lines. A longer one is refused unread.
+	private const int LongestConfig = 4096;
 
 	// The extensions of the files a fetch that keeps its pack leaves in objects/pack.
 	private static readonly string[] PackExtensions = [".pack", ".idx", ".rev"];
@@ -148,8 +151,16 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 				return;
 			}
 
-			// git stores its objects read-only, which stops a delete on Windows.
-			foreach (FileInfo file in checkedFolder.EnumerateFiles("*", SearchOption.AllDirectories))
+			// git stores its objects read-only, which stops a delete on Windows. A link is left as it is, and a folder
+			// that is one isn't entered: whatever it leads to isn't the read's to change, and the delete removes the
+			// link itself.
+			EnumerationOptions own = new()
+			{
+				RecurseSubdirectories = true,
+				AttributesToSkip = FileAttributes.ReparsePoint,
+				IgnoreInaccessible = false,
+			};
+			foreach (FileInfo file in checkedFolder.EnumerateFiles("*", own))
 			{
 				file.Attributes = FileAttributes.Normal;
 			}
@@ -171,10 +182,12 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		string folder, string worktree, string main, string head, IReadOnlyList<string> files,
 		CancellationToken cancellationToken)
 	{
-		// An empty template and the files ref format, whatever the person's own config says, so init makes only what
-		// the first look lists.
+		// An empty template, the files ref format and a repository shared with nobody, whatever the person's own
+		// config says, so init makes only what the first look lists and writes only the config names it takes: for a
+		// shared one it would add core.sharedrepository and a receive section.
 		CommandResult made = await git.RunAsync(
-			[.. OnChecked(folder), "-c", "init.defaultRefFormat=files", "init", "--bare", "--quiet", "--template=", folder],
+			[.. OnChecked(folder), "-c", "init.defaultRefFormat=files", "-c", "core.sharedRepository=false", "init",
+				"--bare", "--quiet", "--template=", folder],
 			cancellationToken).ConfigureAwait(false);
 		if (made.ExitCode != 0)
 		{
@@ -235,7 +248,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 
 		config = bytes;
 		// Whatever is wrong at or under the objects folder, the folder is named: at this look it should hold nothing.
-		// A scripted git's init makes none, and real git's fetch fails by itself without one.
+		// One that's missing passes, as any listed entry but the config does: git fails by itself without it.
 		DirectoryInfo objects = new(Path.Combine(folder, "objects"));
 		return IsThere(objects.FullName) && NotGitsObjects(objects, fetched: false) is not null
 			? objects.FullName
@@ -364,12 +377,26 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		return name.Length == length && name.All(char.IsAsciiHexDigit);
 	}
 
-	// The config's bytes, or none when there's no file to read.
+	// The config's bytes, or none when there's no config init could have written to read: no file, one that can't be
+	// read, a link, an empty file or one longer than any init writes. It's judged before it's opened and never read
+	// past that length, since whoever planted it chose what it is: opening a FIFO, which says its length is 0, waits
+	// for a writer for ever, a link can lead to one or to a device that never ends, and a huge file would be read
+	// whole.
 	private static byte[]? ReadConfig(string file)
 	{
 		try
 		{
-			return File.ReadAllBytes(file);
+			FileInfo config = new(file);
+			if (config is not { Exists: true, LinkTarget: null, Length: > 0 and <= LongestConfig })
+			{
+				return null;
+			}
+
+			// One byte more than the longest, so a file that grew since its length was asked is still refused.
+			byte[] bytes = new byte[LongestConfig + 1];
+			using FileStream stream = config.OpenRead();
+			int read = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+			return read is > 0 and <= LongestConfig ? bytes[..read] : null;
 		}
 		catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
 		{

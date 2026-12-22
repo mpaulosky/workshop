@@ -139,13 +139,16 @@
   `objects/pack`, `refs` and the empty `refs/heads` and `refs/tags`; the second adds the file `FETCH_HEAD`,
   `refs/checked` with the files `main` and `head`, folders under `objects/` of two hex digits holding files of 38 or
   62, and `pack-<hex>` files in `objects/pack` ending in `.pack`, `.idx` or `.rev`. A listed entry that's missing
-  passes, but the config. So the lists don't depend on the person's own git config, `init` runs with `--template=`
-  and `init.defaultRefFormat=files`, and the fetch with `maintenance.auto=false`. Each of the five commands on that
-  repository (`init`, the fetch, the two diffs and the `ls-tree`) names it with an explicit `--git-dir=<folder>`, so
-  git never looks for one around it, and carries `core.hooksPath=/dev/null` and `core.logAllRefUpdates=false`, so no
-  hook planted there runs and no reflog is written. The looks still miss an object planted between the first look and
-  the fetch, an object replaced after the fetch, a listed entry other than the config whose contents were changed (a
-  ref, say), and anything planted and removed between the looks. The move fails, leaving the job escalated, when it
+  passes, but the config. So the lists don't depend on the person's own git config, `init` runs with `--template=`,
+  `init.defaultRefFormat=files` and `core.sharedRepository=false`, and the fetch with `maintenance.auto=false`. A
+  look opens the config only when it's a plain file of 1 to 4096 bytes, so a FIFO, a link or a huge file planted there
+  is refused unread, and removing the folder afterwards enters no link and changes nothing a link leads to. Each of
+  the five commands on that repository (`init`, the fetch, the two diffs and the `ls-tree`) names it with an explicit
+  `--git-dir=<folder>`, so git never looks for one around it, and carries `core.hooksPath=/dev/null` and
+  `core.logAllRefUpdates=false`, so no hook planted there runs and no reflog is written. The looks still miss an
+  object planted between the first look and the fetch, an object replaced after the fetch, a listed entry other than
+  the config whose contents were changed (a ref, say), and anything planted and removed between the looks. The move
+  fails, leaving the job escalated, when it
   can't read an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline`
   built without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and
   one that differs or can't be read ends the go-ahead with `Job.GoAheadLapsed`. So a merge of `main` that changes only
