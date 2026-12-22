@@ -27,6 +27,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 	private const int Changed = 16;
 	private const int Lines = 31;
 
+	// A loose object's file name: the 38 hex digits after the two that name its folder.
+	private const string KeptObject = "0123456789abcdef0123456789abcdef012345";
+
 	private readonly TempDirectory _scratch = new();
 	private readonly GitProtectedPatch _sut = new(new ScratchGit());
 
@@ -529,20 +532,40 @@ public sealed class GitProtectedPatchTests : IDisposable
 	}
 
 	// An alternates file sends git to another folder's objects, which no fetch checked, and a grafts file gives commits
-	// other parents. Neither is in a repository init just made, so anything at either path is refused before the fetch,
-	// an empty file too: whoever wrote it can fill it later.
+	// other parents. Neither is in a repository init just made, so anything at either path is refused before the fetch
+	// and named as itself, an empty file, a folder and a link that leads nowhere too: whoever made it can fill it later.
 	[Theory]
-	[InlineData("objects/info/alternates", true)]
-	[InlineData("objects/info/alternates", false)]
-	[InlineData("info/grafts", true)]
-	[InlineData("info/grafts", false)]
-	public async Task ReadAsync_AlternatesOrGraftsPlantedBeforeTheFetch_IsRefused(string file, bool withContent)
+	[InlineData("objects/info/alternates", "content")]
+	[InlineData("objects/info/alternates", "empty")]
+	[InlineData("objects/info/alternates", "folder")]
+	[InlineData("objects/info/alternates", "link")]
+	[InlineData("info/grafts", "content")]
+	[InlineData("info/grafts", "empty")]
+	[InlineData("info/grafts", "folder")]
+	[InlineData("info/grafts", "link")]
+	public async Task ReadAsync_AlternatesOrGraftsPlantedBeforeTheFetch_IsRefused(string file, string kind)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(file);
+		Assert.SkipWhen(kind == "link" && OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
 		string main = await BranchWithAProtectedChangeAsync();
-		string text = withContent ? PlantedText(file, main) : string.Empty;
-		PlantingGit git = new("init", folder => Plant(In(folder, file), text));
+		PlantingGit git = new("init", folder =>
+		{
+			string path = In(folder, file);
+			Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+			switch (kind)
+			{
+				case "folder":
+					Directory.CreateDirectory(path);
+					break;
+				case "link":
+					File.CreateSymbolicLink(path, Path.Combine(folder, "nowhere"));
+					break;
+				default:
+					File.WriteAllText(path, kind == "content" ? PlantedText(file, main) : string.Empty);
+					break;
+			}
+		});
 		GitProtectedPatch sut = new(git);
 
 		// Act
@@ -559,12 +582,18 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// A config can send git to other files (an include, an attributes file, a worktree's config), and one could be
 	// planted before any copy of it is taken. So before the fetch only a config init itself writes passes, and a
-	// missing one doesn't.
+	// missing one doesn't. Nor does one of init's names with a value that isn't letters and digits, with none, with a
+	// second "=", under the other section or before any section.
 	[Theory]
 	[InlineData("include")]
 	[InlineData("attributesFile")]
 	[InlineData("worktreeConfig")]
 	[InlineData("deleted")]
+	[InlineData("valueWithASlash")]
+	[InlineData("noValue")]
+	[InlineData("secondEquals")]
+	[InlineData("otherSection")]
+	[InlineData("beforeAnySection")]
 	public async Task ReadAsync_ConfigInitDidntWriteBeforeTheFetch_IsRefused(string change)
 	{
 		// Arrange
@@ -582,6 +611,21 @@ public sealed class GitProtectedPatchTests : IDisposable
 					break;
 				case "worktreeConfig":
 					File.AppendAllText(config, "[extensions]\n\tworktreeConfig = true\n");
+					break;
+				case "valueWithASlash":
+					File.AppendAllText(config, "[core]\n\tbare = true/x\n");
+					break;
+				case "noValue":
+					File.AppendAllText(config, "[core]\n\tbare =\n");
+					break;
+				case "secondEquals":
+					File.AppendAllText(config, "[core]\n\tbare = true=x\n");
+					break;
+				case "otherSection":
+					File.AppendAllText(config, "[extensions]\n\tbare = true\n");
+					break;
+				case "beforeAnySection":
+					File.WriteAllText(config, "\tbare = true\n" + File.ReadAllText(config));
 					break;
 				default:
 					File.Delete(config);
@@ -603,16 +647,19 @@ public sealed class GitProtectedPatchTests : IDisposable
 	}
 
 	// The reads take a while, and one of the two files written while they ran could have shaped them: the second look,
-	// after the last of git's reads, finds it.
+	// after the last of git's reads, finds it, an empty one too.
 	[Theory]
-	[InlineData("objects/info/alternates")]
-	[InlineData("info/grafts")]
-	public async Task ReadAsync_AlternatesOrGraftsPlantedAfterTheLsTree_IsRefused(string file)
+	[InlineData("objects/info/alternates", true)]
+	[InlineData("objects/info/alternates", false)]
+	[InlineData("info/grafts", true)]
+	[InlineData("info/grafts", false)]
+	public async Task ReadAsync_AlternatesOrGraftsPlantedAfterTheLsTree_IsRefused(string file, bool withContent)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(file);
 		string main = await BranchWithAProtectedChangeAsync();
-		PlantingGit git = new("ls-tree", folder => Plant(In(folder, file), PlantedText(file, main)));
+		string text = withContent ? PlantedText(file, main) : string.Empty;
+		PlantingGit git = new("ls-tree", folder => Plant(In(folder, file), text));
 		GitProtectedPatch sut = new(git);
 
 		// Act
@@ -706,6 +753,304 @@ public sealed class GitProtectedPatchTests : IDisposable
 		Directory.EnumerateFileSystemEntries(parent.Path).Should().BeEmpty();
 	}
 
+	// git reads a config's names without heeding case, so the first look does too: a line init could have written in
+	// another case passes both looks, and the id is the one a read nothing wrote to gives.
+	[Fact]
+	public async Task ReadAsync_ConfigNameInAnotherCase_ReadsTheSameId()
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		Outcome<string> untouched = await ReadAsync(main, "HEAD");
+		PlantingGit git = new(
+			"init", folder => File.AppendAllText(Path.Combine(folder, "config"), "[core]\n\tBARE = true\n"));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		git.Folder.Should().NotBeNull();
+		untouched.ErrorCode.Should().BeNull(untouched.Message);
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value.Should().NotBeNullOrEmpty().And.Be(untouched.Value);
+	}
+
+	// A link in the place of the objects folder, or of one of the two folders init makes in it, sends git to a folder
+	// the looks never see. Each leads to a folder that holds just what init made, so only the link gives it away.
+	[Theory]
+	[InlineData("objects")]
+	[InlineData("objects/info")]
+	[InlineData("objects/pack")]
+	public async Task ReadAsync_ObjectsFolderReplacedByALinkBeforeTheFetch_IsRefused(string replaced)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(replaced);
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
+		using TempDirectory outside = new();
+		string main = await BranchWithAProtectedChangeAsync();
+		PlantingGit git = new("init", folder =>
+		{
+			string elsewhere = Path.Combine(outside.Path, Path.GetFileName(replaced));
+			Directory.CreateDirectory(elsewhere);
+			if (replaced == "objects")
+			{
+				Directory.CreateDirectory(Path.Combine(elsewhere, "info"));
+				Directory.CreateDirectory(Path.Combine(elsewhere, "pack"));
+			}
+
+			Directory.Delete(In(folder, replaced), recursive: true);
+			Directory.CreateSymbolicLink(In(folder, replaced), elsewhere);
+		});
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		git.Folder.Should().NotBeNull();
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().Be(NotAsInitMadeIt(Path.Combine(git.Folder!, "objects")));
+		git.Commands.Should().NotContain(args => args.Contains("fetch"));
+	}
+
+	// A folder a look can't read could hold anything, so it's refused, and the read answers that as any other refusal
+	// and never throws. Before the fetch a folder at or under objects is named as the objects folder; any other, and
+	// each one after the ls-tree, as itself.
+	[Theory]
+	[InlineData("init", "objects", "objects")]
+	[InlineData("init", "objects/info", "objects")]
+	[InlineData("init", "objects/pack", "objects")]
+	[InlineData("init", "refs", "refs")]
+	[InlineData("ls-tree", "objects/pack", "objects/pack")]
+	[InlineData("ls-tree", "refs", "refs")]
+	[UnsupportedOSPlatform("windows")]
+	public async Task ReadAsync_FolderALookCantRead_IsRefused(string after, string unreadable, string named)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(unreadable);
+		ArgumentNullException.ThrowIfNull(named);
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		using TempDirectory parent = new();
+		string main = await BranchWithAProtectedChangeAsync();
+		PlantingGit git = new(after, folder => File.SetUnixFileMode(In(folder, unreadable), UnixFileMode.None));
+		GitProtectedPatch sut = new(git, parent.Path);
+
+		try
+		{
+			// Act
+			Outcome<string> outcome =
+				await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+			// Assert
+			git.Folder.Should().NotBeNull();
+			outcome.ErrorCode.Should().Be("Gate.GitFailed");
+			outcome.Value.Should().BeNull();
+			outcome.Message.Should().Be(NotAsInitMadeIt(In(git.Folder!, named)));
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (git.Folder is not null && Directory.Exists(In(git.Folder, unreadable)))
+			{
+				File.SetUnixFileMode(
+					In(git.Folder, unreadable), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
+	}
+
+	// The first look allows only what init makes, so anything else in the checked repository is refused before the
+	// fetch, whatever it's named: a .git or a commondir that sends git elsewhere, a hook, a ref, a FETCH_HEAD, which
+	// only the fetch makes, and a link in the place of a file init made.
+	[Theory]
+	[InlineData(".git")]
+	[InlineData(".git/")]
+	[InlineData("commondir")]
+	[InlineData("hooks/reference-transaction")]
+	[InlineData("FETCH_HEAD")]
+	[InlineData("refs/heads/planted")]
+	[InlineData("planted")]
+	[InlineData("HEAD@link")]
+	[InlineData("config@link")]
+	public async Task ReadAsync_EntryInitDoesntMakeBeforeTheFetch_IsRefused(string entry)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(entry);
+		Assert.SkipWhen(
+			entry.EndsWith(Link, StringComparison.Ordinal) && OperatingSystem.IsWindows(),
+			"Making a link needs a privilege on Windows.");
+		using TempDirectory outside = new();
+		string main = await BranchWithAProtectedChangeAsync();
+		string? named = null;
+		PlantingGit git = new("init", folder => named = PlantEntry(folder, entry, outside.Path));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		named.Should().NotBeNull();
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().Be(NotAsInitMadeIt(named!));
+		git.Commands.Should().NotContain(args => args.Contains("fetch"));
+	}
+
+	// The second look allows only what init and the fetch make, so anything else planted once the ls-tree has run is
+	// refused too, under objects/ and refs/ as well, where the fetch wrote: only an object's or a pack's name passes
+	// there, and only the two refs the read fetched.
+	[Theory]
+	[InlineData(".git")]
+	[InlineData(".git/")]
+	[InlineData("commondir")]
+	[InlineData("hooks/reference-transaction")]
+	[InlineData("planted")]
+	[InlineData("refs/heads/planted")]
+	[InlineData("refs/checked/planted")]
+	[InlineData("objects/planted")]
+	[InlineData("objects/info/commit-graph")]
+	[InlineData("objects/pack/planted")]
+	[InlineData("objects/??/planted")]
+	[InlineData("FETCH_HEAD@link")]
+	public async Task ReadAsync_EntryTheFetchDoesntMakeAfterTheLsTree_IsRefused(string entry)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(entry);
+		Assert.SkipWhen(
+			entry.EndsWith(Link, StringComparison.Ordinal) && OperatingSystem.IsWindows(),
+			"Making a link needs a privilege on Windows.");
+		using TempDirectory outside = new();
+		string main = await BranchWithAProtectedChangeAsync();
+		string? named = null;
+		PlantingGit git = new("ls-tree", folder => named = PlantEntry(folder, entry, outside.Path));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		named.Should().NotBeNull();
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().Be(NotAsInitMadeIt(named!));
+	}
+
+	// git finds a repository by looking around the folder it runs in, and runs the hooks it finds there. So each of
+	// the five commands on the checked repository names it outright and points its hooks at nothing, and the fetch
+	// starts no maintenance that would write there after it.
+	[Fact]
+	public async Task ReadAsync_EveryCommandOnTheCheckedRepository_NamesItAndRunsNoHooks()
+	{
+		// Arrange
+		string[] subcommands = ["init", "fetch", "diff", "ls-tree"];
+		string main = await BranchWithAProtectedChangeAsync();
+		PlantingGit git = new("init", _ => { });
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		git.Folder.Should().NotBeNull();
+		Path.IsPathFullyQualified(git.Folder!).Should().BeTrue();
+		List<List<string>> onChecked = [.. git.Commands.Where(args => args.Any(subcommands.Contains))];
+		onChecked.Select(args => args.First(subcommands.Contains)).Should()
+			.BeEquivalentTo(["init", "fetch", "diff", "diff", "ls-tree"]);
+		foreach (List<string> command in onChecked)
+		{
+			int subcommand = command.FindIndex(subcommands.Contains);
+			string name = command[subcommand];
+			command.IndexOf("--git-dir=" + git.Folder).Should()
+				.BeInRange(0, subcommand - 1, $"the {name} names the checked repository");
+			SettingOf(command, "core.hooksPath=/dev/null").Should()
+				.BeInRange(1, subcommand - 1, $"the {name} runs no hooks");
+		}
+
+		List<string> fetch = onChecked.Single(args => args.Contains("fetch"));
+		SettingOf(fetch, "maintenance.auto=false").Should()
+			.BeInRange(1, fetch.IndexOf("fetch") - 1, "the fetch starts no maintenance");
+	}
+
+	// git runs a reference-transaction hook when a fetch writes its refs. One planted after the first look, just before
+	// the fetch starts, is in place for it and still never runs; the second look then refuses the folder it's in.
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task ReadAsync_HookPlantedBeforeTheFetchRuns_NeverRuns()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		using TempDirectory outside = new();
+		string marker = Path.Combine(outside.Path, "the-hook-ran");
+		string main = await BranchWithAProtectedChangeAsync();
+		PlantingGit git = new(
+			"fetch",
+			folder =>
+			{
+				string hook = In(folder, "hooks/reference-transaction");
+				Plant(hook, $"#!/bin/sh\ntouch '{marker}'\n");
+				File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			},
+			before: true);
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		git.Folder.Should().NotBeNull();
+		File.Exists(marker).Should().BeFalse("the planted hook never runs");
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().Be(NotAsInitMadeIt(In(git.Folder!, "hooks")));
+	}
+
+	// A person's own git config can change what git makes in a new repository: a template's files, another ref format,
+	// reflogs, a pack kept instead of loose objects. The commands on the checked repository set what the looks rely on,
+	// and the second look takes a pack as it does loose objects, so the read answers the id it does without them.
+	[Theory]
+	[InlineData("templateDir")]
+	[InlineData("defaultRefFormat")]
+	[InlineData("logAllRefUpdates")]
+	[InlineData("unpackLimit")]
+	public async Task ReadAsync_PersonsGitSettingsChangeWhatGitMakes_ReadsTheSameId(string setting)
+	{
+		// Arrange
+		using TempDirectory persons = new();
+		string template = Path.Combine(persons.Path, "template");
+		Plant(Path.Combine(template, "description"), "A person's template.\n");
+		Plant(Path.Combine(template, "hooks", "post-update"), "#!/bin/sh\n");
+		string config = Path.Combine(persons.Path, "gitconfig");
+		await File.WriteAllTextAsync(
+			config,
+			setting switch
+			{
+				"templateDir" => $"[init]\n\ttemplateDir = {template}\n",
+				"defaultRefFormat" => "[init]\n\tdefaultRefFormat = reftable\n",
+				"logAllRefUpdates" => "[core]\n\tlogAllRefUpdates = always\n",
+				_ => "[fetch]\n\tunpackLimit = 1\n",
+			},
+			TestContext.Current.CancellationToken);
+		string main = await BranchWithAProtectedChangeAsync();
+		Outcome<string> without = await ReadAsync(main, "HEAD");
+		GitProtectedPatch sut = new(new ScratchGit(config));
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		without.ErrorCode.Should().BeNull(without.Message);
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value.Should().NotBeNullOrEmpty().And.Be(without.Value);
+	}
+
 	// A fetch that fails left objects out, or brought one that isn't what its id says: nothing is read after it.
 	[Fact]
 	public async Task ReadAsync_FetchFails_FailsWithGitsErrorAndReadsNothing()
@@ -727,7 +1072,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>());
 	}
 
-	// With no repository in the folder, git would look for one above it, so nothing is fetched after an init that fails.
+	// An init that fails made no repository to fetch into, and a command with an explicit --git-dir never looks for one
+	// above the folder: nothing is fetched or read after it.
 	[Fact]
 	public async Task ReadAsync_InitFails_FailsWithGitsErrorAndFetchesNothing()
 	{
@@ -793,10 +1139,11 @@ public sealed class GitProtectedPatchTests : IDisposable
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
 			.Returns(call =>
 			{
-				// A file can't be deleted from a folder its user may not write.
-				locked = Path.Combine(FolderOf(call.Arg<IReadOnlyList<string>>())!, "locked");
+				// A file can't be deleted from a folder its user may not write. Both are named as a fetched object's
+				// are, so the read's second look takes them for the fetch's own.
+				locked = Path.Combine(FolderOf(call.Arg<IReadOnlyList<string>>())!, "objects", "ab");
 				Directory.CreateDirectory(locked);
-				File.WriteAllText(Path.Combine(locked, "object"), "kept");
+				File.WriteAllText(Path.Combine(locked, KeptObject), "kept");
 				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 				return new CommandResult(fetchExitCode, string.Empty, "fatal: bad object\n");
 			});
@@ -809,7 +1156,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
 
 			// Assert
-			File.Exists(Path.Combine(locked!, "object")).Should().BeTrue("the test's folder can't be removed");
+			File.Exists(Path.Combine(locked!, KeptObject)).Should().BeTrue("the test's folder can't be removed");
 			if (fetchExitCode == 0)
 			{
 				outcome.ErrorCode.Should().BeNull();
@@ -1023,6 +1370,47 @@ public sealed class GitProtectedPatchTests : IDisposable
 		File.WriteAllText(path, text);
 	}
 
+	// Ends the name of an entry PlantEntry replaces by a link.
+	private const string Link = "@link";
+
+	// Plants one entry in the checked repository and answers the path a look names for it. A name that ends in "/" is
+	// a folder, one that ends in "@link" a file replaced by a link to a copy of itself in the folder outside, and
+	// "objects/??" stands for the first folder the fetch made for its loose objects. A hook is named by its folder,
+	// which neither init nor the fetch makes.
+	private static string PlantEntry(string folder, string entry, string outside)
+	{
+		if (entry.EndsWith(Link, StringComparison.Ordinal))
+		{
+			string file = In(folder, entry[..^Link.Length]);
+			string copy = Path.Combine(outside, Path.GetFileName(file));
+			File.Copy(file, copy);
+			File.Delete(file);
+			File.CreateSymbolicLink(file, copy);
+			return file;
+		}
+
+		if (entry[^1] == '/')
+		{
+			return Directory.CreateDirectory(In(folder, entry.TrimEnd('/'))).FullName;
+		}
+
+		const string LooseObjects = "objects/??/";
+		string path = entry.StartsWith(LooseObjects, StringComparison.Ordinal)
+			? Path.Combine(
+				Directory.GetDirectories(In(folder, "objects"), "??").Order(StringComparer.Ordinal).First(),
+				entry[LooseObjects.Length..])
+			: In(folder, entry);
+		Plant(path, "planted\n");
+		return entry.StartsWith("hooks/", StringComparison.Ordinal) ? In(folder, "hooks") : path;
+	}
+
+	// Where a command sets a value with -c: the place of the value, which follows its -c, or -1.
+	private static int SettingOf(List<string> command, string setting)
+	{
+		int value = command.IndexOf(setting);
+		return value > 0 && command[value - 1] == "-c" ? value : -1;
+	}
+
 	// The arguments of each command a scripted git was given, in the order it got them.
 	private static List<List<string>> CommandsOf(IInputCommandRunner git)
 	{
@@ -1207,10 +1595,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 	private sealed record ForgedParents(
 		string Main, string MainsParent, string JobsCommit, string StandIn, string Approved, string Honest);
 
-	// Real git that writes to the checked repository right after a chosen command (init, diff or ls-tree) returns, the
-	// first time it's given one, as a sandboxed command watching the temporary folder could. It keeps the commands it
-	// was given and the folder the read's init named.
-	private sealed class PlantingGit(string after, Action<string> plant) : IInputCommandRunner
+	// Real git that writes to the checked repository right after a chosen command (init, diff or ls-tree) returns, or
+	// right before it starts (the fetch), the first time it's given one, as a sandboxed command watching the temporary
+	// folder could. It keeps the commands it was given and the folder the read's init named.
+	private sealed class PlantingGit(string at, Action<string> plant, bool before = false) : IInputCommandRunner
 	{
 		private readonly ScratchGit _git = new();
 		private bool _planted;
@@ -1222,19 +1610,32 @@ public sealed class GitProtectedPatchTests : IDisposable
 		public async Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
 			Commands.Add([.. args]);
+			if (before)
+			{
+				PlantAt(args);
+			}
+
 			CommandResult result = await _git.RunAsync(args, cancellationToken);
 			if (args.Contains("init"))
 			{
 				Folder = args[^1];
 			}
 
-			if (!_planted && Folder is not null && args.Contains(after))
+			if (!before)
+			{
+				PlantAt(args);
+			}
+
+			return result;
+		}
+
+		private void PlantAt(IReadOnlyList<string> args)
+		{
+			if (!_planted && Folder is not null && args.Contains(at))
 			{
 				_planted = true;
 				plant(Folder);
 			}
-
-			return result;
 		}
 
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, string input, CancellationToken cancellationToken)
@@ -1251,23 +1652,36 @@ public sealed class GitProtectedPatchTests : IDisposable
 		}
 	}
 
-	// git with no repository, user or system config inherited from the test run, as ChecksScriptTests runs it.
-	private sealed class ScratchGit : IInputCommandRunner
+	// git with no repository, user or system config inherited from the test run, as ChecksScriptTests runs it, or with
+	// the file a test gives it as the person's own (global) config.
+	private sealed class ScratchGit(string? globalConfig = null) : IInputCommandRunner
 	{
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
-			return RunCoreAsync(args, null, null, cancellationToken);
+			return RunCoreAsync(args, null, Persons(null), cancellationToken);
 		}
 
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, string input, CancellationToken cancellationToken)
 		{
-			return RunCoreAsync(args, input, null, cancellationToken);
+			return RunCoreAsync(args, input, Persons(null), cancellationToken);
 		}
 
 		public Task<CommandResult> RunAsync(
 			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
 		{
-			return RunCoreAsync(args, null, environment, cancellationToken);
+			return RunCoreAsync(args, null, Persons(environment), cancellationToken);
+		}
+
+		// The environment a command runs with: the one it was given, under the person's config when the test gave one.
+		private Dictionary<string, string> Persons(IReadOnlyDictionary<string, string>? environment)
+		{
+			Dictionary<string, string> persons = new(environment ?? new Dictionary<string, string>());
+			if (globalConfig is not null)
+			{
+				persons.TryAdd("GIT_CONFIG_GLOBAL", globalConfig);
+			}
+
+			return persons;
 		}
 
 		private static async Task<CommandResult> RunCoreAsync(
