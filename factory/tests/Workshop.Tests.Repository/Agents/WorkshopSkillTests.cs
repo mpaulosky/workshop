@@ -1767,8 +1767,8 @@ public sealed class WorkshopSkillTests
 			"Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead waits for "
 			+ "the Gate.";
 		const string seen =
-			"With their words, save the commit they saw, fixed as you read their message and never read again "
-			+ "later: the head written in the question they answered, or with none, a head you noted in your "
+			"Keep the commit they saw in your conversation only, fixed as you read their message and never read "
+			+ "again later: the head written in the question they answered, or with none, a head you noted in your "
 			+ "conversation when you showed them the job, before this Gate started.";
 		const string record =
 			"Once `gate.cs` exits, do what its step says with the result, then run `job.cs move <n> approve "
@@ -1790,22 +1790,22 @@ public sealed class WorkshopSkillTests
 		bullet.Should().Contain("It applies before the two bullets above")
 			.And.Contain(save).And.Contain(seen).And.Contain(record)
 			.And.Contain(
-				"Never take it from `gate.json` or the pull request while the job's own Gate runs: that Gate deletes "
-				+ "the old `gate.json`, writes its own and can push before it exits, so either may already show a head "
-				+ "the person never read.")
+				"Never read it back from `feedback.md` or any other file, which an agent or the branch's tests can "
+				+ "write, and never take it from `gate.json` or the pull request while the job's own Gate runs: that "
+				+ "Gate deletes the old `gate.json`, writes its own and can push before it exits, so either may "
+				+ "already show a head the person never read.")
 			.And.Contain(
-				"With no such commit to save, don't record the go-ahead: say so, and ask them again when the job "
-				+ "next waits on a person.")
-			.And.Contain("The commit the person saw is the one saved with their words.")
+				"With no such commit in your conversation, as after a restart, don't record the go-ahead: say so, "
+				+ "and ask them again when the job next waits on a person.")
 			.And.Contain("Otherwise don't record it: say why, and ask them again when the job next waits on a person.")
 			.And.Contain(otherJob)
 			.And.Contain(
-				"Only there, with no head written in the question, the commit to save is the pull request's head "
+				"Only there, with no head written in the question, the commit to keep is the pull request's head "
 				+ "(`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read "
 				+ "as you read their message: no script of that job runs to change them.")
 			.And.Contain(
-				"There too, record it only when the head that bullet reads is still the commit saved with their "
-				+ "words; when it isn't, don't record it, and ask again with the new head.")
+				"There too, record it only when the head that bullet reads is still the commit you kept; when it "
+				+ "isn't, don't record it, and ask again with the new head.")
 			.And.Contain(
 				"Once the go-ahead is recorded, the job goes on as the bullet above that fits it says: step 7.4, or "
 				+ "`gate.cs <n> --release` on a held job.");
@@ -1816,21 +1816,22 @@ public sealed class WorkshopSkillTests
 		ownGate.Should().NotBeEmpty("the bullet should end with the case where only another job's script runs")
 			.And.NotContain("headRefOid", "a Gate that passes pushes before it exits, so the pull request's head moves")
 			.And.NotContain("on a held job, `gate.json`'s `head`", "the running Gate writes its own `gate.json`");
+		bullet.Should().NotContain("saved with their words", "a commit kept in a file can be forged by an agent")
+			.And.NotContain("save the commit", "the commit the person saw stays in the conversation");
 	}
 
-	// A word taken back must end the go-ahead whatever runs for the job, and only by a move `Job.cs` allows.
+	// A stop only stops: it ends the go-ahead by a move `Job.cs` allows, and the person says what happens next.
 	[Fact]
 	public void Body_WithdrawalOnAJobThatIsntEscalated_StopsItsAgentsAndEscalatesItWhereItsStageAllows()
 	{
 		// Arrange
 		string skill = ReadSkill();
 		const string stopAgents =
-			"Stop each agent running for it with `TaskStop` at once, without waiting for its answer, and act on no "
-			+ "answer that arrives from one afterwards.";
+			"Stop the job's agents: `TaskStop` each one, and in [/workshop run --team](#workshop-run---team) ask its "
+			+ "teammate to shut down, with a message to `job-<n>`.";
 		const string escalate =
-			"A job at Spec, Build, Gate, Review or Approve, the Stages `job.cs` moves to Escalated: as soon as no "
-			+ "script runs, the job's own or another job's, run `job.cs move <n> escalated --note \"stopped by "
-			+ "<person>\"`, whatever a script's result was.";
+			"As soon as no script runs, run `job.cs move <n> escalated --note \"stopped by <person>\"`, which ends "
+			+ "any go-ahead on disk, then ask the person what they want next ([Ask the person](#ask-the-person)).";
 
 		// Act
 		string bullet = SkillText.Between(
@@ -1840,48 +1841,63 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		bullet.Should()
-			.Contain("whatever is or isn't running for it: its Gate, a step 7.4 wait, an agent or nothing.")
-			.And.Contain(
-				"Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the job stops.")
-			.And.Contain(
-				"From their message on, no go-ahead stands for the job: run no `gate.cs` for it, no "
-				+ "`job.cs merge <n>` and no move forward.")
+			.Contain("Save the person's words, with the time, to `factory/jobs/<n>/feedback.md` at once.")
 			.And.Contain(stopAgents)
 			.And.Contain(
-				"In [/workshop run --team](#workshop-run---team), ask its teammate to shut down too, with a message "
-				+ "to `job-<n>`, and don't wait for it to end.")
+				"Act on no answer that arrives from them afterwards, and take no step forward for the job: no "
+				+ "`gate.cs` and no `job.cs merge <n>`.")
 			.And.Contain(
-				"A script isn't stopped: once the job's own exits, read its result, and do nothing its step says "
+				"A script already running isn't stopped: read its result when it exits, and do nothing its step says "
 				+ "next.")
 			.And.Contain(escalate)
 			.And.Contain(
-				"The move ends the go-ahead on disk, so no later step or run merges the job on a word taken back: "
-				+ "don't end the run before it's made.")
+				"The stop applies nothing by itself, changes and drops included: their answer takes the bullets "
+				+ "below for an escalated job.")
 			.And.Contain(
-				"Then apply their request as for an escalated job: changes or a drop by the bullets below, and a "
-				+ "go-ahead taken back alone by asking them what they want instead.")
+				"Start nothing new for the job until Claude Code reports its old agent, or in `--team` its teammate, "
+				+ "ended; tell the person when a teammate hasn't ended a few minutes after the request.")
 			.And.Contain(
-				"A step 7.4 wait calls no script, so during one, run that move as soon as no script runs, and don't "
-				+ "run `job.cs merge <n>` when the wait exits.")
+				"`job.cs` moves a job to Escalated only from Spec, Build, Gate, Review and Approve, and Escalated "
+				+ "leads only to Build, Approve or Rejected, never to Spec, so four Stages differ:")
 			.And.Contain(
-				"A job already at Escalated, as when only another job's script runs, isn't moved: apply their request "
-				+ "by the bullets below once that script exits.")
+				"A job at Spec stays there, unless `job.cs go-ahead <n>` prints `HOLDS`, which only the move to "
+				+ "Escalated ends, on a job that has the spec of its earlier Round: ask the person, and when they "
+				+ "want the job to go on, save their words to `feedback.md` and start the spec-writer again with "
+				+ "them, never moving the job to Build without a spec.")
 			.And.Contain(
-				"A job at Merged, as during step 7.4.4's wait, can't be stopped and isn't moved: tell the person it "
-				+ "has merged, and finish step 7.4.4 as it says, its pull, cleanup, baseline and follow-ups included.")
+				"For a drop there, run `job.cs move <n> escalated --note \"dropped by <person>\"` first, then drop "
+				+ "it as an escalated job.")
 			.And.Contain(
-				"A job at Intake or NeedsInfo has no branch and no go-ahead, and `job.cs` moves neither to "
-				+ "Escalated: for a drop, run `job.cs move <n> rejected --note \"<their reason>\"` as the bullet on "
-				+ "dropping an escalated job says, after `job.cs move <n> intake --note \"dropped by <person>\"` on a "
-				+ "job at NeedsInfo.")
-			.And.Contain(
-				"For anything else, tell the person that only a drop ends a job there, ask them what they want, and "
-				+ "don't start its agent again until they answer.")
-			.And.Contain("What already happened stays: when the Gate pushed or the job has merged, say so.");
+				"A job at Intake or NeedsInfo stays there too, and its agent starts again only when the person says "
+				+ "so: a drop is `job.cs move <n> rejected --note \"<their reason>\"`, after `job.cs move <n> intake "
+				+ "--note \"dropped by <person>\"` from NeedsInfo.")
+			.And.Contain("A job already at Escalated takes the bullets below.")
+			.And.Contain("A job at Merged has merged: say so, and finish step 7.4.4 as it says.");
 		bullet.IndexOf(stopAgents, StringComparison.Ordinal)
 			.Should().BeLessThan(bullet.IndexOf(escalate, StringComparison.Ordinal));
-		bullet.Should().NotContain("in place of what its step says next", "a merged job still finishes step 7.4.4")
-			.And.NotContain("escalate the job the same way", "an escalated job can't move to Escalated again");
+		bullet.Should().NotContain("don't wait for it to end", "a second builder would share the old one's worktree")
+			.And.NotContain("Then apply their request", "the stop applies nothing by itself")
+			.And.NotContain("in place of what its step says next", "a merged job still finishes step 7.4.4");
+	}
+
+	// A session killed between a stop's words and its move leaves the go-ahead on disk, so the next run reads the words.
+	[Fact]
+	public void GroundRules_JobFromAnEarlierSession_IsStoppedFirstWhenItsLastSavedWordsStopIt()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Assert
+		rules.Should()
+			.Contain(
+				"Before you resume a job an earlier session left, read its `factory/jobs/<n>/feedback.md`: when its "
+				+ "last words stop the job (a go-ahead taken back, changes or a drop) and `job.cs show <n>` has no move "
+				+ "after them, stop the job first, as [/workshop with anything else](#workshop-with-anything-else) "
+				+ "says, and ask the person.")
+			.And.Contain("That file is trusted only to stop a job, never to give a go-ahead.");
 	}
 
 	// Two merges at once would each bring the other's main in under its gate, so a background merge gate still holds 7.4.
