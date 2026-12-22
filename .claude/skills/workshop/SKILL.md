@@ -210,7 +210,11 @@ one, as before.
      person on that or any other refusal.
    - `needs-info`: comment the questions on the issue (`gh api -X POST repos/{owner}/{repo}/issues/<n>/comments -f
      body=...`), then `job.cs move <n> needsinfo`. Go back to step 1.
-   - `reject`: comment the reason on the issue, then `job.cs move <n> rejected`. Go back to step 1.
+   - `reject`: `job.cs move <n> rejected --note '<reason>'`. The reason quotes the issue, which others wrote, so pass
+     it in single quotes, with each `'` in it written `'\''`, and never in double quotes, where a `$(...)` or a
+     backtick in it would run. The move posts the reason on the issue and closes it as not planned, so don't post it
+     yourself. A warning it prints on stderr (it still exits 0) is something GitHub refused after the job was
+     rejected: tell the person. Go back to step 1.
 
 ### 3. Spec (stage Spec)
 
@@ -725,8 +729,14 @@ gate that sends the job back to Build doesn't make them give it again. `job.cs g
   instead parks at Build for its person: stop there.
 - **Dropping an escalated job** ("drop #42", "reject it", "#42 is replaced by #43"): save the person's words to
   `factory/jobs/<n>/feedback.md` and `job.cs move <n> rejected --note "<their reason>"`, which clears the issue's label
-  and frees the job's `concurrency` slot. Leave the issue, the pull request and the branch to the person: `clean.cs`
-  keeps a branch no pull request merged. `/workshop retro` lists the reason under "Dropped by a person".
+  and frees the job's `concurrency` slot. When the person names the issue that replaces the job ("#42 is replaced by
+  #43", "refiled as #43"), add `--replaced-by <m>` after the note. The move posts the reason on the issue and on the
+  job's open pull requests, and closes the issue and the job's open pull requests, unmerged, so do neither yourself:
+  the issue closes as not planned, or under `--replaced-by` as a duplicate, once #m has its open blockers and
+  everything it blocked waits on #m instead. A warning the move prints on stderr (it still exits 0) names what GitHub
+  refused, such as links that didn't move, which leaves the issue open: tell the person, who finishes it by hand.
+  Leave the branch to the person: `clean.cs` keeps a branch no pull request merged. `/workshop retro` lists the reason
+  under "Dropped by a person".
 - **Cleaning up** branches and worktrees: `clean.cs --dry-run` to look, `clean.cs` to do it. Delete something it kept
   only when the person names it.
 - **A new issue**: file it following `factory/triage.md`, and add the `workshop` label only when the person asks for

@@ -41,6 +41,18 @@ public sealed class JobCliTests : IDisposable
 			.Returns(Outcome<bool>.Ok(true));
 		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
+		_issues.CloseAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+		_issues.ListBlockersAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<LinkedIssue>>.Ok([]));
+		_issues.ListBlockingAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<LinkedIssue>>.Ok([]));
+		_issues.ReadIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(call => Outcome<long>.Ok(1000 + call.Arg<int>()));
+		_issues.AddBlockerAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+		_issues.RemoveBlockerAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<PullRequest>>.Ok([]));
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok([]));
 		_cli = new JobCli(new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon)), _output, _error);
@@ -76,6 +88,12 @@ public sealed class JobCliTests : IDisposable
 	[InlineData("pr", "42", "--title", "t")]
 	[InlineData("pr", "x", "--title", "t", "--body-file", "f")]
 	[InlineData("pr", "42", "--body-file", "f", "--title", "t")]
+	[InlineData("move", "42", "rejected", "--replaced-by", "43")]
+	[InlineData("move", "42", "rejected", "--note", "x", "--replaced-by")]
+	[InlineData("move", "42", "rejected", "--note", "x", "--replaced-by", "x")]
+	[InlineData("move", "42", "rejected", "--note", "x", "--replaced-by", "0")]
+	[InlineData("move", "42", "spec", "--note", "x", "--replaced-by", "43")]
+	[InlineData("move", "42", "rejected", "--replaced-by", "43", "--note", "x")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange
@@ -390,6 +408,47 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Be($"GitHub.Failed: HTTP 401{Environment.NewLine}");
+	}
+
+	// The job is rejected whatever GitHub does with its issue, so a close it refuses is a warning, not a refusal.
+	[Fact]
+	public async Task RunAsync_MoveToRejectedWhenTheCloseFails_PrintsAWarningAndExitsZero()
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(Job.Start(42, "Add User search"));
+		_issues.CloseAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+
+		// Act
+		int exitCode = await _cli.RunAsync(
+			["move", "42", "rejected", "--note", "out of scope"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().BeEmpty();
+		_error.ToString().Should().Be(
+			$"Job 42 is at Rejected, but its issue wasn't closed: GitHub.Failed: HTTP 502{Environment.NewLine}");
+	}
+
+	[Fact]
+	public async Task RunAsync_MoveToRejectedReplacedByAnotherIssue_ClosesItAsADuplicate()
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+
+		// Act
+		int exitCode = await _cli.RunAsync(
+			["move", "42", "rejected", "--note", "refiled as #43", "--replaced-by", "43"],
+			TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_error.ToString().Should().BeEmpty();
+		await _issues.Received(1).CloseAsync(42, "duplicate", Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CloseAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.Received(1).CommentAsync(
+			42, "Workshop: Escalated → Rejected, Round 1: `refiled as #43`. Replaced by #43.", Arg.Any<CancellationToken>());
+		await _issues.Received(1).ListBlockersAsync(43, Arg.Any<CancellationToken>());
 	}
 
 	[Fact]

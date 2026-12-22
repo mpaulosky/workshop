@@ -34,6 +34,7 @@ public sealed class PipelineTests : IDisposable
 
 	private readonly TempDirectory _folder = new();
 	private readonly IIssueTracker _issues = Substitute.For<IIssueTracker>();
+	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
 	private readonly IProtectedPatch _patch = Substitute.For<IProtectedPatch>();
 	private readonly FixedOrigin _origin = FixedOrigin.At(OriginMain1);
 	private readonly JobFolders _jobs;
@@ -47,8 +48,22 @@ public sealed class PipelineTests : IDisposable
 			.Returns(Outcome<bool>.Ok(true));
 		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
+		_issues.CloseAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+		_issues.ListBlockersAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<LinkedIssue>>.Ok([]));
+		_issues.ListBlockingAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<LinkedIssue>>.Ok([]));
+		_issues.ReadIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(call => Outcome<long>.Ok(1000 + call.Arg<int>()));
+		_issues.AddBlockerAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+		_issues.RemoveBlockerAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+		_pulls.ListOpenAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<PullRequest>>.Ok([]));
+		_pulls.CloseAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		_pipeline = new Pipeline(
-			_jobs, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon), _patch,
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), _patch,
 			origin: _origin);
 	}
 
@@ -351,7 +366,8 @@ public sealed class PipelineTests : IDisposable
 		Save(Job.Start(42, "Add User search"));
 
 		// Act
-		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Rejected, null, TestContext.Current.CancellationToken);
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "out of scope", TestContext.Current.CancellationToken);
 
 		// Assert
 		moved.Value!.Stage.Should().Be(JobStage.Rejected);
@@ -394,21 +410,312 @@ public sealed class PipelineTests : IDisposable
 		await _issues.DidNotReceiveWithAnyArgs().AddLabelAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
+	// A rejected job's issue is closed with the note as its reason, so every move to Rejected needs one that still says
+	// something once the comment's one-line cleaning is done.
 	[Theory]
-	[InlineData(null)]
-	[InlineData("  ")]
-	public async Task MoveAsync_EscalatedJobToRejectedWithoutANote_IsRefusedAndStaysEscalated(string? note)
+	[InlineData(JobStage.Intake, 0, null)]
+	[InlineData(JobStage.Intake, 0, "  ")]
+	[InlineData(JobStage.Intake, 0, "\u200B")]
+	[InlineData(JobStage.Escalated, 1, null)]
+	[InlineData(JobStage.Escalated, 1, "  ")]
+	[InlineData(JobStage.Escalated, 1, "\u200B")]
+	public async Task MoveAsync_ToRejectedWithoutANote_IsRefusedAndStaysWhereItWas(JobStage from, int round, string? note)
 	{
 		// Arrange
-		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+		Save(Job.Start(42, "Add User search") with { Stage = from, Round = round });
 
 		// Act
 		Outcome<Job> moved = await _pipeline.MoveAsync(42, JobStage.Rejected, note, TestContext.Current.CancellationToken);
 
 		// Assert
 		moved.ErrorCode.Should().Be("Job.NoteRequired");
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = from });
+		_issues.ReceivedCalls().Should().BeEmpty();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Intake, 0, "Workshop: Intake → Rejected, Round 0: `out of scope`.")]
+	[InlineData(JobStage.Escalated, 1, "Workshop: Escalated → Rejected, Round 1: `out of scope`.")]
+	public async Task MoveAsync_ToRejectedWithANote_CommentsOnceThenClosesTheIssueAsNotPlanned(
+		JobStage from, int round, string comment)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = from, Round = round });
+		JobStage? savedAtTheClose = null;
+		_issues.CloseAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				savedAtTheClose = _jobs.For(42).ReadJob().Value?.Stage;
+				return Outcome<bool>.Ok(true);
+			});
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "out of scope", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Rejected);
+		Received.InOrder(() =>
+		{
+			_issues.CommentAsync(42, comment, Arg.Any<CancellationToken>());
+			_issues.CloseAsync(42, "not_planned", Arg.Any<CancellationToken>());
+		});
+		savedAtTheClose.Should().Be(JobStage.Rejected);
+		await _issues.Received(1).CommentAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.ReceivedWithAnyArgs(1).CloseAsync(default, default!, TestContext.Current.CancellationToken);
+		_pipeline.CommentWarning.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task MoveAsync_ToRejectedWithAnOpenPullRequest_CommentsAndClosesItWithoutMerging()
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search"));
+		OpenPulls(
+			new PullRequest(7, "feature/42-add-search", "abc", false), new PullRequest(8, "feature/420-other", "def", false));
+
+		// Act
+		await _pipeline.MoveAsync(42, JobStage.Rejected, "out of scope", TestContext.Current.CancellationToken);
+
+		// Assert
+		Received.InOrder(() =>
+		{
+			_issues.CommentAsync(7, "Workshop: Intake → Rejected, Round 0: `out of scope`.", Arg.Any<CancellationToken>());
+			_pulls.CloseAsync(7, Arg.Any<CancellationToken>());
+		});
+		await _issues.DidNotReceive().CommentAsync(8, Arg.Any<string>(), Arg.Any<CancellationToken>());
+		await _pulls.ReceivedWithAnyArgs(1).CloseAsync(default, TestContext.Current.CancellationToken);
+		await _pulls.DidNotReceiveWithAnyArgs().SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.Received(1).CloseAsync(42, "not_planned", Arg.Any<CancellationToken>());
+	}
+
+	// GitHub only mirrors the job: once job.json says Rejected, a call it refuses is a line for the person to act on.
+	[Theory]
+	[InlineData("close", "Job 42 is at Rejected, but its issue wasn't closed: GitHub.Failed: HTTP 502")]
+	[InlineData(
+		"pull comment", "Job 42 is at Rejected, but its pull request #7 wasn't commented: GitHub.Failed: HTTP 502")]
+	[InlineData("pull close", "Job 42 is at Rejected, but its pull request #7 wasn't closed: GitHub.Failed: HTTP 502")]
+	[InlineData(
+		"pull list", "Job 42 is at Rejected, but its open pull requests couldn't be listed: GitHub.Failed: HTTP 502")]
+	public async Task MoveAsync_ToRejectedWhenAGitHubCallFails_StaysRejectedAndWarns(string failing, string warning)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search"));
+		OpenPulls(new PullRequest(7, "feature/42-add-search", "abc", false));
+		Outcome<bool> failed = Outcome<bool>.Fail("GitHub.Failed", "HTTP 502");
+		switch (failing)
+		{
+			case "close":
+				_issues.CloseAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(failed);
+				break;
+			case "pull comment":
+				_issues.CommentAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(failed);
+				break;
+			case "pull close":
+				_pulls.CloseAsync(7, Arg.Any<CancellationToken>()).Returns(failed);
+				break;
+			default:
+				_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
+					.Returns(Outcome<IReadOnlyList<PullRequest>>.Fail("GitHub.Failed", "HTTP 502"));
+				break;
+		}
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "out of scope", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull();
+		moved.Value!.Stage.Should().Be(JobStage.Rejected);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Rejected);
+		_pipeline.CommentWarning.Should().Be(warning);
+		await _issues.Received(1).CloseAsync(42, "not_planned", Arg.Any<CancellationToken>());
+
+		// A pull request that couldn't be commented is still closed: only a list that failed names none to close.
+		await _pulls.Received(failing == "pull list" ? 0 : 1).CloseAsync(7, Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task MoveAsync_ToRejectedReplacedByItsOwnIssue_IsRefused()
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "refiled", TestContext.Current.CancellationToken, replacedBy: 42);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.ReplacedBySelf");
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Escalated });
 		_issues.ReceivedCalls().Should().BeEmpty();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+	}
+
+	// JobCli refuses such a number as bad arguments, but the rule is the move's: another caller mustn't reach GitHub.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(-1)]
+	public async Task MoveAsync_ToRejectedReplacedByANumberBelowOne_IsRefused(int replacedBy)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "refiled", TestContext.Current.CancellationToken, replacedBy: replacedBy);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.ReplacedByInvalid");
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Escalated });
+		_issues.ReceivedCalls().Should().BeEmpty();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task MoveAsync_ToRejectedReplacedBy_GivesTheReplacementTheBlockersItLacks()
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+		Blockers(42, new LinkedIssue(10, 1010), new LinkedIssue(11, 1011), new LinkedIssue(43, 1043));
+		Blockers(43, new LinkedIssue(11, 1011));
+
+		// Act
+		await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "refiled as #43", TestContext.Current.CancellationToken, replacedBy: 43);
+
+		// Assert
+		await _issues.Received(1).AddBlockerAsync(43, 1010, Arg.Any<CancellationToken>());
+		CancellationToken none = TestContext.Current.CancellationToken;
+		await _issues.ReceivedWithAnyArgs(1).AddBlockerAsync(default, default, none);
+		await _issues.DidNotReceiveWithAnyArgs().RemoveBlockerAsync(default, default, none);
+	}
+
+	[Fact]
+	public async Task MoveAsync_ToRejectedReplacedBy_MovesWhatTheIssueBlocksToTheReplacement()
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+		_issues.ReadIdAsync(42, Arg.Any<CancellationToken>()).Returns(Outcome<long>.Ok(1042));
+		_issues.ReadIdAsync(43, Arg.Any<CancellationToken>()).Returns(Outcome<long>.Ok(1043));
+		Blocking(42, new LinkedIssue(50, 1050), new LinkedIssue(51, 1051), new LinkedIssue(43, 1043));
+		Blocking(43, new LinkedIssue(51, 1051));
+
+		// Act
+		await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "refiled as #43", TestContext.Current.CancellationToken, replacedBy: 43);
+
+		// Assert
+		await _issues.Received(1).RemoveBlockerAsync(50, 1042, Arg.Any<CancellationToken>());
+		await _issues.Received(1).AddBlockerAsync(50, 1043, Arg.Any<CancellationToken>());
+		await _issues.Received(1).RemoveBlockerAsync(51, 1042, Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).AddBlockerAsync(default, default, TestContext.Current.CancellationToken);
+		await _issues.ReceivedWithAnyArgs(2).RemoveBlockerAsync(default, default, TestContext.Current.CancellationToken);
+	}
+
+	// A closed blocker blocks nothing, so the issue closes only once what it blocked waits on its replacement.
+	[Theory]
+	[InlineData(43)]
+	[InlineData(null)]
+	public async Task MoveAsync_ToRejected_ClosesAsADuplicateOnlyWhenReplacedAndAfterTheLinks(int? replacedBy)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+		_issues.ReadIdAsync(42, Arg.Any<CancellationToken>()).Returns(Outcome<long>.Ok(1042));
+		_issues.ReadIdAsync(43, Arg.Any<CancellationToken>()).Returns(Outcome<long>.Ok(1043));
+		Blockers(42, new LinkedIssue(10, 1010));
+		Blocking(42, new LinkedIssue(50, 1050));
+
+		// Act
+		await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "refiled", TestContext.Current.CancellationToken, replacedBy: replacedBy);
+
+		// Assert
+		CancellationToken none = TestContext.Current.CancellationToken;
+		await _issues.ReceivedWithAnyArgs(1).CloseAsync(default, default!, none);
+		if (replacedBy is null)
+		{
+			await _issues.Received(1).CloseAsync(42, "not_planned", Arg.Any<CancellationToken>());
+			await _issues.DidNotReceiveWithAnyArgs().ListBlockersAsync(default, none);
+			await _issues.DidNotReceiveWithAnyArgs().ListBlockingAsync(default, none);
+			await _issues.DidNotReceiveWithAnyArgs().ReadIdAsync(default, none);
+			await _issues.DidNotReceiveWithAnyArgs().AddBlockerAsync(default, default, none);
+			await _issues.DidNotReceiveWithAnyArgs().RemoveBlockerAsync(default, default, none);
+			return;
+		}
+
+		Received.InOrder(() =>
+		{
+			_issues.AddBlockerAsync(43, 1010, Arg.Any<CancellationToken>());
+			_issues.AddBlockerAsync(50, 1043, Arg.Any<CancellationToken>());
+			_issues.RemoveBlockerAsync(50, 1042, Arg.Any<CancellationToken>());
+			_issues.CloseAsync(42, "duplicate", Arg.Any<CancellationToken>());
+		});
+	}
+
+	[Theory]
+	[InlineData("add")]
+	[InlineData("remove")]
+	[InlineData("add to the replacement")]
+	[InlineData("list blockers")]
+	[InlineData("list its blockers")]
+	[InlineData("list blocking")]
+	[InlineData("list its blocking")]
+	[InlineData("read id")]
+	[InlineData("read its id")]
+	public async Task MoveAsync_ToRejectedReplacedByWhenALinkChangeFails_StaysRejectedLeavesTheIssueOpenAndWarns(
+		string failing)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 1 });
+		Blockers(42, new LinkedIssue(10, 1010));
+		Blocking(42, new LinkedIssue(50, 1050));
+		Outcome<bool> failed = Outcome<bool>.Fail("GitHub.Failed", "HTTP 502");
+		Outcome<IReadOnlyList<LinkedIssue>> noList = Outcome<IReadOnlyList<LinkedIssue>>.Fail("GitHub.Failed", "HTTP 502");
+		switch (failing)
+		{
+			case "add":
+				_issues.AddBlockerAsync(50, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(failed);
+				break;
+			case "add to the replacement":
+				_issues.AddBlockerAsync(43, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(failed);
+				break;
+			case "remove":
+				_issues.RemoveBlockerAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(failed);
+				break;
+			case "list blockers":
+				_issues.ListBlockersAsync(43, Arg.Any<CancellationToken>()).Returns(noList);
+				break;
+			case "list its blockers":
+				_issues.ListBlockersAsync(42, Arg.Any<CancellationToken>()).Returns(noList);
+				break;
+			case "list blocking":
+				_issues.ListBlockingAsync(43, Arg.Any<CancellationToken>()).Returns(noList);
+				break;
+			case "list its blocking":
+				_issues.ListBlockingAsync(42, Arg.Any<CancellationToken>()).Returns(noList);
+				break;
+			case "read its id":
+				_issues.ReadIdAsync(42, Arg.Any<CancellationToken>()).Returns(Outcome<long>.Fail("GitHub.Failed", "HTTP 502"));
+				break;
+			default:
+				_issues.ReadIdAsync(43, Arg.Any<CancellationToken>()).Returns(Outcome<long>.Fail("GitHub.Failed", "HTTP 502"));
+				break;
+		}
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "refiled as #43", TestContext.Current.CancellationToken, replacedBy: 43);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull();
+		moved.Value!.Stage.Should().Be(JobStage.Rejected);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Rejected);
+		await _issues.DidNotReceiveWithAnyArgs().CloseAsync(default, default!, TestContext.Current.CancellationToken);
+		_pipeline.CommentWarning.Should().Be(
+			"Job 42 is at Rejected, but its links weren't moved to #43, so its issue was left open: GitHub.Failed: HTTP 502");
 	}
 
 	// The Gate lets a job change the protected files intake listed, so only an author who could push them may list them.
@@ -1638,6 +1945,23 @@ public sealed class PipelineTests : IDisposable
 	{
 		_issues.ListQueuedAsync("workshop", Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<QueuedIssue>>.Ok(issues));
+	}
+
+	private void OpenPulls(params PullRequest[] open)
+	{
+		_pulls.ListOpenAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(open));
+	}
+
+	private void Blockers(int issue, params LinkedIssue[] blockers)
+	{
+		_issues.ListBlockersAsync(issue, Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<LinkedIssue>>.Ok(blockers));
+	}
+
+	private void Blocking(int issue, params LinkedIssue[] blocked)
+	{
+		_issues.ListBlockingAsync(issue, Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<LinkedIssue>>.Ok(blocked));
 	}
 
 	private void Save(Job job)
