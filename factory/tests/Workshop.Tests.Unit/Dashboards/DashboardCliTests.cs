@@ -488,6 +488,68 @@ public sealed class DashboardCliTests : IDisposable
 	}
 
 	// This repository's dashboard, told the GitHub repository its pull requests are in.
+	[Fact]
+	public async Task RunAsync_StallSettingsGiven_ShowsTheStalledChipOnTheWrittenPage()
+	{
+		// Arrange
+		JobFolders folders = new(_root.Path);
+		folders.For(42).WriteJob(Job.Start(42, "Add User search"));
+		File.SetLastWriteTimeUtc(Path.Combine(Jobs, "42", "job.json"), FixedTime.Noon.AddHours(-1).UtcDateTime);
+		DashboardCli cli = new(
+			folders, Repository, WorkshopConfig.DefaultDashboardPort, new FixedTime(FixedTime.Noon), _output, _error,
+			_browser, stall: new StallSettings(MarginPercent: 20, FloorMinutes: 5));
+
+		// Act
+		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		(await File.ReadAllTextAsync(Path.Combine(Jobs, "dashboard.html"), TestContext.Current.CancellationToken))
+			.Should().Contain("""<span class="chip warn" data-indicator="stalled">stalled?</span>""");
+	}
+
+	[Fact]
+	public async Task RunAsync_WrittenAgainAfterALongerRun_ReadsTheStageLimitsAfresh()
+	{
+		// Arrange
+		JobFolders folders = new(_root.Path);
+		SaveAtBuild(folders, 42, "Add User search", FixedTime.Noon.AddMinutes(-10), null);
+		DashboardCli cli = new(
+			folders, Repository, WorkshopConfig.DefaultDashboardPort, new FixedTime(FixedTime.Noon), _output, _error,
+			_browser, stall: new StallSettings(MarginPercent: 20, FloorMinutes: 5));
+		const string Chip = """<span class="chip warn" data-indicator="stalled">stalled?</span>""";
+		string page = Path.Combine(Jobs, "dashboard.html");
+		await cli.RunAsync([], TestContext.Current.CancellationToken);
+		string first = await File.ReadAllTextAsync(page, TestContext.Current.CancellationToken);
+		// Job 7's Build ran 60 minutes, so with a 20% margin the Build limit becomes 72 minutes.
+		SaveAtBuild(folders, 7, "Fix sign-out", FixedTime.Noon.AddHours(-3), FixedTime.Noon.AddHours(-2));
+
+		// Act
+		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		first.Should().Contain(Chip);
+		(await File.ReadAllTextAsync(page, TestContext.Current.CancellationToken)).Should().NotContain(Chip);
+	}
+
+	// Saves a Workshop job moved to Build at the given time, then on to Gate when given one, with its job.json last
+	// written when it moved to Build.
+	private static void SaveAtBuild(
+		JobFolders folders, int issue, string title, DateTimeOffset movedAt, DateTimeOffset? finishedAt)
+	{
+		Job job = Job.Start(issue, title).MoveTo(JobStage.Spec, 3, movedAt.AddMinutes(-2), null).Value!
+			.MoveTo(JobStage.Build, 3, movedAt, null).Value!;
+		if (finishedAt is DateTimeOffset finished)
+		{
+			job = job.MoveTo(JobStage.Gate, 3, finished, null).Value!;
+		}
+
+		JobFolder folder = folders.For(issue);
+		folder.WriteJob(job);
+		File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "job.json"), movedAt.UtcDateTime);
+	}
+
 	private DashboardCli Linked(int port)
 	{
 		return new DashboardCli(

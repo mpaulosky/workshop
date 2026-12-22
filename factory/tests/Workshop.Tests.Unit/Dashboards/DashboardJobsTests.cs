@@ -71,6 +71,21 @@ public sealed class DashboardJobsTests : IDisposable
 		{ "delivered from build", [], [] },
 	};
 
+	public static TheoryData<string, JobIndicator[]> NotStalled => new()
+	{
+		{ "moved to build moments ago", [new("round", "round 1", IndicatorTone.Waiting)] },
+		{ "manual at build long ago", [new("round", "round 1", IndicatorTone.Waiting)] },
+		{
+			"merged from approve long ago",
+			[
+				new("sync", "synced", IndicatorTone.Done),
+				new("approval", "manual approved", IndicatorTone.Done),
+				new("checks", "checks passed", IndicatorTone.Done),
+			]
+		},
+		{ "escalated from build long ago", [new("round", "round 1", IndicatorTone.Waiting)] },
+	};
+
 	public DashboardJobsTests()
 	{
 		Folders.For(42).WriteJob(Job.Start(42, "Add User search"));
@@ -443,6 +458,76 @@ public sealed class DashboardJobsTests : IDisposable
 		jobs[0].Answers.Should().Equal(answers);
 	}
 
+	[Fact]
+	public void Load_StalledJob_ShowsAnAmberStalledChipAfterItsStagesChips()
+	{
+		// Arrange
+		Quiet(FixedTime.Noon.AddHours(-1));
+		StallCheck stalls =
+			new(Folders, new StallSettings(MarginPercent: 20, FloorMinutes: 5), new FixedTime(FixedTime.Noon));
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders, stalls);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("intake", "reading", IndicatorTone.Waiting),
+			new JobIndicator("stalled", "stalled?", IndicatorTone.Waiting));
+	}
+
+	[Theory]
+	[MemberData(nameof(NotStalled))]
+	public void Load_JobNotStalled_ShowsNoStalledChip(string state, JobIndicator[] indicators)
+	{
+		// Arrange
+		Job start = Job.Start(42, "Add User search");
+		Job job = state switch
+		{
+			"moved to build moments ago" => Moved(start, JobStage.Spec, JobStage.Build),
+			"manual at build long ago" =>
+				Moved(Job.Start(42, "Add User search", JobTrack.Manual), JobStage.Spec, JobStage.Build),
+			"merged from approve long ago" => Moved(start, [.. s_toReview, JobStage.Approve, JobStage.Merged]),
+			_ => Moved(start, JobStage.Spec, JobStage.Build, JobStage.Escalated),
+		};
+		Folders.For(42).WriteJob(job);
+		// The first case's clock reads a minute after its move to Build; every other's a day after its last move.
+		DateTimeOffset now = state == "moved to build moments ago"
+			? job.History[^1].At.AddMinutes(1)
+			: job.History[^1].At.AddDays(1);
+		if (state != "moved to build moments ago")
+		{
+			Quiet(s_start);
+		}
+
+		StallCheck stalls = new(Folders, new StallSettings(MarginPercent: 20, FloorMinutes: 5), new FixedTime(now));
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders, stalls);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(indicators);
+	}
+
+	[Fact]
+	public void Load_StallCheckCantReadAJob_ShowsTheCardWithoutTheStalledChip()
+	{
+		// Arrange
+		Quiet(FixedTime.Noon.AddHours(-1));
+		using TempDirectory other = new();
+		JobFolders broken = new(other.Path);
+		Directory.CreateDirectory(broken.For(7).Path);
+		File.WriteAllText(Path.Combine(broken.For(7).Path, "job.json"), "not a job");
+		StallCheck stalls =
+			new(broken, new StallSettings(MarginPercent: 20, FloorMinutes: 5), new FixedTime(FixedTime.Noon));
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders, stalls);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("intake", "reading", IndicatorTone.Waiting));
+	}
+
 	private static JobRoute Route(params Reviewer[] reviewers)
 	{
 		return new JobRoute(42, "sonnet", [.. reviewers.Select(reviewer => new ReviewerAssignment(reviewer, "sonnet"))]);
@@ -474,6 +559,15 @@ public sealed class DashboardJobsTests : IDisposable
 		string path = Path.Combine(Folder, name);
 		File.WriteAllText(path, text);
 		File.SetLastWriteTimeUtc(path, s_start.AddMinutes(minutes).UtcDateTime);
+	}
+
+	// Sets every file in job 42's folder last written at the given time, so none counts as recent work.
+	private void Quiet(DateTimeOffset at)
+	{
+		foreach (string file in Directory.EnumerateFiles(Folder, "*", SearchOption.AllDirectories))
+		{
+			File.SetLastWriteTimeUtc(file, at.UtcDateTime);
+		}
 	}
 
 	private static Job AtApprove()
