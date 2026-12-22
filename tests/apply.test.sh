@@ -1066,8 +1066,41 @@ contains "says to work in a worktree" "git worktree add <dir> -b <branch> origin
 # /workshop's own pulls into its main checkout carry the prefix, so the hook lets them run.
 equals "/workshop's every pull carries WORKSHOP_PULL=1" "" \
 	"$(grep -n 'git pull' "$source_dir/.claude/skills/workshop/SKILL.md" | grep -v 'WORKSHOP_PULL=1 git pull' || true)"
-equals "the Workshop's settings deny SendMessage" 1 \
+# --- The team-message hook: SendMessage reaches only a team's members, so no session continues an agent ---------
+equals "the Workshop's settings no longer deny SendMessage" 0 \
 	"$(jq '[.permissions.deny[] | select(. == "SendMessage")] | length' "$source_dir/.claude/settings.json")"
+team_hook="$source_dir/.claude/hooks/team-message.py"
+# shellcheck disable=SC2016 # the command as the settings hold it
+equals "the Workshop's settings run the team-message hook before SendMessage" \
+	'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/team-message.py"' \
+	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "SendMessage") | .hooks[].command' "$source_dir/.claude/settings.json")"
+equals "a reapply copies the team-message hook" yes \
+	"$(grep -qx '.claude/hooks/team-message.py' "$source_dir/owned.txt" && echo yes || echo no)"
+# The hook's exit code for a SendMessage to a recipient: 2 refuses it, 0 lets it through.
+team_code() {
+	local code=0
+	jq -n --arg to "$1" '{tool_name: "SendMessage", tool_input: {to: $to, summary: "s", message: "m"}}' |
+		python3 -I "$team_hook" >/dev/null 2>&1 || code=$?
+	printf '%s' "$code"
+}
+for to in job-1 job-42 job-1234 team-lead; do
+	equals "lets SendMessage reach $to" 0 "$(team_code "$to")"
+done
+for to in a9640e36147c42b24 workshop-reviewer-code "#42 builder" job- job-x job-42x " job-42" JOB-42 lead team-lead2 \
+	"*" ""; do
+	equals "refuses SendMessage to '$to'" 2 "$(team_code "$to")"
+done
+equals "refuses SendMessage with no recipient" 2 "$(jq -n '{tool_name: "SendMessage", tool_input: {message: "m"}}' |
+	python3 -I "$team_hook" >/dev/null 2>&1 && echo 0 || echo $?)"
+equals "refuses SendMessage with a recipient that isn't text" 2 \
+	"$(jq -n '{tool_name: "SendMessage", tool_input: {to: ["job-1"]}}' | python3 -I "$team_hook" >/dev/null 2>&1 &&
+		echo 0 || echo $?)"
+equals "refuses input it can't read" 2 "$(printf 'not json' | python3 -I "$team_hook" >/dev/null 2>&1 && echo 0 || echo $?)"
+equals "lets a tool other than SendMessage run" 0 "$(jq -n '{tool_name: "Read", tool_input: {}}' |
+	python3 -I "$team_hook" >/dev/null 2>&1 && echo 0 || echo $?)"
+said="$(jq -n '{tool_name: "SendMessage", tool_input: {to: "a9640e36147c42b24"}}' | python3 -I "$team_hook" 2>&1 >/dev/null ||
+	true)"
+contains "says to start a fresh agent" "start a fresh agent" "$said"
 has_rule() { jq -e --arg list "$1" --arg rule "$2" '.permissions[$list] | index($rule)' "$source_dir/.claude/settings.json" >/dev/null; }
 for rule in 'Read(**/.env)' 'Read(**/.env.*)' 'Bash(git * --hard*)' 'Bash(git checkout -- *)' 'Bash(git restore *)' \
 	'Bash(git checkout * -- *)' 'Bash(git clean*)' 'Bash(git stash drop*)' 'Bash(git -C * clean*)' \
@@ -1095,7 +1128,10 @@ git -C "$target" add -A && git -C "$target" commit -q -m "own settings"
 apply "$target" >/dev/null || fail "applies over the repository's own settings"
 settings="$target/.claude/settings.json"
 equals "keeps the repository's own deny rules" "Read(//**/.env)" "$(jq -r '.permissions.deny[0]' "$settings")"
-equals "denies SendMessage after an apply" 1 "$(jq '[.permissions.deny[] | select(. == "SendMessage")] | length' "$settings")"
+equals "leaves SendMessage undenied after an apply" 0 \
+	"$(jq '[.permissions.deny[] | select(. == "SendMessage")] | length' "$settings")"
+equals "wires the team-message hook after an apply" 1 \
+	"$(jq '[.hooks.PreToolUse[] | select(.hooks[].command | contains(".claude/hooks/team-message.py"))] | length' "$settings")"
 equals "keeps the repository's own hooks" "./own.sh" \
 	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Edit") | .hooks[].command' "$settings")"
 check "copies the hook" test -f "$target/.claude/hooks/main-checkout.py"
@@ -1127,6 +1163,15 @@ git -C "$target" add -A && git -C "$target" commit -q -m "old wiring"
 apply "$target" >/dev/null || fail "applies over an older wiring"
 equals "replaces an older wiring of the Workshop's hook" 1 \
 	"$(jq '[.hooks.PreToolUse[] | select(.hooks[].command | contains(".claude/hooks/main-checkout.py"))] | length' "$settings")"
+# A deny rule the Workshop retired goes from a target that has it; the target's own rules stay.
+jq '.permissions.deny += ["SendMessage", "Bash(own-deny *)"]' "$settings" >"$settings.new" && mv "$settings.new" "$settings"
+git -C "$target" add -A && git -C "$target" commit -q -m "retired deny rule"
+apply "$target" >/dev/null || fail "applies over a retired deny rule"
+equals "removes the retired SendMessage deny rule" 0 \
+	"$(jq '[.permissions.deny[] | select(. == "SendMessage")] | length' "$settings")"
+equals "keeps the repository's own deny rules beside a retired one" "Read(//**/.env) Bash(own-deny *)" \
+	"$(jq -r '[.permissions.deny[] | select(. == "Read(//**/.env)" or . == "Bash(own-deny *)")] | join(" ")' "$settings")"
+git -C "$target" add -A && git -C "$target" commit -q -m "applied over retired"
 target="$(fixture no-settings)"
 apply "$target" >/dev/null || fail "applies to a repository without settings"
 equals "gives a repository without settings the Workshop's" "$(jq -S . "$source_dir/.claude/settings.json")" \
