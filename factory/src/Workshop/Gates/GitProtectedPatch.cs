@@ -27,12 +27,15 @@ namespace Workshop.Gates;
 ///   modes from that, and removes it as well as it can. A fetch that fails fails the read. The commits and their
 ///   parents are read as git stores them: no replace ref, commit-graph or shallow file is asked, and a <c>.git</c>
 ///   that holds grafts, before the reads or after them, is refused. Sandboxed commands can write the temporary folder
-///   too, so the read looks at its bare repository twice and fails when it isn't as <c>git init</c> made it. Before the
-///   fetch it refuses an alternates file, a grafts file, a config <c>init</c> wouldn't write and any object, which
-///   the fetch would otherwise never ask for or check. After the last of git's reads it refuses an alternates file, a
-///   grafts file and a config whose bytes changed since the first look. The looks still miss an object planted between
-///   the first one and the fetch, a file planted and removed between the two, and any file they don't name, such as a
-///   hook or a ref.
+///   too, so the read looks at its bare repository twice and fails when it holds anything git itself didn't make
+///   there. Before the fetch it refuses anything at the alternates or grafts path, a config <c>init</c> wouldn't
+///   write, any object, which the fetch would otherwise never ask for or check, and any other entry <c>init</c>
+///   doesn't make. After the last of git's reads it refuses anything at those two paths, a config whose bytes changed
+///   since the first look, and any other entry neither <c>init</c> nor the fetch makes. Both go by a list of what's
+///   allowed, never of what's bad, and a link or a folder they can't read never passes. Every command on that
+///   repository names it with <c>--git-dir</c> and runs no hooks from it. The looks still miss an object planted
+///   between the first one and the fetch, an object replaced after the fetch, a listed entry other than the config
+///   whose contents were changed (a ref, say), and anything planted and removed between the two.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 /// <param name="scratchFolder">
@@ -63,6 +66,13 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// The checked repository's names for the main commit and the head the read was given.
 	private const string CheckedMain = "refs/checked/main";
 	private const string CheckedHead = "refs/checked/head";
+
+	// The lengths of a loose object's file name: a SHA-1 or a SHA-256 id without the two digits that name its folder.
+	private const int Sha1Name = 38;
+	private const int Sha256Name = 62;
+
+	// The extensions of the files a fetch that keeps its pack leaves in objects/pack.
+	private static readonly string[] PackExtensions = [".pack", ".idx", ".rev"];
 
 	/// <inheritdoc />
 	public async Task<Outcome<string>> ReadAsync(
@@ -103,15 +113,17 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	}
 
 	// A new folder only this user can open, in the system's temporary folder (TMPDIR) or the one the tests give, as
-	// the baseline's is. It isn't agent-proof: a sandboxed command can write TMPDIR too. So the repository made in it is
-	// looked at twice (WrittenBeforeTheFetch, WrittenAfterTheReads), which refuses an alternates file, a grafts file
-	// and a changed config at both looks, and any object at the first. That narrows what such a command can do without
-	// closing it: an object planted between the first look and the fetch, a file planted and removed between the
-	// looks, and a file the looks don't name (a hook, a ref, a commondir) aren't caught.
+	// the baseline's is, and as a full path, since the commands name it with --git-dir. It isn't agent-proof: a
+	// sandboxed command can write TMPDIR too. So the repository made in it is looked at twice (WrittenBeforeTheFetch,
+	// WrittenAfterTheReads): both refuse anything at the alternates or grafts path, a config that isn't init's or has
+	// changed, and every entry that isn't on the look's list of what git makes, and the first any object. That narrows
+	// what such a command can do without closing it: an object planted between the first look and the fetch, an object
+	// replaced after the fetch, a listed entry other than the config whose contents were changed (a ref, say), and
+	// anything planted and removed between the looks aren't caught.
 	private string CreateCheckedFolder()
 	{
-		string folder = Path.Combine(
-			scratchFolder ?? Path.GetTempPath(), "workshop-protected-patch-" + Guid.NewGuid().ToString("N"));
+		string folder = Path.GetFullPath(Path.Combine(
+			scratchFolder ?? Path.GetTempPath(), "workshop-protected-patch-" + Guid.NewGuid().ToString("N")));
 		if (OperatingSystem.IsWindows())
 		{
 			Directory.CreateDirectory(folder);
@@ -159,8 +171,11 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		string folder, string worktree, string main, string head, IReadOnlyList<string> files,
 		CancellationToken cancellationToken)
 	{
-		CommandResult made =
-			await git.RunAsync(["init", "--bare", "--quiet", folder], cancellationToken).ConfigureAwait(false);
+		// An empty template and the files ref format, whatever the person's own config says, so init makes only what
+		// the first look lists.
+		CommandResult made = await git.RunAsync(
+			[.. OnChecked(folder), "-c", "init.defaultRefFormat=files", "init", "--bare", "--quiet", "--template=", folder],
+			cancellationToken).ConfigureAwait(false);
 		if (made.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", made.Error.Trim());
@@ -183,6 +198,14 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		return written is null ? id : NotAsInitMadeIt(written);
 	}
 
+	// What every command on the checked repository carries. The repository is named outright, so git never looks for
+	// one around the folder (a planted .git or commondir), its hooks folder is nothing, so a planted hook never runs,
+	// and no reflog is written, which the looks don't list.
+	private static string[] OnChecked(string folder)
+	{
+		return ["--git-dir=" + folder, "-c", "core.hooksPath=/dev/null", "-c", "core.logAllRefUpdates=false"];
+	}
+
 	private static Outcome<string> NotAsInitMadeIt(string path)
 	{
 		return Outcome<string>.Fail(
@@ -191,9 +214,10 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 
 	// The first look, after init and before the fetch: the path of what something else wrote to the checked
 	// repository, or none, with the config's bytes for the second look. An alternates file sends git to objects no
-	// fetch checked, a grafts file gives commits other parents, a config can name other files for git to read, and an
-	// object already there is one the fetch never asks the worktree for. In that order, so a planted alternates file
-	// is named as itself and not as an object.
+	// fetch checked, a grafts file gives commits other parents, a config can name other files for git to read, an
+	// object already there is one the fetch never asks the worktree for, and any other entry init doesn't make (a
+	// .git, a commondir, a hook, a ref) is one git might heed. In that order, so a planted alternates file is named as
+	// itself and not as an object.
 	private static string? WrittenBeforeTheFetch(string folder, out byte[] config)
 	{
 		config = [];
@@ -210,17 +234,22 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		}
 
 		config = bytes;
-		string objects = Path.Combine(folder, "objects");
-		return HoldsAnObject(objects) ? objects : null;
+		// Whatever is wrong at or under the objects folder, the folder is named: at this look it should hold nothing.
+		// A scripted git's init makes none, and real git's fetch fails by itself without one.
+		DirectoryInfo objects = new(Path.Combine(folder, "objects"));
+		return IsThere(objects.FullName) && NotGitsObjects(objects, fetched: false) is not null
+			? objects.FullName
+			: NotGits(folder, fetched: false);
 	}
 
-	// The second look, after the last of git's reads: the same two files, and a config that's no longer the bytes the
-	// first look read. Not the objects, since the fetch put those there.
+	// The second look, after the last of git's reads: the same two paths, a config that's no longer the bytes the
+	// first look read, and any entry neither init nor the fetch makes. The objects the fetch put there pass.
 	private static string? WrittenAfterTheReads(string folder, byte[] config)
 	{
 		string file = Path.Combine(folder, "config");
 		return AlternatesOrGrafts(folder)
-			?? (ReadConfig(file) is { } bytes && bytes.AsSpan().SequenceEqual(config) ? null : file);
+			?? (ReadConfig(file) is { } bytes && bytes.AsSpan().SequenceEqual(config) ? null : file)
+			?? NotGits(folder, fetched: true);
 	}
 
 	// Anything at either path counts, an empty file, a folder or a link that leads nowhere included: init makes none
@@ -231,9 +260,114 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		return paths.FirstOrDefault(IsThere);
 	}
 
+	// Whether anything is at a path, a link that leads nowhere included. A path in a folder that can't be read isn't
+	// known to be there: the walk of the entries refuses that folder instead.
 	private static bool IsThere(string path)
 	{
-		return File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
+		try
+		{
+			return File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
+		}
+		catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+		{
+			return false;
+		}
+	}
+
+	// The path of the first entry of the checked repository that isn't on the look's list of what git makes there, or
+	// none. init makes HEAD, the config, objects and refs, and the fetch adds FETCH_HEAD. A listed entry that's missing
+	// passes: git fails by itself without what it needs.
+	private static string? NotGits(string folder, bool fetched)
+	{
+		return FirstRefused(folder, entry => entry.Name switch
+		{
+			"HEAD" or "config" => Unless(IsFile(entry), entry),
+			"FETCH_HEAD" when fetched => Unless(IsFile(entry), entry),
+			"objects" => NotGitsObjects(entry, fetched),
+			"refs" => InFolder(entry, refs => FirstRefused(refs, name => name.Name switch
+			{
+				"heads" or "tags" => InFolder(name, NotEmpty),
+				"checked" when fetched => InFolder(name, mine => FirstRefused(
+					mine, written => Unless(written.Name is "main" or "head" && IsFile(written), written))),
+				_ => name.FullName,
+			})),
+			_ => entry.FullName,
+		});
+	}
+
+	// The same under the objects folder. init makes info and pack there, both empty. A fetch adds loose objects,
+	// each a file named with the rest of its id in a folder named with the id's first two digits, or, when it keeps
+	// its pack, the pack's files in pack. So a commit-graph, a link in the place of one of the folders and any other
+	// name are refused, as the folder itself is when it's a link.
+	private static string? NotGitsObjects(FileSystemInfo objects, bool fetched)
+	{
+		return InFolder(objects, folder => FirstRefused(folder, entry => entry.Name switch
+		{
+			"info" => InFolder(entry, NotEmpty),
+			"pack" when fetched => InFolder(entry, pack => FirstRefused(pack, file => Unless(IsPackFile(file), file))),
+			"pack" => InFolder(entry, NotEmpty),
+			_ when fetched && IsHex(entry.Name, 2) => InFolder(entry, loose => FirstRefused(
+				loose, file => Unless(IsFile(file) && (IsHex(file.Name, Sha1Name) || IsHex(file.Name, Sha256Name)), file))),
+			_ => entry.FullName,
+		}));
+	}
+
+	// The path of the first of a folder's entries, by name, that the rule refuses, or none. A folder that can't be
+	// read, or that vanishes while it is, could hold anything, so it's refused itself, never thrown for.
+	private static string? FirstRefused(string folder, Func<FileSystemInfo, string?> refused)
+	{
+		try
+		{
+			return new DirectoryInfo(folder).EnumerateFileSystemInfos()
+				.OrderBy(entry => entry.Name, StringComparer.Ordinal)
+				.Select(refused)
+				.FirstOrDefault(path => path is not null);
+		}
+		catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
+		{
+			return folder;
+		}
+	}
+
+	// The first entry of a folder that should hold none.
+	private static string? NotEmpty(string folder)
+	{
+		return FirstRefused(folder, entry => entry.FullName);
+	}
+
+	// An entry that should be a real folder: itself when it isn't one, and otherwise what the rule refuses in it.
+	private static string? InFolder(FileSystemInfo entry, Func<string, string?> refused)
+	{
+		return entry is DirectoryInfo { Exists: true, LinkTarget: null } ? refused(entry.FullName) : entry.FullName;
+	}
+
+	private static string? Unless(bool passes, FileSystemInfo entry)
+	{
+		return passes ? null : entry.FullName;
+	}
+
+	// A plain file, never a link to one.
+	private static bool IsFile(FileSystemInfo entry)
+	{
+		return entry is FileInfo { Exists: true, LinkTarget: null };
+	}
+
+	// pack-<hex digits> with one of a pack's extensions.
+	private static bool IsPackFile(FileSystemInfo entry)
+	{
+		const string Prefix = "pack-";
+		string name = Path.GetFileNameWithoutExtension(entry.Name);
+		return IsFile(entry)
+			&& PackExtensions.Contains(entry.Extension, StringComparer.Ordinal)
+			&& name.Length > Prefix.Length
+			&& name.StartsWith(Prefix, StringComparison.Ordinal)
+			&& name[Prefix.Length..].All(char.IsAsciiHexDigitLower);
+	}
+
+	// Whether a name is that many hex digits, in lower case as git writes them.
+	private static bool IsHex(string name, int length)
+	{
+		return name.Length == length && name.All(char.IsAsciiHexDigitLower);
 	}
 
 	// The config's bytes, or none when there's no file to read.
@@ -284,21 +418,6 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		return true;
 	}
 
-	// Whether the objects folder holds anything but the two empty folders init makes in it, so a loose object, a pack,
-	// a commit-graph and a link all count, as does a link in the place of the folder or of one of the two.
-	private static bool HoldsAnObject(string objects)
-	{
-		DirectoryInfo folder = new(objects);
-		if (!folder.Exists || folder.LinkTarget is not null)
-		{
-			return IsThere(objects);
-		}
-
-		return folder.EnumerateFileSystemInfos().Any(entry =>
-			entry is not DirectoryInfo { LinkTarget: null, Name: "info" or "pack" } made
-			|| made.EnumerateFileSystemInfos().Any());
-	}
-
 	// The id, read from the checked repository: main and the head are fetched into it from the worktree's
 	// repository, and the diffs and the ls-tree read only what arrived.
 	private async Task<Outcome<string>> ReadFetchedAsync(
@@ -312,11 +431,11 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		// The full path, since the fetch runs in the folder, and the whole history, since the merge base is in it.
 		// git asks fetch.fsckObjects first and transfer.fsckObjects only when that's unset, so both are set here: the
 		// command line wins over the person's and the system's config, where a fetch.fsckObjects=false would otherwise
-		// turn the check off.
+		// turn the check off. No maintenance is started after it, which would write to the checked repository.
 		CommandResult fetched = await git.RunAsync(
-			[.. AsStored, "-C", folder, "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "fetch",
-				"--no-tags", "--quiet", "--", Path.GetFullPath(worktree), $"{main}:{CheckedMain}",
-				$"{head}:{CheckedHead}"],
+			[.. AsStored, .. OnChecked(folder), "-C", folder, "-c", "transfer.fsckObjects=true", "-c",
+				"fetch.fsckObjects=true", "-c", "maintenance.auto=false", "fetch", "--no-tags", "--quiet", "--",
+				Path.GetFullPath(worktree), $"{main}:{CheckedMain}", $"{head}:{CheckedHead}"],
 			cancellationToken).ConfigureAwait(false);
 		if (fetched.ExitCode != 0)
 		{
@@ -340,8 +459,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		// Each file's mode and path at the head, without its object id: the mode says whether a script runs, and the
 		// file's other lines aren't the job's, so a merge of main that changes them keeps this.
 		CommandResult tree = await git.RunAsync(
-			[.. AsStored, "--literal-pathspecs", "-C", folder, "ls-tree", "-r", "--full-tree", CheckedHead, "--",
-				.. files],
+			[.. AsStored, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "ls-tree", "-r", "--full-tree",
+				CheckedHead, "--", .. files],
 			cancellationToken).ConfigureAwait(false);
 		if (tree.ExitCode != 0)
 		{
@@ -391,8 +510,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		// whatever a repository configures or its attributes call binary, and literal pathspecs, so an entry is a file's
 		// name and never a pattern such as :(exclude).
 		CommandResult diff = await git.RunAsync(
-			[.. AsStored, "--literal-pathspecs", "-C", folder, "diff", $"-U{context}", "--no-color", "--no-ext-diff",
-				"--no-textconv", "--text", "--full-index", $"{CheckedMain}...{CheckedHead}", "--", .. files],
+			[.. AsStored, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "diff", $"-U{context}", "--no-color",
+				"--no-ext-diff", "--no-textconv", "--text", "--full-index", $"{CheckedMain}...{CheckedHead}", "--",
+				.. files],
 			cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
