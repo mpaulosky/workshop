@@ -1766,6 +1766,10 @@ public sealed class WorkshopSkillTests
 		const string save =
 			"Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead waits for "
 			+ "the Gate.";
+		const string seen =
+			"With their words, save the commit they saw, fixed as you read their message and never read again "
+			+ "later: the head written in the question they answered, or with none, the pull request's head "
+			+ "(`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`.";
 		const string record =
 			"Once `gate.cs` exits, do what its step says with the result, then run `job.cs move <n> approve "
 			+ "--go-ahead <head> --note \"go-ahead from <person>\"` only when the Gate passed, the job is at Escalated "
@@ -1774,17 +1778,65 @@ public sealed class WorkshopSkillTests
 		// Act
 		string afterHeld = SkillText.Between(skill, "- **A go-ahead on a held job**", "### A go-ahead that holds");
 		int at = afterHeld.IndexOf("- **A go-ahead while the job's Gate runs**", StringComparison.Ordinal);
-		string bullet = at < 0 ? string.Empty : afterHeld[at..];
+		int end = at < 0 ? -1 : afterHeld.IndexOf("- **", at + 1, StringComparison.Ordinal);
+		string bullet = at < 0 ? string.Empty : end < 0 ? afterHeld[at..] : afterHeld[at..end];
 
 		// Assert
 		bullet.Should().Contain("It applies before the two bullets above")
-			.And.Contain(save).And.Contain(record)
+			.And.Contain(save).And.Contain(seen).And.Contain(record)
+			.And.Contain(
+				"With no such commit to save, don't record the go-ahead: say so, and ask them again when the job "
+				+ "next waits on a person.")
+			.And.Contain("The commit the person saw is the one saved with their words.")
 			.And.Contain("Otherwise don't record it: say why, and ask them again when the job next waits on a person.")
 			.And.Contain(
 				"While only another job's script runs, save the words at once too, and record the go-ahead by the "
-				+ "bullets above once that script exits.");
+				+ "bullets above once that script exits.")
+			.And.Contain(
+				"There too, record it only when the head that bullet reads is still the commit saved with their "
+				+ "words; when it isn't, don't record it, and ask again with the new head.")
+			.And.Contain(
+				"Once the go-ahead is recorded, the job goes on as the bullet above that fits it says: step 7.4, or "
+				+ "`gate.cs <n> --release` on a held job.");
 		bullet.IndexOf(save, StringComparison.Ordinal)
+			.Should().BeLessThan(bullet.IndexOf(seen, StringComparison.Ordinal));
+		bullet.IndexOf(seen, StringComparison.Ordinal)
 			.Should().BeLessThan(bullet.IndexOf(record, StringComparison.Ordinal));
+	}
+
+	// A message read during a background Gate can also take the person's word back, and step 7.4 would still merge.
+	[Fact]
+	public void Body_WithdrawalWhileTheJobsGateRuns_IsSavedAtOnceAndEscalatesTheJobBeforeAnyPushOrMerge()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string bullet = SkillText.Between(
+			skill,
+			"- **A go-ahead taken back, changes or a drop while the job's Gate or a step 7.4 wait runs**",
+			"### A go-ahead that holds");
+
+		// Assert
+		bullet.Should()
+			.Contain(
+				"Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the job stops once "
+				+ "the script exits.")
+			.And.Contain(
+				"From their message on, no go-ahead stands for the job: run no `gate.cs` for it, no "
+				+ "`job.cs merge <n>` and no move forward.")
+			.And.Contain(
+				"Once the script exits, read its result, but in place of what its step says next, run "
+				+ "`job.cs move <n> escalated --note \"stopped by <person>\"`, whatever the result, and then apply "
+				+ "their request as for an escalated job: changes or a drop by the bullets below, and a go-ahead taken "
+				+ "back alone by asking them what they want instead.")
+			.And.Contain(
+				"A step 7.4 wait calls no script, so during one, run that move as soon as no script runs, and don't "
+				+ "run `job.cs merge <n>` when the wait exits.")
+			.And.Contain("What already happened stays: when the Gate pushed or the job has merged, say so.")
+			.And.Contain(
+				"While only another job's script runs, save the words at once too, and escalate the job the same "
+				+ "way once that script exits.");
 	}
 
 	// Two merges at once would each bring the other's main in under its gate, so a background merge gate still holds 7.4.
