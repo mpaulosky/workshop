@@ -1744,7 +1744,7 @@ public sealed class WorkshopSkillTests
 	[Theory]
 	[InlineData(
 		"1. Spawn `workshop-builder`",
-		"2. `STATUS: BLOCKED: <why>`",
+		"2. `STATUS: BLOCKED: spec: <the case>`",
 		"Start it as a background agent, and act on its answer when it arrives.")]
 	[InlineData(
 		"5. Spawn every listed reviewer at once",
