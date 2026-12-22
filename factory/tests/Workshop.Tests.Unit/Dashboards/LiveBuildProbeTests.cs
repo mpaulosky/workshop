@@ -193,21 +193,24 @@ public sealed class LiveBuildProbeTests : IDisposable
 	public async Task ReadAsync_BranchWithCommits_RunsEveryObjectReadWithItsProtections()
 	{
 		// Arrange
-		List<(string Command, string? GraftFile)> calls = [];
+		List<(string Command, string? GraftFile, string? NoLazyFetch)> calls = [];
 		RecordEveryCall((args, environment) =>
-			calls.Add((string.Join('|', args), environment?.GetValueOrDefault("GIT_GRAFT_FILE"))));
+			calls.Add((
+				string.Join('|', args),
+				environment?.GetValueOrDefault("GIT_GRAFT_FILE"),
+				environment?.GetValueOrDefault("GIT_NO_LAZY_FETCH"))));
 
 		// Act
 		await Probe().ReadAsync(_job, TestContext.Current.CancellationToken);
 
 		// Assert
-		string protections = $"-C|{Worktree}|--no-replace-objects|-c|core.commitGraph=false|"
+		string protections = $"-C|{Worktree}|--no-replace-objects|--no-lazy-fetch|-c|core.commitGraph=false|"
 			+ "-c|advice.graftFileDeprecated=false|-c|core.fsmonitor=false|--shallow-file||";
 		calls.Should().Equal(
-			($"--no-replace-objects|-C|{Worktree}|rev-parse|HEAD", null),
-			(protections + "rev-list|--reverse|--no-merges|origin/main..HEAD", "/dev/null"),
-			(protections + "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv|a1", "/dev/null"),
-			(protections + "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv|b2", "/dev/null"));
+			($"--no-replace-objects|-C|{Worktree}|rev-parse|HEAD", null, null),
+			(protections + "rev-list|--reverse|--no-merges|origin/main..HEAD", "/dev/null", "1"),
+			(protections + "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv|a1", "/dev/null", "1"),
+			(protections + "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv|b2", "/dev/null", "1"));
 	}
 
 	private LiveBuildProbe Probe(ICommandRunner? git = null)
