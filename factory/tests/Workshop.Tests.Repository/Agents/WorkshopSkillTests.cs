@@ -17,6 +17,38 @@ namespace Workshop.Tests.Repository.Agents;
 // own initiative.
 public sealed class WorkshopSkillTests
 {
+	// The approver sends in-scope follow-ups back only while a Round is left, so it's told how many are.
+	[Fact]
+	public void Body_SpawningTheApprover_TellsItTheBuildRoundsLeft()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spawn = SkillText.Between(skill, "### 7. Approve and merge", "2. `changes`:");
+
+		// Assert
+		spawn.Should().Contain("`Build Rounds left: <k>.`")
+			.And.Contain("`maxBuildRounds` in `factory/config.json` minus the job's `round`");
+	}
+
+	// An approver's changes whose fix needs a test the spec doesn't name go to the spec-writer first, as Review's do.
+	[Fact]
+	public void Body_ApproversChangesNeedingTheSpec_GoBackToSpecForTests()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string changes = SkillText.Between(skill, "2. `changes`:", "3. `escalate`:");
+
+		// Assert
+		changes.Should().Contain("`\"needsSpec\": true`")
+			.And.Contain("`job.cs move <n> spec --tests --note 'approver: <what mustFix needs>'`")
+			.And.Contain("go to step 3 with `mustFix`")
+			.And.Contain("On `Job.TestsExhausted` there, move it to Build");
+	}
+
 	// An escalated job waits on a person, who reviews a pull request only once it's out of draft.
 	[Fact]
 	public void Body_EscalatingAJob_MarksThePullRequestReady()
