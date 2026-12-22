@@ -79,7 +79,7 @@ public static class DashboardPage
 		a.card:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
 		a.card.live { border-color: var(--active); } a.card.human { border-color: var(--stop); }
 		a.card.finished { opacity: 0.75; }
-		.card-top { display: flex; align-items: center; gap: 0.5rem; }
+		.card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 		.num { font: 0.75rem var(--mono); color: var(--muted); }
 		.track { margin-left: 0.4rem; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
 		  text-transform: uppercase; color: var(--muted); }
@@ -99,6 +99,7 @@ public static class DashboardPage
 		.panel h3 { margin: 0.25rem 2.5rem 0.75rem 0; font-size: 1rem; }
 		.close { position: absolute; top: 1rem; right: 1rem; width: 2rem; height: 2rem; border: 1px solid var(--line);
 		  border-radius: 8px; color: var(--muted); text-align: center; line-height: 1.9rem; text-decoration: none; }
+		.panel a[data-pull] { color: var(--active); }
 		.panel h4 { font-size: 0.8rem; color: var(--muted); margin: 1.25rem 0 0.5rem; }
 		ol.history { margin: 0; padding-left: 1.2rem; font: 0.75rem var(--mono); }
 		ol.history .note { color: var(--muted); }

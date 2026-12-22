@@ -916,8 +916,12 @@ public sealed class Pipeline(
 			return opened;
 		}
 
-		// Kept before the milestone step: the pull request is open either way, so the board can name it.
-		folder.WriteJob(loaded.Value with { PullRequest = pull.Number });
+		// Kept before the milestone step: the pull request is open either way, so the board can name it. The job is read
+		// again, since a move saved during the calls to GitHub must not be undone; one that can't be read keeps no number.
+		if (folder.ReadJob().Value is Job current)
+		{
+			folder.WriteJob(current with { PullRequest = pull.Number });
+		}
 
 		Outcome<int> milestone = await issues.ReadMilestoneAsync(issue, cancellationToken).ConfigureAwait(false);
 		Outcome<bool> set = milestone.Value switch
