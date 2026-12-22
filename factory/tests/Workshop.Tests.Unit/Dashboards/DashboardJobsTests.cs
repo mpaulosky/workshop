@@ -9,10 +9,12 @@
 
 using System.Text.Json;
 
+using Workshop.Config;
 using Workshop.Dashboards;
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Routing;
 
 namespace Workshop.Tests.Unit.Dashboards;
 
@@ -20,6 +22,10 @@ public sealed class DashboardJobsTests : IDisposable
 {
 	private const string TwoCriteria =
 		"# Spec\n\n## Acceptance criteria\n\n1. One.\n   Test: A\n2. Two.\n   Test: B\n";
+
+	private const string ProvingBoth =
+		"# Build\n\n## Fails if\n\n| Criterion | Test | Mutation | Failed |\n| --- | --- | --- | --- |\n"
+		+ "| 1 | `A` | Break one | 1 |\n| 2 | `B` | Break two | 2 |\n";
 
 	private static readonly DateTimeOffset s_start = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
 
@@ -35,10 +41,14 @@ public sealed class DashboardJobsTests : IDisposable
 	{
 		{
 			JobStage.Build,
-			[new("round", "round 1", IndicatorTone.Waiting), new("built", "built", IndicatorTone.Done)],
+			[
+				new("round", "round 1", IndicatorTone.Waiting),
+				new("proven", "proven: 2/2", IndicatorTone.Done),
+				new("built", "built", IndicatorTone.Done),
+			],
 			[]
 		},
-		{ JobStage.Review, [], [new("review-code", "code", "pass")] },
+		{ JobStage.Review, [new("review-code", "code: pass", IndicatorTone.Done)], [] },
 		{ JobStage.Approve, [new("approval", "approved", IndicatorTone.Done)], [] },
 	};
 
@@ -46,7 +56,7 @@ public sealed class DashboardJobsTests : IDisposable
 	{
 		{ "escalated from gate", [new("gate", "gate failed: Gate.LongLine", IndicatorTone.Failed)], [] },
 		{ "needs info from intake", [new("intake", "intake: fix · low", IndicatorTone.Done)], [] },
-		{ "escalated from review", [], [new("review-code", "code", "changes")] },
+		{ "escalated from review", [new("review-code", "code: changes", IndicatorTone.Failed)], [] },
 		{
 			"merged from approve",
 			[
@@ -128,14 +138,119 @@ public sealed class DashboardJobsTests : IDisposable
 		File.WriteAllText(
 			Path.Combine(Folder, "gate.json"),
 			JsonSerializer.Serialize(new GateReport(42, "abc123", true, FixedTime.Noon, [], []), WorkshopJson.Default.GateReport));
+		Folders.For(42).WriteRoute(Route(Reviewer.Code));
 
 		// Act
 		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
 
 		// Assert
-		jobs.Should().ContainSingle().Which.Answers.Should().Equal(
-			new JobAnswer("review-code", "code", null),
-			new JobAnswer("review-security", "security", "changes"));
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("review-security", "security: changes", IndicatorTone.Failed));
+		jobs[0].Answers.Should().Equal(new JobAnswer("review-code", "code", null));
+	}
+
+	[Fact]
+	public void Load_JobAtReview_RoutedReviewers_ShowsEachOnesVerdictOrReviewing()
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Moved(Job.Start(42, "Add User search"), s_toReview));
+		Folders.For(42).WriteRoute(Route(Reviewer.Code, Reviewer.Security));
+		// The move to Review was at 01:20.
+		Write("review-code.json", """{ "verdict": "pass" }""", 21);
+		Write("review-security.json", """{ "verdict": "pass" }""", 19);
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("review-code", "code: pass", IndicatorTone.Done),
+			new JobIndicator("review-security", "security: reviewing", IndicatorTone.Waiting));
+		jobs[0].Answers.Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("pass", "code: pass", IndicatorTone.Done)]
+	[InlineData("changes", "code: changes", IndicatorTone.Failed)]
+	[InlineData("escalate", "code: escalate", IndicatorTone.Failed)]
+	public void Load_JobAtReview_ReviewersVerdict_ShowsItsWordInItsTone(string verdict, string text, IndicatorTone tone)
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Moved(Job.Start(42, "Add User search"), s_toReview));
+		Folders.For(42).WriteRoute(Route(Reviewer.Code));
+		Write("review-code.json", $$"""{ "verdict": "{{verdict}}" }""", 21);
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(new JobIndicator("review-code", text, tone));
+	}
+
+	[Theory]
+	[InlineData("no worktree")]
+	[InlineData("head")]
+	[InlineData("branch")]
+	public async Task LoadAsync_WorktreeGitCantRead_ShowsTheBuildChipsFromTheJobsFiles(string failure)
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Build));
+		Write("intake.json", """{ "issue": 42, "kind": "change", "risk": "medium" }""", 1);
+		Write("spec.md", TwoCriteria, 6);
+		Write("build.md", ProvingBoth, 11);
+		string worktree = Folders.For(42).Worktree;
+		if (failure != "no worktree")
+		{
+			Directory.CreateDirectory(worktree);
+		}
+
+		// Everything but the failure answers, with tests committed before code, so only the failure hides those chips.
+		ICommandRunner git = Substitute.For<ICommandRunner>();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
+			.Returns(failure == "head"
+				? new CommandResult(128, string.Empty, "fatal: not a git repository")
+				: new CommandResult(0, "1111111111111111111111111111111111111111\n", string.Empty));
+		IBranchChanges branches = Substitute.For<IBranchChanges>();
+		branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(failure == "branch"
+				? Outcome<BranchChanges>.Fail("Git.Failed", "fatal: bad revision")
+				: Outcome<BranchChanges>.Ok(new BranchChanges(
+					"1111111111111111111111111111111111111111", "0000000000000000000000000000000000000000", true, [],
+					[new BranchCommit("a", ["tests/ATests.cs"]), new BranchCommit("b", ["src/A.cs"])], [])));
+		LiveBuildProbe probe = new(Folders, git, branches, GateSettings.Default, new FixedTime(FixedTime.Noon));
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs =
+			await DashboardJobs.LoadAsync(Folders, null, probe, TestContext.Current.CancellationToken);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("round", "round 1", IndicatorTone.Waiting),
+			new JobIndicator("proven", "proven: 2/2", IndicatorTone.Done),
+			new JobIndicator("built", "built", IndicatorTone.Done));
+	}
+
+	[Fact]
+	public async Task LoadAsync_JobsWhoseCardShowsBuild_AreTheOnlyOnesTheBuildProbeAsks()
+	{
+		// Arrange
+		Job start = Job.Start(42, "Add User search");
+		Folders.For(42).WriteJob(Moved(start, JobStage.Spec, JobStage.Build));
+		Folders.For(43).WriteJob(Moved(start, JobStage.Spec, JobStage.Build, JobStage.Escalated) with { Issue = 43 });
+		Folders.For(44).WriteJob(Moved(start, JobStage.Spec, JobStage.Build, JobStage.Gate) with { Issue = 44 });
+		IBuildProbe probe = Substitute.For<IBuildProbe>();
+		probe.ReadAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>()).Returns(new BuildSignals(true, true));
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = await DashboardJobs.LoadAsync(
+			Folders, Substitute.For<IApproveProbe>(), probe, TestContext.Current.CancellationToken);
+
+		// Assert
+		await probe.Received(1).ReadAsync(Arg.Is<Job>(job => job.Issue == 42), Arg.Any<CancellationToken>());
+		await probe.Received(1).ReadAsync(Arg.Is<Job>(job => job.Issue == 43), Arg.Any<CancellationToken>());
+		await probe.DidNotReceive().ReadAsync(Arg.Is<Job>(job => job.Issue == 44), Arg.Any<CancellationToken>());
+		jobs.Single(job => job.Job.Issue == 42).Indicators.Select(indicator => indicator.Key)
+			.Should().Contain(["tests", "code"]);
 	}
 
 	[Fact]
@@ -282,7 +397,7 @@ public sealed class DashboardJobsTests : IDisposable
 			Moved(Job.Start(42, "Add User search"), [.. path.TakeWhile(step => step != stage), stage]));
 		Write("intake.json", """{ "issue": 42, "kind": "change", "risk": "medium" }""", 1);
 		Write("spec.md", TwoCriteria, 6);
-		Write("build.md", "# Build", 11);
+		Write("build.md", ProvingBoth, 11);
 		Write("gate.json", Report(true), 16);
 		Write("review-code.json", """{ "verdict": "pass" }""", 21);
 		Write("approval.json", """{ "decision": "approve" }""", 26);
@@ -326,6 +441,11 @@ public sealed class DashboardJobsTests : IDisposable
 		// Assert
 		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(indicators);
 		jobs[0].Answers.Should().Equal(answers);
+	}
+
+	private static JobRoute Route(params Reviewer[] reviewers)
+	{
+		return new JobRoute(42, "sonnet", [.. reviewers.Select(reviewer => new ReviewerAssignment(reviewer, "sonnet"))]);
 	}
 
 	private static string Report(bool passed)
