@@ -190,7 +190,8 @@ public sealed class AgentAnswerTests
 		// Arrange
 		string json = $$"""
 			{ "issue": 42, "reviewer": "code", "verdict": "changes",
-			  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "needsSpec": {{needsSpec}} } ] }
+			  "findings": [ { "severity": "critical", "problem": "x",
+			      "specForbidsFix": false, "needsSpec": {{needsSpec}} } ] }
 			""";
 
 		// Act
@@ -273,7 +274,8 @@ public sealed class AgentAnswerTests
 		""")]
 	[InlineData("""
 		{ "issue": 42, "reviewer": "code", "verdict": "changes",
-		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "needsSpec": false, "instances": [] } ] }
+		  "findings": [ { "severity": "critical", "problem": "x",
+		      "specForbidsFix": false, "needsSpec": false, "instances": [] } ] }
 		""")]
 	[InlineData("""
 		{ "issue": 42, "reviewer": "code", "verdict": "changes",
@@ -282,7 +284,8 @@ public sealed class AgentAnswerTests
 		""")]
 	[InlineData("""
 		{ "issue": 42, "reviewer": "code", "verdict": "changes",
-		  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "needsSpec": false, "repeats": 2 } ] }
+		  "findings": [ { "severity": "critical", "problem": "x",
+		      "specForbidsFix": false, "needsSpec": false, "repeats": 2 } ] }
 		""")]
 	public void Read_FindingWithWellFormedOrNoInstancesAndRepeats_IsSaved(string json)
 	{

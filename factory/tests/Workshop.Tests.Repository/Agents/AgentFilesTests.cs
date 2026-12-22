@@ -460,7 +460,8 @@ public sealed partial class AgentFilesTests
 
 		// Assert
 		text.Should().Contain("the builder's case")
-			.And.Contain("Keep every criterion the spec has");
+			.And.Contain("Keep every criterion the spec has")
+			.And.Contain("behavior the issue doesn't ask for");
 	}
 
 	// A finding the spec doesn't let the builder fix is marked, so the orchestrator can send it to a person instead of

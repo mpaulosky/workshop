@@ -519,21 +519,33 @@ public class JobTests
 
 	// Send-backs for tests keep the Round, so they're capped on their own; conflicts, the Round and the first move to
 	// Spec don't count toward that cap.
+	// Review and the builder share the cap, so send-backs from either count toward it, wherever the next one comes from.
 	[Theory]
-	[InlineData(3, 0, 1, "Job.TestsExhausted")]
-	[InlineData(2, 3, 3, null)]
+	[InlineData(JobStage.Review, 3, 0, 0, 1, "Job.TestsExhausted")]
+	[InlineData(JobStage.Review, 2, 0, 3, 3, null)]
+	[InlineData(JobStage.Build, 0, 3, 0, 1, "Job.TestsExhausted")]
+	[InlineData(JobStage.Build, 2, 1, 0, 2, "Job.TestsExhausted")]
+	[InlineData(JobStage.Review, 1, 2, 0, 2, "Job.TestsExhausted")]
+	[InlineData(JobStage.Build, 1, 1, 3, 2, null)]
 	public void MoveTo_TestsAfterAsManySendBacksForTestsAsRounds_IsRefusedSoAPersonIsAsked(
-		int sendBacks, int conflicts, int round, string? expectedError)
+		JobStage from, int fromReview, int fromBuild, int conflicts, int round, string? expectedError)
 	{
 		// Arrange
 		JobEvent accepted = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted");
-		JobEvent sentBack = new(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		JobEvent reviewSentBack = new(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		JobEvent buildSentBack = new(JobStage.Build, JobStage.Spec, FixedTime.Noon, "spec: a case", Tests: true);
 		JobEvent conflict = new(JobStage.Gate, JobStage.Build, FixedTime.Noon, "conflicts with main", Conflict: true);
 		Job job = Job.Start(42, "Add User search") with
 		{
-			Stage = JobStage.Review,
+			Stage = from,
 			Round = round,
-			History = [accepted, .. Enumerable.Repeat(sentBack, sendBacks), .. Enumerable.Repeat(conflict, conflicts)],
+			History =
+			[
+				accepted,
+				.. Enumerable.Repeat(reviewSentBack, fromReview),
+				.. Enumerable.Repeat(buildSentBack, fromBuild),
+				.. Enumerable.Repeat(conflict, conflicts),
+			],
 		};
 
 		// Act

@@ -1828,7 +1828,8 @@ public sealed class PipelineTests : IDisposable
 		Save(new Job(42, "Add User search", JobStage.Review, 3, []));
 		string answer = $$"""
 			{ "issue": 42, "reviewer": "code", "verdict": "changes",
-			  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "needsSpec": false, "repeats": {{repeats}} } ] }
+			  "findings": [ { "severity": "critical", "problem": "x",
+			      "specForbidsFix": false, "needsSpec": false, "repeats": {{repeats}} } ] }
 			""";
 		string file = Path.Combine(_folder.Path, "factory", "jobs", "42", "review-code.json");
 
@@ -1857,7 +1858,8 @@ public sealed class PipelineTests : IDisposable
 		Save(new Job(42, "Add User search", JobStage.Review, 5, []));
 		string answer = $$"""
 			{ "issue": 42, "reviewer": "code", "verdict": "changes",
-			  "findings": [ { "severity": "critical", "problem": "x", "specForbidsFix": false, "needsSpec": false, "repeats": {{repeats}} } ] }
+			  "findings": [ { "severity": "critical", "problem": "x",
+			      "specForbidsFix": false, "needsSpec": false, "repeats": {{repeats}} } ] }
 			""";
 
 		// Act
