@@ -41,6 +41,39 @@ public sealed partial class ScriptWiringTests
 			check.Groups["name"].Value, "Pipeline's origin is the GitHubOriginCheck job.cs built");
 	}
 
+	[Fact]
+	public void Compact_BlockCommentedOriginCheck_RemovesOnlyTheComments()
+	{
+		// Arrange
+		const string code =
+			"""
+			a();
+			/*
+			GitHubOriginCheck origin = new(git, gh, settings.Repository,
+				TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)));
+			*/
+			b(); /* c */ d();
+			""";
+
+		// Act
+		string compact = Compact(code);
+
+		// Assert
+		compact.Should().Be("a();b();d();");
+	}
+
+	[Theory]
+	[InlineData("/* https://example */\nb();")]
+	[InlineData("// src/*\nb(); /* c */")]
+	public void Compact_CommentMarkerInsideAComment_FollowsTheOuterComment(string code)
+	{
+		// Act
+		string compact = Compact(code);
+
+		// Assert
+		compact.Should().Be("b();");
+	}
+
 	// The code without its // comments and with no whitespace at all.
 	private static string Compact(string code) =>
 		Whitespace().Replace(LineComment().Replace(code, string.Empty), string.Empty);
