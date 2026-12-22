@@ -147,6 +147,14 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		try
 		{
 			DirectoryInfo checkedFolder = new(folder);
+			// A link put in the folder's own place is removed as a link, and nothing behind it is looked at: the
+			// enumeration below skips the links under the folder it's given, not that folder itself.
+			if (checkedFolder.LinkTarget is not null)
+			{
+				checkedFolder.Delete();
+				return;
+			}
+
 			if (!checkedFolder.Exists)
 			{
 				return;
@@ -322,7 +330,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 
 	// The path of the first of a folder's entries, by name, that the rule refuses, or none. A folder that can't be
 	// read, or that vanishes while it is, could hold anything, so it's refused itself, never thrown for.
-	private static string? FirstRefused(string folder, Func<FileSystemInfo, string?> refused)
+	internal static string? FirstRefused(string folder, Func<FileSystemInfo, string?> refused)
 	{
 		try
 		{
@@ -354,10 +362,12 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		return passes ? null : entry.FullName;
 	}
 
-	// A plain file, never a link to one.
+	// A plain file, never a link to one, and never an empty one: git makes none of its files here empty, and a FIFO
+	// or a socket, which nothing else here tells from a file, says its length is 0. A FIFO at HEAD would hold the
+	// fetch, which opens it.
 	private static bool IsFile(FileSystemInfo entry)
 	{
-		return entry is FileInfo { Exists: true, LinkTarget: null };
+		return entry is FileInfo { Exists: true, LinkTarget: null, Length: > 0 };
 	}
 
 	// pack-<hex digits> with one of a pack's extensions.
@@ -382,7 +392,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// read, a link, an empty file or one longer than any init writes. It's judged before it's opened and never read
 	// past that length, since whoever planted it chose what it is: opening a FIFO, which says its length is 0, waits
 	// for a writer for ever, a link can lead to one or to a device that never ends, and a huge file would be read
-	// whole.
+	// whole. A swap timed between that judging and the open isn't caught, and neither is one between the removal's
+	// look at a file and its change of the file's attributes: both are among what only a folder sandboxed commands
+	// can't write would close.
 	private static byte[]? ReadConfig(string file)
 	{
 		try
@@ -393,16 +405,22 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 				return null;
 			}
 
-			// One byte more than the longest, so a file that grew since its length was asked is still refused.
-			byte[] bytes = new byte[LongestConfig + 1];
 			using FileStream stream = config.OpenRead();
-			int read = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
-			return read is > 0 and <= LongestConfig ? bytes[..read] : null;
+			return ConfigIn(stream);
 		}
 		catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
 		{
 			return null;
 		}
+	}
+
+	// A config's bytes as its file gives them, or none for a file that's empty or longer than any init writes. One
+	// byte more than the longest is asked for, so a file that grew since its length was asked is still refused.
+	internal static byte[]? ConfigIn(Stream stream)
+	{
+		byte[] bytes = new byte[LongestConfig + 1];
+		int read = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+		return read is > 0 and <= LongestConfig ? bytes[..read] : null;
 	}
 
 	// Whether a config is one init writes. A config could be planted before any copy of it is taken, so the first look

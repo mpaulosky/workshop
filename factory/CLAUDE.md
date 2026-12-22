@@ -134,16 +134,17 @@
   empty `info` and `pack` folders, named as `objects`; and any other entry `init` doesn't make. The second look, after
   the last of git's reads, also when the files have no changes, refuses the same two paths, a config whose bytes
   differ from the ones the first look read, and any other entry neither `init` nor the fetch makes. Both go by an
-  allow-list, never a list of bad names: an entry passes only with a listed path as a plain file or a real folder, so
-  a link never passes, an unlisted folder (`hooks`, a `.git`) is named itself, and a folder a look can't read is
-  refused, not thrown for. The first list is the files `HEAD` and `config` and the folders `objects`, `objects/info`,
+  allow-list, never a list of bad names: an entry passes only with a listed path as a plain file that isn't empty or
+  a real folder, so a link, a FIFO or a file in a folder's place never passes, an unlisted folder (`hooks`, a `.git`)
+  is named itself, and a folder a look can't read is refused, not thrown for. The first list is the files `HEAD` and `config` and the folders `objects`, `objects/info`,
   `objects/pack`, `refs` and the empty `refs/heads` and `refs/tags`; the second adds the file `FETCH_HEAD`,
   `refs/checked` with the files `main` and `head`, folders under `objects/` of two hex digits holding files of 38 or
   62, and `pack-<hex>` files in `objects/pack` ending in `.pack`, `.idx` or `.rev`. A listed entry that's missing
   passes, but the config. So the lists don't depend on the person's own git config, `init` runs with `--template=`,
   `init.defaultRefFormat=files` and `core.sharedRepository=false`, and the fetch with `maintenance.auto=false`. A
   look opens the config only when it's a plain file of 1 to 4096 bytes, so a FIFO, a link or a huge file planted there
-  is refused unread, and removing the folder afterwards enters no link and changes nothing a link leads to. Each of
+  is refused unread, and removing the folder afterwards enters no link, a link put in the folder's own place
+  included, and changes nothing a link leads to. Each of
   the five commands on that repository (`init`, the fetch, the two diffs and the `ls-tree`) names it with an explicit
   `--git-dir=<folder>`, so git never looks for one around it, and carries `core.hooksPath=/dev/null` and
   `core.logAllRefUpdates=false`, so no hook planted there runs and no reflog is written. The looks still miss an
