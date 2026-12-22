@@ -23,18 +23,29 @@ public sealed class ProcessCommandRunner(string program) : IInputCommandRunner
 	/// <inheritdoc />
 	public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
-		return RunCoreAsync(args, null, cancellationToken);
+		return RunCoreAsync(args, null, null, cancellationToken);
+	}
+
+	/// <inheritdoc />
+	public Task<CommandResult> RunAsync(
+		IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(environment);
+		return RunCoreAsync(args, null, environment, cancellationToken);
 	}
 
 	/// <inheritdoc />
 	public Task<CommandResult> RunAsync(IReadOnlyList<string> args, string input, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(input);
-		return RunCoreAsync(args, input, cancellationToken);
+		return RunCoreAsync(args, input, null, cancellationToken);
 	}
 
 	private async Task<CommandResult> RunCoreAsync(
-		IReadOnlyList<string> args, string? input, CancellationToken cancellationToken)
+		IReadOnlyList<string> args,
+		string? input,
+		IReadOnlyDictionary<string, string>? environment,
+		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(args);
 		ProcessStartInfo startInfo = new(program)
@@ -47,6 +58,15 @@ public sealed class ProcessCommandRunner(string program) : IInputCommandRunner
 		foreach (string arg in args)
 		{
 			startInfo.ArgumentList.Add(arg);
+		}
+
+		if (environment is not null)
+		{
+			// Set by name, beside the variables the program inherits, so a value replaces an inherited one.
+			foreach ((string name, string value) in environment)
+			{
+				startInfo.Environment[name] = value;
+			}
 		}
 
 		Process? started;
