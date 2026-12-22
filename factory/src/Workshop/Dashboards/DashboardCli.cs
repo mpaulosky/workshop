@@ -13,6 +13,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
+using Workshop.Config;
 using Workshop.Jobs;
 
 namespace Workshop.Dashboards;
@@ -49,6 +50,11 @@ namespace Workshop.Dashboards;
 ///   Asks git whether a job at Build committed its tests and its code; with none, its card shows only what its files
 ///   tell.
 /// </param>
+/// <param name="stall">
+///   The margin and the floor of each Stage's limit (<c>stall</c> in <c>factory/config.json</c>): each load, written
+///   or served, asks a new <see cref="StallCheck" /> on them, so each reads the jobs' histories afresh, and a stalled
+///   job's card gets the <c>stalled?</c> chip; with none, no card gets it.
+/// </param>
 public sealed class DashboardCli(
 	JobFolders folders,
 	string repository,
@@ -59,7 +65,8 @@ public sealed class DashboardCli(
 	IBrowserLauncher browser,
 	IApproveProbe? probe = null,
 	string? gitHubRepository = null,
-	IBuildProbe? buildProbe = null)
+	IBuildProbe? buildProbe = null,
+	StallSettings? stall = null)
 {
 	private const string Usage = "usage: dashboard [--serve [port] [--open]]";
 
@@ -130,9 +137,11 @@ public sealed class DashboardCli(
 
 	private async Task<IReadOnlyList<DashboardJob>> LoadAsync(CancellationToken cancellationToken)
 	{
+		// A new check each load: one StallCheck keeps the histories it first read, and so the Stages' limits.
+		StallCheck? stalls = stall is null ? null : new StallCheck(folders, stall, time);
 		return probe is null && buildProbe is null
-			? DashboardJobs.Load(folders)
-			: await DashboardJobs.LoadAsync(folders, probe, buildProbe, cancellationToken).ConfigureAwait(false);
+			? DashboardJobs.Load(folders, stalls)
+			: await DashboardJobs.LoadAsync(folders, probe, buildProbe, stalls, cancellationToken).ConfigureAwait(false);
 	}
 
 	// Loopback only: the page shows the jobs' files, which nobody else on the network should read.
