@@ -55,11 +55,12 @@
 - `job.cs answer <issue> <role>` saves an agent's answer, read on stdin, as `intake.json`, `approval.json` or
   `review-<reviewer>.json` (`AgentAnswer`): its last fenced `json` block, or its one JSON object when it has no fence,
   refused unless it names the issue and role and has the fields the role needs, a reviewer's `critical` and `warning`
-  findings each with a `specForbidsFix` and a `needsSpec` of `true` or `false`. A reviewer's answer is also refused
-  with `Answer.MalformedFinding`, naming the finding by its place, when a finding's `instances` isn't a list of text or
-  its `repeats` isn't a Round before the job's current one (`null` reads as none). A new intake answer moves the old
-  `intake.json` to `intake-<k>.json`. It writes the agent's text as it is, so the readers in `JobFolder` see what the
-  agent wrote.
+  findings each with a `specForbidsFix` and a `needsSpec` of `true` or `false`. An approver's answer is refused with
+  `Answer.MalformedApproval` when its `needsSpec` isn't `true` or `false`, or is `true` on a decision other than
+  `changes`; left out, it reads as `false`. A reviewer's answer is also refused with `Answer.MalformedFinding`, naming
+  the finding by its place, when a finding's `instances` isn't a list of text or its `repeats` isn't a Round before the
+  job's current one (`null` reads as none). A new intake answer moves the old `intake.json` to `intake-<k>.json`. It
+  writes the agent's text as it is, so the readers in `JobFolder` see what the agent wrote.
 - `job.cs research <issue>` checks the questions a job's spec-writer asks the researcher, read on stdin as one JSON
   object (`{ "questions": [ { "package", "version", "question" } ] }`), and saves them as `research-questions.json`
   in the job's folder, printing `SAVED research-questions.json`. It goes through `Pipeline.SaveResearch`, which
@@ -287,13 +288,13 @@
   `job.cs move <issue> build --conflict` keeps the Round and files nothing, so the Round's next reviews replace its
   answers. `JobEvent.Conflict` marks the move in the history, and `Job.MoveTo` caps those moves at `maxBuildRounds`
   with `Job.ConflictsExhausted`.
-  `job.cs move <issue> spec --tests`, the only move from Review or Build to Spec, sends a job back for the tests or
-  criteria its review or its builder found the spec doesn't name. It keeps the Round and files nothing too, and so does
-  the `job.cs move <issue> build` that follows it, while the history's latest move is that send-back. `JobEvent.Tests`
-  marks the move, and `Job.MoveTo` caps those moves at `maxBuildRounds` on their own with `Job.TestsExhausted`:
-  conflicts and Rounds don't count toward that cap, nor these moves toward theirs. `Pipeline.MoveAsync` copies the
-  `ProtectedFiles` the job's earlier move to Spec checked onto the send-back and doesn't read `intake.json` for it, so
-  no file becomes trusted after intake.
+  `job.cs move <issue> spec --tests`, the only move from Review, Build or Approve to Spec, sends a job back for the
+  tests or criteria its review, its builder or its approver found the spec doesn't name. It keeps the Round and files
+  nothing too, and so does the `job.cs move <issue> build` that follows it, while the history's latest move is that
+  send-back. `JobEvent.Tests` marks the move, and `Job.MoveTo` caps those moves at `maxBuildRounds` on their own with
+  `Job.TestsExhausted`: conflicts and Rounds don't count toward that cap, nor these moves toward theirs.
+  `Pipeline.MoveAsync` copies the `ProtectedFiles` the job's earlier move to Spec checked onto the send-back and doesn't
+  read `intake.json` for it, so no file becomes trusted after intake.
 - `gate.cs` and `shoot.cs` read a job's branch once, through `IBranchChanges` (`GitBranchChanges`,
   `factory/src/Workshop/Gates/`): its head, where it leaves `origin/main`, whether the worktree is clean, the changed
   files, each commit's files, oldest first, and the lines it adds to C# and Razor files (`git diff -U0`). The Gate's

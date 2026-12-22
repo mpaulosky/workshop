@@ -45,8 +45,10 @@ public sealed class WorkshopSkillTests
 		// Assert
 		changes.Should().Contain("`\"needsSpec\": true`")
 			.And.Contain("`job.cs move <n> spec --tests --note 'approver: <what mustFix needs>'`")
-			.And.Contain("go to step 3 with `mustFix`")
+			.And.Contain("go to [Spec](#3-spec-stage-spec) with `mustFix`")
 			.And.Contain("On `Job.TestsExhausted` there, move it to Build");
+		SkillText.Between(skill, "### 3. Spec", "### 4. Build")
+			.Should().Contain("When it came from Approve, give it `factory/jobs/<n>/approval.json`'s `mustFix`");
 	}
 
 	// An escalated job waits on a person, who reviews a pull request only once it's out of draft.
