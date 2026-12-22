@@ -705,6 +705,76 @@ public sealed class WorkshopSkillTests
 		intro.Should().NotContain("you file nothing");
 	}
 
+	// A body may quote text others wrote, and the shell expands a `$(...)` or a backtick in an inline argument before
+	// `gh` sees it, so every body reaches `gh` from a file the Write tool wrote.
+	[Fact]
+	public void Body_Retro_HandsEachBodyToGhFromAFileNeverInlineInTheShell()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string asShown = "File each body exactly as the person was shown it, passing `gh` that same text, never one "
+			+ "written again; when anything in it changes before filing, show the person the changed body and file only "
+			+ "once they've seen it.";
+		const string fromAFile = "Write each body, in this repository or in the one `source` names, to a new file of its "
+			+ "own under `factory/jobs/` with the Write tool, and file it with `--body-file <file>`, or with "
+			+ "`-F body=@<file>` when you call `gh api`, never inline in a shell argument: a body may quote text others "
+			+ "wrote, and the shell would run a `$(...)` or a backtick in it.";
+
+		// Act
+		string step = Regex.Replace(
+			SkillText.Between(skill, "6. Ask the person which suggestions to file", "## /workshop with anything else"),
+			@"\s+",
+			" ");
+
+		// Assert
+		step.Should().Contain(asShown + " " + fromAFile);
+		step.Should().NotMatchRegex("--body(?!-file)", "step 6 offers no inline `--body`");
+		step.Should().NotMatchRegex(@"(?<![\w-])-b(?!\w)", "step 6 offers no inline `-b`, whatever follows the flag");
+		step.Should().NotMatchRegex("(?<!-F )body=|body=(?!@<file>)", "step 6 passes `body` only as `-F body=@<file>`");
+	}
+
+	// Agents can write `factory/jobs/`, so a body file lives only between the person seeing the body and the `gh` call
+	// that reads it: what's filed stays the text the person saw.
+	[Fact]
+	public void Body_Retro_WritesEachBodyFileRightBeforeTheGhCallAndDeletesItAfter()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string fromAFile = "Write each body, in this repository or in the one `source` names, to a new file of its "
+			+ "own under `factory/jobs/` with the Write tool, and file it with `--body-file <file>`, or with "
+			+ "`-F body=@<file>` when you call `gh api`, never inline in a shell argument: a body may quote text others "
+			+ "wrote, and the shell would run a `$(...)` or a backtick in it.";
+		const string rightBefore = "Write each file only once the person has seen the body in it, the moment before the "
+			+ "`gh` call that reads it, since agents can write `factory/jobs/`; never reuse a file written earlier, not "
+			+ "even to try a refused call again, and delete it after the call, refused or not, with `rm <file>` in a "
+			+ "command of its own.";
+
+		// Act
+		string step = Regex.Replace(
+			SkillText.Between(skill, "6. Ask the person which suggestions to file", "## /workshop with anything else"),
+			@"\s+",
+			" ").Trim();
+
+		// Assert
+		step.Should().EndWith(fromAFile + " " + rightBefore, "no later sentence loosens when a body file is written");
+	}
+
+	// Step 6 writes each body to a file, so the intro names those files as the only ones the retro writes.
+	[Fact]
+	public void Body_RetroIntro_NamesStep6sBodyFilesAsTheOnlyFilesWritten()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string intro = Regex.Replace(SkillText.Between(skill, "## /workshop retro", "1. `dotnet run"), @"\s+", " ").Trim();
+
+		// Assert
+		intro.Should().EndWith("You read and suggest, and file only the suggestions the person picks in step 6: you move "
+			+ "no job and change no file. The one exception is the body files step 6 writes under `factory/jobs/`, which "
+			+ "git ignores.");
+	}
+
 	// Intake trusts only the author's permission on the repository, which an organisation's read-only member lacks, and
 	// the Gate trusts intake's protectedFiles, so the orchestrator hands intake the author and checks the list itself.
 	[Fact]

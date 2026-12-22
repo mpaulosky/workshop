@@ -806,7 +806,8 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
 ## /workshop retro
 
 Look back on how the jobs went and suggest changes to the Workshop. You read and suggest, and file only the suggestions
-the person picks in step 6: you move no job and change no file.
+the person picks in step 6: you move no job and change no file. The one exception is the body files step 6 writes
+under `factory/jobs/`, which git ignores.
 
 1. `dotnet run --no-launch-profile factory/bin/retro.cs -- [--since <issue> | --since <yyyy-mm-dd>]`, passing on what
    the person asked for (every job when they named no start). It prints counts as Markdown: how jobs ended by Stage and
@@ -854,7 +855,13 @@ the person picks in step 6: you move no job and change no file.
    labels it; when GitHub refuses the label, as a repository that lacks it may, leave it unlabelled and tell the person.
    Before filing each, on the standing issue or as an issue in the one `source` names, show the person its full body.
    File each body exactly as the person was shown it, passing `gh` that same text, never one written again; when
-   anything in it changes before filing, show the person the changed body and file only once they've seen it.
+   anything in it changes before filing, show the person the changed body and file only once they've seen it. Write
+   each body, in this repository or in the one `source` names, to a new file of its own under `factory/jobs/` with the
+   Write tool, and file it with `--body-file <file>`, or with `-F body=@<file>` when you call `gh api`, never inline in
+   a shell argument: a body may quote text others wrote, and the shell would run a `$(...)` or a backtick in it. Write
+   each file only once the person has seen the body in it, the moment before the `gh` call that reads it, since agents
+   can write `factory/jobs/`; never reuse a file written earlier, not even to try a refused call again, and delete it
+   after the call, refused or not, with `rm <file>` in a command of its own.
 
 ## /workshop with anything else
 
