@@ -29,13 +29,14 @@ namespace Workshop.Gates;
 ///   that holds grafts, before the reads or after them, is refused. Sandboxed commands can write the temporary folder
 ///   too, so the read looks at its bare repository twice and fails when it holds anything git itself didn't make
 ///   there. Before the fetch it refuses anything at the alternates or grafts path, a config <c>init</c> wouldn't
-///   write, which it never opens unless it's a plain file of a config's length, any object, which the fetch would otherwise never ask for or check, and any other entry <c>init</c>
+///   write, any object, which the fetch would otherwise never ask for or check, and any other entry <c>init</c>
 ///   doesn't make. After the last of git's reads it refuses anything at those two paths, a config whose bytes changed
 ///   since the first look, and any other entry neither <c>init</c> nor the fetch makes. Both go by a list of what's
-///   allowed, never of what's bad, and a link or a folder they can't read never passes. Every command on that
-///   repository names it with <c>--git-dir</c> and runs no hooks from it. The looks still miss an object planted
-///   between the first one and the fetch, an object replaced after the fetch, a listed entry other than the config
-///   whose contents were changed (a ref, say), and anything planted and removed between the two.
+///   allowed, never of what's bad, and a link or a folder they can't read never passes. The config is opened only
+///   when it's a plain file of a config's length, so a FIFO or a link planted there is refused unread. Every command
+///   on that repository names it with <c>--git-dir</c> and runs no hooks from it. The looks still miss an object
+///   planted between the first one and the fetch, an object replaced after the fetch, a listed entry other than the
+///   config whose contents were changed (a ref, say), and anything planted and removed between the two.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 /// <param name="scratchFolder">

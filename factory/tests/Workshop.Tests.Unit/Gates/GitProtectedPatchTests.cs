@@ -1623,8 +1623,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// Plants one entry in the checked repository and answers the path a look names for it. A name that ends in "/" is
 	// a folder, and one that ends in "@link" a file replaced by a link to a copy of itself in the folder outside, or,
-	// where git made no such file, a link to a new file there. A hook is named by its folder, which neither init nor the fetch makes. A file under objects/ab is named itself:
-	// a folder of two hex digits is one a fetch makes for loose objects, though this fetch keeps a pack.
+	// where git made no such file, a link to a new file there. A hook is named by its folder, which neither init nor
+	// the fetch makes. A file under objects/ab is named itself: a folder of two hex digits is one a fetch makes for
+	// loose objects, though this fetch keeps a pack.
 	private static string PlantEntry(string folder, string entry, string outside)
 	{
 		if (entry.EndsWith(Link, StringComparison.Ordinal))
