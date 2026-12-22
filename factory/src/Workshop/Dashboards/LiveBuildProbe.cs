@@ -18,20 +18,38 @@ namespace Workshop.Dashboards;
 
 /// <summary>
 ///   Asks git about a job at Build, for its card: the commits its worktree, <c>.worktrees/&lt;issue&gt;</c>, made since
-///   the local <c>origin/main</c>, which it never fetches, read through <see cref="IBranchChanges" />. It asks the
-///   worktree's head on every read, ignoring replace refs, and reads the branch at most once a minute for each job and
-///   head, since the served page reloads every 5 seconds; a new head is read at once, and a failed read is kept for the
-///   minute too. A job with no worktree, or one git can't read, is told nothing.
+///   the local <c>origin/main</c>, which it never fetches. It asks the worktree's head on every read, ignoring replace
+///   refs, and reads the branch at most once a minute for each job and head, since the served page reloads every 5
+///   seconds; a new head is read at once, and a failed read is kept for the minute too. A job with no worktree, or one
+///   git can't read, is told nothing. A job's agents can write the worktree's git config, and the dashboard runs
+///   outside their sandbox, so no read here runs a program that config names: it reads the commits itself, and not
+///   through <see cref="IBranchChanges" />, whose <c>git status</c> can.
 /// </summary>
 /// <param name="folders">Where the jobs' worktrees and <c>intake.json</c> are.</param>
 /// <param name="git">Runs git.</param>
-/// <param name="branches">Reads a worktree's commits.</param>
 /// <param name="settings">The code and test folders, as the Gate's test-first rule reads them.</param>
 /// <param name="time">The clock the minute is counted on.</param>
 public sealed class LiveBuildProbe(
-	JobFolders folders, ICommandRunner git, IBranchChanges branches, GateSettings settings, TimeProvider time)
+	JobFolders folders, ICommandRunner git, GateSettings settings, TimeProvider time)
 	: IBuildProbe
 {
+	// What every read of the commits starts with, so git reads each commit's parents from the commit itself: no replace
+	// ref, commit-graph file or shallow file, and no hint about the grafts file s_objectReads names. GitBranchChanges
+	// says how each one changes the parents. core.fsmonitor names a program, which diff-tree runs too.
+	private static readonly string[] s_asStored =
+	[
+		"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
+		"-c", "core.fsmonitor=false", "--shallow-file", string.Empty,
+	];
+
+	// What every read of the commits runs with: grafts from a file that holds none, and no fetch of a missing object
+	// from a promisor remote, since the config names the program that fetch runs.
+	private static readonly Dictionary<string, string> s_objectReads = new(StringComparer.Ordinal)
+	{
+		["GIT_GRAFT_FILE"] = "/dev/null",
+		["GIT_NO_LAZY_FETCH"] = "1",
+	};
+
 	private static readonly TimeSpan s_branchFor = TimeSpan.FromMinutes(1);
 
 	private readonly ConcurrentDictionary<int, CachedCommits> _commits = new();
@@ -100,11 +118,45 @@ public sealed class LiveBuildProbe(
 			return cached.Commits;
 		}
 
-		Outcome<BranchChanges> read =
-			await branches.ReadAsync(worktree, "origin/main", cancellationToken).ConfigureAwait(false);
-		IReadOnlyList<BranchCommit>? commits = read.Value?.Commits;
+		IReadOnlyList<BranchCommit>? commits = await ReadCommitsAsync(worktree, cancellationToken).ConfigureAwait(false);
 		_commits[issue] = new CachedCommits(head, now, commits);
 		return commits;
+	}
+
+	// Each commit since origin/main with its files, oldest first, or null when any read fails.
+	private async Task<IReadOnlyList<BranchCommit>?> ReadCommitsAsync(
+		string worktree, CancellationToken cancellationToken)
+	{
+		CommandResult listed = await ObjectsAsync(
+			worktree, ["rev-list", "--reverse", "--no-merges", "origin/main..HEAD"], cancellationToken).ConfigureAwait(false);
+		if (listed.ExitCode != 0)
+		{
+			return null;
+		}
+
+		List<BranchCommit> commits = [];
+		foreach (string commit in listed.Output.Split(
+			'\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+		{
+			CommandResult files = await ObjectsAsync(
+				worktree,
+				["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-textconv", commit],
+				cancellationToken).ConfigureAwait(false);
+			if (files.ExitCode != 0)
+			{
+				return null;
+			}
+
+			commits.Add(new BranchCommit(commit, files.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)));
+		}
+
+		return commits;
+	}
+
+	private Task<CommandResult> ObjectsAsync(
+		string worktree, IReadOnlyList<string> args, CancellationToken cancellationToken)
+	{
+		return git.RunAsync(["-C", worktree, .. s_asStored, .. args], s_objectReads, cancellationToken);
 	}
 
 	private sealed record CachedCommits(string Head, DateTimeOffset At, IReadOnlyList<BranchCommit>? Commits);

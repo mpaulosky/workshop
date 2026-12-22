@@ -9,7 +9,6 @@
 using Workshop;
 using Workshop.Config;
 using Workshop.Dashboards;
-using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -44,7 +43,7 @@ ProcessCommandRunner git = new("git");
 string repository = await RepositoryName.ReadAsync(git, root.FullName, stop.Token).ConfigureAwait(false);
 JobFolders folders = new(root.FullName);
 LiveApproveProbe probe = new(folders, git, new GhPullRequests(new ProcessCommandRunner("gh")), TimeProvider.System);
-LiveBuildProbe build = new(folders, git, new GitBranchChanges(git), settings.GateRules, TimeProvider.System);
+LiveBuildProbe build = new(folders, git, settings.GateRules, TimeProvider.System);
 return await new DashboardCli(
 		folders, repository, settings.DashboardPort, TimeProvider.System, Console.Out, Console.Error,
 		new ShellBrowserLauncher(), probe, settings.Repository, build, settings.StallRules)
