@@ -528,6 +528,21 @@ public sealed class DashboardJobsTests : IDisposable
 			new JobIndicator("intake", "reading", IndicatorTone.Waiting));
 	}
 
+	[Fact]
+	public void Load_StallCheckThrowsIOException_ShowsTheCardWithoutTheStalledChip()
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Build));
+		StallCheck stalls = new(Folders, new StallSettings(MarginPercent: 20, FloorMinutes: 5), new FailingTime());
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders, stalls);
+
+		// Assert
+		jobs.Should().ContainSingle().Which.Indicators.Should().Equal(
+			new JobIndicator("round", "round 1", IndicatorTone.Waiting));
+	}
+
 	private static JobRoute Route(params Reviewer[] reviewers)
 	{
 		return new JobRoute(42, "sonnet", [.. reviewers.Select(reviewer => new ReviewerAssignment(reviewer, "sonnet"))]);
@@ -582,5 +597,14 @@ public sealed class DashboardJobsTests : IDisposable
 		}
 
 		return job;
+	}
+
+	// Stands in for a folder deleted while the stall check walks it: the check reads the clock just before the walk.
+	private sealed class FailingTime : TimeProvider
+	{
+		public override DateTimeOffset GetUtcNow()
+		{
+			throw new IOException("The folder was deleted during the walk.");
+		}
 	}
 }
