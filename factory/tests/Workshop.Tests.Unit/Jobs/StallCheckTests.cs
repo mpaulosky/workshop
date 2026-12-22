@@ -21,6 +21,9 @@ public sealed class StallCheckTests : IDisposable
 	// Older than every limit in these tests.
 	private static readonly DateTimeOffset s_old = FixedTime.Noon.AddDays(-2);
 
+	// Within every limit in these tests.
+	private static readonly DateTimeOffset s_recent = FixedTime.Noon.AddMinutes(-1);
+
 	private readonly TempDirectory _root = new();
 
 	private JobFolders Folders => new(_root.Path);
@@ -207,6 +210,80 @@ public sealed class StallCheckTests : IDisposable
 	}
 
 	[Theory]
+	[InlineData("worktree top")]
+	[InlineData("worktree src")]
+	[InlineData("job folder top")]
+	[InlineData("loop to the worktree")]
+	public void IsStalled_RecentFileOnlyBehindAFolderLink_IsTrue(string link)
+	{
+		// Arrange
+		using TempDirectory outside = new();
+		Touch(Path.Combine(outside.Path, "new.txt"), s_recent);
+		Job job = SaveQuietPastTheLimit();
+		switch (link)
+		{
+			case "worktree top":
+				Directory.CreateSymbolicLink(Path.Combine(Job42.Worktree, "linked"), outside.Path);
+				break;
+			case "worktree src":
+				Directory.CreateSymbolicLink(Path.Combine(Job42.Worktree, "src", "linked"), outside.Path);
+				break;
+			case "job folder top":
+				Directory.CreateSymbolicLink(Path.Combine(Job42.Path, "linked"), outside.Path);
+				break;
+			case "loop to the worktree":
+				WriteInWorktree(Path.Combine(".git", "index"), s_recent);
+				Directory.CreateSymbolicLink(Path.Combine(Job42.Worktree, "src", "loop"), Job42.Worktree);
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(link), link, "No such link.");
+		}
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().BeTrue();
+	}
+
+	[Theory]
+	[InlineData("linked.txt")]
+	[InlineData("src/linked.txt")]
+	public void IsStalled_RecentFileOnlyThroughAFileLink_IsTrue(string link)
+	{
+		// Arrange
+		using TempDirectory outside = new();
+		string target = Path.Combine(outside.Path, "new.txt");
+		Touch(target, s_recent);
+		Job job = SaveQuietPastTheLimit();
+		File.CreateSymbolicLink(Path.Combine(Job42.Worktree, link), target);
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().BeTrue();
+	}
+
+	[Theory]
+	[InlineData("README.md")]
+	[InlineData("src/Jobs/Search.cs")]
+	[InlineData(".config/tools.json")]
+	[InlineData("src/.editorconfig")]
+	public void IsStalled_RecentOrdinaryFile_IsFalse(string file)
+	{
+		// Arrange
+		Job job = SaveQuietPastTheLimit();
+		WriteInWorktree(file, s_recent);
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().BeFalse();
+	}
+
+	[Theory]
 	[InlineData("build.md after the latest move to Build", false)]
 	[InlineData("build.md only before the latest move to Build", true)]
 	[InlineData("spec.md only before the send-back for tests", true)]
@@ -358,6 +435,15 @@ public sealed class StallCheckTests : IDisposable
 		JobFolder folder = Folders.For(issue);
 		folder.WriteJob(job);
 		File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "job.json"), s_old.UtcDateTime);
+		return job;
+	}
+
+	// Saves a job at Build past its limit with no build.md, every file of its worktree and job folder old.
+	private Job SaveQuietPastTheLimit()
+	{
+		Job job = Save(
+			Issue, JobStage.Build, [(JobStage.Intake, JobStage.Spec, 600), (JobStage.Spec, JobStage.Build, 598)]);
+		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
 		return job;
 	}
 
