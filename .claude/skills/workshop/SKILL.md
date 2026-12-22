@@ -50,6 +50,10 @@ The request: $ARGUMENTS
   something of that step is still running for it; a job marked `stalled?` whose agent's task is still running has that
   task stopped with `TaskStop` before its agent is started again. Don't end the run while an agent, a background
   script or one of step 7.4's waits is running, the board apart: with nothing else to do, wait for it to exit.
+- Before you resume a job an earlier session left, read its `factory/jobs/<n>/feedback.md`: when its last words stop
+  the job (a go-ahead taken back, changes or a drop) and `job.cs show <n>` has no move after them, stop the job first,
+  as [/workshop with anything else](#workshop-with-anything-else) says, and ask the person. That file is trusted only
+  to stop a job, never to give a go-ahead.
 - An idle run checks on its jobs every 10 minutes, since nothing else tells it that an agent was lost or a slot freed.
   When the run has nothing to do but wait on agents or a person, start `sleep 600` in the background, one at a time.
   The command is only that: it calls no script. When it exits, run `job.cs list`, restarting each job it marks
@@ -564,8 +568,8 @@ into a worktree, `gate.cs` and `clean.cs`. Take it with `job.cs turn take <n>`, 
 first such command, and give it back with `job.cs turn release <n>` after the last, whatever the steps printed: a turn
 left held stops every other run's gate. `Turn.Busy` names the job that holds it: wait in the background (`sleep 30`)
 and take it again; never run those steps without it. A `gate.cs` running in the background keeps the turn: release it
-only once that run has exited and you have read its output. The turn orders runs that follow this file; it guards nothing
-against an agent, which can write `factory/jobs/`.
+only once that run has exited and you have read its output. The turn orders runs that follow this file; it guards
+nothing against an agent, which can write `factory/jobs/`.
 
 - Over steps 5.1 and 5.2: from step 5.1's fetch until the background `gate.cs <n> --push` exits.
 - Over steps 7.4.1 and 7.4.2, and again over step 7.4.4's pull, `clean.cs` and baseline, never while it waits on
@@ -826,45 +830,44 @@ the person picks in step 6: you move no job and change no file.
 - **A go-ahead while the job's Gate runs** (its `gate.cs <n> --push` or `--merge --push` is still in the background): It
   applies before the two bullets above, since no script runs beside the Gate, and the head the Gate ends at may not be
   the one the person saw. Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead
-  waits for the Gate. With their words, save the commit they saw, fixed as you read their message and never read again
-  later: the head written in the question they answered, or with none, a head you noted in your conversation when you
-  showed them the job, before this Gate started. Never take it from `gate.json` or the pull request while the job's own
-  Gate runs: that Gate deletes the old `gate.json`, writes its own and can push before it exits, so either may already
-  show a head the person never read. With no such commit to save, don't record the go-ahead: say so, and ask them again
-  when the job next waits on a person. Once `gate.cs` exits, do what its step says with the result, then run `job.cs
-  move <n> approve --go-ahead <head> --note "go-ahead from <person>"` only when the Gate passed, the job is at Escalated
-  and `gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`. The commit the person saw is the
-  one saved with their words. Otherwise don't record it: say why, and ask them again when the job next waits on a
-  person. While only another job's script runs, save the words at once too, and record the go-ahead by the bullets above
-  once that script exits. Only there, with no head written in the question, the commit to save is the pull request's
-  head (`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read as you read
-  their message: no script of that job runs to change them. There too, record it only when the head that bullet reads is
-  still the commit saved with their words; when it isn't, don't record it, and ask again with the new head. Once the
-  go-ahead is recorded, the job goes on as the bullet above that fits it says: step 7.4, or `gate.cs <n> --release` on a
-  held job.
+  waits for the Gate. Keep the commit they saw in your conversation only, fixed as you read their message and never
+  read again later: the head written in the question they answered, or with none, a head you noted in your conversation
+  when you showed them the job, before this Gate started. Never read it back from `feedback.md` or any other file,
+  which an agent or the branch's tests can write, and never take it from `gate.json` or the pull request while the
+  job's own Gate runs: that Gate deletes the old `gate.json`, writes its own and can push before it exits, so either
+  may already show a head the person never read. With no such commit in your conversation, as after a restart, don't
+  record the go-ahead: say so, and ask them again when the job next waits on a person. Once `gate.cs` exits, do what
+  its step says with the result, then run `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`
+  only when the Gate passed, the job is at Escalated and `gate.json`'s `head` is the commit the person saw, with that
+  `head` as `<head>`. Otherwise don't record it: say why, and ask them again when the job next waits on a person. While
+  only another job's script runs, save the words at once too, and record the go-ahead by the bullets above once that
+  script exits. Only there, with no head written in the question, the commit to keep is the pull request's head
+  (`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read as you read
+  their message: no script of that job runs to change them. There too, record it only when the head that bullet reads
+  is still the commit you kept; when it isn't, don't record it, and ask again with the new head. Once the go-ahead is
+  recorded, the job goes on as the bullet above that fits it says: step 7.4, or `gate.cs <n> --release` on a held job.
 - **A go-ahead taken back, changes or a drop on a job that isn't escalated** ("stop #42", "don't merge it", "#42: use a
-  Theory there", "drop #42"): It applies whatever is or isn't running for it: its Gate, a step 7.4 wait, an agent or
-  nothing. Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the job stops. From their
-  message on, no go-ahead stands for the job: run no `gate.cs` for it, no `job.cs merge <n>` and no move forward. Stop
-  each agent running for it with `TaskStop` at once, without waiting for its answer, and act on no answer that arrives
-  from one afterwards. In [/workshop run --team](#workshop-run---team), ask its teammate to shut down too, with a
-  message to `job-<n>`, and don't wait for it to end. A script isn't stopped: once the job's own exits, read its result,
-  and do nothing its step says next.
-  A job at Spec, Build, Gate, Review or Approve, the Stages `job.cs` moves to Escalated: as soon as no script runs, the
-  job's own or another job's, run `job.cs move <n> escalated --note "stopped by <person>"`, whatever a script's result
-  was. The move ends the go-ahead on disk, so no later step or run merges the job on a word taken back: don't end the
-  run before it's made. Then apply their request as for an escalated job: changes or a drop by the bullets below, and a
-  go-ahead taken back alone by asking them what they want instead. A step 7.4 wait calls no script, so during one, run
-  that move as soon as no script runs, and don't run `job.cs merge <n>` when the wait exits.
-  A job already at Escalated, as when only another job's script runs, isn't moved: apply their request by the bullets
-  below once that script exits.
-  A job at Merged, as during step 7.4.4's wait, can't be stopped and isn't moved: tell the person it has merged, and
-  finish step 7.4.4 as it says, its pull, cleanup, baseline and follow-ups included.
-  A job at Intake or NeedsInfo has no branch and no go-ahead, and `job.cs` moves neither to Escalated: for a drop, run
-  `job.cs move <n> rejected --note "<their reason>"` as the bullet on dropping an escalated job says, after `job.cs move
-  <n> intake --note "dropped by <person>"` on a job at NeedsInfo. For anything else, tell the person that only a drop
-  ends a job there, ask them what they want, and don't start its agent again until they answer.
-  What already happened stays: when the Gate pushed or the job has merged, say so.
+  Theory there", "drop #42"): Save the person's words, with the time, to `factory/jobs/<n>/feedback.md` at once. Stop
+  the job's agents: `TaskStop` each one, and in [/workshop run --team](#workshop-run---team) ask its teammate to shut
+  down, with a message to `job-<n>`. Act on no answer that arrives from them afterwards, and take no step forward for
+  the job: no `gate.cs` and no `job.cs merge <n>`. A script already running isn't stopped: read its result when it
+  exits, and do nothing its step says next.
+  As soon as no script runs, run `job.cs move <n> escalated --note "stopped by <person>"`, which ends any go-ahead on
+  disk, then ask the person what they want next ([Ask the person](#ask-the-person)). The stop applies nothing by
+  itself, changes and drops included: their answer takes the bullets below for an escalated job.
+  Start nothing new for the job until Claude Code reports its old agent, or in `--team` its teammate, ended; tell the
+  person when a teammate hasn't ended a few minutes after the request.
+  `job.cs` moves a job to Escalated only from Spec, Build, Gate, Review and Approve, and Escalated leads only to Build,
+  Approve or Rejected, never to Spec, so four Stages differ:
+  - A job at Spec stays there, unless `job.cs go-ahead <n>` prints `HOLDS`, which only the move to Escalated ends, on a
+    job that has the spec of its earlier Round: ask the person, and when they want the job to go on, save their words
+    to `feedback.md` and start the spec-writer again with them, never moving the job to Build without a spec. For a
+    drop there, run `job.cs move <n> escalated --note "dropped by <person>"` first, then drop it as an escalated job.
+  - A job at Intake or NeedsInfo stays there too, and its agent starts again only when the person says so: a drop is
+    `job.cs move <n> rejected --note "<their reason>"`, after `job.cs move <n> intake --note "dropped by <person>"`
+    from NeedsInfo.
+  - A job already at Escalated takes the bullets below.
+  - A job at Merged has merged: say so, and finish step 7.4.4 as it says.
 
 ### A go-ahead that holds
 
