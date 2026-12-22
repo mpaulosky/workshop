@@ -53,7 +53,8 @@
   also refused with `Answer.MalformedFinding`, naming the finding by its place, when a finding's `instances` isn't a
   list of text or its `repeats` isn't a Round before the job's current one (`null` reads as none). The spec review
   (`spec-review`) names its role in `role`, not `reviewer`, and needs only a `verdict` of `pass` or `changes` and a
-  `findings` list of objects. A new intake answer moves the old
+  `findings` list of objects. Its verdict must agree with its findings: `pass` with any finding, or `changes` with
+  none, is refused with `Answer.MissingField`, which a reviewer's answer isn't. A new intake answer moves the old
   `intake.json` to `intake-<k>.json`. It writes the agent's text as it is, so the readers in `JobFolder` see what the
   agent wrote.
 - `job.cs research <issue>` checks the questions a job's spec-writer asks the researcher, read on stdin as one JSON

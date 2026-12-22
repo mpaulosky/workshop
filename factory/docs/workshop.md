@@ -583,10 +583,10 @@ milestone would otherwise start CI twice, and the run the other cancelled could 
 
 1. **Hand in.** `/workshop manual <n>` starts the job on the manual track (`job.cs new <n> <title> --manual`) and runs
    Intake and Spec as for any job. Starting it labels the issue `workshop:in-progress` beside `manual-run`. The
-   orchestrator tells intake and the spec-writer it's a manual job, outside the issue text, so they accept and spec
-   protected paths they'd otherwise refuse; the issue can't say so for itself. The job then parks at Build, the
-   orchestrator creates its worktree at `.worktrees/<n>` on the usual branch, and reports the spec's criteria. The
-   builder never runs.
+   orchestrator tells intake, the spec-writer and the spec reviewer it's a manual job, outside the issue text, so
+   they accept, spec and pass protected paths they'd otherwise refuse; the issue can't say so for itself. The job
+   then parks at Build, the orchestrator creates its worktree at `.worktrees/<n>` on the usual branch, and reports
+   the spec's criteria. The builder never runs.
 2. **Build.** The person works test-first in that worktree and commits, without pushing. The Workshop doesn't write a
    manual job's change, but the person can ask the orchestrator to: it writes it in the worktree, shows the diff, and
    commits only on the person's word. Either way the builder never runs, and the Gate, reviewers and approver judge

@@ -51,7 +51,8 @@ public static partial class AgentAnswer
 	/// </param>
 	/// <returns>
 	///   The file to save, or <c>Answer.UnknownRole</c>, <c>Answer.NoJson</c>, <c>Answer.Unparseable</c>,
-	///   <c>Answer.WrongIssue</c>, <c>Answer.WrongRole</c>, <c>Answer.MissingField</c> or
+	///   <c>Answer.WrongIssue</c>, <c>Answer.WrongRole</c>, <c>Answer.MissingField</c> (also for a spec review whose
+	///   verdict contradicts its findings: <c>pass</c> with any, or <c>changes</c> with none) or
 	///   <c>Answer.MalformedFinding</c>, naming the finding whose <c>instances</c> isn't a list of text or whose
 	///   <c>repeats</c> isn't an earlier Round.
 	/// </returns>
@@ -102,7 +103,7 @@ public static partial class AgentAnswer
 			string? missing = role switch
 			{
 				"intake" => CheckIntake(root),
-				SpecReview => CheckVerdict(root),
+				SpecReview => CheckSpecReview(root),
 				"approver" => CheckDecision(root, "approve", "changes", "escalate"),
 				_ => CheckReview(root),
 			};
@@ -196,6 +197,25 @@ public static partial class AgentAnswer
 		return findings.EnumerateArray().Any(finding => finding.ValueKind != JsonValueKind.Object)
 			? "A finding isn't an object."
 			: null;
+	}
+
+	// The spec review's verdict decides whether the spec-writer runs again, so it must say what its findings say.
+	private static string? CheckSpecReview(JsonElement root)
+	{
+		string? missing = CheckVerdict(root);
+		if (missing is not null)
+		{
+			return missing;
+		}
+
+		bool passes = Text(root, "verdict") == "pass";
+		bool found = root.GetProperty("findings").GetArrayLength() > 0;
+		return (passes, found) switch
+		{
+			(true, true) => "Its verdict is pass, but it has findings: a spec review with findings is changes.",
+			(false, false) => "Its verdict is changes, but it has no findings: a spec review with none is pass.",
+			_ => null,
+		};
 	}
 
 	private static string? CheckReview(JsonElement root)
