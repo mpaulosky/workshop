@@ -571,7 +571,7 @@ public sealed class GitBranchChangesTests
 	{
 		// Arrange
 		using TempDirectory folder = new();
-		ProcessCommandRunner git = new("git");
+		UntranslatedGit git = new(new ProcessCommandRunner("git"));
 		string root = await NewRepositoryAsync(git, folder);
 		string main = await CommitFileAsync(git, root, "start.txt", "start");
 		await RealGit(git, root, "checkout", "--orphan", "lone");
@@ -784,6 +784,25 @@ public sealed class GitBranchChangesTests
 
 			File.WriteAllText(grafts, graft);
 			_written = true;
+		}
+	}
+
+	// A git that prints its messages untranslated, whatever the machine's language: git translates its errors, and
+	// LC_ALL=C turns that off, LANGUAGE included. Both overloads get it, with the caller's variables kept.
+	private sealed class UntranslatedGit(ICommandRunner git) : ICommandRunner
+	{
+		private static readonly Dictionary<string, string> Untranslated = new(StringComparer.Ordinal) { ["LC_ALL"] = "C" };
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			return git.RunAsync(args, Untranslated, cancellationToken);
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			Dictionary<string, string> both = new(environment, StringComparer.Ordinal) { ["LC_ALL"] = "C" };
+			return git.RunAsync(args, both, cancellationToken);
 		}
 	}
 }
