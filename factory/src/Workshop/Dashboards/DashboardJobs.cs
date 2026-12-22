@@ -7,16 +7,20 @@
 // Project Name :  Workshop
 // =============================================
 
+using System.Text.Json;
+
 using Workshop.Costs;
 using Workshop.Jobs;
+using Workshop.Routing;
 
 namespace Workshop.Dashboards;
 
 /// <summary>
 ///   What the board shows of each job, read through <see cref="JobFolder" />: its files, cut to what a page can hold,
 ///   and the chips of the one Stage its card shows, so moving on clears the last Stage's chips. Intake, Spec, Build and
-///   Gate show <see cref="StageIndicators" />, Review each reviewer's verdict, and Approve its steps
-///   (<see cref="ApproveIndicators" />) with the approver's answer when it isn't the approve they show. An escalated
+///   Gate show <see cref="StageIndicators" />, Review a chip per reviewer (each one <c>route.json</c> names, then any
+///   other that answered), and Approve its steps (<see cref="ApproveIndicators" />) with the approver's answer when it
+///   isn't the approve they show. A review answer that can't be read stays an answer with no verdict. An escalated
 ///   job, or one waiting on its issue's author, shows the Stage its last move left; a merged job the green Approve
 ///   steps when it reached Approve; a rejected or delivered one none. A cost that can't be read shows at every Stage.
 /// </summary>
@@ -33,7 +37,7 @@ public static class DashboardJobs
 	public static IReadOnlyList<DashboardJob> Load(JobFolders folders)
 	{
 		ArgumentNullException.ThrowIfNull(folders);
-		return [.. folders.ListJobs().Select(job => Read(folders, job, ApproveSignals.Unknown))];
+		return [.. folders.ListJobs().Select(job => Read(folders, job, ApproveSignals.Unknown, BuildSignals.Unknown))];
 	}
 
 	/// <summary>
@@ -49,33 +53,55 @@ public static class DashboardJobs
 	{
 		ArgumentNullException.ThrowIfNull(folders);
 		ArgumentNullException.ThrowIfNull(probe);
+		return await LoadAsync(folders, probe, null, cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	///   Reads every job, asking <paramref name="approveProbe" /> about each one at Approve or escalated from it, and
+	///   <paramref name="buildProbe" /> about each one whose card shows Build, for its commits.
+	/// </summary>
+	/// <param name="folders">The jobs' folders.</param>
+	/// <param name="approveProbe">Asks git and GitHub about a job at Approve; with none, none is asked.</param>
+	/// <param name="buildProbe">Asks git about a job at Build; with none, none is asked.</param>
+	/// <param name="cancellationToken">Stops the probes.</param>
+	/// <returns>The jobs, as <see cref="JobFolders.ListJobs" /> orders them.</returns>
+	public static async Task<IReadOnlyList<DashboardJob>> LoadAsync(
+		JobFolders folders, IApproveProbe? approveProbe, IBuildProbe? buildProbe, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(folders);
 		List<DashboardJob> jobs = [];
 		foreach (Job job in folders.ListJobs())
 		{
-			ApproveSignals signals = ApproveIndicators.Probes(job)
-				? await probe.ReadAsync(job, cancellationToken).ConfigureAwait(false)
+			ApproveSignals approve = approveProbe is not null && ApproveIndicators.Probes(job)
+				? await approveProbe.ReadAsync(job, cancellationToken).ConfigureAwait(false)
 				: ApproveSignals.Unknown;
-			jobs.Add(Read(folders, job, signals));
+			BuildSignals build = buildProbe is not null && Shown(job) == JobStage.Build
+				? await buildProbe.ReadAsync(job, cancellationToken).ConfigureAwait(false)
+				: BuildSignals.Unknown;
+			jobs.Add(Read(folders, job, approve, build));
 		}
 
 		return jobs;
 	}
 
-	private static DashboardJob Read(JobFolders folders, Job job, ApproveSignals signals)
+	private static DashboardJob Read(JobFolders folders, Job job, ApproveSignals signals, BuildSignals build)
 	{
 		JobFolder folder = folders.For(job.Issue);
 		IReadOnlyList<JobFile> files = [.. folder.ReadTextFiles().Select(Cut)];
 		Outcome<JobCost> cost = folder.ReadCost();
 		Outcome<Approval> approval = folder.ReadApproval();
 		JobStage shown = Shown(job);
+		IReadOnlyList<ReviewAnswer> reviews = shown == JobStage.Review ? folder.ReadReviews() : [];
 		IReadOnlyList<JobIndicator> indicators = shown switch
 		{
-			JobStage.Intake or JobStage.Spec or JobStage.Build or JobStage.Gate => StageIndicators.For(job, shown, folder),
+			JobStage.Intake or JobStage.Spec or JobStage.Build or JobStage.Gate =>
+				StageIndicators.For(job, shown, folder, build),
+			JobStage.Review => Reviewers(folder, reviews),
 			JobStage.Approve or JobStage.Merged =>
 				ApproveIndicators.For(job, approval.Value, folder.ApprovalWrittenAt(), signals),
 			_ => [],
 		};
-		List<JobAnswer> answers = Answers(folder, shown, approval, cost);
+		List<JobAnswer> answers = Answers(reviews, shown, approval, cost);
 		// The approval indicator says what an approve chip would, so the card shows it once.
 		if (indicators.Count > 0)
 		{
@@ -99,19 +125,61 @@ public static class DashboardJobs
 			: job.Stage;
 	}
 
-	// The shown Stage's saved answers, then the cost: each reviewer's verdict at Review and the approver's at Approve. A
-	// file that isn't there yet has no answer; one that can't be read is an answer without a verdict, so the board shows
-	// it instead of hiding it.
+	// One chip per reviewer at Review: each one route.json names, in its order, then any other that answered, in name
+	// order. A reviewer with no answer since the latest move to Review is reviewing; an answer that can't be read shows
+	// no chip, since it stays an answer with no verdict.
+	private static List<JobIndicator> Reviewers(JobFolder folder, IReadOnlyList<ReviewAnswer> reviews)
+	{
+		IEnumerable<ReviewerAssignment?> assignments = folder.ReadRoute().Value?.Reviewers ?? [];
+		List<string> routed =
+		[
+			.. assignments.OfType<ReviewerAssignment>()
+				.Select(assignment => JsonNamingPolicy.CamelCase.ConvertName(assignment.Reviewer.ToString()))
+				.Distinct(StringComparer.Ordinal),
+		];
+		List<JobIndicator> chips = [];
+		foreach (string reviewer in routed)
+		{
+			ReviewAnswer? answer = reviews.FirstOrDefault(review => review.Reviewer == reviewer);
+			if (answer is null)
+			{
+				chips.Add(new JobIndicator($"review-{reviewer}", $"{reviewer}: reviewing", IndicatorTone.Waiting));
+			}
+			else if (answer.Review.Value is Review review)
+			{
+				chips.Add(Verdict(reviewer, review.Verdict));
+			}
+		}
+
+		foreach (ReviewAnswer answer in reviews.Where(review => !routed.Contains(review.Reviewer)))
+		{
+			if (answer.Review.Value is Review review)
+			{
+				chips.Add(Verdict(answer.Reviewer, review.Verdict));
+			}
+		}
+
+		return chips;
+	}
+
+	private static JobIndicator Verdict(string reviewer, string verdict)
+	{
+		return new JobIndicator(
+			$"review-{reviewer}",
+			$"{reviewer}: {verdict}",
+			verdict == "pass" ? IndicatorTone.Done : IndicatorTone.Failed);
+	}
+
+	// The shown Stage's saved answers, then the cost: at Review each reviewer's answer that can't be read, and the
+	// approver's at Approve. A file that isn't there yet has no answer; one that can't be read is an answer without a
+	// verdict, so the board shows it instead of hiding it.
 	private static List<JobAnswer> Answers(
-		JobFolder folder, JobStage shown, Outcome<Approval> approval, Outcome<JobCost> cost)
+		IReadOnlyList<ReviewAnswer> reviews, JobStage shown, Outcome<Approval> approval, Outcome<JobCost> cost)
 	{
 		List<JobAnswer> answers = [];
-		if (shown == JobStage.Review)
+		foreach (ReviewAnswer review in reviews.Where(review => review.Review.Value is null))
 		{
-			foreach (ReviewAnswer review in folder.ReadReviews())
-			{
-				answers.Add(new JobAnswer($"review-{review.Reviewer}", review.Reviewer, review.Review.Value?.Verdict));
-			}
+			answers.Add(new JobAnswer($"review-{review.Reviewer}", review.Reviewer, null));
 		}
 
 		if (shown == JobStage.Approve && approval.ErrorCode != "JobFile.Missing")

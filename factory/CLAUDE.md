@@ -342,9 +342,19 @@
   only its current Stage's (`DashboardJobs`), so moving on clears the last Stage's: an escalated job, or one waiting on
   its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost that can't be
   read shows at every Stage. Intake, Spec, Build and Gate show `StageIndicators`, read from the job's files: intake's
-  kind and risk, the spec's criteria as the Gate counts them (`FailsIfTable.CountCriteria`) or `blocked`, the Round
-  with `built` once `build.md` was written since the latest move to Build, and the gate's verdict, its first failure
-  or a held push; a file missing or unreadable shows the Stage's waiting chip. Review shows each reviewer's verdict.
+  kind and risk, with `protected: <n> files` (amber) when `intake.json` lists protected files; `research: <n>
+  questions` when `research-questions.json` holds any and was written since the latest move to Spec, then the spec's
+  criteria as the Gate counts them (`FailsIfTable.CountCriteria`) or `blocked`; the Round, then `tests` and `code`,
+  then `proven: <p>/<c>` and `built`; and the gate's verdict, its first failure or a held push. A file missing or
+  unreadable shows the Stage's waiting chip. `tests` and `code` come from `LiveBuildProbe` (an `IBuildProbe`), which
+  reads the commits of the job's worktree since the local `origin/main` through `IBranchChanges`, at most once a minute
+  per job and head: `tests` once a commit changes only test folders, which a refactor or test-fix never shows, and
+  `code` once a later commit changes code (any commit, for a kind that skips test-first); a worktree git can't read
+  shows neither. `proven` (`FailsIfTable.CountProven`, amber until every criterion is proven) and `built` (once
+  `FailsIfTable.Judge` passes the table) read only a `build.md` written since the latest move to Build. Review shows a
+  `review-<reviewer>` chip for each reviewer `route.json` names, in its order, `<reviewer>: reviewing` (amber) until
+  it answers since the latest move to Review, then its verdict, `pass` green and any other red, and after them any
+  other reviewer that answered; an answer that can't be read shows no chip, only an answer with no verdict.
   A job at Approve, escalated from it, or merged after reaching it shows the stage's steps as chips
   (`ApproveIndicators`), with the approver's answer when it isn't `approve`: sync (whether the head of the job's
   worktree, or else of its one branch, holds the local `origin/main`, which the dashboard never fetches, reading with

@@ -17,8 +17,9 @@ namespace Workshop.Dashboards;
 
 /// <summary>
 ///   The chips a job's card shows at Intake, Spec, Build and Gate, read through <see cref="JobFolder" /> from the files
-///   the job's steps leave: what intake decided, the spec's criteria, the build Round and its notes, and the gate's
-///   verdict. A file that's missing or can't be read gives its Stage's waiting chip, never an error.
+///   the job's steps leave: what intake decided and the protected files it lists, the research questions and the spec's
+///   criteria, the build Round, the commits a <see cref="IBuildProbe" /> found and the notes' Fails if table, and the
+///   gate's verdict. A file that's missing or can't be read gives its Stage's waiting chip, or none, never an error.
 /// </summary>
 public static class StageIndicators
 {
@@ -31,23 +32,53 @@ public static class StageIndicators
 	/// <returns>The Stage's chips; none for a Stage other than Intake, Spec, Build or Gate.</returns>
 	public static IReadOnlyList<JobIndicator> For(Job job, JobStage stage, JobFolder folder)
 	{
+		return For(job, stage, folder, BuildSignals.Unknown);
+	}
+
+	/// <summary>
+	///   The chips of one Stage, with what a <see cref="IBuildProbe" /> found of the job's commits at Build.
+	/// </summary>
+	/// <param name="job">The job.</param>
+	/// <param name="stage">The Stage whose chips its card shows: its own, or the one an escalation left.</param>
+	/// <param name="folder">The job's folder.</param>
+	/// <param name="signals">
+	///   What the build probe found; <see cref="BuildSignals.Unknown" /> shows no commit chip.
+	/// </param>
+	/// <returns>The Stage's chips; none for a Stage other than Intake, Spec, Build or Gate.</returns>
+	public static IReadOnlyList<JobIndicator> For(Job job, JobStage stage, JobFolder folder, BuildSignals signals)
+	{
 		ArgumentNullException.ThrowIfNull(job);
 		ArgumentNullException.ThrowIfNull(folder);
+		ArgumentNullException.ThrowIfNull(signals);
 		return stage switch
 		{
-			JobStage.Intake => [Intake(folder)],
-			JobStage.Spec => [Spec(folder)],
-			JobStage.Build => Build(job, folder),
+			JobStage.Intake => Intake(folder),
+			JobStage.Spec => Spec(job, folder),
+			JobStage.Build => Build(job, folder, signals),
 			JobStage.Gate => [Gate(folder)],
 			_ => [],
 		};
 	}
 
-	private static JobIndicator Intake(JobFolder folder)
+	// The protected files wait on a person, who reads every change to them before the push.
+	private static List<JobIndicator> Intake(JobFolder folder)
 	{
-		return folder.ReadIntake().Value is { Kind: JobKind kind, Risk: Risk risk }
-			? new JobIndicator("intake", $"intake: {JobKinds.Name(kind)} · {RiskName(risk)}", IndicatorTone.Done)
-			: new JobIndicator("intake", "reading", IndicatorTone.Waiting);
+		Intake? intake = folder.ReadIntake().Value;
+		List<JobIndicator> chips =
+		[
+			intake is { Kind: JobKind kind, Risk: Risk risk }
+				? new JobIndicator("intake", $"intake: {JobKinds.Name(kind)} · {RiskName(risk)}", IndicatorTone.Done)
+				: new JobIndicator("intake", "reading", IndicatorTone.Waiting),
+		];
+		if (intake?.ProtectedFiles is { Count: > 0 and int count })
+		{
+			chips.Add(new JobIndicator(
+				"protected",
+				count == 1 ? "protected: 1 file" : string.Create(CultureInfo.InvariantCulture, $"protected: {count} files"),
+				IndicatorTone.Waiting));
+		}
+
+		return chips;
 	}
 
 	private static string RiskName(Risk risk)
@@ -60,8 +91,28 @@ public static class StageIndicators
 		};
 	}
 
+	// The research questions count only when saved since the latest move to Spec, so an earlier visit's don't.
+	private static List<JobIndicator> Spec(Job job, JobFolder folder)
+	{
+		List<JobIndicator> chips = [];
+		DateTimeOffset? arrived = job.History.LastOrDefault(move => move.To == JobStage.Spec)?.At;
+		if (folder.ResearchWrittenAt() is DateTimeOffset written && arrived is DateTimeOffset at && written >= at
+			&& folder.ReadResearchQuestions().Value?.Questions is { Count: > 0 and int count })
+		{
+			chips.Add(new JobIndicator(
+				"research",
+				count == 1
+					? "research: 1 question"
+					: string.Create(CultureInfo.InvariantCulture, $"research: {count} questions"),
+				IndicatorTone.Done));
+		}
+
+		chips.Add(SpecState(folder));
+		return chips;
+	}
+
 	// The spec-writer writes BLOCKED: first when it can't write the spec; otherwise the criteria count as the Gate's.
-	private static JobIndicator Spec(JobFolder folder)
+	private static JobIndicator SpecState(JobFolder folder)
 	{
 		string? spec = folder.ReadSpec();
 		if (spec is null)
@@ -84,15 +135,49 @@ public static class StageIndicators
 		};
 	}
 
-	// Built only when build.md was written at or after the latest move to Build, so an earlier Round's notes don't count.
-	private static IReadOnlyList<JobIndicator> Build(Job job, JobFolder folder)
+	// The commits come from the probe; a kind that skips test-first commits no tests first, so it shows no tests chip.
+	// Proven and built read build.md only when it was written at or after the latest move to Build, so an earlier
+	// Round's notes don't count, and built only once its Fails if table passes as the Gate judges it.
+	private static List<JobIndicator> Build(Job job, JobFolder folder, BuildSignals signals)
 	{
-		JobIndicator round = new(
-			"round", string.Create(CultureInfo.InvariantCulture, $"round {job.Round}"), IndicatorTone.Waiting);
+		List<JobIndicator> chips =
+		[
+			new("round", string.Create(CultureInfo.InvariantCulture, $"round {job.Round}"), IndicatorTone.Waiting),
+		];
+		bool testFirst = folder.ReadIntake().Value?.Kind is not JobKind kind || JobKinds.CommitsTestsFirst(kind);
+		if (signals.Tests == true && testFirst)
+		{
+			chips.Add(new JobIndicator("tests", "tests", IndicatorTone.Done));
+		}
+
+		if (signals.Code == true)
+		{
+			chips.Add(new JobIndicator("code", "code", IndicatorTone.Done));
+		}
+
 		DateTimeOffset? arrived = job.History.LastOrDefault(move => move.To == JobStage.Build)?.At;
-		return folder.BuildWrittenAt() is DateTimeOffset written && arrived is DateTimeOffset at && written >= at
-			? [round, new JobIndicator("built", "built", IndicatorTone.Done)]
-			: [round];
+		if (folder.BuildWrittenAt() is not DateTimeOffset written || arrived is not DateTimeOffset at || written < at
+			|| folder.ReadBuildNotes() is not string notes)
+		{
+			return chips;
+		}
+
+		string? spec = folder.ReadSpec();
+		if (spec is not null && FailsIfTable.CountProven(notes, spec) is int proven
+			&& FailsIfTable.CountCriteria(spec) is int criteria)
+		{
+			chips.Add(new JobIndicator(
+				"proven",
+				string.Create(CultureInfo.InvariantCulture, $"proven: {proven}/{criteria}"),
+				proven == criteria ? IndicatorTone.Done : IndicatorTone.Waiting));
+		}
+
+		if (FailsIfTable.Judge(notes, spec, manual: job.Track == JobTrack.Manual).Count == 0)
+		{
+			chips.Add(new JobIndicator("built", "built", IndicatorTone.Done));
+		}
+
+		return chips;
 	}
 
 	private static JobIndicator Gate(JobFolder folder)

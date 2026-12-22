@@ -18,6 +18,8 @@ namespace Workshop.Tests.Unit.Dashboards;
 
 public sealed class StageIndicatorsTests : IDisposable
 {
+	private const string OneCriterion = "# Spec\n\n## Acceptance criteria\n\n1. One.\n   Test: A\n";
+
 	private static readonly DateTimeOffset s_start = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
 
 	private readonly TempDirectory _root = new();
@@ -64,8 +66,71 @@ public sealed class StageIndicatorsTests : IDisposable
 		{ "2026-12-07T01:12:00Z", [new("round", "round 2", IndicatorTone.Waiting)] },
 		{
 			"2026-12-07T01:22:00Z",
-			[new("round", "round 2", IndicatorTone.Waiting), new("built", "built", IndicatorTone.Done)]
+			[
+				new("round", "round 2", IndicatorTone.Waiting),
+				new("proven", "proven: 1/1", IndicatorTone.Done),
+				new("built", "built", IndicatorTone.Done),
+			]
 		},
+	};
+
+	public static TheoryData<string, JobIndicator[]> UnpassedNotes => new()
+	{
+		{ "# Build\n\nNo table yet.\n", [new("round", "round 1", IndicatorTone.Waiting)] },
+		{
+			Table((1, 0)),
+			[new("round", "round 1", IndicatorTone.Waiting), new("proven", "proven: 0/1", IndicatorTone.Waiting)]
+		},
+	};
+
+	public static TheoryData<string, JobIndicator[]> Researches => new()
+	{
+		{
+			"two questions",
+			[
+				new("research", "research: 2 questions", IndicatorTone.Done),
+				new("spec", "spec: 1 criterion", IndicatorTone.Done),
+			]
+		},
+		{
+			"one question",
+			[
+				new("research", "research: 1 question", IndicatorTone.Done),
+				new("spec", "spec: 1 criterion", IndicatorTone.Done),
+			]
+		},
+		{ "older than the move", [new("spec", "spec: 1 criterion", IndicatorTone.Done)] },
+		{ "missing", [new("spec", "spec: 1 criterion", IndicatorTone.Done)] },
+		{ "not json", [new("spec", "spec: 1 criterion", IndicatorTone.Done)] },
+		{ "{}", [new("spec", "spec: 1 criterion", IndicatorTone.Done)] },
+		{ "no question", [new("spec", "spec: 1 criterion", IndicatorTone.Done)] },
+	};
+
+	public static TheoryData<string, JobIndicator[]> ProtectedIntakes => new()
+	{
+		{
+			"""{ "issue": 42, "kind": "change", "risk": "medium", "protectedFiles": ["a.cs", "b.cs", "c.cs"] }""",
+			[
+				new("intake", "intake: change · medium", IndicatorTone.Done),
+				new("protected", "protected: 3 files", IndicatorTone.Waiting),
+			]
+		},
+		{
+			"""{ "issue": 42, "kind": "change", "risk": "medium", "protectedFiles": ["a.cs"] }""",
+			[
+				new("intake", "intake: change · medium", IndicatorTone.Done),
+				new("protected", "protected: 1 file", IndicatorTone.Waiting),
+			]
+		},
+		{
+			"""{ "issue": 42, "kind": "change", "risk": "medium", "protectedFiles": [] }""",
+			[new("intake", "intake: change · medium", IndicatorTone.Done)]
+		},
+		{
+			"""{ "issue": 42, "kind": "change", "risk": "medium", "protectedFiles": [""] }""",
+			[new("intake", "intake: change · medium", IndicatorTone.Done)]
+		},
+		{ "not json", [new("intake", "reading", IndicatorTone.Waiting)] },
 	};
 
 	public static TheoryData<string?, JobIndicator[]> Gates => new()
@@ -131,10 +196,11 @@ public sealed class StageIndicatorsTests : IDisposable
 		job = job.MoveTo(JobStage.Build, 3, new DateTimeOffset(2026, 12, 7, 1, 10, 0, TimeSpan.Zero), null).Value!;
 		job = job.MoveTo(JobStage.Gate, 3, new DateTimeOffset(2026, 12, 7, 1, 15, 0, TimeSpan.Zero), null).Value!;
 		job = job.MoveTo(JobStage.Build, 3, new DateTimeOffset(2026, 12, 7, 1, 20, 0, TimeSpan.Zero), null).Value!;
+		File.WriteAllText(Path.Combine(Folder.Path, "spec.md"), OneCriterion);
 		if (writtenAt is not null)
 		{
 			string notes = Path.Combine(Folder.Path, "build.md");
-			File.WriteAllText(notes, "# Build");
+			File.WriteAllText(notes, Table((1, 2)));
 			File.SetLastWriteTimeUtc(notes, DateTimeOffset.Parse(writtenAt, CultureInfo.InvariantCulture).UtcDateTime);
 		}
 
@@ -143,6 +209,129 @@ public sealed class StageIndicatorsTests : IDisposable
 
 		// Assert
 		job.Round.Should().Be(2);
+		indicators.Should().Equal(expected);
+	}
+
+	[Theory]
+	[MemberData(nameof(UnpassedNotes))]
+	public void For_JobAtBuild_NotesWithoutAPassingFailsIfTable_ShowsNoBuilt(string notes, JobIndicator[] expected)
+	{
+		// Arrange
+		Job job = Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Build);
+		File.WriteAllText(Path.Combine(Folder.Path, "spec.md"), OneCriterion);
+		WriteNotes(notes);
+
+		// Act
+		IReadOnlyList<JobIndicator> indicators = StageIndicators.For(job, JobStage.Build, Folder, BuildSignals.Unknown);
+
+		// Assert
+		indicators.Should().Equal(expected);
+	}
+
+	[Fact]
+	public void For_JobAtBuild_TestsCodeAndEveryCriterionProven_ShowsEveryChipInOrder()
+	{
+		// Arrange
+		Job job = Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Build);
+		File.WriteAllText(
+			Path.Combine(Folder.Path, "intake.json"), """{ "issue": 42, "kind": "change", "risk": "medium" }""");
+		File.WriteAllText(Path.Combine(Folder.Path, "spec.md"), Criteria(2));
+		WriteNotes(Table((1, 1), (2, 3)));
+
+		// Act
+		IReadOnlyList<JobIndicator> indicators =
+			StageIndicators.For(job, JobStage.Build, Folder, new BuildSignals(true, true));
+
+		// Assert
+		indicators.Should().Equal(
+			new JobIndicator("round", "round 1", IndicatorTone.Waiting),
+			new JobIndicator("tests", "tests", IndicatorTone.Done),
+			new JobIndicator("code", "code", IndicatorTone.Done),
+			new JobIndicator("proven", "proven: 2/2", IndicatorTone.Done),
+			new JobIndicator("built", "built", IndicatorTone.Done));
+	}
+
+	[Fact]
+	public void For_JobAtBuild_TableProvingSomeCriteria_ShowsProvenAmberAndNoBuilt()
+	{
+		// Arrange
+		Job job = Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Build);
+		File.WriteAllText(Path.Combine(Folder.Path, "spec.md"), Criteria(3));
+		WriteNotes(Table((1, 1)));
+
+		// Act
+		IReadOnlyList<JobIndicator> indicators = StageIndicators.For(job, JobStage.Build, Folder, BuildSignals.Unknown);
+
+		// Assert
+		indicators.Should().Equal(
+			new JobIndicator("round", "round 1", IndicatorTone.Waiting),
+			new JobIndicator("proven", "proven: 1/3", IndicatorTone.Waiting));
+	}
+
+	[Theory]
+	[InlineData("refactor")]
+	[InlineData("test-fix")]
+	public void For_JobAtBuild_KindThatSkipsTestFirst_ShowsNoTestsChip(string kind)
+	{
+		// Arrange
+		Job job = Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Build);
+		File.WriteAllText(
+			Path.Combine(Folder.Path, "intake.json"), $$"""{ "issue": 42, "kind": "{{kind}}", "risk": "low" }""");
+
+		// Act
+		IReadOnlyList<JobIndicator> indicators =
+			StageIndicators.For(job, JobStage.Build, Folder, new BuildSignals(true, true));
+
+		// Assert
+		indicators.Should().Equal(
+			new JobIndicator("round", "round 1", IndicatorTone.Waiting),
+			new JobIndicator("code", "code", IndicatorTone.Done));
+	}
+
+	[Theory]
+	[MemberData(nameof(Researches))]
+	public void For_JobAtSpec_ResearchQuestions_ShowsTheirCountBeforeTheSpec(string research, JobIndicator[] expected)
+	{
+		// Arrange
+		Job job = Moved(Job.Start(42, "Add User search"), JobStage.Spec);
+		File.WriteAllText(Path.Combine(Folder.Path, "spec.md"), OneCriterion);
+		ResearchQuestion question = new("Bogus", "35.6.1", "Does Faker<T> seed per instance?");
+		string? text = research switch
+		{
+			"two questions" or "older than the move" => Json(new ResearchQuestionSet([question, question])),
+			"one question" => Json(new ResearchQuestionSet([question])),
+			"no question" => Json(new ResearchQuestionSet([])),
+			"missing" => null,
+			_ => research,
+		};
+		if (text is not null)
+		{
+			string path = Path.Combine(Folder.Path, JobFolder.ResearchQuestionsFile);
+			File.WriteAllText(path, text);
+			// The move to Spec was at 01:05.
+			int minutes = research == "older than the move" ? 4 : 6;
+			File.SetLastWriteTimeUtc(path, s_start.AddMinutes(minutes).UtcDateTime);
+		}
+
+		// Act
+		IReadOnlyList<JobIndicator> indicators = StageIndicators.For(job, JobStage.Spec, Folder);
+
+		// Assert
+		indicators.Should().Equal(expected);
+	}
+
+	[Theory]
+	[MemberData(nameof(ProtectedIntakes))]
+	public void For_JobAtIntake_ProtectedFiles_ShowsHowManyTheJobNames(string intake, JobIndicator[] expected)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search");
+		File.WriteAllText(Path.Combine(Folder.Path, "intake.json"), intake);
+
+		// Act
+		IReadOnlyList<JobIndicator> indicators = StageIndicators.For(job, JobStage.Intake, Folder);
+
+		// Assert
 		indicators.Should().Equal(expected);
 	}
 
@@ -171,6 +360,35 @@ public sealed class StageIndicatorsTests : IDisposable
 
 		// Assert
 		indicators.Should().Equal(expected);
+	}
+
+	private static string Criteria(int count)
+	{
+		return "# Spec\n\n## Acceptance criteria\n\n" + string.Concat(
+			Enumerable.Range(1, count).Select(n => string.Create(
+				CultureInfo.InvariantCulture, $"{n}. Criterion {n}.\n   Test: T{n}\n   Fails if: it breaks.\n\n")));
+	}
+
+	// build.md with a Fails if table of one row per (criterion, failed tests).
+	private static string Table(params (int Criterion, int Failed)[] rows)
+	{
+		return "# Build\n\n## Fails if\n\n| Criterion | Test | Mutation | Failed |\n| --- | --- | --- | --- |\n"
+			+ string.Concat(rows.Select(row => string.Create(
+				CultureInfo.InvariantCulture, $"| {row.Criterion} | `T{row.Criterion}` | Break it | {row.Failed} |\n")))
+			+ "\nSTATUS: DONE\n";
+	}
+
+	private static string Json(ResearchQuestionSet questions)
+	{
+		return JsonSerializer.Serialize(questions, WorkshopJson.Default.ResearchQuestionSet);
+	}
+
+	// Writes build.md, last written an hour after the first move's start, so after any move these tests make.
+	private void WriteNotes(string notes)
+	{
+		string path = Path.Combine(Folder.Path, "build.md");
+		File.WriteAllText(path, notes);
+		File.SetLastWriteTimeUtc(path, s_start.AddHours(1).UtcDateTime);
 	}
 
 	private static string Report(bool passed, GateFailure[] failures, bool held)
