@@ -20,9 +20,13 @@ public sealed class GitBranchChangesTests
 	private const string Head = "c7695bfe075a996eb6059c6d2713d42fcef2bf2e";
 	private const string Base = "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6";
 
-	// What every read of objects starts with, after -C <worktree>: no replace refs, no commit-graph, no shallow file.
+	// What every read of objects starts with, after -C <worktree>: no replace refs, no commit-graph, no hint about the
+	// grafts file GIT_GRAFT_FILE names, no shallow file.
 	private static readonly string[] AsStored =
-		["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", ""];
+	[
+		"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
+		"--shallow-file", "",
+	];
 
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly GitBranchChanges _sut;
@@ -146,7 +150,9 @@ public sealed class GitBranchChangesTests
 		outcome.Value!.Changed.Should().BeEmpty();
 		outcome.Value.Commits.Should().BeEmpty();
 		await _git.DidNotReceive().RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff-tree")), Arg.Any<CancellationToken>());
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff-tree")),
+			Arg.Any<IReadOnlyDictionary<string, string>>(),
+			Arg.Any<CancellationToken>());
 	}
 
 	[Theory]
@@ -159,10 +165,22 @@ public sealed class GitBranchChangesTests
 	public async Task ReadAsync_GitFails_FailsAsGitFailedWithItsError(string command)
 	{
 		// Arrange
-		_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == command),
-				Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(128, string.Empty, "fatal: bad revision 'origin/main...HEAD'\n"));
+		CommandResult failure = new(128, string.Empty, "fatal: bad revision 'origin/main...HEAD'\n");
+		if (command is "status" or "rev-parse")
+		{
+			_git.RunAsync(
+					Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == command),
+					Arg.Any<CancellationToken>())
+				.Returns(failure);
+		}
+		else
+		{
+			_git.RunAsync(
+					Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == command),
+					Arg.Any<IReadOnlyDictionary<string, string>>(),
+					Arg.Any<CancellationToken>())
+				.Returns(failure);
+		}
 
 		// Act
 		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
@@ -180,7 +198,10 @@ public sealed class GitBranchChangesTests
 	public async Task ReadAsync_AddedLinesDiffFails_FailsAsGitFailedWithItsError()
 	{
 		// Arrange
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("-U0")), Arg.Any<CancellationToken>())
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("-U0")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(128, string.Empty, "fatal: bad pathspec\n"));
 
 		// Act
@@ -478,16 +499,7 @@ public sealed class GitBranchChangesTests
 		// Arrange
 		// Every call is answered, whatever its options, so a read that lost some still runs and is judged below.
 		List<IReadOnlyList<string>> calls = [];
-		_git.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
-			.Returns(call =>
-			{
-				IReadOnlyList<string> args = call.Arg<IReadOnlyList<string>>();
-				calls.Add(args);
-				string output = args.Contains("rev-list") ? "t1\nc1\n"
-					: args.Contains("--git-path") ? "/repo/.git/no-such-folder/info/grafts\n"
-					: string.Empty;
-				return new CommandResult(0, output, string.Empty);
-			});
+		RecordEveryCall((args, _) => calls.Add(args));
 
 		// Act
 		await _sut.ReadAsync(Worktree, "origin/main", TestContext.Current.CancellationToken);
@@ -496,8 +508,82 @@ public sealed class GitBranchChangesTests
 		string[] objectReads = ["diff", "merge-base", "rev-list", "diff-tree"];
 		List<IReadOnlyList<string>> reads = [.. calls.Where(args => objectReads.Contains(CommandOf(args)))];
 		reads.Select(CommandOf).Should().Equal("diff", "diff", "merge-base", "rev-list", "diff-tree", "diff-tree");
-		reads.Should().AllSatisfy(args => args.Skip(2).Take(5).Should().Equal(
-			["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", ""], string.Join(' ', args)));
+		reads.Should().AllSatisfy(args => args.Skip(2).Take(7).Should().Equal(
+			[
+				"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
+				"--shallow-file", "",
+			],
+			string.Join(' ', args)));
+	}
+
+	[Fact]
+	public async Task ReadAsync_CleanBranch_SetsTheGraftFileOnEveryObjectReadAndNoOtherCall()
+	{
+		// Arrange
+		List<(string? Command, string? GraftFile)> calls = [];
+		RecordEveryCall((args, environment) => calls.Add((CommandOf(args), environment?.GetValueOrDefault("GIT_GRAFT_FILE"))));
+
+		// Act
+		await _sut.ReadAsync(Worktree, "origin/main", TestContext.Current.CancellationToken);
+
+		// Assert
+		calls.Should().Equal(
+			("status", null),
+			("rev-parse", null),
+			("rev-parse", null),
+			("rev-parse", null),
+			("diff", "/dev/null"),
+			("diff", "/dev/null"),
+			("merge-base", "/dev/null"),
+			("rev-list", "/dev/null"),
+			("diff-tree", "/dev/null"),
+			("diff-tree", "/dev/null"));
+	}
+
+	[Fact]
+	public async Task ReadAsync_GraftsFileWrittenAfterTheCheck_ReportsTheBranchsOwnChanges()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, string graft, string grafts) = await RepositoryWithAGraftAsync(git, folder);
+		string start = (await RealGit(git, root, "rev-parse", $"{main}^")).Trim();
+		string head = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+		GitBranchChanges sut = new(new GraftsWrittenBeforeTheFirstDiff(git, grafts, graft));
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Changed.Should().Equal(new ChangedFile("A", "branch.txt"));
+		outcome.Value.MergeBase.Should().Be(start);
+		outcome.Value.Commits.Should().BeEquivalentTo(
+			[new BranchCommit(head, ["branch.txt"])], options => options.WithStrictOrdering());
+
+		// The graft was in place by then: read as git reads it by default, main has the branch's head as a parent.
+		(await RealGit(git, root, "merge-base", main, "HEAD")).Trim().Should().Be(head);
+	}
+
+	[Fact]
+	public async Task ReadAsync_BranchSharesNoCommitWithMain_FailsWithOnlyGitsError()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string main = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "--orphan", "lone");
+		await CommitFileAsync(git, root, "lone.txt", "lone");
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"fatal: {main}...HEAD: no merge base");
 	}
 
 	private void Commit(string sha, string files)
@@ -507,12 +593,46 @@ public sealed class GitBranchChangesTests
 			new CommandResult(0, files, string.Empty));
 	}
 
-	// Answers exactly this git command run in the worktree.
+	// Answers exactly this git command run in the worktree: an object read, which starts with AsStored, only when it
+	// runs with GIT_GRAFT_FILE=/dev/null and nothing else, and any other command only when it runs with no variables.
 	private void Git(string[] args, CommandResult result)
 	{
 		string[] expected = ["-C", Worktree, .. args];
+		if (args.Take(AsStored.Length).SequenceEqual(AsStored))
+		{
+			_git.RunAsync(
+					Arg.Is<IReadOnlyList<string>>(actual => actual.SequenceEqual(expected)),
+					Arg.Is<IReadOnlyDictionary<string, string>>(environment =>
+						environment.Count == 1 && environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"),
+					Arg.Any<CancellationToken>())
+				.Returns(result);
+			return;
+		}
+
 		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(actual => actual.SequenceEqual(expected)), Arg.Any<CancellationToken>())
 			.Returns(result);
+	}
+
+	// Answers every call, through either overload and whatever its options, so a read that lost some still runs and
+	// is judged by what was recorded: its arguments, and its variables when it ran with any.
+	private void RecordEveryCall(Action<IReadOnlyList<string>, IReadOnlyDictionary<string, string>?> record)
+	{
+		CommandResult Answer(IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? environment)
+		{
+			record(args, environment);
+			string output = args.Contains("rev-list") ? "t1\nc1\n"
+				: args.Contains("--git-path") ? "/repo/.git/no-such-folder/info/grafts\n"
+				: string.Empty;
+			return new CommandResult(0, output, string.Empty);
+		}
+
+		_git.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call => Answer(call.Arg<IReadOnlyList<string>>(), null));
+		_git.RunAsync(
+				Arg.Any<IReadOnlyList<string>>(),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(call => Answer(call.Arg<IReadOnlyList<string>>(), call.Arg<IReadOnlyDictionary<string, string>>()));
 	}
 
 	// The git command after -C <folder> and any options before it. The whole of an object read's options is skipped,
@@ -633,5 +753,36 @@ public sealed class GitBranchChangesTests
 		CommandResult result = await git.RunAsync(["-C", folder, .. args], TestContext.Current.CancellationToken);
 		result.ExitCode.Should().Be(0, result.Error);
 		return result.Output;
+	}
+
+	// A git that writes the graft to the grafts file just before the first diff runs, as a process a job's commands
+	// left running could: after the grafts file was looked at, and before any object is read.
+	private sealed class GraftsWrittenBeforeTheFirstDiff(ICommandRunner git, string grafts, string graft) : ICommandRunner
+	{
+		private bool _written;
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			WriteBeforeTheFirstDiff(args);
+			return git.RunAsync(args, cancellationToken);
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			WriteBeforeTheFirstDiff(args);
+			return git.RunAsync(args, environment, cancellationToken);
+		}
+
+		private void WriteBeforeTheFirstDiff(IReadOnlyList<string> args)
+		{
+			if (_written || !args.Contains("diff"))
+			{
+				return;
+			}
+
+			File.WriteAllText(grafts, graft);
+			_written = true;
+		}
 	}
 }
