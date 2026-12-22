@@ -99,12 +99,13 @@ Read them and `factory/jobs/<issue>/spec.md`, and answer with that spec again, c
 - For each criterion the note names, give a test the job may write: its `Test:` line in place of `unproven by the
   tests this job may touch`, or a new criterion with its test and `Fails if:` line for behavior no test covers. List
   an existing test it changes under "Existing tests this job may change".
-- For each such test, add that test's file under `## Files`. Mark the file `(protected)` only when `intake.json`'s
-  `protectedFiles` already lists it: a send-back never adds a protected file to the ones the job may change.
+- For each such test, add that test's file under `## Files`. Mark the file `(protected)` only when the list of
+  protected files the orchestrator hands you names it: a send-back never adds a protected file to the ones the job may
+  change.
 - A case or finding that needs behavior the issue doesn't ask for isn't yours to add: write `BLOCKED:`, naming it and
   saying the issue doesn't ask for it, as the spec's only line.
 - Otherwise write `BLOCKED:`, naming the file and the test, as the spec's only line: when the file is protected and
-  `protectedFiles` doesn't list it, when the kind forbids the test, or when the repository has no way to test the
+  that list doesn't name it, when the kind forbids the test, or when the repository has no way to test the
   behavior. Never leave a named criterion `unproven`, and never answer with part of the tests: the orchestrator then
   files the missing tests as an issue for a person.
 
@@ -157,6 +158,8 @@ Keep every criterion the spec has: a send-back only adds to it. Every rule below
   code, and when it fails, stops with `STATUS: BLOCKED` and what it measured. Never give such a claim a fallback that
   changes the criterion.
 - On a manual job (the orchestrator says so), a person builds it, so the Files may name `factory/`, `.claude/`,
-  `.github/` and the other protected paths in `factory/config.json`; every other rule holds. For any other job, the
-  Files name every file in `intake.json`'s `protectedFiles`, each marked `(protected)`, and no other protected path.
-  If that job can't be done without another one, make `BLOCKED: <why>` the spec's only line.
+  `.github/` and the other protected paths in `factory/config.json`; every other rule holds. On its send-back for
+  tests you're handed no list: use `intake.json`'s `protectedFiles` as that list. For any other job, the Files name
+  every file in `intake.json`'s `protectedFiles`, each marked `(protected)`, and no other protected path. On a
+  send-back for tests of such a job, the list the orchestrator hands you replaces `intake.json`'s here. If that job
+  can't be done without another one, make `BLOCKED: <why>` the spec's only line.
