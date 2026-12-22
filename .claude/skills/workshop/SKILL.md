@@ -858,7 +858,10 @@ under `factory/jobs/`, which git ignores.
    anything in it changes before filing, show the person the changed body and file only once they've seen it. Write
    each body, in this repository or in the one `source` names, to a new file of its own under `factory/jobs/` with the
    Write tool, and file it with `--body-file <file>`, or with `-F body=@<file>` when you call `gh api`, never inline in
-   a shell argument: a body may quote text others wrote, and the shell would run a `$(...)` or a backtick in it.
+   a shell argument: a body may quote text others wrote, and the shell would run a `$(...)` or a backtick in it. Write
+   each file only once the person has seen the body in it, the moment before the `gh` call that reads it, since agents
+   can write `factory/jobs/`; never reuse a file written earlier, not even to try a refused call again, and delete it
+   after the call, refused or not, with `rm <file>` in a command of its own.
 
 ## /workshop with anything else
 
