@@ -20,22 +20,33 @@ namespace Workshop.Gates;
 ///   each hunk to the 10 lines on each side of it, and the same lines added at another place change it. The files'
 ///   modes and paths at the head are joined to the two, and not their contents, so a merge of <c>main</c> that changes
 ///   only lines further from the job's hunks keeps the id. The diff is against the <c>main</c> commit it's given, never
-///   a name the worktree resolves, and the commits and their parents are read as git stores them: no replace ref,
-///   commit-graph or shallow file is asked, and a <c>.git</c> that holds grafts is refused.
+///   a name the worktree resolves. Sandboxed commands can write the worktree's <c>.git</c>, and git rehashes only the
+///   commits a command names, so nothing is read there: each read fetches <c>main</c> and the head into a new bare
+///   repository in a temporary folder of its own, with <c>transfer.fsckObjects=true</c>, so every object is checked
+///   against its id on the way in, reads the diffs and the modes from that, and removes it. A fetch that fails fails
+///   the read. The commits and their parents are read as git stores them: no replace ref, commit-graph or shallow file
+///   is asked, and a <c>.git</c> that holds grafts, before the reads or after them, is refused.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
-public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
+/// <param name="scratchFolder">
+///   Where each read makes its temporary folder; the system's temporary folder (<c>TMPDIR</c>) when left out.
+/// </param>
+public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFolder = null) : IProtectedPatch
 {
 	// The lines of context on each side of a hunk: git's default, and the wide one that ties a hunk to its place.
 	private const int NarrowContext = 3;
 	private const int WideContext = 10;
 
-	// Sandboxed commands can write the worktree's .git, so every command that reads git's objects starts with these:
-	// the main commit it's given, the merge base and the head's tree are read as the objects they are. No replace ref
-	// stands another object in for one, the parents come from the commits and not from a commit-graph file, and no
-	// shallow file (an empty name is no file) cuts them off.
+	// Sandboxed commands can write the worktree's .git, so every command that reads git's objects starts with these,
+	// the fetch from the worktree included: the main commit it's given, the merge base and the head's tree are read as
+	// the objects they are. No replace ref stands another object in for one, the parents come from the commits and not
+	// from a commit-graph file, and no shallow file (an empty name is no file) cuts them off.
 	private static readonly string[] AsStored =
 		["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", string.Empty];
+
+	// The checked repository's names for the main commit and the head the read was given.
+	private const string CheckedMain = "refs/checked/main";
+	private const string CheckedHead = "refs/checked/head";
 
 	/// <inheritdoc />
 	public async Task<Outcome<string>> ReadAsync(
@@ -54,15 +65,98 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 			return grafts;
 		}
 
+		string folder = CreateCheckedFolder();
+		try
+		{
+			Outcome<string> id =
+				await ReadCheckedAsync(folder, worktree, main, head, files, cancellationToken).ConfigureAwait(false);
+			if (id.ErrorCode is not null)
+			{
+				return id;
+			}
+
+			// Looked for again after the last of git's reads, as one written while they ran could have shaped them.
+			Outcome<string> written = await RefuseGraftsAsync(worktree, cancellationToken).ConfigureAwait(false);
+			return written.ErrorCode is null ? id : written;
+		}
+		finally
+		{
+			// Removed when the read fails or is stopped too; a killed process leaves its temporary folder.
+			RemoveCheckedFolder(folder);
+		}
+	}
+
+	// A new folder only this user can open, in the system's temporary folder (TMPDIR) or the one the tests give, as
+	// the baseline's is. It isn't agent-proof: a sandboxed command can write TMPDIR too.
+	private string CreateCheckedFolder()
+	{
+		string folder = Path.Combine(
+			scratchFolder ?? Path.GetTempPath(), "workshop-protected-patch-" + Guid.NewGuid().ToString("N"));
+		if (OperatingSystem.IsWindows())
+		{
+			Directory.CreateDirectory(folder);
+		}
+		else
+		{
+			Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+		}
+
+		return folder;
+	}
+
+	private static void RemoveCheckedFolder(string folder)
+	{
+		DirectoryInfo checkedFolder = new(folder);
+		if (!checkedFolder.Exists)
+		{
+			return;
+		}
+
+		// git stores its objects read-only, which stops a delete on Windows.
+		foreach (FileInfo file in checkedFolder.EnumerateFiles("*", SearchOption.AllDirectories))
+		{
+			file.Attributes = FileAttributes.Normal;
+		}
+
+		checkedFolder.Delete(recursive: true);
+	}
+
+	// The id, read from a bare repository made in the folder: main and the head are fetched into it from the
+	// worktree's repository, and the diffs and the ls-tree read only what arrived.
+	private async Task<Outcome<string>> ReadCheckedAsync(
+		string folder, string worktree, string main, string head, IReadOnlyList<string> files,
+		CancellationToken cancellationToken)
+	{
+		CommandResult made =
+			await git.RunAsync(["init", "--bare", "--quiet", folder], cancellationToken).ConfigureAwait(false);
+		if (made.ExitCode != 0)
+		{
+			return Outcome<string>.Fail("Gate.GitFailed", made.Error.Trim());
+		}
+
+		// A fetch stores each object it receives under the id its bytes hash to, transfer.fsckObjects has it check
+		// each one too, and it fails when a commit it was sent names an object that didn't arrive. So a loose object
+		// rewritten under another's id, which a walk in the worktree would believe, never gets here: the fetch fails
+		// instead. A worktree whose shallow file cuts the history gets its ref turned down, and the diff then fails.
+		// The full path, since the fetch runs in the folder, and the whole history, since the merge base is in it.
+		CommandResult fetched = await git.RunAsync(
+			[.. AsStored, "-C", folder, "-c", "transfer.fsckObjects=true", "fetch", "--no-tags", "--quiet", "--",
+				Path.GetFullPath(worktree), $"{main}:{CheckedMain}", $"{head}:{CheckedHead}"],
+			cancellationToken).ConfigureAwait(false);
+		if (fetched.ExitCode != 0)
+		{
+			return Outcome<string>.Fail("Gate.GitFailed", fetched.Error.Trim());
+		}
+
 		Outcome<string> narrow =
-			await PatchIdAsync(worktree, main, head, files, NarrowContext, cancellationToken).ConfigureAwait(false);
+			await PatchIdAsync(folder, worktree, files, NarrowContext, cancellationToken).ConfigureAwait(false);
 		if (narrow.Value is not { Length: > 0 })
 		{
 			return narrow;
 		}
 
 		Outcome<string> wide =
-			await PatchIdAsync(worktree, main, head, files, WideContext, cancellationToken).ConfigureAwait(false);
+			await PatchIdAsync(folder, worktree, files, WideContext, cancellationToken).ConfigureAwait(false);
 		if (wide.Value is null)
 		{
 			return wide;
@@ -71,7 +165,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 		// Each file's mode and path at the head, without its object id: the mode says whether a script runs, and the
 		// file's other lines aren't the job's, so a merge of main that changes them keeps this.
 		CommandResult tree = await git.RunAsync(
-			[.. AsStored, "--literal-pathspecs", "-C", worktree, "ls-tree", "-r", "--full-tree", head, "--", .. files],
+			[.. AsStored, "--literal-pathspecs", "-C", folder, "ls-tree", "-r", "--full-tree", CheckedHead, "--",
+				.. files],
 			cancellationToken).ConfigureAwait(false);
 		if (tree.ExitCode != 0)
 		{
@@ -112,17 +207,17 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 			: Outcome<string>.Ok(string.Empty);
 	}
 
-	// The patch-id of the files' diff with that many lines of context, empty when they have no changes.
+	// The patch-id of the files' diff in the checked repository with that many lines of context, empty when they have
+	// no changes.
 	private async Task<Outcome<string>> PatchIdAsync(
-		string worktree, string main, string head, IReadOnlyList<string> files, int context,
-		CancellationToken cancellationToken)
+		string folder, string worktree, IReadOnlyList<string> files, int context, CancellationToken cancellationToken)
 	{
 		// No external diff or text conversion, and every file read as text, so the id is git's own diff of the lines,
-		// whatever the worktree configures or its attributes call binary, and literal pathspecs, so an entry is a file's
+		// whatever a repository configures or its attributes call binary, and literal pathspecs, so an entry is a file's
 		// name and never a pattern such as :(exclude).
 		CommandResult diff = await git.RunAsync(
-			[.. AsStored, "--literal-pathspecs", "-C", worktree, "diff", $"-U{context}", "--no-color", "--no-ext-diff",
-				"--no-textconv", "--text", "--full-index", $"{main}...{head}", "--", .. files],
+			[.. AsStored, "--literal-pathspecs", "-C", folder, "diff", $"-U{context}", "--no-color", "--no-ext-diff",
+				"--no-textconv", "--text", "--full-index", $"{CheckedMain}...{CheckedHead}", "--", .. files],
 			cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
@@ -135,7 +230,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git) : IProtectedPatch
 		}
 
 		// --verbatim (stable too) keeps whitespace, which patch-id otherwise drops, so a change of indentation or a space
-		// in a command after the go-ahead changes the id.
+		// in a command after the go-ahead changes the id. It reads only its input, so it still runs in the worktree.
 		CommandResult id = await git
 			.RunAsync(["-C", worktree, "patch-id", "--verbatim"], diff.Output, cancellationToken)
 			.ConfigureAwait(false);

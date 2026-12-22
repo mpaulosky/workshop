@@ -94,7 +94,14 @@
   line numbers but hashes the context lines, so the `-U10` one ties each hunk to the 10 lines on each side of it.
   `<main>` is the commit `IOriginCheck` reads from GitHub (`GitHubOriginCheck`, built in `job.cs` as in `gate.cs`),
   never the name `origin/main`, which a branch's own tests can move; the Gate passes the commit its origin check
-  verified. The move fails, leaving the job escalated, when it can't read an id or GitHub's `main` can't be verified
+  verified. Sandboxed commands can write the worktree's `.git`, and git rehashes only the commits a command names, so
+  the patch isn't read there: each read makes a new bare repository in a temporary folder only its user can open,
+  fills it by fetching `<main>` and the head from the worktree with `transfer.fsckObjects=true`, so each object is
+  hashed and checked on the way in, reads the diffs and the modes from it, and removes it afterwards. A fetch that
+  fails fails the read with `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before
+  the reads and again after them. A sandboxed agent can write `$TMPDIR` too, so that folder is user-only, not
+  agent-proof, and one grafts file written and removed between the two looks isn't caught. The move fails, leaving the
+  job escalated, when it can't read an id or GitHub's `main` can't be verified
   (the check's code, or `Gate.OriginUnverified` for a `Pipeline` built without a check). `go-ahead` then reads GitHub's
   `main` afresh and that id again at the worktree's head, and one that differs or can't be read ends the go-ahead with
   `Job.GoAheadLapsed`. So a merge of `main` that changes only other lines of a protected file keeps it, and a change
@@ -185,7 +192,8 @@
   checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
   baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
   `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them:
-  only those files are held to GitHub's own ids.
+  only those files are held to GitHub's own ids, and only the go-ahead's protected patch (`GitProtectedPatch`) is read
+  from objects a fetch has checked against their ids.
   Before the checks and after them, it refuses the job with `Gate.BuildFileAbove`, naming each, when a build in the
   worktree would read a file above it that no diff shows: a `Directory.Build.*`, `Directory.Solution.*`,
   `Directory.Packages.props`, `global.json`, `pnpm-workspace.yaml`, `nuget.config`, `.editorconfig`, `.globalconfig`
