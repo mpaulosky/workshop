@@ -939,6 +939,64 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Message.Should().Be(NotAsInitMadeIt(named!));
 	}
 
+	// Under objects/ the second look goes by the names a fetch gives: a folder of two hex digits holding files of 38 or
+	// 62, and a pack's three files. A name that's only close to one of those is refused, a folder that isn't hex as
+	// itself.
+	[Theory]
+	[InlineData("objects/zz/" + KeptObject, "objects/zz")]
+	[InlineData("objects/abc/" + KeptObject, "objects/abc")]
+	[InlineData("objects/ab/0123456789abcdef0123456789abcdef01234", "objects/ab/0123456789abcdef0123456789abcdef01234")]
+	[InlineData("objects/ab/0123456789abcdef0123456789abcdef01234z", "objects/ab/0123456789abcdef0123456789abcdef01234z")]
+	[InlineData("objects/pack/pack-0123abcd.keep", "objects/pack/pack-0123abcd.keep")]
+	[InlineData("objects/pack/pack-.pack", "objects/pack/pack-.pack")]
+	[InlineData("objects/pack/pack-xyz.pack", "objects/pack/pack-xyz.pack")]
+	[InlineData("objects/pack/tmp-0123abcd.pack", "objects/pack/tmp-0123abcd.pack")]
+	public async Task ReadAsync_NameNoFetchedObjectHasAfterTheLsTree_IsRefused(string entry, string named)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(entry);
+		ArgumentNullException.ThrowIfNull(named);
+		string main = await BranchWithAProtectedChangeAsync();
+		PlantingGit git = new("ls-tree", folder => Plant(In(folder, entry), "planted\n"));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		git.Folder.Should().NotBeNull();
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().Be(NotAsInitMadeIt(In(git.Folder!, named)));
+	}
+
+	// A fetch that unpacks what it receives leaves loose objects, named with the 38 hex digits of a SHA-1 id or the 62
+	// of a SHA-256 one after the two of their folder. The second look takes both for the fetch's own.
+	[Theory]
+	[InlineData(KeptObject)]
+	[InlineData(KeptObject + "0123456789abcdef01234567")]
+	public async Task ReadAsync_LooseObjectTheFetchLeft_IsAccepted(string name)
+	{
+		// Arrange
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				Plant(In(FolderOf(call.Arg<IReadOnlyList<string>>())!, "objects/ab/" + name), "an object");
+				return new CommandResult(0, string.Empty, string.Empty);
+			});
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value.Should().NotBeNullOrEmpty();
+	}
+
 	// git finds a repository by looking around the folder it runs in, and runs the hooks it finds there. So each of
 	// the five commands on the checked repository names it outright and points its hooks at nothing, and the fetch
 	// starts no maintenance that would write there after it.
