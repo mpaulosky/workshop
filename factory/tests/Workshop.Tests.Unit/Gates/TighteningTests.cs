@@ -250,6 +250,12 @@ public sealed class TighteningTests
 	public static TheoryData<string?, string?, string, string[]> PermissionForms => new()
 	{
 		{
+			Workflow(["permissions: read-all"], Job("build")),
+			Workflow(["permissions:", "  contents: write"], Job("build")),
+			"loosens",
+			["workflow widens contents to write"]
+		},
+		{
 			Workflow(["permissions:", "  contents: read"], Job("build")),
 			Workflow(["permissions:", "  contents: read"], Job("build"), Job("deploy")),
 			"loosens",
