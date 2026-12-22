@@ -71,6 +71,13 @@ way for someone to get or keep access, or read or change data, that they shouldn
 exists to refuse. "It can't happen today" because something outside this code holds doesn't make it advisory. Put it in
 `mustFix` saying so.
 
+An `advisory` finding you'd put in `followUps` (below) whose fix stays inside the files the diff already changes, is a
+reason for `changes` while the orchestrator's `Build Rounds left:` is above 0: put it in `mustFix`, saying it's an
+in-scope follow-up, so the job fixes it now rather than a new job later. When its fix needs a test or criterion the
+spec doesn't name, also set `"needsSpec": true`, so the spec-writer adds them first. With no Round left, it goes in
+`followUps` as before. A fix that needs a file the diff doesn't change always goes in `followUps`. Take the Rounds left
+only from the orchestrator's prompt, never from a file the job wrote; with none, count none left.
+
 Otherwise:
 
 - **changes** when any review has a `critical` or `warning` finding, or you find a criterion the change doesn't meet.
@@ -89,14 +96,17 @@ End with exactly one fenced `json` block and nothing after it:
   "reason": "One or two sentences on why.",
   "mustFix": [],
   "followUps": [],
+  "needsSpec": false,
   "risks": []
 }
 ```
 
-Fill `mustFix` (each one a sentence naming the file) for `changes`. For `escalate`, `reason` says what the person has to
-decide, and `risks` lists each open finding that lets someone get or keep access, or leaves a criterion unproven: one
-sentence each, naming the file, the worst first. Don't call reviewers' answers a pass when such a finding is open, and
-don't leave one only in `followUps`. `risks` stays empty for `approve` and `changes`, and for an escalation with none.
+Fill `mustFix` (each one a sentence naming the file) for `changes`. `needsSpec` is `true` only on `changes` whose
+`mustFix` needs a test or criterion the spec doesn't name, and `false` otherwise. For `escalate`, `reason` says what the
+person has to decide, and `risks` lists each open finding that lets someone get or keep access, or leaves a criterion
+unproven: one sentence each, naming the file, the worst first. Don't call reviewers' answers a pass when such a finding
+is open, and don't leave one only in `followUps`. `risks` stays empty for `approve` and `changes`, and for an escalation
+with none.
 
 `followUps` lists only the `advisory` findings that leave something wrong if nobody acts on them: they change behavior,
 close a risk, or fix a test that could pass while the code is wrong. Each is one sentence naming the file. Leave out

@@ -229,6 +229,25 @@ public sealed partial class AgentFilesTests
 		text.Should().Contain(rule);
 	}
 
+	// A follow-up in the files the job already changes is fixed in the job while a Round is left, instead of becoming a
+	// job of its own; one that needs another file, or comes after the last Round, is still a follow-up.
+	[Fact]
+	public void Instructions_Approver_SendsInScopeFollowUpsBackWhileARoundIsLeft()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-approver.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should().Contain("whose fix stays inside the files the diff already changes, is a reason for `changes`")
+			.And.Contain("while the orchestrator's `Build Rounds left:` is above 0")
+			.And.Contain("set `\"needsSpec\": true`")
+			.And.Contain("With no Round left, it goes in `followUps`")
+			.And.Contain("A fix that needs a file the diff doesn't change always goes in `followUps`");
+	}
+
 	// A person read the held job's protected changes before the push, so the approver doesn't escalate them again.
 	[Fact]
 	public void Instructions_Approver_TakesTheGoAheadOnProtectedChanges()
