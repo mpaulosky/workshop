@@ -79,11 +79,13 @@ and rounds don't count toward that cap, nor send-backs for tests toward theirs. 
 (gitignored), so a new session resumes every job from its stage. The run keeps its long steps, `gate.cs` and the
 agents, in the background, so it reads the person's messages between them. A job `job.cs list` marks `stalled?` lost
 its agent before the agent reported, so the run starts its Stage's agent again for the same round, keeping its commits,
-except a manual job at Build, which waits on its person. A run with nothing to do but wait starts a background
-`sleep 600`, which calls no script, then runs `job.cs list` and step 1.4 of the skill, so it restarts stalled jobs and
-fills free slots without being asked; with no job left to work, the run ends instead. `/workshop run` drains the queue;
-`/workshop manual <n>` takes a job a person builds through the same stages (see "The manual track"); `/workshop
-<anything>` answers questions, passes feedback to an escalated job, or files a new issue.
+except a manual job at Build, which waits on its person. It does so at most twice for a job in one round: at the next
+stall the job escalates, or, at Intake, which has no move to Escalated, the run stops and tells the person. A run with
+nothing to do but wait starts a background `sleep 600`, which calls no script, then runs `job.cs list` and step 1.4 of
+the skill, so it restarts stalled jobs and fills free slots without being asked; with no job left to work, the run ends
+instead. `/workshop run` drains the queue; `/workshop manual <n>` takes a job a person builds through the same stages
+(see "The manual track"); `/workshop <anything>` answers questions, passes feedback to an escalated job, or files a new
+issue.
 
 That folder is on one machine, so the issue carries the job's timeline too. Each start (`job.cs new`, `job.cs next`) and
 each move (`job.cs move`) posts a one-line comment on the issue, once `job.json` is saved: where the job went, its round
