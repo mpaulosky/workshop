@@ -56,7 +56,7 @@ public sealed partial class AgentFilesTests
 		// Assert
 		text.Should().Contain("only its own job").And.Contain("never run a script")
 			.And.Contain("only `workshop-builder`").And.Contain("`done #<n> builder`").And.Contain("word for word")
-			.And.Contain("never take a decision");
+			.And.Contain("never take a decision").And.Contain("then stop");
 	}
 
 	// The one piece of wording that is tested: shoot.cs writes its report beside the screenshots, and a UI reviewer sent

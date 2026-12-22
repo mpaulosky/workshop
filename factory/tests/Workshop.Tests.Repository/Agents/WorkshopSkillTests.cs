@@ -1277,7 +1277,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		team.Should().Contain("`workshop-job`").And.Contain("`job-<n>`")
-			.And.Contain("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").And.Contain("one teammate per active job");
+			.And.Contain("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").And.Contain("one teammate per builder run");
 	}
 
 	// A teammate reads untrusted text, so it gets no shell and decides nothing: the lead runs every script, makes every
@@ -1294,9 +1294,40 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		team.Should().Contain("The lead runs every script and makes every move")
-			.And.Contain("Where step 4.1 spawns `workshop-builder`, the lead messages the job's teammate")
+			.And.Contain("Where step 4.1 spawns `workshop-builder`, the lead starts the job's teammate instead")
 			.And.Contain("The lead spawns every other agent itself").And.Contain("`done #<n> builder`")
 			.And.Contain("never a verdict").And.Contain("never runs a script");
+	}
+
+	// A teammate outlives nothing: it ends with its builder's answer, so no builder can run at Review or Approve and
+	// nothing it started holds the main checkout.
+	[Fact]
+	public void Body_RunTeam_ShutsEachTeammateDownAfterItsBuilderAnswers()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string team = SkillText.Between(skill, "## /workshop run --team", "## /workshop manual");
+
+		// Assert
+		team.Should().Contain("asks it to shut down at once").And.Contain("skips step 4.1's `TaskStop`")
+			.And.Contain("no teammate is left while the job is at Gate, Review or Approve");
+	}
+
+	// Whether Claude Code holds a teammate to Agent(workshop-builder) is the person's to confirm, in an environment
+	// variable no agent can set, so an unconfirmed limit fails closed.
+	[Fact]
+	public void Body_RunTeam_StopsUntilThePersonConfirmedTheTeammatesAgentLimit()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string team = SkillText.Between(skill, "## /workshop run --team", "### The checkout turn");
+
+		// Assert
+		team.Should().Contain("WORKSHOP_TEAMMATE_LIMIT_CONFIRMED").And.Contain("refused `general-purpose`");
 	}
 
 	// Teammates read untrusted text and message each other, so only the person's own words to /workshop decide a job.
