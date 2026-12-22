@@ -57,6 +57,28 @@ public sealed class ProcessCommandRunnerTests
 	}
 
 	[Fact]
+	public async Task RunAsync_Environment_SetsItBesideTheInheritedVariables()
+	{
+		// Arrange
+		ProcessCommandRunner sut = new("sh");
+		Dictionary<string, string> environment = new()
+		{
+			["WORKSHOP_TESTS_VARIABLE"] = "two words",
+			["HOME"] = "/made-up/home",
+		};
+
+		// Act
+		CommandResult result = await sut.RunAsync(
+			["-c", "printf '%s|%s|%s' \"$WORKSHOP_TESTS_VARIABLE\" \"$HOME\" \"$PATH\""],
+			environment,
+			TestContext.Current.CancellationToken);
+
+		// Assert
+		string path = Environment.GetEnvironmentVariable("PATH")!;
+		result.Should().Be(new CommandResult(0, $"two words|/made-up/home|{path}", string.Empty));
+	}
+
+	[Fact]
 	public async Task RunAsync_MissingProgram_ReturnsAFailureNamingIt()
 	{
 		// Arrange
