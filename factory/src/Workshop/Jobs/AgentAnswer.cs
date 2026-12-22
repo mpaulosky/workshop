@@ -29,6 +29,7 @@ public static partial class AgentAnswer
 	private const string Unparseable = "Answer.Unparseable";
 	private const string MissingField = "Answer.MissingField";
 	private const string MalformedFinding = "Answer.MalformedFinding";
+	private const string MalformedApproval = "Answer.MalformedApproval";
 
 	private static readonly string[] s_reviewers = ["code", "security", "ux", "ui"];
 
@@ -49,7 +50,8 @@ public static partial class AgentAnswer
 	///   The file to save, or <c>Answer.UnknownRole</c>, <c>Answer.NoJson</c>, <c>Answer.Unparseable</c>,
 	///   <c>Answer.WrongIssue</c>, <c>Answer.WrongRole</c>, <c>Answer.MissingField</c> or
 	///   <c>Answer.MalformedFinding</c>, naming the finding whose <c>instances</c> isn't a list of text or whose
-	///   <c>repeats</c> isn't an earlier Round.
+	///   <c>repeats</c> isn't an earlier Round, or <c>Answer.MalformedApproval</c>, for an approval whose
+	///   <c>needsSpec</c> isn't <c>true</c> or <c>false</c>, or is <c>true</c> on a decision other than <c>changes</c>.
 	/// </returns>
 	public static Outcome<AgentAnswerFile> Read(string answer, int issue, string role, int round)
 	{
@@ -105,6 +107,12 @@ public static partial class AgentAnswer
 			if (malformed is not null)
 			{
 				return Fail(MalformedFinding, malformed);
+			}
+
+			string? approval = role == "approver" ? CheckNeedsSpec(root) : null;
+			if (approval is not null)
+			{
+				return Fail(MalformedApproval, approval);
 			}
 		}
 		catch (JsonException exception)
@@ -253,6 +261,25 @@ public static partial class AgentAnswer
 		return Text(root, "risk") is null || Text(root, "kind") is null
 			|| !root.TryGetProperty("surfaces", out JsonElement surfaces) || surfaces.ValueKind != JsonValueKind.Array
 			? "An accepted intake needs risk, surfaces and kind."
+			: null;
+	}
+
+	// needsSpec sends an approver's changes to Spec rather than Build, so it means something only as a boolean on
+	// changes; left out, it reads as false.
+	private static string? CheckNeedsSpec(JsonElement root)
+	{
+		if (!root.TryGetProperty("needsSpec", out JsonElement needsSpec))
+		{
+			return null;
+		}
+
+		if (needsSpec.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+		{
+			return "Its needsSpec must be true or false.";
+		}
+
+		return needsSpec.ValueKind == JsonValueKind.True && Text(root, "decision") != "changes"
+			? "Its needsSpec can be true only on a changes decision."
 			: null;
 	}
 
