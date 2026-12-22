@@ -516,7 +516,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Outcome<string> outcome = await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
 
 		// Assert
 		real.Should().NotBeEmpty();
@@ -545,7 +546,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Outcome<string> outcome = await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
 
 		// Assert
 		git.Folder.Should().NotBeNull();
@@ -589,7 +591,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Outcome<string> outcome = await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
 
 		// Assert
 		git.Folder.Should().NotBeNull();
@@ -613,7 +616,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Outcome<string> outcome = await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
 
 		// Assert
 		git.Folder.Should().NotBeNull();
@@ -646,7 +650,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Outcome<string> outcome = await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
 
 		// Assert
 		git.Folder.Should().NotBeNull();
@@ -690,7 +695,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git, parent.Path);
 
 		// Act
-		Outcome<string> outcome = await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
 
 		// Assert
 		git.Folder.Should().NotBeNull();
