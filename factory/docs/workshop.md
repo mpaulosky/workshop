@@ -157,9 +157,12 @@ leaves the main checkout alone, which is other sessions', and after 3 times send
 Claude stop. It runs when a session stops, not when a subagent the session started does.
 
 A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a
-prompt asking for a compact answer. `.claude/settings.json` denies `SendMessage`, and `apply.sh` adds each deny rule
-the Workshop's settings have to a repository's, after its own. A reapply never removes one, so a rule the Workshop
-drops stays in each repository until someone removes it there.
+prompt asking for a compact answer. `/workshop run --team` still needs `SendMessage` between its lead and each job's
+teammate, so a `PreToolUse` hook (`.claude/hooks/team-message.py`) lets it reach only `job-<n>` and `team-lead`, and
+refuses any other recipient, such as an agent's id. It replaced a deny rule on `SendMessage` (#194), which left team
+mode no way to talk. `apply.sh` adds each deny rule the Workshop's settings have to a repository's, after its own,
+and removes only the ones it lists as retired (`SendMessage`), so any other rule the Workshop drops stays in each
+repository until someone removes it there.
 
 ## Models and routing
 
