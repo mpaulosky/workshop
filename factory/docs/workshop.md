@@ -759,6 +759,12 @@ Each step is one small issue and PR, in this order:
   2026-12-07, a trial that held, and 1 before that. Up to four jobs are built and reviewed side by side and merged one
   at a time. Each later one brings in `main` before its next gate, and goes back to the builder if their changes
   conflict. Change it only by a decision recorded here.
+- **A pane per job, as a trial**, decided 2026-12-21: `/workshop run --team` runs each active job as an agent-team
+  teammate (`workshop-job`) in its own tmux pane, so a person can watch one job and answer its escalation where its
+  work is. The lead keeps the queue and the merge, one job at a time; each teammate takes its job to ready to merge.
+  The panes share the main checkout, so the steps that change it (pulling `main`, the baseline, merging `main` into a
+  worktree, `gate.cs`, `clean.cs`) run only under the checkout turn (`job.cs turn`). Agent teams are experimental and
+  cost a session per job, so `/workshop run` stays the default.
 - **Everything is checked locally before a push**, decided 2026-12-06: lints, build and tests run in the gate, and the
   branch is pushed only when they pass.
 - **Test-first**, decided 2026-12-06: see "Test-first".
