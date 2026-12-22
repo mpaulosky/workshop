@@ -18,8 +18,8 @@ public sealed record LinkedIssue(int Number, long Id);
 
 /// <summary>
 ///   The Workshop's view of the repository's GitHub issues: the queue, the labels that tell people a job waits on
-///   them, the comments that say where a job went, the close of an issue whose job was rejected and the "blocked by"
-///   links that move to the issue replacing it.
+///   them, the comments that say where a job went, the close of an issue whose job was rejected, whether the issue
+///   replacing it is open and the "blocked by" links that move to that issue.
 /// </summary>
 public interface IIssueTracker
 {
@@ -76,6 +76,18 @@ public interface IIssueTracker
 	///   The milestone's number, 0 when it has none, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.
 	/// </returns>
 	Task<Outcome<int>> ReadMilestoneAsync(int issue, CancellationToken cancellationToken);
+
+	/// <summary>
+	///   Says whether <paramref name="issue" /> is an open issue. A closed issue isn't, and neither is a pull request's
+	///   number, open or not.
+	/// </summary>
+	/// <param name="issue">The issue number.</param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>
+	///   Whether it's an open issue, or <c>GitHub.Failed</c>, as for a number GitHub has no issue for, or
+	///   <c>GitHub.BadResponse</c>.
+	/// </returns>
+	Task<Outcome<bool>> IsOpenIssueAsync(int issue, CancellationToken cancellationToken);
 
 	/// <summary>
 	///   Closes the issue, with <paramref name="stateReason" /> as GitHub's reason for it.
