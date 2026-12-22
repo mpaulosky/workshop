@@ -54,16 +54,12 @@ public static class FailsIfTable
 		List<string>? rows = notes is null ? null : Rows(notes, unreadable);
 		foreach (string row in rows ?? [])
 		{
-			string[] cells = Cells(row);
-			if (IsHeaderOrSeparator(cells))
+			if (IsHeaderOrSeparator(Cells(row)))
 			{
 				continue;
 			}
 
-			if (cells.Length != 4
-				|| !int.TryParse(cells[0], NumberStyles.None, CultureInfo.InvariantCulture, out int criterion)
-				|| criterion < 1
-				|| !int.TryParse(cells[3], NumberStyles.None, CultureInfo.InvariantCulture, out int failed))
+			if (ReadRow(row) is not (int criterion, string mutation, int failed))
 			{
 				unreadable.Add(
 					new GateFailure(Code, $"build.md's Fails if table has a row the gate can't read: {Shorten(row)}."));
@@ -73,7 +69,7 @@ public static class FailsIfTable
 			recorded.Add(criterion);
 			if (failed == 0)
 			{
-				unproven.Add((criterion, cells[2]));
+				unproven.Add((criterion, mutation));
 			}
 		}
 
@@ -111,6 +107,57 @@ public static class FailsIfTable
 		ArgumentNullException.ThrowIfNull(spec);
 		SortedDictionary<int, bool>? criteria = Criteria(spec, out bool unclosed);
 		return unclosed ? null : criteria?.Count;
+	}
+
+	/// <summary>
+	///   Counts the criteria <see cref="CountCriteria" /> counts that the table under <c>## Fails if</c> proves: each has a
+	///   row <see cref="Judge" /> can read, and none whose Failed is <c>0</c>. A row for a number the spec doesn't list
+	///   doesn't count, and neither does a row it can't read.
+	/// </summary>
+	/// <param name="notes">The text of <c>build.md</c>.</param>
+	/// <param name="spec">The text of <c>spec.md</c>.</param>
+	/// <returns>
+	///   How many criteria the table proves, or <see langword="null" /> when the notes have no <c>## Fails if</c> heading
+	///   or <see cref="CountCriteria" /> can't read the spec.
+	/// </returns>
+	public static int? CountProven(string notes, string spec)
+	{
+		ArgumentNullException.ThrowIfNull(notes);
+		ArgumentNullException.ThrowIfNull(spec);
+		SortedDictionary<int, bool>? criteria = Criteria(spec, out bool unclosed);
+		List<string>? rows = Rows(notes, []);
+		if (unclosed || criteria is null || rows is null)
+		{
+			return null;
+		}
+
+		HashSet<int> recorded = [];
+		HashSet<int> caught = [];
+		foreach (string row in rows)
+		{
+			if (!IsHeaderOrSeparator(Cells(row)) && ReadRow(row) is (int criterion, _, int failed))
+			{
+				recorded.Add(criterion);
+				if (failed == 0)
+				{
+					caught.Add(criterion);
+				}
+			}
+		}
+
+		return criteria.Keys.Count(criterion => recorded.Contains(criterion) && !caught.Contains(criterion));
+	}
+
+	// A row's criterion, mutation and Failed count, or null when the gate can't read it.
+	private static (int Criterion, string Mutation, int Failed)? ReadRow(string row)
+	{
+		string[] cells = Cells(row);
+		return cells.Length == 4
+			&& int.TryParse(cells[0], NumberStyles.None, CultureInfo.InvariantCulture, out int criterion)
+			&& criterion >= 1
+			&& int.TryParse(cells[3], NumberStyles.None, CultureInfo.InvariantCulture, out int failed)
+				? (criterion, cells[2], failed)
+				: null;
 	}
 
 	// The failure for the criteria the spec doesn't mark unproven that the table leaves out, or the table itself. A spec
