@@ -13,8 +13,10 @@
   ``Workshop: <from> → <to>, Round <n>: `<note>`.`` for a move, with `at <7 characters of the head>` after `<to>` on a
   go-ahead, `(conflict, Round kept)` on a conflict move and `(tests, Round kept)` on a send-back for tests. The note is
   in a code span, so an `@` or `#` in it neither pings nor links, with a longer fence when it holds backticks. Its
-  control characters, line and paragraph separators and format characters become spaces, and a note blank after that
-  counts as none. A refused move comments nothing. A
+  control characters, line and paragraph separators, format characters, variation selectors, unassigned code points
+  and the other invisible code points (the combining grapheme joiner, the Khmer inherent vowels, the Mongolian free
+  variation selectors and the Hangul fillers) become spaces, and a note blank after that counts as none. A refused
+  move comments nothing. A
   comment that fails is only a warning: `Pipeline.CommentWarning` holds it, `JobCli` prints it on stderr
   (`Job <issue> is at <stage>, but its issue wasn't commented: <code>: <message>`) and still exits 0, and it isn't
   retried. The moves to Merged that `merge` and `sync` make comment `Workshop: <from> → Merged, Round <n>: PR #<pr>.`
