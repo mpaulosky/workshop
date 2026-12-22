@@ -56,6 +56,10 @@
 				}
 			]
 		},
+		"specReview": {
+			"model": "sonnet",
+			"alternate": "opus"
+		},
 		"builder": {
 			"low": "opus",
 			"medium": "opus",

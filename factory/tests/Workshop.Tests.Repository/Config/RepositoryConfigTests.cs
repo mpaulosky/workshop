@@ -199,6 +199,26 @@ public sealed class RepositoryConfigTests
 			[new SpecOverride("test-fix", "low", "sonnet"), new SpecOverride("refactor", "low", "sonnet")]));
 	}
 
+	// Without the key the engine's own default would route the review the same way, so the file is read for it too: a
+	// person changes the models where they're written.
+	[Theory]
+	[InlineData("factory/config.json")]
+	[InlineData("seed/factory/config.json")]
+	public void Load_TheRepositorysAndTheSeedsConfig_NameTheSpecReviewModels(string file)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), file);
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+		using JsonDocument config = JsonDocument.Parse(File.ReadAllText(path));
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		config.RootElement.GetProperty("routing").TryGetProperty("specReview", out _).Should().BeTrue();
+		outcome.Value!.Routing.SpecReview.Should().Be(new SpecReviewRouting("sonnet", "opus"));
+	}
+
 	// apply.sh and doctor.cs split a row of factory/labels.tsv on tabs, so a row written with spaces names no label, and
 	// /workshop retro's `needs-triage` would be refused where the label is missing.
 	[Fact]

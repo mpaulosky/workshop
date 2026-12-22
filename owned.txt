@@ -41,6 +41,7 @@ factory/labels.tsv
 .claude/agents/workshop-researcher.md
 .claude/agents/workshop-reviewer-code.md
 .claude/agents/workshop-reviewer-security.md
+.claude/agents/workshop-reviewer-spec.md
 .claude/agents/workshop-reviewer-ui.md
 .claude/agents/workshop-reviewer-ux.md
 .claude/agents/workshop-spec-writer.md
