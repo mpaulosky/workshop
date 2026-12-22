@@ -175,7 +175,8 @@ public sealed class JobCli(
 		return Lines(jobs.Select(job =>
 		{
 			string stage = stalls?.IsStalled(job) == true ? $"{job.Stage} stalled?" : job.Stage.ToString();
-			return string.Create(CultureInfo.InvariantCulture, $"{job.Issue}\t{stage}\t{job.Round}\t{job.Track}\t{job.Title}");
+			return string.Create(
+				CultureInfo.InvariantCulture, $"{job.Issue}\t{stage}\t{job.Round}\t{job.Track}\t{job.Title}");
 		}));
 	}
 

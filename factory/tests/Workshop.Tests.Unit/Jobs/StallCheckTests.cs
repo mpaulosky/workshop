@@ -144,7 +144,9 @@ public sealed class StallCheckTests : IDisposable
 				Issue, JobStage.Build, [(JobStage.Intake, JobStage.Spec, 600), (JobStage.Spec, JobStage.Build, 598)]),
 			JobStage.Spec => Save(Issue, JobStage.Spec, [(JobStage.Intake, JobStage.Spec, 600)]),
 			JobStage.Intake => Save(
-				Issue, JobStage.Intake, [(JobStage.Intake, JobStage.NeedsInfo, 600), (JobStage.NeedsInfo, JobStage.Intake, 500)]),
+				Issue,
+				JobStage.Intake,
+				[(JobStage.Intake, JobStage.NeedsInfo, 600), (JobStage.NeedsInfo, JobStage.Intake, 500)]),
 			_ => Save(Issue, JobStage.Intake, []),
 		};
 		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
@@ -177,7 +179,8 @@ public sealed class StallCheckTests : IDisposable
 	public void IsStalled_FileWrittenWithinTheLimit_CountsOutsideGitOnly(string where, bool expected)
 	{
 		// Arrange
-		Job job = Save(Issue, JobStage.Build, [(JobStage.Intake, JobStage.Spec, 600), (JobStage.Spec, JobStage.Build, 598)]);
+		Job job = Save(
+			Issue, JobStage.Build, [(JobStage.Intake, JobStage.Spec, 600), (JobStage.Spec, JobStage.Build, 598)]);
 		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
 		WriteInWorktree(Path.Combine(".git", "HEAD"), s_old);
 		DateTimeOffset recent = FixedTime.Noon.AddMinutes(-1);
@@ -333,7 +336,8 @@ public sealed class StallCheckTests : IDisposable
 
 	private StallCheck Check()
 	{
-		return new StallCheck(Folders, new StallSettings(MarginPercent: 20, FloorMinutes: 5), new FixedTime(FixedTime.Noon));
+		return new StallCheck(
+			Folders, new StallSettings(MarginPercent: 20, FloorMinutes: 5), new FixedTime(FixedTime.Noon));
 	}
 
 	// Saves a job with the given moves, each the given minutes before noon, and ages every file of its folder.
