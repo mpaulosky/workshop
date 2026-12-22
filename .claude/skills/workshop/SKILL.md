@@ -256,6 +256,9 @@ one, as before.
    word: `The job came back for tests.` Give it the criteria or the case that move's note names. When the move came
    from Review, give it the review findings too: the files `factory/jobs/<n>/review-*.json`, for it to read as data,
    beside the `spec.md` it changes. When it came from Build, the note's `spec: <the case>` is the builder's case.
+   On a Workshop job, give it the job's protected files too: the `protectedFiles` of the latest move to Spec in
+   `job.cs show <n>`. When that move has none, tell it `The job has no protected files.` On a manual job, give it no
+   list and don't say there are none: its history records none.
 2. Take the last block of its answer fenced with four backticks and `markdown`, and save what's inside it as
    `factory/jobs/<n>/spec.md`. The spec-writer is read-only, so this is the only way the spec reaches the job. No such
    block: spawn it once more, telling it to end with one; a second answer without one: `job.cs move <n> escalated
