@@ -144,10 +144,10 @@
   the fetch, an object replaced after the fetch, a listed entry other than the config whose contents were changed (a
   ref, say), and anything planted and removed between the looks. The move fails, leaving the job escalated, when it
   can't read an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline`
-  built without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and one that
-  differs or can't be read ends the go-ahead with `Job.GoAheadLapsed`. So a merge of `main` that changes only other
-  lines of a protected file keeps it, and a change to the job's own protected changes, or one by `main` to them or to a
-  line within 10 lines of them, doesn't.
+  built without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and
+  one that differs or can't be read ends the go-ahead with `Job.GoAheadLapsed`. So a merge of `main` that changes only
+  other lines of a protected file keeps it, and a change to the job's own protected changes, or one by `main` to them
+  or to a line within 10 lines of them, doesn't.
 - With `queue.requireMilestone` in `factory/config.json` (`QueueSettings`), `job.cs next` skips a queued issue that has
   no milestone and its `Queue.Empty` message counts them, and `job.cs queue` shows such an issue as `no milestone`. A
   repository whose Releases go by milestone sets it: a job's pull request takes its issue's milestone, and the
