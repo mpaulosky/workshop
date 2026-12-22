@@ -65,7 +65,8 @@ jobs:
     timeout-minutes: 10
     environment: triage
     # issues: the proposal's comment and the needs-triage label, and it also reads the open issues and their blockers.
-    # Their authors' permissions need no grant, as in the author job.
+    # The listing of the repository's collaborators, which says whose issues to list, needs no further grant: a
+    # token with these two reads it.
     # contents: the checkout Claude reads.
     permissions:
       issues: write
@@ -100,14 +101,14 @@ jobs:
       # Claude sees only the new issue, so this step lists the others for it: each open issue's number, title, labels
       # and open blockers, and the files its body says it changes, which is how two issues turn out to change the
       # same file. It runs once .git is gone, writes into the checkout Claude reads, and only reads from GitHub.
-      # Anyone can write an issue, so it lists only the ones whose authors have admin or write permission, as the
-      # author job asks of the new issue's: nothing of anyone else's issue reaches Claude, its title included. Of a
-      # listed body it takes only the code spans under a level-2 heading that names Files or Change, since a body
-      # names other files for other reasons, or every code span of a body with no such heading. Of those only the
-      # files of this checkout get through, and of a title one line. A listing that fails leaves a note in the
-      # list's place, and triage goes on. It checks at most 100 distinct authors, one call each, and past that
-      # leaves the note without asking about any: issues opened from many accounts can't use up the token's rate
-      # limit or the job's time.
+      # Anyone can write an issue, so it lists only the ones whose authors have admin or write permission, the
+      # access the author job asks of the new issue's: nothing of anyone else's issue reaches Claude, its title
+      # included. It reads who has that access from the repository's collaborators, in one paginated call however
+      # many accounts opened issues, so issues opened from many accounts cost no more calls and can't keep the
+      # list from being written. Of a listed body it takes only the code spans under a level-2 heading that names
+      # Files or Change, since a body names other files for other reasons, or every code span of a body with no
+      # such heading. Of those only the files of this checkout get through, and of a title one line. A listing
+      # that fails, of the issues or of the collaborators, leaves a note in the list's place, and triage goes on.
       - name: List the open issues
         id: open-issues
         if: steps.key.outputs.set == 'true'
@@ -127,39 +128,20 @@ jobs:
             --json number,title,labels,body,blockedBy,author)"; then
             unread "gh failed"
           fi
-          # The other issues' authors, each once and escaped for the path, as the author job escapes its own. An
-          # issue with no author's login has none to ask about, and isn't listed.
-          if ! authors="$(jq -r --arg issue "$ISSUE" '
-            if type == "array" then . else error("not a list") end
-            | map(select((.number | tostring) != $issue) | .author.login | strings | @uri)
-            | unique[]
-          ' <<<"$issues")"; then
-            unread "GitHub's answer wasn't the JSON expected"
+          # The accounts with write access, one login a line: every page of the repository's collaborators, in one
+          # call whoever opened the issues. An entry's own flags decide: push is true for the write, maintain and
+          # admin roles, and false for triage and read. gh runs the filter on each page, and fails when a page's
+          # request or the filter does, so an answer that isn't a list, or an entry without a login or either
+          # flag, leaves the note as a failed call does: no issue is listed on a listing that wasn't read whole.
+          if ! writers="$(gh api --paginate "repos/$REPOSITORY/collaborators?per_page=100" --jq '
+            def flag: if type == "boolean" then . else error("not a flag") end;
+            if type == "array" then .[] else error("not a list") end
+            | if (.login | type) == "string" then . else error("no login") end
+            | select(.permissions | [(.push | flag), (.admin | flag)] | any)
+            | .login
+          ')"; then
+            unread "gh failed"
           fi
-          # Each author costs one call, so past 100 of them none is asked about. grep counts the lines that hold a
-          # login, and exits 1 when there's none.
-          count="$(grep -c . <<<"$authors" || true)"
-          if ((count > 100)); then
-            unread "more than 100 authors to check"
-          fi
-          # Only admin and write count. An account GitHub doesn't know as a user is a 404, which reads as no
-          # permission, and so does any answer but those two. Any other failure leaves the note: no issue is listed
-          # on a permission that wasn't read.
-          writers=""
-          while IFS= read -r author; do
-            if [[ -z "$author" ]]; then
-              continue
-            fi
-            if ! permission="$(gh api "repos/$REPOSITORY/collaborators/$author/permission" --jq .permission 2>&1)"; then
-              if [[ "$permission" != *"(HTTP 404)"* ]]; then
-                unread "gh failed"
-              fi
-              permission=none
-            fi
-            if [[ "$permission" == admin || "$permission" == write ]]; then
-              writers+="$author"$'\n'
-            fi
-          done <<<"$authors"
           # jq fails on an answer of any other shape. It writes one record a line: T, a line of the list as it
           # stands; P, a code span of the body, which may be a path; E, the end of an issue. blockedBy holds the
           # closed blockers too, so only the open ones are kept. A body's sections start at its level-2 headings,
@@ -185,7 +167,7 @@ jobs:
             if type == "array" then . else error("not a list") end
             | ($writers | split("\n") | map(select(length > 0))) as $trusted
             | map(select((.number | number | tostring) != $issue))
-            | map(select(.author.login | if type == "string" then @uri | IN($trusted[]) else false end))
+            | map(select(.author.login | if type == "string" then IN($trusted[]) else false end))
             | sort_by(.number)[]
             | (.labels | map(.name | line) | sort | listed) as $labels
             | (.blockedBy.nodes | map(select(.state == "OPEN") | .number | number) | sort | map("#\(.)") | listed)

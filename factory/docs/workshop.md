@@ -716,14 +716,13 @@ Of the other open issues it reads only what a step writes into the checkout befo
 `open-issues.md`, which lists the number, title, labels and open blockers of every other open issue whose author has
 `admin` or `write` permission on the repository, and the files in this repository named in the code spans under its
 body's level-2 headings that name Files or Change, or in its whole body when it has no such heading, and none of its
-body's other text. An issue by anyone else is left out whole, its title included: the step reads each author's
-permission as the first job reads the new issue's author's. For each listed issue that names a file the new issue also
-names, Claude proposes a "blocked by" link or a split, listing the shared files. When a listed issue looks like a
-duplicate of the new one, by a near-identical title or by the same files for the same purpose, the proposal says so
-first, names it and decides `needs-triage`, so a person decides which one stays. When the open issues or an author's
-permission can't be read, the file says so, triage goes on, and the proposal says it checked no other open issue. The
-step checks at most 100 distinct authors: with more, it makes no permission call, and the file says the open issues
-couldn't be read.
+body's other text. An issue by anyone else is left out whole, its title included: the step reads the
+repository's collaborators in one paginated call, however many authors there are, and lists only the issues of those
+with `admin` or `write` permission. For each listed issue that names a file the new issue also names, Claude proposes a
+"blocked by" link or a split, listing the shared files. When a listed issue looks like a duplicate of the new one, by
+a near-identical title or by the same files for the same purpose, the proposal says so first, names it and decides
+`needs-triage`, so a person decides which one stays. When the open issues or the collaborators can't be read, the file
+says so, triage goes on, and the proposal says it checked no other open issue.
 
 The workflow's own steps do the writing, with a token that has `issues: write` and `contents: read` and nothing else:
 
