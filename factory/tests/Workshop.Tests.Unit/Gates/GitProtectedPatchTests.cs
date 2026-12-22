@@ -9,6 +9,7 @@
 
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Text;
 
 using Workshop.Gates;
@@ -56,6 +57,29 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Assert
 		before.Should().NotBeEmpty();
 		after.Value.Should().Be(before);
+	}
+
+	// The merge base of main and a branch that merged it lies in main's history, so the checked repository holds that
+	// history too: the read after the merge gives an id, the one from before it, and not the same failure twice.
+	[Fact]
+	public async Task ReadAsync_AfterACleanMergeOfMain_ReadsTheSameIdFromMainsHistory()
+	{
+		// Arrange
+		string firstMain = await BranchWithAProtectedChangeAsync();
+		Outcome<string> before = await ReadAsync(firstMain, "HEAD");
+		await GitAsync("checkout", "-q", "main");
+		await CommitAsync("main moves on", ("src/Other.cs", "class Other {}\n"));
+		await GitAsync("checkout", "-q", "feature/1-ci");
+		await GitAsync("merge", "-q", "--no-edit", "main");
+		string mergedMain = await CommitOfAsync("main");
+
+		// Act
+		Outcome<string> after = await ReadAsync(mergedMain, "HEAD");
+
+		// Assert
+		before.ErrorCode.Should().BeNull(before.Message);
+		after.ErrorCode.Should().BeNull(after.Message);
+		after.Value.Should().NotBeNullOrEmpty().And.Be(before.Value);
 	}
 
 	// main changing other lines of a protected file leaves the job's own changes as the person read them, so the
@@ -164,6 +188,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 				new CommandResult(0, $"100755 blob abcd\t{Script}\n", string.Empty));
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, Path.Combine(Tree, "no-grafts") + "\n", string.Empty));
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("init") || args.Contains("fetch")),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, string.Empty, string.Empty));
 		GitProtectedPatch sut = new(git);
 		string before = (await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken)).Value!;
 
@@ -292,9 +320,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// A shallow file cuts the parents off a commit. Cutting them off the branch's commit that puts main's old line
 	// back would leave main's older commit as the merge base, which holds that line, so the diff would show only the
-	// approved hunk. The shallow file isn't read.
+	// approved hunk. The worktree's git still reads its shallow file when it answers the fetch, and the checked
+	// repository takes no head whose history is cut, so the read fails.
 	[Fact]
-	public async Task ReadAsync_ShallowFileCuttingABranchCommitsParents_KeepsTheIdOfTheRealCommits()
+	public async Task ReadAsync_ShallowFileCuttingABranchCommitsParents_IsRefused()
 	{
 		// Arrange
 		List<string> olds = NumberedLines();
@@ -324,11 +353,293 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Assert
 		approved.Should().NotBeEmpty();
 		honest.Should().NotBeEmpty().And.NotBe(approved);
-		after.Value.Should().Be(honest);
+		after.ErrorCode.Should().Be("Gate.GitFailed");
+		after.Value.Should().BeNull();
+	}
+
+	// git rehashes a commit named on the command line, but not one it only reaches on the way to a merge base. So a
+	// commit under main, rewritten in the worktree's .git under its own id with the branch's unapproved commit as a
+	// second parent, would move the merge base past that commit and leave only the approved hunk in the diff. The
+	// objects are fetched into a repository of the read's own first, which rehashes each, and the fetch fails.
+	[Fact]
+	public async Task ReadAsync_ObjectOfMainsParentRewrittenWithAnotherParent_IsRefused()
+	{
+		// Arrange
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("main0", (Script, Text(NumberedLines())));
+		string main0 = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
+		List<string> jobs = NumberedLines();
+		jobs[0] = "a line nobody approved";
+		await CommitAsync("U", (Script, Text(jobs)));
+		string unapproved = await CommitOfAsync("HEAD");
+		jobs[Changed - 1] = "the job's line";
+		await CommitAsync("A", (Script, Text(jobs)));
+		await GitAsync("checkout", "-q", "main");
+		await CommitAsync("M", ("src/Other.cs", "class Other {}\n"));
+		string rewritten = await CommitOfAsync("main");
+		await CommitAsync("M2", ("src/Other.cs", "class Other { }\n"));
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "feature/1-ci");
+		string honest = (await ReadScriptAsync(main)).Value!;
+		string approved = (await ReadScriptAsync(unapproved)).Value!;
+		ScratchGit git = new();
+		CommandResult commit =
+			await git.RunAsync(["-C", Tree, "cat-file", "commit", rewritten], TestContext.Current.CancellationToken);
+		commit.ExitCode.Should().Be(0, commit.Error);
+		string forgedText = commit.Output.Replace(
+			$"parent {main0}\n", $"parent {main0}\nparent {unapproved}\n", StringComparison.Ordinal);
+		forgedText.Should().NotBe(commit.Output);
+		CommandResult written = await git.RunAsync(
+			["-C", Tree, "hash-object", "-t", "commit", "-w", "--stdin"], forgedText, TestContext.Current.CancellationToken);
+		written.ExitCode.Should().Be(0, written.Error);
+		string forgedFile = LooseObject(written.Output.Trim());
+		string rewrittenFile = LooseObject(rewritten);
+		File.SetAttributes(rewrittenFile, FileAttributes.Normal);
+		File.Delete(rewrittenFile);
+		File.Copy(forgedFile, rewrittenFile);
+
+		// Act
+		Outcome<string> after = await ReadScriptAsync(main);
+
+		// Assert
+		honest.Should().NotBeEmpty();
+		approved.Should().NotBeEmpty().And.NotBe(honest);
+		after.Value.Should().BeNull("the id a person approved is {0}, and the honest one {1}", approved, honest);
+		after.ErrorCode.Should().Be("Gate.GitFailed");
+	}
+
+	// The diffs and the ls-tree run in a bare repository of the read's own, outside the worktree, and every object in
+	// it came through a fetch that checks each against its id. A real repository can't tell a checked fetch from an
+	// unchecked one, so the commands themselves are read.
+	[Fact]
+	public async Task ReadAsync_ProtectedPatch_IsReadFromAFsckCheckedBareRepositoryOutsideTheWorktree()
+	{
+		// Arrange
+		const string Main = "0123456789abcdef0123456789abcdef01234567";
+		const string Head = "feature/1-ci";
+		using TempDirectory parent = new();
+		IInputCommandRunner git = AnsweringGit();
+		GitProtectedPatch sut = new(git, parent.Path);
+
+		// Act
+		Outcome<string> outcome = await sut.ReadAsync(Tree, Main, Head, [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().NotBeEmpty();
+		List<List<string>> commands = CommandsOf(git);
+		string folder = CheckedFolderOf(commands);
+		Path.GetDirectoryName(folder).Should().Be(parent.Path);
+		Path.GetRelativePath(Tree, folder).Should().StartWith("..");
+		List<List<string>> fetches = [.. commands.Where(args => args.Contains("fetch"))];
+		fetches.Should().NotBeEmpty();
+		foreach (List<string> fetch in fetches)
+		{
+			// git asks fetch.fsckObjects first and transfer.fsckObjects only when it's unset, so a person's own
+			// fetch.fsckObjects=false would turn the check off unless the command line, which wins, sets it too.
+			foreach (string setting in (string[])["transfer.fsckObjects=true", "fetch.fsckObjects=true"])
+			{
+				int option = fetch.IndexOf(setting);
+				option.Should().BePositive($"the fetch sets {setting}");
+				fetch[option - 1].Should().Be("-c");
+				option.Should().BeLessThan(fetch.IndexOf("fetch"));
+			}
+
+			fetch.Should().NotContain(arg => arg.EndsWith("fsckObjects=false", StringComparison.OrdinalIgnoreCase));
+			FolderOf(fetch).Should().Be(folder);
+			fetch.Skip(fetch.IndexOf("fetch")).Should().Contain(Tree);
+		}
+
+		fetches.SelectMany(fetch => fetch).Should()
+			.Contain(arg => arg.StartsWith(Main + ":", StringComparison.Ordinal))
+			.And.Contain(arg => arg.StartsWith(Head + ":", StringComparison.Ordinal));
+		List<List<string>> reads = [.. commands.Where(args => args.Contains("diff") || args.Contains("ls-tree"))];
+		reads.Should().HaveCount(3).And.OnlyContain(args => FolderOf(args) == folder);
+		reads.Should().NotContain(args => args.Contains(Tree));
+	}
+
+	// The reads take a while, and the grafts file was looked for before them: one written meanwhile is found by the
+	// second look, after the last of git's reads.
+	[Fact]
+	public async Task ReadAsync_GraftsFileWrittenDuringTheReads_IsRefused()
+	{
+		// Arrange
+		string grafts = Path.Combine(Tree, "grafts-written-later");
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, grafts + "\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				File.WriteAllText(grafts, "a commit and the parent it never had\n");
+				return new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty);
+			});
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Message.Should().Contain(grafts);
+	}
+
+	// A fetch that fails left objects out, or brought one that isn't what its id says: nothing is read after it.
+	[Fact]
+	public async Task ReadAsync_FetchFails_FailsWithGitsErrorAndReadsNothing()
+	{
+		// Arrange
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(128, string.Empty, "fatal: bad object\n"));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Message.Should().Be("fatal: bad object");
+		await git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>());
+	}
+
+	// With no repository in the folder, git would look for one above it, so nothing is fetched after an init that fails.
+	[Fact]
+	public async Task ReadAsync_InitFails_FailsWithGitsErrorAndFetchesNothing()
+	{
+		// Arrange
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("init")), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, string.Empty, "fatal: cannot mkdir\n"));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Message.Should().Be("fatal: cannot mkdir");
+		await git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch") || args.Contains("diff")),
+			Arg.Any<CancellationToken>());
+	}
+
+	// The checked repository is the read's own: none is left behind, whether the read gave an id or failed.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(128)]
+	public async Task ReadAsync_AfterTheRead_RemovesTheCheckedRepository(int fetchExitCode)
+	{
+		// Arrange
+		using TempDirectory parent = new();
+		bool existed = false;
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				existed = Directory.Exists(FolderOf(call.Arg<IReadOnlyList<string>>()));
+				return new CommandResult(fetchExitCode, string.Empty, "fatal: bad object\n");
+			});
+		GitProtectedPatch sut = new(git, parent.Path);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		(outcome.ErrorCode is null).Should().Be(fetchExitCode == 0);
+		existed.Should().BeTrue();
+		Directory.EnumerateFileSystemEntries(parent.Path).Should().BeEmpty();
+	}
+
+	// The folder is removed as well as it can be: one that can't be (a file another process holds, a folder made
+	// read-only) is left behind, and the read still answers what it read, never the cleanup's exception.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(128)]
+	[UnsupportedOSPlatform("windows")]
+	public async Task ReadAsync_CheckedRepositoryThatCantBeRemoved_KeepsTheReadsOutcome(int fetchExitCode)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		using TempDirectory parent = new();
+		string? locked = null;
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				// A file can't be deleted from a folder its user may not write.
+				locked = Path.Combine(FolderOf(call.Arg<IReadOnlyList<string>>())!, "locked");
+				Directory.CreateDirectory(locked);
+				File.WriteAllText(Path.Combine(locked, "object"), "kept");
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+				return new CommandResult(fetchExitCode, string.Empty, "fatal: bad object\n");
+			});
+		GitProtectedPatch sut = new(git, parent.Path);
+
+		try
+		{
+			// Act
+			Outcome<string> outcome =
+				await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+			// Assert
+			File.Exists(Path.Combine(locked!, "object")).Should().BeTrue("the test's folder can't be removed");
+			if (fetchExitCode == 0)
+			{
+				outcome.ErrorCode.Should().BeNull();
+				outcome.Value.Should().NotBeEmpty();
+			}
+			else
+			{
+				outcome.ErrorCode.Should().Be("Gate.GitFailed");
+				outcome.Message.Should().Be("fatal: bad object");
+			}
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (locked is not null)
+			{
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
+	}
+
+	// The system's temporary folder is shared, so the checked repository's folder is one only its user can open, as
+	// the baseline's is.
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task ReadAsync_CheckedRepositorysFolder_OnlyItsUserCanOpen()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		using TempDirectory parent = new();
+		UnixFileMode? mode = null;
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				mode = File.GetUnixFileMode(FolderOf(call.Arg<IReadOnlyList<string>>())!);
+				return new CommandResult(0, string.Empty, string.Empty);
+			});
+		GitProtectedPatch sut = new(git, parent.Path);
+
+		// Act
+		await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		mode.Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 	}
 
 	// The modes are read from the head's tree, which the worktree's .git could swap as well: every command that reads
-	// git's objects starts with the same options, the diffs and the ls-tree.
+	// git's objects starts with the same options, the fetch that fills the checked repository, the diffs and the
+	// ls-tree.
 	[Fact]
 	public async Task ReadAsync_EveryCommandReadingGitsObjects_ReadsThemAsStored()
 	{
@@ -349,6 +660,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		await git.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree") && args.Take(5).SequenceEqual(asStored)),
 			Arg.Any<CancellationToken>());
+		CommandsOf(git).Where(args => args.Contains("fetch")).Should().NotBeEmpty()
+			.And.OnlyContain(args => args.Take(5).SequenceEqual(asStored));
 	}
 
 	// An attribute, which the worktree's .git can set too, can mark a protected file binary, and a binary diff holds
@@ -445,7 +758,32 @@ public sealed class GitProtectedPatchTests : IDisposable
 			.Returns(new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty));
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, Path.Combine(Tree, "no-grafts") + "\n", string.Empty));
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("init") || args.Contains("fetch")),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, string.Empty, string.Empty));
 		return git;
+	}
+
+	// The arguments of each command a scripted git was given, in the order it got them.
+	private static List<List<string>> CommandsOf(IInputCommandRunner git)
+	{
+		return [.. git.ReceivedCalls().Select(call => ((IReadOnlyList<string>)call.GetArguments()[0]!).ToList())];
+	}
+
+	// The folder a command runs in: the one after its -C, or none.
+	private static string? FolderOf(IReadOnlyList<string> args)
+	{
+		int option = args.ToList().IndexOf("-C");
+		return option < 0 ? null : args[option + 1];
+	}
+
+	// The folder of the bare repository the read made: the one its init names, as its path or after -C.
+	private static string CheckedFolderOf(List<List<string>> commands)
+	{
+		List<string> init = commands.Should().ContainSingle(args => args.Contains("init")).Subject;
+		init.Should().Contain("--bare");
+		return FolderOf(init) ?? init[^1];
 	}
 
 	private Task<Outcome<string>> ReadAsync(string main, string head)
@@ -573,6 +911,12 @@ public sealed class GitProtectedPatchTests : IDisposable
 			.RunAsync(["-C", Tree, "rev-parse", "--verify", $"{revision}^{{commit}}"], TestContext.Current.CancellationToken);
 		result.ExitCode.Should().Be(0, result.Error);
 		return result.Output.Trim();
+	}
+
+	// The file that holds a loose object in the scratch repository's .git.
+	private string LooseObject(string id)
+	{
+		return Path.Combine(Tree, ".git", "objects", id[..2], id[2..]);
 	}
 
 	private static string Text(List<string> lines)
