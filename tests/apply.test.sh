@@ -1071,33 +1071,39 @@ equals "the Workshop's settings no longer deny SendMessage" 0 \
 	"$(jq '[.permissions.deny[] | select(. == "SendMessage")] | length' "$source_dir/.claude/settings.json")"
 team_hook="$source_dir/.claude/hooks/team-message.py"
 # shellcheck disable=SC2016 # the command as the settings hold it
-equals "the Workshop's settings run the team-message hook before SendMessage" \
-	'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/team-message.py"' \
+equals "the Workshop's settings run the team-message hook before SendMessage, refusing when it can't run" \
+	'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/team-message.py" || exit 2' \
 	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "SendMessage") | .hooks[].command' "$source_dir/.claude/settings.json")"
 equals "a reapply copies the team-message hook" yes \
 	"$(grep -qx '.claude/hooks/team-message.py' "$source_dir/owned.txt" && echo yes || echo no)"
-# The hook's exit code for a SendMessage to a recipient: 2 refuses it, 0 lets it through.
-team_code() {
+# The hook's exit code for an event read on stdin: 2 refuses it, 0 lets it through.
+team_event_code() {
 	local code=0
-	jq -n --arg to "$1" '{tool_name: "SendMessage", tool_input: {to: $to, summary: "s", message: "m"}}' |
-		python3 -I "$team_hook" >/dev/null 2>&1 || code=$?
+	printf '%s' "$1" | python3 -I "$team_hook" >/dev/null 2>&1 || code=$?
 	printf '%s' "$code"
 }
+# The exit code for a SendMessage to a recipient, from the lead, or from the agent a second argument names.
+team_code() {
+	team_event_code "$(jq -nc --arg to "$1" --arg agent "${2:-}" '{tool_name: "SendMessage",
+		tool_input: {to: $to, summary: "s", message: "m"}} + (if $agent == "" then {} else {agent_type: $agent} end)')"
+}
 for to in job-1 job-42 job-1234 team-lead; do
-	equals "lets SendMessage reach $to" 0 "$(team_code "$to")"
+	equals "lets the lead's SendMessage reach $to" 0 "$(team_code "$to")"
 done
-for to in a9640e36147c42b24 workshop-reviewer-code "#42 builder" job- job-x job-42x " job-42" JOB-42 lead team-lead2 \
-	"*" ""; do
+for to in a9640e36147c42b24 workshop-reviewer-code "#42 builder" job- job-0 job-x job-42x " job-42" JOB-42 lead \
+	team-lead2 "*" ""; do
 	equals "refuses SendMessage to '$to'" 2 "$(team_code "$to")"
 done
-equals "refuses SendMessage with no recipient" 2 "$(jq -n '{tool_name: "SendMessage", tool_input: {message: "m"}}' |
-	python3 -I "$team_hook" >/dev/null 2>&1 && echo 0 || echo $?)"
+equals "lets a teammate's SendMessage reach the lead" 0 "$(team_code team-lead workshop-job)"
+equals "refuses a teammate's SendMessage to another job" 2 "$(team_code job-6 workshop-job)"
+equals "refuses a SendMessage to a job from an agent named by id" 2 \
+	"$(team_event_code '{"tool_name": "SendMessage", "tool_input": {"to": "job-6"}, "agent_id": "a1b2"}')"
+equals "refuses SendMessage with no recipient" 2 "$(team_event_code '{"tool_name": "SendMessage", "tool_input": {}}')"
 equals "refuses SendMessage with a recipient that isn't text" 2 \
-	"$(jq -n '{tool_name: "SendMessage", tool_input: {to: ["job-1"]}}' | python3 -I "$team_hook" >/dev/null 2>&1 &&
-		echo 0 || echo $?)"
-equals "refuses input it can't read" 2 "$(printf 'not json' | python3 -I "$team_hook" >/dev/null 2>&1 && echo 0 || echo $?)"
-equals "lets a tool other than SendMessage run" 0 "$(jq -n '{tool_name: "Read", tool_input: {}}' |
-	python3 -I "$team_hook" >/dev/null 2>&1 && echo 0 || echo $?)"
+	"$(team_event_code '{"tool_name": "SendMessage", "tool_input": {"to": ["job-1"]}}')"
+equals "refuses input it can't read" 2 "$(team_event_code 'not json')"
+equals "refuses input nested too deep to read" 2 "$(team_event_code "$(printf '%.0s[' {1..100000})")"
+equals "lets a tool other than SendMessage run" 0 "$(team_event_code '{"tool_name": "Read", "tool_input": {}}')"
 said="$(jq -n '{tool_name: "SendMessage", tool_input: {to: "a9640e36147c42b24"}}' | python3 -I "$team_hook" 2>&1 >/dev/null ||
 	true)"
 contains "says to start a fresh agent" "start a fresh agent" "$said"
