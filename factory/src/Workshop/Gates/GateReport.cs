@@ -53,6 +53,11 @@ namespace Workshop.Gates;
 /// <param name="ChecksFrom">
 ///   When the earlier passing run whose checks this one reused finished; left out when the checks ran.
 /// </param>
+/// <param name="Tightening">
+///   The tightening check's verdict on each of <paramref name="ProtectedChanged" />, in their order, which is advisory
+///   and decides nothing; none when no protected file changed, and <see langword="null" /> in a report written before
+///   the Gate judged it.
+/// </param>
 public sealed record GateReport(
 	int Issue,
 	string Head,
@@ -67,4 +72,5 @@ public sealed record GateReport(
 	string? Main = null,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Merge = false,
 	string? Intake = null,
-	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] DateTimeOffset? ChecksFrom = null);
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] DateTimeOffset? ChecksFrom = null,
+	IReadOnlyList<TighteningVerdict>? Tightening = null);
