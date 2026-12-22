@@ -24,8 +24,8 @@ namespace Workshop.Dashboards;
 ///   job, or one waiting on its issue's author, shows the Stage its last move left; a merged job the green Approve
 ///   steps when it reached Approve; a rejected or delivered one none. A cost that can't be read shows at every Stage.
 ///   Given a <see cref="StallCheck" />, a job it says is stalled gets an amber <c>stalled?</c> chip after the shown
-///   Stage's chips; it's asked about the job itself, not the Stage its card shows, and a <c>job.json</c> it can't read
-///   costs only that chip.
+///   Stage's chips; it's asked about the job itself, not the Stage its card shows, and a <c>job.json</c> or
+///   worktree it can't read costs only that chip.
 /// </summary>
 public static class DashboardJobs
 {
@@ -157,8 +157,8 @@ public static class DashboardJobs
 		return new DashboardJob(job, cost.Value, files, answers, approval.Value?.Risks ?? [], indicators);
 	}
 
-	// Asked about the job itself, not the Stage its card shows. A job.json the check can't read costs only the chip, so
-	// the board still loads.
+	// Asked about the job itself, not the Stage its card shows. A job.json or worktree the check can't read, as when a
+	// folder is deleted while the check walks it, costs only the chip, so the board still loads.
 	private static bool Stalled(Job job, StallCheck? stalls)
 	{
 		if (stalls is null || job.Stage is JobStage.Merged or JobStage.Rejected or JobStage.Delivered)
@@ -170,7 +170,7 @@ public static class DashboardJobs
 		{
 			return stalls.IsStalled(job);
 		}
-		catch (InvalidDataException)
+		catch (Exception exception) when (exception is InvalidDataException or IOException)
 		{
 			return false;
 		}

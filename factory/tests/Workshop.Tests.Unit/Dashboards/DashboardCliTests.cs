@@ -487,7 +487,6 @@ public sealed class DashboardCliTests : IDisposable
 		response.Headers.GetValues("X-Workshop-Repository").Should().Equal("Auth0-Management");
 	}
 
-	// This repository's dashboard, told the GitHub repository its pull requests are in.
 	[Fact]
 	public async Task RunAsync_StallSettingsGiven_ShowsTheStalledChipOnTheWrittenPage()
 	{
@@ -550,6 +549,7 @@ public sealed class DashboardCliTests : IDisposable
 		File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "job.json"), movedAt.UtcDateTime);
 	}
 
+	// This repository's dashboard, told the GitHub repository its pull requests are in.
 	private DashboardCli Linked(int port)
 	{
 		return new DashboardCli(
