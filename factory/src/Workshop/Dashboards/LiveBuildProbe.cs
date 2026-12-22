@@ -35,15 +35,17 @@ public sealed class LiveBuildProbe(
 {
 	// What every read of the commits starts with, so git reads each commit's parents from the commit itself: no replace
 	// ref, commit-graph file or shallow file, and no hint about the grafts file s_objectReads names. GitBranchChanges
-	// says how each one changes the parents. core.fsmonitor names a program, which diff-tree runs too.
+	// says how each one changes the parents. core.fsmonitor names a program, which diff-tree runs too. --no-lazy-fetch
+	// starts no fetch of a missing object from a promisor remote, since the config names the program that fetch runs, and
+	// a git too old to know the option fails the read, where it would ignore GIT_NO_LAZY_FETCH.
 	private static readonly string[] s_asStored =
 	[
-		"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
-		"-c", "core.fsmonitor=false", "--shallow-file", string.Empty,
+		"--no-replace-objects", "--no-lazy-fetch", "-c", "core.commitGraph=false",
+		"-c", "advice.graftFileDeprecated=false", "-c", "core.fsmonitor=false", "--shallow-file", string.Empty,
 	];
 
-	// What every read of the commits runs with: grafts from a file that holds none, and no fetch of a missing object
-	// from a promisor remote, since the config names the program that fetch runs.
+	// What every read of the commits runs with: grafts from a file that holds none, and the variable for what
+	// --no-lazy-fetch says.
 	private static readonly Dictionary<string, string> s_objectReads = new(StringComparer.Ordinal)
 	{
 		["GIT_GRAFT_FILE"] = "/dev/null",

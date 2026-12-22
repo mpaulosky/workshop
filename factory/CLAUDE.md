@@ -378,8 +378,9 @@
   reads the commits of the job's worktree since the local `origin/main` itself (`rev-list`, then a `diff-tree` per
   commit), at most once a minute per job and head. The dashboard runs outside the sandbox and a job's agents can write
   the worktree's git config, so the probe runs no program that config names: it never asks `git status`, its reads turn
-  `core.fsmonitor` and textconv off, and `GIT_NO_LAZY_FETCH` stops a promisor remote's fetch. They ignore replace refs,
-  the commit-graph, the shallow file and the grafts file, as `GitBranchChanges` does. `tests` shows once a commit
+  `core.fsmonitor` and textconv off, and `--no-lazy-fetch` (with `GIT_NO_LAZY_FETCH`) stops a promisor remote's fetch,
+  or fails the read in a git too old to know it. They ignore replace refs, the commit-graph, the shallow file and the
+  grafts file, as `GitBranchChanges` does. `tests` shows once a commit
   changes only test folders, which a refactor or test-fix never shows, and `code` once a later commit changes code (any
   commit, for a kind that skips test-first); a worktree git can't read shows neither. `proven`
   (`FailsIfTable.CountProven`, amber until every criterion is proven) and `built` (once `FailsIfTable.Judge` passes the
