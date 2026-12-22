@@ -409,6 +409,11 @@ public sealed class AgentAnswerTests
 	[InlineData("""{ "issue": 42, "role": "spec-review", "verdict": "pass", "findings": {} }""", "Answer.MissingField")]
 	[InlineData(
 		"""{ "issue": 42, "role": "spec-review", "verdict": "changes", "findings": ["x"] }""", "Answer.MissingField")]
+	[InlineData(
+		"""{ "issue": 42, "role": "spec-review", "verdict": "pass", "findings": [ { "problem": "x" } ] }""",
+		"Answer.MissingField")]
+	[InlineData(
+		"""{ "issue": 42, "role": "spec-review", "verdict": "changes", "findings": [] }""", "Answer.MissingField")]
 	public void Read_SpecReviewThatIsWrong_Refuses(string json, string errorCode)
 	{
 		// Arrange
