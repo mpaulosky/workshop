@@ -671,7 +671,9 @@ permission as the first job reads the new issue's author's. For each listed issu
 names, Claude proposes a "blocked by" link or a split, listing the shared files. When a listed issue looks like a
 duplicate of the new one, by a near-identical title or by the same files for the same purpose, the proposal says so
 first, names it and decides `needs-triage`, so a person decides which one stays. When the open issues or an author's
-permission can't be read, the file says so, triage goes on, and the proposal says it checked no other open issue.
+permission can't be read, the file says so, triage goes on, and the proposal says it checked no other open issue. The
+step checks at most 100 distinct authors: with more, it makes no permission call, and the file says the open issues
+couldn't be read.
 
 The workflow's own steps do the writing, with a token that has `issues: write` and `contents: read` and nothing else:
 
