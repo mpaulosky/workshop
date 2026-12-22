@@ -69,6 +69,41 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value!.QueueRules.RequireMilestone.Should().BeTrue();
 	}
 
+	[Theory]
+	[InlineData(null, 20, 5)]
+	[InlineData("{ \"marginPercent\": 30, \"floorMinutes\": 10 }", 30, 10)]
+	[InlineData("{ \"marginPercent\": 30 }", 30, 5)]
+	public void Load_StallSetOrLeftOut_GivesItsSettings(string? stall, int marginPercent, int floorMinutes)
+	{
+		// Arrange
+		string path = Write(stall is null
+			? ValidJson
+			: ValidJson.Replace("\"browser\":", $"\"stall\": {stall},\n\t\"browser\":", StringComparison.Ordinal));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.Value!.StallRules.Should().Be(new StallSettings(marginPercent, floorMinutes));
+	}
+
+	[Theory]
+	[InlineData("marginPercent")]
+	[InlineData("floorMinutes")]
+	public void Load_NegativeStallSetting_FailsWithConfigInvalid(string key)
+	{
+		// Arrange
+		string path = Write(ValidJson.Replace(
+			"\"browser\":", $"\"stall\": {{ \"{key}\": -1 }},\n\t\"browser\":", StringComparison.Ordinal));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain($"stall.{key}");
+	}
+
 	[Fact]
 	public void Load_NegativeMaxLineWidth_FailsWithConfigInvalid()
 	{

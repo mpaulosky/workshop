@@ -112,6 +112,19 @@
   no milestone and its `Queue.Empty` message counts them, and `job.cs queue` shows such an issue as `no milestone`. A
   repository whose Releases go by milestone sets it: a job's pull request takes its issue's milestone, and the
   `Milestone` check would fail one without only after all the job's work. Left out, it's off.
+- `job.cs list` prints `stalled?` after a stalled job's Stage, in the same column (`Build stalled?`), so a job whose
+  agent stopped before it reported shows apart from one still working (`StallCheck`, `factory/src/Workshop/Jobs/`,
+  which `job.cs` hands `JobCli`; `JobCli` only prints its answer). Only Intake, Spec and Build are watched, each with
+  its file: `intake.json`, `spec.md` and `build.md`. A job there is stalled when it has been at the Stage longer than
+  the Stage's limit, counted from its latest move into it; the Stage's file wasn't written at or after that move; and
+  no file in its worktree (`.git` left out) or its job folder was written within the limit. A job in its first run at
+  Intake has no move into it, so only its quiet folder times it, and any `intake.json` counts. A manual job at Build,
+  and a job at any other Stage, is never stalled. A Stage's limit is its longest finished run in every job's
+  `job.json` (from a move into it to the next move, leaving out a run that ended at Escalated, NeedsInfo or
+  Rejected), plus `stall.marginPercent` percent of it, never under `stall.floorMinutes` minutes, which a Stage with no
+  finished run takes (`StallSettings` in `factory/config.json`, 20 and 5 when left out; a negative value is refused
+  with `Config.Invalid`). The history is read only when `list` asks, so a `job.json` it can't read fails no other
+  command.
 - `job.cs next` doesn't skip an issue for the paths it names: intake judges them, accepting protected files only
   from an author with write access and writing them to `intake.json` as `protectedFiles`. `job.cs move <issue> spec`
   checks that again on a Workshop job whose `intake.json` lists any: it asks GitHub for the issue author's permission
