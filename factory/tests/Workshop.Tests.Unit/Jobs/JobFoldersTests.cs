@@ -481,6 +481,25 @@ public sealed class JobFoldersTests : IDisposable
 		reviews.Select(review => (review.Reviewer, review.Review.Value?.Verdict)).Should().Equal(("code", "pass"));
 	}
 
+	// The Review's answers can land in the same instant the move is recorded, and "at or after" keeps them.
+	[Fact]
+	public void ReadReviews_AnswerWrittenAtTheLatestMoveToReview_IsRead()
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Job.Start(42, "Add User search") with
+		{
+			Stage = JobStage.Review,
+			History = [new JobEvent(JobStage.Gate, JobStage.Review, Clock(10, 0), null)],
+		});
+		WriteReview("code", "pass", Clock(10, 0));
+
+		// Act
+		IReadOnlyList<ReviewAnswer> reviews = Folders.For(42).ReadReviews();
+
+		// Assert
+		reviews.Select(review => (review.Reviewer, review.Review.Value?.Verdict)).Should().Equal(("code", "pass"));
+	}
+
 	[Theory]
 	[InlineData("no job")]
 	[InlineData("no move to Review")]
