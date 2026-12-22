@@ -320,6 +320,25 @@ public class JobTests
 		job.GoAhead.Should().BeNull();
 	}
 
+	// A send-back to Spec rewrites what the job does, which the person never saw, so it ends the go-ahead as an
+	// escalation does, whether Review or the builder sent it.
+	[Theory]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Review)]
+	public void GoAhead_AfterASendBackToSpec_HasLapsed(JobStage from)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		job = job with { Stage = from };
+
+		// Act
+		job = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "spec: a case", tests: true).Value!;
+
+		// Assert
+		job.GoAhead.Should().BeNull();
+	}
+
 	[Fact]
 	public void GoAhead_GivenAgainAfterOneLapsed_IsTheNewOne()
 	{
