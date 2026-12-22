@@ -521,7 +521,8 @@ public sealed class GitBranchChangesTests
 	{
 		// Arrange
 		List<(string? Command, string? GraftFile)> calls = [];
-		RecordEveryCall((args, environment) => calls.Add((CommandOf(args), environment?.GetValueOrDefault("GIT_GRAFT_FILE"))));
+		RecordEveryCall((args, environment) =>
+			calls.Add((CommandOf(args), environment?.GetValueOrDefault("GIT_GRAFT_FILE"))));
 
 		// Act
 		await _sut.ReadAsync(Worktree, "origin/main", TestContext.Current.CancellationToken);
