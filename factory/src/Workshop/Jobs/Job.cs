@@ -23,13 +23,19 @@ namespace Workshop.Jobs;
 /// <param name="Track">
 ///   Who builds it; <see cref="JobTrack.Workshop" /> for a <c>job.json</c> written before jobs had a track.
 /// </param>
+/// <param name="PullRequest">
+///   The number of the job's pull request, saved once <see cref="Pipeline.OpenPullRequestAsync" /> has opened or found
+///   it, so the board can name it. Null before then, and for a <c>job.json</c> written before jobs kept it; left out of
+///   the file while it's null.
+/// </param>
 public sealed record Job(
 	int Issue,
 	string Title,
 	JobStage Stage,
 	int Round,
 	IReadOnlyList<JobEvent> History,
-	JobTrack Track = JobTrack.Workshop)
+	JobTrack Track = JobTrack.Workshop,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PullRequest = null)
 {
 	private static readonly FrozenDictionary<JobStage, JobStage[]> s_legalMoves = new Dictionary<JobStage, JobStage[]>
 	{
