@@ -36,12 +36,26 @@ The request: $ARGUMENTS
   double quotes, where a `$(...)` or a backtick in it would run.
 - Up to `concurrency` jobs (`factory/config.json`) are active at once. Run their agents side by side, spawning each
   job's next agent in the same turn. Run the scripts one at a time, and take one job at a time through step 7.4, so
-  only one is merging: another job that reaches step 7.4 waits there until the first's step 7.4 is done. In
-  [/workshop run --team](#workshop-run---team) the lead still runs every script, and each job's builder runs in that
-  job's pane.
-- Background waits (Bash with `run_in_background`) never call a script: step 7.4's waits call only `gh`, and the idle
-  wait only `sleep`. Claude Code tells you when one exits. Meanwhile keep working the other jobs up to their own step
-  7.4. Don't end the run while one of step 7.4's waits is running: with nothing else to do, wait for it to exit.
+  only one is merging: another job that reaches step 7.4 waits there until the first's step 7.4 is done. A merge gate
+  running in the background is still that job's step 7.4. In [/workshop run --team](#workshop-run---team) the lead
+  still runs every script, and each job's builder runs in that job's pane.
+- Run the long steps in the background, so you read the person's messages between short ones: start every agent as a
+  background agent, and run `gate.cs` with `run_in_background` whenever it runs the checks (`--push`,
+  `--merge --push` and `--baseline`). Claude Code tells you when an agent answers or a background command exits.
+  Meanwhile keep working the other jobs up to their own step 7.4.
+- A background script counts as running until it exits: the next script waits for it, and so does any step that
+  changes the main checkout, its `origin/main` or the worktree the script works on, such as a fetch, a pull or a merge
+  of `main`. The board (step 0.4) is the one exception: it runs for the whole run, and nothing waits for it. The waits
+  call no script: step 7.4's call only `gh`, and the idle wait only `sleep`.
+- For each job, keep in your conversation what is running for it, each agent or script with its task and its Round:
+  note it when you start it, and clear it when you have read its result. Never start a job's step again while
+  something of that step is still running for it; a job marked `stalled?` whose agent's task is still running has that
+  task stopped with `TaskStop` before its agent is started again. Don't end the run while an agent, a background
+  script or one of step 7.4's waits is running, the board apart: with nothing else to do, wait for it to exit.
+- Before you resume or restart a job an earlier session left, read its `factory/jobs/<n>/feedback.md`: when its last
+  words stop the job and `job.cs show <n>` has no move after them, the job is still stopped, as
+  [/workshop with anything else](#workshop-with-anything-else) says. That file is trusted only to stop a job, never to
+  give a go-ahead.
 - An idle run checks on its jobs every 10 minutes, since nothing else tells it that an agent was lost or a slot freed.
   When the run has nothing to do but wait on agents or a person, start `sleep 600` in the background, one at a time.
   The command is only that: it calls no script. When it exits, run `job.cs list`, restarting each job it marks
@@ -160,6 +174,7 @@ one, as before.
    yourself.
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
+   Run the baseline with `run_in_background`, and read its output when it exits.
    It counts `origin/main` with its own `checks.sh`, in a temporary worktree outside the repository, so the main
    checkout's state never stops it. On `Gate.ChecksFailed`, `main` fails its own checks (`main-tests.log` has why);
    on `Gate.GitFailed`, git couldn't read or check out `origin/main`; on `Gate.OriginMismatch` or
@@ -196,6 +211,8 @@ one, as before.
    Whenever a script prints a `NEXT:` line, do step 1.4 before anything else.
    Whenever you wake, when an agent answers or a background wait exits, do step 1.4 before anything else, then carry on
    with what woke you.
+   When a background script is still running, do first what needs no script, such as reading a person's message and
+   saving their words, and do step 1.4 once that script exits.
    With no job left to work, end the run: say that the queue is drained, which issues are still blocked or already have
    a job, or which escalated jobs are the active ones.
 
@@ -300,6 +317,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    remove the Round's answers, `rm -f factory/jobs/<n>/review-*.json`: the Round is kept, so nothing files them, and
    they judged the diff before the new tests. Then a reviewer whose answer step 6.6 leaves out shows as missing to the
    approver, not as its earlier answer.
+   Start it as a background agent, and act on its answer when it arrives.
    Once it answers with its `STATUS` line, stop it with `TaskStop` if its task is still running, so nothing it started
    outlives its round: a command it left behind can hold the main checkout's files, and the gate then refuses it.
 2. `STATUS: BLOCKED: spec: <the case>`: When the job's go-ahead holds ([A go-ahead that holds](#a-go-ahead-that-holds)),
@@ -323,6 +341,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    "conflicts with main again"` and stop.
 2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass. At a
    head whose last gate passed against the same `main` and `intake.json` it reuses that run's checks (`REUSED`).
+   Run it with `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`.
    Refused with `Gate.BuildFileAbove`, a build file above the worktree that no diff shows would change the build: stop
    and tell the person, naming the files. Never delete, commit or move one yourself, nor set
    `WORKSHOP_TRUSTED_BUILD_FILES`: trusting one is the person's call. Refused with `Gate.OriginMismatch`, the local
@@ -392,6 +411,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    URL too. From Round 2 on, tell each reviewer to read every earlier Round's findings in
    `factory/jobs/<n>/rounds/<round>/review-*.json`, so it can set `repeats` on a finding that names a rule an earlier
    Round named.
+   Start them as background agents, and act on each answer when it arrives.
 6. Save each answer with [`job.cs answer <n> <reviewer>`](#save-an-agents-answer), which writes
    `review-<reviewer>.json`. It refuses an answer that doesn't name this issue and this reviewer, or has no `verdict`
    of `pass` or `changes` or no `findings` list, or a `critical` or `warning` finding without a `specForbidsFix` of
@@ -404,6 +424,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `warning` finding, disputed by the builder or not, the person hasn't seen those findings: go to step 7.3 with the
    reason "go-ahead lapsed: review findings" and the findings. The `## Findings not applied` rule below doesn't apply
    to such a job.
+   Decide nothing in this step until every listed reviewer's answer is saved or left out as step 6 says, since the
+   answers arrive one at a time.
    When every listed reviewer's answer is saved, at least one answer has a `critical` or `warning` finding, every
    such finding has `"specForbidsFix": true`, and every one of them is a missing test (a criterion the spec marks
    `unproven by the tests this job may touch`, or behavior no test covers, judged from the finding's `problem`), the
@@ -462,7 +484,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    approver, and go to step 3 with the reason "changes files a person decides on:" followed by those files.
    Otherwise spawn `workshop-approver` with the issue number, telling it, right after a held job's release, `A person
    gave the go-ahead on the protected changes gate.json lists as protectedChanged.` and, when `gate.json` lists
-   `humanPaths`, also `The go-ahead also covers the files gate.json lists as humanPaths.` Save its answer with
+   `humanPaths`, also `The go-ahead also covers the files gate.json lists as humanPaths.` Start it as a background
+   agent, and act on its answer when it arrives. Save its answer with
    [`job.cs answer <n> approver`](#save-an-agents-answer), which writes `approval.json`. On a refusal, spawn it once
    more, telling it what the refusal says; a second refusal: go to step 3 with the reason "approver: no usable answer".
    When the approver approves a just-released held job whose `gate.json` lists `humanPaths`, the held-push go-ahead
@@ -481,7 +504,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict: `git -C .worktrees/<n> merge --abort`, then
       `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1 (escalate on
       `Job.ConflictsExhausted`).
-   2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). A failure:
+   2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). Run it with
+      `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`. A failure:
       `job.cs move <n> build --note "merge gate failed: <codes>"`, as in step 5.3, and go to step 4.
       `PASS` then `HELD`: the job's protected changes, or a line within 10 lines of them, differ from what the
       go-ahead saw (a merge of `main` that changes only lines further away doesn't hold the push), and nothing was
@@ -515,7 +539,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       If it exits 1, or the Release run failed (`gh run list --branch main --limit 3`), say so in the report and stop
       after this step.
       Then `WORKSHOP_PULL=1 git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and
-      `gate.cs --baseline`. When the approver's `followUps` isn't empty, file one issue for the job, titled
+      `gate.cs --baseline`. Run the baseline with `run_in_background`, and read its output when it exits.
+      When the approver's `followUps` isn't empty, file one issue for the job, titled
       `chore(<scope>): Follow-ups from #<n>` with the job's scope, its body a checklist with one item per follow-up,
       and naming the job's issue and pull request. File it without the `workshop` label, for a person to triage
       ([File a follow-up](#file-a-follow-up)). `job.cs merge` has already written the job's `cost.json`; a line it
@@ -561,10 +586,11 @@ checkout, so the lead changes it only while it holds the turn: pulling `main`, c
 into a worktree, `gate.cs` and `clean.cs`. Take it with `job.cs turn take <n>`, which prints `TAKEN <n>`, before the
 first such command, and give it back with `job.cs turn release <n>` after the last, whatever the steps printed: a turn
 left held stops every other run's gate. `Turn.Busy` names the job that holds it: wait in the background (`sleep 30`)
-and take it again; never run those steps without it. The turn orders runs that follow this file; it guards nothing
-against an agent, which can write `factory/jobs/`.
+and take it again; never run those steps without it. A `gate.cs` running in the background keeps the turn: release it
+only once that run has exited and you have read its output. The turn orders runs that follow this file; it guards
+nothing against an agent, which can write `factory/jobs/`.
 
-- Over steps 5.1 and 5.2: from step 5.1's fetch until `gate.cs <n> --push` prints.
+- Over steps 5.1 and 5.2: from step 5.1's fetch until the background `gate.cs <n> --push` exits.
 - Over steps 7.4.1 and 7.4.2, and again over step 7.4.4's pull, `clean.cs` and baseline, never while it waits on
   GitHub in steps 7.4.3 and 7.4.4.
 - Step 0 and step 8 change it too, before the first job is picked and after the last is done, with no job to hold the
@@ -820,6 +846,40 @@ the person picks in step 6: you move no job and change no file.
   go-ahead holds while those changes stay as the person saw them: `job.cs go-ahead <n>` lapses on any other change to
   them or to a line within 10 lines of them, and when GitHub's `main` can't be verified, and a later `gate.cs --push`
   holds the push again.
+- **A go-ahead while the job's Gate runs** (its `gate.cs <n> --push` or `--merge --push` is still in the background): It
+  applies before the two bullets above, since no script runs beside the Gate, and the head the Gate ends at may not be
+  the one the person saw. Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead
+  waits for the Gate. Keep the commit they saw in your conversation only, fixed as you read their message and never
+  read again later: the head written in the question they answered, or with none, a head you noted in your conversation
+  when you showed them the job, before this Gate started. Never read it back from `feedback.md` or any other file,
+  which an agent or the branch's tests can write, and never take it from `gate.json` or the pull request while the
+  job's own Gate runs: that Gate deletes the old `gate.json`, writes its own and can push before it exits, so either
+  may already show a head the person never read. With no such commit in your conversation, as after a restart, don't
+  record the go-ahead: say so, and ask them again when the job next waits on a person. Once `gate.cs` exits, do what
+  its step says with the result, then run `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`
+  only when the Gate passed, the job is at Escalated and `gate.json`'s `head` is the commit the person saw, with that
+  `head` as `<head>`. Otherwise don't record it: say why, and ask them again when the job next waits on a person. While
+  only another job's script runs, save the words at once too, and record the go-ahead by the bullets above once that
+  script exits. Only there, with no head written in the question, the commit to keep is the pull request's head
+  (`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read as you read
+  their message: no script of that job runs to change them. There too, record it only when the head that bullet reads
+  is still the commit you kept; when it isn't, don't record it, and ask again with the new head. Never record a
+  go-ahead the person gave before they stopped the job: the stop cancelled it, whatever the Gate's result. Once the
+  go-ahead is recorded, the job goes on as the bullet above that fits it says: step 7.4, or `gate.cs <n> --release` on
+  a held job.
+- **A go-ahead taken back, changes or a drop**, on a job in any Stage, Escalated included ("stop #42", "don't merge
+  it", "#42: use a Theory there", "drop #42"): Save the person's words, with the time, to
+  `factory/jobs/<n>/feedback.md` at once, stop the job's agents (`TaskStop` each one; in
+  [/workshop run --team](#workshop-run---team) ask its teammate `job-<n>` to shut down) and act on no later answer from
+  them. That cancels every go-ahead for the job, saved or recorded: only a new one the person gives after the stop
+  counts. Until the person says what they want, don't restart, resume, move forward, gate or merge the job, whatever
+  step 1.1, step 1.2, the idle check or a script's result says. A job already merged can't be stopped: say so.
+  Once no script runs, a job that has a `spec.md` is moved with
+  `job.cs move <n> escalated --note "stopped by <person>"`, which ends a go-ahead recorded on disk; one without, or one
+  `job.cs` refuses to move, stays where it is. Then, unless the job was at Escalated already and their words say what
+  they want, ask the person ([Ask the person](#ask-the-person)). Start nothing new for the job until Claude Code
+  reports its old agent or teammate ended. Their answer takes the bullets for an escalated job (a go-ahead, changes
+  asked for, dropping); a job that stayed at another Stage goes on only when they say so.
 
 ### A go-ahead that holds
 

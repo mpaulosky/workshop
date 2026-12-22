@@ -70,11 +70,12 @@ describes. That send-back for tests keeps the round too, and so does the build a
 the job's first move to Spec didn't check. It has its own cap as well, as many as the rounds, after which `job.cs`
 refuses with `Job.TestsExhausted`, and `/workshop` files the missing tests as an issue and escalates the job. Conflicts
 and rounds don't count toward that cap, nor send-backs for tests toward theirs. State lives in `factory/jobs/<job-id>/`
-(gitignored), so a new session resumes every job from its stage. A job `job.cs list` marks `stalled?` lost its agent
-before the agent reported, so the run starts its Stage's agent again for the same round, keeping its commits, except a
-manual job at Build, which waits on its person. A run with nothing to do but wait starts a background `sleep 600`,
-which calls no script, then runs `job.cs list` and step 1.4 of the skill, so it restarts stalled jobs and fills free
-slots without being asked; with no job left to work, the run ends instead. `/workshop run` drains the queue;
+(gitignored), so a new session resumes every job from its stage. The run keeps its long steps, `gate.cs` and the
+agents, in the background, so it reads the person's messages between them. A job `job.cs list` marks `stalled?` lost
+its agent before the agent reported, so the run starts its Stage's agent again for the same round, keeping its commits,
+except a manual job at Build, which waits on its person. A run with nothing to do but wait starts a background
+`sleep 600`, which calls no script, then runs `job.cs list` and step 1.4 of the skill, so it restarts stalled jobs and
+fills free slots without being asked; with no job left to work, the run ends instead. `/workshop run` drains the queue;
 `/workshop manual <n>` takes a job a person builds through the same stages (see "The manual track"); `/workshop
 <anything>` answers questions, passes feedback to an escalated job, or files a new issue.
 
