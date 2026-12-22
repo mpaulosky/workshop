@@ -95,7 +95,7 @@ public sealed class WorkshopSkillTests
 
 	// A background wait that ran a script could change a job while another step runs.
 	[Fact]
-	public void Body_BackgroundWaits_CallOnlyGh()
+	public void Body_BackgroundWaits_CallNoScript()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -104,7 +104,11 @@ public sealed class WorkshopSkillTests
 		string blogWait = SkillText.Between(skill, "4. `MERGED`:", "If it exits 1");
 
 		// Assert
-		skill.Should().Contain("only ever call `gh`, never a script");
+		skill.Should()
+			.Contain(
+				"Background waits (Bash with `run_in_background`) never call a script: step 7.4's waits call only "
+				+ "`gh`, and the idle wait only `sleep`.")
+			.And.NotContain("only ever call `gh`, never a script");
 		blogWait.Should().Contain("gh pr list --state merged").And.NotContain("dotnet");
 	}
 
@@ -351,6 +355,112 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		pick.Should().Contain("A manual job at Build waits on its person: skip it");
+	}
+
+	// A stalled job lost its agent, not its work: a move back would start a new Round and throw the Round's work away.
+	[Fact]
+	public void Body_StalledJob_StartsItsStageAgentAgainForTheSameRound()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "1. `job.cs sync`", "2. A job at NeedsInfo");
+
+		// Assert
+		step.Should()
+			.Contain(
+				"For each job `job.cs list` marks `stalled?`, start its Stage's agent again, for the same Round, as its "
+				+ "stage's step says, without moving the job.")
+			.And.Contain("Its commits stay, and only the report is redone.")
+			.And.Contain("Report the restart in one line")
+			.And.Contain("A manual job at Build waits on its person: skip it")
+			.And.Contain("it isn't restarted")
+			.And.NotContain("job.cs move");
+	}
+
+	// A wake-up may come with a free slot, and filling it first keeps up to concurrency jobs working.
+	[Fact]
+	public void Body_RunWakes_DoesStep14BeforeAnythingElse()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "4. Fill up to `concurrency`", "### 2. Intake");
+
+		// Assert
+		step.Should()
+			.Contain(
+				"Whenever you wake, when an agent answers or a background wait exits, do step 1.4 before anything "
+				+ "else, then carry on with what woke you.")
+			.And.Contain("Whenever a script prints a `NEXT:` line, do step 1.4 before anything else.");
+	}
+
+	// A run that only waits never notices a lost agent or a free slot unless something wakes it.
+	[Fact]
+	public void Body_IdleRun_SleepsTenMinutesThenChecksForStallsAndFreeSlots()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Act
+		string idle = SkillText.Between(rules, "- An idle run", "- Where a job's steps say to stop");
+		string[] sleeps = Regex.Matches(idle, "`([^`]*sleep[^`]*)`").Select(match => match.Groups[1].Value).ToArray();
+
+		// Assert
+		idle.Should()
+			.Contain(
+				"When the run has nothing to do but wait on agents or a person, start `sleep 600` in the background")
+			.And.Contain("The command is only that: it calls no script.")
+			.And.Contain(
+				"When it exits, run `job.cs list`, restarting each job it marks `stalled?` as step 1.1 says, then do "
+				+ "step 1.4.")
+			.And.NotContain("dotnet").And.NotContain(".cs --");
+		sleeps.Should().NotBeEmpty().And.OnlyContain(command => command == "sleep 600");
+	}
+
+	// The idle check only looks for work; with none left, step 1.4 ends the run as before.
+	[Fact]
+	public void Body_IdleRun_StillEndsWhenNoJobIsLeftToWork()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Act
+		string step = SkillText.Between(skill, "4. Fill up to `concurrency`", "### 2. Intake");
+		string idle = SkillText.Between(rules, "- An idle run", "- Where a job's steps say to stop");
+
+		// Assert
+		step.Should().Contain("With no job left to work, end the run");
+		idle.Should()
+			.Contain(
+				"It doesn't apply with no job left to work: step 1.4 ends the run then, without waiting for a sleep "
+				+ "still running.");
+	}
+
+	[Fact]
+	public void Docs_Run_DescribesTheStallRestartAndTheIdleCheck()
+	{
+		// Arrange
+		string docs = ReadCollapsed("factory/docs/workshop.md");
+
+		// Act
+		string paragraph = SkillText.Between(
+			docs, "State lives in `factory/jobs/<job-id>/`", "That folder is on one machine");
+
+		// Assert
+		paragraph.Should()
+			.Contain(
+				"A job `job.cs list` marks `stalled?` lost its agent before the agent reported, so the run starts its "
+				+ "Stage's agent again for the same round, keeping its commits, except a manual job at Build, which "
+				+ "waits on its person.")
+			.And.Contain(
+				"A run with nothing to do but wait starts a background `sleep 600`, which calls no script, then runs "
+				+ "`job.cs list` and step 1.4")
+			.And.NotContain("new round").And.NotContain("job.cs move");
 	}
 
 	// Nothing makes a person start a manual-run issue with /workshop manual, so the retro shows the ones closed without
