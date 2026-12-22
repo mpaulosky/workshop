@@ -93,7 +93,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain("Job.ConflictsExhausted");
 	}
 
-	// A background wait that ran a script could change a job while another step runs.
+	// Only gate.cs runs in the background as a script, never a wait: a wait that ran one could change a job while
+	// another step runs.
 	[Fact]
 	public void Body_BackgroundWaits_CallNoScript()
 	{
@@ -105,9 +106,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		skill.Should()
-			.Contain(
-				"Background waits (Bash with `run_in_background`) never call a script: step 7.4's waits call only "
-				+ "`gh`, and the idle wait only `sleep`.")
+			.Contain("The waits call no script: step 7.4's call only `gh`, and the idle wait only `sleep`.")
 			.And.NotContain("only ever call `gh`, never a script");
 		blogWait.Should().Contain("gh pr list --state merged").And.NotContain("dotnet");
 	}
@@ -1574,10 +1573,381 @@ public sealed class WorkshopSkillTests
 		turn.Should().Contain("job.cs turn take <n>").And.Contain("job.cs turn release <n>").And.Contain("`Turn.Busy`")
 			.And.Contain("job.cs turn release <n> --force");
 		SkillText.Between(turn, "- Over steps 5.1 and 5.2", "- Over steps 7.4.1 and 7.4.2")
-			.Should().Contain("until `gate.cs <n> --push` prints");
+			.Should().Contain("until the background `gate.cs <n> --push` exits");
 		SkillText.Between(turn, "- Over steps 7.4.1 and 7.4.2", "`job.cs turn show`")
 			.Should().Contain("step 7.4.4's pull, `clean.cs` and baseline").And.Contain("never while it waits");
 		turn.Should().Contain("Step 0 and step 8 change it too");
+		turn.Should()
+			.Contain(
+				"A `gate.cs` running in the background keeps the turn: release it only once that run has exited and "
+				+ "you have read its output.");
+	}
+
+	// A person's message is read only between the orchestrator's steps, so the long ones run in the background; a
+	// script that started isn't done, so the next one waits for its exit.
+	[Fact]
+	public void GroundRules_GateAndAgents_RunInTheBackgroundAndTheNextScriptWaits()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Assert
+		rules.Should()
+			.Contain(
+				"Run the long steps in the background, so you read the person's messages between short ones: start "
+				+ "every agent as a background agent, and run `gate.cs` with `run_in_background` whenever it runs the "
+				+ "checks (`--push`, `--merge --push` and `--baseline`).")
+			.And.Contain(
+				"A background script counts as running until it exits: the next script waits for it, and so does any "
+				+ "step that changes the main checkout, its `origin/main` or the worktree the script works on, such "
+				+ "as a fetch, a pull or a merge of `main`.");
+		skill.Should().NotContain("only ever call `gh`, never a script").And.NotContain("never call a script");
+	}
+
+	// The board serves for the whole run, so a script that waited for it would never start.
+	[Fact]
+	public void GroundRules_BoardInTheBackground_HoldsUpNoScript()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Assert
+		rules.Should()
+			.Contain(
+				"The board (step 0.4) is the one exception: it runs for the whole run, and nothing waits for it.");
+	}
+
+	// Two builders in one worktree would commit over each other, so a stalled job's task is stopped before its agent
+	// starts again.
+	[Fact]
+	public void GroundRules_BackgroundWork_IsTrackedForEachJobAndNeverStartedTwice()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Assert
+		rules.Should()
+			.Contain(
+				"For each job, keep in your conversation what is running for it, each agent or script with its task "
+				+ "and its Round: note it when you start it, and clear it when you have read its result.")
+			.And.Contain(
+				"Never start a job's step again while something of that step is still running for it; a job marked "
+				+ "`stalled?` whose agent's task is still running has that task stopped with `TaskStop` before its "
+				+ "agent is started again.");
+	}
+
+	// A run that ended under a Gate or an agent would stop it, and with it the job.
+	[Fact]
+	public void GroundRules_BackgroundWorkRunning_KeepsTheRunOpen()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Assert
+		rules.Should()
+			.Contain(
+				"Don't end the run while an agent, a background script or one of step 7.4's waits is running, the "
+				+ "board apart: with nothing else to do, wait for it to exit.");
+	}
+
+	// The checks take minutes, so each step that runs them leaves gate.cs in the background and reads it on its exit.
+	[Theory]
+	[InlineData(
+		"2. `gate.cs <n> --push`.",
+		"3. `FAIL`:",
+		"Run it with `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`.")]
+	[InlineData(
+		"2. `gate.cs <n> --merge --push`",
+		"3. `job.cs merge <n>`.",
+		"Run it with `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`.")]
+	[InlineData(
+		"3. Keep the test baseline current",
+		"4. Show the board",
+		"Run the baseline with `run_in_background`, and read its output when it exits.")]
+	[InlineData(
+		"4. `MERGED`:",
+		"### 8. Next",
+		"Run the baseline with `run_in_background`, and read its output when it exits.")]
+	public void Body_StepThatRunsTheChecks_RunsGateInTheBackgroundAndReadsItsResultOnExit(
+		string start, string end, string sentence)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, start, end);
+
+		// Assert
+		step.Should().Contain(sentence);
+	}
+
+	// A builder, a round of reviewers and the approver each run for minutes, and a go-ahead typed meanwhile must be read.
+	[Theory]
+	[InlineData(
+		"1. Spawn `workshop-builder`",
+		"2. `STATUS: BLOCKED: <why>`",
+		"Start it as a background agent, and act on its answer when it arrives.")]
+	[InlineData(
+		"5. Spawn every listed reviewer at once",
+		"6. Save each answer",
+		"Start them as background agents, and act on each answer when it arrives.")]
+	[InlineData(
+		"Otherwise spawn `workshop-approver`",
+		"2. `changes`",
+		"Start it as a background agent, and act on its answer when it arrives.")]
+	public void Body_StepThatStartsALongAgent_StartsItInTheBackgroundAndActsOnItsAnswer(
+		string start, string end, string sentence)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, start, end);
+
+		// Assert
+		step.Should().Contain(sentence);
+	}
+
+	// The reviewers answer one at a time now, and a job sent back on the first finding would leave the others running.
+	[Fact]
+	public void Body_Review_DecidesOnlyOnceEveryReviewersAnswerIsIn()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "7. When the job's go-ahead holds", "8. When `gate.json` has `held`");
+
+		// Assert
+		step.Should()
+			.Contain(
+				"Decide nothing in this step until every listed reviewer's answer is saved or left out as step 6 "
+				+ "says, since the answers arrive one at a time.");
+	}
+
+	// Scripts run one at a time, so a wake-up during a Gate run can't run job.cs next, but it can read the person.
+	[Fact]
+	public void Body_RunWakesWhileAScriptRuns_ReadsThePersonFirstAndDoesStep14OnceItExits()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "4. Fill up to `concurrency`", "### 2. Intake");
+
+		// Assert
+		step.Should()
+			.Contain(
+				"Whenever you wake, when an agent answers or a background wait exits, do step 1.4 before anything "
+				+ "else, then carry on with what woke you.")
+			.And.Contain(
+				"When a background script is still running, do first what needs no script, such as reading a "
+				+ "person's message and saving their words, and do step 1.4 once that script exits.");
+	}
+
+	// A go-ahead counts only at the head the person saw, and a Gate still running may fail or end at another head.
+	[Fact]
+	public void Body_GoAheadWhileTheJobsGateRuns_IsSavedAtOnceAndRecordedOnlyAtTheGatesHead()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string save =
+			"Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead waits for "
+			+ "the Gate.";
+		const string seen =
+			"Keep the commit they saw in your conversation only, fixed as you read their message and never read "
+			+ "again later: the head written in the question they answered, or with none, a head you noted in your "
+			+ "conversation when you showed them the job, before this Gate started.";
+		const string record =
+			"Once `gate.cs` exits, do what its step says with the result, then run `job.cs move <n> approve "
+			+ "--go-ahead <head> --note \"go-ahead from <person>\"` only when the Gate passed, the job is at Escalated "
+			+ "and `gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`.";
+		const string otherJob =
+			"While only another job's script runs, save the words at once too, and record the go-ahead by the "
+			+ "bullets above once that script exits.";
+
+		// Act
+		string afterHeld = SkillText.Between(skill, "- **A go-ahead on a held job**", "### A go-ahead that holds");
+		int at = afterHeld.IndexOf("- **A go-ahead while the job's Gate runs**", StringComparison.Ordinal);
+		int end = at < 0 ? -1 : afterHeld.IndexOf("- **", at + 1, StringComparison.Ordinal);
+		string bullet = at < 0 ? string.Empty : end < 0 ? afterHeld[at..] : afterHeld[at..end];
+		int other = bullet.IndexOf(otherJob, StringComparison.Ordinal);
+		string ownGate = other < 0 ? string.Empty : bullet[..other];
+
+		// Assert
+		bullet.Should().Contain("It applies before the two bullets above")
+			.And.Contain(save).And.Contain(seen).And.Contain(record)
+			.And.Contain(
+				"Never read it back from `feedback.md` or any other file, which an agent or the branch's tests can "
+				+ "write, and never take it from `gate.json` or the pull request while the job's own Gate runs: that "
+				+ "Gate deletes the old `gate.json`, writes its own and can push before it exits, so either may "
+				+ "already show a head the person never read.")
+			.And.Contain(
+				"With no such commit in your conversation, as after a restart, don't record the go-ahead: say so, "
+				+ "and ask them again when the job next waits on a person.")
+			.And.Contain("Otherwise don't record it: say why, and ask them again when the job next waits on a person.")
+			.And.Contain(otherJob)
+			.And.Contain(
+				"Only there, with no head written in the question, the commit to keep is the pull request's head "
+				+ "(`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read "
+				+ "as you read their message: no script of that job runs to change them.")
+			.And.Contain(
+				"There too, record it only when the head that bullet reads is still the commit you kept; when it "
+				+ "isn't, don't record it, and ask again with the new head.")
+			.And.Contain(
+				"Once the go-ahead is recorded, the job goes on as the bullet above that fits it says: step 7.4, or "
+				+ "`gate.cs <n> --release` on a held job.");
+		bullet.IndexOf(save, StringComparison.Ordinal)
+			.Should().BeLessThan(bullet.IndexOf(seen, StringComparison.Ordinal));
+		bullet.IndexOf(seen, StringComparison.Ordinal)
+			.Should().BeLessThan(bullet.IndexOf(record, StringComparison.Ordinal));
+		ownGate.Should().NotBeEmpty("the bullet should end with the case where only another job's script runs")
+			.And.NotContain("headRefOid", "a Gate that passes pushes before it exits, so the pull request's head moves")
+			.And.NotContain("on a held job, `gate.json`'s `head`", "the running Gate writes its own `gate.json`");
+		bullet.Should().NotContain("saved with their words", "a commit kept in a file can be forged by an agent")
+			.And.NotContain("save the commit", "the commit the person saw stays in the conversation");
+	}
+
+	// Prose can't mark a job as stopped, so a stop cancels every go-ahead and nothing moves until the person answers.
+	[Fact]
+	public void Body_StopOnAJobInAnyStage_StopsItsAgentsCancelsEveryGoAheadAndWaitsForThePerson()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string stopAgents =
+			"Save the person's words, with the time, to `factory/jobs/<n>/feedback.md` at once, stop the job's agents "
+			+ "(`TaskStop` each one; in [/workshop run --team](#workshop-run---team) ask its teammate `job-<n>` to "
+			+ "shut down) and act on no later answer from them.";
+		const string escalate =
+			"Once no script runs, a job that has a `spec.md` is moved with `job.cs move <n> escalated --note "
+			+ "\"stopped by <person>\"`, which ends a go-ahead recorded on disk; one without, or one `job.cs` refuses "
+			+ "to move, stays where it is.";
+		const string ask =
+			"Then, unless the job was at Escalated already and their words say what they want, ask the person "
+			+ "([Ask the person](#ask-the-person)).";
+
+		// Act
+		string afterGate = SkillText.Between(
+			skill, "- **A go-ahead while the job's Gate runs**", "### A go-ahead that holds");
+		int at = afterGate.IndexOf("- **A go-ahead taken back, changes or a drop**", StringComparison.Ordinal);
+		string bullet = at < 0 ? string.Empty : afterGate[at..];
+
+		// Assert
+		bullet.Should()
+			.StartWith("- **A go-ahead taken back, changes or a drop**, on a job in any Stage, Escalated included")
+			.And.Contain(stopAgents)
+			.And.Contain(
+				"That cancels every go-ahead for the job, saved or recorded: only a new one the person gives after "
+				+ "the stop counts.")
+			.And.Contain(
+				"Until the person says what they want, don't restart, resume, move forward, gate or merge the job, "
+				+ "whatever step 1.1, step 1.2, the idle check or a script's result says.")
+			.And.Contain("A job already merged can't be stopped: say so.")
+			.And.Contain(escalate)
+			.And.Contain(ask)
+			.And.Contain(
+				"Start nothing new for the job until Claude Code reports its old agent or teammate ended.")
+			.And.Contain(
+				"Their answer takes the bullets for an escalated job (a go-ahead, changes asked for, dropping); a job "
+				+ "that stayed at another Stage goes on only when they say so.");
+		bullet.IndexOf(stopAgents, StringComparison.Ordinal)
+			.Should().BeLessThan(bullet.IndexOf(escalate, StringComparison.Ordinal));
+		bullet.IndexOf(escalate, StringComparison.Ordinal)
+			.Should().BeLessThan(bullet.IndexOf(ask, StringComparison.Ordinal));
+		bullet.Should().NotContain("`HOLDS`", "a stopped job that has a spec is escalated whatever its go-ahead")
+			.And.NotContain("A job at ", "the rule lists no Stage's case")
+			.And.NotContain("bullets below", "the bullets for an escalated job are on both sides of this one")
+			.And.NotContain("bullets above", "the bullets for an escalated job are on both sides of this one")
+			.And.NotContain("don't wait for it to end", "a second builder would share the old one's worktree")
+			.And.NotContain("Then apply their request", "the stop applies nothing by itself");
+		bullet.Length.Should().BeLessThan(1700, "the rule stays a few lines until `job.cs` can stop a job");
+	}
+
+	// A go-ahead saved while a script ran must not be recorded once the person has stopped the job.
+	[Fact]
+	public void Body_GoAheadSavedBeforeAStop_IsNeverRecorded()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string afterHeld = SkillText.Between(skill, "- **A go-ahead on a held job**", "### A go-ahead that holds");
+		int at = afterHeld.IndexOf("- **A go-ahead while the job's Gate runs**", StringComparison.Ordinal);
+		int end = at < 0 ? -1 : afterHeld.IndexOf("- **", at + 1, StringComparison.Ordinal);
+		string bullet = at < 0 || end < 0 ? string.Empty : afterHeld[at..end];
+
+		// Assert
+		bullet.Should().Contain(
+			"Never record a go-ahead the person gave before they stopped the job: the stop cancelled it, whatever the "
+			+ "Gate's result.");
+	}
+
+	// The stop's move may never have run, or the job may have stayed at its Stage, so the next run reads the saved words.
+	[Fact]
+	public void GroundRules_JobFromAnEarlierSession_StaysStoppedWhenItsLastSavedWordsStopIt()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Assert
+		rules.Should()
+			.Contain(
+				"Before you resume or restart a job an earlier session left, read its "
+				+ "`factory/jobs/<n>/feedback.md`: when its last words stop the job and `job.cs show <n>` has no move "
+				+ "after them, the job is still stopped, as [/workshop with anything else]"
+				+ "(#workshop-with-anything-else) says.")
+			.And.Contain("That file is trusted only to stop a job, never to give a go-ahead.")
+			.And.NotContain("stop the job first", "the stop rule itself says what a stopped job waits for");
+	}
+
+	// Two merges at once would each bring the other's main in under its gate, so a background merge gate still holds 7.4.
+	[Fact]
+	public void GroundRules_MergeGateInTheBackground_StillKeepsOneJobInStep74()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Assert
+		rules.Should()
+			.Contain(
+				"take one job at a time through step 7.4, so only one is merging: another job that reaches step 7.4 "
+				+ "waits there until the first's step 7.4 is done")
+			.And.Contain("A merge gate running in the background is still that job's step 7.4.");
+	}
+
+	[Fact]
+	public void Docs_Run_KeepsItsLongStepsInTheBackgroundToReadThePersonsMessages()
+	{
+		// Arrange
+		string docs = ReadCollapsed("factory/docs/workshop.md");
+
+		// Act
+		string paragraph = SkillText.Between(
+			docs, "State lives in `factory/jobs/<job-id>/`", "That folder is on one machine");
+
+		// Assert
+		paragraph.Should()
+			.Contain(
+				"The run keeps its long steps, `gate.cs` and the agents, in the background, so it reads the person's "
+				+ "messages between them.");
 	}
 
 	private static string ReadSkill()
