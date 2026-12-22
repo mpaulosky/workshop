@@ -160,13 +160,15 @@ public sealed class RouterTests
 		reviewedByTheirWriter.Should().BeEmpty();
 	}
 
-	// A low-risk test-fix has its spec written on sonnet, and a feature on opus.
+	// A low-risk test-fix has its spec written on sonnet, a low-risk refactor on haiku, and a feature on opus. Only the
+	// refactor tells the built-in model from its alternate: the other two writers each run on one of them.
 	[Theory]
 	[InlineData(JobKind.Feature, "opus", "fable", "fable")]
 	[InlineData(JobKind.TestFix, "opus", "fable", "opus")]
 	[InlineData(JobKind.TestFix, "sonnet", "haiku", "haiku")]
 	[InlineData(JobKind.Feature, null, null, "sonnet")]
 	[InlineData(JobKind.TestFix, null, null, "opus")]
+	[InlineData(JobKind.Refactor, null, null, "sonnet")]
 	public void SpecReviewer_ModelAndSpecWriter_TakesTheModelOrTheAlternate(
 		JobKind kind, string? model, string? alternate, string expected)
 	{
