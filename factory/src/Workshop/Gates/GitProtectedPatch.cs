@@ -260,18 +260,12 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		return paths.FirstOrDefault(IsThere);
 	}
 
-	// Whether anything is at a path, a link that leads nowhere included. A path in a folder that can't be read isn't
-	// known to be there: the walk of the entries refuses that folder instead.
+	// Whether anything is at a path: a file, a link that leads nowhere, which File.Exists answers for too, or a
+	// folder. Neither call throws, and a path in a folder that can't be read isn't known to be there: the walk of the
+	// entries refuses that folder instead.
 	private static bool IsThere(string path)
 	{
-		try
-		{
-			return File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
-		}
-		catch (Exception unread) when (unread is IOException or UnauthorizedAccessException)
-		{
-			return false;
-		}
+		return File.Exists(path) || Directory.Exists(path);
 	}
 
 	// The path of the first entry of the checked repository that isn't on the look's list of what git makes there, or
@@ -361,13 +355,13 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 			&& PackExtensions.Contains(entry.Extension, StringComparer.Ordinal)
 			&& name.Length > Prefix.Length
 			&& name.StartsWith(Prefix, StringComparison.Ordinal)
-			&& name[Prefix.Length..].All(char.IsAsciiHexDigitLower);
+			&& name[Prefix.Length..].All(char.IsAsciiHexDigit);
 	}
 
-	// Whether a name is that many hex digits, in lower case as git writes them.
+	// Whether a name is that many hex digits.
 	private static bool IsHex(string name, int length)
 	{
-		return name.Length == length && name.All(char.IsAsciiHexDigitLower);
+		return name.Length == length && name.All(char.IsAsciiHexDigit);
 	}
 
 	// The config's bytes, or none when there's no file to read.
