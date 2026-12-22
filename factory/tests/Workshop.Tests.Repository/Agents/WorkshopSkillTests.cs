@@ -501,9 +501,11 @@ public sealed class WorkshopSkillTests
 			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
 
 		// Assert
-		step.Should().Contain("File only those, following `factory/triage.md`, each labelled `needs-triage` so a person or "
-			+ "`/triage` labels it.");
-		step.Should().NotContain("as `manual-run` issues");
+		step.Should().Contain("issue headed `From the retro of <yyyy-mm-dd>:`")
+			.And.Contain("otherwise on the standing issue.")
+			.And.Contain("File it following `factory/triage.md`, labelled `needs-triage`");
+		step.Should().NotContain("as `manual-run` issues")
+			.And.NotContain("as issues of their own: the person picked them");
 	}
 
 	// The `workshop` label starts an agent on an issue, so only a person may add it to one retro files.
@@ -552,8 +554,7 @@ public sealed class WorkshopSkillTests
 		step.Should().Contain("When `factory/workshop.json` exists and a suggestion changes a file its `owned` list holds, "
 			+ "say in the suggestion that it belongs in the repository its `source` names, since a reapply overwrites that "
 			+ "file.");
-		step.Should().Contain("File it there only when the person picks that, and otherwise in this repository as "
-			+ "`manual-run`.");
+		step.Should().Contain("File it there only when the person picks that, and otherwise on the standing issue.");
 		retro.Should().NotContain("mpaulosky/workshop");
 	}
 
@@ -621,8 +622,8 @@ public sealed class WorkshopSkillTests
 	{
 		// Arrange
 		string skill = ReadSkill();
-		const string shown = "Before filing each issue, in this repository or in the one `source` names, show the person "
-			+ "its full body.";
+		const string shown = "Before filing each, on the standing issue or as an issue in the one `source` names, show the "
+			+ "person its full body.";
 		const string asShown = "File each body exactly as the person was shown it, passing `gh` that same text, never one "
 			+ "written again; when anything in it changes before filing, show the person the changed body and file only "
 			+ "once they've seen it.";
@@ -649,8 +650,8 @@ public sealed class WorkshopSkillTests
 			skill, "6. Ask the person which suggestions to file", "## /workshop with anything else");
 
 		// Assert
-		step.Should().Contain("Before filing each issue, in this repository or in the one `source` names, show the person "
-			+ "its full body.");
+		step.Should().Contain("Before filing each, on the standing issue or as an issue in the one `source` names, show "
+			+ "the person its full body.");
 		step.Should().NotContain("Before filing it there");
 	}
 
@@ -1057,13 +1058,12 @@ public sealed class WorkshopSkillTests
 			review, "On `Job.TestsExhausted`", "and every `critical` and `warning` finding in every answer has");
 
 		// Assert
-		exhausted.Should().Contain("file a follow-up issue for the missing tests")
-			.And.Contain("without the `workshop` label")
+		exhausted.Should().Contain("file a follow-up for the missing tests ([File a follow-up](#file-a-follow-up))")
 			.And.Contain("naming each criterion and the test file it proposes")
 			.And.Contain("`<k>` being `maxBuildRounds`")
-			.And.Contain("link the new issue in the escalation's comment")
+			.And.Contain("link the follow-up's comment in the escalation's comment")
 			.And.NotContain("review findings after the last round");
-		exhausted.IndexOf("factory/triage.md", StringComparison.Ordinal).Should().BeInRange(
+		exhausted.IndexOf("[File a follow-up]", StringComparison.Ordinal).Should().BeInRange(
 			0,
 			exhausted.IndexOf(
 				"`job.cs move <n> escalated --note \"tests: still unproven after <k> send-backs\"`", StringComparison.Ordinal),
@@ -1088,9 +1088,9 @@ public sealed class WorkshopSkillTests
 			.And.Contain("the criteria or the case that move's note names");
 		blocked.Should().Contain("On a send-back for tests")
 			.And.Contain("as step 6.7 does on `Job.TestsExhausted`")
-			.And.Contain("link the new issue in the escalation's comment")
+			.And.Contain("link the follow-up's comment in the escalation's comment")
 			.And.Contain("No further send-back is spent.");
-		blocked.IndexOf("factory/triage.md", StringComparison.Ordinal).Should().BeInRange(
+		blocked.IndexOf("[File a follow-up]", StringComparison.Ordinal).Should().BeInRange(
 			0,
 			blocked.IndexOf("`job.cs move <n> escalated --note '<the BLOCKED line>'`", StringComparison.Ordinal),
 			"the issue is filed before the job escalates");
@@ -1327,7 +1327,7 @@ public sealed class WorkshopSkillTests
 		// Assert
 		review.Should().Contain(
 			"A rewrite that starts with `BLOCKED:` isn't saved: `spec.md` stays the spec that was reviewed. Escalate the "
-			+ "job with that line as step 3 says, filing step 3's follow-up issue first on a send-back for tests, and stop.");
+			+ "job with that line as step 3 says, filing step 3's follow-up first on a send-back for tests, and stop.");
 	}
 
 	[Fact]
@@ -1457,10 +1457,10 @@ public sealed class WorkshopSkillTests
 		asItCame.Should().ContainSingle().Which.Code.Should().Be("Gate.UnreadableSpec");
 	}
 
-	// Follow-ups filed into the open release kept it from shipping, so where releases go by milestone each waits in the
-	// next one for a person to schedule.
+	// An issue per job's follow-ups grew the list with every job and started chains once one was queued, so every
+	// follow-up is a comment on one standing issue the queue never takes, until a person promotes it.
 	[Fact]
-	public void Body_FileAFollowUp_PutsItInTheMilestoneAfterTheOpenRelease()
+	public void Body_FileAFollowUp_CommentsOnTheOneStandingFollowUpsIssue()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -1469,17 +1469,56 @@ public sealed class WorkshopSkillTests
 		string section = SkillText.Between(skill, "## File a follow-up", "## /workshop run");
 
 		// Assert
-		section.Should().Contain("`queue.requireMilestone`")
-			.And.Contain("the milestone after the open release")
-			.And.Contain("milestones?state=all")
-			.And.Contain("gh api -X POST 'repos/{owner}/{repo}/milestones'")
-			.And.Contain("-F milestone=<number>")
-			.And.Contain("file it without a milestone and say so in the report");
+		section.Should().Contain("titled exactly `Follow-ups` and labelled `on-hold`")
+			.And.Contain("gh issue list --state open --label on-hold")
+			.And.Contain("one comment")
+			.And.Contain("`From #<n>:`")
+			.And.Contain("- [ ]")
+			.And.Contain("--jq .html_url")
+			.And.Contain("Never open an issue of its own for a follow-up")
+			.And.Contain("A person promotes")
+			.And.Contain("--json number,title --jq '.[] | select(.title == \"Follow-ups\") | .number'")
+			.And.Contain("With none, create it, following `factory/triage.md`'s commands")
+			.And.Contain("`From the retro of <yyyy-mm-dd>:`")
+			.And.Contain("`factory/jobs/retro-follow-ups.md` for a retro");
+		section.Should().NotContain("milestone after the open release")
+			.And.NotContain("--jq .html_url; \\");
+	}
+
+	// The approver's follow-ups were one issue per job; they're a comment on the standing issue now.
+	[Fact]
+	public void Body_ApproversFollowUps_AreACommentNotAnIssueOfTheirOwn()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "When the approver's `followUps` isn't empty", "### 8. Next");
+
+		// Assert
+		step.Should().NotContain("Follow-ups from #<n>")
+			.And.NotContain("file one issue for the job");
+		step.Should().Contain("file them as one comment on the standing issue");
+	}
+
+	// Triage told a person that a filed follow-up waits in the next milestone, which no longer happens.
+	[Fact]
+	public void Triage_Milestone_NoLongerSaysAFollowUpWaitsInTheNextMilestone()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "triage.md");
+		Assert.SkipUnless(File.Exists(path), "factory/triage.md is a target's own.");
+
+		// Act
+		string rules = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		rules.Should().NotContain("sits in the milestone after the open release");
 	}
 
 	// Every follow-up goes the same way, so each place that files one points at the one section.
 	[Theory]
-	[InlineData("- file a follow-up issue for what can wait", "- drop it (")]
+	[InlineData("- file a follow-up for what can wait", "- drop it (")]
 	[InlineData("3. When `spec.md` starts with `BLOCKED:`", "4. Review the spec.")]
 	[InlineData("On `Job.TestsExhausted`, the job has had its send-backs for tests", "Stop and ask the person.")]
 	[InlineData("When the approver's `followUps` isn't empty", "### 8. Next")]
