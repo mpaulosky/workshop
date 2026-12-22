@@ -22,9 +22,9 @@ public sealed record TurnHolder(int Issue, DateTimeOffset Since);
 /// <summary>
 ///   The checkout turn: while a <c>/workshop run --team</c> works several jobs from several sessions, only the job that
 ///   holds it may change the main checkout (pull <c>main</c>, count the baseline, merge <c>main</c> into its worktree,
-///   run <c>gate.cs</c> or <c>clean.cs</c>). The turn is one file in the jobs folder, which taking it creates only where
-///   none is (<see cref="FileMode.CreateNew" />, one call the system makes whole), so of any number of sessions taking
-///   it at once exactly one gets it.
+///   run <c>gate.cs</c> or <c>clean.cs</c>). The turn is one file in the jobs folder, which taking it creates only
+///   where none is (<see cref="FileMode.CreateNew" />, one call the system makes whole), so of any number of sessions
+///   taking it at once exactly one gets it.
 /// </summary>
 internal static class CheckoutTurn
 {

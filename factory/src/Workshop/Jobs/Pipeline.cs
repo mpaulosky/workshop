@@ -176,8 +176,8 @@ public sealed class Pipeline(
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <returns>
-	///   The holder, the job itself again when it already held the turn; or <c>Job.NotFound</c>, <c>Turn.Busy</c> naming the
-	///   job that holds it and since when, or <c>Turn.Unreadable</c>.
+	///   The holder, the job itself again when it already held the turn; or <c>Job.NotFound</c>, <c>Turn.Busy</c>
+	///   naming the job that holds it and since when, or <c>Turn.Unreadable</c>.
 	/// </returns>
 	public Outcome<TurnHolder> TakeTurn(int issue)
 	{
