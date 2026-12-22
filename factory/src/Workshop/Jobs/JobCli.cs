@@ -51,7 +51,8 @@ public sealed class JobCli(
 		       job merge <issue>
 		       job sync
 		       job pr <issue> --title <title> --body-file <file>
-		       job answer <issue> <role>    (the answer on stdin; role: intake, approver, code, security, ux, ui)
+		       job answer <issue> <role>    (the answer on stdin; role: intake, spec-review, approver, code,
+		                                    security, ux, ui)
 		       job research <issue>    (the questions on stdin)
 		       job turn take <issue>
 		       job turn release <issue> [--force]
