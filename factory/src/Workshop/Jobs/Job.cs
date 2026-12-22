@@ -62,14 +62,16 @@ public sealed record Job(
 	///   Gets the person's go-ahead to merge the job when it's green, while it holds: it's given on a move from
 	///   <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />, holds through merges of <c>main</c>,
 	///   failed checks and the rounds back through the Gate and Review, and lapses when the job escalates again, as it
-	///   does when a reviewer raises a new finding or a fix needs a person. Null when there's none.
+	///   does when a reviewer raises a new finding or a fix needs a person, or goes back to Spec for tests, which
+	///   changes what the job does after the person saw it. Null when there's none.
 	/// </summary>
 	[JsonIgnore]
 	public JobEvent? GoAhead
 	{
 		get
 		{
-			// The latest go-ahead counts, unless the job escalated after it; an escalation ends every go-ahead before it.
+			// The latest go-ahead counts, unless the job escalated or went back to Spec for tests after it: either ends
+			// every go-ahead before it.
 			for (int index = History.Count - 1; index >= 0; index--)
 			{
 				if (History[index].GoAhead is not null)
@@ -77,7 +79,7 @@ public sealed record Job(
 					return History[index];
 				}
 
-				if (History[index].To == JobStage.Escalated)
+				if (History[index].To == JobStage.Escalated || History[index].Tests)
 				{
 					return null;
 				}
