@@ -467,8 +467,10 @@ before it's pushed:
    read-only), rejects anyone else's, and sends a list that's incomplete or names only a folder to NeedsInfo. It
    writes the paths to `protectedFiles` in `intake.json`, and `job.cs move <n> spec` asks GitHub again, refusing an
    author without write access with `Job.UntrustedAuthor`. The move records the files it checked in the job's
-   history, and the Gate trusts only those, so a list written or changed after the move names none. `job.cs next`
-   doesn't judge the paths an issue names: intake does.
+   history, and the Gate trusts only those, so a list written or changed after the move names none. That record stays
+   in `job.json`, though sandboxed agents can write it: the same sandboxed commands can also write the Gate's own
+   code, so moving the record wouldn't stop them, and a person reads every protected change before it's pushed.
+   `job.cs next` doesn't judge the paths an issue names: intake does.
 2. **The spec and the build.** The spec-writer repeats `protectedFiles` in the spec's Files section, marked as
    protected, and the builder may change those files and no other protected one.
 3. **The Gate.** A protected file the branch changes that `protectedFiles` doesn't name fails the gate with
