@@ -916,6 +916,9 @@ public sealed class Pipeline(
 			return opened;
 		}
 
+		// Kept before the milestone step: the pull request is open either way, so the board can name it.
+		folder.WriteJob(loaded.Value with { PullRequest = pull.Number });
+
 		Outcome<int> milestone = await issues.ReadMilestoneAsync(issue, cancellationToken).ConfigureAwait(false);
 		Outcome<bool> set = milestone.Value switch
 		{
