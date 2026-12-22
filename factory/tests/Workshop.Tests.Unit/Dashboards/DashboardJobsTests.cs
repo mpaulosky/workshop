@@ -206,6 +206,7 @@ public sealed class DashboardJobsTests : IDisposable
 	[InlineData("no worktree")]
 	[InlineData("head")]
 	[InlineData("branch")]
+	[InlineData("files")]
 	public async Task LoadAsync_WorktreeGitCantRead_ShowsTheBuildChipsFromTheJobsFiles(string failure)
 	{
 		// Arrange
@@ -225,14 +226,20 @@ public sealed class DashboardJobsTests : IDisposable
 			.Returns(failure == "head"
 				? new CommandResult(128, string.Empty, "fatal: not a git repository")
 				: new CommandResult(0, "1111111111111111111111111111111111111111\n", string.Empty));
-		IBranchChanges branches = Substitute.For<IBranchChanges>();
-		branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-			.Returns(failure == "branch"
-				? Outcome<BranchChanges>.Fail("Git.Failed", "fatal: bad revision")
-				: Outcome<BranchChanges>.Ok(new BranchChanges(
-					"1111111111111111111111111111111111111111", "0000000000000000000000000000000000000000", true, [],
-					[new BranchCommit("a", ["tests/ATests.cs"]), new BranchCommit("b", ["src/A.cs"])], [])));
-		LiveBuildProbe probe = new(Folders, git, branches, GateSettings.Default, new FixedTime(FixedTime.Noon));
+		git.RunAsync(
+				Arg.Any<IReadOnlyList<string>>(),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(call => call.Arg<IReadOnlyList<string>>() switch
+			{
+				// A failed read's commits are still in its output.
+				[.., "origin/main..HEAD"] when failure == "branch" => new CommandResult(128, "a\nb\n", "fatal: bad object"),
+				[.., "origin/main..HEAD"] => new CommandResult(0, "a\nb\n", string.Empty),
+				[.., "a"] => new CommandResult(0, "tests/ATests.cs\0", string.Empty),
+				[.., "b"] when failure != "files" => new CommandResult(0, "src/A.cs\0", string.Empty),
+				_ => new CommandResult(128, string.Empty, "fatal: unable to read tree"),
+			});
+		LiveBuildProbe probe = new(Folders, git, GateSettings.Default, new FixedTime(FixedTime.Noon));
 
 		// Act
 		IReadOnlyList<DashboardJob> jobs =
