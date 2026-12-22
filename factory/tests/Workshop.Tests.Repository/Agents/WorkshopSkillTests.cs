@@ -1312,7 +1312,25 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		team.Should().Contain("asks it to shut down at once").And.Contain("skips step 4.1's `TaskStop`")
-			.And.Contain("no teammate is left while the job is at Gate, Review or Approve");
+			.And.Contain("no teammate is left while the job is at Gate, Review or Approve")
+			.And.Contain("waits until Claude Code reports the teammate ended").And.Contain("a message to `job-<n>`")
+			.And.Contain("only from `job-<n>`");
+	}
+
+	// A teammate that kept working past its shutdown could commit after review, so the lead merges only the head the
+	// reviewers saw, kept in its own conversation where no agent can rewrite it.
+	[Fact]
+	public void Body_RunTeam_MergesOnlyTheHeadTheReviewersSaw()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string team = SkillText.Between(skill, "## /workshop run --team", "## /workshop manual");
+
+		// Assert
+		team.Should().Contain("the head step 6.1 saved `review.diff` at").And.Contain("in its own conversation")
+			.And.Contain("before step 7.4.1 merges `main`").And.Contain("`job.cs move <n> escalated --note \"head moved after review\"`");
 	}
 
 	// Whether Claude Code holds a teammate to Agent(workshop-builder) is the person's to confirm, in an environment
@@ -1327,7 +1345,8 @@ public sealed class WorkshopSkillTests
 		string team = SkillText.Between(skill, "## /workshop run --team", "### The checkout turn");
 
 		// Assert
-		team.Should().Contain("WORKSHOP_TEAMMATE_LIMIT_CONFIRMED").And.Contain("refused `general-purpose`");
+		team.Should().Contain("WORKSHOP_TEAMMATE_LIMIT_CONFIRMED").And.Contain("refused `general-purpose`")
+			.And.Contain("never through a settings file's `env`");
 	}
 
 	// Teammates read untrusted text and message each other, so only the person's own words to /workshop decide a job.
