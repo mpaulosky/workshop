@@ -124,13 +124,39 @@
   each object is hashed and checked on the way in, reads the diffs and the modes from it, and removes it afterwards,
   leaving behind one it can't remove without changing the read's answer. A fetch that fails fails the read with
   `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before the reads and again after
-  them. A sandboxed agent can write `$TMPDIR` too, so that folder is user-only, not agent-proof, and one grafts file
-  written and removed between the two looks isn't caught. The move fails, leaving the job escalated, when it can't read
-  an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline` built
-  without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and one that
-  differs or can't be read ends the go-ahead with `Job.GoAheadLapsed`. So a merge of `main` that changes only other
-  lines of a protected file keeps it, and a change to the job's own protected changes, or one by `main` to them or to a
-  line within 10 lines of them, doesn't.
+  them; one written there and removed between those two looks isn't caught. A sandboxed agent can write `$TMPDIR` too,
+  so that folder is user-only, not agent-proof, and the read looks at the bare repository twice, failing with
+  `Gate.GitFailed` and no id (`<path> isn't as git init made it, so the diff can't be trusted.`) when it holds
+  anything git itself didn't make there. The first look, after `init` and before the fetch, refuses anything at
+  `objects/info/alternates` or `info/grafts`, an empty file, a folder and a dangling link included; a config `init`
+  wouldn't write, or none (only `[core]` and `[extensions]` with the names `init` sets, such as `bare` and
+  `objectformat`, each with a value of letters and digits); any object, which is anything under `objects/` but the
+  empty `info` and `pack` folders, named as `objects`; and any other entry `init` doesn't make. The second look, after
+  the last of git's reads, also when the files have no changes, refuses the same two paths, a config whose bytes
+  differ from the ones the first look read, and any other entry neither `init` nor the fetch makes. Both go by an
+  allow-list, never a list of bad names: an entry passes only with a listed path as a plain file that isn't empty or
+  a real folder, so a link, a FIFO or a file in a folder's place never passes, an unlisted folder (`hooks`, a `.git`)
+  is named itself, and a folder a look can't read is refused, not thrown for. The first list is the files `HEAD` and
+  `config` and the folders `objects`, `objects/info`,
+  `objects/pack`, `refs` and the empty `refs/heads` and `refs/tags`; the second adds the file `FETCH_HEAD`,
+  `refs/checked` with the files `main` and `head`, folders under `objects/` of two hex digits holding files of 38 or
+  62, and `pack-<hex>` files in `objects/pack` ending in `.pack`, `.idx` or `.rev`. A listed entry that's missing
+  passes, but the config. So the lists don't depend on the person's own git config, `init` runs with `--template=`,
+  `init.defaultRefFormat=files` and `core.sharedRepository=false`, and the fetch with `maintenance.auto=false`. A
+  look opens the config only when it's a plain file of 1 to 4096 bytes, so a FIFO, a link or a huge file planted there
+  is refused unread, and removing the folder afterwards enters no link, a link put in the folder's own place
+  included, and changes nothing a link leads to. Each of
+  the five commands on that repository (`init`, the fetch, the two diffs and the `ls-tree`) names it with an explicit
+  `--git-dir=<folder>`, so git never looks for one around it, and carries `core.hooksPath=/dev/null` and
+  `core.logAllRefUpdates=false`, so no hook planted there runs and no reflog is written. The looks still miss an
+  object planted between the first look and the fetch, an object replaced after the fetch, a listed entry other than
+  the config whose contents were changed (a ref, say), and anything planted and removed between the looks. The move
+  fails, leaving the job escalated, when it
+  can't read an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline`
+  built without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and
+  one that differs or can't be read ends the go-ahead with `Job.GoAheadLapsed`. So a merge of `main` that changes only
+  other lines of a protected file keeps it, and a change to the job's own protected changes, or one by `main` to them
+  or to a line within 10 lines of them, doesn't.
 - With `queue.requireMilestone` in `factory/config.json` (`QueueSettings`), `job.cs next` skips a queued issue that has
   no milestone and its `Queue.Empty` message counts them, and `job.cs queue` shows such an issue as `no milestone`. A
   repository whose Releases go by milestone sets it: a job's pull request takes its issue's milestone, and the
