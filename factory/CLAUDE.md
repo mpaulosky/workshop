@@ -69,6 +69,18 @@
   its text, and saves nothing. It writes the typed questions (`JobFolder.WriteResearchQuestions`), not the text it
   read, so any other field is dropped. Agents can write the job's folder, so `/workshop` reads the saved file once,
   runs the command again on that text, and gives the researcher only the text that passed, never the file read again.
+- `job.cs turn take <issue>`, `job.cs turn release <issue> [--force]` and `job.cs turn show` hold the checkout turn,
+  `factory/jobs/turn.json` (`CheckoutTurn`, through `Pipeline.TakeTurn`, `ReleaseTurn` and `ShowTurn`), which the
+  lead of a `/workshop run --team` takes around every step that changes the main checkout, so a second run can't
+  change it at the same time. It orders sessions that follow the skill and is no security boundary: agents can write
+  `factory/jobs/`, so one could delete or forge it, and the Gate and CI judge a branch whatever it says. `take`
+  creates the file only where none is (`FileMode.CreateNew`), so of jobs taking it at once exactly one prints `TAKEN
+  <issue>`; the others are refused with `Turn.Busy`, naming the holder and since when, and the holder taking it again
+  keeps it from when it first did. An issue with no job is refused with `Job.NotFound`. `release` by any other job is
+  refused with `Turn.NotHeld`, and `--force` releases it whoever holds it, for a turn an ended run left held; it
+  prints `RELEASED <holder>`. `show` prints `HELD <issue> <since>` or `FREE`. A file it can't read is
+  `Turn.Unreadable` until a forced release. A reader waits up to a second for a file the taker hasn't written yet.
+  `Print` takes a missing value as a refusal, which an `int` never is, so `JobCli` prints a release by its code.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
   ready first, and squash-merges pinned to that head. A workflow run again on the same head leaves its earlier runs

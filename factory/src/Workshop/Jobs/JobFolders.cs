@@ -39,6 +39,11 @@ public sealed class JobFolders(string repositoryRoot)
 	public string BaselinePath => Path.Combine(Root, "main-tests.json");
 
 	/// <summary>
+	///   Gets the path of the checkout turn, <c>turn.json</c>, which <c>job.cs turn</c> takes and releases.
+	/// </summary>
+	public string TurnPath => Path.Combine(Root, "turn.json");
+
+	/// <summary>
 	///   Gets the path of the board <c>dashboard.cs</c> writes.
 	/// </summary>
 	public string DashboardPath => Path.Combine(Root, "dashboard.html");

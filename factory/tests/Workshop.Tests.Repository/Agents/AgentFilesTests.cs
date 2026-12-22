@@ -27,6 +27,7 @@ public sealed partial class AgentFilesTests
 	[InlineData("workshop-reviewer-security", "opus", "Read, Grep, Glob")]
 	[InlineData("workshop-reviewer-ui", "haiku", "Read, Grep, Glob")]
 	[InlineData("workshop-approver", "opus", "Read, Grep, Glob")]
+	[InlineData("workshop-job", "sonnet", "Agent(workshop-builder), Read, Grep, Glob, SendMessage")]
 	public void Frontmatter_Agent_HasItsModelAndOnlyItsTools(string name, string model, string tools)
 	{
 		// Arrange
@@ -38,6 +39,24 @@ public sealed partial class AgentFilesTests
 		// Assert
 		frontmatter.Should().Contain("name", name).And.Contain("model", model).And.Contain("tools", tools);
 		frontmatter.Should().ContainKey("description").And.NotContainKey("disallowedTools").And.NotContainKey("mcpServers");
+	}
+
+	// A job's teammate reads untrusted text, so it runs only the builder the lead asks for, sends its answer back word
+	// for word, and never runs a script, moves a job or takes a decision.
+	[Fact]
+	public void Instructions_JobTeammate_RunsOnlyItsJobsAgentsForTheLead()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-job.md");
+
+		// Act
+		string text = string.Join(
+			' ', File.ReadAllText(path).Split((char[])[' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
+
+		// Assert
+		text.Should().Contain("only on your own job").And.Contain("never run a script")
+			.And.Contain("only `workshop-builder`").And.Contain("`done #<n> builder`").And.Contain("word for word")
+			.And.Contain("never take a decision").And.Contain("then stop");
 	}
 
 	// The one piece of wording that is tested: shoot.cs writes its report beside the screenshots, and a UI reviewer sent

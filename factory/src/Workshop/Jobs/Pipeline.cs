@@ -172,6 +172,45 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
+	///   Takes the checkout turn for a job, which <c>/workshop run --team</c> holds while it changes the main checkout.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <returns>
+	///   The holder, the job itself again when it already held the turn; or <c>Job.NotFound</c>, <c>Turn.Busy</c>
+	///   naming the job that holds it and since when, or <c>Turn.Unreadable</c>.
+	/// </returns>
+	public Outcome<TurnHolder> TakeTurn(int issue)
+	{
+		Outcome<Job> job = folders.For(issue).ReadJob();
+		return job.ErrorCode is string code
+			? Outcome<TurnHolder>.Fail(code, job.Message ?? string.Empty)
+			: CheckoutTurn.Take(folders.TurnPath, issue, time.GetUtcNow());
+	}
+
+	/// <summary>
+	///   Releases the checkout turn a job holds.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="force">Whether to release it whoever holds it, for a run that lost the session holding it.</param>
+	/// <returns>
+	///   The issue that held it, 0 when a forced release found none it could read; or <c>Turn.NotHeld</c> or
+	///   <c>Turn.Unreadable</c>, unforced.
+	/// </returns>
+	public Outcome<int> ReleaseTurn(int issue, bool force)
+	{
+		return CheckoutTurn.Release(folders.TurnPath, issue, force);
+	}
+
+	/// <summary>
+	///   Reads who holds the checkout turn.
+	/// </summary>
+	/// <returns>The holder, <see langword="null" /> when no job does, or <c>Turn.Unreadable</c>.</returns>
+	public Outcome<TurnHolder?> ShowTurn()
+	{
+		return CheckoutTurn.Show(folders.TurnPath);
+	}
+
+	/// <summary>
 	///   Reads one job.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>

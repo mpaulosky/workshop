@@ -33,6 +33,7 @@ namespace Workshop;
 [JsonSerializable(typeof(Job))]
 [JsonSerializable(typeof(GateReport))]
 [JsonSerializable(typeof(TestBaseline))]
+[JsonSerializable(typeof(TurnHolder))]
 [JsonSerializable(typeof(IntakeFile))]
 [JsonSerializable(typeof(ReviewFile))]
 [JsonSerializable(typeof(ApprovalFile))]
