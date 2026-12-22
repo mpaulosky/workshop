@@ -435,10 +435,17 @@ public sealed class GitProtectedPatchTests : IDisposable
 		fetches.Should().NotBeEmpty();
 		foreach (List<string> fetch in fetches)
 		{
-			int option = fetch.IndexOf("transfer.fsckObjects=true");
-			option.Should().BePositive();
-			fetch[option - 1].Should().Be("-c");
-			option.Should().BeLessThan(fetch.IndexOf("fetch"));
+			// git asks fetch.fsckObjects first and transfer.fsckObjects only when it's unset, so a person's own
+			// fetch.fsckObjects=false would turn the check off unless the command line, which wins, sets it too.
+			foreach (string setting in (string[])["transfer.fsckObjects=true", "fetch.fsckObjects=true"])
+			{
+				int option = fetch.IndexOf(setting);
+				option.Should().BePositive($"the fetch sets {setting}");
+				fetch[option - 1].Should().Be("-c");
+				option.Should().BeLessThan(fetch.IndexOf("fetch"));
+			}
+
+			fetch.Should().NotContain(arg => arg.EndsWith("fsckObjects=false", StringComparison.OrdinalIgnoreCase));
 			FolderOf(fetch).Should().Be(folder);
 			fetch.Skip(fetch.IndexOf("fetch")).Should().Contain(Tree);
 		}
@@ -548,6 +555,60 @@ public sealed class GitProtectedPatchTests : IDisposable
 		(outcome.ErrorCode is null).Should().Be(fetchExitCode == 0);
 		existed.Should().BeTrue();
 		Directory.EnumerateFileSystemEntries(parent.Path).Should().BeEmpty();
+	}
+
+	// The folder is removed as well as it can be: one that can't be (a file another process holds, a folder made
+	// read-only) is left behind, and the read still answers what it read, never the cleanup's exception.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(128)]
+	[UnsupportedOSPlatform("windows")]
+	public async Task ReadAsync_CheckedRepositoryThatCantBeRemoved_KeepsTheReadsOutcome(int fetchExitCode)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		using TempDirectory parent = new();
+		string? locked = null;
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				// A file can't be deleted from a folder its user may not write.
+				locked = Path.Combine(FolderOf(call.Arg<IReadOnlyList<string>>())!, "locked");
+				Directory.CreateDirectory(locked);
+				File.WriteAllText(Path.Combine(locked, "object"), "kept");
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+				return new CommandResult(fetchExitCode, string.Empty, "fatal: bad object\n");
+			});
+		GitProtectedPatch sut = new(git, parent.Path);
+
+		try
+		{
+			// Act
+			Outcome<string> outcome =
+				await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+			// Assert
+			File.Exists(Path.Combine(locked!, "object")).Should().BeTrue("the test's folder can't be removed");
+			if (fetchExitCode == 0)
+			{
+				outcome.ErrorCode.Should().BeNull();
+				outcome.Value.Should().NotBeEmpty();
+			}
+			else
+			{
+				outcome.ErrorCode.Should().Be("Gate.GitFailed");
+				outcome.Message.Should().Be("fatal: bad object");
+			}
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (locked is not null)
+			{
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
 	}
 
 	// The system's temporary folder is shared, so the checked repository's folder is one only its user can open, as
