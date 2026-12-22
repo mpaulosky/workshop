@@ -1280,10 +1280,11 @@ public sealed class WorkshopSkillTests
 			.And.Contain("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").And.Contain("one teammate per active job");
 	}
 
-	// A teammate reads untrusted text, so it gets no shell: the lead runs every script and makes every move, and the
-	// teammate only runs its job's agents where /workshop run would spawn them.
+	// A teammate reads untrusted text, so it gets no shell and decides nothing: the lead runs every script, makes every
+	// move and starts every agent whose answer decides something, and a teammate runs only the builder, whose answer
+	// the Gate checks against its commits.
 	[Fact]
-	public void Body_RunTeam_LeavesEveryScriptAndMoveToTheLead()
+	public void Body_RunTeam_LeavesEveryScriptMoveAndVerdictToTheLead()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -1293,9 +1294,9 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		team.Should().Contain("The lead runs every script and makes every move")
-			.And.Contain("Where a step spawns an agent, the lead messages the job's teammate")
-			.And.Contain("`factory/jobs/<n>/answer-<role>.txt`").And.Contain("`done #<n> <role>`")
-			.And.Contain("never runs a script");
+			.And.Contain("Where step 4.1 spawns `workshop-builder`, the lead messages the job's teammate")
+			.And.Contain("The lead spawns every other agent itself").And.Contain("`done #<n> builder`")
+			.And.Contain("never a verdict").And.Contain("never runs a script");
 	}
 
 	// Teammates read untrusted text and message each other, so only the person's own words to /workshop decide a job.
@@ -1332,6 +1333,7 @@ public sealed class WorkshopSkillTests
 			.Should().Contain("until `gate.cs <n> --push` prints");
 		SkillText.Between(turn, "- Over steps 7.4.1 and 7.4.2", "`job.cs turn show`")
 			.Should().Contain("step 7.4.4's pull, `clean.cs` and baseline").And.Contain("never while it waits");
+		turn.Should().Contain("Step 0 and step 8 change it too");
 	}
 
 	private static string ReadSkill()
