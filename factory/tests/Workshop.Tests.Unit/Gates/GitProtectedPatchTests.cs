@@ -9,6 +9,7 @@
 
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Text;
 
 using Workshop.Gates;
@@ -505,6 +506,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 	// The system's temporary folder is shared, so the checked repository's folder is one only its user can open, as
 	// the baseline's is.
 	[Fact]
+	[UnsupportedOSPlatform("windows")]
 	public async Task ReadAsync_CheckedRepositorysFolder_OnlyItsUserCanOpen()
 	{
 		// Arrange
