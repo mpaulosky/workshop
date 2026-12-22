@@ -328,7 +328,10 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
-	///   Reads each reviewer's saved answer, <c>review-&lt;reviewer&gt;.json</c>.
+	///   Reads each reviewer's saved answer to the job's latest Review, <c>review-&lt;reviewer&gt;.json</c>. An answer
+	///   last written before the job's latest move to Review judged an earlier diff, so it's left out, not even listed
+	///   as unreadable. A job with no <c>job.json</c>, one that can't be read or one that never moved to Review has no
+	///   such move to compare with, so every answer is read.
 	/// </summary>
 	/// <returns>The answers in reviewer-name order; none before the first review.</returns>
 	public IReadOnlyList<ReviewAnswer> ReadReviews()
@@ -338,9 +341,11 @@ public sealed class JobFolder
 			return [];
 		}
 
+		DateTimeOffset? arrived = ReadJob().Value?.History.LastOrDefault(move => move.To == JobStage.Review)?.At;
 		return
 		[
 			.. Directory.EnumerateFiles(Path, $"{ReviewPrefix}*.json")
+				.Where(path => arrived is not DateTimeOffset at || WrittenAt(path) >= at)
 				.Order(StringComparer.Ordinal)
 				.Select(path =>
 				{
@@ -575,6 +580,11 @@ public sealed class JobFolder
 	public void WriteShots(ShotReport report)
 	{
 		JobJson.Write(ShotsPath, report, WorkshopJson.Default.ShotReport);
+	}
+
+	private static DateTimeOffset WrittenAt(string path)
+	{
+		return new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
 	}
 
 	private static Outcome<Review> ReadReview(string path)
