@@ -1076,20 +1076,165 @@ equals "the Workshop's settings run the team-message hook before SendMessage, re
 	"$(jq -r '.hooks.PreToolUse[] | select(.matcher == "SendMessage") | .hooks[].command' "$source_dir/.claude/settings.json")"
 equals "a reapply copies the team-message hook" yes \
 	"$(grep -qx '.claude/hooks/team-message.py' "$source_dir/owned.txt" && echo yes || echo no)"
-# The hook's exit code for an event read on stdin: 2 refuses it, 0 lets it through.
+# Loads the hook as it is, as a module, and runs it on a fake process tree: the tree's root and the process the walk
+# starts at are set there, since the hook takes them from nothing a caller could set.
+team_harness='
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("team_message", sys.argv[1])
+hook = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hook)
+if not isinstance(getattr(hook, "ROOT", None), str) or not isinstance(getattr(hook, "START", None), int):
+    sys.exit("the hook has no ROOT and START to set")
+hook.ROOT, hook.START = sys.argv[2], int(sys.argv[3])
+sys.exit(hook.main())
+'
+# The hook's exit code for an event read on stdin: 2 refuses it, 0 lets it through. A second argument is a fake
+# process tree to run it on, starting at process 300, the hook's shell; without one it reads the machine's own.
 team_event_code() {
 	local code=0
-	printf '%s' "$1" | python3 -I "$team_hook" >/dev/null 2>&1 || code=$?
+	if [[ -n "${2:-}" ]]; then
+		printf '%s' "$1" | python3 -I -c "$team_harness" "$team_hook" "$2" 300 >/dev/null 2>&1 || code=$?
+	else
+		printf '%s' "$1" | python3 -I "$team_hook" >/dev/null 2>&1 || code=$?
+	fi
 	printf '%s' "$code"
 }
-# The exit code for a SendMessage to a recipient, from the lead, or from the agent a second argument names.
-team_code() {
-	team_event_code "$(jq -nc --arg to "$1" --arg agent "${2:-}" '{tool_name: "SendMessage",
-		tool_input: {to: $to, summary: "s", message: "m"}} + (if $agent == "" then {} else {agent_type: $agent} end)')"
+# A SendMessage to a recipient, from a caller whose input names no agent, or the agent a second argument names.
+team_event() {
+	jq -nc --arg to "$1" --arg agent "${2:-}" '{tool_name: "SendMessage",
+		tool_input: {to: $to, summary: "s", message: "m"}} + (if $agent == "" then {} else {agent_type: $agent} end)'
 }
+# The exit code for that SendMessage, on the fake process tree a third argument names.
+team_code() { team_event_code "$(team_event "$1" "${2:-}")" "${3:-}"; }
+# One process of a fake tree, laid out as /proc has it: the tree, the process, its parent, then its arguments.
+team_process() {
+	local dir="$1/$2"
+	mkdir -p "$dir"
+	printf 'Name:\tx\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%s\nPid:\t%s\nPPid:\t%s\nTracerPid:\t0\n' "$2" "$2" "$3" \
+		>"$dir/status"
+	shift 3
+	printf '%s\0' "$@" >"$dir/cmdline"
+}
+# A fake tree: init (1), the launching process (200) with the parent and arguments given, and the hook's shell (300)
+# between it and the hook. Prints the tree's folder.
+team_tree() {
+	local tree="$work/team-proc/$1" parent="$2"
+	shift 2
+	team_process "$tree" 1 0 /sbin/init
+	team_process "$tree" 200 "$parent" "$@"
+	# shellcheck disable=SC2016 # the command as the settings hold it
+	team_process "$tree" 300 200 /bin/sh -c 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/team-message.py" || exit 2'
+	printf '%s' "$tree"
+}
+# A teammate's Claude as it ran in its pane (Claude Code 2.1.355), and the same binary as a lead runs it.
+team_binary=/home/u/.local/share/claude/versions/2.1.355
+team_live=("$team_binary" --agent-id job-5@session-a --agent-name job-5 --team-name session-a --agent-color yellow
+	--parent-session-id edbc780a-fc96-47c5-835a-a1fcd3b4087d --agent-type workshop-job)
+lead_tree="$(team_tree lead 1 claude)"
 for to in job-1 job-42 job-1234 team-lead; do
-	equals "lets the lead's SendMessage reach $to" 0 "$(team_code "$to")"
+	equals "lets the lead's SendMessage reach $to" 0 "$(team_code "$to" "" "$lead_tree")"
 done
+# A teammate in its own pane, whose input names no agent: only its Claude process's flags tell it from the lead.
+pane_refused() {
+	local row="$1"
+	shift
+	equals "refuses a pane teammate's SendMessage to another job: $row" 2 \
+		"$(team_code job-6 "" "$(team_tree "refused-${row//[^a-z0-9]/-}" 1 "$@")")"
+}
+pane_refused "the live command line" "${team_live[@]}"
+pane_refused "only --agent-name" claude --agent-name job-5
+pane_refused "only --parent-session-id" claude --parent-session-id edbc780a
+pane_refused "--agent-name=job-5 as one argument" claude --agent-name=job-5
+pane_refused "--parent-session-id=edbc780a as one argument" claude --parent-session-id=edbc780a
+pane_refused "--agent-name after an argument that isn't UTF-8" claude $'\xff\xfe\xc3' --agent-name job-5
+pane_refused "node with --agent-name" node --agent-name job-5
+equals "lets a pane teammate's SendMessage reach the lead" 0 \
+	"$(team_code team-lead "" "$(team_tree live-to-lead 1 "${team_live[@]}")")"
+# The nearest Claude process decides, by its whole arguments: a teammate's Claude above a lead's doesn't count.
+lead_let() {
+	local row="$1" tree="$2"
+	equals "lets a lead's SendMessage reach a job: $row" 0 "$(team_code job-6 "" "$tree")"
+}
+under_teammate() {
+	local tree
+	tree="$(team_tree "$@")"
+	team_process "$tree" 100 1 "${team_live[@]}"
+	printf '%s' "$tree"
+}
+lead_let "a plain claude under a teammate's Claude" "$(under_teammate lead-under 100 claude)"
+lead_let "a versioned binary with no flags under a teammate's Claude" "$(under_teammate lead-versioned 100 "$team_binary")"
+lead_let "the flags inside one longer argument" \
+	"$(team_tree lead-text 1 claude "explain --agent-name and --parent-session-id")"
+lead_let "--agent-names" "$(team_tree lead-names 1 claude --agent-names x)"
+# Where the walk can't read the launching Claude, the hook judges as it did before, and never refuses the lead.
+unread() {
+	local row="$1" tree="$2"
+	equals "keeps today's rules when it can't read the launching Claude: $row" 0 "$(team_code job-6 "" "$tree")"
+}
+unread "the tree's root doesn't exist" "$work/team-proc/none"
+unread_tree="$(team_tree unread-start 1 "${team_live[@]}")"
+rm -r "${unread_tree:?}/300"
+unread "the starting process has no entry" "$unread_tree"
+unread_tree="$(team_tree unread-cmdline 1 "${team_live[@]}")"
+rm "$unread_tree/300/cmdline"
+unread "the nearest process's command line is missing" "$unread_tree"
+unread_tree="$(team_tree unread-directory 1 "${team_live[@]}")"
+rm "$unread_tree/300/cmdline"
+mkdir "$unread_tree/300/cmdline"
+unread "the nearest process's command line is a directory" "$unread_tree"
+unread_tree="$(team_tree unread-empty 1 "${team_live[@]}")"
+: >"$unread_tree/300/cmdline"
+unread "the nearest process's command line is empty" "$unread_tree"
+unread_tree="$(team_tree unread-parent 1 "${team_live[@]}")"
+rm "$unread_tree/300/status"
+unread "the nearest process's parent is missing" "$unread_tree"
+unread_tree="$(team_tree unread-ppid 1 "${team_live[@]}")"
+printf 'Name:\tsh\nState:\tS (sleeping)\nPid:\t300\n' >"$unread_tree/300/status"
+unread "the nearest process's status names no parent" "$unread_tree"
+unread "the top of the tree has no Claude process and no flag" "$(team_tree unread-top 1 /usr/bin/tmux new-session)"
+# The input's own agent decides first, whatever the process tree says.
+for tree in "$lead_tree" "$work/team-proc/none"; do
+	row="a plain lead's tree"
+	[[ "$tree" == "$lead_tree" ]] || row="no tree"
+	equals "refuses an agent its input names, whatever its process: agent_type, $row" 2 \
+		"$(team_code job-6 workshop-job "$tree")"
+	equals "refuses an agent its input names, whatever its process: agent_id, $row" 2 \
+		"$(team_event_code '{"tool_name": "SendMessage", "tool_input": {"to": "job-6"}, "agent_id": "a1b2"}' "$tree")"
+done
+# As the settings run it, the hook reads the machine's own processes: a stand-in named claude, a link to the shell,
+# starts the hook as its child and stays its parent, since a shell that ended on the hook would become it.
+if [[ -r /proc/self/cmdline ]]; then
+	mkdir -p "$work/team-bin"
+	ln -s "$(command -v bash)" "$work/team-bin/claude"
+	team_real_code() {
+		local code=0
+		# shellcheck disable=SC2016 # the stand-in's own script
+		team_event job-6 | PATH="$work/team-bin:$PATH" claude -c \
+			'python3 -I "$1" >/dev/null 2>&1; code=$?; exit "$code"' claude "$team_hook" "$@" || code=$?
+		printf '%s' "$code"
+	}
+	equals "reads the real process tree when run as a script: teammate" 2 "$(team_real_code --agent-name job-5)"
+	equals "reads the real process tree when run as a script: lead" 0 "$(team_real_code)"
+else
+	echo "SKIP: reads the real process tree when run as a script: this machine has no /proc/self/cmdline"
+fi
+equals "takes its process tree from nothing a caller sets" 0 "$(grep -cE 'environ|getenv|argv' "$team_hook" || true)"
+# What a text says of the pane teammate: "gap" while it still can't tell one from the lead, then each thing it names.
+team_says() {
+	local text out="" word
+	text="$(tr -s '[:space:]' ' ' <<<"$1")"
+	if [[ "$text" == *"looks like the lead"* ]]; then out+="gap "; fi
+	for word in --agent-name --parent-session-id /proc; do
+		if [[ "$text" == *"$word"* ]]; then out+="$word "; fi
+	done
+	printf '%s' "$out"
+}
+equals ".claude/hooks/team-message.py says how a pane teammate is recognised" "--agent-name --parent-session-id /proc " \
+	"$(team_says "$(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())))' "$team_hook")")"
+equals "factory/docs/workshop.md says how a pane teammate is recognised" "--agent-name --parent-session-id /proc " \
+	"$(team_says "$(awk -v RS= '/^A session starts agents and never messages them afterwards/' "$source_dir/factory/docs/workshop.md")")"
 for to in a9640e36147c42b24 workshop-reviewer-code "#42 builder" job- job-0 job-x job-42x " job-42" JOB-42 lead \
 	team-lead2 "*" ""; do
 	equals "refuses SendMessage to '$to'" 2 "$(team_code "$to")"
