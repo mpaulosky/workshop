@@ -89,7 +89,10 @@ public sealed partial class TriageWorkflowTests
 	// o/r's collaborators, with at most a per_page query: any other path, one account's permission included, and any
 	// option but --paginate and --jq (or -q), in any order, is refused. The listing has two pages, each entry as
 	// GitHub answers it, with its role and all five permission flags: `owner` (admin), `reader` (read) and `triager`
-	// (triage) on the first, `maintainer` (maintain) and `writer` (write) only on the second. Like gh, it answers just
+	// (triage) on the first, `maintainer` (maintain) and `writer` (write) only on the second. Two more entries have
+	// flags GitHub gives no role, so each tells one reading of an entry from another: `named-admin`, on the first
+	// page, has the admin role's name and the maintain flag but neither push nor admin, and `admin-only`, on the
+	// second, has admin without push under a role named `custom`. Like gh, it answers just
 	// the first page without --paginate, runs the --jq filter on each page, and fails when the filter does. It
 	// appends one line to api-calls beside it for each `api` call, answered or not: the step captures those calls'
 	// output, so only that file counts them. With `collaborators` set, the listing goes wrong instead: `refused` is a
@@ -137,9 +140,11 @@ public sealed partial class TriageWorkflowTests
 				printf '{"admin":%s,"maintain":%s,"push":%s,"triage":%s,"pull":%s}}' "$3" "$4" "$5" "$6" "$7"
 			}
 			first="[$(entry owner admin true true true true true),$(entry reader read false false false false true)"
-			first+=",$(entry triager triage false false false true true)]"
+			first+=",$(entry triager triage false false false true true)"
+			first+=",$(entry named-admin admin false true false true true)]"
 			second="[$(entry maintainer maintain false true true true true)"
-			second+=",$(entry writer write false false true true true)]"
+			second+=",$(entry writer write false false true true true)"
+			second+=",$(entry admin-only custom true false false true true)]"
 			case "${collaborators:-}" in
 				object)
 					first='{}'
@@ -555,8 +560,10 @@ public sealed partial class TriageWorkflowTests
 	}
 
 	// Write access is the entry's own flags, push or admin, for that exact account: `maintainer` has push without the
-	// write role's name, `triager` and `reader` are collaborators without it, and `write` is no collaborator, only the
-	// start of `writer`.
+	// write role's name, `admin-only` has admin without push, and `triager` and `reader` are collaborators without
+	// either, as is `named-admin`, whose role's name and maintain flag say otherwise. The rest are no collaborators,
+	// only part of one or one with more around it: `write` starts `writer` and `wner` ends `owner`, `writer-x` starts
+	// with `writer` and `x-writer` ends with it.
 	[Theory]
 	[InlineData("owner", true)]
 	[InlineData("maintainer", true)]
@@ -564,6 +571,11 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("triager", false)]
 	[InlineData("reader", false)]
 	[InlineData("write", false)]
+	[InlineData("admin-only", true)]
+	[InlineData("named-admin", false)]
+	[InlineData("wner", false)]
+	[InlineData("writer-x", false)]
+	[InlineData("x-writer", false)]
 	public async Task Workflow_OpenIssuesStepWithOneAuthor_ListsTheIssueOnlyWhenTheirAccessIsWriteOrAdmin(
 		string login,
 		bool listed)
