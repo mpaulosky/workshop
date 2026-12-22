@@ -1333,6 +1333,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain("replaces it each time it saves `review.diff`").And.Contain("before step 7.4.1 merges `main`")
 			.And.Contain("right before step 7.4.3's `job.cs merge`")
 			.And.Contain("typed to `/workshop` in this lead's session")
+			.And.Contain("the head an earlier step 7.4.1 left").And.Contain("step 7.4.3 sent it back")
+			.And.Contain("keeps the head each step 7.4.1 leaves").And.Contain("at the start of step 7, before step 7.1")
 			.And.Contain("the reviewed head as its first parent and the fetched `origin/main` as its second")
 			.And.Contain("--note \"no reviewed head in this run\"").And.Contain("--note \"head moved after review\"");
 	}
