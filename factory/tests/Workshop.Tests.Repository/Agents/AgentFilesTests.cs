@@ -500,8 +500,9 @@ public sealed partial class AgentFilesTests
 			.And.Contain("Keep every criterion the spec has")
 			.And.Contain("keep `## Research` and each claim under `## To confirm` word for word")
 			.And.Contain("For a finding that needs behavior the issue doesn't ask for, write `BLOCKED:`, naming it, as the "
-				+ "spec's only line")
-			.And.Contain("Repeat any research questions you still need");
+				+ "spec's only line: never add it as a criterion.")
+			.And.Contain("Repeat any research questions you still need")
+			.And.Contain("your block replaces that one, so carry over every question in it you still need");
 	}
 
 	// The design and the scripts' notes are what a person reads to learn that a second model reviews the spec, what it

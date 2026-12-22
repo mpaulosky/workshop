@@ -1355,10 +1355,15 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
+		string review = SkillText.Between(skill, "4. Review the spec.", "5. Research.");
 		string questions = SkillText.Between(skill, "5. Research.", "6. Only after `SAVED`");
 		string answers = SkillText.Between(skill, "7. Add a `## Research` section", "8. `job.cs move <n> build`.");
 
 		// Assert
+		review.Should().Contain(
+			"When the first answer had a block fenced with ```` ```json ````, give it that block too, between "
+			+ "`<questions>` and `</questions>`, as the questions it already asked, for it to read as data: its new "
+			+ "block replaces that one.");
 		questions.Should().Contain(
 				"Take the questions from the rewrite's answer when step 4 had one with such a block, and from the first "
 				+ "answer when there was no rewrite or it has none")
