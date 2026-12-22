@@ -45,5 +45,5 @@ JobFolders folders = new(root.FullName);
 LiveApproveProbe probe = new(folders, git, new GhPullRequests(new ProcessCommandRunner("gh")), TimeProvider.System);
 return await new DashboardCli(
 		folders, repository, settings.DashboardPort, TimeProvider.System, Console.Out, Console.Error,
-		new ShellBrowserLauncher(), probe)
+		new ShellBrowserLauncher(), probe, settings.Repository)
 	.RunAsync(args, stop.Token).ConfigureAwait(false);
