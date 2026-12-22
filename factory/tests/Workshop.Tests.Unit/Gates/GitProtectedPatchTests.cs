@@ -913,7 +913,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 	[InlineData("objects/planted")]
 	[InlineData("objects/info/commit-graph")]
 	[InlineData("objects/pack/planted")]
-	[InlineData("objects/??/planted")]
+	[InlineData("objects/ab/planted")]
 	[InlineData("FETCH_HEAD@link")]
 	public async Task ReadAsync_EntryTheFetchDoesntMakeAfterTheLsTree_IsRefused(string entry)
 	{
@@ -1374,9 +1374,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 	private const string Link = "@link";
 
 	// Plants one entry in the checked repository and answers the path a look names for it. A name that ends in "/" is
-	// a folder, one that ends in "@link" a file replaced by a link to a copy of itself in the folder outside, and
-	// "objects/??" stands for the first folder the fetch made for its loose objects. A hook is named by its folder,
-	// which neither init nor the fetch makes.
+	// a folder, and one that ends in "@link" a file replaced by a link to a copy of itself in the folder outside. A
+	// hook is named by its folder, which neither init nor the fetch makes. A file under objects/ab is named itself:
+	// a folder of two hex digits is one a fetch makes for loose objects, though this fetch keeps a pack.
 	private static string PlantEntry(string folder, string entry, string outside)
 	{
 		if (entry.EndsWith(Link, StringComparison.Ordinal))
@@ -1394,12 +1394,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 			return Directory.CreateDirectory(In(folder, entry.TrimEnd('/'))).FullName;
 		}
 
-		const string LooseObjects = "objects/??/";
-		string path = entry.StartsWith(LooseObjects, StringComparison.Ordinal)
-			? Path.Combine(
-				Directory.GetDirectories(In(folder, "objects"), "??").Order(StringComparer.Ordinal).First(),
-				entry[LooseObjects.Length..])
-			: In(folder, entry);
+		string path = In(folder, entry);
 		Plant(path, "planted\n");
 		return entry.StartsWith("hooks/", StringComparison.Ordinal) ? In(folder, "hooks") : path;
 	}
