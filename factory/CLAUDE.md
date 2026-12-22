@@ -28,9 +28,15 @@
   move ends the issue on GitHub, in this order. It posts the same comment on each open pull request on the job's
   branch (`feature/<issue>-*` or `fix/<issue>-*`, through `IIssueTracker.CommentAsync` with the pull request's number)
   and closes it (`IPullRequests.CloseAsync`, `PATCH pulls/<n> -f state=closed`), never merging it or deleting its
-  branch. Then it closes the issue (`IIssueTracker.CloseAsync`) with `state_reason` `not_planned`. With `--replaced-by
+  branch. Only a pull request whose head repository is this repository is commented and closed
+  (`PullRequest.InThisRepository`, true when GitHub names the head's and the base's repository and they're the same):
+  a fork's, or a deleted fork's, is left alone, whatever its branch is named. Then it closes the issue
+  (`IIssueTracker.CloseAsync`) with `state_reason` `not_planned`. With `--replaced-by
   <m>`, taken only after `--note <text>` and refused for the job's own issue with `Job.ReplacedBySelf` and for a
-  number below 1 with `Job.ReplacedByInvalid` (`Pipeline.MoveAsync`; `JobCli` prints the usage for one first), the
+  number below 1 with `Job.ReplacedByInvalid` (`Pipeline.MoveAsync`; `JobCli` prints the usage for one first), and
+  then, before any label changes or the job is saved, with `Job.ReplacedByNotOpen` when #m is a closed issue or a
+  pull request, or with GitHub's error when #m can't be read (`IIssueTracker.IsOpenIssueAsync`, which reads
+  `issues/<m>` whole), the
   comment ends with a space and `Replaced by #<m>.` and, before the close, the move moves the blockers: #m gets each
   open blocker of the
   issue it lacks, never itself (`ListBlockersAsync`, `AddBlockerAsync`), and each open issue the issue blocks gets a

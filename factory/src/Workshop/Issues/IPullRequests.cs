@@ -15,7 +15,9 @@ namespace Workshop.Issues;
 public interface IPullRequests
 {
 	/// <summary>
-	///   Lists the open pull requests.
+	///   Lists the open pull requests, forks' included. Each says whether its head branch is in this repository
+	///   (<see cref="PullRequest.InThisRepository" />), which GitHub must name on both sides: a fork's, or one whose
+	///   fork was deleted, isn't.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels the call.</param>
 	/// <returns>The pull requests, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>

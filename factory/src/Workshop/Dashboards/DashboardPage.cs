@@ -81,6 +81,7 @@ public static class DashboardPage
 		a.card.finished { opacity: 0.75; }
 		.card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 		.num { font: 0.75rem var(--mono); color: var(--muted); }
+		.card-top .num { font-size: 0.875rem; font-weight: 600; color: var(--text); }
 		.track { margin-left: 0.4rem; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
 		  text-transform: uppercase; color: var(--muted); }
 		.go-ahead { margin-left: 0.4rem; font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
