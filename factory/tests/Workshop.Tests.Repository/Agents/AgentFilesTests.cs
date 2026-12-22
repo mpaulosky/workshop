@@ -229,6 +229,26 @@ public sealed partial class AgentFilesTests
 		text.Should().Contain(rule);
 	}
 
+	// intake.json's list can change after intake, and the Gate trusts only the one the job's history recorded, so the
+	// builder goes by the spec's marks alone.
+	[Fact]
+	public void Instructions_BuildersProtectedPathRule_ReliesOnlyOnTheSpecsMarks()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rule = SkillText.Between(text, "- Never change `factory/`", "Never edit anything in the job's folder");
+
+		// Assert
+		rule.Should().Contain("Never change `factory/`, `.claude/`, `.github/` or another protected path in "
+				+ "`factory/config.json`, but the ones the spec's Files mark `(protected)`: change those only as the spec "
+				+ "says.")
+			.And.NotContain("intake.json");
+		text.Should().NotContain("protectedFiles");
+	}
+
 	// A follow-up in the files the job already changes is fixed in the job while a Round is left, instead of becoming a
 	// job of its own; one that needs another file, or comes after the last Round, is still a follow-up.
 	[Fact]
@@ -823,6 +843,24 @@ public sealed partial class AgentFilesTests
 		SkillText.Between(text, "## Protected paths", "## The manual track").Should()
 			.Contain("GateJobAsync_Checks_RunsTheMainCopyInTheWorktreeAndKeepsItsOutput")
 			.And.Contain("linter settings");
+	}
+
+	// Sandboxed agents can write job.json, so the docs say why the record a person might want to move stays there.
+	[Fact]
+	public void Docs_ProtectedPathsRecord_SaysWhyItStaysInJobJson()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string section = SkillText.Between(text, "## Protected paths", "## The manual track");
+		string step = SkillText.Between(section, "1. **The issue names them.**", "2. **The spec and the build.**");
+
+		// Assert
+		step.Should().Contain("so a list written or changed after the move names none. That record stays in `job.json`, "
+			+ "though sandboxed agents can write it: the same sandboxed commands can also write the Gate's own code, so "
+			+ "moving the record wouldn't stop them, and a person reads every protected change before it's pushed.");
 	}
 
 	// The researcher holds the network, the spec-writer the issue and the repository: the design is that no agent holds
