@@ -495,7 +495,8 @@ public static class Tightening
 	{
 		if (element.ValueKind == JsonValueKind.Array)
 		{
-			return element.EnumerateArray().Select(item => FindDuplicate(item, path)).FirstOrDefault(found => found is not null);
+			return element.EnumerateArray().Select(item => FindDuplicate(item, path))
+				.FirstOrDefault(found => found is not null);
 		}
 
 		if (element.ValueKind != JsonValueKind.Object)
@@ -574,7 +575,9 @@ public static class Tightening
 
 	private static IEnumerable<string> Keys(JsonElement? element)
 	{
-		return element is { ValueKind: JsonValueKind.Object } value ? value.EnumerateObject().Select(each => each.Name) : [];
+		return element is { ValueKind: JsonValueKind.Object } value
+			? value.EnumerateObject().Select(each => each.Name)
+			: [];
 	}
 
 	private static JsonElement? Property(JsonElement? element, string key)
@@ -911,18 +914,20 @@ public static class Tightening
 		// A scope the block doesn't name is at none; one it names twice counts at its lowest.
 		public int Level(string scope)
 		{
-			int[] levels =
-			[
-				.. Scopes.Where(each => each.Scope.Equals(scope, StringComparison.OrdinalIgnoreCase)).Select(each => each.Level),
-			];
-			return levels.Length == 0 ? 0 : levels.Min();
+			return Scopes.Where(each => each.Scope.Equals(scope, StringComparison.OrdinalIgnoreCase))
+				.Select(each => each.Level)
+				.DefaultIfEmpty(0)
+				.Min();
 		}
 	}
 
 	private sealed record WorkflowJob(string Id, Permissions? Own);
 
 	private sealed record Workflow(
-		Permissions? Permissions, IReadOnlyList<WorkflowJob> Jobs, IReadOnlyList<string> Triggers, IReadOnlyList<string> Uses);
+		Permissions? Permissions,
+		IReadOnlyList<WorkflowJob> Jobs,
+		IReadOnlyList<string> Triggers,
+		IReadOnlyList<string> Uses);
 
 	private sealed record YamlEntry(string Key, YamlNode Value);
 
@@ -999,7 +1004,8 @@ public static class Tightening
 				{
 					Refuse(_position, TabIndent);
 				}
-				else if (indent == 0 && !_started && (content == "---" || content.StartsWith("--- #", StringComparison.Ordinal)))
+				else if (indent == 0 && !_started
+					&& (content == "---" || content.StartsWith("--- #", StringComparison.Ordinal)))
 				{
 					// The one marker that may open a document.
 					_started = true;
