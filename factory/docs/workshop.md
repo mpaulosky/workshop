@@ -765,7 +765,8 @@ Each step is one small issue and PR, in this order:
   makes every move, asks the person at every escalation and starts every agent whose answer decides something
   (intake, the spec-writer, the researcher, the reviewers, the approver), so no verdict passes through a teammate. A
   teammate lasts one builder run: it may start only `workshop-builder`, sends its answer back word for word and is
-  shut down, so none is left at Review or Approve; the Gate judges the commits, whatever that answer claims. Whether
+  shut down, the lead waiting until it ended, so none is left at Review or Approve; the Gate judges the commits,
+  whatever that answer claims, and the lead merges only the head the reviewers saw. Whether
   Claude Code holds a teammate to that one agent isn't documented, so a run refuses until the person has seen it
   refuse another agent and set `WORKSHOP_TEAMMATE_LIMIT_CONFIRMED=1`. A go-ahead still counts only when the person
   types it to `/workshop` in the lead's session. The lead takes the checkout turn (`job.cs turn`) around the steps
