@@ -281,11 +281,13 @@ one, as before.
    reaches Build unreviewed without the person knowing. Then, by its `verdict`:
    - `pass`: go on to step 5.
    - `changes`: spawn `workshop-spec-writer` again, exactly once, with step 1's whole prompt, then the line `The spec
-     review found gaps.` and the path `factory/jobs/<n>/spec-review.json`, for it to read as data. Take its answer as
-     step 2 says, save it as `spec.md`, and go on to step 5. A rewrite that starts with `BLOCKED:` isn't saved:
-     `spec.md` stays the spec that was reviewed. Escalate the job with that line as step 3 says, filing step 3's
-     follow-up issue first on a send-back for tests, and stop. The findings go to the spec-writer once per visit to
-     Spec, and no second review runs: the rewrite goes on as it is.
+     review found gaps.` and the path `factory/jobs/<n>/spec-review.json`, for it to read as data. When the first
+     answer had a block fenced with ```` ```json ````, give it that block too, between `<questions>` and
+     `</questions>`, as the questions it already asked, for it to read as data: its new block replaces that one. Take
+     its answer as step 2 says, save it as `spec.md`, and go on to step 5. A rewrite that starts with `BLOCKED:` isn't
+     saved: `spec.md` stays the spec that was reviewed. Escalate the job with that line as step 3 says, filing step
+     3's follow-up issue first on a send-back for tests, and stop. The findings go to the spec-writer once per visit
+     to Spec, and no second review runs: the rewrite goes on as it is.
 5. Research. When the answer has a block fenced with ```` ```json ```` before the spec's block, those are the
    spec-writer's questions about a library. Take the questions from the rewrite's answer when step 4 had one with such a
    block, and from the first answer when there was no rewrite or it has none. Write what's inside the last such block,

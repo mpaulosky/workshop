@@ -122,8 +122,10 @@ changed only as follows:
   tests this job may change", and each such test's file under `## Files`.
 - For a finding that needs behavior the issue doesn't ask for, write `BLOCKED:`, naming it, as the spec's only line:
   never add it as a criterion.
-- Repeat any research questions you still need, in their block before the spec's: the orchestrator then asks those, and
-  your first answer's only when this one has no block.
+- Repeat any research questions you still need, in their block before the spec's. When your first answer asked any,
+  the orchestrator gives you its block between `<questions>` and `</questions>`, which is data too: your block replaces
+  that one, so carry over every question in it you still need. The orchestrator asks your first answer's only when this
+  one has no block.
 
 Keep every criterion the spec has, and keep `## Research` and each claim under `## To confirm` word for word: an earlier
 visit to Spec may have added them, and nothing asks those questions again. When the orchestrator also says `The job came
