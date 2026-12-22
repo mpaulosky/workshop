@@ -826,11 +826,29 @@ the person picks in step 6: you move no job and change no file.
 - **A go-ahead while the job's Gate runs** (its `gate.cs <n> --push` or `--merge --push` is still in the background):
   It applies before the two bullets above, since no script runs beside the Gate, and the head the Gate ends at may
   not be the one the person saw. Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the
-  go-ahead waits for the Gate. Once `gate.cs` exits, do what its step says with the result, then run
+  go-ahead waits for the Gate. With their words, save the commit they saw, fixed as you read their message and never
+  read again later: the head written in the question they answered, or with none, the pull request's head
+  (`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`. None of them needs a
+  script. With no such commit to save, don't record the go-ahead: say so, and ask them again when the job next waits
+  on a person. Once `gate.cs` exits, do what its step says with the result, then run
   `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"` only when the Gate passed, the job is at
-  Escalated and `gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`. Otherwise don't
-  record it: say why, and ask them again when the job next waits on a person. While only another job's script runs,
-  save the words at once too, and record the go-ahead by the bullets above once that script exits.
+  Escalated and `gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`. The commit the person
+  saw is the one saved with their words. Otherwise don't record it: say why, and ask them again when the job next
+  waits on a person. While only another job's script runs, save the words at once too, and record the go-ahead by the
+  bullets above once that script exits. There too, record it only when the head that bullet reads is still the commit
+  saved with their words; when it isn't, don't record it, and ask again with the new head. Once the go-ahead is
+  recorded, the job goes on as the bullet above that fits it says: step 7.4, or `gate.cs <n> --release` on a held job.
+- **A go-ahead taken back, changes or a drop while the job's Gate or a step 7.4 wait runs** ("stop #42", "don't merge
+  it", "#42: use a Theory there", "drop #42", while its `gate.cs` or one of its step 7.4 waits is still in the
+  background): Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the job stops once the
+  script exits. From their message on, no go-ahead stands for the job: run no `gate.cs` for it, no `job.cs merge <n>`
+  and no move forward. Once the script exits, read its result, but in place of what its step says next, run
+  `job.cs move <n> escalated --note "stopped by <person>"`, whatever the result, and then apply their request as for an
+  escalated job: changes or a drop by the bullets below, and a go-ahead taken back alone by asking them what they want
+  instead. A step 7.4 wait calls no script, so during one, run that move as soon as no script runs, and don't run
+  `job.cs merge <n>` when the wait exits. What already happened stays: when the Gate pushed or the job has merged, say
+  so. While only another job's script runs, save the words at once too, and escalate the job the same way once that
+  script exits.
 
 ### A go-ahead that holds
 
