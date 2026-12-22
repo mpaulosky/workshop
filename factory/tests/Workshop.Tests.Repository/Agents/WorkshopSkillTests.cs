@@ -1096,8 +1096,8 @@ public sealed class WorkshopSkillTests
 			"the issue is filed before the job escalates");
 	}
 
-	// Agents can write intake.json, so the spec-writer gets the protected files the Gate trusts: the ones the move to Spec
-	// recorded.
+	// Agents can write intake.json, so the spec-writer gets the protected files the Gate trusts: the ones the move to
+	// Spec recorded.
 	[Fact]
 	public void Body_SpecOnASendBackForTests_GivesTheSpecWriterTheProtectedFilesTheMoveRecorded()
 	{
