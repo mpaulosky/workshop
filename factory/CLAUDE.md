@@ -69,6 +69,18 @@
   its text, and saves nothing. It writes the typed questions (`JobFolder.WriteResearchQuestions`), not the text it
   read, so any other field is dropped. Agents can write the job's folder, so `/workshop` reads the saved file once,
   runs the command again on that text, and gives the researcher only the text that passed, never the file read again.
+- `job.cs turn take <issue>`, `job.cs turn release <issue> [--force]` and `job.cs turn show` hold the checkout turn,
+  `factory/jobs/turn.json` (`CheckoutTurn`, through `Pipeline.TakeTurn`, `ReleaseTurn` and `ShowTurn`), which the
+  lead of a `/workshop run --team` takes around every step that changes the main checkout, so a second run can't
+  change it at the same time. It orders sessions that follow the skill and is no security boundary: agents can write
+  `factory/jobs/`, so one could delete or forge it, and the Gate and CI judge a branch whatever it says. `take`
+  creates the file only where none is (`FileMode.CreateNew`), so of jobs taking it at once exactly one prints `TAKEN
+  <issue>`; the others are refused with `Turn.Busy`, naming the holder and since when, and the holder taking it again
+  keeps it from when it first did. An issue with no job is refused with `Job.NotFound`. `release` by any other job is
+  refused with `Turn.NotHeld`, and `--force` releases it whoever holds it, for a turn an ended run left held; it
+  prints `RELEASED <holder>`. `show` prints `HELD <issue> <since>` or `FREE`. A file it can't read is
+  `Turn.Unreadable` until a forced release. A reader waits up to a second for a file the taker hasn't written yet.
+  `Print` takes a missing value as a refusal, which an `int` never is, so `JobCli` prints a release by its code.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
   ready first, and squash-merges pinned to that head. A workflow run again on the same head leaves its earlier runs
@@ -342,9 +354,19 @@
   only its current Stage's (`DashboardJobs`), so moving on clears the last Stage's: an escalated job, or one waiting on
   its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost that can't be
   read shows at every Stage. Intake, Spec, Build and Gate show `StageIndicators`, read from the job's files: intake's
-  kind and risk, the spec's criteria as the Gate counts them (`FailsIfTable.CountCriteria`) or `blocked`, the Round
-  with `built` once `build.md` was written since the latest move to Build, and the gate's verdict, its first failure
-  or a held push; a file missing or unreadable shows the Stage's waiting chip. Review shows each reviewer's verdict.
+  kind and risk, with `protected: <n> files` (amber) when `intake.json` lists protected files; `research: <n>
+  questions` when `research-questions.json` holds any and was written since the latest move to Spec, then the spec's
+  criteria as the Gate counts them (`FailsIfTable.CountCriteria`) or `blocked`; the Round, then `tests` and `code`,
+  then `proven: <p>/<c>` and `built`; and the gate's verdict, its first failure or a held push. A file missing or
+  unreadable shows the Stage's waiting chip. `tests` and `code` come from `LiveBuildProbe` (an `IBuildProbe`), which
+  reads the commits of the job's worktree since the local `origin/main` through `IBranchChanges`, at most once a minute
+  per job and head: `tests` once a commit changes only test folders, which a refactor or test-fix never shows, and
+  `code` once a later commit changes code (any commit, for a kind that skips test-first); a worktree git can't read
+  shows neither. `proven` (`FailsIfTable.CountProven`, amber until every criterion is proven) and `built` (once
+  `FailsIfTable.Judge` passes the table) read only a `build.md` written since the latest move to Build. Review shows a
+  `review-<reviewer>` chip for each reviewer `route.json` names, in its order, `<reviewer>: reviewing` (amber) until
+  it answers since the latest move to Review, then its verdict, `pass` green and any other red, and after them any
+  other reviewer that answered; an answer that can't be read shows no chip, only an answer with no verdict.
   A job at Approve, escalated from it, or merged after reaching it shows the stage's steps as chips
   (`ApproveIndicators`), with the approver's answer when it isn't `approve`: sync (whether the head of the job's
   worktree, or else of its one branch, holds the local `origin/main`, which the dashboard never fetches, reading with

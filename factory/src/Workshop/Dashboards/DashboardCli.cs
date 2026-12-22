@@ -45,6 +45,10 @@ namespace Workshop.Dashboards;
 ///   which a job's panel links its pull request in; with none, the panel names it as plain text. The title and the
 ///   served page's header keep <paramref name="repository" />.
 /// </param>
+/// <param name="buildProbe">
+///   Asks git whether a job at Build committed its tests and its code; with none, its card shows only what its files
+///   tell.
+/// </param>
 public sealed class DashboardCli(
 	JobFolders folders,
 	string repository,
@@ -54,7 +58,8 @@ public sealed class DashboardCli(
 	TextWriter error,
 	IBrowserLauncher browser,
 	IApproveProbe? probe = null,
-	string? gitHubRepository = null)
+	string? gitHubRepository = null,
+	IBuildProbe? buildProbe = null)
 {
 	private const string Usage = "usage: dashboard [--serve [port] [--open]]";
 
@@ -125,9 +130,9 @@ public sealed class DashboardCli(
 
 	private async Task<IReadOnlyList<DashboardJob>> LoadAsync(CancellationToken cancellationToken)
 	{
-		return probe is null
+		return probe is null && buildProbe is null
 			? DashboardJobs.Load(folders)
-			: await DashboardJobs.LoadAsync(folders, probe, cancellationToken).ConfigureAwait(false);
+			: await DashboardJobs.LoadAsync(folders, probe, buildProbe, cancellationToken).ConfigureAwait(false);
 	}
 
 	// Loopback only: the page shows the jobs' files, which nobody else on the network should read.
