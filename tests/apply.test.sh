@@ -1082,6 +1082,7 @@ team_harness='
 import importlib.util
 import sys
 
+sys.dont_write_bytecode = True  # loading the hook leaves no cached bytecode beside it
 spec = importlib.util.spec_from_file_location("team_message", sys.argv[1])
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
@@ -1168,6 +1169,8 @@ lead_let "a versioned binary with no flags under a teammate's Claude" "$(under_t
 lead_let "the flags inside one longer argument" \
 	"$(team_tree lead-text 1 claude "explain --agent-name and --parent-session-id")"
 lead_let "--agent-names" "$(team_tree lead-names 1 claude --agent-names x)"
+lead_let "claude run by its full path under a teammate's Claude" \
+	"$(under_teammate lead-path 100 /home/u/.local/bin/claude)"
 # Where the walk can't read the launching Claude, the hook judges as it did before, and never refuses the lead.
 unread() {
 	local row="$1" tree="$2"
@@ -1221,11 +1224,13 @@ else
 	echo "SKIP: reads the real process tree when run as a script: this machine has no /proc/self/cmdline"
 fi
 equals "takes its process tree from nothing a caller sets" 0 "$(grep -cE 'environ|getenv|argv' "$team_hook" || true)"
-# What a text says of the pane teammate: "gap" while it still can't tell one from the lead, then each thing it names.
+# What a text says of the pane teammate: "gap" while it, or the whole text a second argument gives, still can't tell
+# one from the lead, then each thing it names.
 team_says() {
-	local text out="" word
+	local text whole out="" word
 	text="$(tr -s '[:space:]' ' ' <<<"$1")"
-	if [[ "$text" == *"looks like the lead"* ]]; then out+="gap "; fi
+	whole="$(tr -s '[:space:]' ' ' <<<"${2:-$1}")"
+	if [[ "$whole" == *"looks like the lead"* ]]; then out+="gap "; fi
 	for word in --agent-name --parent-session-id /proc; do
 		if [[ "$text" == *"$word"* ]]; then out+="$word "; fi
 	done
@@ -1234,7 +1239,8 @@ team_says() {
 equals ".claude/hooks/team-message.py says how a pane teammate is recognised" "--agent-name --parent-session-id /proc " \
 	"$(team_says "$(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())))' "$team_hook")")"
 equals "factory/docs/workshop.md says how a pane teammate is recognised" "--agent-name --parent-session-id /proc " \
-	"$(team_says "$(awk -v RS= '/^A session starts agents and never messages them afterwards/' "$source_dir/factory/docs/workshop.md")")"
+	"$(team_says "$(awk -v RS= '/^A session starts agents and never messages them afterwards/' "$source_dir/factory/docs/workshop.md")" \
+		"$(<"$source_dir/factory/docs/workshop.md")")"
 for to in a9640e36147c42b24 workshop-reviewer-code "#42 builder" job- job-0 job-x job-42x " job-42" JOB-42 lead \
 	team-lead2 "*" ""; do
 	equals "refuses SendMessage to '$to'" 2 "$(team_code "$to")"
