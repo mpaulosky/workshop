@@ -421,6 +421,69 @@ public sealed class DashboardCliTests : IDisposable
 			+ "Set dashboard.port in factory/config.json, or pass --serve <port>.");
 	}
 
+	[Fact]
+	public async Task RunAsync_GitHubRepositoryGiven_LinksThePullRequestOnTheWrittenPage()
+	{
+		// Arrange
+		WithAPullRequest();
+		DashboardCli cli = Linked(WorkshopConfig.DefaultDashboardPort);
+
+		// Act
+		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		(await File.ReadAllTextAsync(Path.Combine(Jobs, "dashboard.html"), TestContext.Current.CancellationToken))
+			.Should().Contain("href=\"https://github.com/acme/auth0-management/pull/7\"")
+			.And.Contain("<title>Workshop · Auth0-Management</title>");
+	}
+
+	[Fact]
+	public async Task RunAsync_ServeWithAGitHubRepository_LinksThePullRequestAndKeepsTheHeader()
+	{
+		// Arrange
+		int port = FreePort();
+		WithAPullRequest();
+		DashboardCli cli = Linked(port);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve"], stop.Token);
+		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+
+		// Act
+		using HttpResponseMessage response =
+			await client.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+		string page = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+		await stop.CancelAsync();
+		await serving;
+
+		// Assert
+		response.StatusCode.Should().Be(HttpStatusCode.OK);
+		page.Should().Contain("href=\"https://github.com/acme/auth0-management/pull/7\"");
+		response.Headers.GetValues("X-Workshop-Repository").Should().Equal("Auth0-Management");
+	}
+
+	// This repository's dashboard, told the GitHub repository its pull requests are in.
+	private DashboardCli Linked(int port)
+	{
+		return new DashboardCli(
+			new JobFolders(_root.Path), Repository, port, new FixedTime(FixedTime.Noon), _output, _error, _browser,
+			gitHubRepository: "acme/auth0-management");
+	}
+
+	// Job 42 at Review, with its pull request 7 open.
+	private void WithAPullRequest()
+	{
+		Job job = Job.Start(42, "Add User search");
+		JobStage[] stages = [JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Review];
+		foreach (JobStage stage in stages)
+		{
+			job = job.MoveTo(stage, 3, FixedTime.Noon, null).Value!;
+		}
+
+		new JobFolders(_root.Path).For(42).WriteJob(job with { PullRequest = 7 });
+	}
+
 	private static bool TryStart(TcpListener listener)
 	{
 		try

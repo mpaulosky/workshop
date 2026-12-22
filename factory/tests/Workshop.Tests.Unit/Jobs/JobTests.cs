@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text.Json;
+
 using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Jobs;
@@ -567,5 +569,54 @@ public class JobTests
 
 		// Assert
 		active.Should().Be(expected);
+	}
+
+	[Fact]
+	public void Serialize_PullRequest_IsWrittenOnlyWhenTheJobHasOne()
+	{
+		// Arrange
+		Job without = new(42, "Add search", JobStage.Gate, 1, []);
+		Job with = without with { PullRequest = 7 };
+
+		// Act
+		string withJson = JsonSerializer.Serialize(with, WorkshopJson.Default.Job);
+		string withoutJson = JsonSerializer.Serialize(without, WorkshopJson.Default.Job);
+
+		// Assert
+		withJson.Should().Contain("\"pullRequest\": 7");
+		withoutJson.Should().NotContain("pullRequest");
+	}
+
+	[Fact]
+	public void Deserialize_WithoutAPullRequest_HasNone()
+	{
+		// Arrange
+		const string json = """
+			{ "issue": 42, "title": "Add search", "stage": "Gate", "round": 1, "history": [] }
+			""";
+
+		// Act
+		Job? job = JsonSerializer.Deserialize(json, WorkshopJson.Default.Job);
+
+		// Assert
+		job.Should().NotBeNull();
+		job!.Issue.Should().Be(42);
+		job.PullRequest.Should().BeNull();
+	}
+
+	[Fact]
+	public void MoveTo_JobWithAPullRequest_KeepsItsNumber()
+	{
+		// Arrange
+		Job job = new Job(42, "Add search", JobStage.Gate, 1, []) with { PullRequest = 7 };
+
+		// Act
+		Job moved = job.MoveTo(JobStage.Review, MaxRounds, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, null).Value!;
+
+		// Assert
+		moved.Stage.Should().Be(JobStage.Escalated);
+		moved.PullRequest.Should().Be(7);
 	}
 }

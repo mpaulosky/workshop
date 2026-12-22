@@ -560,6 +560,65 @@ public sealed class DashboardPageTests
 			.And.NotContain("?done=");
 	}
 
+	[Fact]
+	public void Render_JobWithAPullRequest_ShowsItsNumberOnItsCardAsText()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Review) with { PullRequest = 7 };
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository, [Dashboard(job)], s_start, live: false, gitHubRepository: "acme/auth0-management");
+
+		// Assert
+		string card = Between(html, """data-job="42" """, "</a>");
+		card.Should().NotContain("<a");
+		Between(card, """<span class="card-top">""", """<span class="feature">""").Should().Contain("PR #7");
+	}
+
+	[Theory]
+	[InlineData("acme/auth0-management")]
+	[InlineData(null)]
+	public void Render_JobWithAPullRequest_ShowsItInItsPanelLinkedWhenTheRepositoryIsKnown(string? gitHubRepository)
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Review) with { PullRequest = 7 };
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository, [Dashboard(job)], s_start, live: false, gitHubRepository: gitHubRepository);
+
+		// Assert
+		string drawer = Between(html, """<section class="drawer" id="job-42" """, "</section>");
+		drawer.Should().Contain("PR #7");
+		if (gitHubRepository is null)
+		{
+			html.Should().NotContain("""href="https://github.com""");
+			drawer.Should().NotContain("/pull/");
+		}
+		else
+		{
+			Match link = Regex.Match(drawer, "<a [^>]*href=\"(https://github\\.com/[^\"]*)\"[^>]*>([^<]*)</a>");
+			link.Success.Should().BeTrue("the panel links the pull request");
+			link.Groups[1].Value.Should().Be("https://github.com/acme/auth0-management/pull/7");
+			link.Groups[2].Value.Should().Be("PR #7");
+		}
+	}
+
+	[Fact]
+	public void Render_JobWithoutAPullRequest_ShowsNoPullRequest()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Review);
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository, [Dashboard(job)], s_start, live: false, gitHubRepository: "acme/auth0-management");
+
+		// Assert
+		html.Should().NotContain("PR #").And.NotContain("/pull/");
+	}
+
 	// Each job finishes a minute after the one before, so the highest issue finished last.
 	private static IEnumerable<DashboardJob> FinishedJobs(int count)
 	{
