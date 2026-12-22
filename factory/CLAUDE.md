@@ -368,7 +368,8 @@
   its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost that can't be
   read shows at every Stage. A job `StallCheck` marks stalled, the same check as `job.cs list` with `stall` from
   `factory/config.json`, read afresh on each load, gets an amber `stalled?` chip after the shown Stage's chips; it's
-  asked about the job itself, so an escalated job never gets it, and a `job.json` it can't read costs only the chip.
+  asked about the job itself, so an escalated job never gets it, and a `job.json` or worktree it can't read costs
+  only the chip.
   Intake, Spec, Build and Gate show `StageIndicators`, read from the job's files: intake's
   kind and risk, with `protected: <n> files` (amber) when `intake.json` lists protected files; `research: <n>
   questions` when `research-questions.json` holds any and was written since the latest move to Spec, then the spec's
