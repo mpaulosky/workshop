@@ -733,6 +733,32 @@ public sealed class WorkshopSkillTests
 		step.Should().NotMatchRegex("(?<!-F )body=|body=(?!@<file>)", "step 6 passes `body` only as `-F body=@<file>`");
 	}
 
+	// Agents can write `factory/jobs/`, so a body file lives only between the person seeing the body and the `gh` call
+	// that reads it: what's filed stays the text the person saw.
+	[Fact]
+	public void Body_Retro_WritesEachBodyFileRightBeforeTheGhCallAndDeletesItAfter()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string fromAFile = "Write each body, in this repository or in the one `source` names, to a new file of its "
+			+ "own under `factory/jobs/` with the Write tool, and file it with `--body-file <file>`, or with "
+			+ "`-F body=@<file>` when you call `gh api`, never inline in a shell argument: a body may quote text others "
+			+ "wrote, and the shell would run a `$(...)` or a backtick in it.";
+		const string rightBefore = "Write each file only once the person has seen the body in it, the moment before the "
+			+ "`gh` call that reads it, since agents can write `factory/jobs/`; never reuse a file written earlier, not "
+			+ "even to try a refused call again, and delete it after the call, refused or not, with `rm <file>` in a "
+			+ "command of its own.";
+
+		// Act
+		string step = Regex.Replace(
+			SkillText.Between(skill, "6. Ask the person which suggestions to file", "## /workshop with anything else"),
+			@"\s+",
+			" ").Trim();
+
+		// Assert
+		step.Should().EndWith(fromAFile + " " + rightBefore, "no later sentence loosens when a body file is written");
+	}
+
 	// Step 6 writes each body to a file, so the intro names those files as the only ones the retro writes.
 	[Fact]
 	public void Body_RetroIntro_NamesStep6sBodyFilesAsTheOnlyFilesWritten()
