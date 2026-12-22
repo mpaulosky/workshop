@@ -292,7 +292,8 @@
   tests or criteria its review, its builder or its approver found the spec doesn't name. It keeps the Round and files
   nothing too, and so does the `job.cs move <issue> build` that follows it, while the history's latest move is that
   send-back. `JobEvent.Tests` marks the move, and `Job.MoveTo` caps those moves at `maxBuildRounds` on their own with
-  `Job.TestsExhausted`: conflicts and Rounds don't count toward that cap, nor these moves toward theirs.
+  `Job.TestsExhausted`: conflicts and Rounds don't count toward that cap, nor these moves toward theirs, so only that
+  cap limits how often Review, the builder and the approver together send a job back to Spec.
   `Pipeline.MoveAsync` copies the `ProtectedFiles` the job's earlier move to Spec checked onto the send-back and doesn't
   read `intake.json` for it, so no file becomes trusted after intake.
 - `gate.cs` and `shoot.cs` read a job's branch once, through `IBranchChanges` (`GitBranchChanges`,
