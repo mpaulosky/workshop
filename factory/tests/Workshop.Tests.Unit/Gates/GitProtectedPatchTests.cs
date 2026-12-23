@@ -2770,16 +2770,26 @@ public sealed class GitProtectedPatchTests : IDisposable
 	// Rewrites the index of the pack the fetch kept, as a sandboxed command could: one object gets another's offset and
 	// CRC, so git reads the other's bytes from the pack under its id, and the index's own checksum is recomputed, so
 	// the index reads as whole. The format is git's gitformat-pack, version 2: an 8-byte header, 256 counts, the
-	// sorted ids, a CRC for each, a 4-byte offset for each, the pack's checksum and the index's own. Answers whether
-	// that was done: the one pack's index gives both objects the same place.
+	// sorted ids, a CRC for each, a 4-byte offset for each, the pack's checksum and the index's own. The pack's
+	// reverse index (.rev) is deleted too, as such a command would: git checks it against the index even when it
+	// rehashes no packed object, so left there it alone would refuse the pack, and the second look accepts a pack
+	// without one. Answers whether that was done: the one pack's index gives both objects the same place, and no
+	// reverse index is left.
 	private static bool ReplaceInThePacksIndex(string folder, string id, string others)
 	{
 		const int Oid = 20;
 		const int Names = 8 + (256 * 4);
-		string[] indexes = Directory.GetFiles(In(folder, "objects/pack"), "*.idx");
+		string pack = In(folder, "objects/pack");
+		string[] indexes = Directory.GetFiles(pack, "*.idx");
 		if (indexes.Length != 1)
 		{
 			return false;
+		}
+
+		foreach (string reverse in Directory.GetFiles(pack, "*.rev"))
+		{
+			File.SetAttributes(reverse, FileAttributes.Normal);
+			File.Delete(reverse);
 		}
 
 		byte[] index = File.ReadAllBytes(indexes[0]);
@@ -2807,6 +2817,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		File.WriteAllBytes(indexes[0], index);
 		byte[] written = File.ReadAllBytes(indexes[0]);
 		return to != from
+			&& Directory.GetFiles(pack, "*.rev").Length == 0
 			&& written.AsSpan(offsets + (4 * to), 4).SequenceEqual(written.AsSpan(offsets + (4 * from), 4))
 			&& written.AsSpan(crcs + (4 * to), 4).SequenceEqual(written.AsSpan(crcs + (4 * from), 4));
 	}
