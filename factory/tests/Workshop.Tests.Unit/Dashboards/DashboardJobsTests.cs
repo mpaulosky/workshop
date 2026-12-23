@@ -583,6 +583,7 @@ public sealed class DashboardJobsTests : IDisposable
 	[InlineData("not json")]
 	[InlineData("""{ "question": "Merge?", "options": [ { "say": "a" }, { "say": "b" } ], "suggested": 2 }""")]
 	[InlineData("""{ "question": "\ud800", "options": [ { "say": "a" } ], "suggested": 0 }""")]
+	[InlineData("""{ "question": "Merge?", "options": [ { "say": "go \u202Eahead" } ], "suggested": 0 }""")]
 	public void Load_UnreadableQuestion_LeavesTheJobWithoutOneAndLoadsTheRest(string text)
 	{
 		// Arrange
