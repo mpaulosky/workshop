@@ -507,7 +507,7 @@ public sealed partial class TriageWorkflowTests
 		string step = Step(Job(workflow, "triage"), "triage");
 
 		// Assert
-		ClaudeArgument(step, "--model").Should().Be("claude-sonnet-5-5");
+		ClaudeArgument(step, "--model").Should().Be("claude-sonnet-5-6");
 		ClaudeArgument(step, "--max-turns").Should().Be("20");
 	}
 

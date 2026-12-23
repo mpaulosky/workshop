@@ -84,7 +84,8 @@ public sealed class CostCliTests : IDisposable
 		JobCost cost = ReadCost();
 		cost.TotalUsd.Should().Be(0m);
 		cost.Unpriced.Should().Equal("claude-mystery-9");
-		_output.ToString().Should().Contain("UNPRICED claude-mystery-9");
+		_output.ToString().Split(Environment.NewLine).Should().Contain(
+			"UNPRICED claude-mystery-9: counted as $0; add it to prices in factory/prices.json");
 	}
 
 	[Fact]

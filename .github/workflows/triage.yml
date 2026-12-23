@@ -252,7 +252,7 @@ jobs:
           github_token: ${{ github.token }}
           settings: '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}'
           claude_args: |
-            --model claude-sonnet-5-5
+            --model claude-sonnet-5-6
             --max-turns 20
             --permission-mode dontAsk
             --setting-sources user

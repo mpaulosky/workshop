@@ -20,7 +20,7 @@ if (root is null)
 	return 1;
 }
 
-Outcome<PriceList> prices = PriceList.Load(Path.Combine(root.FullName, "factory", "config.json"));
+Outcome<PriceList> prices = PriceList.ForRepository(root.FullName);
 if (prices.Value is not PriceList list)
 {
 	await Console.Error.WriteLineAsync($"{prices.ErrorCode}: {prices.Message}").ConfigureAwait(false);
