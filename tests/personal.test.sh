@@ -120,6 +120,8 @@ equals "turns off MSBuild worker reuse on a machine that doesn't set it" '"1"' \
 	"$(jq -c .env.MSBUILDDISABLENODEREUSE "$settings")"
 equals "turns off the MSBuild server on a machine that doesn't set it" '"0"' \
 	"$(jq -c .env.DOTNET_CLI_USE_MSBUILD_SERVER "$settings")"
+equals "turns off the SDK's background check of itself on a machine that doesn't set it" '"true"' \
+	"$(jq -c .env.DOTNET_SDK_VULNERABILITY_CHECK_DISABLE "$settings")"
 equals "keeps a local Stop hook and adds no other hook" \
 	'{"Stop":[{"hooks":[{"type":"command","command":"local-stop.sh"}]}]}' "$(jq -c .hooks "$settings")"
 equals "keeps the machine's own sandbox grants as they are" '["docker *"]' \
