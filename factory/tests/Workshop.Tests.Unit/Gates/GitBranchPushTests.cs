@@ -250,6 +250,83 @@ public sealed class GitBranchPushTests : IDisposable
 			&& fetch.Variables == WorktreeGitTests.Variables);
 	}
 
+	// The fetch is the Gate's own, from a folder on disk, of a commit that may be no ref's tip any more. Before protocol
+	// version 2 git hands over only what a ref points at, and protocol.file.allow can refuse a folder on disk
+	// altogether: neither setting of the person's may stop the fetch. The push is theirs to steer, so it still follows
+	// them, and here their own config refuses the folder on disk the trusted address leads to.
+	[Theory]
+	[InlineData("an old protocol")]
+	[InlineData("no folder on disk")]
+	[InlineData("both")]
+	public async Task PushAsync_PersonsConfigRefusesTheFetch_StillFetchesTheJudgedCommit(string refuses)
+	{
+		// Arrange
+		Pushing job = await NewJobAsync();
+		string control = await BareAsync(job.Git, Path.Combine(_folder.Path, "control.git"));
+		await WorktreeGitTests.GitAsync(job.Git, job.Worktree, "commit", "--amend", "-m", "moved");
+		(await WorktreeGitTests.GitAsync(job.Git, job.Worktree, "for-each-ref", "--contains", job.Judged))
+			.Should().BeEmpty("no ref reaches the judged commit once the branch is amended");
+		bool arrives = refuses == "an old protocol";
+		if (refuses != "no folder on disk")
+		{
+			await job.Git.SetAsync("protocol.version", "0");
+		}
+
+		if (!arrives)
+		{
+			await job.Git.SetAsync("protocol.file.allow", "never");
+		}
+
+		// A plain fetch of the judged commit by its id is refused under that config.
+		CommandResult plain = await job.Git.RunAsync(
+			["-C", control, "fetch", "--no-tags", "--quiet", "--", job.Worktree, job.Judged],
+			TestContext.Current.CancellationToken);
+		plain.ExitCode.Should().NotBe(0, "the person's config refuses a plain fetch of it");
+
+		List<string> held = [];
+		int asked = 0;
+		WorktreeGitTests.RecordingGit git = new(job.Git)
+		{
+			Before = async args =>
+			{
+				if (args.Contains("push"))
+				{
+					CommandResult type = await job.Git.RunAsync(
+						["--git-dir=" + FreshFolderOf(args), "-c", "protocol.file.allow=always", "cat-file", "-t", job.Judged],
+						TestContext.Current.CancellationToken);
+					held.Add(type.Output.Trim());
+				}
+			},
+		};
+
+		// Act
+		Outcome<bool> outcome = await Sut(git).PushAsync(
+			job.Worktree, job.Judged, Branch,
+			() =>
+			{
+				asked++;
+				return Go();
+			},
+			TestContext.Current.CancellationToken);
+
+		// Assert
+		asked.Should().Be(1, outcome.Message);
+		held.Should().Equal(["commit"], "the fresh repository holds the judged commit when the push starts");
+		git.Of("push").Should().ContainSingle().Which.Line.Should().NotContain("protocol.", "the push follows the person");
+		if (arrives)
+		{
+			outcome.ErrorCode.Should().BeNull(outcome.Message);
+			(await RefAsync(job.Git, job.Trusted, "refs/heads/" + Branch)).Should().Be(job.Judged);
+		}
+		else
+		{
+			outcome.ErrorCode.Should().Be("Gate.PushFailed");
+			outcome.Message.Should().Contain("transport 'file' not allowed");
+			(await WorktreeGitTests.GitAsync(job.Git, job.Trusted, "-c", "protocol.file.allow=always", "for-each-ref"))
+				.Should().BeEmpty();
+		}
+	}
+
 	// The system's temporary folder is shared, so the fresh repository's folder is one only its user can open. With
 	// core.sharedRepository in the person's config, git init gives a repository's folder to its group or to everyone.
 	[Fact]
