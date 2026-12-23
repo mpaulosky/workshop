@@ -53,6 +53,9 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 			return Failed(head);
 		}
 
+		// HEAD is resolved this once: every later read names the commit it answered, so a HEAD that moves afterwards,
+		// which a process a job's commands left running can do, changes none of them.
+		string judged = head.Output.Trim();
 		Outcome<BranchChanges>? grafts = await RefuseGraftsAsync(worktree, cancellationToken).ConfigureAwait(false);
 		if (grafts is not null)
 		{
@@ -65,7 +68,7 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		// The three-dot diff compares with where the branch left main, so a main that moved on adds nothing to it.
 		CommandResult diff = await ObjectsAsync(
 			worktree,
-			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"{main}...HEAD"],
+			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"{main}...{judged}"],
 			cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
@@ -76,7 +79,7 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		CommandResult lines = await ObjectsAsync(
 			worktree,
 			[
-				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", $"{main}...HEAD", "--", "*.cs",
+				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", $"{main}...{judged}", "--", "*.cs",
 				"*.razor",
 			],
 			cancellationToken).ConfigureAwait(false);
@@ -86,14 +89,14 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		}
 
 		CommandResult mergeBase = await ObjectsAsync(
-			worktree, [.. AsStored, "merge-base", main, "HEAD"], cancellationToken).ConfigureAwait(false);
+			worktree, [.. AsStored, "merge-base", main, judged], cancellationToken).ConfigureAwait(false);
 		if (mergeBase.ExitCode != 0)
 		{
 			return Failed(mergeBase);
 		}
 
 		CommandResult commits = await ObjectsAsync(
-			worktree, [.. AsStored, "rev-list", "--reverse", "--no-merges", $"{main}..HEAD"], cancellationToken)
+			worktree, [.. AsStored, "rev-list", "--reverse", "--no-merges", $"{main}..{judged}"], cancellationToken)
 			.ConfigureAwait(false);
 		if (commits.ExitCode != 0)
 		{
@@ -115,7 +118,7 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		}
 
 		return Outcome<BranchChanges>.Ok(new BranchChanges(
-			head.Output.Trim(),
+			judged,
 			mergeBase.Output.Trim(),
 			status.Output.Length == 0,
 			GitDiff.ParseNameStatus(diff.Output),

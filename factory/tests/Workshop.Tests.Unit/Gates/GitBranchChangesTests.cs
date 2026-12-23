@@ -43,17 +43,17 @@ public sealed class GitBranchChangesTests
 			["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"],
 			new CommandResult(0, "/repo/.git/no-such-folder/info/grafts\n", string.Empty));
 		Git(
-			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
+			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"origin/main...{Head}"],
 			new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/Program Tests.cs\0", string.Empty));
 		Git(
 			[
 				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
-				"origin/main...HEAD", "--", "*.cs", "*.razor",
+				$"origin/main...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, "--- a/src/UI/Program.cs\n+++ b/src/UI/Program.cs\n@@ -4,0 +5 @@\n+app.Run();\n", string.Empty));
-		Git([.. AsStored, "merge-base", "origin/main", "HEAD"], new CommandResult(0, Base + "\n", string.Empty));
+		Git([.. AsStored, "merge-base", "origin/main", Head], new CommandResult(0, Base + "\n", string.Empty));
 		Git(
-			[.. AsStored, "rev-list", "--reverse", "--no-merges", "origin/main..HEAD"],
+			[.. AsStored, "rev-list", "--reverse", "--no-merges", $"origin/main..{Head}"],
 			new CommandResult(0, "t1\nc1\n", string.Empty));
 		Commit("t1", "tests/UI.Tests.Unit/Program Tests.cs\0");
 		Commit("c1", "src/UI/Program.cs\0tests/UI.Tests.Unit/Program Tests.cs\0");
@@ -95,17 +95,17 @@ public sealed class GitBranchChangesTests
 		// Arrange
 		const string main = "e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4";
 		Git(
-			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"{main}...HEAD"],
+			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"{main}...{Head}"],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
 			[
 				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
-				$"{main}...HEAD", "--", "*.cs", "*.razor",
+				$"{main}...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, string.Empty, string.Empty));
-		Git([.. AsStored, "merge-base", main, "HEAD"], new CommandResult(0, main + "\n", string.Empty));
+		Git([.. AsStored, "merge-base", main, Head], new CommandResult(0, main + "\n", string.Empty));
 		Git(
-			[.. AsStored, "rev-list", "--reverse", "--no-merges", $"{main}..HEAD"],
+			[.. AsStored, "rev-list", "--reverse", "--no-merges", $"{main}..{Head}"],
 			new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
@@ -136,10 +136,10 @@ public sealed class GitBranchChangesTests
 	{
 		// Arrange
 		Git(
-			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", "origin/main...HEAD"],
+			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"origin/main...{Head}"],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
-			[.. AsStored, "rev-list", "--reverse", "--no-merges", "origin/main..HEAD"],
+			[.. AsStored, "rev-list", "--reverse", "--no-merges", $"origin/main..{Head}"],
 			new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
@@ -575,7 +575,7 @@ public sealed class GitBranchChangesTests
 		string root = await NewRepositoryAsync(git, folder);
 		string main = await CommitFileAsync(git, root, "start.txt", "start");
 		await RealGit(git, root, "checkout", "--orphan", "lone");
-		await CommitFileAsync(git, root, "lone.txt", "lone");
+		string head = await CommitFileAsync(git, root, "lone.txt", "lone");
 		GitBranchChanges sut = new(git);
 
 		// Act
@@ -584,7 +584,42 @@ public sealed class GitBranchChangesTests
 		// Assert
 		outcome.Value.Should().BeNull();
 		outcome.ErrorCode.Should().Be("Git.Failed");
-		outcome.Message.Should().Be($"fatal: {main}...HEAD: no merge base");
+		outcome.Message.Should().Be($"fatal: {main}...{head}: no merge base");
+	}
+
+	// A process a job's commands left running, or a test during the checks, can move HEAD between two of the reads.
+	[Fact]
+	public async Task ReadAsync_HeadMovedAfterItWasRead_ReportsTheFirstCommitsChanges()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string start = await CommitFileAsync(git, root, "start.txt", "start");
+		string main = await CommitFileAsync(git, root, "m.txt", "main");
+		await RealGit(git, root, "checkout", "-b", "decoy", start);
+		await CommitFileAsync(git, root, "other.cs", "other");
+		await RealGit(git, root, "checkout", "-b", "judged", main);
+		string judged = await CommitFileAsync(git, root, "branch.cs", "branch");
+
+		// On the decoy each of the four later reads answers otherwise: other.cs in both diffs, start as the merge base
+		// and the decoy's commit.
+		GitBranchChanges sut = new(new HeadMovedOnceItWasRead(git, "refs/heads/decoy"));
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Head.Should().Be(judged);
+		outcome.Value.MergeBase.Should().Be(main);
+		outcome.Value.Changed.Should().Equal(new ChangedFile("A", "branch.cs"));
+		outcome.Value.Added.Should().Equal(new AddedLine("branch.cs", 1, "branch"));
+		outcome.Value.Commits.Should().BeEquivalentTo(
+			[new BranchCommit(judged, ["branch.cs"])], options => options.WithStrictOrdering());
+
+		// HEAD had moved by then.
+		(await RealGit(git, root, "symbolic-ref", "HEAD")).Trim().Should().Be("refs/heads/decoy");
 	}
 
 	private void Commit(string sha, string files)
@@ -784,6 +819,29 @@ public sealed class GitBranchChangesTests
 
 			File.WriteAllText(grafts, graft);
 			_written = true;
+		}
+	}
+
+	// A git that points HEAD at another branch as soon as rev-parse HEAD has answered, as a process a job's commands
+	// left running could: after the head was read, and before any object is.
+	private sealed class HeadMovedOnceItWasRead(ICommandRunner git, string branch) : ICommandRunner
+	{
+		public async Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			CommandResult result = await git.RunAsync(args, cancellationToken);
+			if (args.Count == 4 && args[2] == "rev-parse" && args[3] == "HEAD")
+			{
+				CommandResult moved = await git.RunAsync(["-C", args[1], "symbolic-ref", "HEAD", branch], cancellationToken);
+				moved.ExitCode.Should().Be(0, moved.Error);
+			}
+
+			return result;
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			return git.RunAsync(args, environment, cancellationToken);
 		}
 	}
 
