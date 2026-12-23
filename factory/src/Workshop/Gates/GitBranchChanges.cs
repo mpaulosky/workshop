@@ -19,35 +19,20 @@ namespace Workshop.Gates;
 /// <param name="git">Runs <c>git</c>.</param>
 public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 {
-	// What every read of objects starts with, so git reads each commit's parents from the commit itself. A job's
-	// commands can write the worktree's .git, and four kinds of state there give a commit other parents, which moves
-	// the merge base and so drops changed files from the three-dot diff: a replace ref (--no-replace-objects), a
-	// commit-graph file, which git otherwise trusts for the parents of every commit it walks to (core.commitGraph), a
-	// shallow file, which cuts a commit's parents off (an empty name is no file), and a grafts file. That last one has
-	// no option: NoGrafts names the one git reads instead, and git prints a hint on opening any grafts file, that one
-	// included, which would come before its error (advice.graftFileDeprecated).
-	private static readonly string[] AsStored =
-	[
-		"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
-		"--shallow-file", string.Empty,
-	];
-
-	// What every read of objects runs with: git reads its grafts from the file GIT_GRAFT_FILE names, which holds
-	// none, so it never opens the worktree's info/grafts on those reads, whatever is written there and whenever.
-	private static readonly Dictionary<string, string> NoGrafts =
-		new(StringComparer.Ordinal) { ["GIT_GRAFT_FILE"] = "/dev/null" };
-
 	/// <inheritdoc />
 	public async Task<Outcome<BranchChanges>> ReadAsync(
 		string worktree, string main, CancellationToken cancellationToken)
 	{
-		CommandResult status = await GitAsync(worktree, ["status", "--porcelain"], cancellationToken).ConfigureAwait(false);
+		// The read runs outside the sandbox on a worktree whose git config a job's commands can write, so every command
+		// goes through WorktreeGit, which runs no program that config names. Its status turns every filter off and asks
+		// each submodule itself.
+		CommandResult status = await WorktreeGit.StatusAsync(git, worktree, cancellationToken).ConfigureAwait(false);
 		if (status.ExitCode != 0)
 		{
 			return Failed(status);
 		}
 
-		CommandResult head = await GitAsync(worktree, ["rev-parse", "HEAD"], cancellationToken).ConfigureAwait(false);
+		CommandResult head = await ObjectsAsync(worktree, ["rev-parse", "HEAD"], cancellationToken).ConfigureAwait(false);
 		if (head.ExitCode != 0)
 		{
 			return Failed(head);
@@ -64,23 +49,26 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 
 		// Every read of objects ignores replace refs, the commit-graph, the shallow file and the grafts file: a job's
 		// commands can write them, and the gate judges the commits as they are, and reads build files from the merge
-		// base's own tree.
-		// The three-dot diff compares with where the branch left main, so a main that moved on adds nothing to it.
+		// base's own tree. Four kinds of state there give a commit other parents, which moves the merge base and so
+		// drops changed files from the three-dot diff.
+		// The three-dot diff compares with where the branch left main, so a main that moved on adds nothing to it. No
+		// diff runs an external diff or a text conversion, which the config names.
 		CommandResult diff = await ObjectsAsync(
 			worktree,
-			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"{main}...{judged}"],
+			["diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv", $"{main}...{judged}"],
 			cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
 			return Failed(diff);
 		}
 
-		// No context lines, so every line after a hunk's header is one it removes or adds.
+		// No context lines, so every line after a hunk's header is one it removes or adds. A submodule is shown by its
+		// commits, whatever diff.submodule says, so no diff is started in one.
 		CommandResult lines = await ObjectsAsync(
 			worktree,
 			[
-				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", $"{main}...{judged}", "--", "*.cs",
-				"*.razor",
+				"diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
+				$"{main}...{judged}", "--", "*.cs", "*.razor",
 			],
 			cancellationToken).ConfigureAwait(false);
 		if (lines.ExitCode != 0)
@@ -89,14 +77,14 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		}
 
 		CommandResult mergeBase = await ObjectsAsync(
-			worktree, [.. AsStored, "merge-base", main, judged], cancellationToken).ConfigureAwait(false);
+			worktree, ["merge-base", main, judged], cancellationToken).ConfigureAwait(false);
 		if (mergeBase.ExitCode != 0)
 		{
 			return Failed(mergeBase);
 		}
 
 		CommandResult commits = await ObjectsAsync(
-			worktree, [.. AsStored, "rev-list", "--reverse", "--no-merges", $"{main}..{judged}"], cancellationToken)
+			worktree, ["rev-list", "--reverse", "--no-merges", $"{main}..{judged}"], cancellationToken)
 			.ConfigureAwait(false);
 		if (commits.ExitCode != 0)
 		{
@@ -107,7 +95,8 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		foreach (string commit in commits.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
 		{
 			CommandResult files = await ObjectsAsync(
-				worktree, [.. AsStored, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit], cancellationToken)
+				worktree, ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-textconv", commit],
+				cancellationToken)
 				.ConfigureAwait(false);
 			if (files.ExitCode != 0)
 			{
@@ -126,14 +115,14 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 			GitDiff.ParseAddedLines(lines.Output)));
 	}
 
-	// A grafts file gives commits other parents too. Git never reads the worktree's own on the reads of objects, which
-	// run with NoGrafts, so this refusal is a second safeguard: it tells of a file a job's commands left there, and
-	// holds if the variable ever stops reaching git. Git is asked which file it would read, as a full path, since a
-	// relative one is relative to the worktree and not to this process's folder (in a linked worktree it's the common
-	// folder's), and anything there but an empty plain file fails the read. That full path is what a symbolic link
-	// leads to, so git is asked for the path as written too, which names the link itself. Both lookups run without
-	// the variable: with it, git answers the path the variable names and not the repository's file. Answers null when
-	// there's nothing to refuse.
+	// A grafts file gives commits other parents too. Git never reads the worktree's own on the reads of objects,
+	// which run with WorktreeGit's variables, so this refusal is a second safeguard: it tells of a file a job's
+	// commands left there, and holds if the variable ever stops reaching git. Git is asked which file it would read,
+	// as a full path, since a relative one is relative to the worktree and not to this process's folder (in a linked
+	// worktree it's the common folder's), and anything there but an empty plain file fails the read. That full path
+	// is what a symbolic link leads to, so git is asked for the path as written too, which names the link itself.
+	// Both lookups run without the variable: with it, git answers the path the variable names and not the
+	// repository's file. Answers null when there's nothing to refuse.
 	private async Task<Outcome<BranchChanges>?> RefuseGraftsAsync(string worktree, CancellationToken cancellationToken)
 	{
 		string[] paths = new string[2];
@@ -213,16 +202,17 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 		return Outcome<BranchChanges>.Fail("Git.Failed", result.Error.Trim());
 	}
 
-	// A read of objects, whose args start with AsStored: it runs with NoGrafts, so git opens no grafts file of the
-	// worktree's.
+	// A read of the worktree, with WorktreeGit's options and variables: git opens no grafts file of the worktree's,
+	// fetches no missing object and runs no program its config names.
 	private Task<CommandResult> ObjectsAsync(
 		string worktree, IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
-		return git.RunAsync(["-C", worktree, .. args], NoGrafts, cancellationToken);
+		return WorktreeGit.ReadAsync(git, worktree, args, cancellationToken);
 	}
 
+	// A lookup of the grafts file: the same options, and no variables.
 	private Task<CommandResult> GitAsync(string worktree, IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
-		return git.RunAsync(["-C", worktree, .. args], cancellationToken);
+		return WorktreeGit.LookUpAsync(git, worktree, args, cancellationToken);
 	}
 }

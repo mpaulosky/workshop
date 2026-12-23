@@ -37,14 +37,6 @@ public sealed class GateCliTests : IDisposable
 			.Returns(new CommandResult(0, Head + "\n" + Head + "\n", string.Empty));
 		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("merge-base")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, Head + "\n", string.Empty));
-		// The worktree is on the job's own branch, which a push asks for.
-		_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[]
-				{
-					"-C", Path.Combine(_root.Path, ".worktrees", "42"), "symbolic-ref", "-q", "HEAD",
-				})),
-				Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(0, "refs/heads/feature/42-x\n", string.Empty));
 		// The branch's object reads, which run with their own variables.
 		_git.RunAsync(
 				Arg.Any<IReadOnlyList<string>>(),
@@ -53,6 +45,18 @@ public sealed class GateCliTests : IDisposable
 			.Returns(new CommandResult(0, string.Empty, string.Empty));
 		_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args => args.Contains("merge-base")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, Head + "\n", string.Empty));
+		// The worktree is on the job's own branch, which a push asks for.
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args[1] == Path.Combine(_root.Path, ".worktrees", "42") && args.Contains("symbolic-ref")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, "refs/heads/feature/42-x\n", string.Empty));
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")),
 				Arg.Any<IReadOnlyDictionary<string, string>>(),
 				Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, Head + "\n", string.Empty));

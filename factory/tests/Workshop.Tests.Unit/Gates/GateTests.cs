@@ -69,7 +69,10 @@ public sealed class GateTests : IDisposable
 		// The worktree is on the job's own branch, which a push asks for.
 		Branch(new CommandResult(0, "refs/heads/feature/42-x\n", string.Empty));
 		// The tightening check's read of a file's text at a commit fails unless a test answers it.
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>())
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(128, string.Empty, "fatal: invalid object name\n"));
 		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(_ => Outcome<BranchChanges>.Ok(_changes));
@@ -134,6 +137,7 @@ public sealed class GateTests : IDisposable
 		// Assert
 		await _branches.Received(1).ReadAsync(Worktree, Head, Arg.Any<CancellationToken>());
 		await _git.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+		await _git.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -1193,8 +1197,8 @@ public sealed class GateTests : IDisposable
 					args.SequenceEqual(new[] { Path.Combine(worktree, "factory", "checks.sh") })),
 				Arg.Any<CancellationToken>());
 			_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args =>
-					args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "remove", "--force", "--force", worktree })),
+				Arg.Is<IReadOnlyList<string>>(args => IsRemoveOf(args, worktree)),
+				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 				Arg.Any<CancellationToken>());
 			_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "prune" })),
@@ -1381,9 +1385,53 @@ public sealed class GateTests : IDisposable
 		// Assert
 		await act.Should().ThrowAsync<OperationCanceledException>();
 		Directory.Exists(Path.GetDirectoryName(AddedWorktrees().Single())).Should().BeFalse();
+		string worktree = AddedWorktrees().Single();
 		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("remove")),
+			Arg.Is<IReadOnlyList<string>>(args => IsRemoveOf(args, worktree)),
+			Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 			Arg.Is<CancellationToken>(token => !token.IsCancellationRequested));
+	}
+
+	// The checks run origin/main's own tests in the baseline's worktree, which can write the checkout's git config: the
+	// remove that follows runs outside the sandbox too.
+	[Fact]
+	public async Task BaselineAsync_ProgramsPlantedWhileTheChecksRun_RemovesTheWorktreeWithTheProtections()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory folder = new();
+		using TempDirectory outside = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		WorktreeGitTests.RecordingGit git = new(real.Git);
+		string? worktree = null;
+		ICommandRunner scripts = Substitute.For<ICommandRunner>();
+		scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(async call =>
+			{
+				worktree = Path.GetDirectoryName(Path.GetDirectoryName(call.Arg<IReadOnlyList<string>>()[0]))!;
+				await planted.FsmonitorAsync(real.Git, worktree);
+				await planted.FilterAsync(real.Git, worktree, ".gitignore");
+				await planted.HookAsync(real.Git, worktree);
+				await planted.PromisorAsync(real.Git, worktree, "planted");
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+		Gate sut = new(
+			git, _branches, _checks, [], [], real.Folders, new FixedTime(FixedTime.Noon), FixedOrigin.At(real.Main),
+			scripts: scripts, scratchFolder: _scratch.Path);
+
+		// Act
+		Outcome<TestBaseline> outcome = await sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new TestBaseline(real.Main, 10), outcome.Message);
+		planted.Markers().Should().BeEmpty("no program the config names may run");
+		worktree.Should().NotBeNull();
+		(await RealGit(real.Git, real.Root, "worktree", "list", "--porcelain")).Should().NotContain(worktree);
+		Directory.Exists(worktree).Should().BeFalse();
+		git.Of("remove").Should().Equal((
+			$"-C|{real.Root}|{WorktreeGitTests.Options}worktree|remove|--force|--force|{worktree}",
+			WorktreeGitTests.Variables));
 	}
 
 	[Fact]
@@ -1404,9 +1452,12 @@ public sealed class GateTests : IDisposable
 		(await File.ReadAllTextAsync(log, TestContext.Current.CancellationToken))
 			.Should().Contain("Test run summary: Failed!").And.Contain("error CS1002: ; expected");
 		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
-		Directory.Exists(Path.GetDirectoryName(AddedWorktrees().Single())).Should().BeFalse();
+		string worktree = AddedWorktrees().Single();
+		Directory.Exists(Path.GetDirectoryName(worktree)).Should().BeFalse();
 		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("remove")), Arg.Any<CancellationToken>());
+			Arg.Is<IReadOnlyList<string>>(args => IsRemoveOf(args, worktree)),
+			Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
+			Arg.Any<CancellationToken>());
 	}
 
 	[Fact]
@@ -1550,6 +1601,10 @@ public sealed class GateTests : IDisposable
 			Arg.Any<CancellationToken>());
 		await _git.DidNotReceive().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "rev-parse"), Arg.Any<CancellationToken>());
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "rev-parse"),
+			Arg.Any<IReadOnlyDictionary<string, string>>(),
+			Arg.Any<CancellationToken>());
 	}
 
 	[Theory]
@@ -2079,7 +2134,8 @@ public sealed class GateTests : IDisposable
 		// Assert
 		Folder.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
 			[new TighteningVerdict(path, verdict, reason is null ? [] : [reason])]);
-		await _git.ReceivedWithAnyArgs(1).RunAsync(default!, TestContext.Current.CancellationToken);
+		await _git.ReceivedWithAnyArgs(1).RunAsync(default!, default!, TestContext.Current.CancellationToken);
+		await _git.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
 	}
 
 	// The check is advisory, so a side it can't read is reported and the job goes on.
@@ -2089,7 +2145,10 @@ public sealed class GateTests : IDisposable
 		// Arrange
 		await ProtectedFilesAsync(".github/workflows/ci.yml");
 		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>())
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(128, string.Empty, "fatal: bad object\n"));
 
 		// Act
@@ -2111,7 +2170,10 @@ public sealed class GateTests : IDisposable
 		// Arrange
 		await ProtectedFilesAsync(".github/workflows/ci.yml");
 		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>())
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(128, string.Empty, "fatal: bad\u001b[2J object\nhint: try again\n"));
 
 		// Act
@@ -2139,6 +2201,10 @@ public sealed class GateTests : IDisposable
 			[new TighteningVerdict(CiPath, "cantJudge", ["the branch's commits couldn't be named"])]);
 		await _git.DidNotReceive().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>());
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")),
+			Arg.Any<IReadOnlyDictionary<string, string>>(),
+			Arg.Any<CancellationToken>());
 	}
 
 	[Fact]
@@ -2182,6 +2248,115 @@ public sealed class GateTests : IDisposable
 		Folder.ReadGate().Value!.Tightening.Should().ContainSingle().Which.Verdict.Should().Be(verdict);
 		await _git.Received(pushed ? 1 : 0).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// The gate runs outside the sandbox, and git fetches an object the worktree lacks from a promisor remote by itself,
+	// with the program the config names: the read of a protected file's text fails instead.
+	[Fact]
+	public async Task GateJobAsync_PromisorRemoteProgramAndAMissingBlob_ReportsCantJudgeWithoutRunningIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		using TempDirectory folder = new();
+		using TempDirectory outside = new();
+		RealJob real = await RealJobWithAWorkflowAsync(folder.Path);
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		await planted.PromisorAsync(real.Git, real.Job.Worktree, "planted");
+		await WorktreeGitTests.DeleteObjectAsync(real.Git, real.Job.Worktree, $"{real.Judged}:{CiPath}");
+		await planted.ControlAsync(
+			real.Git, real.Job.Worktree, ["promisor"], [], "cat-file", "blob", $"{real.Judged}:{CiPath}");
+		Gate sut = WorkflowGate(real, real.Git, PassingChecks());
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(
+			Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		planted.Ran("promisor").Should().BeFalse("the gate fetches no object the worktree lacks");
+		real.Job.ReadGate().Value!.Tightening.Should().ContainSingle()
+			.Which.Should().BeEquivalentTo(new { Path = CiPath, Verdict = "cantJudge" });
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, ErrorCode = (string?)null },
+			outcome.Message ?? outcome.Value?.Message ?? string.Join("; ", outcome.Value?.Failures ?? []));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_PushWithAProtectedChange_ReadsTheWorktreeWithTheProtections()
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		FileAt(Base, CiPath, CiWorkflow);
+		FileAt(Head, CiPath, CiWorkflow + "      issues: write\n");
+		Git("config", new CommandResult(0, ".githooks\n", string.Empty));
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true });
+		string read = $"-C|{Worktree}|{WorktreeGitTests.Options}";
+		Recorded("cat-file").Should().BeEquivalentTo(new (string, string?)[]
+		{
+			($"{read}cat-file|blob|{Base}:{CiPath}", WorktreeGitTests.Variables),
+			($"{read}cat-file|blob|{Head}:{CiPath}", WorktreeGitTests.Variables),
+		});
+		Recorded("symbolic-ref").Should().Equal(($"{read}symbolic-ref|-q|HEAD", WorktreeGitTests.Variables));
+		Recorded("config").Should().Equal(($"-C|{_root.Path}|config|--type=path|--get|core.hooksPath", null));
+		Recorded("push").Should().ContainSingle().Which.Line.Should().StartWith(
+			$"-C|{Worktree}|--no-replace-objects|-c|core.hooksPath={Path.Combine(_root.Path, ".githooks")}|push|");
+	}
+
+	// The programs are planted before the gate runs, and the head's commit goes as the branch is read for the push, so
+	// neither of the gate's own two reads of the worktree may run one or fetch.
+	[Fact]
+	public async Task GateJobAsync_ProgramsInTheWorktreesConfig_JudgesAndPushesWithoutRunningThem()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory folder = new();
+		using TempDirectory outside = new();
+		RealJob real = await RealJobWithAWorkflowAsync(folder.Path);
+		string worktree = real.Job.Worktree;
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		await planted.FsmonitorAsync(real.Git, worktree);
+		await planted.FilterAsync(real.Git, worktree, ".gitignore");
+		await planted.ControlAsync(real.Git, worktree, ["fsmonitor", "planted"], [".gitignore"]);
+		await planted.PromisorAsync(real.Git, worktree, "planted");
+		WorktreeGitTests.RecordingGit git = new(real.Git)
+		{
+			Before = async args =>
+			{
+				if (args.Contains("symbolic-ref"))
+				{
+					await WorktreeGitTests.DeleteObjectAsync(real.Git, worktree, real.Judged);
+				}
+			},
+			Answer = args => args.Contains("push") ? new CommandResult(0, string.Empty, string.Empty) : null,
+		};
+		Gate sut = WorkflowGate(real, git, PassingChecks());
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(
+			Issue, merge: false, push: true, TestContext.Current.CancellationToken);
+
+		// Assert
+		planted.Markers().Should().BeEmpty("no program the config names may run");
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, ErrorCode = (string?)null, Head = real.Judged },
+			outcome.Message ?? outcome.Value?.Message ?? string.Join("; ", outcome.Value?.Failures ?? []));
+		real.Job.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(".github/workflows/ci.yml", "loosens", ["job build widens issues to write"])]);
+		git.Of("push").Should().ContainSingle()
+			.Which.Line.Should().EndWith($"|push|--no-verify|origin|{real.Judged}^{{commit}}:refs/heads/feature/42-x");
+		string read = $"-C|{worktree}|{WorktreeGitTests.Options}";
+		git.Of("cat-file").Should().BeEquivalentTo(new (string, string?)[]
+		{
+			($"{read}cat-file|blob|{real.Main}:.github/workflows/ci.yml", WorktreeGitTests.Variables),
+			($"{read}cat-file|blob|{real.Judged}:.github/workflows/ci.yml", WorktreeGitTests.Variables),
+		});
+		git.Of("symbolic-ref").Should().Equal(($"{read}symbolic-ref|-q|HEAD", WorktreeGitTests.Variables));
 	}
 
 	// A relative core.hooksPath names the branch's own hooks inside a worktree, so the push runs the main checkout's.
@@ -2313,6 +2488,7 @@ public sealed class GateTests : IDisposable
 		// Assert
 		outcome.Value.Should().BeEquivalentTo(new { Passed = false, Pushed = false });
 		await _git.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+		await _git.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -2635,6 +2811,10 @@ public sealed class GateTests : IDisposable
 		trusted.ErrorCode.Should().BeNull();
 		await _git.DidNotReceive().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("--no-replace-objects")), Arg.Any<CancellationToken>());
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("--no-replace-objects")),
+			Arg.Any<IReadOnlyDictionary<string, string>>(),
+			Arg.Any<CancellationToken>());
 	}
 
 	[Fact]
@@ -3406,21 +3586,85 @@ public sealed class GateTests : IDisposable
 	{
 		_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args =>
-					args.SequenceEqual(new[] { "-C", Worktree, "symbolic-ref", "-q", "HEAD" })),
+					args.SequenceEqual(Protected(Worktree, "symbolic-ref", "-q", "HEAD"))),
+				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 				Arg.Any<CancellationToken>())
 			.Returns(result);
 	}
 
-	// The git command after its -C and -c options and --no-replace-objects.
+	// The git command after its -C and -c options, --shallow-file and its file, and the options that stand alone.
 	private static string? CommandOf(IReadOnlyList<string> args)
 	{
 		int index = 0;
-		while (index < args.Count && args[index] is "-C" or "-c" or "--no-replace-objects")
+		while (index < args.Count && args[index].StartsWith('-', StringComparison.Ordinal))
 		{
-			index += args[index] == "--no-replace-objects" ? 1 : 2;
+			index += args[index] is "-C" or "-c" or "--shallow-file" ? 2 : 1;
 		}
 
 		return index < args.Count ? args[index] : null;
+	}
+
+	// A command in a folder, as every read of a worktree runs it: after -C and the options that keep git from running
+	// a program the worktree's config names.
+	private static string[] Protected(string folder, params string[] command)
+	{
+		return ["-C", folder, .. WorktreeGitTests.Options.Split('|')[..^1], .. command];
+	}
+
+	// Whether these are the two variables such a read runs with, and no other.
+	private static bool AreTheVariables(IReadOnlyDictionary<string, string> variables)
+	{
+		return variables.Count == 2 && variables["GIT_GRAFT_FILE"] == "/dev/null" && variables["GIT_NO_LAZY_FETCH"] == "1";
+	}
+
+	// Whether git is asked to remove the baseline's worktree, a locked one too, with those options.
+	private bool IsRemoveOf(IReadOnlyList<string> args, string worktree)
+	{
+		return args.SequenceEqual(Protected(_root.Path, "worktree", "remove", "--force", "--force", worktree));
+	}
+
+	// The calls git got for a command, each as its arguments joined by "|" and its variables, null for a call with none.
+	private List<(string Line, string? Variables)> Recorded(string command)
+	{
+		return [.. _git.ReceivedCalls()
+			.Select(call => call.GetArguments())
+			.Where(arguments => ((IReadOnlyList<string>)arguments[0]!).Contains(command))
+			.Select(arguments => (
+				string.Join('|', (IReadOnlyList<string>)arguments[0]!),
+				arguments[1] is IReadOnlyDictionary<string, string> variables
+					? string.Join('|', variables.OrderBy(variable => variable.Key, StringComparer.Ordinal)
+						.Select(variable => $"{variable.Key}={variable.Value}"))
+					: null))];
+	}
+
+	// A real manual job as RealJobAsync makes it, whose main holds a workflow and whose branch widens what it may do:
+	// a protected change the tightening check reads from git's objects and finds to loosen.
+	private static async Task<RealJob> RealJobWithAWorkflowAsync(string folder)
+	{
+		RealJob real = await RealJobAsync(folder);
+		string main = await CommitFileAsync(real.Git, real.Root, CiPath, CiWorkflow, "workflow");
+		await RealGit(real.Git, real.Job.Worktree, "rebase", "main");
+		string judged = await CommitFileAsync(
+			real.Git, real.Job.Worktree, CiPath, CiWorkflow + "      issues: write\n", "widen the workflow");
+		real.Folders.WriteBaseline(new TestBaseline(main, 0));
+		real.Job.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		return real with { Main = main, Judged = judged };
+	}
+
+	// The Gate over this git and the real read of the branch, with the workflows protected.
+	private static Gate WorkflowGate(RealJob real, ICommandRunner git, ICommandRunner checks)
+	{
+		return new Gate(
+			git, new GitBranchChanges(git), checks, [".github/**"], [], real.Folders, new FixedTime(FixedTime.Noon),
+			FixedOrigin.At(real.Main));
+	}
+
+	private static ICommandRunner PassingChecks()
+	{
+		ICommandRunner checks = Substitute.For<ICommandRunner>();
+		checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, string.Empty, string.Empty));
+		return checks;
 	}
 
 	// A Workshop job whose intake lists the protected files it may change, as its move to Spec checked them.
@@ -3457,6 +3701,7 @@ public sealed class GateTests : IDisposable
 		_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args =>
 					args.Contains("--no-replace-objects") && args.Contains("cat-file") && args.Contains($"{commit}:{path}")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
 				Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, text, string.Empty));
 	}

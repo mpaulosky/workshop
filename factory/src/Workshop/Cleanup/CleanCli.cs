@@ -9,6 +9,7 @@
 
 using System.Globalization;
 
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -113,8 +114,9 @@ public sealed class CleanCli(
 		{
 			// A local branch may be behind the commit that merged. An unknown commit answers no, which keeps the branch.
 			if (pull.Head == tip
-				|| (await GitAsync(["merge-base", "--is-ancestor", tip, pull.Head], cancellationToken).ConfigureAwait(false))
-					.ExitCode == 0)
+				|| (await WorktreeGit
+					.ReadAsync(git, repositoryRoot, ["merge-base", "--is-ancestor", tip, pull.Head], cancellationToken)
+					.ConfigureAwait(false)).ExitCode == 0)
 			{
 				return null;
 			}
@@ -148,8 +150,10 @@ public sealed class CleanCli(
 				return $"checked out at {path}, outside .worktrees/";
 			}
 
-			CommandResult status = await git.RunAsync(["-C", path, "status", "--porcelain"], cancellationToken)
-				.ConfigureAwait(false);
+			// clean.cs runs outside the sandbox, and a job's commands can write the git config its worktree uses: the
+			// status, and the check git makes before it removes the worktree, run no program that config names, with
+			// every filter off. A status git can't give keeps the worktree.
+			CommandResult status = await WorktreeGit.StatusAsync(git, path, cancellationToken).ConfigureAwait(false);
 			if (status.ExitCode != 0 || status.Output.Trim().Length > 0)
 			{
 				return "its worktree has uncommitted changes";
@@ -157,7 +161,8 @@ public sealed class CleanCli(
 
 			if (!dryRun)
 			{
-				CommandResult removed = await GitAsync(["worktree", "remove", path], cancellationToken).ConfigureAwait(false);
+				CommandResult removed = await WorktreeGit
+					.RemoveUnchangedAsync(git, repositoryRoot, path, cancellationToken).ConfigureAwait(false);
 				if (removed.ExitCode != 0)
 				{
 					return removed.Error.Trim();
