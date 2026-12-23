@@ -146,7 +146,9 @@ jobs:
           # and for more than gh's default of 30. GitHub filters by author before the limit, so a listing holds up
           # to 1,000 of that account's own issues, however many newer ones others opened. One listing that fails
           # leaves the note, whichever account's it is: a list without that account's issues would look whole.
-          # The answers are kept as gh printed them, one after the other.
+          # So does one that prints nothing: gh prints [] for an account with no open issue, so an empty answer
+          # wasn't read, and jq would pass over it as if that account had none. The answers are kept as gh printed
+          # them, one after the other.
           answers=""
           while IFS= read -r login; do
             if [[ -z "$login" ]]; then
@@ -156,13 +158,16 @@ jobs:
               --json number,title,labels,body,blockedBy,author)"; then
               unread "gh failed"
             fi
+            if [[ ! "$answer" =~ [^[:space:]] ]]; then
+              unread "GitHub's answer wasn't the JSON expected"
+            fi
             answers+="$answer"$'\n'
           done <<<"$writers"
           # jq reads the answers on stdin, never as an argument: the bodies can be larger than one argument may
           # be. Each answer must be a list before its issues join the others', so null or {} for one account
-          # fails as text that isn't JSON does, and an account gh printed nothing for has no issues. Each issue's
-          # own author is still checked against the accounts with write access: the listing's author filter isn't
-          # trusted for it. The issues of every account are then one list, sorted by number.
+          # fails as text that isn't JSON does; an account gh printed nothing for has left the note already. Each
+          # issue's own author is still checked against the accounts with write access: the listing's author filter
+          # isn't trusted for it. The issues of every account are then one list, sorted by number.
           # jq fails on an answer of any other shape. It writes one record a line: T, a line of the list as it
           # stands; P, a code span of the body, which may be a path; E, the end of an issue. blockedBy holds the
           # closed blockers too, so only the open ones are kept. A body's sections start at its level-2 headings,
