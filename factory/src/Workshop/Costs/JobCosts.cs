@@ -99,7 +99,9 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 	}
 
 	// Each run's transcript sits beside a meta file naming its agent type and description:
-	// <session>/subagents/agent-<id>.jsonl and agent-<id>.meta.json.
+	// <session>/subagents/agent-<id>.jsonl and agent-<id>.meta.json. A session's folder can link another session's
+	// transcripts, so each agent id is yielded once, from its first copy whose transcript exists. Links aren't skipped:
+	// one may be a run's only copy.
 	private IEnumerable<(string Agent, string Description, string Transcript)> FindRuns(int issue)
 	{
 		if (!Directory.Exists(projectsFolder))
@@ -111,6 +113,7 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 		IEnumerable<string> metas = Directory
 			.EnumerateFiles(projectsFolder, "agent-*.meta.json", SearchOption.AllDirectories)
 			.Order(StringComparer.Ordinal);
+		HashSet<string> found = new(StringComparer.Ordinal);
 		foreach (string meta in metas)
 		{
 			if (ReadMeta(meta) is not (string agent, string description)
@@ -121,10 +124,35 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 			}
 
 			string transcript = meta[..^".meta.json".Length] + ".jsonl";
-			if (File.Exists(transcript))
+			if (TranscriptExists(transcript) && found.Add(Path.GetFileName(transcript)))
 			{
 				yield return (agent, description, transcript);
 			}
+		}
+	}
+
+	// On Unix File.Exists is true for a link whose target is gone, so the file is opened, which follows a link as the
+	// read does. File.ResolveLinkTarget doesn't: it takes a relative target's ".." from the path's text, which is wrong
+	// in a linked folder. A transcript that is there but can't be opened exists, so the read reports it.
+	private static bool TranscriptExists(string path)
+	{
+		if (!File.Exists(path))
+		{
+			return false;
+		}
+
+		try
+		{
+			using FileStream transcript = File.OpenRead(path);
+			return true;
+		}
+		catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+		{
+			return false;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return true;
 		}
 	}
 
