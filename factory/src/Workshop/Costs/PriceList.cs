@@ -27,8 +27,8 @@ public sealed class PriceList
 	}
 
 	/// <summary>
-	///   Reads a repository's prices from its <c>factory/prices.json</c>, and only from there: a <c>prices</c> section left
-	///   in its <c>factory/config.json</c> is ignored.
+	///   Reads a repository's prices from its <c>factory/prices.json</c>, and only from there: a <c>prices</c> section
+	///   left in its <c>factory/config.json</c> is ignored.
 	/// </summary>
 	/// <param name="repositoryRoot">The main checkout.</param>
 	/// <returns>The prices, or <c>Config.Missing</c> or <c>Config.Invalid</c>.</returns>

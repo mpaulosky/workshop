@@ -30,8 +30,8 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 
 	/// <summary>
 	///   The costs of a repository's jobs, priced with its <c>factory/prices.json</c>, from the sessions Claude Code
-	///   keeps under <paramref name="claudeFolder" />. When the prices won't load, every write fails with the price list's
-	///   error, so a merge only warns that the cost is missing.
+	///   keeps under <paramref name="claudeFolder" />. When the prices won't load, every write fails with the price
+	///   list's error, so a merge only warns that the cost is missing.
 	/// </summary>
 	/// <param name="repositoryRoot">The main checkout.</param>
 	/// <param name="claudeFolder">Claude Code's folder: <c>CLAUDE_CONFIG_DIR</c>, or <c>~/.claude</c>.</param>

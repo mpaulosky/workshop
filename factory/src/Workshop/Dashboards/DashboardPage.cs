@@ -580,8 +580,8 @@ public static class DashboardPage
 		};
 	}
 
-	// One series, so one hue and no legend: each bar is labelled with its role and value. A job's cost names the models it
-	// couldn't price but not whose runs they were, so every role that ran in an incomplete job is marked.
+	// One series, so one hue and no legend: each bar is labelled with its role and value. A job's cost names the models
+	// it couldn't price but not whose runs they were, so every role that ran in an incomplete job is marked.
 	private static void AppendRoles(StringBuilder html, IReadOnlyList<DashboardJob> jobs)
 	{
 		html.Append("<section class=\"costs\">\n<h2>Cost by agent role</h2>\n");
@@ -608,10 +608,10 @@ public static class DashboardPage
 			string name = Encode(role);
 			string mark = incomplete ? " incomplete" : string.Empty;
 			string width = (largest <= 0 ? 0 : 100m * usd / largest).ToString("0.0", CultureInfo.InvariantCulture);
-			html.Append(CultureInfo.InvariantCulture, $"""
-				<span>{name}</span><div class="track"><div class="bar" data-role="{name}" style="width: {width}%" title="{name}: {Usd(usd)}{mark}"></div></div><span>{Marked(usd, incomplete)}</span>
-
-				""");
+			html.Append(CultureInfo.InvariantCulture, $"<span>{name}</span><div class=\"track\">")
+				.Append(CultureInfo.InvariantCulture, $"<div class=\"bar\" data-role=\"{name}\" style=\"width: {width}%\"")
+				.Append(CultureInfo.InvariantCulture, $" title=\"{name}: {Usd(usd)}{mark}\"></div></div>")
+				.Append(CultureInfo.InvariantCulture, $"<span>{Marked(usd, incomplete)}</span>\n");
 		}
 
 		html.Append("</div>\n</section>\n");
