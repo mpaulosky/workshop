@@ -186,8 +186,8 @@
   object's contents, and a fetch checks only the objects it receives. So once the second look has passed, also when
   the files have no changes, `git fsck --full` checks every object in that repository, loose or packed, against its
   id, as the last of git's reads there, and any exit code but 0 fails the read with `Gate.GitFailed` and no id (`git
-  fsck exited with <code> for <folder>: an object there isn't what its id names, so the diff can't be trusted.`, then
-  git's error when it wrote one). That refuses an object replaced after the fetch, and one planted between the first
+  fsck refused <folder> with exit code <code>, so the diff can't be trusted.`, then git's error when it wrote one,
+  which says why: the code alone doesn't tell a swapped object from a repository git couldn't read). That refuses an object replaced after the fetch, and one planted between the first
   look and the fetch with contents its id doesn't name: planted alone it already failed the fetch, which compares
   what it receives with what is there, but among all the other objects of both commits the fetch asks the worktree
   for nothing and compares nothing. The check writes nothing to the repository and runs only git's own `refs verify`

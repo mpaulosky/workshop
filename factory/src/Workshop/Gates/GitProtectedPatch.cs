@@ -301,11 +301,14 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 			return Outcome<string>.Ok(string.Empty);
 		}
 
+		// The message says only that fsck refused the repository, since the exit code doesn't tell why: an object that
+		// isn't what its id names, a history the person's fetch.fsck.<id> let in, or a repository git couldn't read.
+		// What git wrote, when it wrote anything, says which.
 		string found = check.Error.Trim();
 		return Outcome<string>.Fail(
 			"Gate.GitFailed",
-			$"git fsck exited with {check.ExitCode} for {folder}: an object there isn't what its id names, so the diff "
-				+ $"can't be trusted.{(found.Length == 0 ? string.Empty : " " + found)}");
+			$"git fsck refused {folder} with exit code {check.ExitCode}, so the diff can't be trusted."
+				+ (found.Length == 0 ? string.Empty : " " + found));
 	}
 
 	// What every command on the checked repository carries. The repository is named outright, so git never looks for
