@@ -131,10 +131,29 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 		}
 	}
 
-	// On Unix a link exists even when its target is gone, so the target is looked at too.
+	// On Unix File.Exists is true for a link whose target is gone, so the file is opened, which follows a link as the
+	// read does. File.ResolveLinkTarget doesn't: it takes a relative target's ".." from the path's text, which is wrong
+	// in a linked folder. A transcript that is there but can't be opened exists, so the read reports it.
 	private static bool TranscriptExists(string path)
 	{
-		return File.Exists(path) && File.ResolveLinkTarget(path, returnFinalTarget: true) is not { Exists: false };
+		if (!File.Exists(path))
+		{
+			return false;
+		}
+
+		try
+		{
+			using FileStream transcript = File.OpenRead(path);
+			return true;
+		}
+		catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+		{
+			return false;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return true;
+		}
 	}
 
 	private static (string Agent, string Description)? ReadMeta(string path)
