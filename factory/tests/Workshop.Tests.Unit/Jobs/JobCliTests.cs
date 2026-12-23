@@ -834,7 +834,8 @@ public sealed class JobCliTests : IDisposable
 		if (scenario == "replacing an earlier question")
 		{
 			_jobs.For(42).WriteQuestion(
-				new JobQuestion("An earlier question?", [new QuestionOption("Earlier", "earlier words")], 0, "Earlier reason."));
+				new JobQuestion(
+					"An earlier question?", [new QuestionOption("Earlier", "earlier words")], 0, "Earlier reason."));
 		}
 
 		string asked = bare

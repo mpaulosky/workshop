@@ -575,7 +575,8 @@ public sealed class DashboardJobsTests : IDisposable
 		loaded.AskedAt.Should().Be(asked);
 		JobQuestion question = loaded.Question!;
 		(question.Question, question.Suggested, question.Why).Should().Be(("Merge #42 now?", 1, "The gate passed."));
-		question.Options.Should().Equal(new QuestionOption("Go ahead", "go ahead"), new QuestionOption("Drop it", "drop it"));
+		question.Options.Should().Equal(
+			new QuestionOption("Go ahead", "go ahead"), new QuestionOption("Drop it", "drop it"));
 	}
 
 	[Theory]

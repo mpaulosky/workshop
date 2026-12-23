@@ -936,7 +936,7 @@ public sealed class JobFoldersTests : IDisposable
 	[InlineData("null")]
 	[InlineData("""{ "question": "Merge?", "options": [], "suggested": 0, "why": "w" }""")]
 	[InlineData("""{ "question": "Merge?", "options": [ { "label": "a", "say": "a" }, null ], "suggested": 0 }""")]
-	[InlineData("""{ "question": "Merge?", "options": [ { "label": "a", "say": "a" }, { "label": "b" } ], "suggested": 0 }""")]
+	[InlineData("""{ "question": "Merge?", "options": [ { "say": "a" }, { "label": "b" } ], "suggested": 0 }""")]
 	[InlineData("""{ "question": "Merge?", "options": [ { "say": "a" }, { "say": "b" } ], "suggested": 2 }""")]
 	public void ReadQuestion_FileThatIsntAValidQuestion_FailsWithUnreadable(string text)
 	{

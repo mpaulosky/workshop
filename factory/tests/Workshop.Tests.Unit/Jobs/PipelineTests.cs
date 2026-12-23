@@ -2219,8 +2219,8 @@ public sealed class PipelineTests : IDisposable
 	// Job 42, started an hour before noon and now waiting at the stage.
 	private void Waiting(JobStage stage)
 	{
-		Save(new Job(
-			42, "Add User search", stage, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, FixedTime.Noon.AddHours(-1), null)]));
+		JobEvent toSpec = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon.AddHours(-1), null);
+		Save(new Job(42, "Add User search", stage, 1, [toSpec]));
 	}
 
 	// The checks of the head every pull request here is at, each with the one conclusion.
