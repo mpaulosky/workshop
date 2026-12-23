@@ -80,6 +80,22 @@
   its text, and saves nothing. It writes the typed questions (`JobFolder.WriteResearchQuestions`), not the text it
   read, so any other field is dropped. Agents can write the job's folder, so `/workshop` reads the saved file once,
   runs the command again on that text, and gives the researcher only the text that passed, never the file read again.
+- `job.cs ask <issue>` saves the question a job waits on its person with, read on stdin as one JSON object
+  (`{ "question", "options": [ { "label", "say" } ], "suggested", "why" }`), as `question.json` in the job's folder,
+  printing `SAVED question.json`, so the dashboard can show it. It goes through `Pipeline.SaveQuestion`, which refuses
+  an issue with no job (`Job.NotFound`), and `JobQuestion.Read` holds the rules, each refusal one fixed line that
+  never quotes the text: `Question.Unparseable` (not JSON, not an object, a key given twice, a field of the wrong
+  type, or half a character such as `\ud800`, which no text can hold), `Question.NoText` (no `question`),
+  `Question.NoOptions` (no `options`, or none in it), `Question.NoSay`
+  (an option without `say`, named by its place from 1) and `Question.SuggestedOutOfRange` (`suggested` missing or not
+  an option's place from 0). Text that is missing, `null` or blank counts as missing, and `label` and `why` may be. It
+  writes the typed record (`JobFolder.WriteQuestion`), not the text it read, so any other field is dropped. A repeat
+  with every field the same leaves the file untouched, so the question keeps its age, the file's last write
+  (`JobFolder.QuestionWrittenAt`); any changed field replaces it and starts the age again. Every `job.cs move` that
+  succeeds deletes the file, whatever the Stages, and so do a `merge` and a `sync` that end the job, each once
+  `job.json` is saved (`Pipeline.SaveMoved`); a refused move or merge, and a sync that leaves the job, keep it. Agents
+  can write the job's folder, so `JobFolder.ReadQuestion` runs the same check again and gives `JobFile.Unreadable` for
+  a file that fails it, and nothing reads the file as an answer or a go-ahead.
 - `job.cs turn take <issue>`, `job.cs turn release <issue> [--force]` and `job.cs turn show` hold the checkout turn,
   `factory/jobs/turn.json` (`CheckoutTurn`, through `Pipeline.TakeTurn`, `ReleaseTurn` and `ShowTurn`), which the
   lead of a `/workshop run --team` takes around every step that changes the main checkout, so a second run can't
@@ -396,9 +412,18 @@
   `summary.cs --failed <trx>` prints a TRX report's failed tests, one `Class.Method` a line, which `checks.sh` reruns
   once when a test project fails (`FailedTests`); a test that passes then goes into `flaky.tsv` and doesn't fail the
   checks.
-- `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page with no scripts (a card
-  opens its panel through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's
-  last part, or the checkout's folder). `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:<port>/`, by
+- `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page (a card opens its panel
+  through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the
+  checkout's folder). It has no scripts but one, and that only while a job waits on its person with a question: above
+  the board, a `Needs you` panel lists each unfinished job's `question.json` (`DashboardJobs`, through
+  `JobFolder.ReadQuestion`), oldest question first and the lower issue first on a tie, with the job's number and title,
+  the question, and each option's label, its `say` as plain text and a `Copy` button whose `data-copy` is that `say`,
+  the suggested one marked `Suggested` with its `why`. A label or a reason that's missing gets no element, a question
+  that isn't valid gives its job none, and every value is HTML-encoded. The script is inline, fetches nothing, holds
+  no value from a job, and writes a clicked button's `data-copy` to the clipboard where the browser has one. The panel
+  only shows and copies: the served dashboard answers any method but `GET` and `HEAD` with 405 and `Allow: GET, HEAD`,
+  whatever the address, and a `HEAD` with the headers and no body.
+  `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:<port>/`, by
   default `dashboard.port` in `factory/config.json` (5090 without one), read afresh on each request and reloading every
   5 seconds; `--open` also opens it in the default browser, and `/workshop run` starts it that way. Every response names
   the repository in `X-Workshop-Repository`. With `--open`, a port this repository's dashboard already serves isn't an

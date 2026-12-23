@@ -18,11 +18,18 @@ using Workshop.Jobs;
 namespace Workshop.Dashboards;
 
 /// <summary>
-///   Renders the Workshop's dashboard: one self-contained HTML page, with no scripts and nothing fetched. It shows a
-///   board with a column per step of the pipeline and a card per job; a card's link opens the job's panel (CSS
-///   <c>:target</c>) with its history and files. Below the board are the totals and the cost by agent role. It follows
-///   the OS's light or dark setting.
+///   Renders the Workshop's dashboard: one self-contained HTML page, with nothing fetched. It shows a board with a
+///   column per step of the pipeline and a card per job; a card's link opens the job's panel (CSS <c>:target</c>) with
+///   its history and files. Above the board are the totals and, while a job waits on its person with a question, the
+///   <c>Needs you</c> panel: each question, oldest first, with a Copy button for each option's exact words. Below the
+///   board is the cost by agent role. It follows the OS's light or dark setting.
 /// </summary>
+/// <remarks>
+///   The page has one script, and only while the panel shows: inline, the same text whatever the jobs hold, it writes
+///   a clicked button's <c>data-copy</c> to the clipboard. Every value of a question is HTML-encoded, in text and in
+///   that attribute, since agents can write the file it's read from. The panel only shows and copies: an answer counts
+///   only when the person types it in the lead's session.
+/// </remarks>
 public static class DashboardPage
 {
 	private const string AgentPrefix = "workshop-";
@@ -40,6 +47,17 @@ public static class DashboardPage
 		new("human", "Needs a person", "you", [JobStage.Escalated]),
 		new(DoneKey, "Done", "merged · rejected · delivered", [JobStage.Merged, JobStage.Rejected, JobStage.Delivered]),
 	];
+
+	// The page's only script, written as it stands: nothing of a job goes into it. A click on a Copy button writes that
+	// button's data-copy to the clipboard, and does nothing where the browser gives the page no clipboard.
+	private const string CopyScript = """
+		<script>
+		document.addEventListener("click", event => {
+		  const button = event.target.closest("button[data-copy]");
+		  if (button) { navigator.clipboard?.writeText(button.dataset.copy); }
+		});
+		</script>
+		""";
 
 	// Dark follows the palette of the board this page was modelled on; light is its counterpart. Every accent keeps
 	// 3:1 contrast against its card in both.
@@ -63,6 +81,26 @@ public static class DashboardPage
 		dl.totals { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0.75rem 2rem 0; }
 		dl.totals div { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.9rem; }
 		dl.totals dt { color: var(--muted); font-size: 0.75rem; } dl.totals dd { font-size: 1.25rem; margin: 0.1rem 0 0; }
+		section.needs-you { margin: 1.25rem 2rem 0; padding: 0.9rem 1rem; background: var(--panel);
+		  border: 1px solid var(--stop); border-radius: 10px; }
+		section.needs-you h2 { margin: 0 0 0.6rem; font-size: 0.9rem; color: var(--stop); }
+		.ask { border-top: 1px solid var(--line); padding: 0.75rem 0 0.25rem; }
+		.ask h3 { margin: 0; font-size: 0.85rem; font-weight: 600; overflow-wrap: anywhere; }
+		.ask h3 a { color: var(--active); margin-right: 0.4rem; }
+		.ask p { margin: 0.3rem 0 0.5rem; font-size: 0.9rem; overflow-wrap: anywhere; }
+		.ask ol { margin: 0; padding-left: 1.4rem; }
+		.ask li { margin: 0.4rem 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+		.ask li > * { margin-right: 0.5rem; }
+		.ask code { font: 0.8rem var(--mono); background: var(--card); border: 1px solid var(--line); border-radius: 4px;
+		  padding: 0.1rem 0.35rem; user-select: all; }
+		.ask button { font: inherit; font-size: 0.75rem; color: var(--text); background: var(--card);
+		  border: 1px solid var(--muted); border-radius: 6px; padding: 0.15rem 0.6rem; cursor: pointer; }
+		.ask button:hover { border-color: var(--active); }
+		.ask button:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+		.ask button:active { background: var(--line); }
+		.ask [data-ask="suggested"] { font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
+		  text-transform: uppercase; color: var(--good); }
+		.ask [data-ask="why"] { color: var(--muted); }
 		.board { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.75rem; padding: 1.25rem 2rem;
 		  align-items: start; }
 		.col-head { display: flex; align-items: center; gap: 0.5rem; padding-bottom: 0.6rem; margin-bottom: 0.75rem;
@@ -118,7 +156,8 @@ public static class DashboardPage
 		.more { font-size: 0.75rem; color: var(--muted); margin: 0.25rem 0.1rem; }
 		.bar { height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; min-width: 2px; }
 		@media (max-width: 1100px) { .board { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-		@media (max-width: 640px) { .board { grid-template-columns: 1fr; padding: 1rem; } }
+		@media (max-width: 640px) { .board { grid-template-columns: 1fr; padding: 1rem; }
+		  section.needs-you { margin: 1rem 1rem 0; } }
 		""";
 
 	/// <summary>
@@ -176,6 +215,7 @@ public static class DashboardPage
 
 			""");
 		AppendTotals(html, jobs);
+		AppendQuestions(html, jobs);
 		AppendBoard(html, jobs, done, live, now);
 		// Only the cards shown get a panel, so the page stays small however many jobs have finished.
 		foreach (DashboardJob job in jobs.Where(job => !IsDone(job) || done.Shown.Contains(job)))
@@ -208,6 +248,65 @@ public static class DashboardPage
 	private static void Total(StringBuilder html, string key, string label, string value)
 	{
 		html.Append(CultureInfo.InvariantCulture, $"<div><dt>{label}</dt><dd data-total=\"{key}\">{value}</dd></div>\n");
+	}
+
+	// The questions that wait on the person, oldest first and the lower issue first on a tie, so the one that has waited
+	// longest is read first. With none there's no panel, and so no script. A label or a reason that's missing or blank
+	// gets no element.
+	private static void AppendQuestions(StringBuilder html, IReadOnlyList<DashboardJob> jobs)
+	{
+		DashboardJob[] asking =
+		[
+			.. jobs.Where(job => job.Question is not null)
+				.OrderBy(job => job.AskedAt ?? DateTimeOffset.MaxValue)
+				.ThenBy(job => job.Job.Issue),
+		];
+		if (asking.Length == 0)
+		{
+			return;
+		}
+
+		html.Append("<section class=\"needs-you\" aria-labelledby=\"needs-you-title\">\n")
+			.Append("<h2 id=\"needs-you-title\">Needs you</h2>\n");
+		foreach (DashboardJob job in asking)
+		{
+			JobQuestion question = job.Question!; // Only jobs with a question are listed.
+			int issue = job.Job.Issue;
+			html.Append(CultureInfo.InvariantCulture, $"""
+				<article class="ask" data-question="{issue}">
+				<h3><a href="#job-{issue}">#{issue}</a> <span data-ask="title">{Encode(job.Job.Title)}</span></h3>
+				<p data-ask="question">{Encode(question.Question)}</p>
+				<ol>
+
+				""");
+			for (int place = 0; place < question.Options.Count; place++)
+			{
+				QuestionOption option = question.Options[place];
+				string say = Encode(option.Say);
+				html.Append("<li>");
+				if (!string.IsNullOrWhiteSpace(option.Label))
+				{
+					html.Append(CultureInfo.InvariantCulture, $"<span data-ask=\"label\">{Encode(option.Label)}</span>");
+				}
+
+				html.Append(CultureInfo.InvariantCulture, $"<code data-ask=\"say\">{say}</code>")
+					.Append(CultureInfo.InvariantCulture, $"<button type=\"button\" data-copy=\"{say}\">Copy</button>");
+				if (place == question.Suggested)
+				{
+					html.Append("<span data-ask=\"suggested\">Suggested</span>");
+					if (!string.IsNullOrWhiteSpace(question.Why))
+					{
+						html.Append(CultureInfo.InvariantCulture, $"<span data-ask=\"why\">{Encode(question.Why)}</span>");
+					}
+				}
+
+				html.Append("</li>\n");
+			}
+
+			html.Append("</ol>\n</article>\n");
+		}
+
+		html.Append(CopyScript).Append("\n</section>\n");
 	}
 
 	private static void AppendBoard(

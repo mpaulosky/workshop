@@ -279,6 +279,35 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
+	///   Saves the question a job waits on its person with, once <see cref="JobQuestion.Read" /> finds it whole, so the
+	///   board can show it. Every move of the job, and a merge or sync that ends it, deletes it again.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="question">The question's JSON, as the lead gave it.</param>
+	/// <returns>
+	///   The saved file's name, <c>question.json</c>, or the read job's or the question's failure, with nothing
+	///   written.
+	/// </returns>
+	public Outcome<string> SaveQuestion(int issue, string question)
+	{
+		JobFolder folder = folders.For(issue);
+		Outcome<Job> job = folder.ReadJob();
+		if (job.Value is null)
+		{
+			return Outcome<string>.Fail(job.ErrorCode!, job.Message!); // A failed outcome always has both.
+		}
+
+		Outcome<JobQuestion> read = JobQuestion.Read(question);
+		if (read.Value is not JobQuestion asked)
+		{
+			return Outcome<string>.Fail(read.ErrorCode!, read.Message!);
+		}
+
+		folder.WriteQuestion(asked);
+		return Outcome<string>.Ok(JobFolder.QuestionFile);
+	}
+
+	/// <summary>
 	///   Finds a job's go-ahead, while it holds (<see cref="Job.GoAhead" />).
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
@@ -609,7 +638,7 @@ public sealed class Pipeline(
 			folders.For(issue).ArchiveRound(job.Round);
 		}
 
-		Save(next);
+		SaveMoved(next);
 		string comment = MoveComment(job, next, note, conflict, goAhead, tests)
 			+ (replacement is int replacedWith
 				? string.Create(CultureInfo.InvariantCulture, $" Replaced by #{replacedWith}.")
@@ -918,7 +947,7 @@ public sealed class Pipeline(
 
 		// The move was checked above, before anything reached GitHub.
 		Job done = job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), note).Value!;
-		Save(done);
+		SaveMoved(done);
 		await CommentAsync(done, MergedComment(job, done, pull.Number), cancellationToken).ConfigureAwait(false);
 
 		// The pull request is merged whatever happens to the label, so a failure here is only reported.
@@ -1136,7 +1165,7 @@ public sealed class Pipeline(
 
 			string note = string.Create(CultureInfo.InvariantCulture, $"PR #{done.Number} was merged outside job.cs");
 			Job recorded = job.RecordMerge(time.GetUtcNow(), note);
-			Save(recorded);
+			SaveMoved(recorded);
 			await CommentAsync(recorded, MergedComment(job, recorded, done.Number), cancellationToken).ConfigureAwait(false);
 			string? costWarning = await WriteCostAsync(job.Issue, cancellationToken).ConfigureAwait(false);
 			ended.Add(new EndedJob(recorded, done.Number, costWarning));
@@ -1357,6 +1386,14 @@ public sealed class Pipeline(
 	private void Save(Job job)
 	{
 		folders.For(job.Issue).WriteJob(job);
+	}
+
+	// A job that moved, merged or ended no longer waits on the question it was asked, so the board stops showing it.
+	// Only once the job is saved: a move that was refused leaves the job waiting, and its question with it.
+	private void SaveMoved(Job job)
+	{
+		Save(job);
+		folders.For(job.Issue).DeleteQuestion();
 	}
 
 	// Posted only once the job is saved, so the issue never shows a start or move that didn't happen. A comment GitHub

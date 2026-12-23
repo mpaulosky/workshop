@@ -22,7 +22,8 @@ namespace Workshop.Jobs;
 /// <param name="output">Where results go.</param>
 /// <param name="error">Where refusals, warnings and usage go.</param>
 /// <param name="input">
-///   Where <c>answer</c> reads an agent's answer and <c>research</c> the questions; standard input when none is given.
+///   Where <c>answer</c> reads an agent's answer, <c>research</c> the questions and <c>ask</c> the question for the
+///   person; standard input when none is given.
 /// </param>
 /// <param name="stalls">
 ///   What tells <c>list</c> which jobs are stalled, so it prints <c>stalled?</c> after their Stage; with none it marks
@@ -54,6 +55,7 @@ public sealed class JobCli(
 		       job answer <issue> <role>    (the answer on stdin; role: intake, spec-review, approver, code,
 		                                    security, ux, ui)
 		       job research <issue>    (the questions on stdin)
+		       job ask <issue>    (the question on stdin)
 		       job turn take <issue>
 		       job turn release <issue> [--force]
 		       job turn show
@@ -118,6 +120,11 @@ public sealed class JobCli(
 			["research", string issue] when TryParseIssue(issue, out int number) =>
 				Print(
 					pipeline.SaveResearch(
+						number, await (input ?? Console.In).ReadToEndAsync(cancellationToken).ConfigureAwait(false)),
+					file => $"SAVED {file}"),
+			["ask", string issue] when TryParseIssue(issue, out int number) =>
+				Print(
+					pipeline.SaveQuestion(
 						number, await (input ?? Console.In).ReadToEndAsync(cancellationToken).ConfigureAwait(false)),
 					file => $"SAVED {file}"),
 			["turn", "take", string issue] when TryParseIssue(issue, out int number) =>
