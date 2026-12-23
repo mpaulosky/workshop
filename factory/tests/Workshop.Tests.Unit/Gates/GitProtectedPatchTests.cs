@@ -179,21 +179,27 @@ public sealed class GitProtectedPatchTests : IDisposable
 	{
 		// Arrange
 		IInputCommandRunner git = Substitute.For<IInputCommandRunner>();
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, "a diff", string.Empty));
 		git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args => args.Contains("patch-id")), Arg.Any<string>(),
 				Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, "1234 0000\n", string.Empty));
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(
 				new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty),
 				new CommandResult(0, $"100755 blob abcd\t{Script}\n", string.Empty));
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, Path.Combine(Tree, "no-grafts") + "\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("init")), Arg.Any<CancellationToken>())
+			.Returns(call => InitOrFetch(call.Arg<IReadOnlyList<string>>()));
 		git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => args.Contains("init") || args.Contains("fetch")),
-				Arg.Any<CancellationToken>())
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call => InitOrFetch(call.Arg<IReadOnlyList<string>>()));
 		GitProtectedPatch sut = new(git);
 		string before = (await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken)).Value!;
@@ -298,8 +304,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().Be(forged.Honest);
 	}
 
-	// A grafts file does the same, and no option of git's turns it off, so a .git that holds one is refused: a go-ahead
-	// never rests on parents the commits don't name.
+	// A grafts file does the same. The reads of git's objects run with GIT_GRAFT_FILE naming a file that holds none,
+	// and a .git that holds one is refused all the same, as a second safeguard beside that: a go-ahead never rests on
+	// parents the commits don't name.
 	[Fact]
 	public async Task ReadAsync_GraftsGivingMainAnotherParent_IsRefused()
 	{
@@ -471,7 +478,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 		IInputCommandRunner git = AnsweringGit();
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, grafts + "\n", string.Empty));
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(_ =>
 			{
 				File.WriteAllText(grafts, "a commit and the parent it never had\n");
@@ -487,6 +496,118 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Value.Should().BeNull();
 		outcome.ErrorCode.Should().Be("Gate.GitFailed");
 		outcome.Message.Should().Contain(grafts);
+	}
+
+	// The two looks for a grafts file miss one written after the first and removed before the second, so the reads
+	// between them don't go by the looks alone: git is told to read its grafts from a file that holds none. The graft
+	// here keeps main's real parent and adds the branch's unapproved commit, which would make that commit the merge
+	// base and leave the approved hunk alone in the diff. In the checked repository it's written once the fetch has
+	// returned, so the diffs are the first to see it, and in the worktree's .git just before the fetch starts. Either
+	// way the id is the one the real commits give.
+	[Theory]
+	[InlineData("checked")]
+	[InlineData("worktree")]
+	public async Task ReadAsync_GraftsWrittenAndRemovedBetweenTheLooks_NeverReadsThroughTheGraft(string where)
+	{
+		// Arrange
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("main0", (Script, Text(NumberedLines())));
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
+		List<string> jobs = NumberedLines();
+		jobs[0] = "a line nobody approved";
+		await CommitAsync("U", (Script, Text(jobs)));
+		string unapproved = await CommitOfAsync("HEAD");
+		jobs[Changed - 1] = "the job's line";
+		await CommitAsync("A", (Script, Text(jobs)));
+		await GitAsync("checkout", "-q", "main");
+		await CommitAsync("M", ("src/Other.cs", "class Other {}\n"));
+		string mainsParent = await CommitOfAsync("main");
+		await CommitAsync("M2", ("src/Other.cs", "class Other { }\n"));
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "feature/1-ci");
+		string honest = (await ReadScriptAsync(main)).Value!;
+		string approved = (await ReadScriptAsync(unapproved)).Value!;
+		string graft = $"{main} {mainsParent} {unapproved}\n";
+		bool inChecked = where == "checked";
+		string? grafts = null;
+		bool written = false;
+		bool removed = false;
+		WatchedGit git = new(
+			(args, _) =>
+			{
+				// In the worktree: after the first look, which has run by now, and before the fetch starts.
+				if (!inChecked && args.Contains("fetch"))
+				{
+					grafts = Path.Combine(Tree, ".git", "info", "grafts");
+					Plant(grafts, graft);
+					written = true;
+				}
+			},
+			(args, folder, result) =>
+			{
+				// In the checked repository: after the fetch, and so after the first look there, before the first diff.
+				if (inChecked && args.Contains("fetch") && result.ExitCode == 0)
+				{
+					grafts = In(folder!, "info/grafts");
+					Plant(grafts, graft);
+					written = true;
+				}
+
+				// Gone before the second look, with the folder the second look in the checked repository would refuse.
+				bool readsAreOver = args.Contains("ls-tree") || (args.Contains("fetch") && result.ExitCode != 0);
+				if (written && !removed && readsAreOver)
+				{
+					File.Delete(grafts!);
+					if (inChecked)
+					{
+						Directory.Delete(Path.GetDirectoryName(grafts!)!);
+					}
+
+					removed = true;
+				}
+			});
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> after = await sut.ReadAsync(Tree, main, "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		honest.Should().NotBeEmpty();
+		approved.Should().NotBeEmpty().And.NotBe(honest);
+		written.Should().BeTrue("the grafts file is written between the looks");
+		removed.Should().BeTrue("the grafts file is removed before the second look");
+		File.Exists(grafts).Should().BeFalse();
+		after.ErrorCode.Should().BeNull(after.Message);
+		after.Value.Should().Be(honest, "the id a person approved is {0}", approved);
+	}
+
+	// GIT_GRAFT_FILE names the file git reads its grafts from, so the four commands that read commits (the fetch, the
+	// two diffs and the ls-tree) run with it naming a file that holds none. The lookups of the worktree's own grafts
+	// file run without it, since with it git would answer the variable's path, and init and patch-id read no commit.
+	[Fact]
+	public async Task ReadAsync_ProtectedPatch_SetsTheGraftFileOnEveryObjectReadAndNoOtherCall()
+	{
+		// Arrange
+		RecordingGit git = new(Path.Combine(Tree, "no-grafts"));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value.Should().NotBeEmpty();
+		git.Calls.Should().Equal(
+			("rev-parse", null),
+			("init", null),
+			("fetch", "/dev/null"),
+			("diff", "/dev/null"),
+			("patch-id", null),
+			("diff", "/dev/null"),
+			("patch-id", null),
+			("ls-tree", "/dev/null"),
+			("rev-parse", null));
 	}
 
 	// Sandboxed commands can write the folder the checked repository is made in, so an object could be waiting in it
@@ -1316,7 +1437,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 	{
 		// Arrange
 		IInputCommandRunner git = AnsweringGit();
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call =>
 			{
 				Plant(In(FolderOf(call.Arg<IReadOnlyList<string>>())!, "objects/ab/" + name), "an object");
@@ -1460,7 +1583,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 	{
 		// Arrange
 		IInputCommandRunner git = AnsweringGit();
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(128, string.Empty, "fatal: bad object\n"));
 		GitProtectedPatch sut = new(git);
 
@@ -1472,7 +1597,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.ErrorCode.Should().Be("Gate.GitFailed");
 		outcome.Message.Should().Be("fatal: bad object");
 		await git.DidNotReceive().RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>());
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 	}
 
 	// An init that fails made no repository to fetch into, and a command with an explicit --git-dir never looks for one
@@ -1495,7 +1621,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Message.Should().Be("fatal: cannot mkdir");
 		await git.DidNotReceive().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch") || args.Contains("diff")),
-			Arg.Any<CancellationToken>());
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 	}
 
 	// The checked repository is the read's own: none is left behind, whether the read gave an id or failed.
@@ -1508,7 +1634,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 		using TempDirectory parent = new();
 		bool existed = false;
 		IInputCommandRunner git = AnsweringGit();
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call =>
 			{
 				existed = Directory.Exists(FolderOf(call.Arg<IReadOnlyList<string>>()));
@@ -1539,7 +1667,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 		using TempDirectory parent = new();
 		string? locked = null;
 		IInputCommandRunner git = AnsweringGit();
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call =>
 			{
 				// A file can't be deleted from a folder its user may not write. Both are named as a fetched object's
@@ -1592,7 +1722,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 		using TempDirectory parent = new();
 		UnixFileMode? mode = null;
 		IInputCommandRunner git = AnsweringGit();
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call =>
 			{
 				mode = File.GetUnixFileMode(FolderOf(call.Arg<IReadOnlyList<string>>())!);
@@ -1609,12 +1741,16 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// The modes are read from the head's tree, which the worktree's .git could swap as well: every command that reads
 	// git's objects starts with the same options, the fetch that fills the checked repository, the diffs and the
-	// ls-tree.
+	// ls-tree. One of them turns off git's hint about a grafts file, which would otherwise come before its error.
 	[Fact]
 	public async Task ReadAsync_EveryCommandReadingGitsObjects_ReadsThemAsStored()
 	{
 		// Arrange
-		string[] asStored = ["--no-replace-objects", "-c", "core.commitGraph=false", "--shallow-file", string.Empty];
+		string[] asStored =
+		[
+			"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
+			"--shallow-file", string.Empty,
+		];
 		IInputCommandRunner git = AnsweringGit();
 		GitProtectedPatch sut = new(git);
 
@@ -1625,13 +1761,16 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Assert
 		outcome.Value.Should().NotBeEmpty();
 		await git.Received(2).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args.Take(5).SequenceEqual(asStored)),
-			Arg.Any<CancellationToken>());
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args.Take(7).SequenceEqual(asStored)),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 		await git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree") && args.Take(5).SequenceEqual(asStored)),
-			Arg.Any<CancellationToken>());
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree") && args.Take(7).SequenceEqual(asStored)),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
+		await git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch") && args.Take(7).SequenceEqual(asStored)),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 		CommandsOf(git).Where(args => args.Contains("fetch")).Should().NotBeEmpty()
-			.And.OnlyContain(args => args.Take(5).SequenceEqual(asStored));
+			.And.OnlyContain(args => args.Take(7).SequenceEqual(asStored));
 	}
 
 	// An attribute, which the worktree's .git can set too, can mark a protected file binary, and a binary diff holds
@@ -1651,7 +1790,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Value.Should().NotBeEmpty();
 		await git.Received(2).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args.Contains("--text")),
-			Arg.Any<CancellationToken>());
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 	}
 
 	// An entry is a file's name: one written as git's pathspec magic can't leave a protected file out of the id.
@@ -1714,23 +1853,30 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Message.Should().NotBeEmpty();
 	}
 
-	// A git that answers every command the pin runs, so a test can read the arguments it was given.
+	// A git that answers every command the pin runs, so a test can read the arguments it was given: the fetch, the
+	// diffs and the ls-tree where they're run with an environment, and init and rev-parse where they're run without.
 	private IInputCommandRunner AnsweringGit()
 	{
 		IInputCommandRunner git = Substitute.For<IInputCommandRunner>();
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, "a diff", string.Empty));
 		git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args => args.Contains("patch-id")), Arg.Any<string>(),
 				Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, "1234 0000\n", string.Empty));
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")), Arg.Any<CancellationToken>())
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty));
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, Path.Combine(Tree, "no-grafts") + "\n", string.Empty));
+		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("init")), Arg.Any<CancellationToken>())
+			.Returns(call => InitOrFetch(call.Arg<IReadOnlyList<string>>()));
 		git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => args.Contains("init") || args.Contains("fetch")),
-				Arg.Any<CancellationToken>())
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call => InitOrFetch(call.Arg<IReadOnlyList<string>>()));
 		return git;
 	}
@@ -2040,7 +2186,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// Real git that writes to the checked repository right after a chosen command (init, diff or ls-tree) returns, or
 	// right before it starts (the fetch), the first time it's given one, as a sandboxed command watching the temporary
-	// folder could. It keeps the commands it was given and the folder the read's init named.
+	// folder could, whether the command is run with an environment or without. It keeps the commands it was given and
+	// the folder the read's init named.
 	private sealed class PlantingGit(string at, Action<string> plant, bool before = false) : IInputCommandRunner
 	{
 		private readonly ScratchGit _git = new();
@@ -2050,7 +2197,13 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 		public string? Folder { get; private set; }
 
-		public async Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			return PlantingAsync(args, () => _git.RunAsync(args, cancellationToken));
+		}
+
+		// Runs a command, planting before it or after it when it's the chosen one, with or without an environment.
+		private async Task<CommandResult> PlantingAsync(IReadOnlyList<string> args, Func<Task<CommandResult>> run)
 		{
 			Commands.Add([.. args]);
 			if (before)
@@ -2058,7 +2211,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				PlantAt(args);
 			}
 
-			CommandResult result = await _git.RunAsync(args, cancellationToken);
+			CommandResult result = await run();
 			if (args.Contains("init"))
 			{
 				Folder = args[^1];
@@ -2090,8 +2243,87 @@ public sealed class GitProtectedPatchTests : IDisposable
 		public Task<CommandResult> RunAsync(
 			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
 		{
-			Commands.Add([.. args]);
-			return _git.RunAsync(args, environment, cancellationToken);
+			return PlantingAsync(args, () => _git.RunAsync(args, environment, cancellationToken));
+		}
+	}
+
+	// Real git that tells a test of each command before it starts and once it has returned, with the folder the read's
+	// init named, on all three ways of running one. So a test can write a file at one command and remove it at a later
+	// one, as a sandboxed command timing itself between the read's two looks could.
+	private sealed class WatchedGit(
+		Action<IReadOnlyList<string>, string?> before, Action<IReadOnlyList<string>, string?, CommandResult> after)
+		: IInputCommandRunner
+	{
+		private readonly ScratchGit _git = new();
+		private string? _folder;
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			return WatchedAsync(args, () => _git.RunAsync(args, cancellationToken));
+		}
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, string input, CancellationToken cancellationToken)
+		{
+			return WatchedAsync(args, () => _git.RunAsync(args, input, cancellationToken));
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			return WatchedAsync(args, () => _git.RunAsync(args, environment, cancellationToken));
+		}
+
+		private async Task<CommandResult> WatchedAsync(IReadOnlyList<string> args, Func<Task<CommandResult>> run)
+		{
+			before(args, _folder);
+			CommandResult result = await run();
+			if (args.Contains("init"))
+			{
+				_folder = args[^1];
+			}
+
+			after(args, _folder, result);
+			return result;
+		}
+	}
+
+	// A scripted git that answers every command the read runs, however it's run, and keeps each one's name with the
+	// grafts file its environment named, or none, in the order it got them.
+	private sealed class RecordingGit(string noGrafts) : IInputCommandRunner
+	{
+		private static readonly string[] Subcommands = ["init", "fetch", "diff", "patch-id", "ls-tree", "rev-parse"];
+
+		public List<(string Command, string? GraftFile)> Calls { get; } = [];
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			return Task.FromResult(Answer(args, null));
+		}
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, string input, CancellationToken cancellationToken)
+		{
+			return Task.FromResult(Answer(args, null));
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			return Task.FromResult(Answer(args, environment));
+		}
+
+		private CommandResult Answer(IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? environment)
+		{
+			string command = args.First(Subcommands.Contains);
+			Calls.Add((command, environment?.GetValueOrDefault("GIT_GRAFT_FILE")));
+			return command switch
+			{
+				"init" => InitOrFetch(args),
+				"diff" => new CommandResult(0, "a diff", string.Empty),
+				"patch-id" => new CommandResult(0, "1234 0000\n", string.Empty),
+				"ls-tree" => new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty),
+				"rev-parse" => new CommandResult(0, noGrafts + "\n", string.Empty),
+				_ => new CommandResult(0, string.Empty, string.Empty),
+			};
 		}
 	}
 

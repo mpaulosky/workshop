@@ -124,7 +124,13 @@
   each object is hashed and checked on the way in, reads the diffs and the modes from it, and removes it afterwards,
   leaving behind one it can't remove without changing the read's answer. A fetch that fails fails the read with
   `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before the reads and again after
-  them; one written there and removed between those two looks isn't caught. A sandboxed agent can write `$TMPDIR` too,
+  them. The four reads of git's objects (the fetch, the two diffs and the `ls-tree`) run with
+  `GIT_GRAFT_FILE=/dev/null`, so git reads its grafts from a file that holds none: a grafts file written and removed
+  between those two looks isn't seen, but it gives no commit other parents in those reads. The looks stay as a second
+  safeguard, and their lookup of the file runs without the variable, since with it git answers the variable's path.
+  git doesn't hand the variable to the `upload-pack` the fetch starts in the worktree, which still reads the
+  worktree's `info/grafts`: that one only chooses the objects it sends, and the parents are read from the commits
+  that arrive. A sandboxed agent can write `$TMPDIR` too,
   so that folder is user-only, not agent-proof, and the read looks at the bare repository twice, failing with
   `Gate.GitFailed` and no id (`<path> isn't as git init made it, so the diff can't be trusted.`) when it holds
   anything git itself didn't make there. The first look, after `init` and before the fetch, refuses anything at
@@ -150,7 +156,9 @@
   `--git-dir=<folder>`, so git never looks for one around it, and carries `core.hooksPath=/dev/null` and
   `core.logAllRefUpdates=false`, so no hook planted there runs and no reflog is written. The looks still miss an
   object planted between the first look and the fetch, an object replaced after the fetch, a listed entry other than
-  the config whose contents were changed (a ref, say), and anything planted and removed between the looks. The move
+  the config whose contents were changed (a ref, say), and anything planted and removed between the looks: a grafts
+  file planted and removed like that is still not seen, but with `GIT_GRAFT_FILE=/dev/null` it no longer changes
+  what the four reads take as a commit's parents. The move
   fails, leaving the job escalated, when it
   can't read an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline`
   built without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and
