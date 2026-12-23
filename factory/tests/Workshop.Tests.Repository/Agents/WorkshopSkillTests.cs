@@ -2441,6 +2441,48 @@ public sealed class WorkshopSkillTests
 				+ "messages between them.");
 	}
 
+	// The terminal scrolls, so each job's question is also saved for the board. It quotes text others wrote, so it
+	// reaches job.cs ask through a file, never a shell command, and after the move, which deletes the question.
+	[Fact]
+	public void Body_AskThePerson_SavesEachJobsQuestionForTheBoardWithoutTheShell()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string ask = SkillText.Between(skill, "## Ask the person", "## File a follow-up");
+
+		// Assert
+		ask.Should().Contain("Each time you ask the person about a job, also save the question for the board with "
+				+ "`job.cs ask <n>`: the same question, options and suggestion")
+			.And.Contain("Run it after the job's move, since a move deletes the question.")
+			.And.Contain("so it never goes into a shell command: write the JSON to "
+				+ "`factory/jobs/<n>/answer-question.txt` with the Write tool, and pass that file on stdin, deleting it in "
+				+ "the same command")
+			.And.Contain("factory/bin/job.cs -- ask 42 < factory/jobs/42/answer-question.txt; "
+				+ "\\ status=$?; rm -f factory/jobs/42/answer-question.txt; exit $status")
+			.And.Contain("When you repeat a question unchanged, give `job.cs ask` the same words, so it keeps its place "
+				+ "on the board")
+			.And.NotContain("<<");
+	}
+
+	// The board is a second place to read a question, never a second way to answer it: agents can write the job's folder.
+	[Fact]
+	public void Body_AskThePerson_CountsAnAnswerOnlyFromThePersonInTheSession()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string ask = SkillText.Between(skill, "## Ask the person", "## File a follow-up");
+
+		// Assert
+		ask.Should().Contain("Whenever the run waits on a person, ask them in the terminal, in the grilling format")
+			.And.Contain("Their answer counts only from them in this session")
+			.And.Contain("The board only shows the question and copies an option's words")
+			.And.Contain("`question.json` is never an answer or a go-ahead");
+	}
+
 	private static string ReadSkill()
 	{
 		return ReadCollapsed(".claude/skills/workshop/SKILL.md");

@@ -20,6 +20,11 @@ public sealed class JobCliTests : IDisposable
 
 	private const string Head = "abc123";
 
+	private const string Unparseable =
+		"Question.Unparseable: The question isn't a JSON object of the shape job.cs ask reads.";
+
+	private const string OutOfRange = "Question.SuggestedOutOfRange: suggested must be a number from 0 to 1.";
+
 	private static readonly WorkshopConfig s_config = new(
 		1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [], [],
 		new ReviewRouting(new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
@@ -775,6 +780,191 @@ public sealed class JobCliTests : IDisposable
 			$"Job {issue} is at {stage}, but its issue wasn't commented: GitHub.Failed: HTTP 502{Environment.NewLine}");
 	}
 
+	public static TheoryData<string, string> InvalidQuestions => new()
+	{
+		{ "not json", Unparseable },
+		{ "[1, 2]", Unparseable },
+		{ Asked(question: "5"), Unparseable },
+		{ Asked(options: "\"go ahead\""), Unparseable },
+		{ Asked(suggested: "\"1\""), Unparseable },
+		{ Asked(question: null), "Question.NoText: The question has no text." },
+		{ Asked(question: "\"  \""), "Question.NoText: The question has no text." },
+		{ Asked(options: null), "Question.NoOptions: The question has no options." },
+		{ Asked(options: "[]"), "Question.NoOptions: The question has no options." },
+		{ Asked(options: Options(secondSay: null)), "Question.NoSay: Option 2 has no say text." },
+		{ Asked(options: Options(secondSay: "\" \"")), "Question.NoSay: Option 2 has no say text." },
+		{ Asked(suggested: null), OutOfRange },
+		{ Asked(suggested: "-1"), OutOfRange },
+		{ Asked(suggested: "2"), OutOfRange },
+	};
+
+	public static TheoryData<string, bool> AskedAgain => new()
+	{
+		{ Asked(), false },
+		{
+			"""
+			{
+			  "why": "The issue was replaced.",
+			  "suggested": 1,
+			  "options": [
+			    { "say": "go ahead with #42", "label": "Go ahead" },
+			    { "say": "drop #42, replaced", "label": "Drop it" }
+			  ],
+			  "question": "Merge #42 now?"
+			}
+			""",
+			false
+		},
+		{ Asked(question: "\"Merge #42 today?\""), true },
+		{ Asked(options: Options(secondLabel: "\"Reject it\"")), true },
+		{ Asked(options: Options(secondSay: "\"drop #42, not wanted\"")), true },
+		{ Asked(suggested: "0"), true },
+		{ Asked(why: "\"It can wait.\""), true },
+	};
+
+	[Theory]
+	[InlineData("a full question")]
+	[InlineData("no label and no why")]
+	[InlineData("replacing an earlier question")]
+	public async Task RunAsync_AskAValidQuestion_SavesItAndPrintsTheFile(string scenario)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		bool bare = scenario == "no label and no why";
+		if (scenario == "replacing an earlier question")
+		{
+			_jobs.For(42).WriteQuestion(
+				new JobQuestion("An earlier question?", [new QuestionOption("Earlier", "earlier words")], 0, "Earlier reason."));
+		}
+
+		string asked = bare
+			? """{ "question": "Merge #42 now?", "options": [ { "say": "go ahead with #42" }, { "say": "drop #42" } ],"""
+				+ """ "suggested": 1 }"""
+			: Asked();
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"SAVED question.json{Environment.NewLine}");
+		JobQuestion saved = _jobs.For(42).ReadQuestion().Value!;
+		saved.Question.Should().Be("Merge #42 now?");
+		(string? Label, string Say)[] options = bare
+			? [(null, "go ahead with #42"), (null, "drop #42")]
+			: [("Go ahead", "go ahead with #42"), ("Drop it", "drop #42, replaced")];
+		saved.Options.Select(option => (option.Label, option.Say)).Should().Equal(options);
+		saved.Suggested.Should().Be(1);
+		saved.Why.Should().Be(bare ? null : "The issue was replaced.");
+		(await File.ReadAllTextAsync(QuestionPath(42), TestContext.Current.CancellationToken))
+			.Should().NotContain("arlier", "the file holds only the new question");
+	}
+
+	[Theory]
+	[MemberData(nameof(InvalidQuestions))]
+	public async Task RunAsync_AskAnInvalidQuestion_IsRefusedNamingTheProblemAndSavesNothing(string asked, string refusal)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		await AskAsync(Asked());
+		byte[] earlier = await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Be(refusal + Environment.NewLine);
+		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(earlier);
+	}
+
+	[Fact]
+	public async Task RunAsync_AskWithoutAJob_IsRefusedWithJobNotFound()
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await AskAsync(Asked(), "ask", "7");
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("Job.NotFound: ");
+		Directory.Exists(_jobs.For(7).Path).Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData("ask")]
+	[InlineData("ask", "x")]
+	[InlineData("ask", "42", "extra")]
+	public async Task RunAsync_AskBadArguments_PrintsUsageNamingAskAndExitsTwo(params string[] args)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+
+		// Act
+		int exitCode = await AskAsync(Asked(), args);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_error.ToString().Split('\n').Select(line => line.Trim())
+			.Should().Contain("job ask <issue>    (the question on stdin)");
+		File.Exists(QuestionPath(42)).Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Intake, JobTrack.Workshop, "move", "42", "spec")]
+	[InlineData(JobStage.Escalated, JobTrack.Workshop, "move", "42", "rejected", "--note", "no longer wanted")]
+	[InlineData(JobStage.Escalated, JobTrack.Manual, "move", "42", "approve", "--go-ahead", GoAheadHead)]
+	[InlineData(JobStage.Gate, JobTrack.Workshop, "move", "42", "build", "--conflict")]
+	[InlineData(JobStage.Review, JobTrack.Workshop, "move", "42", "spec", "--tests")]
+	public async Task RunAsync_Move_DeletesTheJobsQuestion(JobStage from, JobTrack track, params string[] args)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", from, from == JobStage.Intake ? 0 : 1, [], track));
+		await AskAsync(Asked());
+		bool asked = File.Exists(QuestionPath(42));
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		asked.Should().BeTrue();
+		exitCode.Should().Be(0);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().NotBe(from);
+		File.Exists(QuestionPath(42)).Should().BeFalse();
+	}
+
+	[Theory]
+	[MemberData(nameof(AskedAgain))]
+	public async Task RunAsync_AskAgain_KeepsTheQuestionsAgeOnlyWhenNothingChanged(string again, bool changed)
+	{
+		// Arrange
+		DateTime asked = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		await AskAsync(Asked());
+		File.SetLastWriteTimeUtc(QuestionPath(42), asked);
+		JobQuestion expected = JobQuestion.Read(again).Value!;
+
+		// Act
+		int exitCode = await AskAsync(again);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"SAVED question.json{Environment.NewLine}SAVED question.json{Environment.NewLine}");
+		JobQuestion saved = _jobs.For(42).ReadQuestion().Value!;
+		(saved.Question, saved.Suggested, saved.Why).Should().Be((expected.Question, expected.Suggested, expected.Why));
+		saved.Options.Should().Equal(expected.Options);
+		DateTime written = File.GetLastWriteTimeUtc(QuestionPath(42));
+		if (changed)
+		{
+			written.Should().BeAfter(asked);
+		}
+		else
+		{
+			written.Should().Be(asked);
+		}
+	}
+
 	// Each line as JobCli writes it, ending in a newline.
 	private static string Stdout(string[] lines)
 	{
@@ -822,5 +1012,44 @@ public sealed class JobCliTests : IDisposable
 			[new JobEvent(JobStage.Intake, JobStage.Spec, movedAt.AddMinutes(-2), null),
 				new JobEvent(JobStage.Spec, JobStage.Build, movedAt, null)]));
 		File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "job.json"), written.UtcDateTime);
+	}
+
+	// A full question with two options, as JSON; each argument replaces that field's value, and null leaves it out.
+	private static string Asked(
+		string? question = "\"Merge #42 now?\"",
+		string? options = "",
+		string? suggested = "1",
+		string? why = "\"The issue was replaced.\"")
+	{
+		(string Name, string? Value)[] fields =
+		[
+			("question", question), ("options", options?.Length == 0 ? Options() : options), ("suggested", suggested),
+			("why", why),
+		];
+		return "{ " + string.Join(", ", fields.Where(field => field.Value is not null)
+			.Select(field => $"\"{field.Name}\": {field.Value}")) + " }";
+	}
+
+	// The full question's two options; each argument replaces the second option's field, and null leaves it out.
+	private static string Options(string? secondLabel = "\"Drop it\"", string? secondSay = "\"drop #42, replaced\"")
+	{
+		(string Name, string? Value)[] fields = [("label", secondLabel), ("say", secondSay)];
+		string second = string.Join(", ", fields.Where(field => field.Value is not null)
+			.Select(field => $"\"{field.Name}\": {field.Value}"));
+		return $$"""[ { "label": "Go ahead", "say": "go ahead with #42" }, { {{second}} } ]""";
+	}
+
+	private string QuestionPath(int issue)
+	{
+		return Path.Combine(_jobs.For(issue).Path, "question.json");
+	}
+
+	// Runs `ask 42`, or the arguments given, with the text on standard input.
+	private async Task<int> AskAsync(string asked, params string[] args)
+	{
+		using StringReader input = new(asked);
+		JobCli cli = new(
+			new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon)), _output, _error, input);
+		return await cli.RunAsync(args.Length == 0 ? ["ask", "42"] : args, TestContext.Current.CancellationToken);
 	}
 }

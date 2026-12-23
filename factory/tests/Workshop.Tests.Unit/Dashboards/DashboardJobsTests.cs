@@ -550,6 +550,73 @@ public sealed class DashboardJobsTests : IDisposable
 			new JobIndicator("round", "round 1", IndicatorTone.Waiting));
 	}
 
+	[Theory]
+	[InlineData(JobStage.Intake)]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Escalated)]
+	public void Load_JobWithAQuestion_ReadsItAndWhenItWasAsked(JobStage stage)
+	{
+		// Arrange
+		DateTimeOffset asked = s_start.AddHours(3).AddSeconds(7);
+		Job job = stage switch
+		{
+			JobStage.Intake => Job.Start(42, "Add User search"),
+			JobStage.Build => Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Build),
+			_ => Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Escalated),
+		};
+		Folders.For(42).WriteJob(job);
+		Ask(42, "Merge #42 now?", asked);
+
+		// Act
+		DashboardJob loaded = DashboardJobs.Load(Folders).Should().ContainSingle().Subject;
+
+		// Assert
+		loaded.Job.Stage.Should().Be(stage);
+		loaded.AskedAt.Should().Be(asked);
+		JobQuestion question = loaded.Question!;
+		(question.Question, question.Suggested, question.Why).Should().Be(("Merge #42 now?", 1, "The gate passed."));
+		question.Options.Should().Equal(new QuestionOption("Go ahead", "go ahead"), new QuestionOption("Drop it", "drop it"));
+	}
+
+	[Theory]
+	[InlineData("not json")]
+	[InlineData("""{ "question": "Merge?", "options": [ { "say": "a" }, { "say": "b" } ], "suggested": 2 }""")]
+	public void Load_UnreadableQuestion_LeavesTheJobWithoutOneAndLoadsTheRest(string text)
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Escalated));
+		File.WriteAllText(Path.Combine(Folder, "question.json"), text);
+		Folders.For(43).WriteJob(Moved(Job.Start(43, "Sign out"), JobStage.Spec, JobStage.Escalated));
+		Ask(43, "Merge #43 now?", s_start.AddHours(3));
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		(int Issue, string? Question, DateTimeOffset? AskedAt)[] loaded =
+			[(42, null, null), (43, "Merge #43 now?", s_start.AddHours(3))];
+		jobs.Select(job => (job.Job.Issue, job.Question?.Question, job.AskedAt)).Should().Equal(loaded);
+	}
+
+	[Theory]
+	[InlineData(JobStage.Merged)]
+	[InlineData(JobStage.Rejected)]
+	[InlineData(JobStage.Delivered)]
+	public void Load_FinishedJobWithAQuestion_HasNone(JobStage stage)
+	{
+		// Arrange
+		Folders.For(42).WriteJob(new Job(42, "Add User search", stage, 1, []));
+		Ask(42, "Merge #42 now?", s_start.AddHours(3));
+
+		// Act
+		DashboardJob loaded = DashboardJobs.Load(Folders).Should().ContainSingle().Subject;
+
+		// Assert
+		loaded.Job.Stage.Should().Be(stage);
+		loaded.Question.Should().BeNull();
+		loaded.AskedAt.Should().BeNull();
+	}
+
 	private static JobRoute Route(params Reviewer[] reviewers)
 	{
 		return new JobRoute(42, "sonnet", [.. reviewers.Select(reviewer => new ReviewerAssignment(reviewer, "sonnet"))]);
@@ -573,6 +640,16 @@ public sealed class DashboardJobsTests : IDisposable
 		}
 
 		return job;
+	}
+
+	// Saves a question with two options for the job, last written at the given time.
+	private void Ask(int issue, string question, DateTimeOffset at)
+	{
+		JobFolder folder = Folders.For(issue);
+		folder.WriteQuestion(new JobQuestion(
+			question, [new QuestionOption("Go ahead", "go ahead"), new QuestionOption("Drop it", "drop it")], 1,
+			"The gate passed."));
+		File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "question.json"), at.UtcDateTime);
 	}
 
 	// Writes a file of the job's folder, last written the given minutes after the first move's start.

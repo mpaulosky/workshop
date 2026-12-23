@@ -1997,6 +1997,83 @@ public sealed class PipelineTests : IDisposable
 	}
 
 	// Gives the repository the one dependency file the research questions are checked against.
+	[Theory]
+	[InlineData("an illegal move")]
+	[InlineData("a label change GitHub refuses")]
+	public async Task MoveAsync_Refused_KeepsTheJobsQuestion(string scenario)
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", JobStage.Spec, 0, []));
+		byte[] asked = Ask(42);
+		_issues.AddLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		JobStage to = scenario == "an illegal move" ? JobStage.Merged : JobStage.Escalated;
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, to, "why", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be(scenario == "an illegal move" ? "Job.IllegalMove" : "GitHub.Failed");
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Spec);
+		File.ReadAllBytes(QuestionPath(42)).Should().Equal(asked);
+	}
+
+	[Theory]
+	[InlineData("merge")]
+	[InlineData("sync")]
+	public async Task MergeOrSyncAsync_ThatEndsTheJob_DeletesItsQuestion(string command)
+	{
+		// Arrange
+		Waiting(command == "merge" ? JobStage.Approve : JobStage.Escalated);
+		byte[] asked = Ask(42);
+		if (command == "merge")
+		{
+			OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false));
+			Checks("success");
+		}
+		else
+		{
+			_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
+				Outcome<IReadOnlyList<MergedPull>>.Ok([new MergedPull(7, "feature/42-add-search", FixedTime.Noon)]));
+		}
+
+		// Act
+		string? errorCode = command == "merge"
+			? (await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken)).ErrorCode
+			: (await _pipeline.SyncAsync(TestContext.Current.CancellationToken)).ErrorCode;
+
+		// Assert
+		asked.Should().NotBeEmpty();
+		errorCode.Should().BeNull();
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		File.Exists(QuestionPath(42)).Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData("a merge refused for a failed check")]
+	[InlineData("a sync while the pull request is still open")]
+	public async Task MergeOrSyncAsync_ThatDoesntEndTheJob_KeepsItsQuestion(string scenario)
+	{
+		// Arrange
+		bool merge = scenario == "a merge refused for a failed check";
+		Waiting(merge ? JobStage.Approve : JobStage.Escalated);
+		byte[] asked = Ask(42);
+		OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false));
+		Checks("failure");
+		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
+			Outcome<IReadOnlyList<MergedPull>>.Ok([new MergedPull(6, "feature/42-first-half", FixedTime.Noon)]));
+
+		// Act
+		string? errorCode = merge
+			? (await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken)).ErrorCode
+			: (await _pipeline.SyncAsync(TestContext.Current.CancellationToken)).ErrorCode;
+
+		// Assert
+		errorCode.Should().Be(merge ? "Merge.ChecksFailed" : null);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(merge ? JobStage.Approve : JobStage.Escalated);
+		File.ReadAllBytes(QuestionPath(42)).Should().Equal(asked);
+	}
+
 	private void DependOnFluentAssertions()
 	{
 		File.WriteAllText(
@@ -2137,5 +2214,36 @@ public sealed class PipelineTests : IDisposable
 		Directory.CreateDirectory(folder);
 		await File.WriteAllTextAsync(Path.Combine(folder, $"review-{reviewer}.json"), answer,
 			TestContext.Current.CancellationToken);
+	}
+
+	// Job 42, started an hour before noon and now waiting at the stage.
+	private void Waiting(JobStage stage)
+	{
+		Save(new Job(
+			42, "Add User search", stage, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, FixedTime.Noon.AddHours(-1), null)]));
+	}
+
+	// The checks of the head every pull request here is at, each with the one conclusion.
+	private void Checks(string conclusion)
+	{
+		_pulls.GetBranchHeadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok("abc123"));
+		_pulls.ListCheckRunsAsync("abc123", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", conclusion)]));
+		_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+	}
+
+	private string QuestionPath(int issue)
+	{
+		return Path.Combine(_jobs.For(issue).Path, "question.json");
+	}
+
+	// Saves a question for the job, and gives the file's bytes.
+	private byte[] Ask(int issue)
+	{
+		_jobs.For(issue).WriteQuestion(new JobQuestion(
+			"Merge it now?", [new QuestionOption("Go ahead", "go ahead"), new QuestionOption("Drop it", "drop it")], 0,
+			"The gate passed."));
+		return File.ReadAllBytes(QuestionPath(issue));
 	}
 }
