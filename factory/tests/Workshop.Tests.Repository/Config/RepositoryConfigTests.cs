@@ -177,19 +177,54 @@ public sealed class RepositoryConfigTests
 	private const string EscalateFirst =
 		"Escalate a change to the Gate, the checks, an agent's tools, the hooks, the settings' rules or a workflow's "
 		+ "permissions only when it loosens one of them and the issue doesn't ask for that loosening, or when the "
-		+ "approver can't tell whether it loosens one of them.";
+		+ "approver can't tell whether it loosens one of them or whether the issue asks for it.";
+
+	private const string LooseningMeans =
+		"Loosening means that something refused, checked or asked about before no longer is.";
+
+	private const string NoReasonToEscalate =
+		"A change that tightens one of them, or that leaves what it refuses, checks or asks about as it was, is no "
+		+ "reason to escalate by itself. Neither is a loosening the issue asks for.";
+
+	// The whole last bullet of the "Security" section: the three sentences above and nothing else.
+	private const string EscalateBullet = $"{EscalateFirst} {LooseningMeans} {NoReasonToEscalate}";
+
+	// The section's first five bullets, as factory/review.md has them on main.
+	private static readonly string[] KeptSecurityBullets =
+	[
+		"The Gate's own rules: protected paths, the trusted-repository check (`WORKSHOP_TRUSTED_REPOSITORIES`), and "
+			+ "running the main checkout's `checks.sh` and `gate.cs`, never the job's. A change that lets a job choose "
+			+ "the checks it's judged by, loosens a protected path, or skips a rule is a `critical` finding unless the "
+			+ "spec asked for it.",
+		"The agents' tools in `.claude/agents/`: intake, the spec-writer, the reviewers and the approver read "
+			+ "untrusted text, so none of them gets a shell or Write. Adding one is a `critical` finding.",
+		"Claude Code's controls in `.claude/settings.json` and `personal/settings.json`: the deny and ask rules, "
+			+ "`sandbox.filesystem.denyWrite` and `autoMode`. Removing a rule or widening an allow is a `critical` "
+			+ "finding unless the spec asked for it.",
+		"Hooks (`.claude/hooks/`, `.github/hooks/`) run outside the sandbox: they run no program a checkout could "
+			+ "change, and read files without following links.",
+		"Workflows (`.github/workflows/`, `templates/`): least `permissions`, secrets such as `RELEASE_PR_PAT` only "
+			+ "in the `release` environment, and no untrusted text (an issue or pull request's title or body) expanded "
+			+ "into a `run:` line.",
+	];
 
 	// The approver escalates what this section says to. "Any change" to the Gate or the checks would stop most jobs
-	// here for a person, so the old bullet may not stay beside the new one.
+	// here for a person, so the old rule may not stay anywhere in the section: not as a bullet beside the new one, and
+	// not as a paragraph above the list, which the bullets alone wouldn't show.
 	[Fact]
 	public void Review_TheSecuritySection_NoLongerEscalatesEveryChangeToTheGateOrTheChecks()
 	{
-		// Arrange & Act
+		// Arrange
+		string expected = "## Security - " + string.Join(" - ", [.. KeptSecurityBullets, EscalateBullet]);
+
+		// Act
+		string section = Collapse(string.Join('\n', SecurityLines()));
 		string[] bullets = SecurityBullets();
 
 		// Assert
-		string.Join(' ', bullets).Should().NotBeEmpty().And.NotContain("Escalate any change");
+		section.Should().NotBeEmpty().And.NotContain("Escalate any change");
 		bullets.Count(bullet => bullet.StartsWith("Escalate", StringComparison.Ordinal)).Should().Be(1);
+		section.Should().Be(expected);
 	}
 
 	[Fact]
@@ -206,75 +241,55 @@ public sealed class RepositoryConfigTests
 	[Fact]
 	public void Review_TheSecuritySection_SaysWhatLooseningMeans()
 	{
-		// Arrange
-		const string meaning = "Loosening means that something refused, checked or asked about before no longer is.";
-
-		// Act
+		// Arrange & Act
 		string[] bullets = SecurityBullets();
 
 		// Assert
 		bullets.Should().NotBeEmpty();
-		bullets[^1].Should().StartWith($"{EscalateFirst} {meaning} ");
+		bullets[^1].Should().StartWith($"{EscalateFirst} {LooseningMeans} ");
 	}
 
+	// The whole bullet, not only its start and end: a sentence put between them could say to escalate after all.
 	[Fact]
 	public void Review_TheSecuritySection_DoesNotEscalateATighteningOrALooseningTheIssueAsksFor()
 	{
-		// Arrange
-		const string end = "A change that tightens one of them, or that leaves what it refuses as it was, is no reason "
-			+ "to escalate by itself. Neither is a loosening the issue asks for.";
-
-		// Act
+		// Arrange & Act
 		string[] bullets = SecurityBullets();
 
 		// Assert
 		bullets.Should().NotBeEmpty();
-		bullets[^1].Should().StartWith("Escalate").And.EndWith(" " + end);
+		bullets[^1].Should().Be(EscalateBullet);
 	}
 
 	// What counts as a critical finding is out of the change: only the last bullet, on when to escalate, is new.
 	[Fact]
 	public void Review_TheSecuritySection_KeepsItsOtherBulletsWordForWord()
 	{
-		// Arrange
-		string[] kept =
-		[
-			"The Gate's own rules: protected paths, the trusted-repository check (`WORKSHOP_TRUSTED_REPOSITORIES`), and "
-				+ "running the main checkout's `checks.sh` and `gate.cs`, never the job's. A change that lets a job choose "
-				+ "the checks it's judged by, loosens a protected path, or skips a rule is a `critical` finding unless the "
-				+ "spec asked for it.",
-			"The agents' tools in `.claude/agents/`: intake, the spec-writer, the reviewers and the approver read "
-				+ "untrusted text, so none of them gets a shell or Write. Adding one is a `critical` finding.",
-			"Claude Code's controls in `.claude/settings.json` and `personal/settings.json`: the deny and ask rules, "
-				+ "`sandbox.filesystem.denyWrite` and `autoMode`. Removing a rule or widening an allow is a `critical` "
-				+ "finding unless the spec asked for it.",
-			"Hooks (`.claude/hooks/`, `.github/hooks/`) run outside the sandbox: they run no program a checkout could "
-				+ "change, and read files without following links.",
-			"Workflows (`.github/workflows/`, `templates/`): least `permissions`, secrets such as `RELEASE_PR_PAT` only "
-				+ "in the `release` environment, and no untrusted text (an issue or pull request's title or body) expanded "
-				+ "into a `run:` line.",
-		];
-
-		// Act
+		// Arrange & Act
 		string[] bullets = SecurityBullets();
 
 		// Assert
 		bullets.Should().HaveCount(6);
-		bullets[..5].Should().Equal(kept);
+		bullets[..5].Should().Equal(KeptSecurityBullets);
 	}
 
-	// The bullets of factory/review.md's "Security" section, from that heading up to "## Browser", each with every run
-	// of whitespace as one space and without its "- ".
-	private static string[] SecurityBullets()
+	// The lines of factory/review.md's "Security" section, from that heading up to "## Browser".
+	private static string[] SecurityLines()
 	{
 		string[] lines = File.ReadAllLines(Path.Combine(RepositoryRoot.Find(), "factory", "review.md"));
 		int from = Array.IndexOf(lines, "## Security");
 		int to = Array.IndexOf(lines, "## Browser");
 		from.Should().BeGreaterThanOrEqualTo(0);
 		to.Should().BeGreaterThan(from);
+		return lines[from..to];
+	}
 
+	// The bullets of that section, each with every run of whitespace as one space and without its "- ". Text above
+	// the first bullet is no bullet, so only the test of the whole section sees it.
+	private static string[] SecurityBullets()
+	{
 		List<string> bullets = [];
-		foreach (string line in lines[(from + 1)..to])
+		foreach (string line in SecurityLines()[1..])
 		{
 			if (line.StartsWith("- ", StringComparison.Ordinal))
 			{
@@ -286,9 +301,11 @@ public sealed class RepositoryConfigTests
 			}
 		}
 
-		return [.. bullets.Select(bullet =>
-			string.Join(' ', bullet.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))];
+		return [.. bullets.Select(Collapse)];
 	}
+
+	private static string Collapse(string text) =>
+		string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
 	// A manual-run issue is one a person chose to write by hand, with /workshop manual. Excluding its label keeps
 	// /workshop run from claiming it when it also carries the queue label.
