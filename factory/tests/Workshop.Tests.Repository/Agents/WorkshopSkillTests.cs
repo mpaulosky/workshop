@@ -1263,21 +1263,28 @@ public sealed class WorkshopSkillTests
 	}
 
 	// With no person's review nothing else ties the merge to what the reviewers read, so the orchestrator keeps their
-	// head itself, where no agent can rewrite it, in a run without --team too.
+	// head itself, where no agent can rewrite it, in a run without --team too. It reads the head once and makes the diff
+	// from that id, so the diff and the kept head can't name two commits.
 	[Fact]
 	public void Body_Review_NoPersonReview_KeepsTheHeadTheReviewersSawInTheConversation()
 	{
 		// Arrange
 		string skill = ReadSkill();
+		const string readHead =
+			"When `gate.json` has `\"noPersonReview\": true`, in a run without `--team` too, run "
+			+ "`git -C .worktrees/<n> rev-parse HEAD` first, as you save it: that is the head the reviewers saw.";
+		const string diffToThatId =
+			"Save such a job's diff to that id, never to the name `HEAD`, which a commit made between the two commands "
+			+ "would move: `git -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > "
+			+ "factory/jobs/<n>/review.diff`.";
 
 		// Act
 		string save = SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again");
 
 		// Assert
 		save.Should()
-			.Contain(
-				"When `gate.json` has `\"noPersonReview\": true`, in a run without `--team` too, run "
-				+ "`git -C .worktrees/<n> rev-parse HEAD` as you save it: that is the head the reviewers saw.")
+			.Contain(readHead)
+			.And.Contain(diffToThatId)
 			.And.Contain(
 				"Keep that head in your conversation, never in a file, which an agent can write, and replace it each time "
 				+ "this step saves `review.diff`.")
@@ -1286,6 +1293,11 @@ public sealed class WorkshopSkillTests
 				+ "this step next saves `review.diff`; never read such a head back from `job.json`.")
 			.And.Contain("For a job whose `gate.json` doesn't have the field, a run without `--team` keeps no head.");
 		save.Should().NotMatchRegex(@"rev-parse HEAD`?\s*>", "the head is never written to a file");
+		save.IndexOf(readHead, StringComparison.Ordinal).Should().BeLessThan(
+			save.IndexOf(diffToThatId, StringComparison.Ordinal),
+			"the head is read before the diff is saved, so a commit made in between is neither kept nor reviewed");
+		Regex.Matches(save, Regex.Escape("origin/main...HEAD")).Should()
+			.ContainSingle("only a job without the field has its diff made from the name `HEAD`, which can move");
 	}
 
 	// A commit made after the review, in the worktree or straight on GitHub, must never be pushed by the merge gate or
@@ -1514,6 +1526,12 @@ public sealed class WorkshopSkillTests
 	[InlineData("amended", null)]
 	// A commit with the right tree and <before> as its only parent.
 	[InlineData("one-parent", null)]
+	// A commit with the right tree and the two parents in the other order, <main> then <before>.
+	[InlineData("reversed", null)]
+	// A commit with the right tree, <before> as its first parent and another commit than <main> as its second.
+	[InlineData("other-second", null)]
+	// A commit with the right tree and a third parent after <before> and <main>.
+	[InlineData("extra-parent", null)]
 	// A commit with both parents whose two sides conflict.
 	[InlineData("conflict", null)]
 	// An <after> the worktree doesn't have.
@@ -1700,6 +1718,15 @@ public sealed class WorkshopSkillTests
 				;;
 			one-parent)
 				after=$(git -C "$job" commit-tree "$after^{tree}" -p "$before" -m one)
+				;;
+			reversed)
+				after=$(git -C "$job" commit-tree "$after^{tree}" -p "$main" -p "$before" -m reversed)
+				;;
+			other-second)
+				after=$(git -C "$job" commit-tree "$after^{tree}" -p "$before" -p "$before~1" -m other)
+				;;
+			extra-parent)
+				after=$(git -C "$job" commit-tree "$after^{tree}" -p "$before" -p "$main" -p "$before~1" -m extra)
 				;;
 			missing)
 				after=0123456789abcdef0123456789abcdef01234567
