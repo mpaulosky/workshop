@@ -87,12 +87,23 @@ The request: $ARGUMENTS
   whatever `job.cs list` shows and whatever go-ahead `job.json` records. That is a stop `job.cs stop` refused with
   anything but `Job.Finished`, and a stop, a go-ahead taken back, changes or a drop in `factory/jobs/<n>/feedback.md`
   with no stop in `job.json` (`stops`) saved since those words, as when the session ended before `job.cs stop` ran.
-  It holds until `job.cs stop <n>` succeeds, after which the mark rules, or until the person, in this session, says to
-  go on. A later session runs `job.cs stop <n> --note "stop from feedback.md that wasn't saved"` for such words first,
-  with that note as it stands, never the file's text, and then asks the person. Words the job has already acted on
-  don't stop it again: a resume, or a move the history shows after them (changes that sent an escalated job back to
-  Build, say), answers them. `feedback.md` still never gives a go-ahead: agents can write it, so it can only hold a
-  job, never let one go on.
+  It ends every go-ahead given before it, saved or recorded, for good and however the hold ends, just as a saved stop
+  does. A stop `job.cs stop` refused also stops a `gate.cs` running for the job: `TaskStop` its background task, since
+  the script would find no mark and push, and, in [/workshop run --team](#workshop-run---team), release the checkout
+  turn it held once the task has ended. With the mark saved, a running `gate.cs` refuses by itself and needs no
+  `TaskStop`. The hold lasts until `job.cs stop <n>` succeeds, after which the mark rules, or until the person, in
+  this session, says to go on. A later session runs
+  `job.cs stop <n> --note "stop from feedback.md that wasn't saved"` for such words first, with that note as it
+  stands, never the file's text, and then asks the person. When the person says to go on, run `job.cs stop <n>` and
+  then `job.cs resume <n>` first, so the scripts hold the rule from there. While either is still refused, nothing is
+  pushed, released or merged on a go-ahead given before the stop, whatever `job.cs go-ahead <n>` prints, until the
+  person gives a new one at a head they saw. A new one is recorded only from Escalated, by a move after the stop: when
+  `job.cs go-ahead <n>` prints `HOLDS` with a `<when>` before the stop, escalate the job first
+  (`job.cs move <n> escalated --note "go-ahead ended by a stop that wasn't saved"`), which ends it in `job.json` too,
+  and while that is refused as well the job stays held. Words the job has already acted on don't stop it again: only a
+  resume, or the move that carries them out (changes' move back to Build, say, or a drop's move to Rejected), answers
+  them, never any other later move the history shows. `feedback.md` still never gives a go-ahead: agents can write it,
+  so it can only hold a job, never let one go on.
 - An idle run checks on its jobs every 10 minutes, since nothing else tells it that an agent was lost or a slot freed.
   When the run has nothing to do but wait on agents or a person, start `sleep 600` in the background, one at a time.
   The command is only that: it calls no script. When it exits, run `job.cs list`, taking each job it marks `stalled?`
@@ -589,7 +600,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 1. When the job was stopped earlier (`factory/jobs/<n>/job.json` has `stops`) and `job.cs go-ahead <n>` doesn't print
    `HOLDS`, its merge needs a new go-ahead since the stop: don't spawn the approver, and go to step 3 with the reason
    "needs a new go-ahead since the stop". `job.cs merge` would refuse it with `Job.NoGoAhead` whatever the approver
-   said.
+   said. A stop that wasn't saved counts as that stop too, by its ground rule, whatever `job.cs go-ahead <n>` prints:
+   unless a go-ahead was recorded after it, go to step 3 the same way.
    When the job had a go-ahead ([A go-ahead that holds](#a-go-ahead-that-holds)): `job.cs go-ahead <n>` refusing with
    `Job.GoAheadLapsed` goes to step 3 with its message as the reason. When it prints `HOLDS`, apply the files rule:
    when it ends the go-ahead, go to step 3 with its reason. Otherwise the person's word still stands: don't spawn the
@@ -1012,11 +1024,12 @@ under `factory/jobs/`, which git ignores.
   to Escalated or Rejected, and a merge, with `Job.Stopped`, and `gate.cs` pushes and releases nothing
   (`Gate.Stopped`), a script that was already running included; so don't restart, resume, move forward, gate or merge
   the job, whatever step 1.1, step 1.2, the idle check or a script's result says. With no mark, because the stop was
-  refused or never ran, the job is held the same way by the ground rule on a stop that wasn't saved, though the
-  scripts refuse nothing then. Refused with `Job.Finished`, the job is merged, rejected or delivered and can't be
-  stopped: say so. Any other refusal: run it once more, then tell the person. Refused again, the job is treated as
-  stopped all the same, by the ground rule on a stop that wasn't saved: start no script for it but `job.cs stop <n>`
-  until that succeeds or the person says to go on.
+  refused or never ran, the job is held the same way by the ground rule on a stop that wasn't saved, and its earlier
+  go-aheads end the same way, though the scripts refuse nothing then: so `TaskStop` a `gate.cs` still running for it,
+  as that rule says. Refused with `Job.Finished`, the job is merged, rejected or delivered and can't be stopped: say
+  so. Any other refusal: run it once more, then tell the person. Refused again, the job is treated as stopped all the
+  same, by the ground rule on a stop that wasn't saved: start no script for it but `job.cs stop <n>` until that
+  succeeds or the person says to go on, and then go on as that rule says, on no go-ahead from before the stop.
   Then, unless their words already say what they want, ask the person ([Ask the person](#ask-the-person)).
   Start nothing new for the job until Claude Code reports its old agent or teammate ended. Their answer says what
   runs. To go on, for changes or for a new go-ahead, first lift the stop:
@@ -1039,7 +1052,8 @@ A go-ahead is the person's word to merge the job once it's green, so a failed ch
 gate that sends the job back to Build doesn't make them give it again. `job.cs go-ahead <n>` prints
 `HOLDS <head> <when> <note>` while it holds, refuses with `Job.NoGoAhead` once the job has escalated since, and with
 `Job.GoAheadLapsed` when a review since the go-ahead didn't pass or can't be read. A stop (`job.cs stop`) ends it for
-good, with `Job.NoGoAhead` too: `job.cs resume` doesn't bring it back, and the job merges only on a new one.
+good, with `Job.NoGoAhead` too: `job.cs resume` doesn't bring it back, and the job merges only on a new one. A stop
+that wasn't saved ends it the same way, by its ground rule, though `job.cs go-ahead <n>` may still print `HOLDS`.
 
 - It holds through the rounds back through Build, the Gate and Review, as long as Review adds no `critical` or
   `warning` finding (step 6.7 escalates the job instead, which ends it), the builder answers with no `BLOCKED: spec:`
