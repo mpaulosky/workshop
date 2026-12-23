@@ -22,6 +22,7 @@ Issue numbers in old commit messages point there.
 | `.github/workflows/release.yml`, `backfill-blog-posts.yml`, `codeql.yml`, `workshop-update.yml`, `.github/scripts/`, `.github/hooks/pre-push` | The CI process every repository runs the same: a Release and blog post per merge, CodeQL, a daily check that opens the reapply of a newer Workshop, and the hook that runs the Checks before a push. This repository runs them too |
 | `seed/` | A repository's own parts, as a new one starts them: `config.json`, `triage.md`, `review.md`, its repository tests, a basic `CLAUDE.md`, `CONTEXT.md`, `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md`, its `dependabot.yml`, and its linters' settings |
 | `factory/config.json`, `factory/triage.md`, `factory/review.md` | This repository's own Workshop settings, triage rules and review rules. `apply.sh` doesn't copy them to other repositories: they are to this repository what a repository's own files from `seed/` are to it |
+| `docs/stages.md` | Diagrams of what Spec, Build, the Gate and Review do |
 | `docs/agents/` | The notes the engineering skills read here: `issue-tracker.md`, `triage-labels.md` and `domain.md` |
 | `docs/blogs/` | The release blog posts, one per merge, which the release workflow writes; nobody edits them by hand |
 | `templates/` | Owned files this repository runs its own way, copied to the same path in a repository on every apply: the `ci.yml` every repository's Checks run, which reads what each one needs from the `ci` section of its `factory/config.json` |
