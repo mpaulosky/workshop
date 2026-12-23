@@ -1183,6 +1183,16 @@ lead_let "the flags inside one longer argument" \
 lead_let "--agent-names" "$(team_tree lead-names 1 claude --agent-names x)"
 lead_let "claude run by its full path under a teammate's Claude" \
 	"$(under_teammate lead-path 100 /home/u/.local/bin/claude)"
+# Only the program itself, by its whole name or path, is Claude: the walk goes on past any other process to the
+# teammate's Claude, though its name ends in claude, a folder above it is named claude, or claude is what it runs.
+walked_past() {
+	local row="$1" tree="$2"
+	equals "refuses a pane teammate's SendMessage to another job: $row between the hook and its Claude" 2 \
+		"$(team_code job-6 "" "$tree")"
+}
+walked_past "a not-claude" "$(under_teammate refused-not-claude 100 /usr/local/bin/not-claude)"
+walked_past "a node under a claude folder" "$(under_teammate refused-claude-folder 100 /opt/claude/bin/node)"
+walked_past "timeout running claude" "$(under_teammate refused-timeout 100 timeout 5 claude)"
 # Where the walk can't read the launching Claude, the hook judges as it did before, and never refuses the lead.
 unread() {
 	local row="$1" tree="$2"
