@@ -913,13 +913,14 @@ public sealed partial class Gate(
 	// run, which another job's builder committing does. Git still runs other hooks on a push, so it runs the main
 	// checkout's: a relative core.hooksPath would otherwise name the branch's own hooks in its worktree. The push names
 	// the judged commit by its id, never HEAD, which a process a job's commands left running, or a test during the
-	// checks, can move after it was judged. It goes to the full ref of the job's own branch, so the worktree's branch
-	// only names where it goes, and a worktree on any other branch, or on none, pushes nothing.
+	// checks, can move after it was judged. git takes a bare id as a ref's name before it reads it as an object's, so
+	// the source is <id>^{commit}, which no ref can be named, and --no-replace-objects keeps a replace ref from giving
+	// another object for the id. It goes to the full ref of the job's own branch, so the worktree's branch only names
+	// where it goes, and a worktree on any other branch, or on none, pushes nothing.
 	private async Task<Outcome<bool>> PushAsync(
 		string worktree, int issue, string head, CancellationToken cancellationToken)
 	{
-		Outcome<string> read = await new GitWorktreeBranch(git).ReadAsync(worktree, cancellationToken)
-			.ConfigureAwait(false);
+		Outcome<string> read = await ReadBranchAsync(worktree, cancellationToken).ConfigureAwait(false);
 		if (read.Value is not string branch)
 		{
 			return Outcome<bool>.Fail("Gate.NotJobBranch", read.Message ?? string.Empty);
@@ -942,11 +943,30 @@ public sealed partial class Gate(
 
 		CommandResult push = await git.RunAsync(
 			[
-				"-C", worktree, "-c", $"core.hooksPath={hooksFolder}", "push", "--no-verify", "origin",
-				$"{head}:refs/heads/{branch}",
+				"-C", worktree, "--no-replace-objects", "-c", $"core.hooksPath={hooksFolder}", "push", "--no-verify",
+				"origin", $"{head}^{{commit}}:refs/heads/{branch}",
 			],
 			cancellationToken).ConfigureAwait(false);
 		return push.ExitCode == 0 ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("Gate.PushFailed", push.Error.Trim());
+	}
+
+	// The branch the worktree is on, read as a full ref with refs/heads/ taken off: the short name git gives is
+	// heads/<branch> once a tag or refs/<branch> shares the branch's name. A ref outside refs/heads/ keeps its full
+	// name, which is no job's branch.
+	private async Task<Outcome<string>> ReadBranchAsync(string worktree, CancellationToken cancellationToken)
+	{
+		const string Heads = "refs/heads/";
+		CommandResult read = await GitAsync(worktree, ["symbolic-ref", "-q", "HEAD"], cancellationToken)
+			.ConfigureAwait(false);
+		string reference = read.Output.Trim();
+		if (read.ExitCode == 0 && reference.Length > 0)
+		{
+			return Outcome<string>.Ok(
+				reference.StartsWith(Heads, StringComparison.Ordinal) ? reference[Heads.Length..] : reference);
+		}
+
+		string error = read.Error.Trim();
+		return Outcome<string>.Fail("Gate.NotJobBranch", error.Length > 0 ? error : $"{worktree} is on no branch.");
 	}
 
 	// Whether the branch is the job's own: feature/<issue>-* or fix/<issue>-*, as job.cs pr and merge take it. The "-"

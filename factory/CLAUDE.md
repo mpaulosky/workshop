@@ -303,10 +303,16 @@
   common git folder's `hooks`, read with `--type=path`), so the push never runs hooks from the job's branch.
   Every push, `--push`'s (with or without `--merge`) and `--release`'s, sends the judged commit by its id, the head
   the Gate judged or the go-ahead's, to the full ref of the Job's own branch on `origin`
-  (`<commit>:refs/heads/<branch>`), never `HEAD`, which a process left running or a test during the checks can move
-  after it was judged. The branch is the one the worktree is on (`GitWorktreeBranch`), which must be
-  `feature/<issue>-*` or `fix/<issue>-*`: any other branch, or none, is refused with `Gate.NotJobBranch` and nothing
-  is pushed, for `--release` too. On `--push` the run keeps its pass and carries the error, as for a push git refuses.
+  (`<commit>^{commit}:refs/heads/<branch>`), never `HEAD`, which a process left running or a test during the checks
+  can move after it was judged. git takes a bare id as a ref's name before it reads it as an object's, so a branch or
+  tag named after the judged id would be pushed in its place: no ref's name can hold `^`, so `^{commit}` leaves only
+  the object. The push runs with `--no-replace-objects`, so no replace ref gives another object for that id. The
+  branch is the one the worktree is on, which must be `feature/<issue>-*` or `fix/<issue>-*`: any other branch, or
+  none, is refused with `Gate.NotJobBranch` and nothing is pushed, for `--release` too. The Gate reads it as a full
+  ref (`git symbolic-ref -q HEAD`, with exactly `refs/heads/` taken off), not through `GitWorktreeBranch`, whose
+  `--short` answers `heads/<branch>` when a tag or `refs/<branch>` has the branch's name; a ref outside `refs/heads/`
+  keeps its full name and is refused. On `--push` the run keeps its pass and carries the error, as for a push git
+  refuses.
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
