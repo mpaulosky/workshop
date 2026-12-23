@@ -304,7 +304,8 @@ public sealed class GitBranchPushTests : IDisposable
 			: Go;
 
 		// Act
-		Func<Task> act = () => Sut(git).PushAsync(_folder.Path, Commit, Branch, check, TestContext.Current.CancellationToken);
+		Func<Task> act = () => Sut(git).PushAsync(
+			_folder.Path, Commit, Branch, check, TestContext.Current.CancellationToken);
 		if (ending == "a run cancelled during the push")
 		{
 			await act.Should().ThrowAsync<OperationCanceledException>();

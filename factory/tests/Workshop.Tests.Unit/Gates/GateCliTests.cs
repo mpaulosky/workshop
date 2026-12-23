@@ -421,7 +421,8 @@ public sealed class GateCliTests : IDisposable
 
 		// Act: the script with its comments and whitespace left out
 		string code = string.Concat(
-			script.Split('\n').Select(line => line.Split("//")[0]).SelectMany(line => line.Where(c => !char.IsWhiteSpace(c))));
+			script.Split('\n').Select(line => line.Split("//")[0])
+				.SelectMany(line => line.Where(c => !char.IsWhiteSpace(c))));
 
 		// Assert
 		const string Construction = "Gategate=new(";
