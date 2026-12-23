@@ -1081,7 +1081,8 @@ that wasn't saved ends it the same way, by its ground rule, though `job.cs go-ah
   for it: the go-ahead has still ended, and the approver answers, as on a job with no go-ahead, unless the job was
   stopped earlier, which still needs a new go-ahead since the stop. A diff git can't make, such as one naming a head
   the worktree doesn't have, ends
-  it too, with git's message as the reason, and still escalates whatever `noPersonReview` says. The name diff doesn't count for a `protectedChanged` file: the protected
+  it too, with git's message as the reason, and still escalates whatever `noPersonReview` says. The name diff doesn't
+  count for a `protectedChanged` file: the protected
   patch decides, which `job.cs go-ahead <n>` reads again at the worktree's head, against GitHub's `main`. A merge of
   `main` that changes only other lines of such a file keeps the go-ahead. It lapses (`Job.GoAheadLapsed`) when the
   job's protected changes differ from the ones the person saw, when `main` changed them or a line within 10 lines of
