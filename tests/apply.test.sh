@@ -284,6 +284,8 @@ printf 'ours\n' >>"$target/factory/triage.md"
 printf 'changed\n' >>"$target/factory/checks.sh"
 printf 'old\n' >"$target/factory/src/Workshop/Retired.cs"
 printf 'old\n' >"$target/factory/ADOPTING.md"
+mkdir -p "$target/.claude/agents"
+printf 'old\n' >"$target/.claude/agents/workshop-job.md"
 git -C "$target" add -A && git -C "$target" commit -q -m local
 "$source_dir/reapply.sh" "$target" >/dev/null 2>&1 || fail "reapply runs"
 equals "keeps the repository's config" "1" "$(jq '.concurrency' "$config")"
@@ -291,6 +293,10 @@ check "keeps the repository's triage rules" grep -qx ours "$target/factory/triag
 check "restores an owned file" cmp -s "$source_dir/factory/checks.sh" "$target/factory/checks.sh"
 check "removes a file the Workshop no longer has" test ! -e "$target/factory/src/Workshop/Retired.cs"
 check "removes a file retired.txt names" test ! -e "$target/factory/ADOPTING.md"
+check "removes the retired workshop-job agent" test ! -e "$target/.claude/agents/workshop-job.md"
+# shellcheck disable=SC2016 # the inner shell expands $1
+check "ships no workshop-job agent" bash -c '[[ ! -e "$1/.claude/agents/workshop-job.md" ]] &&
+	! grep -qxF .claude/agents/workshop-job.md "$1/owned.txt"' _ "$source_dir"
 equals "adds each project to the solution once" "1" \
 	"$(grep -c 'factory/src/Workshop/Workshop.csproj' "$target/Demo.slnx")"
 
@@ -1129,10 +1135,11 @@ team_tree() {
 	team_process "$tree" 300 200 /bin/sh -c 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/team-message.py" || exit 2'
 	printf '%s' "$tree"
 }
-# A teammate's Claude as it ran in its pane (Claude Code 2.1.355), and the same binary as a lead runs it.
+# A teammate's command line, with the flags seen on one in its pane (Claude Code 2.1.355) and the agent type the team
+# runs now, and the same binary as a lead runs it.
 team_binary=/home/u/.local/share/claude/versions/2.1.355
 team_live=("$team_binary" --agent-id job-5@session-a --agent-name job-5 --team-name session-a --agent-color yellow
-	--parent-session-id edbc780a-fc96-47c5-835a-a1fcd3b4087d --agent-type workshop-job)
+	--parent-session-id edbc780a-fc96-47c5-835a-a1fcd3b4087d --agent-type workshop-builder)
 lead_tree="$(team_tree lead 1 claude)"
 for to in job-1 job-42 job-1234 team-lead; do
 	equals "lets the lead's SendMessage reach $to" 0 "$(team_code "$to" "" "$lead_tree")"
@@ -1214,7 +1221,7 @@ for tree in "$lead_tree" "$work/team-proc/none"; do
 	row="a plain lead's tree"
 	[[ "$tree" == "$lead_tree" ]] || row="no tree"
 	equals "refuses an agent its input names, whatever its process: agent_type, $row" 2 \
-		"$(team_code job-6 workshop-job "$tree")"
+		"$(team_code job-6 workshop-builder "$tree")"
 	equals "refuses an agent its input names, whatever its process: agent_id, $row" 2 \
 		"$(team_event_code '{"tool_name": "SendMessage", "tool_input": {"to": "job-6"}, "agent_id": "a1b2"}' "$tree")"
 done
@@ -1263,8 +1270,8 @@ for to in a9640e36147c42b24 workshop-reviewer-code "#42 builder" job- job-0 job-
 	team-lead2 "*" ""; do
 	equals "refuses SendMessage to '$to'" 2 "$(team_code "$to")"
 done
-equals "lets a teammate's SendMessage reach the lead" 0 "$(team_code team-lead workshop-job)"
-equals "refuses a teammate's SendMessage to another job" 2 "$(team_code job-6 workshop-job)"
+equals "lets a teammate's SendMessage reach the lead" 0 "$(team_code team-lead workshop-builder)"
+equals "refuses a teammate's SendMessage to another job" 2 "$(team_code job-6 workshop-builder)"
 equals "refuses a SendMessage to a job from an agent named by id" 2 \
 	"$(team_event_code '{"tool_name": "SendMessage", "tool_input": {"to": "job-6"}, "agent_id": "a1b2"}')"
 equals "refuses SendMessage with no recipient" 2 "$(team_event_code '{"tool_name": "SendMessage", "tool_input": {}}')"
