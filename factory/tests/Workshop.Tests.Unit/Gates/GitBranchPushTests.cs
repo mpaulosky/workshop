@@ -125,6 +125,7 @@ public sealed class GitBranchPushTests : IDisposable
 		planted.Markers().Should().BeEmpty("no hook runs, whoever's config names the folder");
 		// No hook of git's runs on a push to an address once --no-verify skips pre-push, so the markers can't tell an
 		// empty hooks folder from that option: each command on the fresh repository names the folder itself.
+		git.Of("init").Should().ContainSingle().Which.Line.Should().Contain(NoHooks);
 		git.Of("fetch").Should().ContainSingle().Which.Line.Should().Contain(NoHooks);
 		git.Of("push").Should().ContainSingle().Which.Line.Should().Contain(NoHooks);
 	}
@@ -451,6 +452,76 @@ public sealed class GitBranchPushTests : IDisposable
 		{
 			outcome.Should().BeEquivalentTo(new { ErrorCode = "Gate.PushFailed", Message = "! [rejected] (fetch first)" });
 		}
+	}
+
+	// Another process can put a link in the folder's own place during the push: the removal then deletes the link, and
+	// looks at nothing behind it. Clearing read-only on the files listed through it would make the kept file writable.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1)]
+	[UnsupportedOSPlatform("windows")]
+	public async Task PushAsync_FreshRepositoryReplacedByALink_RemovesOnlyTheLink(int pushExitCode)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		string behind = Path.Combine(_outside.Path, "behind");
+		string kept = Path.Combine(behind, "file");
+		Directory.CreateDirectory(behind);
+		await File.WriteAllTextAsync(kept, "kept\n", TestContext.Current.CancellationToken);
+		File.SetUnixFileMode(kept, UnixFileMode.UserRead);
+		ICommandRunner git = AnsweringGit();
+		List<string?> linked = [];
+		Answer(git, "push", args =>
+		{
+			string folder = FreshFolderOf(args);
+			Directory.Move(folder, Path.Combine(_outside.Path, "moved"));
+			Directory.CreateSymbolicLink(folder, behind);
+			linked.Add(new DirectoryInfo(folder).LinkTarget);
+			return new CommandResult(pushExitCode, string.Empty, "! [rejected] (fetch first)\n");
+		});
+
+		// Act
+		Outcome<bool> outcome = await Sut(git).PushAsync(
+			_folder.Path, Commit, Branch, Go, TestContext.Current.CancellationToken);
+
+		// Assert
+		linked.Should().Equal([behind], "the link is made during the one push");
+		File.GetUnixFileMode(kept).Should().Be(UnixFileMode.UserRead);
+		(await File.ReadAllTextAsync(kept, TestContext.Current.CancellationToken)).Should().Be("kept\n");
+		Directory.EnumerateFileSystemEntries(_scratch.Path).Should().BeEmpty("the link itself is removed");
+		if (pushExitCode == 0)
+		{
+			outcome.Should().BeEquivalentTo(new { Value = true, ErrorCode = (string?)null });
+		}
+		else
+		{
+			outcome.Should().BeEquivalentTo(new { ErrorCode = "Gate.PushFailed", Message = "! [rejected] (fetch first)" });
+		}
+	}
+
+	// The trusted list is the person's own writing, and GitHub's names ignore case, as the origin check's do. The push
+	// names the repository as the config spells it.
+	[Fact]
+	public async Task PushAsync_TrustedInAnotherCase_PushesToTheConfiguredRepository()
+	{
+		// Arrange
+		ICommandRunner git = AnsweringGit();
+		List<IReadOnlyList<string>> pushes = [];
+		Answer(git, "push", args =>
+		{
+			pushes.Add(args);
+			return s_done;
+		});
+		GitBranchPush sut = new(git, Repository, ["Octo/App"], _scratch.Path);
+
+		// Act
+		Outcome<bool> outcome = await sut.PushAsync(
+			_folder.Path, Commit, Branch, Go, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new { Value = true, ErrorCode = (string?)null });
+		pushes.Should().ContainSingle().Which.Should().Contain(Address)
+			.And.NotContain(arg => arg.Contains("Octo/App", StringComparison.Ordinal));
 	}
 
 	// The substituted git answers every command with exit code 0, so an ignored failure would go on to the push.
