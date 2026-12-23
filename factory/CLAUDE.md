@@ -154,7 +154,8 @@
   `job.lock` in the job's folder (`FileShare.None`, tried again up to 100 times, 100 ms apart, through `Pipeline`'s
   `delay`, then `Job.Busy`; one that can't be opened for lack of permission is refused at once with
   `Job.LockDenied`, never waited for, and takes the same paths as `Job.Busy` below), reads `job.json` again and
-  keeps the stops it finds; the lock is held only for that file work, never during a call to GitHub, and the operating system frees it when its holder ends. A stop the second read
+  keeps the stops it finds; the lock is held only for that file work, never during a call to GitHub, and the
+  operating system frees it when its holder ends. A stop the second read
   holds and the command's first read didn't, resumed since or not, refuses a move forward, a merge right before the
   squash-merge, a release, and a `--push` that only a go-ahead let through, saying to run the command again; a move
   to Escalated or Rejected, and what GitHub already did, are still saved. A refused move puts the Stage's label back,
