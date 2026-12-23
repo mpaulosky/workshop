@@ -16,7 +16,8 @@ Other sessions may be working in any repository's main checkout. Never switch it
 tag in a checkout you didn't create in this session. To change a repository, other than the one you started in when
 you're its only session, work in a new worktree of it (`git worktree add .claude/worktrees/<branch> -b <branch>
 origin/main`), and remove the worktree when you're done. Run `git worktree`, `git push` and `gh` each as a command of
-its own, with no `cd`, pipe or redirection, so the sandbox's `excludedCommands` take it outside the sandbox.
+its own, with no `cd`, pipe or redirection, so the sandbox's `excludedCommands` take it outside the sandbox. A skill's
+step that writes `gh` into a pipe, loop or chain (a background wait for checks, say) runs as the skill writes it.
 
 ## Tooling
 
