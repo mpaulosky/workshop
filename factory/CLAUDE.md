@@ -416,11 +416,11 @@
   is off for a status, the person's own included: a filtered file git has to compare is compared as it is, and can
   count as changed where its filter would have made it look committed. git starts no status in a submodule: the
   status lists them (`ls-files --stage -z`, mode 160000) and asks each populated one, a real folder with a `.git` of
-  its own and never a link, the same way, and so on down; one with changes is a line ` M <path>`, and a command that
-  fails in one fails the whole status with its exit code and error. `clean.cs`'s `git worktree remove` gets the
-  filter overrides too, listed in the worktree it removes; the baseline's forced remove starts no status and needs
-  none. It doesn't stop a filter or a submodule written between a lookup and the status that follows it, by a process
-  a job's commands left running.
+  its own and never a link, the same way, and so on down; one with changes is a line for its path marked `M`,
+  and a command that fails in one fails the whole status with its exit code and error. `clean.cs`'s `git worktree
+  remove` gets the filter overrides too, listed in the worktree it removes; the baseline's forced remove starts no
+  status and needs none. It doesn't stop a filter or a submodule written between a lookup and the status that follows
+  it, by a process a job's commands left running.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
 - `shoot.cs` runs the job's preview host (`browser.preview.project`; with no `browser.preview` it prints `NONE`) on its
