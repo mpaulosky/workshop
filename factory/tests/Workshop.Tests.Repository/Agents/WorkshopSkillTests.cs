@@ -1998,6 +1998,108 @@ public sealed class WorkshopSkillTests
 		order.Should().BeInAscendingOrder("the orchestrator's own lines stand before the issue's text");
 	}
 
+	// GitHub hands back a page of comments at a time, oldest first, so one page alone can miss the newest comment, the
+	// one that narrows or withdraws what the issue asks for.
+	[Fact]
+	public void Body_SpawningTheApprover_ReadsEveryPageOfTheComments()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spawn = SkillText.Between(skill, "Otherwise spawn `workshop-approver`", "Save its answer");
+
+		// Assert
+		spawn.Should().Contain(
+			"never reuse the text or an answer an earlier step read. Read every page of the comments here, with "
+			+ "`gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so a later comment that "
+			+ "narrows or withdraws what the issue asks for reaches the approver too.");
+	}
+
+	// The author can edit the body at any time, and may have lost write access since Intake: the approver is told who
+	// opened the issue and what they may do now, in the orchestrator's own lines, where the issue's text can't forge it.
+	[Fact]
+	public void Body_SpawningTheApprover_GivesItTheAuthorsPermissionAskedAfresh()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string author =
+			"Ask for the permission of the issue's author afresh too, before each spawn, and put the line `Opened by "
+			+ "<login>, permission <value>` before `<issue>`, from the issue's `user.login` and the answer: a 404 is "
+			+ "`none`, and any other failure stops the run: tell the person.";
+		const string issue =
+			"End its prompt with the issue's number, title, body and the trusted comments between `<issue>` and "
+			+ "`</issue>`.";
+
+		// Act
+		string spawn = SkillText.Between(skill, "Otherwise spawn `workshop-approver`", "Save its answer");
+		int[] order = [spawn.IndexOf(author, StringComparison.Ordinal), spawn.IndexOf(issue, StringComparison.Ordinal)];
+
+		// Assert
+		order.Should().OnlyContain(at => at >= 0, "the spawn text holds the author's line and the issue's text");
+		order.Should().BeInAscendingOrder("the author's line stands before the issue's text");
+	}
+
+	// The Workshop comments from an account with write access, so its comments pass as trusted: they're the job's own
+	// account of itself, and are told apart by their text, since a person shares the login.
+	[Fact]
+	public void Body_SpawningTheApprover_LeavesOutTheWorkshopsOwnComments()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spawn = SkillText.Between(skill, "Otherwise spawn `workshop-approver`", "Save its answer");
+
+		// Assert
+		spawn.Should().Contain(
+			"When you left comments out, say so after `</issue>`, as `Left out N comments from <logins>: no write access`. "
+			+ "Leave out the trusted comments the Workshop posted itself too, since they're the job's own account and "
+			+ "not what the issue asks for: one whose first line is exactly `Workshop: a comment from the run.`, and "
+			+ "one that is a single line starting with `Workshop: <Stage> (Round` or `Workshop: <Stage> →`, `<Stage>` "
+			+ "being a Stage's name. Say so after `</issue>`, as `Left out N comments the Workshop posted`. Never go by "
+			+ "the login, which a person shares, and keep any other comment that starts with `Workshop: `: a person "
+			+ "wrote it.");
+	}
+
+	// Step 7.1 knows a comment the skill posted from `comment.md` only by its first line, so both places that write
+	// that file give it the same one.
+	[Fact]
+	public void Body_CommentsTheSkillPosts_StartWithTheWorkshopsLine()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Act
+		string posting = SkillText.Between(
+			rules, "A comment a step asks for without showing a command", "- After posting a body from a file");
+		string bullet = SkillText.Between(skill, "- `needs-info`:", "- `reject`:");
+
+		// Assert
+		posting.Should().Contain(
+			"The first line of every `comment.md` is exactly `Workshop: a comment from the run.`, step 2.5's questions "
+			+ "included, so step 7.1 can tell it from a person's comment.");
+		bullet.Should().Contain("Their first line is exactly `Workshop: a comment from the run.`");
+	}
+
+	// Part of the comments can lack the one that narrows or withdraws what the issue asks for, so a read that fails
+	// stops the run: the approver never judges by what came back before it.
+	[Fact]
+	public void Body_SpawningTheApprover_AReadThatFails_StopsTheRun()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spawn = SkillText.Between(skill, "Otherwise spawn `workshop-approver`", "Save its answer");
+
+		// Assert
+		spawn.Should().Contain(
+			"reaches the approver too. When the read of the issue or of any page of its comments fails, never spawn the "
+			+ "approver with what it returned, even when earlier pages came back: stop the run and tell the person.");
+	}
+
 	// The person's go-ahead on a held push now also merges the humanPaths changes, so the question has to say so.
 	[Fact]
 	public void Body_Review_HeldQuestionSaysTheGoAheadAlsoCoversHumanPaths()
