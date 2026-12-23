@@ -514,8 +514,11 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 1. Save the diff: `git -C .worktrees/<n> diff origin/main...HEAD > factory/jobs/<n>/review.diff`. A held job is
    reviewed on this local diff alone, since what it holds isn't on GitHub, even when a pull request is open.
    When `gate.json` has `"noPersonReview": true`, in a run without `--team` too, run
-   `git -C .worktrees/<n> rev-parse HEAD` as you save it: that is the head the reviewers saw. Keep that head in your
-   conversation, never in a file, which an agent can write, and replace it each time this step saves `review.diff`.
+   `git -C .worktrees/<n> rev-parse HEAD` first, as you save it: that is the head the reviewers saw. Save such a
+   job's diff to that id, never to the name `HEAD`, which a commit made between the two commands would move:
+   `git -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > factory/jobs/<n>/review.diff`.
+   Keep that head in your conversation, never in a file, which an agent can write, and replace it each time this
+   step saves `review.diff`.
    A go-ahead the person gives in this session makes the `<head>` it's recorded at the kept head, until this step
    next saves `review.diff`; never read such a head back from `job.json`. For a job whose `gate.json` doesn't have
    the field, a run without `--team` keeps no head.
