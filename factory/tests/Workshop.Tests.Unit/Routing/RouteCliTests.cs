@@ -100,6 +100,37 @@ public sealed class RouteCliTests : IDisposable
 			+ $"code\thaiku{Environment.NewLine}security\topus{Environment.NewLine}");
 	}
 
+	// Where no person reads a protected change, the security reviewer is one of those who read it in their place, so
+	// routing adds it whatever the report says about a person's review.
+	[Theory]
+	[InlineData("factory/checks.sh", null, true)]
+	[InlineData("factory/checks.sh", null, false)]
+	[InlineData(null, "src/Access/AccessCheck.cs", true)]
+	[InlineData(null, "src/Access/AccessCheck.cs", false)]
+	public async Task RunAsync_ProtectedOrHumanPathsWithOrWithoutAPersonsReview_AddsTheSecurityReviewer(
+		string? protectedFile, string? humanPath, bool noPersonReview)
+	{
+		// Arrange
+		await WriteIntakeAsync("""{ "decision": "accept", "kind": "change", "risk": "low", "surfaces": [] }""");
+		new JobFolders(_root.Path).For(42).WriteGate(
+			new GateReport(
+				42, "abc", true, FixedTime.Noon, [], humanPath is null ? [] : [humanPath],
+				protectedFile is null ? [] : [protectedFile], NoPersonReview: noPersonReview),
+			"log",
+			null);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		(await File.ReadAllTextAsync(Path.Combine(JobFolder, "gate.json"), TestContext.Current.CancellationToken))
+			.Contains("\"noPersonReview\": true", StringComparison.Ordinal).Should().Be(noPersonReview);
+		_output.ToString().Should().Be(
+			$"spec-writer\topus{Environment.NewLine}spec-reviewer\tsonnet{Environment.NewLine}"
+			+ $"code\thaiku{Environment.NewLine}security\topus{Environment.NewLine}");
+	}
+
 	[Fact]
 	public async Task RunAsync_GateListsUiPaths_AddsTheUxAndUiReviewers()
 	{

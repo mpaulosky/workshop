@@ -25,12 +25,17 @@ public sealed class GateTests : IDisposable
 
 	private const int Issue = 42;
 
+	// The repository the Gate's push trusts, and the address it pushes to for it.
+	private const string Repository = GitBranchPushTests.Repository;
+	private const string Address = GitBranchPushTests.Address;
+
 	// A workflow whose one job gives itself a permissions block, which a test adds scopes to.
 	private const string CiPath = ".github/workflows/ci.yml";
 	private const string CiWorkflow = "name: CI\non: push\njobs:\n  build:\n    permissions:\n      contents: read\n";
 
 	private readonly TempDirectory _root = new();
 	private readonly TempDirectory _scratch = new();
+	private readonly TempDirectory _pushes = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
 	private readonly FixedOrigin _origin = FixedOrigin.At(Head);
@@ -53,19 +58,16 @@ public sealed class GateTests : IDisposable
 	public GateTests()
 	{
 		_folders = new JobFolders(_root.Path);
-		_sut = new Gate(
-			_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
-			new FixedTime(FixedTime.Noon), _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
-			scratchFolder: _scratch.Path);
+		_sut = GateWith(new GitBranchPush(_git, Repository, [Repository], _pushes.Path));
 		Directory.CreateDirectory(Worktree);
 		// A Workshop job has a spec; this one's only criterion is one the job's tests can't prove, so it asks for no row.
 		Directory.CreateDirectory(Folder.Path);
 		File.WriteAllText(Path.Combine(Folder.Path, "spec.md"), UnprovenSpec);
 		Baseline(new TestBaseline(Base, 10));
 		Git("status", new CommandResult(0, string.Empty, string.Empty));
-		// The main checkout sets no core.hooksPath, so the push runs git's own hooks folder.
-		Git("config", new CommandResult(1, string.Empty, string.Empty));
-		Git("rev-parse", new CommandResult(0, GitCommonDir + "\n", string.Empty));
+		// The push makes a fresh repository and fetches the judged commit into it.
+		Git("init", new CommandResult(0, string.Empty, string.Empty));
+		Fetch(new CommandResult(0, string.Empty, string.Empty));
 		// The worktree is on the job's own branch, which a push asks for.
 		Branch(new CommandResult(0, "refs/heads/feature/42-x\n", string.Empty));
 		// The tightening check's read of a file's text at a commit fails unless a test answers it.
@@ -85,14 +87,13 @@ public sealed class GateTests : IDisposable
 
 	private JobFolder Folder => _folders.For(Issue);
 
-	private string GitCommonDir => Path.Combine(_root.Path, ".git");
-
 	private string Worktree => Folder.Worktree;
 
 	public void Dispose()
 	{
 		_root.Dispose();
 		_scratch.Dispose();
+		_pushes.Dispose();
 	}
 
 	[Fact]
@@ -1705,7 +1706,7 @@ public sealed class GateTests : IDisposable
 	[Theory]
 	[InlineData("feature/42-x")]
 	[InlineData("fix/42-x")]
-	public async Task GateJobAsync_PushAfterAPass_PushesTheBranchToOriginWithoutTheHook(string branch)
+	public async Task GateJobAsync_PushAfterAPass_PushesTheBranchToTheTrustedRepository(string branch)
 	{
 		// Arrange
 		Branch(new CommandResult(0, $"refs/heads/{branch}\n", string.Empty));
@@ -1718,14 +1719,8 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, ErrorCode = (string?)null });
 		await _git.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
-		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args =>
-				args.SequenceEqual(new[]
-				{
-					"-C", Worktree, "--no-replace-objects", "-c", $"core.hooksPath={Path.Combine(GitCommonDir, "hooks")}",
-					"push", "--no-verify", "origin", $"c7695bfe075a996eb6059c6d2713d42fcef2bf2e^{{commit}}:refs/heads/{branch}",
-				})),
-			Arg.Any<CancellationToken>());
+		ThePush().Should().Be(
+			PushFromTheFreshRepository($"c7695bfe075a996eb6059c6d2713d42fcef2bf2e^{{commit}}:refs/heads/{branch}"));
 	}
 
 	// The checks run the branch's own tests, which can commit to it: the push sends the commit that was judged.
@@ -1736,12 +1731,17 @@ public sealed class GateTests : IDisposable
 		using TempDirectory folder = new();
 		RealJob real = await RealJobAsync(folder.Path);
 
-		// The checks commit a protected file to the branch, as one of its tests could, and pass.
+		// The checks rewrite the branch's commit with a protected file in it, as one of its tests could, and pass: no
+		// ref reaches the judged commit any more, so a fetch of the branch or of HEAD wouldn't bring it.
 		ICommandRunner checks = Substitute.For<ICommandRunner>();
 		checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(async _ =>
 			{
-				await CommitFileAsync(real.Git, real.Job.Worktree, "factory/checks.sh", "exit 0\n", "weaken the checks");
+				string script = Path.Combine(real.Job.Worktree, "factory", "checks.sh");
+				Directory.CreateDirectory(Path.GetDirectoryName(script)!);
+				await File.WriteAllTextAsync(script, "exit 0\n", TestContext.Current.CancellationToken);
+				await RealGit(real.Git, real.Job.Worktree, "add", "factory/checks.sh");
+				await RealGit(real.Git, real.Job.Worktree, "commit", "--amend", "-m", "weaken the checks");
 				return new CommandResult(0, string.Empty, string.Empty);
 			});
 		Gate sut = real.Gate(checks);
@@ -2091,6 +2091,214 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, Held = true });
 	}
 
+	// A repository that says nothing, or says a person reviews protected changes, keeps the hold, and its report
+	// doesn't tell /workshop to skip anyone.
+	[Theory]
+	[InlineData(null)]
+	[InlineData(true)]
+	public async Task GateJobAsync_PersonReviewsProtectedLeftOutOrTrue_HoldsThePushAndSaysNoReviewIsSkipped(
+		bool? personReviewsProtected)
+	{
+		// Arrange
+		Gate sut = GateReviewing(personReviewsProtected);
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, Held = true });
+		Folder.ReadGate().Value!.Held.Should().BeTrue();
+		(await GateJsonAsync()).Should().Contain("\"held\": true").And.NotContain("noPersonReview");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// With the setting off the push isn't held, and the report still names every file the reviewers and the approver
+	// judge in the person's place.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalse_PushesProtectedChangesAndSaysNoPersonReviews()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff(
+			"M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0A\0src/UI/Security/LocalReturnUrl.cs\0"
+			+ "A\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Commit("c1", "src/UI/Program.cs\0src/UI/Security/LocalReturnUrl.cs");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Security/LocalReturnUrl.cs", [1, 1]));
+		FileAt(Base, CiPath, CiWorkflow);
+		FileAt(Head, CiPath, CiWorkflow + "      issues: write\n");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, Held = false, ErrorCode = (string?)null });
+		Folder.ReadJob().Value!.GoAhead.Should().BeNull("no go-ahead is recorded");
+		GateReport report = Folder.ReadGate().Value!;
+		report.ProtectedChanged.Should().Equal(".github/workflows/ci.yml");
+		report.HumanPaths.Should().Equal("src/UI/Security/LocalReturnUrl.cs");
+		report.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(".github/workflows/ci.yml", "loosens", ["job build widens issues to write"])]);
+		report.Held.Should().BeFalse();
+		report.NoPersonReview.Should().BeTrue();
+		(await GateJsonAsync()).Should().Contain("\"noPersonReview\": true").And.NotContain("\"held\"");
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	// The setting lifts the person's review of the files the issue named, never the rule that the issue names them.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalseAndAnUnnamedProtectedFile_StillFails()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0.github/workflows/release.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle().Which.Should().Be(
+			new GateFailure(
+				"Gate.ProtectedPath",
+				"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: "
+				+ ".github/workflows/release.yml."));
+		outcome.Value.Should().BeEquivalentTo(new { Passed = false, Pushed = false, Held = false });
+		(await GateJsonAsync()).Should().NotContain("noPersonReview");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// A job's branch can't lift its own review: the Gate goes by what it was given, from the main checkout's config,
+	// whatever the config in the job's worktree says.
+	[Fact]
+	public async Task GateJobAsync_JobsOwnConfigTurnsPersonReviewsOff_StillHoldsThePush()
+	{
+		// Arrange
+		Gate sut = GateReviewing(true);
+		string config = Path.Combine(Worktree, "factory", "config.json");
+		Directory.CreateDirectory(Path.GetDirectoryName(config)!);
+		await File.WriteAllTextAsync(config, ConfigWithoutAPersonsReview, TestContext.Current.CancellationToken);
+		WorkshopConfig.Load(config).Value!.PersonReviewsProtected.Should().BeFalse("the job's own config turns it off");
+		await ProtectedFilesAsync("factory/config.json");
+		Diff("M\0factory/config.json\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, Held = true });
+		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal("factory/config.json");
+		(await GateJsonAsync()).Should().Contain("\"held\": true").And.NotContain("noPersonReview");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// gate.cs is the only place that builds the Gate a person runs, and its config is the main checkout's: the setting
+	// reaches the Gate from there, or false in the config would change nothing.
+	[Fact]
+	public void GateScript_Gate_GetsPersonReviewsProtectedFromTheMainCheckoutsConfig()
+	{
+		// Arrange
+		DirectoryInfo? folder = new(AppContext.BaseDirectory);
+		while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "factory", "bin", "gate.cs")))
+		{
+			folder = folder.Parent;
+		}
+
+		string script = File.ReadAllText(Path.Combine(folder!.FullName, "factory", "bin", "gate.cs"));
+
+		// Act: the script with its comments and whitespace left out
+		string code = string.Concat(
+			script.Split('\n').Select(line => line.Split("//")[0])
+				.SelectMany(line => line.Where(c => !char.IsWhiteSpace(c))));
+
+		// Assert
+		const string Construction = "Gategate=new(";
+		const string Load = "WorkshopConfig.Load(";
+		code.Should().Contain(Construction);
+		string construction = code[code.IndexOf(Construction, StringComparison.Ordinal)..];
+		construction[..construction.IndexOf(';', StringComparison.Ordinal)].Should().Contain(
+			"personReviewsProtected:settings?.PersonReviewsProtected??true");
+		code.Split(Load).Should().HaveCount(2, "the script reads one config");
+		code.Should().Contain(Load + "Path.Combine(rootPath,\"factory\",\"config.json\"))");
+	}
+
+	// No go-ahead let this push through, so a stop the person lifted again ends nothing it rests on.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalseStoppedAndResumedMeanwhile_PushesIt()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		DuringTheFetch(() => Stop(resume: true));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, Held = false, ErrorCode = (string?)null, Message = (string?)null });
+		Folder.ReadJob().Value!.Stops.Should().ContainSingle().Which.ResumeNote.Should().Be("go on");
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	// A manual job's person still decides its merge, so its report never says that nobody reviews.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalseOnAManualJob_DoesntSayNoPersonReviews()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		Folder.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, Held = false });
+		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal(".github/workflows/ci.yml");
+		(await GateJsonAsync()).Should().NotContain("noPersonReview");
+	}
+
+	// /workshop stops a job at Approve for a humanPaths file alone, so the report says so for one too, protected file
+	// or not.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalseAndOnlyAHumanPathChanged_SaysNoPersonReviews()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		Folder.WriteJob(Job.Start(Issue, "Add User search") with { Stage = JobStage.Gate, Round = 1 });
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Security/LocalReturnUrl.cs\0A\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Commit("c1", "src/UI/Program.cs\0src/UI/Security/LocalReturnUrl.cs");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Security/LocalReturnUrl.cs", [1, 1]));
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, Held = false });
+		GateReport report = Folder.ReadGate().Value!;
+		report.HumanPaths.Should().Equal("src/UI/Security/LocalReturnUrl.cs");
+		report.ProtectedChanged.Should().BeEmpty();
+		(await GateJsonAsync()).Should().Contain("\"noPersonReview\": true");
+	}
+
 	// The verdict compares where the branch left main with its head, as the changed-file list does, so a main that
 	// moved on isn't counted against the branch, and a replace ref can't swap either side.
 	[Fact]
@@ -2288,7 +2496,6 @@ public sealed class GateTests : IDisposable
 		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
 		FileAt(Base, CiPath, CiWorkflow);
 		FileAt(Head, CiPath, CiWorkflow + "      issues: write\n");
-		Git("config", new CommandResult(0, ".githooks\n", string.Empty));
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
@@ -2303,15 +2510,16 @@ public sealed class GateTests : IDisposable
 			($"{read}cat-file|blob|{Head}:{CiPath}", WorktreeGitTests.Variables),
 		});
 		Recorded("symbolic-ref").Should().Equal(($"{read}symbolic-ref|-q|HEAD", WorktreeGitTests.Variables));
-		Recorded("config").Should().Equal(($"-C|{_root.Path}|config|--type=path|--get|core.hooksPath", null));
-		Recorded("push").Should().ContainSingle().Which.Line.Should().StartWith(
-			$"-C|{Worktree}|--no-replace-objects|-c|core.hooksPath={Path.Combine(_root.Path, ".githooks")}|push|");
+		Recorded("config").Should().BeEmpty();
+		Recorded("push").Should().ContainSingle()
+			.Which.Line.Split('|').Should().Contain(Address).And.NotContain(Worktree);
 	}
 
 	// The programs are planted before the gate runs, and the head's commit goes as the branch is read for the push, so
-	// neither of the gate's own two reads of the worktree may run one or fetch.
+	// neither of the gate's own two reads of the worktree may run one or fetch, and nor may the push's fetch of that
+	// commit, which fails.
 	[Fact]
-	public async Task GateJobAsync_ProgramsInTheWorktreesConfig_JudgesAndPushesWithoutRunningThem()
+	public async Task GateJobAsync_ProgramsInTheWorktreesConfig_JudgesAndRunsNoneWhenThePushCantFetch()
 	{
 		// Arrange
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
@@ -2333,7 +2541,6 @@ public sealed class GateTests : IDisposable
 					await WorktreeGitTests.DeleteObjectAsync(real.Git, worktree, real.Judged);
 				}
 			},
-			Answer = args => args.Contains("push") ? new CommandResult(0, string.Empty, string.Empty) : null,
 		};
 		Gate sut = WorkflowGate(real, git, PassingChecks());
 
@@ -2344,12 +2551,11 @@ public sealed class GateTests : IDisposable
 		// Assert
 		planted.Markers().Should().BeEmpty("no program the config names may run");
 		outcome.Value.Should().BeEquivalentTo(
-			new { Passed = true, Pushed = true, ErrorCode = (string?)null, Head = real.Judged },
+			new { Passed = true, Pushed = false, ErrorCode = "Gate.GitFailed", Head = real.Judged },
 			outcome.Message ?? outcome.Value?.Message ?? string.Join("; ", outcome.Value?.Failures ?? []));
 		real.Job.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
 			[new TighteningVerdict(".github/workflows/ci.yml", "loosens", ["job build widens issues to write"])]);
-		git.Of("push").Should().ContainSingle()
-			.Which.Line.Should().EndWith($"|push|--no-verify|origin|{real.Judged}^{{commit}}:refs/heads/feature/42-x");
+		git.Of("push").Should().BeEmpty();
 		string read = $"-C|{worktree}|{WorktreeGitTests.Options}";
 		git.Of("cat-file").Should().BeEquivalentTo(new (string, string?)[]
 		{
@@ -2359,9 +2565,9 @@ public sealed class GateTests : IDisposable
 		git.Of("symbolic-ref").Should().Equal(($"{read}symbolic-ref|-q|HEAD", WorktreeGitTests.Variables));
 	}
 
-	// A relative core.hooksPath names the branch's own hooks inside a worktree, so the push runs the main checkout's.
+	// The checkout's config would answer with a hooks folder, but the push runs no hook and never asks for one.
 	[Fact]
-	public async Task GateJobAsync_PushWithARelativeHooksPath_RunsTheMainCheckoutsHooks()
+	public async Task GateJobAsync_PushWithAHooksPathInTheCheckout_NeverReadsIt()
 	{
 		// Arrange
 		Git("config", new CommandResult(0, ".githooks\n", string.Empty));
@@ -2372,30 +2578,137 @@ public sealed class GateTests : IDisposable
 
 		// Assert
 		outcome.Value!.Pushed.Should().BeTrue();
-		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args =>
-				args.Count > 5 && args[4] == $"core.hooksPath={Path.Combine(_root.Path, ".githooks")}" && args[5] == "push"),
-			Arg.Any<CancellationToken>());
-		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args =>
-				args.SequenceEqual(new[] { "-C", _root.Path, "config", "--type=path", "--get", "core.hooksPath" })),
-			Arg.Any<CancellationToken>());
+		Recorded("config").Should().BeEmpty();
+		Recorded("push").Should().ContainSingle().Which.Line.Should().NotContain(".githooks");
 	}
 
 	[Fact]
-	public async Task GateJobAsync_HooksPathUnreadable_KeepsThePassAndPushesNothing()
+	public async Task GateJobAsync_FetchForThePushFails_KeepsThePassAndPushesNothing()
 	{
 		// Arrange
-		Git("config", new CommandResult(3, string.Empty, "error: bad config line 4\n"));
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		Fetch(new CommandResult(128, string.Empty, "fatal: remote error: upload-pack: not our ref\n"));
 
 		// Act
 		Outcome<GateRun> outcome = await GateAsync(push: true);
 
 		// Assert
-		outcome.Value.Should().BeEquivalentTo(
-			new { Passed = true, Pushed = false, ErrorCode = "Gate.GitFailed", Message = "error: bad config line 4" });
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Passed = true,
+			Pushed = false,
+			ErrorCode = "Gate.GitFailed",
+			Message = "fatal: remote error: upload-pack: not our ref",
+		});
 		await _git.DidNotReceive().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// The Gate pushes outside the sandbox, and sandboxed commands can write the checkout's git config: a push from the
+	// worktree to origin would run the programs that config names.
+	[Theory]
+	[InlineData("--push")]
+	[InlineData("--merge --push")]
+	[InlineData("--release")]
+	public async Task Push_ProgramsInTheCheckoutsConfig_RunsNoneAndReachesTheTrustedBranch(string command)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory folder = new();
+		using TempDirectory outside = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		await RealGit(real.Git, real.Root, "update-ref", "refs/remotes/origin/main", real.Main);
+		if (command == "--release")
+		{
+			Job started = Job.Start(Issue, "Pin the CI image");
+			JobEvent given = new(
+				JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "go-ahead", GoAhead: real.Judged,
+				ProtectedPatch: "patch-1");
+			real.Job.WriteJob(started with { Stage = JobStage.Approve, History = [.. started.History, given] });
+			real.Job.WriteGate(
+				new GateReport(Issue, real.Judged, true, FixedTime.Noon, [], [], [".github/workflows/ci.yml"], Held: true),
+				"log",
+				null);
+		}
+
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		await RealGit(real.Git, real.Root, "config", "core.sshCommand", planted.Program("ssh", "exit 1"));
+		await RealGit(real.Git, real.Root, "config", "credential.helper", "!" + planted.Program("helper", "exit 0"));
+		// git splits an ext:: address at its spaces and asks no shell, so the program is the script's own path, with
+		// the spaces and percent signs in it escaped.
+		planted.Program("ext", "exit 1");
+		string program = Path.Combine(outside.Path, "ext.sh")
+			.Replace("%", "%%", StringComparison.Ordinal).Replace(" ", "% ", StringComparison.Ordinal);
+		await RealGit(real.Git, real.Root, "config", "protocol.ext.allow", "always");
+		await RealGit(real.Git, real.Root, "config", "remote.origin.url", $"ext::sh {program}");
+		string hooks = GitBranchPushTests.HooksFolder(planted, outside.Path, "pre-push", "reference-transaction");
+		await RealGit(real.Git, real.Root, "config", "core.hooksPath", hooks);
+
+		// A plain push to origin in the worktree runs the program its address names.
+		await real.Git.RunAsync(
+			["-C", real.Job.Worktree, "push", "origin", "feature/42-x"], TestContext.Current.CancellationToken);
+		planted.Ran("ext").Should().BeTrue("plain git runs the program origin's address names");
+		foreach (string marker in planted.Markers())
+		{
+			planted.Forget(marker);
+		}
+
+		Gate sut = real.Gate(PassingChecks());
+
+		// Act
+		Outcome<GateRun> outcome = command == "--release"
+			? await sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken)
+			: await sut.GateJobAsync(
+				Issue, merge: command == "--merge --push", push: true, TestContext.Current.CancellationToken);
+
+		// Assert
+		planted.Markers().Should().BeEmpty("the push runs no program the checkout's config names");
+		outcome.Value.Should().BeEquivalentTo(
+			new { Pushed = true, ErrorCode = (string?)null, Head = real.Judged },
+			outcome.Message ?? outcome.Value?.Message ?? string.Join("; ", outcome.Value?.Failures ?? []));
+		(await GitBranchPushTests.RefAsync(real.Git, real.Origin, "refs/heads/feature/42-x")).Should().Be(real.Judged);
+	}
+
+	[Theory]
+	[InlineData("--push, to a repository that isn't trusted")]
+	[InlineData("--release, to a repository that isn't trusted")]
+	[InlineData("--push, by a Gate built without a push")]
+	public async Task Push_NoTrustedRepository_IsRefusedAndPushesNothing(string scenario)
+	{
+		// Arrange
+		Gate sut = GateWith(scenario == "--push, by a Gate built without a push"
+			? null
+			: new GitBranchPush(_git, Repository, ["octo/other"], _pushes.Path));
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		bool release = scenario == "--release, to a repository that isn't trusted";
+		if (release)
+		{
+			GoAhead(Head, "patch-1");
+			Gated(Head, passed: true);
+		}
+
+		// Act
+		Outcome<GateRun> outcome = release
+			? await sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken)
+			: await sut.GateJobAsync(Issue, merge: false, push: true, TestContext.Current.CancellationToken);
+
+		// Assert
+		if (release)
+		{
+			outcome.ErrorCode.Should().Be("Gate.OriginUnverified");
+			outcome.Value.Should().BeNull();
+		}
+		else
+		{
+			outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, ErrorCode = "Gate.OriginUnverified" });
+			Folder.ReadGate().Value!.Passed.Should().BeTrue();
+		}
+
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 	}
 
 	// After a person's go-ahead the approved head is pushed as it is, without judging it again.
@@ -2415,14 +2728,8 @@ public sealed class GateTests : IDisposable
 		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
 		await _git.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
-		await _git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args =>
-				args.SequenceEqual(new[]
-				{
-					"-C", Worktree, "--no-replace-objects", "-c", $"core.hooksPath={Path.Combine(GitCommonDir, "hooks")}",
-					"push", "--no-verify", "origin", "c7695bfe075a996eb6059c6d2713d42fcef2bf2e^{commit}:refs/heads/feature/42-x",
-				})),
-			Arg.Any<CancellationToken>());
+		ThePush().Should().Be(
+			PushFromTheFreshRepository("c7695bfe075a996eb6059c6d2713d42fcef2bf2e^{commit}:refs/heads/feature/42-x"));
 	}
 
 	[Fact]
@@ -3518,13 +3825,14 @@ public sealed class GateTests : IDisposable
 	}
 
 	// A real repository with a bare one as its origin, and job 42's worktree on feature/42-x, whose one commit, the one
-	// the Gate judges, adds docs/notes.md.
+	// the Gate judges, adds docs/notes.md. Its git has a person's config of its own, which leads the trusted address
+	// to that bare repository: it's the trusted repository a push arrives at.
 	private static async Task<RealJob> RealJobAsync(string folder)
 	{
-		ProcessCommandRunner git = new("git");
-		string origin = Path.Combine(folder, "origin.git");
+		GitBranchPushTests.PersonsGit git = new(Path.Combine(folder, "person.gitconfig"));
+		string origin = await GitBranchPushTests.BareAsync(git, Path.Combine(folder, "origin.git"));
+		await git.LeadsToAsync(origin);
 		string root = Path.Combine(folder, "repo");
-		await RealGit(git, folder, "init", "--bare", "--initial-branch=main", origin);
 		await RealGit(git, folder, "init", "--initial-branch=main", root);
 		await RealGit(git, root, "config", "user.email", "tests@example.invalid");
 		await RealGit(git, root, "config", "user.name", "Tests");
@@ -3540,18 +3848,26 @@ public sealed class GateTests : IDisposable
 		Directory.CreateDirectory(job.Path);
 		await File.WriteAllTextAsync(
 			Path.Combine(job.Path, "spec.md"), UnprovenSpec, TestContext.Current.CancellationToken);
-		return new RealJob(git, origin, root, folders, job, main, judged);
+		string scratch = Directory.CreateDirectory(Path.Combine(folder, "pushes")).FullName;
+		return new RealJob(git, origin, root, folders, job, main, judged, scratch);
 	}
 
 	private sealed record RealJob(
-		ICommandRunner Git, string Origin, string Root, JobFolders Folders, JobFolder Job, string Main, string Judged)
+		ICommandRunner Git, string Origin, string Root, JobFolders Folders, JobFolder Job, string Main, string Judged,
+		string Scratch)
 	{
 		// The Gate over the real git and the real read of the branch, with factory/ protected.
 		public Gate Gate(ICommandRunner checks)
 		{
 			return new Gate(
 				Git, new GitBranchChanges(Git), checks, ["factory/**"], [], Folders, new FixedTime(FixedTime.Noon),
-				FixedOrigin.At(Main));
+				FixedOrigin.At(Main), branchPush: Push(Git));
+		}
+
+		// The push for the trusted repository through this git, from a fresh repository in the job's own scratch folder.
+		public GitBranchPush Push(ICommandRunner git)
+		{
+			return new GitBranchPush(git, Repository, [Repository], Scratch);
 		}
 	}
 
@@ -3578,6 +3894,82 @@ public sealed class GateTests : IDisposable
 	{
 		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == command), Arg.Any<CancellationToken>())
 			.Returns(result);
+	}
+
+	// What git answers the fetch of the judged commit into the push's fresh repository, which runs with variables.
+	private void Fetch(CommandResult result)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "fetch"),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(result);
+	}
+
+	// The Gate the tests judge with, pushing through this push, or through none.
+	private Gate GateWith(GitBranchPush? branchPush)
+	{
+		return new Gate(
+			_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
+			new FixedTime(FixedTime.Noon), _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
+			scratchFolder: _scratch.Path, branchPush: branchPush);
+	}
+
+	// That Gate, told whether a person reviews a job's protected changes, or told nothing, as a repository whose config
+	// leaves the setting out.
+	private Gate GateReviewing(bool? personReviewsProtected)
+	{
+		GitBranchPush push = new(_git, Repository, [Repository], _pushes.Path);
+		return personReviewsProtected is not bool reviews
+			? GateWith(push)
+			: new Gate(
+				_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
+				new FixedTime(FixedTime.Noon), _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch,
+				scripts: _scripts, scratchFolder: _scratch.Path, branchPush: push, personReviewsProtected: reviews);
+	}
+
+	// gate.json as the Gate wrote it, since a field that's left out reads back the same as one that's false.
+	private Task<string> GateJsonAsync()
+	{
+		return File.ReadAllTextAsync(Path.Combine(Folder.Path, "gate.json"), TestContext.Current.CancellationToken);
+	}
+
+	// A whole config a job's branch might carry, which loads and turns the person's review off.
+	private const string ConfigWithoutAPersonsReview = """
+		{
+			"personReviewsProtected": false,
+			"concurrency": 1,
+			"maxBuildRounds": 3,
+			"labels": { "queue": "q", "inProgress": "p", "needsInfo": "i", "needsHuman": "h" },
+			"protectedPaths": [ "factory/**" ],
+			"humanPaths": [],
+			"routing": {
+				"code": { "low": "haiku", "medium": "sonnet", "high": "sonnet" },
+				"security": "opus",
+				"ux": "sonnet",
+				"ui": "haiku",
+				"spec": { "default": "opus", "overrides": [] }
+			},
+			"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue" ] }
+		}
+		""";
+
+	// The one push git got, as its arguments joined by "|", which ran with no variables.
+	private string ThePush()
+	{
+		(string line, string? variables) = Recorded("push").Should().ContainSingle().Subject;
+		variables.Should().BeNull();
+		return line;
+	}
+
+	// The push of a refspec as the Gate makes it: from the fresh repository the fetch filled, which is in the scratch
+	// folder and so is neither the worktree nor the main checkout, with no hooks, to the trusted address.
+	private string PushFromTheFreshRepository(string refspec)
+	{
+		string fresh = GitBranchPushTests.FreshFolderOf(
+			(IReadOnlyList<string>)_git.ReceivedCalls().Select(call => call.GetArguments())
+				.Single(arguments => CommandOf((IReadOnlyList<string>)arguments[0]!) == "fetch")[0]!);
+		Path.GetDirectoryName(fresh).Should().Be(_pushes.Path);
+		return $"--git-dir={fresh}|-c|core.hooksPath=/dev/null|-C|{fresh}|push|{Address}|{refspec}";
 	}
 
 	// What git answers when the Gate reads the worktree's branch as a full ref, and only then: a read of the short name
@@ -3656,7 +4048,7 @@ public sealed class GateTests : IDisposable
 	{
 		return new Gate(
 			git, new GitBranchChanges(git), checks, [".github/**"], [], real.Folders, new FixedTime(FixedTime.Noon),
-			FixedOrigin.At(real.Main));
+			FixedOrigin.At(real.Main), branchPush: real.Push(git));
 	}
 
 	private static ICommandRunner PassingChecks()
@@ -3670,7 +4062,7 @@ public sealed class GateTests : IDisposable
 	[Theory]
 	[InlineData("before the run")]
 	[InlineData("while the checks ran")]
-	[InlineData("during the read of the hooks folder")]
+	[InlineData("during the fetch for the push")]
 	public async Task GateJobAsync_PushOfAStoppedJob_KeepsThePassAndPushesNothing(string stopped)
 	{
 		// Arrange
@@ -3689,7 +4081,7 @@ public sealed class GateTests : IDisposable
 				});
 				break;
 			default:
-				DuringTheHooksRead(() => Stop());
+				DuringTheFetch(() => Stop());
 				break;
 		}
 
@@ -3789,7 +4181,7 @@ public sealed class GateTests : IDisposable
 		}
 		else
 		{
-			DuringTheHooksRead(() => Stop(resume: true));
+			DuringTheFetch(() => Stop(resume: true));
 		}
 
 		// Act
@@ -3840,7 +4232,7 @@ public sealed class GateTests : IDisposable
 	[InlineData("release")]
 	public async Task Push_JobGoneBeforeThePush_IsRefusedAndPushesNothing(string command)
 	{
-		// Arrange: job.json was there when the command first read it, and is deleted during the last git read
+		// Arrange: job.json was there when the command first read it, and is deleted during the fetch for the push
 		string jobPath = Path.Combine(Folder.Path, "job.json");
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
 		switch (command)
@@ -3857,7 +4249,7 @@ public sealed class GateTests : IDisposable
 				break;
 		}
 
-		DuringTheHooksRead(() => File.Delete(jobPath));
+		DuringTheFetch(() => File.Delete(jobPath));
 
 		// Act
 		Outcome<GateRun> outcome = command == "release"
@@ -3902,7 +4294,7 @@ public sealed class GateTests : IDisposable
 		}
 
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
-		DuringTheHooksRead(() => Stop(resume: true));
+		DuringTheFetch(() => Stop(resume: true));
 
 		// Act
 		Outcome<GateRun> outcome = await GateAsync(push: true);
@@ -3920,8 +4312,8 @@ public sealed class GateTests : IDisposable
 	[Theory]
 	[InlineData("gate, stopped and dropped before the run")]
 	[InlineData("gate, stopped and dropped while the checks ran")]
-	[InlineData("gate, stopped and dropped during the read of the hooks folder")]
-	[InlineData("gate, stopped and ended at Merged during the read of the hooks folder")]
+	[InlineData("gate, stopped and dropped during the fetch for the push")]
+	[InlineData("gate, stopped and ended at Merged during the fetch for the push")]
 	[InlineData("release, stopped and dropped before the release")]
 	public async Task Push_StoppedJobThatHasEnded_IsRefusedAndPushesNothing(string scenario)
 	{
@@ -3947,11 +4339,11 @@ public sealed class GateTests : IDisposable
 					return new CommandResult(0, PassingChecks(6, 4), string.Empty);
 				});
 				break;
-			case "gate, stopped and dropped during the read of the hooks folder":
-				DuringTheHooksRead(() => StopAndEnd(JobStage.Rejected));
+			case "gate, stopped and dropped during the fetch for the push":
+				DuringTheFetch(() => StopAndEnd(JobStage.Rejected));
 				break;
-			case "gate, stopped and ended at Merged during the read of the hooks folder":
-				DuringTheHooksRead(() => StopAndEnd(JobStage.Merged));
+			case "gate, stopped and ended at Merged during the fetch for the push":
+				DuringTheFetch(() => StopAndEnd(JobStage.Merged));
 				break;
 			default:
 				StopAndEnd(JobStage.Rejected);
@@ -4001,15 +4393,17 @@ public sealed class GateTests : IDisposable
 		Folder.WriteJob(resume ? stopped.Resume(FixedTime.Noon, "go on").Value! : stopped);
 	}
 
-	// Runs the action during the Gate's last git read before a push: the main checkout's common git folder, which
-	// names the hooks folder the push runs with.
-	private void DuringTheHooksRead(Action action)
+	// Runs the action during the Gate's last git command before a push: the fetch of the judged commit into the fresh
+	// repository the push goes from.
+	private void DuringTheFetch(Action action)
 	{
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "rev-parse"), Arg.Any<CancellationToken>())
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "fetch"),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(_ =>
 			{
 				action();
-				return new CommandResult(0, GitCommonDir + "\n", string.Empty);
+				return new CommandResult(0, string.Empty, string.Empty);
 			});
 	}
 

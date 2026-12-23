@@ -23,15 +23,17 @@ namespace Workshop.Gates;
 ///   Gates a job (factory/docs/workshop.md, "Gate"): reads what intake said about it and <c>main</c>'s test count, judges
 ///   its commits, writes the report to its folder, and pushes its branch only after a pass.
 /// </summary>
-/// <param name="git">Runs <c>git</c> for the baseline and the push.</param>
+/// <param name="git">Runs <c>git</c> for the baseline and the read of the branch a push goes to.</param>
 /// <param name="branches">Reads what a job's branch changed, which every rule judges.</param>
 /// <param name="checks">Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to.</param>
 /// <param name="protectedPaths">
 ///   The patterns a Workshop job may change only in the files intake's <c>protectedFiles</c> names, and only with a
-///   person's go-ahead before the push.
+///   person's go-ahead before the push, unless <paramref name="personReviewsProtected" /> is <see langword="false" />.
 /// </param>
 /// <param name="humanPaths">
-///   The patterns whose change a person decides on, which the report lists without failing the job.
+///   The patterns whose change a person decides on, or the reviewers and the approver when
+///   <paramref name="personReviewsProtected" /> is <see langword="false" />, which the report lists without failing the
+///   job.
 /// </param>
 /// <param name="folders">Where the jobs and <c>main</c>'s test count are kept.</param>
 /// <param name="time">The clock for the report.</param>
@@ -62,6 +64,16 @@ namespace Workshop.Gates;
 ///   The build files above the repository a person keeps on purpose (<see cref="TrustedBuildFiles" />), which a job's
 ///   build may read; none when left out.
 /// </param>
+/// <param name="branchPush">
+///   Pushes a judged commit to the job's branch in the configured repository, when the person trusts it
+///   (<see cref="GitBranchPush" />); with none, every push is refused with <c>Gate.OriginUnverified</c>.
+/// </param>
+/// <param name="personReviewsProtected">
+///   Whether a person reviews a Workshop job's protected changes before the push, as the main checkout's
+///   <c>factory/config.json</c> says, never the job's own; <see langword="true" /> when left out. With
+///   <see langword="false" />, a passing push isn't held and rests on no go-ahead, and the report says that no person
+///   reviews (<see cref="GateReport.NoPersonReview" />). A protected file intake didn't name fails the job either way.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -77,7 +89,9 @@ public sealed partial class Gate(
 	IProtectedPatch? protectedPatch = null,
 	ICommandRunner? scripts = null,
 	string? scratchFolder = null,
-	IReadOnlyList<string>? trustedBuildFiles = null)
+	IReadOnlyList<string>? trustedBuildFiles = null,
+	GitBranchPush? branchPush = null,
+	bool personReviewsProtected = true)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
@@ -96,8 +110,9 @@ public sealed partial class Gate(
 	/// <param name="issue">The job's issue number.</param>
 	/// <param name="merge">Whether to run the slow tier too (<c>checks.sh --merge</c>), as before a merge.</param>
 	/// <param name="push">
-	///   Whether to push the judged commit to the job's own branch on <c>origin</c> once it passes. A worktree on any
-	///   other branch, or on none, keeps the pass and pushes nothing: the run's error is <c>Gate.NotJobBranch</c>.
+	///   Whether to push the judged commit to the job's own branch in the trusted repository once it passes
+	///   (<see cref="GitBranchPush" />). A worktree on any other branch, or on none, keeps the pass and pushes nothing:
+	///   the run's error is <c>Gate.NotJobBranch</c>.
 	/// </param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
@@ -106,9 +121,11 @@ public sealed partial class Gate(
 	///   or <c>Gate.OriginUnverified</c> when the local <c>origin/main</c> isn't GitHub's <c>main</c> or couldn't be
 	///   checked against it; <c>Gate.BuildFileAbove</c> when a build in the worktree would read a file above it that no
 	///   diff shows, before the checks or after them. A run that passed and pushed nothing carries why as its own
-	///   error: <c>Gate.Stopped</c> when a person stopped the job, dropped or ended since included, or stopped and
-	///   resumed it under a push that rests on a go-ahead; <c>JobFile.Unreadable</c> when <c>job.json</c> can't be
-	///   read right before the push; and <c>Job.NotFound</c> when it was there at the first read and is gone by then.
+	///   error: <c>Gate.OriginUnverified</c> when no repository is trusted for the push; <c>Gate.GitFailed</c> when the
+	///   judged commit can't be fetched for it; <c>Gate.PushFailed</c> when git refuses it; <c>Gate.Stopped</c> when a
+	///   person stopped the job, dropped or ended since included, or stopped and resumed it under a push that rests on
+	///   a go-ahead; <c>JobFile.Unreadable</c> when <c>job.json</c> can't be read right before the push; and
+	///   <c>Job.NotFound</c> when it was there at the first read and is gone by then.
 	/// </returns>
 	public async Task<Outcome<GateRun>> GateJobAsync(int issue, bool merge, bool push, CancellationToken cancellationToken)
 	{
@@ -149,21 +166,26 @@ public sealed partial class Gate(
 
 		// A Workshop job's protected changes are pushed only once a person has seen them: CI runs the branch's own
 		// workflows with the repository's secrets. A go-ahead whose protected changes still match lets the push go on.
-		bool held = push && result.Passed && !manual && result.ProtectedChanged.Count > 0
+		// A repository whose config says no person reviews them holds nothing.
+		bool needsPersonReview = personReviewsProtected && !manual && result.ProtectedChanged.Count > 0;
+		bool held = push && result.Passed && needsPersonReview
 			&& !await GoAheadCoversAsync(folder, result.Main, result.Head, protectedFiles, cancellationToken)
 				.ConfigureAwait(false);
+		// It's said of every passing Workshop job there, pushed or not and whatever it changed, so /workshop and the
+		// approver skip a stop for a path only on the Gate's word. A manual job's person still decides its merge.
+		bool noPersonReview = result.Passed && !manual && !personReviewsProtected;
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
 				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held, result.Main, merge, intakeId,
-				result.ChecksFrom, result.Tightening ?? []),
+				result.ChecksFrom, result.Tightening ?? [], noPersonReview),
 			result.Log,
 			folder.ReadChecksSummary());
 		GateRun run = new(
 			issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null, held,
 			result.ChecksFrom);
-		// A push of a Workshop job's protected changes that isn't held got through on the person's go-ahead.
+		// A push of protected changes a person reviews, when it isn't held, got through on the person's go-ahead.
 		PushedJob pushing = new(
-			folder, read?.Stops?.Count ?? 0, OnGoAhead: !manual && result.ProtectedChanged.Count > 0,
+			folder, read?.Stops?.Count ?? 0, OnGoAhead: needsPersonReview,
 			WasThere: first.ErrorCode != "Job.NotFound");
 		return held
 			? Outcome<GateRun>.Ok(run)
@@ -209,7 +231,8 @@ public sealed partial class Gate(
 	/// <summary>
 	///   Pushes a held job once a person gave it the go-ahead, as it is and without judging it again: the commit the Gate
 	///   passed, the person saw and the go-ahead names must be the worktree's head, with nothing uncommitted. That commit
-	///   is pushed by its id to the job's own branch, whatever the worktree's head is by then.
+	///   is pushed by its id to the job's own branch in the trusted repository (<see cref="GitBranchPush" />), whatever
+	///   the worktree's head is by then.
 	/// </summary>
 	/// <param name="issue">The job's issue number.</param>
 	/// <param name="cancellationToken">Stops the push.</param>
@@ -220,7 +243,8 @@ public sealed partial class Gate(
 	///   <c>Gate.NoGoAhead</c> when no go-ahead on protected changes holds;
 	///   <c>Gate.NotPassed</c> when <c>gate.json</c> didn't pass that head; <c>Gate.HeadMoved</c> when the worktree
 	///   isn't clean at it; <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
-	///   (<c>feature/&lt;issue&gt;-*</c> or <c>fix/&lt;issue&gt;-*</c>); <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
+	///   (<c>feature/&lt;issue&gt;-*</c> or <c>fix/&lt;issue&gt;-*</c>); <c>Gate.OriginUnverified</c> when no
+	///   repository is trusted for the push; <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
 	/// </returns>
 	public async Task<Outcome<GateRun>> ReleaseAsync(int issue, CancellationToken cancellationToken)
 	{
@@ -437,10 +461,11 @@ public sealed partial class Gate(
 
 		// The two streams can't be interleaved after the fact, so the errors follow under their own heading.
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
-		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve.
+		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve
+		// where a person reviews such changes.
 		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanPaths, changed.Select(file => file.Path));
 		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], changed.Select(file => file.Path));
-		// Advisory, for the person who reads the protected changes: no verdict changes a failure, the hold or the push.
+		// Advisory, for whoever reads the protected changes: no verdict changes a failure, the hold or the push.
 		IReadOnlyList<TighteningVerdict> tightening = await JudgeTighteningAsync(
 			worktree, branch, protectedChanged, cancellationToken).ConfigureAwait(false);
 		return Outcome<GateResult>.Ok(new GateResult(
@@ -937,18 +962,17 @@ public sealed partial class Gate(
 		return current.Value is string patch && patch.Length > 0 && patch == approved;
 	}
 
-	// Call it only after the gate passed at that head. The gate has just run the main checkout's checks.sh on that
-	// commit, so the pre-push hook would only run them again. It also refuses a push when any branch moved during its
-	// run, which another job's builder committing does. Git still runs other hooks on a push, so it runs the main
-	// checkout's: a relative core.hooksPath would otherwise name the branch's own hooks in its worktree. The push names
-	// the judged commit by its id, never HEAD, which a process a job's commands left running, or a test during the
-	// checks, can move after it was judged. git takes a bare id as a ref's name before it reads it as an object's, so
-	// the source is <id>^{commit}, which no ref can be named, and --no-replace-objects keeps a replace ref from giving
-	// another object for the id. It goes to the full ref of the job's own branch, so the worktree's branch only names
-	// where it goes, and a worktree on any other branch, or on none, pushes nothing. A stopped job pushes nothing
-	// either: its job.json is read after the last git read, right before the push, which is refused with Gate.Stopped
-	// for a stop, the job dropped or ended since or not, JobFile.Unreadable for a file that can't be read and
-	// Job.NotFound for one gone since the first read.
+	// Call it only after the gate passed at that head. The push never runs in the worktree or the checkout, whose git
+	// config sandboxed commands can write: GitBranchPush fetches the judged commit into a fresh repository of its own
+	// and pushes from there to the configured repository's address on GitHub, when the person trusts it, with no
+	// hooks. A Gate built without one, or a repository that isn't trusted, pushes nothing (Gate.OriginUnverified), and
+	// neither does a commit that can't be fetched (Gate.GitFailed). The push names the judged commit by its id, never
+	// HEAD, which a process a job's commands left running, or a test during the checks, can move after it was judged.
+	// It goes to the full ref of the job's own branch, so the worktree's branch only names where it goes, and a
+	// worktree on any other branch, or on none, pushes nothing. A stopped job pushes nothing either: its job.json is
+	// read after the fetch, the last git command before the push, which is refused with Gate.Stopped for a stop, the
+	// job dropped or ended since or not, JobFile.Unreadable for a file that can't be read and Job.NotFound for one
+	// gone since the first read.
 	private async Task<Outcome<bool>> PushAsync(
 		PushedJob job, int issue, string head, CancellationToken cancellationToken)
 	{
@@ -968,24 +992,20 @@ public sealed partial class Gate(
 					$"{worktree} is on {branch}, not a branch of job {issue} (feature/{issue}-* or fix/{issue}-*)."));
 		}
 
-		Outcome<string> hooks = await ReadHooksFolderAsync(cancellationToken).ConfigureAwait(false);
-		if (hooks.Value is not string hooksFolder)
+		if (branchPush is null)
 		{
-			return Outcome<bool>.Fail(hooks.ErrorCode ?? "Gate.GitFailed", hooks.Message ?? string.Empty);
+			return Outcome<bool>.Fail(
+				"Gate.OriginUnverified",
+				"This gate was given no push to a trusted repository, so nothing is pushed. Run factory/bin/gate.cs, which "
+				+ "pushes to the repository factory/config.json names.");
 		}
 
-		if (ReadStop(job, issue) is (string code, string message))
-		{
-			return Outcome<bool>.Fail(code, message);
-		}
-
-		CommandResult push = await git.RunAsync(
-			[
-				"-C", worktree, "--no-replace-objects", "-c", $"core.hooksPath={hooksFolder}", "push", "--no-verify",
-				"origin", $"{head}^{{commit}}:refs/heads/{branch}",
-			],
+		return await branchPush.PushAsync(
+			worktree, head, branch,
+			() => ReadStop(job, issue) is (string code, string message)
+				? Outcome<bool>.Fail(code, message)
+				: Outcome<bool>.Ok(true),
 			cancellationToken).ConfigureAwait(false);
-		return push.ExitCode == 0 ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("Gate.PushFailed", push.Error.Trim());
 	}
 
 	// Why the job may not be pushed now, read from job.json as it is at this moment: its last stop was never resumed,
@@ -1055,33 +1075,6 @@ public sealed partial class Gate(
 		string number = issue.ToString(CultureInfo.InvariantCulture);
 		return branch.StartsWith($"feature/{number}-", StringComparison.Ordinal)
 			|| branch.StartsWith($"fix/{number}-", StringComparison.Ordinal);
-	}
-
-	// The main checkout's hooks folder as an absolute path: its core.hooksPath read from the checkout's root, or git's
-	// own hooks folder when it sets none.
-	private async Task<Outcome<string>> ReadHooksFolderAsync(CancellationToken cancellationToken)
-	{
-		string root = folders.RepositoryRoot;
-		// --type=path expands a leading ~, as git does for the setting itself.
-		CommandResult configured = await GitAsync(
-			root, ["config", "--type=path", "--get", "core.hooksPath"], cancellationToken).ConfigureAwait(false);
-		string value = configured.Output.Trim();
-		if (configured.ExitCode == 0 && value.Length > 0)
-		{
-			return Outcome<string>.Ok(Path.GetFullPath(value, root));
-		}
-
-		// git config exits 1 for a key that isn't set; anything else is an error.
-		if (configured.ExitCode is not (0 or 1))
-		{
-			return Outcome<string>.Fail("Gate.GitFailed", configured.Error.Trim());
-		}
-
-		CommandResult common = await GitAsync(
-			root, ["rev-parse", "--path-format=absolute", "--git-common-dir"], cancellationToken).ConfigureAwait(false);
-		return common.ExitCode == 0 && common.Output.Trim().Length > 0
-			? Outcome<string>.Ok(Path.Combine(common.Output.Trim(), "hooks"))
-			: Outcome<string>.Fail("Gate.GitFailed", common.Error.Trim());
 	}
 
 	// Microsoft.Testing.Platform ends each test project's run with a summary holding "total: <n>".

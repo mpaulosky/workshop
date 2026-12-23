@@ -105,8 +105,8 @@ The shared settings also tell auto mode what you trust (`autoMode`): the GitHub 
 request with auto-merge armed, each only in the Workshop and the repositories in `ci.yml`'s `target` matrix, whose
 `main` ruleset gates the merge. Each list keeps `"$defaults"`, since a list without it replaces Anthropic's rules. A
 merge that skips the ruleset, a change to a ruleset, copying code between repositories, and auto-merge for a pull
-request that changes what runs outside the sandbox or decides what passes (the paths `CLAUDE.md` lists, which no
-review gates), or a push of such a change to an armed one, stay things auto mode asks about. Add a
+request that changes what runs outside the sandbox or decides what passes (the paths `personal/settings.json` lists,
+which no review gates), or a push of such a change to an armed one, stay things auto mode asks about. Add a
 repository to both lists when the Workshop is applied to it.
 
 The plugin comes from this repository's marketplace at the release `personal/settings.json` pins, never from `main`,
@@ -127,10 +127,12 @@ and almost every change here touches the Gate, the agents or the Checks, which `
 
 - An issue is labelled `workshop` with the open release milestone whether or not it names a protected path, and
   `/workshop run` here carries it to a merged pull request like any app's.
-- When the job changes a protected path, the Workshop builds it, but the Gate holds its push (`HELD`): a person reads
-  the held change and gives the go-ahead before it's pushed and merged. A change to the hooks, the settings, the
-  workflows, `personal/` or `factory/checks.sh` (`humanPaths`) also stops at Approve for a person, after CI and the
-  reviews.
+- When the job changes a protected path, the Workshop builds it and, once the Gate passes, pushes it: this
+  repository's `factory/config.json` sets `personReviewsProtected` to `false`, so no person reads the change before
+  the push. The reviewers, always with the security reviewer, and the approver judge it, and CI and the `main` ruleset
+  gate the merge. A change to the hooks, the settings, the workflows, `personal/` or `factory/checks.sh`
+  (`humanPaths`) doesn't stop at Approve for a person either. The issue still has to name each protected file, and a
+  manual Job still merges only on a person's go-ahead.
 - `manual-run` is for work a person chooses to write by hand, on a branch as below or with `/workshop manual <n>`.
 
 The Gate needs `mpaulosky/workshop` in the person's `WORKSHOP_TRUSTED_REPOSITORIES`, and a baseline test count recorded

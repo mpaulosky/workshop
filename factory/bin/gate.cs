@@ -59,6 +59,13 @@ Gate gate = new(
 	settings?.UiPathRules,
 	OwnedFiles.ForRepository(root?.FullName),
 	new GitProtectedPatch(git),
-	trustedBuildFiles: TrustedBuildFiles.Parse(Environment.GetEnvironmentVariable(TrustedBuildFiles.Variable)));
+	trustedBuildFiles: TrustedBuildFiles.Parse(Environment.GetEnvironmentVariable(TrustedBuildFiles.Variable)),
+	// The push goes to the configured repository only when the person's environment vouches for it, as the origin
+	// check does: sandboxed commands can write the config, and the checkout's origin, but not that variable.
+	branchPush: new GitBranchPush(
+		git, settings?.Repository,
+		TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable))),
+	// Whether a person reviews a job's protected changes is this checkout's to say, never the job's worktree's.
+	personReviewsProtected: settings?.PersonReviewsProtected ?? true);
 return await new GateCli(gate, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

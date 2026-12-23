@@ -167,6 +167,7 @@ equals "code folders come from the solution" '["src/"]' "$(jq -c '.gate.codeFold
 equals "test folders come from the solution" '["tests/","testutils/"]' "$(jq -c '.gate.testFolders' "$config")"
 equals "a person fills humanPaths" '[]' "$(jq -c '.humanPaths' "$config")"
 equals "the queue skips manual-run issues" '["manual-run"]' "$(jq -c '.labels.exclusive' "$config")"
+seeded_names_review="$(jq 'has("personReviewsProtected")' "$config")"
 contains "the solution is protected" '"Demo.slnx"' "$(jq -c '.protectedPaths' "$config")"
 # Read each pattern whole: an unquoted $(jq ...) would expand it here, in whatever folder the test runs from.
 while IFS= read -r pattern; do
@@ -735,6 +736,10 @@ contains "follows a renamed queue label" "label create build-me --repo acme/Rena
 contains "follows a renamed needs-human label" "label create stuck --repo acme/Renamed" "$log"
 equals "doesn't create the default name of a renamed label" "" "$(grep -E '^label create workshop(:|\s)' "$work/gh.log" || true)"
 equals "adds the repository to a config that has none" "acme/Renamed" "$(jq -r '.repository' "$target/factory/config.json")"
+# Whether a person reviews protected changes is each repository's own decision, so an apply never writes it: neither
+# into the config it seeds nor into one it rewrites.
+equals "an apply adds no personReviewsProtected to a new or existing config" "false false" \
+	"$seeded_names_review $(jq 'has("personReviewsProtected")' "$target/factory/config.json")"
 jq --tab '.repository = "acme/Kept"' "$target/factory/config.json" >"$work/config" && mv "$work/config" "$target/factory/config.json"
 git -C "$target" add -A && git -C "$target" commit -q -m kept
 out="$(unset WORKSHOP_TRUSTED_REPOSITORIES && apply "$target")" || fail "applies with WORKSHOP_TRUSTED_REPOSITORIES unset:"$'\n'"$out"

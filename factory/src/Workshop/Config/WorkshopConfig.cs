@@ -20,10 +20,12 @@ namespace Workshop.Config;
 /// <param name="MaxBuildRounds">How many build rounds a job gets before a person is asked.</param>
 /// <param name="Labels">The issue labels.</param>
 /// <param name="ProtectedPaths">
-///   Globs of the paths a job changes only when intake names the file, and then only after a person's review.
+///   Globs of the paths a job changes only when intake names the file, and then only after a person's review, unless
+///   <paramref name="PersonReviewsProtected" /> is <see langword="false" />.
 /// </param>
 /// <param name="HumanPaths">
-///   Globs of the paths whose change a person decides on: a job that changes one is escalated at Approve.
+///   Globs of the paths whose change a person decides on: a job that changes one is escalated at Approve, unless
+///   <paramref name="PersonReviewsProtected" /> is <see langword="false" />, where the approver judges it.
 /// </param>
 /// <param name="Routing">Which model each reviewer, the spec-writer, the spec reviewer and the builder run on.</param>
 /// <param name="Browser">Each job's ports and the Palettes of its screenshots.</param>
@@ -43,6 +45,12 @@ namespace Workshop.Config;
 ///   How long a job may sit at Intake, Spec or Build before <c>job.cs list</c> marks it stalled; left out,
 ///   <see cref="StallSettings.Default" />.
 /// </param>
+/// <param name="PersonReviewsProtected">
+///   Whether a person reviews a Workshop job's protected and <c>humanPaths</c> changes: the Gate holds the push of the
+///   first for a go-ahead, and the second stop the job at Approve. Left out, it's <see langword="true" />. With
+///   <see langword="false" />, the reviewers and the approver judge them instead. A value that isn't <c>true</c> or
+///   <c>false</c> is refused.
+/// </param>
 public sealed record WorkshopConfig(
 	int Concurrency,
 	int MaxBuildRounds,
@@ -57,7 +65,8 @@ public sealed record WorkshopConfig(
 	CiSettings? Ci = null,
 	string? Repository = null,
 	QueueSettings? Queue = null,
-	StallSettings? Stall = null)
+	StallSettings? Stall = null,
+	bool PersonReviewsProtected = true)
 {
 	/// <summary>
 	///   The queue's settings: <see cref="Queue" />, or <see cref="QueueSettings.Default" /> when it's left out.

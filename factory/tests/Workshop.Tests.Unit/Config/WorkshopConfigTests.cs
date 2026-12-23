@@ -703,6 +703,50 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Message.Should().Contain("routing.specReview");
 	}
 
+	// A repository that never heard of the setting keeps the person's review of its protected changes.
+	[Theory]
+	[InlineData(null, true)]
+	[InlineData("true", true)]
+	[InlineData("false", false)]
+	public void Load_PersonReviewsProtectedSetOrLeftOut_GivesIt(string? setting, bool expected)
+	{
+		// Arrange
+		string path = Write(setting is null ? ValidJson : WithPersonReviewsProtected(setting));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.PersonReviewsProtected.Should().Be(expected);
+	}
+
+	// The setting lifts a person's review, so a value that only looks like one is refused, never guessed at.
+	[Theory]
+	[InlineData("\"false\"")]
+	[InlineData("0")]
+	[InlineData("null")]
+	[InlineData("[]")]
+	public void Load_PersonReviewsProtectedNotABoolean_FailsNamingIt(string setting)
+	{
+		// Arrange
+		string path = Write(WithPersonReviewsProtected(setting));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain("personReviewsProtected");
+		outcome.Value.Should().BeNull();
+	}
+
+	private static string WithPersonReviewsProtected(string setting)
+	{
+		return ValidJson.Replace(
+			"\"browser\":", $"\"personReviewsProtected\": {setting},\n\t\"browser\":", StringComparison.Ordinal);
+	}
+
 	private static string WithSpecReview(string specReview)
 	{
 		return ValidJson.Replace("\"spec\":", $"\"specReview\": {specReview},\n\t\t\"spec\":", StringComparison.Ordinal);

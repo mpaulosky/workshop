@@ -513,6 +513,15 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
 1. Save the diff: `git -C .worktrees/<n> diff origin/main...HEAD > factory/jobs/<n>/review.diff`. A held job is
    reviewed on this local diff alone, since what it holds isn't on GitHub, even when a pull request is open.
+   When `gate.json` has `"noPersonReview": true`, in a run without `--team` too, run
+   `git -C .worktrees/<n> rev-parse HEAD` first, as you save it: that is the head the reviewers saw. Save such a
+   job's diff to that id, never to the name `HEAD`, which a commit made between the two commands would move:
+   `git -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > factory/jobs/<n>/review.diff`.
+   Keep that head in your conversation, never in a file, which an agent can write, and replace it each time this
+   step saves `review.diff`.
+   A go-ahead the person gives in this session makes the `<head>` it's recorded at the kept head, until this step
+   next saves `review.diff`; never read such a head back from `job.json`. For a job whose `gate.json` doesn't have
+   the field, a run without `--team` keeps no head.
 2. Run `route.cs <n>` again: it reads `gate.json` now, and adds the security reviewer when the branch changed a
    protected path or touched a `humanPaths` file, so always on a held job, and the UX and UI reviewers when it touched
    a `uiPaths` file, whatever intake rated the job. Then read
@@ -593,22 +602,50 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    side, as `job.cs` does for a move's note, so the span can't be left open. Stop and ask the person
    ([Ask the person](#ask-the-person)): a go-ahead at `gate.json`'s `head`, changes, or a drop. When `gate.json` lists
    `humanPaths`, say that the go-ahead is also their word to merge the job once it's green, and name those files.
+   A job whose `gate.json` has `"noPersonReview": true` has no `held` and isn't escalated here for a protected or
+   `humanPaths` file: it goes on to step 9.
 9. Otherwise `job.cs move <n> approve`.
 
 ### 7. Approve and merge (stage Approve)
+
+A job whose `gate.json` has `"noPersonReview": true` merges only at the head its reviewers saw, which step 6.1 kept in
+this conversation. When this session holds no kept head for such a job, as after a restart, never take the worktree's
+present head for it: `job.cs move <n> escalated --note "no reviewed head in this run"`, before step 7.1 spawns the
+approver, and go on as step 3 does after its move.
 
 1. When the job was stopped earlier (`factory/jobs/<n>/job.json` has `stops`) and `job.cs go-ahead <n>` doesn't print
    `HOLDS`, its merge needs a new go-ahead since the stop: don't spawn the approver, and go to step 3 with the reason
    "needs a new go-ahead since the stop". `job.cs merge` would refuse it with `Job.NoGoAhead` whatever the approver
    said. A stop that wasn't saved counts as that stop too, by its ground rule, whatever `job.cs go-ahead <n>` prints:
    unless a go-ahead was recorded after it, go to step 3 the same way.
+   A go-ahead that a move back to Build ended (a note ending in `; go-ahead ended`, as
+   [A go-ahead that holds](#a-go-ahead-that-holds) says) stays ended, whatever `job.cs go-ahead <n>` prints: the job
+   goes on below as one with no go-ahead, never straight to step 4, so the approver answers.
    When the job had a go-ahead ([A go-ahead that holds](#a-go-ahead-that-holds)): `job.cs go-ahead <n>` refusing with
-   `Job.GoAheadLapsed` goes to step 3 with its message as the reason. When it prints `HOLDS`, apply the files rule:
-   when it ends the go-ahead, go to step 3 with its reason. Otherwise the person's word still stands: don't spawn the
+   `Job.GoAheadLapsed` goes to step 3 with its message as the reason: a review since the go-ahead that didn't pass or
+   can't be read, and protected changes or a GitHub `main` that can't be read or verified, whose message gives the
+   reason in parentheses. One refusal is the exception, and only when `gate.json` has `"noPersonReview": true`: the
+   message "the branch's protected changes aren't the ones the person approved", with no reason in parentheses after
+   it. No person reviews those changes then, so don't go to step 3 for it: the go-ahead has ended, and the job goes on
+   below as one with no go-ahead, so the approver answers, with no go-ahead sentence in its spawn prompt. Never take
+   it straight to step 4. With `noPersonReview` left out or `false`, that refusal goes to step 3 like every other.
+   When it prints `HOLDS`, apply the files rule:
+   when it ends the go-ahead, go to step 3 with its reason. But when it ends it because a `humanPaths` file changed
+   since, and `gate.json` has `"noPersonReview": true`, don't go to step 3 for it: the go-ahead has ended, and the job
+   goes on below as one with no go-ahead, so the approver answers, with no go-ahead sentence in its spawn prompt.
+   Never take it straight to step 4. A diff git can't make still goes to step 3, with git's message. In both
+   exceptions, a job that was stopped earlier (`job.json` has `stops`) goes to step 3 all the same, with the reason
+   "needs a new go-ahead since the stop", since its merge needs a go-ahead that holds. Otherwise the person's word
+   still stands: don't spawn the
    approver, and go to step 4. But right after a held job's release, the approver still answers: skip this rule then,
    and go on below.
-   When `factory/jobs/<n>/gate.json` lists any `humanPaths` and no go-ahead holds, a person decides: don't spawn the
-   approver, and go to step 3 with the reason "changes files a person decides on:" followed by those files.
+   A go-ahead that ended under either exception is recorded in `job.json`: end the note of the job's next move from
+   Approve to Build with `; go-ahead ended` (such as `approver: changes; go-ahead ended`), whatever sends the job
+   back: the approver's `changes`, a conflict with `main`, a failed merge gate or a failed check. A move to Escalated
+   and a send-back for tests need no such ending, since each already ends the go-ahead in `job.json`.
+   When `factory/jobs/<n>/gate.json` lists any `humanPaths`, doesn't have `"noPersonReview": true`, and no go-ahead
+   holds, a person decides: don't spawn the approver, and go to step 3 with the reason "changes files a person decides
+   on:" followed by those files. A `noPersonReview` that's left out or `false` keeps this stop.
    Otherwise spawn `workshop-approver` with the issue number and `Build Rounds left: <k>.`, `<k>` being
    `maxBuildRounds` in `factory/config.json` minus the job's `round` from `job.cs show <n>`, never below 0, telling
    it, right after a held job's release, `A person gave the go-ahead on the protected changes gate.json lists as
@@ -630,12 +667,73 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/ready_for_review` instead (`job.cs merge` does the same).
    Then stop and ask the person ([Ask the person](#ask-the-person)), with the pull request's head written into the
    go-ahead.
-4. `approve`:
-   1. Bring the branch up to date: `git fetch origin main`, `WORKSHOP_PULL=1 git pull --ff-only` (when it fails, stop
-      and ask, as in step 0.1), refresh the baseline as in step 0, then
-      `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict: `git -C .worktrees/<n> merge --abort`, then
+4. `approve`: For a job whose `gate.json` has `"noPersonReview": true`, in a run without `--team` too, only the head
+   the reviewers saw is brought up to date, pushed by the merge gate and merged. Keep the head each step 7.4.1 leaves
+   in your conversation too. Any other head than the looks below allow, in the worktree, in `gate.json` or on the
+   pull request, gets `job.cs move <n> escalated --note "head moved after review"`, never a push or a merge.
+   1. Bring the branch up to date. For such a job, first read the worktree's head
+      (`git -C .worktrees/<n> rev-parse HEAD`): it must be the kept head or, when step 7.4.3 sent the job back here,
+      the head the earlier step 7.4.1 left. Keep it in your conversation as `<before>`. Then `git fetch origin main`,
+      `WORKSHOP_PULL=1 git pull --ff-only` (when it fails, stop and ask, as in step 0.1) and refresh the baseline as
+      in step 0. Then merge `main`. Any other job: `git -C .worktrees/<n> merge --no-edit origin/main`. Such a job
+      merges an id, in three steps:
+      - Read `<main>`, `git rev-parse origin/main`, now: after the fetch, the pull and the baseline refresh, and
+        before the merge. Keep that full commit id in your conversation and never read it again for this merge. It
+        is what "the fetched `origin/main`" means for such a job in the looks of step 7.4 and in the `--team`
+        section's rule on the reviewed head. A step 7.4.1 that step 7.4.3 sent the job back to reads a new one.
+      - Ask GitHub whether its own `main` contains it:
+        `gh api 'repos/{owner}/{repo}/compare/main...<main>' --jq .ahead_by`, the number of commits `<main>` has that
+        GitHub's `main` lacks. The local `origin/main` isn't enough: a process a job left running can move it and put
+        it back before the merge gate checks it. Only exit 0 with exactly `0` lets the merge run, so a GitHub `main`
+        that has moved on since the fetch passes. Any other number, any other output or a failed call: merge
+        nothing, never run the merge gate, and stop and tell the person, quoting the answer.
+      - `git -C .worktrees/<n> merge --no-edit <main>`, never the name `origin/main`, so an `origin/main` that moves
+        after the read changes neither the merge nor the check below.
+
+      A conflict in either merge: `git -C .worktrees/<n> merge --abort`, then
       `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1 (escalate on
       `Job.ConflictsExhausted`).
+      After the merge and before the merge gate, check for such a job that the head is what git makes of the two
+      sides, whether or not the merge brought anything in. Read the worktree's head again and keep it as `<after>`,
+      the head this step leaves. It must be `<before>`, when the merge brought nothing in, or have `<before>` as its
+      first parent and `<main>` as its second, and in both cases its tree must be the one git computes from merging
+      `<main>` into `<before>`. Run this from the repository's root as one command, outside the sandbox as the merge
+      does, with `<before>`, `<main>` and `<after>` each the full commit id you kept:
+
+      ```bash
+      (
+        before=<before>; main=<main>; after=<after>; from="$PWD/.worktrees/<n>"
+        mkdir -p ~/.cache 2>/dev/null && check=$(mktemp -d ~/.cache/workshop-merge-check.XXXXXX 2>/dev/null) \
+          || { echo "NO FOLDER"; exit 2; }
+        trap 'rm -rf "$check"' EXIT
+        export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
+        own=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
+          -c advice.graftFileDeprecated=false --git-dir="$check" -c core.hooksPath=/dev/null -C "$check")
+        git --git-dir="$check" -c core.hooksPath=/dev/null -C "$check" -c core.sharedRepository=false \
+          init --bare --quiet --template= "$check" || exit 1
+        "${own[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
+          -c protocol.version=2 -c protocol.file.allow=always \
+          fetch --no-tags --quiet -- "$from" "$before" "$main" "$after" || exit 1
+        if [ "$after" != "$before" ]; then
+          line=$("${own[@]}" rev-list --parents -n 1 "$after") || exit 1
+          [ "$line" = "$after $before $main" ] || exit 1
+        fi
+        tree=$("${own[@]}" rev-parse --verify "$after^{tree}") || exit 1
+        made=$("${own[@]}" --attr-source="$before" merge-tree --write-tree "$before" "$main") || exit 1
+        [ "$made" = "$tree" ] || exit 1
+        echo MATCHES
+      )
+      ```
+
+      Its bare repository is your own: a new folder under `~/.cache`, made by this command for this one check and
+      removed by it however it ends, never kept for a rerun or another job. It's never in `$TMPDIR`, `/tmp`, the
+      repository, the worktree or `factory/jobs/`, which a job's commands can write, and no agent is told its path.
+      Only exit 0 with exactly `MATCHES` lets the job go on to the merge gate. `NO FOLDER` means nothing was
+      compared: stop and tell the person. Anything else (a different tree, other parents, a conflict, a commit or
+      object git can't read, any other output or exit code) gets
+      `job.cs move <n> escalated --note "head moved after review"`, never a push or a merge.
+      Then read the pull request's head, `gh pr view <pr> --json headRefOid --jq .headRefOid`, and keep it in your
+      conversation as the head from before the push.
    2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). Run it with
       `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`. A failure:
       `job.cs move <n> build --note "merge gate failed: <codes>"`, as in step 5.3, and go to step 4.
@@ -643,6 +741,23 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       go-ahead saw (a merge of `main` that changes only lines further away doesn't hold the push), and nothing was
       pushed, so don't run `job.cs merge`: save `review.diff` as in step 6.1 and escalate as in step 6.8, with this
       Round's reviews.
+      Right before `job.cs merge <n>`, read `gate.json` again: a job whose `gate.json` was missing or failed at a
+      restart has `"noPersonReview": true` only after this gate. With that field and no kept head for the job:
+      `job.cs move <n> escalated --note "no reviewed head in this run"`, and go on as step 7.3 does after its move.
+      With a kept head, the worktree's head must still be the head step 7.4.1 left, and so must `gate.json`'s `head`.
+      So must the pull request's head on GitHub, `gh pr view <pr> --json headRefOid --jq .headRefOid`, since a commit
+      can reach the branch there without the worktree. Ask about the head it shows in this order:
+      - The head step 7.4.1 left: go on to `job.cs merge <n>` at once, whatever the pull request showed before the
+        push. A merge that brought nothing in is the case where this holds before any push shows: the pull request
+        had that head already, so its head from before the push is the same one, and neither the wait nor its
+        escalation applies.
+      - Otherwise the head from before the push, which then differs from the head step 7.4.1 left: just after a
+        push GitHub can still show it, so wait in the background (`sleep 60`) and look again, never running
+        `job.cs merge`, for step 7.4.3's 30 minutes at most, counted from the first look. Still shown after those 30
+        minutes, it gets `job.cs move <n> escalated --note "head moved after review"`.
+      - Otherwise, any other head: `job.cs move <n> escalated --note "head moved after review"`, never a merge.
+
+      When `gh` can't give the head, don't run `job.cs merge` either: stop and tell the person.
    3. `job.cs merge <n>`. While it refuses with `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait
       in the background for the pull request's checks, and run it again once the wait exits, for up to 30 minutes
       from the first try:
@@ -656,6 +771,12 @@ A manual job never comes here: its person builds it ([What changes for a manual 
       naming the base branch): go back to step 7.4.1 and bring the branch up again, at most 3 times for the job. A
       fourth such refusal: `job.cs move <n> escalated --note "main keeps moving"` and stop. Any other refusal: stop and
       tell the person.
+      For a job whose `gate.json` has `"noPersonReview": true`, repeat step 7.4.2's looks after each wait, before
+      every rerun of `job.cs merge <n>`. The worktree's head and `gate.json`'s `head` must each still be the head
+      step 7.4.1 left. Ask about the pull request's head in the same order: the head step 7.4.1 left goes on to the
+      rerun; otherwise the head from before the push, which differs from it, waits for the next look, never a rerun,
+      until this step's 30 minutes end; otherwise, and once they end, the job gets
+      `job.cs move <n> escalated --note "head moved after review"`.
    4. `MERGED`: the merge starts the Release workflow, which opens a blog pull request from `docs/release-notes` that
       merges itself. Wait in the background for it to merge, since `main` takes only up-to-date branches; the wait
       exits 0 once it has, and 1 after 30 minutes:
@@ -1054,6 +1175,10 @@ gate that sends the job back to Build doesn't make them give it again. `job.cs g
 `Job.GoAheadLapsed` when a review since the go-ahead didn't pass or can't be read. A stop (`job.cs stop`) ends it for
 good, with `Job.NoGoAhead` too: `job.cs resume` doesn't bring it back, and the job merges only on a new one. A stop
 that wasn't saved ends it the same way, by its ground rule, though `job.cs go-ahead <n>` may still print `HOLDS`.
+A go-ahead has ended too, whatever `job.cs go-ahead <n>` prints, once `job.json`'s history has a move from Approve to
+Build, later than the go-ahead's own move, whose note ends in `; go-ahead ended`, which step 7.1 writes. It stays ended
+when the changed files are later put back as the person saw them, and only a new go-ahead from the person holds after
+it.
 
 - It holds through the rounds back through Build, the Gate and Review, as long as Review adds no `critical` or
   `warning` finding (step 6.7 escalates the job instead, which ends it), the builder answers with no `BLOCKED: spec:`
@@ -1061,12 +1186,17 @@ that wasn't saved ends it the same way, by its ground rule, though `job.cs go-ah
 - **The files rule:** the person saw the branch at `<head>`. When `gate.json`'s `humanPaths` names a file that
   differs between that head and the branch's (`git -C .worktrees/<n> diff --name-only <head> HEAD`), the go-ahead
   lapsed: step 7.1 escalates the job with the reason "go-ahead lapsed: changes files a person decides on since the
-  go-ahead:" followed by those files. A diff git can't make, such as one naming a head the worktree doesn't have, ends
-  it too, with git's message as the reason. The name diff doesn't count for a `protectedChanged` file: the protected
+  go-ahead:" followed by those files. When `gate.json` has `"noPersonReview": true`, step 7.1 doesn't escalate the job
+  for it: the go-ahead has still ended, and the approver answers, as on a job with no go-ahead, unless the job was
+  stopped earlier, which still needs a new go-ahead since the stop. A diff git can't make, such as one naming a head
+  the worktree doesn't have, ends
+  it too, with git's message as the reason, and still escalates whatever `noPersonReview` says. The name diff doesn't
+  count for a `protectedChanged` file: the protected
   patch decides, which `job.cs go-ahead <n>` reads again at the worktree's head, against GitHub's `main`. A merge of
   `main` that changes only other lines of such a file keeps the go-ahead. It lapses (`Job.GoAheadLapsed`) when the
   job's protected changes differ from the ones the person saw, when `main` changed them or a line within 10 lines of
-  them, or when GitHub's `main` can't be verified.
+  them, or when GitHub's `main` can't be verified. When `gate.json` has `"noPersonReview": true`, step 7.1 sends the
+  job to the approver for changed protected changes it could read, and still escalates it for every other lapse.
 - A clean merge of `main` runs only the merge gate again (step 7.4.2); a conflict fix runs Review again, through
   step 5.
 - An escalation for any reason ends it: the person gives it again, or asks for changes, as for any escalated job.
