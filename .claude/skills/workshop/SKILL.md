@@ -593,6 +593,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    side, as `job.cs` does for a move's note, so the span can't be left open. Stop and ask the person
    ([Ask the person](#ask-the-person)): a go-ahead at `gate.json`'s `head`, changes, or a drop. When `gate.json` lists
    `humanPaths`, say that the go-ahead is also their word to merge the job once it's green, and name those files.
+   A job whose `gate.json` has `"noPersonReview": true` has no `held` and isn't escalated here for a protected or
+   `humanPaths` file: it goes on to step 9.
 9. Otherwise `job.cs move <n> approve`.
 
 ### 7. Approve and merge (stage Approve)
@@ -603,12 +605,26 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    said. A stop that wasn't saved counts as that stop too, by its ground rule, whatever `job.cs go-ahead <n>` prints:
    unless a go-ahead was recorded after it, go to step 3 the same way.
    When the job had a go-ahead ([A go-ahead that holds](#a-go-ahead-that-holds)): `job.cs go-ahead <n>` refusing with
-   `Job.GoAheadLapsed` goes to step 3 with its message as the reason. When it prints `HOLDS`, apply the files rule:
-   when it ends the go-ahead, go to step 3 with its reason. Otherwise the person's word still stands: don't spawn the
+   `Job.GoAheadLapsed` goes to step 3 with its message as the reason: a review since the go-ahead that didn't pass or
+   can't be read, and protected changes or a GitHub `main` that can't be read or verified, whose message gives the
+   reason in parentheses. One refusal is the exception, and only when `gate.json` has `"noPersonReview": true`: the
+   message "the branch's protected changes aren't the ones the person approved", with no reason in parentheses after
+   it. No person reviews those changes then, so don't go to step 3 for it: the go-ahead has ended, and the job goes on
+   below as one with no go-ahead, so the approver answers, with no go-ahead sentence in its spawn prompt. Never take
+   it straight to step 4. With `noPersonReview` left out or `false`, that refusal goes to step 3 like every other.
+   When it prints `HOLDS`, apply the files rule:
+   when it ends the go-ahead, go to step 3 with its reason. But when it ends it because a `humanPaths` file changed
+   since, and `gate.json` has `"noPersonReview": true`, don't go to step 3 for it: the go-ahead has ended, and the job
+   goes on below as one with no go-ahead, so the approver answers, with no go-ahead sentence in its spawn prompt.
+   Never take it straight to step 4. A diff git can't make still goes to step 3, with git's message. In both
+   exceptions, a job that was stopped earlier (`job.json` has `stops`) goes to step 3 all the same, with the reason
+   "needs a new go-ahead since the stop", since its merge needs a go-ahead that holds. Otherwise the person's word
+   still stands: don't spawn the
    approver, and go to step 4. But right after a held job's release, the approver still answers: skip this rule then,
    and go on below.
-   When `factory/jobs/<n>/gate.json` lists any `humanPaths` and no go-ahead holds, a person decides: don't spawn the
-   approver, and go to step 3 with the reason "changes files a person decides on:" followed by those files.
+   When `factory/jobs/<n>/gate.json` lists any `humanPaths`, doesn't have `"noPersonReview": true`, and no go-ahead
+   holds, a person decides: don't spawn the approver, and go to step 3 with the reason "changes files a person decides
+   on:" followed by those files. A `noPersonReview` that's left out or `false` keeps this stop.
    Otherwise spawn `workshop-approver` with the issue number and `Build Rounds left: <k>.`, `<k>` being
    `maxBuildRounds` in `factory/config.json` minus the job's `round` from `job.cs show <n>`, never below 0, telling
    it, right after a held job's release, `A person gave the go-ahead on the protected changes gate.json lists as
@@ -1061,12 +1077,16 @@ that wasn't saved ends it the same way, by its ground rule, though `job.cs go-ah
 - **The files rule:** the person saw the branch at `<head>`. When `gate.json`'s `humanPaths` names a file that
   differs between that head and the branch's (`git -C .worktrees/<n> diff --name-only <head> HEAD`), the go-ahead
   lapsed: step 7.1 escalates the job with the reason "go-ahead lapsed: changes files a person decides on since the
-  go-ahead:" followed by those files. A diff git can't make, such as one naming a head the worktree doesn't have, ends
-  it too, with git's message as the reason. The name diff doesn't count for a `protectedChanged` file: the protected
+  go-ahead:" followed by those files. When `gate.json` has `"noPersonReview": true`, step 7.1 doesn't escalate the job
+  for it: the go-ahead has still ended, and the approver answers, as on a job with no go-ahead, unless the job was
+  stopped earlier, which still needs a new go-ahead since the stop. A diff git can't make, such as one naming a head
+  the worktree doesn't have, ends
+  it too, with git's message as the reason, and still escalates whatever `noPersonReview` says. The name diff doesn't count for a `protectedChanged` file: the protected
   patch decides, which `job.cs go-ahead <n>` reads again at the worktree's head, against GitHub's `main`. A merge of
   `main` that changes only other lines of such a file keeps the go-ahead. It lapses (`Job.GoAheadLapsed`) when the
   job's protected changes differ from the ones the person saw, when `main` changed them or a line within 10 lines of
-  them, or when GitHub's `main` can't be verified.
+  them, or when GitHub's `main` can't be verified. When `gate.json` has `"noPersonReview": true`, step 7.1 sends the
+  job to the approver for changed protected changes it could read, and still escalates it for every other lapse.
 - A clean merge of `main` runs only the merge gate again (step 7.4.2); a conflict fix runs Review again, through
   step 5.
 - An escalation for any reason ends it: the person gives it again, or asks for changes, as for any escalated job.
