@@ -561,8 +561,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		// Each file's mode and path at the head, without its object id: the mode says whether a script runs, and the
 		// file's other lines aren't the job's, so a merge of main that changes them keeps this.
 		CommandResult tree = await git.RunAsync(
-			[.. WorktreeGit.Options, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "ls-tree", "-r", "--full-tree",
-				head, "--", .. files],
+			[.. WorktreeGit.Options, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "ls-tree", "-r",
+				"--full-tree", head, "--", .. files],
 			WorktreeGit.Variables, cancellationToken).ConfigureAwait(false);
 		if (tree.ExitCode != 0)
 		{
@@ -616,8 +616,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		// whatever a repository configures or its attributes call binary, and literal pathspecs, so an entry is a file's
 		// name and never a pattern such as :(exclude).
 		CommandResult diff = await git.RunAsync(
-			[.. WorktreeGit.Options, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "diff", $"-U{context}", "--no-color",
-				"--no-ext-diff", "--no-textconv", "--text", "--full-index", range, "--", .. files],
+			[.. WorktreeGit.Options, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "diff", $"-U{context}",
+				"--no-color", "--no-ext-diff", "--no-textconv", "--text", "--full-index", range, "--", .. files],
 			WorktreeGit.Variables, cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
