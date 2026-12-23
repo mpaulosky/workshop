@@ -74,7 +74,6 @@ before="$(snapshot)"
 dry="$(install "$repo/personal/install.sh" --dry-run)"
 equals "a dry run leaves ~/.claude as it was" "$before" "$(snapshot)"
 check "a dry run names the CLAUDE.md copy" grep -q 'copy .*\.claude/CLAUDE.md' <<<"$dry"
-check "a dry run names the hook copy" grep -q 'copy .*\.claude/hooks/question-pane.sh' <<<"$dry"
 check "a dry run names the settings merge" grep -q 'merge .*\.claude/settings.json' <<<"$dry"
 check "a dry run names the plugin install" grep -q 'install dotnet@workshop' <<<"$dry"
 changed_nothing() { ! grep -qE 'add|install' "$work/calls" 2>/dev/null; }
@@ -82,13 +81,12 @@ check "a dry run calls no claude command that changes anything" changed_nothing
 
 # --- A run copies, merges and installs -----------------------------------------------------------------------------
 
-# Copies, never links: a sandboxed command can write the checkout, and a hook runs outside the sandbox.
+# Copies, never links: a sandboxed command can write the checkout, so a change there reaches ~/.claude only when the
+# person runs the install.
 install "$repo/personal/install.sh" >/dev/null
 check "copies CLAUDE.md, not a link" test ! -L "$home/.claude/CLAUDE.md"
 check "copies CLAUDE.md as it is" cmp -s "$repo/personal/CLAUDE.md" "$home/.claude/CLAUDE.md"
-check "copies the hook, not a link" test ! -L "$home/.claude/hooks/question-pane.sh"
-check "copies the hook as it is" cmp -s "$repo/personal/hooks/question-pane.sh" "$home/.claude/hooks/question-pane.sh"
-check "the hook can run" test -x "$home/.claude/hooks/question-pane.sh"
+check "adds no question-pane hook" test ! -e "$home/.claude/hooks/question-pane.sh"
 check "keeps the old CLAUDE.md as a backup" grep -qx 'old instructions' "$home"/.claude/CLAUDE.md.bak-*
 settings="$home/.claude/settings.json"
 equals "keeps a local setting" dark "$(jq -r .theme "$settings")"
@@ -99,10 +97,8 @@ equals "turns off MSBuild worker reuse on a machine that doesn't set it" '"1"' \
 	"$(jq -c .env.MSBUILDDISABLENODEREUSE "$settings")"
 equals "turns off the MSBuild server on a machine that doesn't set it" '"0"' \
 	"$(jq -c .env.DOTNET_CLI_USE_MSBUILD_SERVER "$settings")"
-# shellcheck disable=SC2016 # $HOME is the hook command's own text, which Claude Code expands
-equals "keeps a local Stop hook and adds the shared one" \
-	'local-stop.sh,"$HOME/.claude/hooks/question-pane.sh"' \
-	"$(jq -r '[.hooks.Stop[].hooks[].command] | join(",")' "$settings")"
+equals "keeps a local Stop hook and adds no other hook" \
+	'{"Stop":[{"hooks":[{"type":"command","command":"local-stop.sh"}]}]}' "$(jq -c .hooks "$settings")"
 equals "keeps the machine's own sandbox grants as they are" '["docker *"]' \
 	"$(jq -c '.sandbox.excludedCommands' "$settings")"
 equals "keeps the machine's own auto mode rule first" "Local only: deploying to staging is fine" \
@@ -116,6 +112,7 @@ equals "trusts auto-merge only in the repositories it names" 0 \
 	"$(jq '[.autoMode.allow[] | select(contains("auto-merge") and (contains("mpaulosky/workshop") | not))] | length' \
 		"$repo/personal/settings.json")"
 equals "the shared settings grant nothing in the sandbox" null "$(jq '.sandbox' "$repo/personal/settings.json")"
+equals "the shared settings hold no hooks" false "$(jq 'has("hooks")' "$repo/personal/settings.json")"
 equals "keeps the settings readable only by their owner" 600 "$(stat -c %a "$settings")"
 pin="$(jq -r .extraKnownMarketplaces.workshop.source.ref "$repo/personal/settings.json")"
 check "the shared settings pin the Workshop marketplace to a release tag" \
@@ -146,13 +143,21 @@ install "$repo/personal/install.sh" >/dev/null
 
 # --- A change in the checkout reaches ~/.claude only when the person runs the install -----------------------------
 
-echo "planted" >>"$repo/personal/hooks/question-pane.sh"
-unchanged() { ! grep -q planted "$home/.claude/hooks/question-pane.sh"; }
-check "a change in the checkout leaves the installed hook alone" unchanged
+cp "$home/.claude/CLAUDE.md" "$work/installed-before"
+echo "planted" >>"$repo/personal/CLAUDE.md"
+check "a change in the checkout leaves the installed CLAUDE.md alone" \
+	cmp -s "$work/installed-before" "$home/.claude/CLAUDE.md"
 install "$repo/personal/install.sh" >/dev/null
-check "the next install copies the change" grep -q planted "$home/.claude/hooks/question-pane.sh"
-check "and keeps the hook it replaced" bash -c "! grep -q planted '$home'/.claude/hooks/question-pane.sh.bak-*"
-cp "$source_dir/personal/hooks/question-pane.sh" "$repo/personal/hooks/question-pane.sh"
+copied_and_kept() {
+	local backup
+	cmp -s "$repo/personal/CLAUDE.md" "$home/.claude/CLAUDE.md" || return 1
+	for backup in "$home"/.claude/CLAUDE.md.bak-*; do
+		if cmp -s "$work/installed-before" "$backup"; then return 0; fi
+	done
+	return 1
+}
+check "the next install copies the change and keeps the file it replaced" copied_and_kept
+cp "$source_dir/personal/CLAUDE.md" "$repo/personal/CLAUDE.md"
 
 # --- With no settings yet, the fragment is the settings ------------------------------------------------------------
 
@@ -161,18 +166,15 @@ install "$repo/personal/install.sh" >/dev/null
 equals "writes the fragment when there are no settings" \
 	"$(jq -S . "$repo/personal/settings.json")" "$(jq -S . "$settings")"
 
-# --- The question-pane hook keeps its file out of a shared /tmp ---------------------------------------------------
+# --- Nothing names the removed hook --------------------------------------------------------------------------------
 
-cat >"$bin/tmux" <<'STUB'
-#!/usr/bin/env bash
-exit 0
-STUB
-chmod +x "$bin/tmux"
-printf '{"hook_event_name":"Stop","last_assistant_message":"1. ❓ Which one?"}' |
-	env -u XDG_RUNTIME_DIR HOME="$home" PATH="$bin:$PATH" TMUX=x TMUX_PANE=%7 "$source_dir/personal/hooks/question-pane.sh"
-equals "without XDG_RUNTIME_DIR the question goes in a folder only its owner can open" 700 \
-	"$(stat -c %a "$home/.cache/claude-question")"
-check "writes the question there" grep -q 'Which one' "$home/.cache/claude-question/question-7.md"
+check "personal/ holds no hooks" test ! -e "$source_dir/personal/hooks"
+# git grep exits 1 when it finds nothing; a higher code means it couldn't search, which proves nothing.
+search=0
+named="$(git -C "$source_dir" grep -l question-pane -- ':(exclude)docs/blogs' ':(exclude)tests/personal.test.sh')" ||
+	search=$?
+if ((search > 1)); then named="git grep failed with exit code $search"; fi
+equals "no file but the release posts and this test names question-pane" "" "$named"
 
 printf '%d passed, %d failed\n' "$passes" "$failures"
 [[ $failures -eq 0 ]]
