@@ -460,9 +460,10 @@ public sealed partial class Gate(
 			return (null, "the branch's commits couldn't be named");
 		}
 
-		CommandResult blob = await GitAsync(
-				worktree, ["--no-replace-objects", "cat-file", "blob", $"{commit}:{path}"], cancellationToken)
-			.ConfigureAwait(false);
+		// The worktree's git config is a job's commands' to write: the read runs no program it names, and a blob the
+		// worktree lacks isn't fetched, so that side can't be judged.
+		CommandResult blob = await WorktreeGit
+			.ReadAsync(git, worktree, ["cat-file", "blob", $"{commit}:{path}"], cancellationToken).ConfigureAwait(false);
 		if (blob.ExitCode == 0)
 		{
 			return (blob.Output, null);
@@ -798,8 +799,10 @@ public sealed partial class Gate(
 			return false;
 		}
 
-		CommandResult blob = await GitAsync(
-				root, ["--no-replace-objects", "rev-parse", "--verify", "--quiet", $"{mergeBase}:{path}"], cancellationToken)
+		// Through WorktreeGit, so the read runs no program the checkout's config names, and a tree or blob the checkout
+		// lacks isn't fetched: the file then isn't the merge base's own.
+		CommandResult blob = await WorktreeGit
+			.ReadAsync(git, root, ["rev-parse", "--verify", "--quiet", $"{mergeBase}:{path}"], cancellationToken)
 			.ConfigureAwait(false);
 		string expected = blob.Output.Trim();
 		if (blob.ExitCode != 0 || expected.Length is not (40 or 64))
@@ -874,7 +877,10 @@ public sealed partial class Gate(
 	// temporary folder.
 	private async Task RemoveWorktreeAsync(string root, string folder, string worktree)
 	{
-		await GitAsync(root, ["worktree", "remove", "--force", "--force", worktree], CancellationToken.None)
+		// The checks ran main's own tests in that worktree, which can write the checkout's git config: the remove runs
+		// no program it names. Forced, it starts no status, so it needs no filter turned off.
+		await WorktreeGit
+			.ReadAsync(git, root, ["worktree", "remove", "--force", "--force", worktree], CancellationToken.None)
 			.ConfigureAwait(false);
 		try
 		{
@@ -956,7 +962,7 @@ public sealed partial class Gate(
 	private async Task<Outcome<string>> ReadBranchAsync(string worktree, CancellationToken cancellationToken)
 	{
 		const string Heads = "refs/heads/";
-		CommandResult read = await GitAsync(worktree, ["symbolic-ref", "-q", "HEAD"], cancellationToken)
+		CommandResult read = await WorktreeGit.ReadAsync(git, worktree, ["symbolic-ref", "-q", "HEAD"], cancellationToken)
 			.ConfigureAwait(false);
 		string reference = read.Output.Trim();
 		if (read.ExitCode == 0 && reference.Length > 0)

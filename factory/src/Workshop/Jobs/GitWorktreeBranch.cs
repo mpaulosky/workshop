@@ -7,6 +7,7 @@
 // Project Name :  Workshop
 // =============================================
 
+using Workshop.Gates;
 using Workshop.Issues;
 
 namespace Workshop.Jobs;
@@ -20,8 +21,9 @@ public sealed class GitWorktreeBranch(ICommandRunner git) : IWorktreeBranch
 	/// <inheritdoc />
 	public async Task<Outcome<string>> ReadAsync(string worktree, CancellationToken cancellationToken)
 	{
-		CommandResult read = await git.RunAsync(
-			["-C", worktree, "symbolic-ref", "--short", "-q", "HEAD"], cancellationToken).ConfigureAwait(false);
+		// The worktree's git config is a job's commands' to write, so the read goes through WorktreeGit.
+		CommandResult read = await WorktreeGit
+			.ReadAsync(git, worktree, ["symbolic-ref", "--short", "-q", "HEAD"], cancellationToken).ConfigureAwait(false);
 		string branch = read.Output.Trim();
 		if (read.ExitCode == 0 && branch.Length > 0)
 		{

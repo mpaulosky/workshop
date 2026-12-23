@@ -56,26 +56,20 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	private const int NarrowContext = 3;
 	private const int WideContext = 10;
 
-	// Sandboxed commands can write the worktree's .git, so every command that reads git's objects starts with these,
-	// the two that resolve main and the head in the worktree and the fetch from it included: the main commit it's
-	// given, the merge base and the head's tree are read as the objects they are. No replace ref stands another object
-	// in for one, the parents come from the commits and not from a commit-graph file, and no shallow file (an empty
-	// name is no file) cuts them off. A grafts file has no such option: NoGrafts names the one git reads instead, and
-	// git prints a hint on opening any grafts file, that one included, which would come before its error, so the hint
-	// is turned off (advice.graftFileDeprecated).
-	private static readonly string[] AsStored =
-	[
-		"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
-		"--shallow-file", string.Empty,
-	];
+	// Sandboxed commands can write the worktree's .git, so every command that reads git's objects starts with
+	// WorktreeGit's options, the two that resolve main and the head in the worktree and the fetch from it included:
+	// the main commit it's given, the merge base and the head's tree are read as the objects they are. No replace ref
+	// stands another object in for one, the parents come from the commits and not from a commit-graph file, and no
+	// shallow file cuts them off. A grafts file has no such option: NoGrafts names the one git reads instead.
+	private static readonly IReadOnlyList<string> AsStored = WorktreeGit.Options;
 
 	// What each of those commands runs with, the two that resolve the names, the fetch, the two diffs and the ls-tree:
-	// git reads its grafts from the file GIT_GRAFT_FILE names, which holds none, so it never opens the worktree's or
-	// the checked repository's info/grafts on those reads, whatever is written there and whenever. git doesn't hand
-	// the variable to the upload-pack the fetch starts in the worktree, which still reads the worktree's own
-	// info/grafts: that one only chooses the objects it sends, and the parents are read from the commits that arrive.
-	private static readonly Dictionary<string, string> NoGrafts =
-		new(StringComparer.Ordinal) { ["GIT_GRAFT_FILE"] = "/dev/null" };
+	// WorktreeGit's variables. git reads its grafts from the file GIT_GRAFT_FILE names, which holds none, so it never
+	// opens the worktree's or the checked repository's info/grafts on those reads, whatever is written there and
+	// whenever. git doesn't hand that variable to the upload-pack the fetch starts in the worktree, which still reads
+	// the worktree's own info/grafts: that one only chooses the objects it sends, and the parents are read from the
+	// commits that arrive.
+	private static readonly IReadOnlyDictionary<string, string> NoGrafts = WorktreeGit.Variables;
 
 	// The names git init writes under each section of a new repository's config, on any system and with any object or
 	// ref format. None names a path or a command.
@@ -509,12 +503,13 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// one would make a refspec with no source, which deletes the ref, and a short one could name another object later.
 	// The command runs outside the sandbox, and sandboxed commands can write the worktree's git config, which can name
 	// the program a promisor remote's fetch runs. git fetches a missing object from such a remote by itself, so
-	// --no-lazy-fetch turns that off: a commit the worktree lacks fails the read, and no such program runs.
+	// WorktreeGit's --no-lazy-fetch turns that off: a commit the worktree lacks fails the read, and no such program
+	// runs.
 	private async Task<Outcome<string>> ResolveAsync(string worktree, string name, CancellationToken cancellationToken)
 	{
-		CommandResult resolved = await git.RunAsync(
-			[.. AsStored, "--no-lazy-fetch", "-C", worktree, "rev-parse", "--verify", $"{name}^{{commit}}"], NoGrafts,
-			cancellationToken).ConfigureAwait(false);
+		CommandResult resolved = await WorktreeGit
+			.ReadAsync(git, worktree, ["rev-parse", "--verify", $"{name}^{{commit}}"], cancellationToken)
+			.ConfigureAwait(false);
 		if (resolved.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", resolved.Error.Trim());
@@ -593,9 +588,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// The lookup runs without the variable, since with it git answers the variable's path and not the worktree's file.
 	private async Task<Outcome<string>> RefuseGraftsAsync(string worktree, CancellationToken cancellationToken)
 	{
-		CommandResult path = await git.RunAsync(
-			["-C", worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts"],
-			cancellationToken).ConfigureAwait(false);
+		CommandResult path = await WorktreeGit
+			.LookUpAsync(git, worktree, ["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"], cancellationToken)
+			.ConfigureAwait(false);
 		if (path.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", path.Error.Trim());
@@ -637,9 +632,10 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		}
 
 		// --verbatim (stable too) keeps whitespace, which patch-id otherwise drops, so a change of indentation or a space
-		// in a command after the go-ahead changes the id. It reads only its input, so it still runs in the worktree.
-		CommandResult id = await git
-			.RunAsync(["-C", worktree, "patch-id", "--verbatim"], diff.Output, cancellationToken)
+		// in a command after the go-ahead changes the id. It reads only its input, so it still runs in the worktree,
+		// with WorktreeGit's options and no variables.
+		CommandResult id = await WorktreeGit
+			.ReadAsync(git, worktree, ["patch-id", "--verbatim"], diff.Output, cancellationToken)
 			.ConfigureAwait(false);
 		if (id.ExitCode != 0)
 		{
