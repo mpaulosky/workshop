@@ -33,7 +33,7 @@ Issue numbers in old commit messages point there.
 | `tests/target.sh` | Reapplies this clone to a real repository that applies the Workshop and builds it, with its repository tests |
 | `tests/reapplied.sh` | Says whether a change touches what a reapply copies, so CI builds the targets only then |
 | `.claude-plugin/marketplace.json`, `plugins/dotnet/` | The Workshop's plugin marketplace and its `dotnet` plugin: the .NET skills every project uses, installed into `~/.claude`, never applied to a repository |
-| `personal/` | The person's own Claude Code controls (the global `CLAUDE.md`, the question-pane hook and the settings every machine shares) and `install.sh`, which puts them into `~/.claude` |
+| `personal/` | The person's own Claude Code controls (the global `CLAUDE.md` and the settings every machine shares) and `install.sh`, which puts them into `~/.claude` |
 | `tests/personal.test.sh` | Tests `personal/install.sh` on a made-up home folder |
 
 ## Applying it to a repository
@@ -95,11 +95,11 @@ The install is the gate for code that runs on your machine outside the sandbox: 
 once the checks pass, so read what changed under `personal/` and the pin before you run it. Nothing GitHub enforces
 stands in for that read, since every pull request here is opened under your own account.
 
-It copies the global `CLAUDE.md` and the question-pane hook into `~/.claude`, merges `personal/settings.json` into
-`~/.claude/settings.json` (the machine's own values win, so paths, endpoints and sandbox grants stay local, and the
-shared settings grant nothing in the sandbox), and installs the `dotnet` plugin. It copies rather than links: a
-sandboxed command can write this checkout, and the hook runs outside the sandbox, so a change here reaches `~/.claude`
-only when you run the install. Change these files here, never in `~/.claude`.
+It copies the global `CLAUDE.md` into `~/.claude`, merges `personal/settings.json` into `~/.claude/settings.json` (the
+machine's own values win, so paths, endpoints and sandbox grants stay local, and the shared settings grant nothing in
+the sandbox), and installs the `dotnet` plugin. It copies rather than links: a sandboxed command can write this
+checkout, so a change here reaches `~/.claude` only when you run the install. Change these files here, never in
+`~/.claude`.
 
 The shared settings also tell auto mode what you trust (`autoMode`): the GitHub repositories, and opening a pull
 request with auto-merge armed, each only in the Workshop and the repositories in `ci.yml`'s `target` matrix, whose
