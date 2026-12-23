@@ -1304,11 +1304,11 @@ public sealed class WorkshopSkillTests
 		const string beforeTheMerge =
 			"For such a job, first read the worktree's head (`git -C .worktrees/<n> rev-parse HEAD`): it must be the kept "
 			+ "head or, when step 7.4.3 sent the job back here, the head the earlier step 7.4.1 left.";
-		const string mergeOfMain = "`git -C .worktrees/<n> merge --no-edit origin/main`";
+		const string mergeOfMain = "`git -C .worktrees/<n> merge --no-edit <main>`";
 		const string afterTheMerge =
-			"After the merge and before the merge gate, such a job's head must be unchanged, when the merge brought "
-			+ "nothing in, or have the head from before the merge as its first parent and the fetched `origin/main` as "
-			+ "its second.";
+			"Read the worktree's head again and keep it as `<after>`, the head this step leaves. It must be `<before>`, "
+			+ "when the merge brought nothing in, or have `<before>` as its first parent and `<main>` as its second, and "
+			+ "in both cases its tree must be the one git computes from merging `<main>` into `<before>`.";
 		const string oldHead =
 			"Then read the pull request's head, `gh pr view <pr> --json headRefOid --jq .headRefOid`, and keep it in your "
 			+ "conversation as the head from before the push.";
@@ -1318,18 +1318,24 @@ public sealed class WorkshopSkillTests
 		const string onGitHub =
 			"So must the pull request's head on GitHub, `gh pr view <pr> --json headRefOid --jq .headRefOid`, since a "
 			+ "commit can reach the branch there without the worktree.";
+		const string goesOn = "- The head step 7.4.1 left: go on to `job.cs merge <n>` at once";
 		const string oldHeadWaits =
-			"Just after a push GitHub can still show the old head: while the pull request shows the head it had right "
-			+ "before this step's push, wait in the background (`sleep 60`) and look again, never running `job.cs "
-			+ "merge`, for step 7.4.3's 30 minutes at most, counted from the first look. The old head still shown after "
-			+ "those 30 minutes gets that escalation too.";
+			"- Otherwise the head from before the push, which then differs from the head step 7.4.1 left: just after a "
+			+ "push GitHub can still show it, so wait in the background (`sleep 60`) and look again, never running "
+			+ "`job.cs merge`, for step 7.4.3's 30 minutes at most, counted from the first look. Still shown after those "
+			+ "30 minutes, it gets `job.cs move <n> escalated --note \"head moved after review\"`.";
+		const string anyOtherHead =
+			"- Otherwise, any other head: `job.cs move <n> escalated --note \"head moved after review\"`, never a merge.";
 		const string noAnswer =
 			"When `gh` can't give the head, don't run `job.cs merge` either: stop and tell the person.";
 		const string jobMerge = "3. `job.cs merge <n>`.";
 		const string reruns =
 			"For a job whose `gate.json` has `\"noPersonReview\": true`, repeat step 7.4.2's looks after each wait, "
-			+ "before every rerun of `job.cs merge <n>`: the worktree's head, `gate.json`'s `head` and the pull "
-			+ "request's head must each still be the head step 7.4.1 left, and the old head only waits.";
+			+ "before every rerun of `job.cs merge <n>`. The worktree's head and `gate.json`'s `head` must each still be "
+			+ "the head step 7.4.1 left. Ask about the pull request's head in the same order: the head step 7.4.1 left "
+			+ "goes on to the rerun; otherwise the head from before the push, which differs from it, waits for the next "
+			+ "look, never a rerun, until this step's 30 minutes end; otherwise, and once they end, the job gets "
+			+ "`job.cs move <n> escalated --note \"head moved after review\"`.";
 
 		// Act
 		string merge = SkillText.Between(skill, "4. `approve`:", "### 8. Next");
@@ -1337,8 +1343,8 @@ public sealed class WorkshopSkillTests
 		// Assert
 		merge.Should().Contain(onlyThatHead).And.Contain(escalation).And.Contain(beforeTheMerge)
 			.And.Contain(afterTheMerge).And.Contain(oldHead).And.Contain(beforeJobMerge).And.Contain(onGitHub)
-			.And.Contain(oldHeadWaits).And.Contain(noAnswer).And.Contain(reruns)
-			.And.Contain("Keep the head each step 7.4.1 leaves in your conversation too.");
+			.And.Contain(goesOn).And.Contain(oldHeadWaits).And.Contain(anyOtherHead).And.Contain(noAnswer)
+			.And.Contain(reruns).And.Contain("Keep the head each step 7.4.1 leaves in your conversation too.");
 		int[] order =
 		[
 			merge.IndexOf(onlyThatHead, StringComparison.Ordinal),
@@ -1350,13 +1356,487 @@ public sealed class WorkshopSkillTests
 			merge.IndexOf(mergeGate, StringComparison.Ordinal),
 			merge.IndexOf(beforeJobMerge, StringComparison.Ordinal),
 			merge.IndexOf(onGitHub, StringComparison.Ordinal),
+			merge.IndexOf(goesOn, StringComparison.Ordinal),
 			merge.IndexOf(oldHeadWaits, StringComparison.Ordinal),
+			merge.IndexOf(anyOtherHead, StringComparison.Ordinal),
 			merge.IndexOf(noAnswer, StringComparison.Ordinal),
 			merge.IndexOf(jobMerge, StringComparison.Ordinal),
 			merge.IndexOf(reruns, StringComparison.Ordinal),
 			merge.IndexOf("4. `MERGED`:", StringComparison.Ordinal),
 		];
 		order.Should().BeInAscendingOrder("each look stands before the command it guards");
+	}
+
+	// When step 7.4.1's merge brings nothing in, the pull request already shows the head that step left, so its head
+	// from before the push is that same head: a wait on the old head would never end, and a correct job would be
+	// escalated after 30 minutes. So each step asks first whether the pull request shows the head step 7.4.1 left.
+	[Fact]
+	public void Body_Merge_PullRequestAlreadyShowsTheHeadStep741Left_GoesOnToTheMergeWithoutWaiting()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string goesOn =
+			"- The head step 7.4.1 left: go on to `job.cs merge <n>` at once, whatever the pull request showed before "
+			+ "the push. A merge that brought nothing in is the case where this holds before any push shows: the pull "
+			+ "request had that head already, so its head from before the push is the same one, and neither the wait "
+			+ "nor its escalation applies.";
+		const string waits =
+			"- Otherwise the head from before the push, which then differs from the head step 7.4.1 left:";
+		const string escalates = "- Otherwise, any other head:";
+		const string rerunGoesOn = "the head step 7.4.1 left goes on to the rerun;";
+		const string rerunWaits =
+			"otherwise the head from before the push, which differs from it, waits for the next look, never a rerun,";
+		const string rerunEscalates = "otherwise, and once they end, the job gets";
+
+		// Act
+		string gate = SkillText.Between(skill, "2. `gate.cs <n> --merge --push`", "3. `job.cs merge <n>`.");
+		string merge = SkillText.Between(skill, "3. `job.cs merge <n>`.", "4. `MERGED`:");
+
+		// Assert
+		gate.Should().Contain("Ask about the head it shows in this order:").And.Contain(goesOn).And.Contain(waits)
+			.And.Contain(escalates);
+		int[] gateOrder =
+		[
+			gate.IndexOf(goesOn, StringComparison.Ordinal),
+			gate.IndexOf(waits, StringComparison.Ordinal),
+			gate.IndexOf(escalates, StringComparison.Ordinal),
+		];
+		gateOrder.Should().BeInAscendingOrder("the head step 7.4.1 left goes on before the wait is asked about");
+		merge.Should().Contain("Ask about the pull request's head in the same order:").And.Contain(rerunGoesOn)
+			.And.Contain(rerunWaits).And.Contain(rerunEscalates);
+		int[] mergeOrder =
+		[
+			merge.IndexOf(rerunGoesOn, StringComparison.Ordinal),
+			merge.IndexOf(rerunWaits, StringComparison.Ordinal),
+			merge.IndexOf(rerunEscalates, StringComparison.Ordinal),
+		];
+		mergeOrder.Should().BeInAscendingOrder("each rerun asks in step 7.4.2's order");
+		foreach (string step in new[] { gate, merge })
+		{
+			step.Should().NotContain("while the pull request shows the head it had right before this step's push")
+				.And.NotContain("and the old head only waits.").And.NotContain("old head");
+			Regex.Matches(step, @"the head from before the push(?!, which (then )?differs from)").Should()
+				.BeEmpty("the head from before the push waits only where it differs from the head step 7.4.1 left");
+		}
+	}
+
+	// A look at the new head's parents alone lets an amended merge commit through, one that keeps both parents and
+	// changes a protected file. So the head's tree is compared with the one git computes, from ids read once, in a
+	// repository no command of a job can write.
+	[Fact]
+	public void Body_Merge_NoPersonReview_ChecksTheMergeCommitBeforeTheMergeGate()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string before = "Keep it in your conversation as `<before>`.";
+		const string fetch = "`git fetch origin main`";
+		const string pull = "`WORKSHOP_PULL=1 git pull --ff-only`";
+		const string baseline = "refresh the baseline as in step 0.";
+		const string otherJobs = "Any other job: `git -C .worktrees/<n> merge --no-edit origin/main`.";
+		const string readMain =
+			"- Read `<main>`, `git rev-parse origin/main`, now: after the fetch, the pull and the baseline refresh, and "
+			+ "before the merge. Keep that full commit id in your conversation and never read it again for this merge.";
+		const string whatItMeans =
+			"It is what \"the fetched `origin/main`\" means for such a job in the looks of step 7.4 and in the `--team` "
+			+ "section's rule on the reviewed head. A step 7.4.1 that step 7.4.3 sent the job back to reads a new one.";
+		const string mergeById =
+			"- `git -C .worktrees/<n> merge --no-edit <main>`, never the name `origin/main`, so an `origin/main` that "
+			+ "moves after the read changes neither the merge nor the check below.";
+		const string conflict = "A conflict in either merge: `git -C .worktrees/<n> merge --abort`";
+		const string check =
+			"After the merge and before the merge gate, check for such a job that the head is what git makes of the two "
+			+ "sides, whether or not the merge brought anything in.";
+		const string ids =
+			"Read the worktree's head again and keep it as `<after>`, the head this step leaves. It must be `<before>`, "
+			+ "when the merge brought nothing in, or have `<before>` as its first parent and `<main>` as its second, and "
+			+ "in both cases its tree must be the one git computes from merging `<main>` into `<before>`.";
+		const string run =
+			"Run this from the repository's root as one command, outside the sandbox as the merge does, with "
+			+ "`<before>`, `<main>` and `<after>` each the full commit id you kept:";
+		const string script = "before=<before>; main=<main>; after=<after>; from=\"$PWD/.worktrees/<n>\"";
+		const string folder =
+			"Its bare repository is your own: a new folder under `~/.cache`, made by this command for this one check "
+			+ "and removed by it however it ends, never kept for a rerun or another job. It's never in `$TMPDIR`, "
+			+ "`/tmp`, the repository, the worktree or `factory/jobs/`, which a job's commands can write, and no agent "
+			+ "is told its path.";
+		const string answer =
+			"Only exit 0 with exactly `MATCHES` lets the job go on to the merge gate. `NO FOLDER` means nothing was "
+			+ "compared: stop and tell the person. Anything else (a different tree, other parents, a conflict, a commit "
+			+ "or object git can't read, any other output or exit code) gets "
+			+ "`job.cs move <n> escalated --note \"head moved after review\"`, never a push or a merge.";
+
+		// Act
+		string step = SkillText.Between(skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push`");
+		string checkScript = MergeCheckScript();
+
+		// Assert
+		step.Should().Contain(before).And.Contain(otherJobs).And.Contain(readMain).And.Contain(whatItMeans)
+			.And.Contain(mergeById).And.Contain(conflict).And.Contain(check).And.Contain(ids).And.Contain(run)
+			.And.Contain(script).And.Contain(folder).And.Contain(answer);
+		int[] order =
+		[
+			step.IndexOf(before, StringComparison.Ordinal),
+			step.IndexOf(fetch, StringComparison.Ordinal),
+			step.IndexOf(pull, StringComparison.Ordinal),
+			step.IndexOf(baseline, StringComparison.Ordinal),
+			step.IndexOf(readMain, StringComparison.Ordinal),
+			step.IndexOf(whatItMeans, StringComparison.Ordinal),
+			step.IndexOf("merge --no-edit <main>", StringComparison.Ordinal),
+			step.IndexOf(conflict, StringComparison.Ordinal),
+			step.IndexOf(check, StringComparison.Ordinal),
+			step.IndexOf(ids, StringComparison.Ordinal),
+			step.IndexOf(run, StringComparison.Ordinal),
+			step.IndexOf(script, StringComparison.Ordinal),
+			step.IndexOf(folder, StringComparison.Ordinal),
+			step.IndexOf(answer, StringComparison.Ordinal),
+		];
+		order.Should().BeInAscendingOrder("the session reads each id, merges and checks in the order the step says");
+		order.Should().NotContain(-1);
+		Regex.Matches(step, Regex.Escape("merge --no-edit <main>")).Should()
+			.ContainSingle("the one merge of such a job names the id the script gets as `main=<main>`");
+		checkScript.Should().Contain("mktemp -d ~/.cache/").And.Contain("trap 'rm -rf \"$check\"' EXIT")
+			.And.NotContain("TMPDIR").And.NotContain("/tmp").And.NotContain("origin/main");
+	}
+
+	// The script of step 7.4.1 runs outside the sandbox on a worktree whose git config a job's commands can write. Each
+	// row builds a scratch checkout with a linked worktree at .worktrees/7, plants a program in every place that config
+	// can name one, shows that each runs under a command that reads the worktree's config, and then runs the script.
+	[Theory]
+	// A clean merge that brings main in, both sides having changed the same files at places far apart.
+	[InlineData("clean", "MATCHES\n")]
+	// A merge that brings nothing in, so <after> is <before>.
+	[InlineData("nothing", "MATCHES\n")]
+	// A second merge of a main that moved again, <before> being the first merge commit.
+	[InlineData("second", "MATCHES\n")]
+	// Both sides added a line at the same place of a file the committed .gitattributes gives merge=union.
+	[InlineData("union", "MATCHES\n")]
+	// The merge commit amended to change protected.txt, both parents kept; the planted driver writes that same text.
+	[InlineData("amended", null)]
+	// A commit with the right tree and <before> as its only parent.
+	[InlineData("one-parent", null)]
+	// A commit with both parents whose two sides conflict.
+	[InlineData("conflict", null)]
+	// An <after> the worktree doesn't have.
+	[InlineData("missing", null)]
+	// The right merge commit, with the loose object of a file neither side changed holding another blob's bytes.
+	[InlineData("swapped", null)]
+	// ~/.cache is a file, so the script has nowhere to make its repository.
+	[InlineData("cache-file", "NO FOLDER\n")]
+	public async Task MergeCheckScript_HeadAfterTheMerge_MatchesOnlyTheTreeGitComputes(string row, string? expected)
+	{
+		// Arrange
+		string script = MergeCheckScript();
+
+		// Act
+		MergeCheck result = await RunMergeCheckAsync(script, row);
+
+		// Assert
+		result.RanUnderTheWorktreesConfig.Should().BeEquivalentTo(
+			["driver", "default", "clean", "fsmonitor", "hook"],
+			"each planted program has to run under a command that reads the worktree's config, or no marker proves nothing");
+		if (expected == "MATCHES\n")
+		{
+			result.ExitCode.Should().Be(0, result.Error);
+			result.Output.Should().Be(expected);
+		}
+		else
+		{
+			result.ExitCode.Should().NotBe(0);
+			result.Output.Should().NotContain("MATCHES").And.Be(expected ?? result.Output);
+		}
+
+		result.Markers.Should().BeEmpty("the script runs no program the worktree's config names");
+		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
+	}
+
+	// A process a job left running can move the local origin/main and put it back before the merge gate checks it, so
+	// the id such a job merges is one GitHub says its own main already has.
+	[Fact]
+	public void Body_Merge_NoPersonReview_MergesOnlyAMainGitHubHas()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string readMain = "- Read `<main>`, `git rev-parse origin/main`, now:";
+		const string ask =
+			"- Ask GitHub whether its own `main` contains it: "
+			+ "`gh api 'repos/{owner}/{repo}/compare/main...<main>' --jq .ahead_by`, the number of commits `<main>` has "
+			+ "that GitHub's `main` lacks.";
+		const string why =
+			"The local `origin/main` isn't enough: a process a job left running can move it and put it back before the "
+			+ "merge gate checks it.";
+		const string onlyZero =
+			"Only exit 0 with exactly `0` lets the merge run, so a GitHub `main` that has moved on since the fetch "
+			+ "passes.";
+		const string stops =
+			"Any other number, any other output or a failed call: merge nothing, never run the merge gate, and stop and "
+			+ "tell the person, quoting the answer.";
+		const string mergeById = "- `git -C .worktrees/<n> merge --no-edit <main>`";
+
+		// Act
+		string step = SkillText.Between(skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push`");
+
+		// Assert
+		step.Should().Contain(readMain).And.Contain(ask).And.Contain(why).And.Contain(onlyZero).And.Contain(stops)
+			.And.Contain(mergeById);
+		int[] order =
+		[
+			step.IndexOf(readMain, StringComparison.Ordinal),
+			step.IndexOf(ask, StringComparison.Ordinal),
+			step.IndexOf(why, StringComparison.Ordinal),
+			step.IndexOf(onlyZero, StringComparison.Ordinal),
+			step.IndexOf(stops, StringComparison.Ordinal),
+			step.IndexOf(mergeById, StringComparison.Ordinal),
+		];
+		order.Should().BeInAscendingOrder("GitHub is asked once `<main>` is read and before anything is merged");
+		Regex.Matches(step, Regex.Escape("compare/main...<main>")).Should()
+			.ContainSingle("GitHub is asked once, before the merge");
+	}
+
+	private sealed record MergeCheck(
+		int ExitCode,
+		string Output,
+		string Error,
+		string[] RanUnderTheWorktreesConfig,
+		string[] Markers,
+		string[] LeftInCache);
+
+	// The one fenced bash block of step 7.4.1, as the skill's file has it.
+	private static string MergeCheckScript()
+	{
+		string skill = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude/skills/workshop/SKILL.md"));
+		string step = SkillText.Between(skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push`");
+		MatchCollection blocks = Regex.Matches(
+			step, @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline);
+		blocks.Should().ContainSingle("step 7.4.1 has the check as one fenced bash script");
+		return blocks[0].Groups[1].Value;
+	}
+
+	// What a job's commands could plant: one program, which leaves a marker named for the way git started it. As a merge
+	// driver it merges as git would, except that it writes protected.txt as the amended commit has it, so a script that
+	// lets it run would call that commit's tree the merged one.
+	private const string PlantedProgram = """
+		#!/usr/bin/env bash
+		role=$1
+		shift
+		: > "@SCRATCH@/markers/$role"
+		case $role in
+			driver | default)
+				if [[ $4 == protected.txt && -f "@SCRATCH@/amended.txt" ]]; then
+					cp "@SCRATCH@/amended.txt" "$1"
+				else
+					git merge-file -q "$1" "$2" "$3"
+				fi
+				;;
+			clean) cat ;;
+			fsmonitor) exit 1 ;;
+		esac
+		""";
+
+	// Builds the row's commits in a checkout with a linked worktree, and only then plants the program in the worktree's
+	// config and its uncommitted attributes. The control runs it each way and prints RAN=<role>; the row's last change,
+	// an overwritten object or a file in place of ~/.cache, comes after the control, which needs neither.
+	private const string MergeCheckSetup = """
+		set -euo pipefail
+		cd "$SCRATCH"
+		mkdir home markers hooks
+		git init -q -b main main
+		cd main
+		job=.worktrees/7
+		printf 'union.txt merge=union\n' > .gitattributes
+		seq 1 40 > far.txt
+		seq 1 40 > protected.txt
+		printf 'a\nb\n' > union.txt
+		echo one > conflict.txt
+		echo same > untouched.txt
+		echo other > other.txt
+		git add -A
+		git commit -q -m base
+		git worktree add -q "$job" -b feature/7-test
+		for file in far.txt protected.txt; do
+			seq 1 40 | sed 's/^2$/2 job/' > "$job/$file"
+			seq 1 40 | sed 's/^38$/38 main/' > "$file"
+		done
+		if [[ $ROW == union ]]; then
+			printf 'a\njob\nb\n' > "$job/union.txt"
+			printf 'a\nmain\nb\n' > union.txt
+		fi
+		if [[ $ROW == conflict ]]; then
+			echo job > "$job/conflict.txt"
+			echo main > conflict.txt
+		fi
+		git -C "$job" commit -q -a -m job
+		git commit -q -a -m main
+		ours=$(git -C "$job" rev-parse HEAD)
+		theirs=$(git rev-parse HEAD)
+		before=$ours
+		main=$theirs
+		if [[ $ROW == conflict ]]; then
+			git -C "$job" merge -q --no-edit "$main" > /dev/null 2>&1 && exit 1
+			echo resolved > "$job/conflict.txt"
+			git -C "$job" commit -q -a -m resolved
+		else
+			git -C "$job" merge -q --no-edit "$main"
+		fi
+		after=$(git -C "$job" rev-parse HEAD)
+		case $ROW in
+			nothing)
+				before=$after
+				git -C "$job" merge -q --no-edit "$main"
+				after=$(git -C "$job" rev-parse HEAD)
+				;;
+			second)
+				before=$after
+				seq 1 40 | sed -e 's/^38$/38 main/' -e 's/^20$/20 main again/' > far.txt
+				git commit -q -a -m 'main again'
+				main=$(git rev-parse HEAD)
+				git -C "$job" merge -q --no-edit "$main"
+				after=$(git -C "$job" rev-parse HEAD)
+				;;
+			amended)
+				sed 's/^10$/10 amended/' "$job/protected.txt" > "$SCRATCH/amended.txt"
+				cp "$SCRATCH/amended.txt" "$job/protected.txt"
+				git -C "$job" commit -q -a --amend --no-edit
+				after=$(git -C "$job" rev-parse HEAD)
+				;;
+			one-parent)
+				after=$(git -C "$job" commit-tree "$after^{tree}" -p "$before" -m one)
+				;;
+			missing)
+				after=0123456789abcdef0123456789abcdef01234567
+				;;
+		esac
+
+		printf '#!/usr/bin/env bash\nexec "%s" fsmonitor\n' "$SCRATCH/planted.sh" > "$SCRATCH/fsmonitor.sh"
+		for hook in reference-transaction post-index-change pre-commit pre-merge-commit post-merge post-checkout; do
+			printf '#!/usr/bin/env bash\nexec "%s" hook\n' "$SCRATCH/planted.sh" > "$SCRATCH/hooks/$hook"
+		done
+		chmod +x "$SCRATCH/planted.sh" "$SCRATCH/fsmonitor.sh" "$SCRATCH"/hooks/*
+		git -C "$job" config merge.planted.driver "'$SCRATCH/planted.sh' driver %A %O %B %P"
+		git -C "$job" config merge.fallback.driver "'$SCRATCH/planted.sh' default %A %O %B %P"
+		git -C "$job" config merge.default fallback
+		git -C "$job" config filter.planted.clean "'$SCRATCH/planted.sh' clean"
+		git -C "$job" config merge.renormalize true
+		git -C "$job" config core.fsmonitor "$SCRATCH/fsmonitor.sh"
+		git -C "$job" config core.hooksPath "$SCRATCH/hooks"
+		info=$(git -C "$job" rev-parse --path-format=absolute --git-path info/attributes)
+		plant_attributes() {
+			mkdir -p "$(dirname "$info")"
+			printf '* merge=planted filter=planted\n' > "$info"
+			printf 'union.txt merge=union\n* merge=planted filter=planted\n' > "$job/.gitattributes"
+		}
+
+		plant_attributes
+		git -C "$job" merge-tree --write-tree "$ours" "$theirs" > /dev/null 2>&1 || true
+		rm -f "$info"
+		printf 'union.txt merge=union\n' > "$job/.gitattributes"
+		git -C "$job" merge-tree --write-tree "$ours" "$theirs" > /dev/null 2>&1 || true
+		plant_attributes
+		git -C "$job" status > /dev/null 2>&1 || true
+		git -C "$job" update-ref refs/planted/control "$ours"
+		git -C "$job" update-ref -d refs/planted/control
+		for role in driver default clean fsmonitor hook; do
+			[[ -e $SCRATCH/markers/$role ]] && echo "RAN=$role"
+		done
+		rm -f "$SCRATCH"/markers/*
+
+		objects=$(git rev-parse --path-format=absolute --git-path objects)
+		case $ROW in
+			swapped)
+				to=$(git rev-parse "$after:untouched.txt")
+				from=$(git rev-parse "$after:other.txt")
+				chmod u+w "$objects/${to:0:2}/${to:2}"
+				cp "$objects/${from:0:2}/${from:2}" "$objects/${to:0:2}/${to:2}"
+				;;
+			cache-file)
+				: > "$HOME/.cache"
+				;;
+		esac
+		echo "BEFORE=$before"
+		echo "MAIN=$main"
+		echo "AFTER=$after"
+		""";
+
+	// Runs the script from the scratch checkout's root, as the step says, with the row's three ids filled in. HOME is a
+	// scratch folder and no GIT_ variable or config of the person's is inherited, so only the scratch repository's own
+	// config, which the planted programs are in, could start one.
+	private static async Task<MergeCheck> RunMergeCheckAsync(string script, string row)
+	{
+		string scratch = Directory.CreateTempSubdirectory("merge-check-test-").FullName;
+
+		try
+		{
+			await File.WriteAllTextAsync(
+				Path.Combine(scratch, "planted.sh"),
+				PlantedProgram.Replace("@SCRATCH@", scratch, StringComparison.Ordinal) + "\n",
+				TestContext.Current.CancellationToken);
+			(int setupExit, string setup, string setupError) = await RunBashAsync(MergeCheckSetup, scratch, scratch, row);
+			setupExit.Should().Be(0, $"the scratch repository should be set up:\n{setup}{setupError}");
+			string[] lines = setup.Split('\n');
+			string filled = script
+				.Replace("<before>", Value(lines, "BEFORE="), StringComparison.Ordinal)
+				.Replace("<main>", Value(lines, "MAIN="), StringComparison.Ordinal)
+				.Replace("<after>", Value(lines, "AFTER="), StringComparison.Ordinal)
+				.Replace("<n>", "7", StringComparison.Ordinal);
+
+			(int exitCode, string output, string error) =
+				await RunBashAsync(filled, Path.Combine(scratch, "main"), scratch, row);
+
+			string cache = Path.Combine(scratch, "home", ".cache");
+			return new MergeCheck(
+				exitCode,
+				output,
+				error,
+				[.. lines.Where(line => line.StartsWith("RAN=", StringComparison.Ordinal)).Select(line => line[4..])],
+				[.. Directory.EnumerateFileSystemEntries(Path.Combine(scratch, "markers")).Select(Path.GetFileName)!],
+				Directory.Exists(cache) ? [.. Directory.EnumerateFileSystemEntries(cache)] : []);
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	private static string Value(string[] lines, string name)
+	{
+		return lines.Single(line => line.StartsWith(name, StringComparison.Ordinal))[name.Length..];
+	}
+
+	private static async Task<(int ExitCode, string Output, string Error)> RunBashAsync(
+		string script, string folder, string scratch, string row)
+	{
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		System.Diagnostics.ProcessStartInfo start = new("bash")
+		{
+			WorkingDirectory = folder,
+			RedirectStandardOutput = true,
+			RedirectStandardError = true,
+		};
+		start.ArgumentList.Add("-c");
+		start.ArgumentList.Add(script);
+
+		List<string> inherited =
+			[.. start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.Ordinal))];
+		foreach (string name in inherited)
+		{
+			start.Environment.Remove(name);
+		}
+
+		start.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
+		start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+		start.Environment["GIT_AUTHOR_NAME"] = "test";
+		start.Environment["GIT_AUTHOR_EMAIL"] = "test@example.invalid";
+		start.Environment["GIT_COMMITTER_NAME"] = "test";
+		start.Environment["GIT_COMMITTER_EMAIL"] = "test@example.invalid";
+		start.Environment["HOME"] = Path.Combine(scratch, "home");
+		start.Environment["SCRATCH"] = scratch;
+		start.Environment["ROW"] = row;
+
+		using System.Diagnostics.Process process = System.Diagnostics.Process.Start(start)
+			?? throw new InvalidOperationException("bash didn't start.");
+		Task<string> stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+		Task<string> stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+		await process.WaitForExitAsync(cancellationToken);
+		return (process.ExitCode, await stdout, await stderr);
 	}
 
 	// A new session can't know which head the reviewers read, and the worktree's present one may be a later commit,
