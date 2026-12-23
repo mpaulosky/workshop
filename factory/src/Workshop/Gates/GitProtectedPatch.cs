@@ -57,19 +57,16 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	private const int WideContext = 10;
 
 	// Sandboxed commands can write the worktree's .git, so every command that reads git's objects starts with
-	// WorktreeGit's options, the two that resolve main and the head in the worktree and the fetch from it included:
-	// the main commit it's given, the merge base and the head's tree are read as the objects they are. No replace ref
-	// stands another object in for one, the parents come from the commits and not from a commit-graph file, and no
-	// shallow file cuts them off. A grafts file has no such option: NoGrafts names the one git reads instead.
-	private static readonly IReadOnlyList<string> AsStored = WorktreeGit.Options;
-
-	// What each of those commands runs with, the two that resolve the names, the fetch, the two diffs and the ls-tree:
-	// WorktreeGit's variables. git reads its grafts from the file GIT_GRAFT_FILE names, which holds none, so it never
+	// WorktreeGit.Options, the two that resolve main and the head in the worktree and the fetch from it included: the
+	// main commit it's given, the merge base and the head's tree are read as the objects they are. No replace ref
+	// stands another object in for one, the parents come from the commits and not from a commit-graph file, no shallow
+	// file cuts them off, and no object the repository lacks is fetched. A grafts file has no such option, so each of
+	// those commands, the two that resolve the names, the fetch, the two diffs and the ls-tree, runs with
+	// WorktreeGit.Variables: git reads its grafts from the file GIT_GRAFT_FILE names, which holds none, so it never
 	// opens the worktree's or the checked repository's info/grafts on those reads, whatever is written there and
 	// whenever. git doesn't hand that variable to the upload-pack the fetch starts in the worktree, which still reads
 	// the worktree's own info/grafts: that one only chooses the objects it sends, and the parents are read from the
 	// commits that arrive.
-	private static readonly IReadOnlyDictionary<string, string> NoGrafts = WorktreeGit.Variables;
 
 	// The names git init writes under each section of a new repository's config, on any system and with any object or
 	// ref format. None names a path or a command.
@@ -141,7 +138,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 			}
 
 			// Looked for again after the last of git's reads: one written while they ran changed no parents in them, as
-			// they read their grafts from NoGrafts, but nothing that writes one there is trusted with the rest.
+			// they read their grafts from an empty file, but nothing that writes one there is trusted with the rest.
 			Outcome<string> written = await RefuseGraftsAsync(worktree, cancellationToken).ConfigureAwait(false);
 			return written.ErrorCode is null ? id : written;
 		}
@@ -162,7 +159,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// and removed between the looks aren't caught. A ref rewritten after the fetch is such an entry: the looks still
 	// don't see it, but it no longer changes what is read, since every read after the fetch names the commits by the
 	// ids pinned before it. A grafts file planted and removed between the looks is still not seen either, but it no
-	// longer changes what git reads: the fetch, the diffs and the ls-tree read their grafts from NoGrafts.
+	// longer changes what git reads: the fetch, the diffs and the ls-tree read their grafts from an empty file.
 	private string CreateCheckedFolder()
 	{
 		string folder = Path.GetFullPath(Path.Combine(
@@ -536,10 +533,10 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		// command line wins over the person's and the system's config, where a fetch.fsckObjects=false would otherwise
 		// turn the check off. No maintenance is started after it, which would write to the checked repository.
 		CommandResult fetched = await git.RunAsync(
-			[.. AsStored, .. OnChecked(folder), "-C", folder, "-c", "transfer.fsckObjects=true", "-c",
+			[.. WorktreeGit.Options, .. OnChecked(folder), "-C", folder, "-c", "transfer.fsckObjects=true", "-c",
 				"fetch.fsckObjects=true", "-c", "maintenance.auto=false", "fetch", "--no-tags", "--quiet", "--",
 				Path.GetFullPath(worktree), $"{main}:{CheckedMain}", $"{head}:{CheckedHead}"],
-			NoGrafts, cancellationToken).ConfigureAwait(false);
+			WorktreeGit.Variables, cancellationToken).ConfigureAwait(false);
 		if (fetched.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", fetched.Error.Trim());
@@ -564,9 +561,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		// Each file's mode and path at the head, without its object id: the mode says whether a script runs, and the
 		// file's other lines aren't the job's, so a merge of main that changes them keeps this.
 		CommandResult tree = await git.RunAsync(
-			[.. AsStored, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "ls-tree", "-r", "--full-tree",
+			[.. WorktreeGit.Options, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "ls-tree", "-r", "--full-tree",
 				head, "--", .. files],
-			NoGrafts, cancellationToken).ConfigureAwait(false);
+			WorktreeGit.Variables, cancellationToken).ConfigureAwait(false);
 		if (tree.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", tree.Error.Trim());
@@ -619,9 +616,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		// whatever a repository configures or its attributes call binary, and literal pathspecs, so an entry is a file's
 		// name and never a pattern such as :(exclude).
 		CommandResult diff = await git.RunAsync(
-			[.. AsStored, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "diff", $"-U{context}", "--no-color",
+			[.. WorktreeGit.Options, .. OnChecked(folder), "--literal-pathspecs", "-C", folder, "diff", $"-U{context}", "--no-color",
 				"--no-ext-diff", "--no-textconv", "--text", "--full-index", range, "--", .. files],
-			NoGrafts, cancellationToken).ConfigureAwait(false);
+			WorktreeGit.Variables, cancellationToken).ConfigureAwait(false);
 		if (diff.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", diff.Error.Trim());

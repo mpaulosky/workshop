@@ -41,11 +41,28 @@ internal static class WorktreeGit
 		["GIT_NO_LAZY_FETCH"] = "1",
 	};
 
-	// The settings of a filter that name a program, or make a missing one an error.
-	private const string FilterSettings = @"^filter\..*\.(clean|process|required)$";
+	// Lists every setting of every filter. The pattern asks nothing of a name's bytes: one that went on to the
+	// setting's name would miss a filter whose name isn't UTF-8 in a UTF-8 locale, and answer that there is none.
+	private const string FilterSettings = @"^filter\.";
+
+	// The section the filters are in, and their settings that name a program or make a missing one an error.
+	private const string FilterSection = "filter.";
+	private static readonly string[] s_filterSettings = ["clean", "process", "required"];
+
+	// The variables git reads settings from, which a script can inherit from its person: the count, then a key and a
+	// value for each place from 0.
+	private const string SettingsCount = "GIT_CONFIG_COUNT";
+	private const string SettingsKey = "GIT_CONFIG_KEY_";
+	private const string SettingsValue = "GIT_CONFIG_VALUE_";
 
 	// The mode git lists a submodule with.
 	private const string SubmoduleMode = "160000";
+
+	// What a byte that isn't UTF-8 is read as. A name that holds it can't be handed back to git as it was.
+	private const char NotUtf8 = '\uFFFD';
+
+	// The exit code of a refusal of the helper's own, which is git's for a fatal error.
+	private const int Refused = 128;
 
 	/// <summary>The options every command on a worktree starts with, after <c>-C</c> and its folder.</summary>
 	public static IReadOnlyList<string> Options => s_options;
@@ -100,12 +117,15 @@ internal static class WorktreeGit
 	/// <summary>
 	///   The worktree's <c>git status --porcelain</c>, with every filter off, so a file git has to compare is compared
 	///   as it is, and with each populated submodule asked the same way and not by git: one with changes is a line
-	///   <c> M &lt;path&gt;</c>. A command that fails, a submodule's included, is the answer, and then no status ran.
+	///   <c> M &lt;path&gt;</c>. A command that fails is the answer, without the status of anything read before it: a
+	///   lookup or the status in the worktree, or any command in a submodule, which runs after the worktree's own
+	///   status. So is a refusal of the helper's own, with exit code 128, for a filter's name or a submodule's path
+	///   that isn't UTF-8 and for a submodule whose <c>.git</c> is no repository, each before any status runs.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="worktree">The worktree.</param>
 	/// <param name="cancellationToken">Cancels the commands.</param>
-	/// <returns>The status, empty for a clean worktree, or the command that failed.</returns>
+	/// <returns>The status, empty for a clean worktree, or the command that failed, or the refusal.</returns>
 	public static async Task<CommandResult> StatusAsync(
 		ICommandRunner git, string worktree, CancellationToken cancellationToken)
 	{
@@ -123,6 +143,29 @@ internal static class WorktreeGit
 			return index;
 		}
 
+		// A path that isn't UTF-8 names no folder that could be looked at: the submodule would count as unpopulated.
+		List<string> submodules = [.. SubmodulesIn(index.Output)];
+		if (submodules.Exists(path => path.Contains(NotUtf8, StringComparison.Ordinal)))
+		{
+			return Refusal($"{worktree} has a submodule whose path isn't UTF-8, so its changes can't be read.");
+		}
+
+		List<(string Path, string Folder)> populated = [];
+		foreach (string path in submodules)
+		{
+			(string? folder, CommandResult? refused) =
+				await PopulatedAsync(git, worktree, path, cancellationToken).ConfigureAwait(false);
+			if (refused is not null)
+			{
+				return refused;
+			}
+
+			if (folder is not null)
+			{
+				populated.Add((path, folder));
+			}
+		}
+
 		// git starts a status of its own in a submodule to see whether it's dirty, with the submodule's config: it's
 		// told not to, and still reports one that is on another commit.
 		CommandResult status = await git
@@ -134,14 +177,8 @@ internal static class WorktreeGit
 		}
 
 		string output = status.Output;
-		foreach (string path in SubmodulesIn(index.Output))
+		foreach ((string path, string folder) in populated)
 		{
-			string folder = Path.Combine(worktree, path);
-			if (!IsPopulated(folder))
-			{
-				continue;
-			}
-
 			CommandResult inner = await StatusAsync(git, folder, cancellationToken).ConfigureAwait(false);
 			if (inner.ExitCode != 0)
 			{
@@ -160,7 +197,7 @@ internal static class WorktreeGit
 	/// <summary>
 	///   Removes a worktree as <c>git worktree remove</c> does without <c>--force</c>, which has git check it for
 	///   changes first: that check runs with every filter off too, as listed in the worktree itself. A lookup that
-	///   fails is the answer, and then nothing was removed.
+	///   fails, or a filter's name that isn't UTF-8, is the answer, and then nothing was removed.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="checkout">The main checkout.</param>
@@ -185,8 +222,9 @@ internal static class WorktreeGit
 
 	// The variables with every filter the worktree's config names turned off: its clean and process commands set to
 	// nothing and required to false, which then beat the repository's, the worktree's and the person's own config.
-	// They go in GIT_CONFIG_COUNT and its keys and values, since a filter's name can hold "=", which -c splits at.
-	// The lookup runs in the worktree, so its config.worktree counts; git exits 1 when it names no filter.
+	// They go in GIT_CONFIG_COUNT and its keys and values, since a filter's name can hold "=", which -c splits at,
+	// after the settings the script inherited that way, which git goes on reading. The lookup runs in the worktree, so
+	// its config.worktree counts; git exits 1 when the config names no filter.
 	private static async Task<(CommandResult? Unread, Dictionary<string, string> FiltersOff)> FiltersOffAsync(
 		ICommandRunner git, string worktree, CancellationToken cancellationToken)
 	{
@@ -204,33 +242,54 @@ internal static class WorktreeGit
 			return (named, variables);
 		}
 
-		const string Section = "filter.";
-		List<(string Key, string Value)> settings = [];
-		foreach (string filter in named.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-			.Where(name => name.StartsWith(Section, StringComparison.Ordinal)
-				&& name.LastIndexOf('.', StringComparison.Ordinal) > Section.Length)
-			.Select(name => name[..name.LastIndexOf('.', StringComparison.Ordinal)])
-			.Distinct(StringComparer.Ordinal))
+		List<string> filters = [.. named.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+			.Select(FilterOf).OfType<string>().Distinct(StringComparer.Ordinal)];
+
+		// An override names its filter by text, and the text of such a name is no longer the name git has.
+		if (filters.Exists(filter => filter.Contains(NotUtf8, StringComparison.Ordinal)))
 		{
-			settings.Add(($"{filter}.clean", string.Empty));
-			settings.Add(($"{filter}.process", string.Empty));
-			settings.Add(($"{filter}.required", "false"));
+			return (
+				Refusal($"{worktree}'s git config names a filter whose name isn't UTF-8, so it can't be turned off."),
+				variables);
 		}
 
-		if (settings.Count == 0)
+		if (filters.Count == 0)
 		{
 			return (null, variables);
 		}
 
-		variables["GIT_CONFIG_COUNT"] = settings.Count.ToString(CultureInfo.InvariantCulture);
-		for (int setting = 0; setting < settings.Count; setting++)
+		// The settings the script inherited keep their places, and the overrides take the next ones. An unset or empty
+		// count is none, as git has it. git read the same count for the lookup above and refuses any other it can't
+		// read, so only a count git takes gets this far.
+		_ = int.TryParse(
+			Environment.GetEnvironmentVariable(SettingsCount), NumberStyles.AllowLeadingWhite | NumberStyles.AllowLeadingSign,
+			CultureInfo.InvariantCulture, out int place);
+		foreach (string filter in filters)
 		{
-			string place = setting.ToString(CultureInfo.InvariantCulture);
-			variables["GIT_CONFIG_KEY_" + place] = settings[setting].Key;
-			variables["GIT_CONFIG_VALUE_" + place] = settings[setting].Value;
+			foreach ((string setting, string value) in
+				new[] { ("clean", string.Empty), ("process", string.Empty), ("required", "false") })
+			{
+				string at = place.ToString(CultureInfo.InvariantCulture);
+				variables[SettingsKey + at] = $"{FilterSection}{filter}.{setting}";
+				variables[SettingsValue + at] = value;
+				place++;
+			}
 		}
 
+		variables[SettingsCount] = place.ToString(CultureInfo.InvariantCulture);
 		return (null, variables);
+	}
+
+	// The name of the filter a listed setting belongs to, or null for a setting that is none of the three, or of no
+	// filter: "filter.<name>.clean" has the name between the section and the last dot, which may be empty
+	// ("filter..clean"), and "filter.clean" has no name part at all.
+	private static string? FilterOf(string setting)
+	{
+		int last = setting.LastIndexOf('.', StringComparison.Ordinal);
+		return setting.StartsWith(FilterSection, StringComparison.Ordinal) && last >= FilterSection.Length
+			&& s_filterSettings.Contains(setting[(last + 1)..], StringComparer.Ordinal)
+				? setting[FilterSection.Length..last]
+				: null;
 	}
 
 	// The paths the index lists as submodules, from "<mode> <id> <stage>\t<path>" entries that each end in NUL.
@@ -246,18 +305,40 @@ internal static class WorktreeGit
 		}
 	}
 
-	// Whether a submodule's place holds its checkout: a real folder with a .git of its own. git run in a folder
-	// without one would answer for the repository around it, and a link in a submodule's place, which git itself
-	// reports as a change, is never entered.
-	private static bool IsPopulated(string folder)
+	// The folder of a submodule whose place holds its checkout, or none for one that is never entered: a link there
+	// or in any folder between the worktree and it, which leads out of the worktree and which git itself reports as a
+	// change, and a place that isn't a folder or holds no .git, where git would answer for the repository around it.
+	// A .git may be there and still be no repository, and git would answer for the one around it just the same, so
+	// git is asked whether the folder is the top of a repository: any other answer, or none, is a refusal.
+	private static async Task<(string? Folder, CommandResult? Refused)> PopulatedAsync(
+		ICommandRunner git, string worktree, string path, CancellationToken cancellationToken)
 	{
-		DirectoryInfo place = new(folder);
-		if (!place.Exists || place.LinkTarget is not null)
+		string folder = worktree;
+		foreach (string part in path.Split('/'))
 		{
-			return false;
+			folder = Path.Combine(folder, part);
+			if (new DirectoryInfo(folder).LinkTarget is not null)
+			{
+				return (null, null);
+			}
 		}
 
 		string own = Path.Combine(folder, ".git");
-		return File.Exists(own) || Directory.Exists(own);
+		if (!Directory.Exists(folder) || !(Path.Exists(own) || new FileInfo(own).LinkTarget is not null))
+		{
+			return (null, null);
+		}
+
+		CommandResult top = await ReadAsync(git, folder, ["rev-parse", "--show-cdup"], cancellationToken)
+			.ConfigureAwait(false);
+		return top.ExitCode == 0 && string.IsNullOrWhiteSpace(top.Output)
+			? (folder, null)
+			: (null, Refusal($"{folder} is no repository of its own, so its changes can't be read."));
+	}
+
+	// A refusal of the helper's own, as a command that failed.
+	private static CommandResult Refusal(string why)
+	{
+		return new CommandResult(Refused, string.Empty, why + "\n");
 	}
 }

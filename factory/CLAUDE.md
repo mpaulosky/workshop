@@ -148,8 +148,9 @@
   fetched). Those two commands run through `WorktreeGit`, as every command of the read on the worktree does, the
   lookups of the grafts file and the two `patch-id` runs with its options and no variables: they run outside the
   sandbox on a worktree whose git config sandboxed commands can write, so a commit the worktree lacks fails the read
-  and runs no promisor remote's program. The commands on the bare repository start with the same options and run
-  with the same variables.
+  and runs no promisor remote's program. The commands that read git's objects on the bare repository (the fetch, the
+  two diffs and the `ls-tree`) start with the same options and run with the same variables; its `init` carries
+  neither.
   Then it makes a new bare repository in a temporary folder
   only its user can open, fills it by fetching those two ids from the worktree with `transfer.fsckObjects=true`
   and `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
@@ -409,18 +410,30 @@
   the grafts file carry the options but not the variables, since with `GIT_GRAFT_FILE` git answers the variable's
   path and not the repository's file; `patch-id` does too, since `IInputCommandRunner` has no overload that takes
   both input and variables. The diffs add `--no-ext-diff` and `--no-textconv`, and the one that reads lines
-  `--submodule=short`. A status (`WorktreeGit.StatusAsync`) first lists the filters the config names, in the worktree
-  itself so its `config.worktree` counts (`config -z --name-only --get-regexp`, exit 1 for none), then runs `status
-  --porcelain --ignore-submodules=dirty` with each filter's `clean` and `process` set to nothing and its `required`
-  to `false`, through `GIT_CONFIG_COUNT` and its keys and values, since a filter's name can hold `=`. So every filter
-  is off for a status, the person's own included: a filtered file git has to compare is compared as it is, and can
-  count as changed where its filter would have made it look committed. git starts no status in a submodule: the
-  status lists them (`ls-files --stage -z`, mode 160000) and asks each populated one, a real folder with a `.git` of
-  its own and never a link, the same way, and so on down; one with changes is a line for its path marked `M`,
-  and a command that fails in one fails the whole status with its exit code and error. `clean.cs`'s `git worktree
-  remove` gets the filter overrides too, listed in the worktree it removes; the baseline's forced remove starts no
-  status and needs none. It doesn't stop a filter or a submodule written between a lookup and the status that follows
-  it, by a process a job's commands left running.
+  `--submodule=short`. A status (`WorktreeGit.StatusAsync`) first lists the settings of the filters the config names,
+  in the worktree itself so its `config.worktree` counts (`config -z --name-only --get-regexp ^filter\.`, exit 1 for
+  none), a pattern that asks nothing of a name's bytes, and picks each filter's `clean`, `process` and `required`
+  itself, a filter with an empty name (`filter..clean`) included. Then it runs `status --porcelain
+  --ignore-submodules=dirty` with each filter's `clean` and `process` set to nothing and its `required` to `false`,
+  through `GIT_CONFIG_COUNT` and its keys and values, since a filter's name can hold `=`. The overrides come after
+  the settings the script inherited that way: they start at the inherited count, an unset or empty one being 0, and
+  the count becomes the total, so the person's own settings still count. So every filter is off for a status, the
+  person's own included: a filtered file git has to compare is compared as it is, and can count as changed where its
+  filter would have made it look committed. git starts no status in a submodule: the status lists them (`ls-files
+  --stage -z`, mode 160000) and, before it runs `git status`, looks at each one's place. Nothing is asked through a
+  link, in the place itself or in any folder between the worktree and it, which git reports as a change by itself;
+  a place that isn't a folder or holds no `.git` is unpopulated; and in one that holds a `.git`, git is asked whether
+  the folder is the top of a repository of its own (`rev-parse --show-cdup`, which must answer blank), since git run
+  beside a `.git` that is no repository answers for the repository around it. Each populated one is then asked the
+  same way, and so on down; one with changes is a line for its path marked `M`, and a command that fails in one
+  fails the whole status with its exit code and error. The runner reads and passes text as UTF-8, so a filter's name
+  that isn't UTF-8 can't be turned off and a submodule's path that isn't can't be looked at: either fails the status,
+  and so does a submodule's `.git` that is no repository, each with exit code 128, an error of the helper's own and
+  no `git status` run. `clean.cs`'s `git worktree remove` gets the filter overrides too, listed in the worktree it
+  removes and placed after the inherited settings the same way, and removes nothing when that lookup fails or names
+  a filter that isn't UTF-8; the baseline's forced remove starts no status and needs none. It doesn't stop a filter
+  or a submodule written between a lookup and the status that follows it, by a process a job's commands left
+  running.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
 - `shoot.cs` runs the job's preview host (`browser.preview.project`; with no `browser.preview` it prints `NONE`) on its
