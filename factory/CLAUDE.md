@@ -162,7 +162,8 @@
   with a line in `Pipeline.CommentWarning` when GitHub refuses that, and so does one whose save can't be made
   (`Job.Busy`, `JobFile.Unreadable`). A merge whose save can't be made after the squash-merge fails naming the merged
   pull request and `job.cs sync`, a sync stops and leaves the job for its next run, and `pr` keeps no number. The
-  Gate reads the mark after its last git command, the fetch for the push, right before `git push`: a `job.json` that is there and can't be read
+  Gate reads the mark after its last git command, the fetch for the push, right before `git push`: a `job.json`
+  that is there and can't be read
   pushes nothing (`JobFile.Unreadable`), and neither does one that was there, readable or not, when the command
   first read it and is gone by then (`Job.NotFound`), since a stop can't be ruled out; only a job that never had one
   pushes as before. A push that rests on no go-ahead still goes through when the job was stopped and resumed during
@@ -478,7 +479,8 @@
   program), `--no-optional-locks` (no index refresh, so no `post-index-change` hook), `core.commitGraph=false`,
   `advice.graftFileDeprecated=false`, `core.fsmonitor=false` and `--shallow-file` with an empty name. It runs with
   `GIT_GRAFT_FILE=/dev/null` and `GIT_NO_LAZY_FETCH=1`. The options don't set `core.hooksPath`: the Gate's push sets
-  it to `/dev/null` itself, on its own fresh repository. A git too old to know `--no-lazy-fetch` fails every such read, the Gate's included. The lookups of
+  it to `/dev/null` itself, on its own fresh repository. A git too old to know `--no-lazy-fetch` fails every such
+  read, the Gate's included. The lookups of
   the grafts file carry the options but not the variables, since with `GIT_GRAFT_FILE` git answers the variable's
   path and not the repository's file; `patch-id` does too, since `IInputCommandRunner` has no overload that takes
   both input and variables. The diffs add `--no-ext-diff` and `--no-textconv`, and the one that reads lines
