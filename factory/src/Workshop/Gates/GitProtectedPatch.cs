@@ -58,10 +58,11 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 
 	// Sandboxed commands can write the worktree's .git, so every command that reads git's objects starts with these,
 	// the two that resolve main and the head in the worktree and the fetch from it included: the main commit it's
-	// given, the merge base and the head's tree are read as the objects they are. No replace ref stands another object in for one, the parents come from the commits and not
-	// from a commit-graph file, and no shallow file (an empty name is no file) cuts them off. A grafts file has no
-	// such option: NoGrafts names the one git reads instead, and git prints a hint on opening any grafts file, that
-	// one included, which would come before its error, so the hint is turned off (advice.graftFileDeprecated).
+	// given, the merge base and the head's tree are read as the objects they are. No replace ref stands another object
+	// in for one, the parents come from the commits and not from a commit-graph file, and no shallow file (an empty
+	// name is no file) cuts them off. A grafts file has no such option: NoGrafts names the one git reads instead, and
+	// git prints a hint on opening any grafts file, that one included, which would come before its error, so the hint
+	// is turned off (advice.graftFileDeprecated).
 	private static readonly string[] AsStored =
 	[
 		"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
@@ -70,9 +71,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 
 	// What each of those commands runs with, the two that resolve the names, the fetch, the two diffs and the ls-tree:
 	// git reads its grafts from the file GIT_GRAFT_FILE names, which holds none, so it never opens the worktree's or
-	// the checked repository's info/grafts on those reads, whatever is written there and whenever. git doesn't hand the variable to the upload-pack the fetch starts
-	// in the worktree, which still reads the worktree's own info/grafts: that one only chooses the objects it sends,
-	// and the parents are read from the commits that arrive.
+	// the checked repository's info/grafts on those reads, whatever is written there and whenever. git doesn't hand
+	// the variable to the upload-pack the fetch starts in the worktree, which still reads the worktree's own
+	// info/grafts: that one only chooses the objects it sends, and the parents are read from the commits that arrive.
 	private static readonly Dictionary<string, string> NoGrafts =
 		new(StringComparer.Ordinal) { ["GIT_GRAFT_FILE"] = "/dev/null" };
 
@@ -584,9 +585,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 
 	// A grafts file gives commits other parents, as a replace ref does, and git has no option that leaves it unread.
 	// The six reads of git's objects (the two that resolve the names, the fetch, the two diffs and the ls-tree) set
-	// GIT_GRAFT_FILE=/dev/null, so they read their grafts from a file that holds none. This look is a second safeguard beside that: the file git would
-	// read in the worktree is asked for, and one that holds anything fails the read. The lookup runs without the
-	// variable, since with it git answers the variable's path and not the worktree's file.
+	// GIT_GRAFT_FILE=/dev/null, so they read their grafts from a file that holds none. This look is a second safeguard
+	// beside that: the file git would read in the worktree is asked for, and one that holds anything fails the read.
+	// The lookup runs without the variable, since with it git answers the variable's path and not the worktree's file.
 	private async Task<Outcome<string>> RefuseGraftsAsync(string worktree, CancellationToken cancellationToken)
 	{
 		CommandResult path = await git.RunAsync(
