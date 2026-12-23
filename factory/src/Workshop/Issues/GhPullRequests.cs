@@ -63,7 +63,8 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			? Outcome<IReadOnlyList<MergedPull>>.Ok(
 				[
 					.. pulls.Where(pull => pull.MergedAt is not null)
-						.Select(pull => new MergedPull(pull.Number, pull.Head.Ref, pull.MergedAt!.Value)),
+						.Select(pull => new MergedPull(
+						pull.Number, pull.Head.Ref, pull.MergedAt!.Value, IsInThisRepository(pull))),
 				])
 			: GhCalls.Carry<List<GitHubPullRequest>, IReadOnlyList<MergedPull>>(listed);
 	}

@@ -97,6 +97,40 @@ public sealed class GhPullRequestsTests
 			Arg.Any<CancellationToken>());
 	}
 
+	// A merged pull request says whose branch it was too, since a person can merge a fork's on a job-named branch.
+	[Fact]
+	public async Task ListMergedAsync_HeadRepository_MarksOnlyThisRepositorysPullRequests()
+	{
+		// Arrange
+		Answer(new CommandResult(0, """
+			[
+			  { "number": 42, "draft": false, "merged_at": "2026-12-07T12:00:00Z",
+			    "head": { "ref": "fix/7-a", "sha": "abc", "repo": { "name": "app", "full_name": "octo/app" } },
+			    "base": { "ref": "main", "sha": "000", "repo": { "name": "app", "full_name": "octo/app" } } },
+			  { "number": 43, "draft": false, "merged_at": "2026-12-07T12:00:00Z",
+			    "head": { "ref": "fix/7-a", "sha": "def", "repo": { "name": "app", "full_name": "fork/app" } },
+			    "base": { "ref": "main", "sha": "000", "repo": { "name": "app", "full_name": "octo/app" } } },
+			  { "number": 44, "draft": false, "merged_at": "2026-12-07T12:00:00Z",
+			    "head": { "ref": "fix/7-a", "sha": "ghi", "repo": null },
+			    "base": { "ref": "main", "sha": "000", "repo": { "name": "app", "full_name": "octo/app" } } },
+			  { "number": 45, "draft": false, "merged_at": "2026-12-07T12:00:00Z",
+			    "head": { "ref": "fix/7-a", "sha": "jkl" },
+			    "base": { "ref": "main", "sha": "000" } }
+			]
+			""", string.Empty));
+		DateTimeOffset mergedAt = new(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+
+		// Act
+		Outcome<IReadOnlyList<MergedPull>> outcome = await _sut.ListMergedAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Equal(
+			new MergedPull(42, "fix/7-a", mergedAt, InThisRepository: true),
+			new MergedPull(43, "fix/7-a", mergedAt, InThisRepository: false),
+			new MergedPull(44, "fix/7-a", mergedAt, InThisRepository: false),
+			new MergedPull(45, "fix/7-a", mergedAt, InThisRepository: false));
+	}
+
 	[Fact]
 	public async Task ListOpenAsync_Response_ReturnsEachPullRequestsBranchHeadAndDraft()
 	{

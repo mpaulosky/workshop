@@ -22,7 +22,11 @@ script, prompt and config file here is written from scratch, and none of its fil
    move to Rejected needs that note, intake's included: a rejected job's issue is closed as not planned with the
    move's note as its reason, in the move's one comment, and the job's open pull requests get the same comment and are
    closed unmerged, their branch left. Only a pull request whose head repository is this repository counts as the
-   job's: a fork's, or a deleted fork's, is left open and uncommented. A job another issue replaces is rejected with
+   job's: a fork's, or a deleted fork's, is left open and uncommented. `job.cs merge` and `job.cs sync` go by the
+   same rule, since a fork can give its branch any name: a fork's pull request on a branch named for the job, or a
+   deleted fork's, never counts, open or merged. So `merge` never merges it and never refuses the job's own as
+   ambiguous for it, and for `sync` it neither ends the job nor keeps it waiting. A job another issue replaces is
+   rejected with
    `--replaced-by <m>`, which is refused before any label changes or the job is saved unless #m is an open issue
    (`Job.ReplacedByNotOpen` for a closed issue or a pull request, GitHub's error when #m can't be read): its issue is
    closed as a duplicate with its blockers moved, so #m gets each open blocker it lacks and every open issue the
