@@ -18,6 +18,7 @@ public sealed class GateCliTests : IDisposable
 	private const string Head = "c7695bfe075a996eb6059c6d2713d42fcef2bf2e";
 
 	private readonly TempDirectory _root = new();
+	private readonly TempDirectory _pushes = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
@@ -65,7 +66,7 @@ public sealed class GateCliTests : IDisposable
 		_cli = new GateCli(
 			new Gate(
 				_git, new GitBranchChanges(_git), _checks, ["factory/**"], [], new JobFolders(_root.Path),
-				new FixedTime(FixedTime.Noon), _origin, scripts: _checks),
+				new FixedTime(FixedTime.Noon), _origin, scripts: _checks, branchPush: TrustedPush()),
 			_output,
 			_error);
 		Directory.CreateDirectory(JobFolder);
@@ -93,9 +94,15 @@ public sealed class GateCliTests : IDisposable
 		return new GateCli(
 			new Gate(
 				_git, branches, _checks, ["factory/**"], [], new JobFolders(_root.Path), new FixedTime(FixedTime.Noon),
-				_origin),
+				_origin, branchPush: TrustedPush()),
 			_output,
 			_error);
+	}
+
+	// The push for a repository the tests trust, through the substituted git, which answers its commands too.
+	private GitBranchPush TrustedPush()
+	{
+		return new GitBranchPush(_git, GitBranchPushTests.Repository, [GitBranchPushTests.Repository], _pushes.Path);
 	}
 
 	private string JobFolder => Path.Combine(_root.Path, "factory", "jobs", "42");
@@ -107,6 +114,7 @@ public sealed class GateCliTests : IDisposable
 		_output.Dispose();
 		_error.Dispose();
 		_root.Dispose();
+		_pushes.Dispose();
 	}
 
 	[Fact]
@@ -395,5 +403,32 @@ public sealed class GateCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(2);
 		_error.ToString().Should().Contain("gate --long-lines <tree>");
+	}
+
+	// gate.cs is the only place that builds the Gate a person runs: without the push it would refuse every one, and
+	// with the configured repository as its own trusted list a sandboxed command could name where a push goes.
+	[Fact]
+	public void GateScript_Gate_GetsThePushForTheTrustedRepository()
+	{
+		// Arrange
+		DirectoryInfo? folder = new(AppContext.BaseDirectory);
+		while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "factory", "bin", "gate.cs")))
+		{
+			folder = folder.Parent;
+		}
+
+		string script = File.ReadAllText(Path.Combine(folder!.FullName, "factory", "bin", "gate.cs"));
+
+		// Act: the script with its comments and whitespace left out
+		string code = string.Concat(
+			script.Split('\n').Select(line => line.Split("//")[0]).SelectMany(line => line.Where(c => !char.IsWhiteSpace(c))));
+
+		// Assert
+		const string Construction = "Gategate=new(";
+		code.Should().Contain(Construction);
+		string construction = code[code.IndexOf(Construction, StringComparison.Ordinal)..];
+		construction[..construction.IndexOf(';', StringComparison.Ordinal)].Should().Contain(
+			"branchPush:newGitBranchPush(git,settings?.Repository,"
+			+ "TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)))");
 	}
 }
