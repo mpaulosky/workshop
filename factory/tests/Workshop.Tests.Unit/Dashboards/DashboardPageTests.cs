@@ -664,6 +664,148 @@ public sealed class DashboardPageTests
 		rule.Should().Contain("font-size: 0.875rem", "the card's number is a size up from the 0.75rem meta line");
 	}
 
+	[Fact]
+	public void Render_WaitingQuestions_ListsThemOldestFirstAboveTheBoard()
+	{
+		// Arrange
+		DashboardJob[] jobs =
+		[
+			Dashboard(Reached(Job.Start(7, "No question"), JobStage.Escalated)),
+			Asking(Reached(Job.Start(30, "Asked later too"), JobStage.Build), TwoOptions(), s_start.AddHours(2)),
+			Asking(Reached(Job.Start(9, "Asked later"), JobStage.Escalated), TwoOptions(), s_start.AddHours(2)),
+			Asking(Reached(Job.Start(42, "Asked first"), JobStage.Escalated), TwoOptions(), s_start.AddHours(1)),
+		];
+
+		// Act
+		string html = DashboardPage.Render(Repository, jobs, s_start.AddHours(3), live: true);
+
+		// Assert
+		Regex.Count(html, ">Needs you<").Should().Be(1);
+		int panel = html.IndexOf(">Needs you<", StringComparison.Ordinal);
+		panel.Should().BeGreaterThan(html.IndexOf("</dl>", StringComparison.Ordinal), "the panel comes after the totals")
+			.And.BeLessThan(html.IndexOf("<main class=\"board\">", StringComparison.Ordinal), "and before the board");
+		Regex.Matches(Panel(html), "data-question=\"(\\d+)\"").Select(match => match.Groups[1].Value)
+			.Should().Equal("42", "9", "30");
+	}
+
+	[Fact]
+	public void Render_WaitingQuestion_ShowsItsOptionsWithCopyButtonsAndMarksTheSuggestion()
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Escalated);
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Asking(job, TwoOptions(), s_start)], s_start, live: false);
+
+		// Assert
+		string panel = Panel(html);
+		panel.Should().Contain(">#42<").And.Contain("<span data-ask=\"title\">Add User search</span>")
+			.And.Contain("<p data-ask=\"question\">Merge it now?</p>");
+		(string? Label, string? Say, string? Copies, bool Suggested, string? Why)[] options =
+		[
+			("Go ahead", "go ahead with it", "go ahead with it", false, null),
+			("Drop it", "drop it, replaced", "drop it, replaced", true, "The issue was replaced."),
+		];
+		Options(panel).Should().Equal(options);
+	}
+
+	[Theory]
+	[InlineData("no jobs")]
+	[InlineData("an escalated job without a question")]
+	public void Render_NoWaitingQuestion_HasNoPanelAndNoScript(string scenario)
+	{
+		// Arrange
+		DashboardJob[] jobs = scenario == "no jobs"
+			? []
+			: [Dashboard(Reached(Job.Start(42, "Add User search"), JobStage.Escalated))];
+
+		// Act
+		string html = DashboardPage.Render(Repository, jobs, s_start, live: true);
+
+		// Assert
+		html.Should().NotContain("Needs you").And.NotContain("data-copy").And.NotContain("<script");
+	}
+
+	[Theory]
+	[InlineData("title", "<span data-ask=\"title\">{0}</span>")]
+	[InlineData("question", "<p data-ask=\"question\">{0}</p>")]
+	[InlineData("label", "<span data-ask=\"label\">{0}</span>")]
+	[InlineData("say", "<code data-ask=\"say\">{0}</code><button type=\"button\" data-copy=\"{0}\">Copy</button>")]
+	[InlineData("why", "<span data-ask=\"why\">{0}</span>")]
+	public void Render_QuestionHoldingMarkup_RendersItAsText(string field, string element)
+	{
+		// Arrange
+		const string Markup = "\"><script>alert(1)</script>";
+		const string Encoded = "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;";
+		Job job = Reached(Job.Start(42, field == "title" ? Markup : "Add User search"), JobStage.Escalated);
+		JobQuestion question = new(
+			field == "question" ? Markup : "Merge it now?",
+			[
+				new QuestionOption("Go ahead", "go ahead with it"),
+				new QuestionOption(field == "label" ? Markup : "Drop it", field == "say" ? Markup : "drop it, replaced"),
+			],
+			1,
+			field == "why" ? Markup : "The issue was replaced.");
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Asking(job, question, s_start)], s_start, live: false);
+
+		// Assert
+		Panel(html).Should().Contain(string.Format(CultureInfo.InvariantCulture, element, Encoded));
+		Regex.Count(html, "<script").Should().Be(1);
+	}
+
+	[Fact]
+	public void Render_WaitingQuestion_HasOnlyTheInlineCopyScript()
+	{
+		// Arrange
+		const string Script =
+			"<script>\n"
+			+ "document.addEventListener(\"click\", event => {\n"
+			+ "  const button = event.target.closest(\"button[data-copy]\");\n"
+			+ "  if (button) { navigator.clipboard?.writeText(button.dataset.copy); }\n"
+			+ "});\n"
+			+ "</script>";
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Escalated);
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Asking(job, TwoOptions(), s_start)], s_start, live: true);
+
+		// Assert
+		Regex.Count(html, "<script").Should().Be(1);
+		int start = html.IndexOf("<script", StringComparison.Ordinal);
+		int end = html.IndexOf("</script>", start, StringComparison.Ordinal) + "</script>".Length;
+		html[start..end].Should().Be(Script);
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData(" ")]
+	public void Render_QuestionWithoutLabelsOrWhy_LeavesThemOutAndKeepsTheRest(string? missing)
+	{
+		// Arrange
+		Job job = Reached(Job.Start(42, "Add User search"), JobStage.Escalated);
+		JobQuestion question = new(
+			"Merge it now?",
+			[new QuestionOption(missing, "go ahead with it"), new QuestionOption(missing, "drop it, replaced")],
+			1,
+			missing);
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Asking(job, question, s_start)], s_start, live: false);
+
+		// Assert
+		string panel = Panel(html);
+		(string? Label, string? Say, string? Copies, bool Suggested, string? Why)[] options =
+		[
+			(null, "go ahead with it", "go ahead with it", false, null),
+			(null, "drop it, replaced", "drop it, replaced", true, null),
+		];
+		Options(panel).Should().Equal(options);
+		panel.Should().NotContain("data-ask=\"label\"").And.NotContain("data-ask=\"why\"")
+			.And.NotMatchRegex(@"<(\w+)[^>]*>\s*</\1>", "no element is empty");
+	}
+
 	// Each job finishes a minute after the one before, so the highest issue finished last.
 	private static IEnumerable<DashboardJob> FinishedJobs(int count)
 	{
@@ -704,6 +846,52 @@ public sealed class DashboardPageTests
 		IReadOnlyList<string>? risks = null, IReadOnlyList<JobIndicator>? indicators = null)
 	{
 		return new DashboardJob(job, cost, files ?? [], answers ?? [], risks ?? [], indicators ?? []);
+	}
+
+	private static DashboardJob Asking(Job job, JobQuestion question, DateTimeOffset askedAt)
+	{
+		return new DashboardJob(job, null, [], [], [], [], question, askedAt);
+	}
+
+	// A question with two options, the second one suggested.
+	private static JobQuestion TwoOptions()
+	{
+		return new JobQuestion(
+			"Merge it now?",
+			[new QuestionOption("Go ahead", "go ahead with it"), new QuestionOption("Drop it", "drop it, replaced")],
+			1,
+			"The issue was replaced.");
+	}
+
+	// The Needs you panel's markup, up to its script.
+	private static string Panel(string html)
+	{
+		return Between(html, "<section class=\"needs-you\"", "<script");
+	}
+
+	// Each option of the panel, in order: its label, its say text, what its button copies, whether it's marked as
+	// suggested, and the reason beside the mark.
+	private static (string? Label, string? Say, string? Copies, bool Suggested, string? Why)[] Options(string panel)
+	{
+		return
+		[
+			.. Regex.Matches(panel, "<li[^>]*>(.*?)</li>", RegexOptions.Singleline).Select(match =>
+			{
+				string option = match.Groups[1].Value;
+				return (
+					Group(option, "<span data-ask=\"label\">(.*?)</span>"),
+					Group(option, "<code data-ask=\"say\">(.*?)</code>"),
+					Group(option, "<button type=\"button\" data-copy=\"([^\"]*)\">Copy</button>"),
+					option.Contains(">Suggested<", StringComparison.Ordinal),
+					Group(option, "<span data-ask=\"why\">(.*?)</span>"));
+			}),
+		];
+	}
+
+	private static string? Group(string text, string pattern)
+	{
+		Match match = Regex.Match(text, pattern, RegexOptions.Singleline);
+		return match.Success ? match.Groups[1].Value : null;
 	}
 
 	// The column's markup, from its opening tag to the next column's.
