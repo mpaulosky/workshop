@@ -809,11 +809,12 @@ meanwhile.
 The terminal scrolls, so a question about a job is also saved for the board: after the job's move, the orchestrator runs
 `job.cs ask <n>` with the same question, options and suggestion as JSON on standard input, written to a file with the
 Write tool and never put in a shell command. `job.cs ask` checks it (it has text, at least one option, a `say` for each
-option, which is the exact words that choose it, and a `suggested` that names one of them) and saves the typed record
-as `factory/jobs/<n>/question.json`. A question asked again in the same words leaves the file untouched, so it keeps
-its age; changed words make it a new question. Every move of the job deletes the file, and so does a `job.cs merge` or a
-`job.cs sync` that ends the job, so no question outlives its wait: a refused move, a refused merge and a sync that
-leaves the job waiting keep it.
+option, which is the exact words that choose it, and a `suggested` that names one of them), refuses a line break or a
+hidden character in any of the texts, since the Copy button would copy what the person can't see, and saves the typed
+record as `factory/jobs/<n>/question.json`. A question asked again in the same words leaves the file untouched, so it
+keeps its age; changed words make it a new question. Every move of the job deletes the file, and so does a
+`job.cs merge` or a `job.cs sync` that ends the job, so no question outlives its wait: a refused move, a refused merge
+and a sync that leaves the job waiting keep it.
 
 The dashboard shows those questions in a **Needs you** panel above the board, the one that has waited longest first:
 the job, the question, and each option with its `say` text and a Copy button for it, the suggested one marked with its
