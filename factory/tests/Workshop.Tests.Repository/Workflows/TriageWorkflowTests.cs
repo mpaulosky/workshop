@@ -88,12 +88,15 @@ public sealed partial class TriageWorkflowTests
 	// fields --json names, so a field the step doesn't ask for is one it doesn't get. Like gh too, with --author (or
 	// -A, or --author=) it keeps only the issues whose author.login is exactly that login, and with --limit (or -L, or
 	// --limit=) only the first that many of those, in the order of issues.json: without --author it keeps every
-	// author's, so strangers' issues fill the limit. It still refuses a limit under 100. It appends one line to
-	// list-calls beside it for each `issue list` call, answered or not: the author, a tab and the limit, either
-	// empty when the call didn't give it. With `fails` set to a login, the listing for that author fails; with
-	// `answers` set to one, it prints `answer` as it is instead; with `silent` set to one, it prints nothing for that
-	// author and succeeds; and with `strangers` set to one, the answer for that
-	// author also holds the issues of `reader`, who has no write access. The other is the listing of
+	// author's, so strangers' issues fill the limit. Like gh again, it takes an empty author (--author "", -A "" or
+	// --author=) as no author, and keeps every author's issues, up to the limit. It still refuses a limit under 100.
+	// It appends one line to list-calls beside it for each `issue list` call, answered or not: the author, a tab and
+	// the limit, either empty when the call didn't give it, or gave it empty. With `fails` set to a login, the listing
+	// for that author fails; with `answers` set to one, it prints `answer` and a newline instead, so an `answer` of
+	// whitespace is an answer of nothing but whitespace; with `silent` set to one, it prints nothing for that author
+	// and succeeds; and with `strangers` set to one, the answer for that author also holds the issues of `reader`, who
+	// has no write access. None of those four applies to a call with no author or an empty one, and one that isn't set
+	// applies to no call. The other is the listing of
 	// o/r's collaborators, with at most a per_page query: any other path, one account's permission included, and any
 	// option but --paginate and --jq (or -q), in any order, is refused. The listing has two pages, each entry as
 	// GitHub answers it, with its role and all five permission flags: `owner` (admin), `reader` (read) and `triager`
@@ -212,6 +215,8 @@ public sealed partial class TriageWorkflowTests
 		if [[ "${1:-} ${2:-}" == "issue list" ]]; then
 			printf '%s\t%s\n' "$author" "$limit" >>"$(dirname "$0")/list-calls"
 		fi
+		# gh takes an empty author as none, so no setting for one named account applies to such a call.
+		if [[ -z "$author" ]]; then authored=false; fi
 		if [[ "$limit" =~ ^[0-9]+$ ]]; then
 			if ((limit >= 100)); then many=true; fi
 		else
@@ -291,6 +296,13 @@ public sealed partial class TriageWorkflowTests
 
 	// The listing for `admin-only`, the last account with write access, exits 0 and prints nothing.
 	private const string SilentAdminOnlyGh = "silent=admin-only\n" + ListingGh;
+
+	// The listing for `owner` exits 0 and prints two spaces and a newline.
+	private const string SpacesOwnerGh = "answers=owner\nanswer='  '\n" + ListingGh;
+
+	// The listing for `admin-only` exits 0 and prints a space, a tab, a carriage return, a newline, a space and a
+	// newline: whitespace of every kind, on more than one line.
+	private const string WhitespaceAdminOnlyGh = "answers=admin-only\nanswer=$' \\t\\r\\n '\n" + ListingGh;
 
 	// The answer for `owner` also holds the issue of `reader`, #12 in OpenIssues, as if GitHub's filter let it through.
 	private const string StrangersIssueGh = "strangers=owner\n" + ListingGh;
@@ -729,11 +741,14 @@ public sealed partial class TriageWorkflowTests
 		run.ExitCode.Should().Be(0, run.Output);
 	}
 
-	// gh prints `[]` for an account with no open issue, so an answer of nothing wasn't read: `owner` and `writer` have
-	// issues in OpenIssues, and nothing of them is left when one account's listing prints nothing.
+	// gh prints `[]` for an account with no open issue, so an answer of nothing, or of nothing but whitespace, wasn't
+	// read: `owner` and `writer` have issues in OpenIssues, and nothing of them is left when one account's listing
+	// prints nothing, or only spaces, tabs and line breaks.
 	[Theory]
 	[InlineData(SilentOwnerGh)]
 	[InlineData(SilentAdminOnlyGh)]
+	[InlineData(SpacesOwnerGh)]
+	[InlineData(WhitespaceAdminOnlyGh)]
 	public async Task Workflow_OpenIssuesStepWhenOneAuthorsListingPrintsNothing_WritesOnlyTheNoteAndSucceeds(string gh)
 	{
 		// Arrange
