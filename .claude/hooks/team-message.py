@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Lets SendMessage reach only a team's members: a job's teammate or the team's lead.
 
-A PreToolUse hook on SendMessage (.claude/settings.json wires it; apply.sh merges it into a target's). A session
-starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a prompt
-asking for a compact answer. /workshop run --team needs SendMessage all the same, between its lead and each job's
-teammate, `job-<n>`, which sends the builder's answer back to `team-lead`. So a message to `job-<n>` or `team-lead`
-runs, and one to any other recipient (an agent's id, a reviewer, a broadcast), with no recipient, or that the hook
-can't read, is refused with exit code 2 and a reason on stderr. Any other tool runs.
+A PreToolUse hook on SendMessage (.claude/settings.json wires it; apply.sh merges it into a target's). A session starts
+agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a prompt asking for
+a compact answer. /workshop run --team needs SendMessage all the same, between its lead and each job's teammate,
+`job-<n>`, the builder itself, which sends its answer back to `team-lead`. So a message to `job-<n>` or `team-lead`
+runs, and one to any other recipient (an agent's id, a reviewer, a broadcast), with no recipient, or that the hook can't
+read, is refused with exit code 2 and a reason on stderr. Any other tool runs.
 
 Only the lead may reach a `job-<n>`: a call whose input names an agent (`agent_type` or `agent_id`, which Claude Code
 adds when the hook fires in a subagent or a teammate) may reach only `team-lead`, so one job's teammate can't steer

@@ -30,6 +30,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 	// A loose object's file name: the 38 hex digits after the two that name its folder.
 	private const string KeptObject = "0123456789abcdef0123456789abcdef012345";
 
+	// The full commit ids a scripted git resolves the names it's given to: main's, and the head's.
+	private const string ResolvedMain = "0123456789abcdef0123456789abcdef01234567";
+	private const string ResolvedHead = "89abcdef0123456789abcdef0123456789abcdef";
+
 	private readonly TempDirectory _scratch = new();
 	private readonly GitProtectedPatch _sut = new(new ScratchGit());
 
@@ -195,6 +199,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 				new CommandResult(0, $"100755 blob abcd\t{Script}\n", string.Empty));
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, Path.Combine(Tree, "no-grafts") + "\n", string.Empty));
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, ResolvedHead + "\n", string.Empty));
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("init")), Arg.Any<CancellationToken>())
 			.Returns(call => InitOrFetch(call.Arg<IReadOnlyList<string>>()));
 		git.RunAsync(
@@ -426,7 +434,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 	public async Task ReadAsync_ProtectedPatch_IsReadFromAFsckCheckedBareRepositoryOutsideTheWorktree()
 	{
 		// Arrange
-		const string Main = "0123456789abcdef0123456789abcdef01234567";
+		const string Main = "main";
 		const string Head = "feature/1-ci";
 		using TempDirectory parent = new();
 		IInputCommandRunner git = AnsweringGit();
@@ -437,6 +445,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 		// Assert
 		outcome.Value.Should().NotBeEmpty();
+		// Neither name is the id it resolves to, so a name passed on in place of its id shows below.
+		Main.Should().NotBe(ResolvedMain);
+		Head.Should().NotBe(ResolvedHead);
 		List<List<string>> commands = CommandsOf(git);
 		string folder = CheckedFolderOf(commands);
 		Path.GetDirectoryName(folder).Should().Be(parent.Path);
@@ -461,11 +472,21 @@ public sealed class GitProtectedPatchTests : IDisposable
 		}
 
 		fetches.SelectMany(fetch => fetch).Should()
-			.Contain(arg => arg.StartsWith(Main + ":", StringComparison.Ordinal))
-			.And.Contain(arg => arg.StartsWith(Head + ":", StringComparison.Ordinal));
+			.Contain(arg => arg.StartsWith(ResolvedMain + ":", StringComparison.Ordinal))
+			.And.Contain(arg => arg.StartsWith(ResolvedHead + ":", StringComparison.Ordinal));
+		// The fetch asks for the ids the two names resolved to, never for a name the worktree could move meanwhile.
+		fetches.Should().ContainSingle().Which.TakeLast(2).Should()
+			.Equal($"{ResolvedMain}:refs/checked/main", $"{ResolvedHead}:refs/checked/head");
 		List<List<string>> reads = [.. commands.Where(args => args.Contains("diff") || args.Contains("ls-tree"))];
 		reads.Should().HaveCount(3).And.OnlyContain(args => FolderOf(args) == folder);
 		reads.Should().NotContain(args => args.Contains(Tree));
+		// And every read after it names the commits by those ids, never by a ref of the checked repository.
+		reads.Where(args => args.Contains("diff")).Should().HaveCount(2)
+			.And.OnlyContain(args => args.Contains($"{ResolvedMain}...{ResolvedHead}"));
+		List<string> lsTree = reads.Should().ContainSingle(args => args.Contains("ls-tree")).Subject;
+		lsTree[lsTree.IndexOf("--full-tree") + 1].Should().Be(ResolvedHead);
+		reads.SelectMany(args => args).Should().NotContain(
+			arg => arg.Contains("refs/", StringComparison.Ordinal) || arg.Contains("FETCH_HEAD", StringComparison.Ordinal));
 	}
 
 	// The reads take a while, and the grafts file was looked for before them: one written meanwhile is found by the
@@ -581,9 +602,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().Be(honest, "the id a person approved is {0}", approved);
 	}
 
-	// GIT_GRAFT_FILE names the file git reads its grafts from, so the four commands that read commits (the fetch, the
-	// two diffs and the ls-tree) run with it naming a file that holds none. The lookups of the worktree's own grafts
-	// file run without it, since with it git would answer the variable's path, and init and patch-id read no commit.
+	// GIT_GRAFT_FILE names the file git reads its grafts from, so the six commands that read commits (the two that
+	// resolve main and the head, each once and before init, the fetch, the two diffs and the ls-tree) run with it
+	// naming a file that holds none. The lookups of the worktree's own grafts file run without it, since with it git
+	// would answer the variable's path, and init and patch-id read no commit.
 	[Fact]
 	public async Task ReadAsync_ProtectedPatch_SetsTheGraftFileOnEveryObjectReadAndNoOtherCall()
 	{
@@ -600,6 +622,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Value.Should().NotBeEmpty();
 		git.Calls.Should().Equal(
 			("rev-parse", null),
+			("rev-parse", "/dev/null"),
+			("rev-parse", "/dev/null"),
 			("init", null),
 			("fetch", "/dev/null"),
 			("diff", "/dev/null"),
@@ -1740,8 +1764,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 	}
 
 	// The modes are read from the head's tree, which the worktree's .git could swap as well: every command that reads
-	// git's objects starts with the same options, the fetch that fills the checked repository, the diffs and the
-	// ls-tree. One of them turns off git's hint about a grafts file, which would otherwise come before its error.
+	// git's objects starts with the same options, the two rev-parse commands that resolve main and the head to commit
+	// ids, the fetch that fills the checked repository, the diffs and the ls-tree. One of them turns off git's hint
+	// about a grafts file, which would otherwise come before its error.
 	[Fact]
 	public async Task ReadAsync_EveryCommandReadingGitsObjects_ReadsThemAsStored()
 	{
@@ -1771,6 +1796,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 		CommandsOf(git).Where(args => args.Contains("fetch")).Should().NotBeEmpty()
 			.And.OnlyContain(args => args.Take(7).SequenceEqual(asStored));
+		CommandsOf(git)
+			.Where(args => args.Contains("rev-parse") && args.Any(arg => arg.EndsWith("^{commit}", StringComparison.Ordinal)))
+			.Should().HaveCount(2).And.OnlyContain(args => args.Take(7).SequenceEqual(asStored));
 	}
 
 	// An attribute, which the worktree's .git can set too, can mark a protected file binary, and a binary diff holds
@@ -1853,11 +1881,290 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Message.Should().NotBeEmpty();
 	}
 
+	// Sandboxed commands can write the checked repository, and the looks don't see a ref whose contents changed. So
+	// the reads after the fetch name the commits by the ids pinned before it, never by the refs the fetch wrote: a ref
+	// rewritten once the fetch has returned, to the branch's first commit, changes nothing. That commit differs from
+	// the head in the script's lines and in its mode, so each of the two diffs and the ls-tree would show it.
+	[Theory]
+	[InlineData("main")]
+	[InlineData("head")]
+	public async Task ReadAsync_CheckedRefRewrittenAfterTheFetch_KeepsTheIdOfTheGivenCommits(string rewritten)
+	{
+		// Arrange
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("main", (Script, Text(NumberedLines())));
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
+		List<string> jobs = NumberedLines();
+		jobs[0] = "the job's first line";
+		await CommitAsync("first", (Script, Text(jobs)));
+		string first = await CommitOfAsync("HEAD");
+		jobs[Changed - 1] = "the job's line";
+		await CommitAsync("middle", (Script, Text(jobs)));
+		await GitAsync("add", "--chmod=+x", Script);
+		await GitAsync("commit", "-q", "-m", "executable");
+		string untouched = (await ReadScriptAsync(main)).Value!;
+		// What the read would answer if it went by the rewritten ref.
+		Outcome<string> byTheRef = rewritten == "main"
+			? await ReadScriptAsync(first)
+			: await _sut.ReadAsync(Tree, main, first, [Script], TestContext.Current.CancellationToken);
+		bool rewrote = false;
+		WatchedGit git = new(
+			(_, _) => { },
+			(args, folder, result) =>
+			{
+				// Once the fetch has returned, and so before the first diff.
+				string file = In(folder ?? Tree, "refs/checked/" + rewritten);
+				if (args.Contains("fetch") && result.ExitCode == 0 && File.Exists(file))
+				{
+					File.WriteAllText(file, first + "\n");
+					rewrote = true;
+				}
+			});
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> after = await sut.ReadAsync(Tree, main, "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		rewrote.Should().BeTrue("the ref is rewritten once the fetch has returned");
+		untouched.Should().NotBeEmpty();
+		byTheRef.Value.Should().NotBeEmpty().And.NotBe(untouched);
+		after.ErrorCode.Should().BeNull(after.Message);
+		after.Value.Should().Be(untouched, "the id of the rewritten ref's commit is {0}", byTheRef.Value);
+	}
+
+	// A worktree's HEAD can move while the read runs. The head's name is resolved once, before the fetch, and the fetch
+	// and every read after it go by that id: a HEAD moved just before the fetch starts, to a later commit that changes
+	// the protected file again, leaves the id of the commit HEAD named when it was resolved.
+	[Fact]
+	public async Task ReadAsync_HeadMovedAfterItWasResolved_KeepsTheIdOfTheResolvedCommit()
+	{
+		// Arrange
+		string main = await BranchChangingTheMiddleOfAScriptAsync();
+		string head = await CommitOfAsync("HEAD");
+		string expected = (await ReadScriptAsync(main)).Value!;
+		await GitAsync("checkout", "-q", "-b", "later");
+		List<string> laters = NumberedLines();
+		laters[Changed - 1] = "the job's line";
+		laters[0] = "a line of the later commit";
+		await CommitAsync("later", (Script, Text(laters)));
+		// And its mode, so the ls-tree of the later commit would show it by itself, as each diff would.
+		await GitAsync("add", "--chmod=+x", Script);
+		await GitAsync("commit", "-q", "-m", "later and executable");
+		string later = await CommitOfAsync("HEAD");
+		string latersOwn = (await ReadScriptAsync(main)).Value!;
+		// Forced, since the file in the folder never got the mode the index was given.
+		await GitAsync("checkout", "-q", "-f", "feature/1-ci");
+		string? fetchedHead = null;
+		WatchedGit git = new(
+			(args, _) =>
+			{
+				// After the names are resolved, which is before init, and just before the fetch starts.
+				if (args.Contains("fetch"))
+				{
+					File.WriteAllText(Path.Combine(Tree, ".git", "HEAD"), "ref: refs/heads/later\n");
+				}
+			},
+			(args, folder, result) =>
+			{
+				if (args.Contains("fetch") && result.ExitCode == 0)
+				{
+					fetchedHead = File.ReadAllText(In(folder!, "refs/checked/head")).Trim();
+				}
+			});
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> after = await sut.ReadAsync(Tree, main, "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		(await CommitOfAsync("HEAD")).Should().Be(later, "HEAD moved before the fetch started");
+		later.Should().NotBe(head);
+		expected.Should().NotBeEmpty();
+		latersOwn.Should().NotBeEmpty().And.NotBe(expected);
+		after.ErrorCode.Should().BeNull(after.Message);
+		fetchedHead.Should().Be(head, "the fetch asks for the commit the head resolved to");
+		after.Value.Should().Be(expected, "the later commit's id is {0}", latersOwn);
+	}
+
+	// A name that names no commit, an unknown one or a tree, fails the read where it's resolved, before anything is
+	// fetched: a tree's id would otherwise pass as a commit's.
+	[Theory]
+	[InlineData("main", "no-such-commit")]
+	[InlineData("main", "HEAD^{tree}")]
+	[InlineData("head", "no-such-commit")]
+	[InlineData("head", "HEAD^{tree}")]
+	public async Task ReadAsync_NameThatIsNoCommit_FailsAndFetchesNothing(string which, string name)
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		PlantingGit git = new("init", _ => { });
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome = await sut.ReadAsync(
+			Tree, which == "main" ? name : main, which == "head" ? name : "HEAD", [Workflow],
+			TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().NotBeNullOrWhiteSpace();
+		git.Commands.Should().NotContain(args => args.Contains("fetch"));
+	}
+
+	// Only a full commit id is taken from the rev-parse that resolves a name: an empty answer would make a refspec
+	// with no source, which deletes, and a short or malformed one names nothing certain. Nor does one that's too long,
+	// a digit more than a SHA-1 id or than a SHA-256 one: a full id has exactly 40 or 64. A length that fits makes no
+	// id either, at 40 characters or at 64, when one of them isn't a hex digit. Nothing is fetched for it.
+	[Theory]
+	[InlineData("main", "empty")]
+	[InlineData("main", "39 digits")]
+	[InlineData("main", "not hex")]
+	[InlineData("main", "41 digits")]
+	[InlineData("main", "64 not hex")]
+	[InlineData("main", "65 digits")]
+	[InlineData("head", "empty")]
+	[InlineData("head", "39 digits")]
+	[InlineData("head", "not hex")]
+	[InlineData("head", "41 digits")]
+	[InlineData("head", "64 not hex")]
+	[InlineData("head", "65 digits")]
+	public async Task ReadAsync_ResolvedNameIsNoFullId_FailsAndFetchesNothing(string which, string printed)
+	{
+		// Arrange
+		string answer = printed switch
+		{
+			"empty" => "\n",
+			"39 digits" => ResolvedHead[..39] + "\n",
+			"41 digits" => ResolvedHead + "0\n",
+			"64 not hex" => ResolvedHead + "89abcdef0123456789abcde" + "g\n",
+			"65 digits" => ResolvedHead + "89abcdef0123456789abcdef" + "0\n",
+			_ => ResolvedHead[..39] + "g\n",
+		};
+		IInputCommandRunner git = AnsweringGit();
+		ResolveAs(git, which == "main" ? "main" : "HEAD", new CommandResult(0, answer, string.Empty));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().NotBeNullOrWhiteSpace();
+		CommandsOf(git).Should().NotContain(args => args.Contains("fetch"));
+	}
+
+	// A rev-parse that fails resolved nothing, whatever it printed: the read fails with git's error and fetches
+	// nothing, and the full id in its output is never used. Any exit code but 0 is a failure, 128 as much as 1.
+	[Theory]
+	[InlineData("main", 128)]
+	[InlineData("main", 1)]
+	[InlineData("head", 128)]
+	[InlineData("head", 1)]
+	public async Task ReadAsync_ResolvingANameFails_FailsWithGitsErrorAndFetchesNothing(string which, int exitCode)
+	{
+		// Arrange
+		IInputCommandRunner git = AnsweringGit();
+		ResolveAs(
+			git, which == "main" ? "main" : "HEAD",
+			new CommandResult(exitCode, ResolvedHead + "\n", "fatal: bad revision\n"));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().Be("fatal: bad revision");
+		CommandsOf(git).Should().NotContain(args => args.Contains("fetch"));
+	}
+
+	// A SHA-256 repository's ids have 64 hex digits, and they're full ids too: the fetch asks for every digit of each.
+	[Fact]
+	public async Task ReadAsync_NamesResolvedToIdsOf64Digits_FetchesThoseIds()
+	{
+		// Arrange
+		const string Main = ResolvedMain + "0123456789abcdef01234567";
+		const string Head = ResolvedHead + "89abcdef0123456789abcdef";
+		IInputCommandRunner git = AnsweringGit();
+		ResolveAs(git, "main", new CommandResult(0, Main + "\n", string.Empty));
+		ResolveAs(git, "HEAD", new CommandResult(0, Head + "\n", string.Empty));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		Main.Should().HaveLength(64);
+		Head.Should().HaveLength(64).And.NotBe(Main);
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value.Should().NotBeNullOrEmpty();
+		CommandsOf(git).Should().ContainSingle(args => args.Contains("fetch")).Which.TakeLast(2).Should()
+			.Equal($"{Main}:refs/checked/main", $"{Head}:refs/checked/head");
+	}
+
+	// The read runs outside the sandbox, and sandboxed commands can write the worktree's git config: a promisor remote
+	// there names the program its fetch runs. git fetches a missing object from such a remote by itself, so the two
+	// commands that resolve the names turn that off: a missing commit fails the read, and the program never runs.
+	[Theory]
+	[InlineData("main")]
+	[InlineData("head")]
+	public async Task ReadAsync_PromisorRemoteProgramAndAMissingCommit_FailsWithoutRunningIt(string missing)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		string main = await BranchWithAProtectedChangeAsync();
+		using TempDirectory outside = new();
+		string script = Path.Combine(outside.Path, "program.sh");
+		string marker = Path.Combine(outside.Path, "program-ran");
+		await File.WriteAllTextAsync(script, $"echo ran > '{marker}'\n", TestContext.Current.CancellationToken);
+		await GitAsync("config", "core.repositoryFormatVersion", "1");
+		await GitAsync("config", "extensions.partialClone", "origin");
+		await GitAsync("config", "remote.origin.url", outside.Path);
+		await GitAsync("config", "remote.origin.promisor", "true");
+		await GitAsync("config", "remote.origin.uploadpack", $"sh '{script}'");
+		string name = missing == "main" ? main : "HEAD";
+		File.Delete(LooseObject(missing == "main" ? main : await CommitOfAsync("HEAD")));
+
+		// The plain rev-parse fetches the missing commit, which runs the program, so no marker means no fetch.
+		await new ScratchGit().RunAsync(
+			["-C", Tree, "rev-parse", "--verify", $"{name}^{{commit}}"], TestContext.Current.CancellationToken);
+		File.Exists(marker).Should().BeTrue("git fetches a missing commit from the promisor remote by itself");
+		File.Delete(marker);
+		PlantingGit git = new("init", _ => { });
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		File.Exists(marker).Should().BeFalse("the read runs no program the worktree's git config names");
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().NotBeNullOrWhiteSpace();
+		git.Commands.Should().NotContain(args => args.Contains("fetch"));
+	}
+
 	// A git that answers every command the pin runs, so a test can read the arguments it was given: the fetch, the
-	// diffs and the ls-tree where they're run with an environment, and init and rev-parse where they're run without.
+	// diffs and the ls-tree where they're run with an environment, and init and the lookup of the grafts file where
+	// they're run without. The two rev-parse commands run with an environment resolve the names: the first of a read
+	// is main's and the second the head's, and each gets a full id of its own.
 	private IInputCommandRunner AnsweringGit()
 	{
 		IInputCommandRunner git = Substitute.For<IInputCommandRunner>();
+		int resolved = 0;
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ => new CommandResult(0, (resolved++ % 2 == 0 ? ResolvedMain : ResolvedHead) + "\n", string.Empty));
 		git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff")),
 				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
@@ -1879,6 +2186,16 @@ public sealed class GitProtectedPatchTests : IDisposable
 				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call => InitOrFetch(call.Arg<IReadOnlyList<string>>()));
 		return git;
+	}
+
+	// Has a scripted git answer the rev-parse that resolves one name, main or HEAD, in the test's own way.
+	private static void ResolveAs(IInputCommandRunner git, string name, CommandResult answer)
+	{
+		string revision = name + "^{commit}";
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse") && args.Contains(revision)),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(answer);
 	}
 
 	// A scripted git's answer to init or fetch. init makes no repository, so its answer leaves the config a bare one
@@ -2288,10 +2605,14 @@ public sealed class GitProtectedPatchTests : IDisposable
 	}
 
 	// A scripted git that answers every command the read runs, however it's run, and keeps each one's name with the
-	// grafts file its environment named, or none, in the order it got them.
+	// grafts file its environment named, or none, in the order it got them. A rev-parse run with an environment
+	// resolves a name, main's first and then the head's, each to a full id of its own; one run without is the lookup
+	// of the grafts file.
 	private sealed class RecordingGit(string noGrafts) : IInputCommandRunner
 	{
 		private static readonly string[] Subcommands = ["init", "fetch", "diff", "patch-id", "ls-tree", "rev-parse"];
+
+		private int _resolved;
 
 		public List<(string Command, string? GraftFile)> Calls { get; } = [];
 
@@ -2321,6 +2642,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 				"diff" => new CommandResult(0, "a diff", string.Empty),
 				"patch-id" => new CommandResult(0, "1234 0000\n", string.Empty),
 				"ls-tree" => new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty),
+				"rev-parse" when environment is not null => new CommandResult(
+					0, (_resolved++ % 2 == 0 ? ResolvedMain : ResolvedHead) + "\n", string.Empty),
 				"rev-parse" => new CommandResult(0, noGrafts + "\n", string.Empty),
 				_ => new CommandResult(0, string.Empty, string.Empty),
 			};
