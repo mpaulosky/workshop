@@ -32,6 +32,11 @@ public sealed class JobFolder
 	/// </summary>
 	public const string ResearchQuestionsFile = "research-questions.json";
 
+	/// <summary>
+	///   The name of the file the question a job waits on its person with is saved as.
+	/// </summary>
+	public const string QuestionFile = "question.json";
+
 	private const string ReviewPrefix = "review-";
 
 	internal JobFolder(int issue, string jobsFolder, string worktreesFolder)
@@ -91,6 +96,8 @@ public sealed class JobFolder
 	private string CostPath => System.IO.Path.Combine(Path, "cost.json");
 
 	private string ShotsPath => System.IO.Path.Combine(ShotsFolder, "shots.json");
+
+	private string QuestionPath => System.IO.Path.Combine(Path, QuestionFile);
 
 	/// <summary>
 	///   Reads the job.
@@ -222,6 +229,60 @@ public sealed class JobFolder
 	{
 		string questions = System.IO.Path.Combine(Path, ResearchQuestionsFile);
 		return File.Exists(questions) ? WrittenAt(questions) : null;
+	}
+
+	/// <summary>
+	///   Saves the question <see cref="JobQuestion.Read" /> checked as <c>question.json</c>, replacing the file whole: the
+	///   typed record, never the text it was read from. The question the file already holds is left untouched, so one
+	///   asked again in the same words keeps the time it was first asked.
+	/// </summary>
+	/// <param name="question">The checked question.</param>
+	public void WriteQuestion(JobQuestion question)
+	{
+		ArgumentNullException.ThrowIfNull(question);
+		if (!question.Equals(ReadQuestion().Value))
+		{
+			JobJson.Write(QuestionPath, question, WorkshopJson.Default.JobQuestion);
+		}
+	}
+
+	/// <summary>
+	///   Reads the question the job waits on its person with, <c>question.json</c>, checking it as <c>job.cs ask</c>
+	///   did: agents can write the job's folder, so the file may not be what was saved.
+	/// </summary>
+	/// <returns>
+	///   The question, or <c>JobFile.Missing</c>, or <c>JobFile.Unreadable</c> when it isn't a valid question.
+	/// </returns>
+	public Outcome<JobQuestion> ReadQuestion()
+	{
+		if (!File.Exists(QuestionPath))
+		{
+			return Outcome<JobQuestion>.Fail(JobJson.Missing, $"There's no {QuestionPath}.");
+		}
+
+		Outcome<JobQuestion> read = JobQuestion.Read(File.ReadAllText(QuestionPath));
+		return read.Value is null ? JobJson.Fail<JobQuestion>(QuestionPath, $"{read.ErrorCode}: {read.Message}") : read;
+	}
+
+	/// <summary>
+	///   Says when the question was asked: when <c>question.json</c> was last written, which a question asked again
+	///   unchanged leaves as it was.
+	/// </summary>
+	/// <returns>When <c>question.json</c> was last written, in UTC, or null when there's none.</returns>
+	public DateTimeOffset? QuestionWrittenAt()
+	{
+		return File.Exists(QuestionPath) ? WrittenAt(QuestionPath) : null;
+	}
+
+	/// <summary>
+	///   Removes the job's question, once the job has moved and no longer waits on it.
+	/// </summary>
+	public void DeleteQuestion()
+	{
+		if (Directory.Exists(Path))
+		{
+			File.Delete(QuestionPath);
+		}
 	}
 
 	/// <summary>

@@ -792,6 +792,24 @@ as the words or commands that carry them out (a go-ahead at the head the person 
 the standing `Follow-ups` issue, a drop), and the one the orchestrator suggests, with why. The other jobs carry on
 meanwhile.
 
+The terminal scrolls, so a question about a job is also saved for the board: after the job's move, the orchestrator runs
+`job.cs ask <n>` with the same question, options and suggestion as JSON on standard input, written to a file with the
+Write tool and never put in a shell command. `job.cs ask` checks it (it has text, at least one option, a `say` for each
+option, which is the exact words that choose it, and a `suggested` that names one of them) and saves the typed record
+as `factory/jobs/<n>/question.json`. A question asked again in the same words leaves the file untouched, so it keeps
+its age; changed words make it a new question. Every move of the job deletes the file, and so does a `job.cs merge` or a
+`job.cs sync` that ends the job, so no question outlives its wait: a refused move, a refused merge and a sync that
+leaves the job waiting keep it.
+
+The dashboard shows those questions in a **Needs you** panel above the board, the one that has waited longest first:
+the job, the question, and each option with its `say` text and a Copy button for it, the suggested one marked with its
+reason. With no question there's no panel. The panel only shows and copies. An answer still counts only when the person
+types it in the orchestrator's session: the dashboard has no route that takes one and answers anything but a `GET` or a
+`HEAD` with 405, and `question.json` is never an answer or a go-ahead. Agents can write a job's folder, so the file is
+untrusted display data: it's checked again when it's read, one that isn't a valid question shows nothing and breaks
+nothing, and every value is HTML-encoded. The Copy buttons need the page's only script, which is inline, fetches
+nothing, holds no value from a job and is there only while the panel is.
+
 ## Before the first run
 
 - Create the GitHub repository (`mpaulosky/Auth0-Management`) and push `main`.

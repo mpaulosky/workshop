@@ -40,6 +40,8 @@ namespace Workshop;
 [JsonSerializable(typeof(JobRoute))]
 [JsonSerializable(typeof(ResearchQuestionSet))]
 [JsonSerializable(typeof(ResearchQuestion))]
+[JsonSerializable(typeof(JobQuestion))]
+[JsonSerializable(typeof(QuestionOption))]
 [JsonSerializable(typeof(List<GitHubIssue>))]
 [JsonSerializable(typeof(List<GitHubPullRequest>))]
 [JsonSerializable(typeof(List<GitHubBranchPull>))]
