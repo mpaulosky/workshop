@@ -411,7 +411,11 @@
   the error's own message), before any git command runs. The folder gets the judged commit by a fetch of its id
   from the worktree, with no tags and no ref of the worktree's, which starts with `WorktreeGit`'s options and runs
   with its variables, so an object the worktree lacks fails the push with `Gate.GitFailed` and no promisor remote's
-  program runs; so does an `init` that fails. The push goes to `https://github.com/<repository>.git`, the
+  program runs; so does an `init` that fails. The fetch alone also carries `protocol.version=2` and
+  `protocol.file.allow=always`, so the person's own config can't refuse it: before version 2 git hands over only
+  what a ref points at, which the judged commit no longer is once the branch moved, and `protocol.file.allow` can
+  refuse a folder on disk. `git push` carries neither and follows the person's settings. The push goes to
+  `https://github.com/<repository>.git`, the
   `repository` `factory/config.json` names, and only when the person's `WORKSHOP_TRUSTED_REPOSITORIES` lists it
   (`TrustedRepositories`, as for the origin check): with no `repository`, one the list leaves out, or a `Gate` built
   without a `GitBranchPush`, nothing is pushed and no git command of the push runs (`Gate.OriginUnverified`, a

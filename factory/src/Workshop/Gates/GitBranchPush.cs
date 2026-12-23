@@ -185,10 +185,13 @@ public sealed class GitBranchPush(
 		// upload-pack git starts in the worktree to send the objects reads that config, and git lets it name no program
 		// there. It starts with WorktreeGit.Options and runs with WorktreeGit.Variables, as every read of a worktree
 		// does: an object the worktree lacks fails the fetch, and no promisor remote's program is run for it. No
-		// maintenance is started after it.
+		// maintenance is started after it. The fetch is the Gate's own, so two settings of the person's that would refuse
+		// it are pinned on it, and on it alone, since the push is theirs to steer: protocol.version, because before
+		// version 2 git hands over only what a ref points at, and the judged commit is no ref's tip once the branch
+		// moved; and protocol.file.allow, because the worktree is a folder on disk.
 		CommandResult fetched = await git.RunAsync(
-			[.. WorktreeGit.Options, .. OnFresh(folder), "-c", "maintenance.auto=false", "fetch", "--no-tags", "--quiet",
-				"--", Path.GetFullPath(worktree), commit],
+			[.. WorktreeGit.Options, .. OnFresh(folder), "-c", "maintenance.auto=false", "-c", "protocol.version=2",
+				"-c", "protocol.file.allow=always", "fetch", "--no-tags", "--quiet", "--", Path.GetFullPath(worktree), commit],
 			WorktreeGit.Variables, cancellationToken).ConfigureAwait(false);
 		if (fetched.ExitCode != 0)
 		{
