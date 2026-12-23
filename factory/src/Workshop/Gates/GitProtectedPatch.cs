@@ -507,11 +507,14 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// objects: as stored and with no grafts. ^{commit} has git refuse a name that leads to no commit, a tree's id say,
 	// and --verify one that names more or less than one object. Only an answer that is one full id is taken: an empty
 	// one would make a refspec with no source, which deletes the ref, and a short one could name another object later.
+	// The command runs outside the sandbox, and sandboxed commands can write the worktree's git config, which can name
+	// the program a promisor remote's fetch runs. git fetches a missing object from such a remote by itself, so
+	// --no-lazy-fetch turns that off: a commit the worktree lacks fails the read, and no such program runs.
 	private async Task<Outcome<string>> ResolveAsync(string worktree, string name, CancellationToken cancellationToken)
 	{
 		CommandResult resolved = await git.RunAsync(
-			[.. AsStored, "-C", worktree, "rev-parse", "--verify", $"{name}^{{commit}}"], NoGrafts, cancellationToken)
-			.ConfigureAwait(false);
+			[.. AsStored, "--no-lazy-fetch", "-C", worktree, "rev-parse", "--verify", $"{name}^{{commit}}"], NoGrafts,
+			cancellationToken).ConfigureAwait(false);
 		if (resolved.ExitCode != 0)
 		{
 			return Outcome<string>.Fail("Gate.GitFailed", resolved.Error.Trim());

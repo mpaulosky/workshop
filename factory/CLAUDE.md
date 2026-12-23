@@ -137,7 +137,9 @@
   commits a command names, so the patch isn't read there: each read first resolves `<main>` and the head to full
   commit ids, each once, in the worktree (`git rev-parse --verify <name>^{commit}`, taken only when git exits 0 and
   prints 40 or 64 hex digits; a name that is no commit fails the read with `Gate.GitFailed` before anything is
-  fetched). Then it makes a new bare repository in a temporary folder
+  fetched). Those two commands carry `--no-lazy-fetch`: they run outside the sandbox on a worktree whose git config
+  sandboxed commands can write, so a commit the worktree lacks fails the read and runs no promisor remote's program.
+  Then it makes a new bare repository in a temporary folder
   only its user can open, fills it by fetching those two ids from the worktree with `transfer.fsckObjects=true`
   and `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
   each object is hashed and checked on the way in, reads the diffs and the modes from it, naming the commits by those
