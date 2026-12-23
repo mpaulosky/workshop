@@ -1996,7 +1996,6 @@ public sealed class PipelineTests : IDisposable
 		Directory.Exists(Path.Combine(_folder.Path, "factory", "jobs", "42")).Should().BeFalse();
 	}
 
-	// Gives the repository the one dependency file the research questions are checked against.
 	[Theory]
 	[InlineData("an illegal move")]
 	[InlineData("a label change GitHub refuses")]
@@ -2074,6 +2073,7 @@ public sealed class PipelineTests : IDisposable
 		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(asked);
 	}
 
+	// Gives the repository the one dependency file the research questions are checked against.
 	private void DependOnFluentAssertions()
 	{
 		File.WriteAllText(

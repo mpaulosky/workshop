@@ -671,8 +671,8 @@ public sealed class DashboardPageTests
 		DashboardJob[] jobs =
 		[
 			Dashboard(Reached(Job.Start(7, "No question"), JobStage.Escalated)),
-			Asking(Reached(Job.Start(9, "Asked later"), JobStage.Escalated), TwoOptions(), s_start.AddHours(2)),
 			Asking(Reached(Job.Start(30, "Asked later too"), JobStage.Build), TwoOptions(), s_start.AddHours(2)),
+			Asking(Reached(Job.Start(9, "Asked later"), JobStage.Escalated), TwoOptions(), s_start.AddHours(2)),
 			Asking(Reached(Job.Start(42, "Asked first"), JobStage.Escalated), TwoOptions(), s_start.AddHours(1)),
 		];
 

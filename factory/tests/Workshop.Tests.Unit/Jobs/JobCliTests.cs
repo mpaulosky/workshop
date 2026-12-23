@@ -23,6 +23,9 @@ public sealed class JobCliTests : IDisposable
 	private const string Unparseable =
 		"Question.Unparseable: The question isn't a JSON object of the shape job.cs ask reads.";
 
+	// Half a character, which JSON can escape and no text can hold.
+	private const string LoneSurrogate = "\"\\ud800\"";
+
 	private const string OutOfRange = "Question.SuggestedOutOfRange: suggested must be a number from 0 to 1.";
 
 	private static readonly WorkshopConfig s_config = new(
@@ -787,6 +790,13 @@ public sealed class JobCliTests : IDisposable
 		{ Asked(question: "5"), Unparseable },
 		{ Asked(options: "\"go ahead\""), Unparseable },
 		{ Asked(suggested: "\"1\""), Unparseable },
+		{ Asked(why: "5"), Unparseable },
+		{ Asked(options: Options(secondLabel: "5")), Unparseable },
+		{ Asked(options: Options(secondSay: "5")), Unparseable },
+		{ Asked(question: LoneSurrogate), Unparseable },
+		{ Asked(why: LoneSurrogate), Unparseable },
+		{ Asked(options: Options(secondLabel: LoneSurrogate)), Unparseable },
+		{ Asked(options: Options(secondSay: LoneSurrogate)), Unparseable },
 		{ Asked(question: null), "Question.NoText: The question has no text." },
 		{ Asked(question: "\"  \""), "Question.NoText: The question has no text." },
 		{ Asked(options: null), "Question.NoOptions: The question has no options." },
@@ -796,6 +806,7 @@ public sealed class JobCliTests : IDisposable
 		{ Asked(suggested: null), OutOfRange },
 		{ Asked(suggested: "-1"), OutOfRange },
 		{ Asked(suggested: "2"), OutOfRange },
+		{ Asked(suggested: "1.5"), OutOfRange },
 	};
 
 	public static TheoryData<string, bool> AskedAgain => new()
