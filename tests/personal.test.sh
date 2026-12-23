@@ -95,6 +95,10 @@ equals "keeps a local setting" dark "$(jq -r .theme "$settings")"
 equals "keeps a local env var" 1 "$(jq -r .env.LOCAL_ONLY "$settings")"
 equals "adds a shared env var the machine lacks" 1 "$(jq -r .env.DOTNET_CLI_TELEMETRY_OPTOUT "$settings")"
 equals "keeps the machine's own value where both set one" 0 "$(jq -r .env.DOTNET_NOLOGO "$settings")"
+equals "turns off MSBuild worker reuse on a machine that doesn't set it" '"1"' \
+	"$(jq -c .env.MSBUILDDISABLENODEREUSE "$settings")"
+equals "turns off the MSBuild server on a machine that doesn't set it" '"0"' \
+	"$(jq -c .env.DOTNET_CLI_USE_MSBUILD_SERVER "$settings")"
 # shellcheck disable=SC2016 # $HOME is the hook command's own text, which Claude Code expands
 equals "keeps a local Stop hook and adds the shared one" \
 	'local-stop.sh,"$HOME/.claude/hooks/question-pane.sh"' \
