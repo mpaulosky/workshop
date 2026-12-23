@@ -609,7 +609,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// GIT_GRAFT_FILE names the file git reads its grafts from, so the seven commands that read commits (the two that
 	// resolve main and the head, each once and before init, the fetch, the two diffs, the ls-tree and the check of
-	// every object against its id, which comes after them) run with it naming a file that holds none. The lookups of the worktree's own grafts file run without it, since with it git
+	// every object against its id, which comes after them) run with it naming a file that holds none. The lookups of
+	// the worktree's own grafts file run without it, since with it git
 	// would answer the variable's path, and init and patch-id read no commit.
 	[Fact]
 	public async Task ReadAsync_ProtectedPatch_SetsTheGraftFileOnEveryObjectReadAndNoOtherCall()
@@ -2366,10 +2367,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Value.Should().NotBeNullOrEmpty().And.Be(untouched.Value);
 	}
 
-
 	// A git that answers every command the pin runs, so a test can read the arguments it was given: the fetch, the
 	// diffs, the ls-tree and the check of the objects, which finds nothing, where they're run with an environment, and
-	// init and the lookup of the grafts file where they're run without. The two rev-parse commands run with an environment resolve the names: the first of a read
+	// init and the lookup of the grafts file where they're run without. The two rev-parse commands run with an
+	// environment resolve the names: the first of a read
 	// is main's and the second the head's, and each gets a full id of its own.
 	private IInputCommandRunner AnsweringGit()
 	{

@@ -30,13 +30,15 @@ namespace Workshop.Gates;
 ///   that resolves to no commit fails the read. The commits and their
 ///   parents are read as git stores them: no replace ref, commit-graph or shallow file is asked, and the two commands
 ///   that resolve the names, the fetch, the diffs, the <c>ls-tree</c> and the check of the objects run with
-///   <c>GIT_GRAFT_FILE=/dev/null</c>, so git reads its grafts from a file that holds none. A <c>.git</c> that holds grafts, before the reads or after
+///   <c>GIT_GRAFT_FILE=/dev/null</c>, so git reads its grafts from a file that holds none. A <c>.git</c> that holds
+///   grafts, before the reads or after
 ///   them, is refused all the same, as a second safeguard. Sandboxed commands can write the temporary folder
 ///   too, so the read looks at its bare repository twice and fails when it holds anything git itself didn't make
 ///   there. Before the fetch it refuses anything at the alternates or grafts path, a config <c>init</c> wouldn't
 ///   write, any object, which the fetch would otherwise never ask for or check, and any other entry <c>init</c>
 ///   doesn't make. After the diffs and the <c>ls-tree</c> it refuses anything at those two paths, a config whose bytes
-///   changed since the first look, and any other entry neither <c>init</c> nor the fetch makes. Both go by a list of what's
+///   changed since the first look, and any other entry neither <c>init</c> nor the fetch makes. Both go by a list of
+///   what's
 ///   allowed, never of what's bad, and a link or a folder they can't read never passes. The config is opened only
 ///   when it's a plain file of a config's length, so a FIFO or a link planted there is refused unread. Every command
 ///   on that repository names it with <c>--git-dir</c> and runs no hooks from it. Neither look reads an object's
