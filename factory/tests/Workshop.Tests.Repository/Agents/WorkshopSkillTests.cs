@@ -391,6 +391,7 @@ public sealed class WorkshopSkillTests
 	}
 
 	// A stalled job lost its agent, not its work: a move back would start a new Round and throw the Round's work away.
+	// The step's one move is the escalation once its restarts run out.
 	[Fact]
 	public void Body_StalledJob_StartsItsStageAgentAgainForTheSameRound()
 	{
@@ -409,7 +410,103 @@ public sealed class WorkshopSkillTests
 			.And.Contain("Report the restart in one line")
 			.And.Contain("A manual job at Build waits on its person: skip it")
 			.And.Contain("it isn't restarted")
-			.And.NotContain("job.cs move");
+			.And.NotContainEquivalentOf("new Round").And.NotContainEquivalentOf("move it");
+		step.Replace("job.cs move <n> escalated --note \"stalled <k> times\"", "", StringComparison.Ordinal)
+			.Should().NotContain("job.cs move");
+	}
+
+	// An agent that keeps stopping without reporting costs money and holds a slot, so a person decides after two
+	// restarts.
+	[Fact]
+	public void Body_StalledJobRestartedTwiceInTheRound_EscalatesAndAsksThePerson()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "1. `job.cs sync`", "2. A job at NeedsInfo");
+
+		// Assert
+		step.Should()
+			.Contain("Restart a job at most twice in one Round, whatever its Stage.")
+			.And.Contain(
+				"When a job you have already restarted twice in its current Round is marked `stalled?` again, don't "
+				+ "start its agent a third time.")
+			.And.Contain(
+				"At Spec or Build, `job.cs move <n> escalated --note \"stalled <k> times\"`, `<k>` being its stalls in "
+				+ "that Round, this one included, and ask the person ([Ask the person](#ask-the-person)).");
+	}
+
+	// job.cs has no move from Intake to Escalated, so a job there stops the run instead.
+	[Fact]
+	public void Body_StalledJobAtIntakeRestartedTwice_StopsAndTellsThePersonWithoutAMove()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "1. `job.cs sync`", "2. A job at NeedsInfo");
+
+		// Assert
+		step.Should()
+			.Contain(
+				"At Intake, which has no move to Escalated, stop and tell the person, without moving the job, as step "
+				+ "2.3 does.")
+			.And.Contain("At Spec or Build, `job.cs move <n> escalated")
+			.And.NotContain("At Intake, Spec");
+	}
+
+	// A builder left running could still commit on the escalated job.
+	[Fact]
+	public void Body_StalledJobPastTheCap_StopsItsTaskBeforeEscalating()
+	{
+		// Arrange
+		const string stopTask = "First stop its agent's task with `TaskStop` if it's still running.";
+		const string stopTeammate =
+			"In [/workshop run --team](#workshop-run---team), where you can't stop a builder its teammate started, ask "
+			+ "`job-<n>` to shut down instead, and wait until Claude Code reports it ended, as step 3 of [The "
+			+ "lead](#the-lead) says.";
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "1. `job.cs sync`", "2. A job at NeedsInfo");
+		int escalation = step.IndexOf("At Spec or Build, `job.cs move <n> escalated", StringComparison.Ordinal);
+
+		// Assert
+		step.Should().Contain(stopTask).And.Contain(stopTeammate);
+		step.IndexOf(stopTask, StringComparison.Ordinal).Should().BeLessThan(escalation);
+		step.IndexOf(stopTeammate, StringComparison.Ordinal).Should().BeLessThan(escalation);
+	}
+
+	// A count cleared with the running agent's entry, or kept by Stage, would never reach the cap.
+	[Fact]
+	public void Body_StallRestarts_AreCountedByRoundInTheConversation()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "1. `job.cs sync`", "2. A job at NeedsInfo");
+
+		// Assert
+		step.Should()
+			.Contain(
+				"Keep the count in your conversation, by Round, with what you note for the job, and don't clear it when "
+				+ "an agent answers.");
+	}
+
+	[Fact]
+	public void Body_AskThePerson_ListsStep11AmongTheEscalatingSteps()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string escalated = SkillText.Between(
+			skill, "- **An escalated job**, after every", "- **A dirty or diverged main checkout**");
+
+		// Assert
+		escalated.Should().Contain("`job.cs move <n> escalated` (steps 1.1, 3.2, 3.3,");
 	}
 
 	// A wake-up may come with a free slot, and filling it first keeps up to concurrency jobs working.
@@ -448,8 +545,9 @@ public sealed class WorkshopSkillTests
 				"When the run has nothing to do but wait on agents or a person, start `sleep 600` in the background")
 			.And.Contain("The command is only that: it calls no script.")
 			.And.Contain(
-				"When it exits, run `job.cs list`, restarting each job it marks `stalled?` as step 1.1 says, then do "
-				+ "step 1.4.")
+				"When it exits, run `job.cs list`, taking each job it marks `stalled?` through step 1.1, then do step "
+				+ "1.4.")
+			.And.NotContain("restarting each job")
 			.And.NotContain("dotnet").And.NotContain(".cs --");
 		sleeps.Should().NotBeEmpty().And.OnlyContain(command => command == "sleep 600");
 	}
@@ -471,7 +569,25 @@ public sealed class WorkshopSkillTests
 		idle.Should()
 			.Contain(
 				"It doesn't apply with no job left to work: step 1.4 ends the run then, without waiting for a sleep "
-				+ "still running.");
+				+ "still running.")
+			.And.NotContainEquivalentOf("keep sleeping").And.NotContainEquivalentOf("keep waiting");
+	}
+
+	[Fact]
+	public void Docs_Run_DescribesTheCapOnStallRestarts()
+	{
+		// Arrange
+		string docs = ReadCollapsed("factory/docs/workshop.md");
+
+		// Act
+		string paragraph = SkillText.Between(
+			docs, "State lives in `factory/jobs/<job-id>/`", "That folder is on one machine");
+
+		// Assert
+		paragraph.Should()
+			.Contain(
+				"which waits on its person. It does so at most twice for a job in one round: at the next stall the job "
+				+ "escalates, or, at Intake, which has no move to Escalated, the run stops and tells the person.");
 	}
 
 	[Fact]
