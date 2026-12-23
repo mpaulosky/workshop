@@ -29,22 +29,26 @@ namespace Workshop.Gates;
 ///   ids, and the diffs and the <c>ls-tree</c> name the commits by them, never by a ref or <c>FETCH_HEAD</c>. A name
 ///   that resolves to no commit fails the read. The commits and their
 ///   parents are read as git stores them: no replace ref, commit-graph or shallow file is asked, and the two commands
-///   that resolve the names, the fetch, the diffs and the <c>ls-tree</c> run with <c>GIT_GRAFT_FILE=/dev/null</c>, so
-///   git reads its grafts from a file that holds none. A <c>.git</c> that holds grafts, before the reads or after
+///   that resolve the names, the fetch, the diffs, the <c>ls-tree</c> and the check of the objects run with
+///   <c>GIT_GRAFT_FILE=/dev/null</c>, so git reads its grafts from a file that holds none. A <c>.git</c> that holds grafts, before the reads or after
 ///   them, is refused all the same, as a second safeguard. Sandboxed commands can write the temporary folder
 ///   too, so the read looks at its bare repository twice and fails when it holds anything git itself didn't make
 ///   there. Before the fetch it refuses anything at the alternates or grafts path, a config <c>init</c> wouldn't
 ///   write, any object, which the fetch would otherwise never ask for or check, and any other entry <c>init</c>
-///   doesn't make. After the last of git's reads it refuses anything at those two paths, a config whose bytes changed
-///   since the first look, and any other entry neither <c>init</c> nor the fetch makes. Both go by a list of what's
+///   doesn't make. After the diffs and the <c>ls-tree</c> it refuses anything at those two paths, a config whose bytes
+///   changed since the first look, and any other entry neither <c>init</c> nor the fetch makes. Both go by a list of what's
 ///   allowed, never of what's bad, and a link or a folder they can't read never passes. The config is opened only
 ///   when it's a plain file of a config's length, so a FIFO or a link planted there is refused unread. Every command
-///   on that repository names it with <c>--git-dir</c> and runs no hooks from it. The looks still miss an object
-///   planted between the first one and the fetch, an object replaced after the fetch, a listed entry other than the
-///   config whose contents were changed, and anything planted and removed between the two. A ref rewritten after the
-///   fetch is such an entry: the looks still don't see it, but it no longer changes what is read, since every read
-///   after the fetch names the commits by the ids pinned before it. A grafts file planted and removed between the
-///   looks is still not seen either, but it gives no commit other parents in the six reads of git's objects.
+///   on that repository names it with <c>--git-dir</c> and runs no hooks from it. Neither look reads an object's
+///   contents, and a fetch checks only the objects it receives, so once the second look has passed <c>git fsck</c>
+///   checks every object in that repository, loose or packed, against its id, and the read fails when it finds one
+///   that isn't what its id names: an object replaced after the fetch, or one planted between the first look and the
+///   fetch among all the others of both commits, which the fetch then never asks the worktree for. An object swapped
+///   and put back before that check is still missed, as are a listed entry other than the config whose contents were
+///   changed and anything else planted and removed between the looks. A ref rewritten after the fetch is such an
+///   entry: the looks still don't see it, but it no longer changes what is read, since every read after the fetch
+///   names the commits by the ids pinned before it. A grafts file planted and removed between the looks is still not
+///   seen either, but it gives no commit other parents in the seven reads of git's objects.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 /// <param name="scratchFolder">
@@ -69,9 +73,10 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		"--shallow-file", string.Empty,
 	];
 
-	// What each of those commands runs with, the two that resolve the names, the fetch, the two diffs and the ls-tree:
-	// git reads its grafts from the file GIT_GRAFT_FILE names, which holds none, so it never opens the worktree's or
-	// the checked repository's info/grafts on those reads, whatever is written there and whenever. git doesn't hand
+	// What each of those commands runs with, the two that resolve the names, the fetch, the two diffs, the ls-tree and
+	// the check of the objects: git reads its grafts from the file GIT_GRAFT_FILE names, which holds none, so it never
+	// opens the worktree's or the checked repository's info/grafts on those reads, whatever is written there and
+	// whenever. git doesn't hand
 	// the variable to the upload-pack the fetch starts in the worktree, which still reads the worktree's own
 	// info/grafts: that one only chooses the objects it sends, and the parents are read from the commits that arrive.
 	private static readonly Dictionary<string, string> NoGrafts =
@@ -146,8 +151,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 				return id;
 			}
 
-			// Looked for again after the last of git's reads: one written while they ran changed no parents in them, as
-			// they read their grafts from NoGrafts, but nothing that writes one there is trusted with the rest.
+			// Looked for again after the last of git's reads, the check of the objects: one written while they ran changed
+			// no parents in them, as they read their grafts from NoGrafts, but nothing that writes one there is trusted
+			// with the rest.
 			Outcome<string> written = await RefuseGraftsAsync(worktree, cancellationToken).ConfigureAwait(false);
 			return written.ErrorCode is null ? id : written;
 		}
@@ -162,13 +168,15 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// the baseline's is, and as a full path, since the commands name it with --git-dir. It isn't agent-proof: a
 	// sandboxed command can write TMPDIR too. So the repository made in it is looked at twice (WrittenBeforeTheFetch,
 	// WrittenAfterTheReads): both refuse anything at the alternates or grafts path, a config that isn't init's or has
-	// changed, and every entry that isn't on the look's list of what git makes, and the first any object. That narrows
-	// what such a command can do without closing it: an object planted between the first look and the fetch, an object
-	// replaced after the fetch, a listed entry other than the config whose contents were changed, and anything planted
-	// and removed between the looks aren't caught. A ref rewritten after the fetch is such an entry: the looks still
-	// don't see it, but it no longer changes what is read, since every read after the fetch names the commits by the
-	// ids pinned before it. A grafts file planted and removed between the looks is still not seen either, but it no
-	// longer changes what git reads: the fetch, the diffs and the ls-tree read their grafts from NoGrafts.
+	// changed, and every entry that isn't on the look's list of what git makes, and the first any object. After the
+	// second, every object is checked against its id (CheckObjectsAsync), so an object replaced after the fetch, or
+	// planted between the first look and the fetch, with contents its id doesn't name is refused. That narrows what
+	// such a command can do without closing it: an object swapped and put back before that check, a listed entry other
+	// than the config whose contents were changed, and anything else planted and removed between the looks aren't
+	// caught. A ref rewritten after the fetch is such an entry: the looks still don't see it, but it no longer changes
+	// what is read, since every read after the fetch names the commits by the ids pinned before it. A grafts file
+	// planted and removed between the looks is still not seen either, but it no longer changes what git reads: the
+	// fetch, the diffs, the ls-tree and the check read their grafts from NoGrafts.
 	private string CreateCheckedFolder()
 	{
 		string folder = Path.GetFullPath(Path.Combine(
@@ -230,8 +238,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	}
 
 	// The id, read from a bare repository made in the folder, which is looked at before the fetch and again after the
-	// last of git's reads, whichever of them that is: the read stops after its first diff when the files have no
-	// changes.
+	// last of the diffs and the ls-tree, whichever of them that is: the read stops after its first diff when the files
+	// have no changes. Then every object there is checked against its id, in that case too, so the empty id is never
+	// answered from a repository whose objects aren't what their ids name.
 	private async Task<Outcome<string>> ReadCheckedAsync(
 		string folder, string worktree, string main, string head, IReadOnlyList<string> files,
 		CancellationToken cancellationToken)
@@ -262,7 +271,39 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		}
 
 		written = WrittenAfterTheReads(folder, config);
-		return written is null ? id : NotAsInitMadeIt(written);
+		if (written is not null)
+		{
+			return NotAsInitMadeIt(written);
+		}
+
+		Outcome<string> objects = await CheckObjectsAsync(folder, cancellationToken).ConfigureAwait(false);
+		return objects.ErrorCode is null ? id : objects;
+	}
+
+	// Has git check every object of the checked repository against its id, loose or in a pack (--full), which neither
+	// look does and the fetch does only for the objects it receives: one replaced after the fetch, or waiting there
+	// before it among all the others of both commits, so that the fetch asked the worktree for nothing, is what the
+	// diffs read. It runs after the second look, so nothing that look refuses, a FIFO under objects say, is opened
+	// here, and as the last of git's reads, so an object replaced during any of them is still found; one swapped and
+	// put back before it isn't. fsck writes nothing to the repository and runs only git's own verify commands, and it
+	// tells what it found by its exit code, not always on stderr: any code but 0 fails the read, and what it prints
+	// with 0 (a HEAD that names no branch yet) doesn't. It also refuses what a fetch let in under the person's
+	// fetch.fsck.<id>=ignore, since it reads fsck.<id> instead: the read then fails closed.
+	private async Task<Outcome<string>> CheckObjectsAsync(string folder, CancellationToken cancellationToken)
+	{
+		CommandResult check = await git.RunAsync(
+			[.. AsStored, .. OnChecked(folder), "-C", folder, "fsck", "--full", "--no-dangling", "--no-progress"],
+			NoGrafts, cancellationToken).ConfigureAwait(false);
+		if (check.ExitCode == 0)
+		{
+			return Outcome<string>.Ok(string.Empty);
+		}
+
+		string found = check.Error.Trim();
+		return Outcome<string>.Fail(
+			"Gate.GitFailed",
+			$"git fsck exited with {check.ExitCode} for {folder}: an object there isn't what its id names, so the diff "
+				+ $"can't be trusted.{(found.Length == 0 ? string.Empty : " " + found)}");
 	}
 
 	// What every command on the checked repository carries. The repository is named outright, so git never looks for
@@ -309,8 +350,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 			: NotGits(folder, fetched: false);
 	}
 
-	// The second look, after the last of git's reads: the same two paths, a config that's no longer the bytes the
-	// first look read, and any entry neither init nor the fetch makes. The objects the fetch put there pass.
+	// The second look, after the diffs and the ls-tree: the same two paths, a config that's no longer the bytes the
+	// first look read, and any entry neither init nor the fetch makes. The objects the fetch put there pass by their
+	// names alone: what they hold is CheckObjectsAsync's to judge, which runs once this look has passed.
 	private static string? WrittenAfterTheReads(string folder, byte[] config)
 	{
 		string file = Path.Combine(folder, "config");
@@ -587,8 +629,9 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	}
 
 	// A grafts file gives commits other parents, as a replace ref does, and git has no option that leaves it unread.
-	// The six reads of git's objects (the two that resolve the names, the fetch, the two diffs and the ls-tree) set
-	// GIT_GRAFT_FILE=/dev/null, so they read their grafts from a file that holds none. This look is a second safeguard
+	// The seven reads of git's objects (the two that resolve the names, the fetch, the two diffs, the ls-tree and the
+	// check of every object against its id) set GIT_GRAFT_FILE=/dev/null, so they read their grafts from a file that
+	// holds none. This look is a second safeguard
 	// beside that: the file git would read in the worktree is asked for, and one that holds anything fails the read.
 	// The lookup runs without the variable, since with it git answers the variable's path and not the worktree's file.
 	private async Task<Outcome<string>> RefuseGraftsAsync(string worktree, CancellationToken cancellationToken)

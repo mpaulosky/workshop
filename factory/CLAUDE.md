@@ -150,8 +150,8 @@
   ids and never by `refs/checked/main`, `refs/checked/head` or `FETCH_HEAD`, and removes it afterwards,
   leaving behind one it can't remove without changing the read's answer. A fetch that fails fails the read with
   `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before the reads and again after
-  them. The six reads of git's objects (the two commands that resolve the names, the fetch, the two diffs and the
-  `ls-tree`) run with
+  them. The seven reads of git's objects (the two commands that resolve the names, the fetch, the two diffs, the
+  `ls-tree` and the check of every object against its id) run with
   `GIT_GRAFT_FILE=/dev/null`, so git reads its grafts from a file that holds none: a grafts file written and removed
   between those two looks isn't seen, but it gives no commit other parents in those reads. The looks stay as a second
   safeguard, and their lookup of the file runs without the variable, since with it git answers the variable's path.
@@ -165,7 +165,7 @@
   wouldn't write, or none (only `[core]` and `[extensions]` with the names `init` sets, such as `bare` and
   `objectformat`, each with a value of letters and digits); any object, which is anything under `objects/` but the
   empty `info` and `pack` folders, named as `objects`; and any other entry `init` doesn't make. The second look, after
-  the last of git's reads, also when the files have no changes, refuses the same two paths, a config whose bytes
+  the diffs and the `ls-tree`, also when the files have no changes, refuses the same two paths, a config whose bytes
   differ from the ones the first look read, and any other entry neither `init` nor the fetch makes. Both go by an
   allow-list, never a list of bad names: an entry passes only with a listed path as a plain file that isn't empty or
   a real folder, so a link, a FIFO or a file in a folder's place never passes, an unlisted folder (`hooks`, a `.git`)
@@ -179,15 +179,27 @@
   look opens the config only when it's a plain file of 1 to 4096 bytes, so a FIFO, a link or a huge file planted there
   is refused unread, and removing the folder afterwards enters no link, a link put in the folder's own place
   included, and changes nothing a link leads to. Each of
-  the five commands on that repository (`init`, the fetch, the two diffs and the `ls-tree`) names it with an explicit
+  the six commands on that repository (`init`, the fetch, the two diffs, the `ls-tree` and the check of its objects)
+  names it with an explicit
   `--git-dir=<folder>`, so git never looks for one around it, and carries `core.hooksPath=/dev/null` and
-  `core.logAllRefUpdates=false`, so no hook planted there runs and no reflog is written. The looks still miss an
-  object planted between the first look and the fetch, an object replaced after the fetch, a listed entry other than
-  the config whose contents were changed, and anything planted and removed between the looks. A ref rewritten after
+  `core.logAllRefUpdates=false`, so no hook planted there runs and no reflog is written. Neither look reads an
+  object's contents, and a fetch checks only the objects it receives. So once the second look has passed, also when
+  the files have no changes, `git fsck --full` checks every object in that repository, loose or packed, against its
+  id, as the last of git's reads there, and any exit code but 0 fails the read with `Gate.GitFailed` and no id (`git
+  fsck exited with <code> for <folder>: an object there isn't what its id names, so the diff can't be trusted.`, then
+  git's error when it wrote one). That refuses an object replaced after the fetch, and one planted between the first
+  look and the fetch with contents its id doesn't name: planted alone it already failed the fetch, which compares
+  what it receives with what is there, but among all the other objects of both commits the fetch asks the worktree
+  for nothing and compares nothing. The check writes nothing to the repository and runs only git's own `refs verify`
+  and `multi-pack-index verify`. It reads the person's `fsck.<id>` and never their `fetch.fsck.<id>`, so a history
+  the fetch took only because `fetch.fsck.<id>` ignores a message fails the read: it fails closed, and the person
+  sets `fsck.<id>` to match. The looks and the check still miss an object swapped and put back before the check, a
+  listed entry other than
+  the config whose contents were changed, and anything else planted and removed between the looks. A ref rewritten after
   the fetch is such an entry: the looks still don't see it, but it no longer changes what is read, since every read
   after the fetch names the commits by the ids pinned before it. A grafts
   file planted and removed between the looks is still not seen either, but with `GIT_GRAFT_FILE=/dev/null` it no
-  longer changes what the six reads take as a commit's parents. The move
+  longer changes what the seven reads take as a commit's parents. The move
   fails, leaving the job escalated, when it
   can't read an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline`
   built without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and
