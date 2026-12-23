@@ -670,13 +670,65 @@ approver, and go on as step 3 does after its move.
    pull request, gets `job.cs move <n> escalated --note "head moved after review"`, never a push or a merge.
    1. Bring the branch up to date. For such a job, first read the worktree's head
       (`git -C .worktrees/<n> rev-parse HEAD`): it must be the kept head or, when step 7.4.3 sent the job back here,
-      the head the earlier step 7.4.1 left. Then `git fetch origin main`, `WORKSHOP_PULL=1 git pull --ff-only` (when
-      it fails, stop and ask, as in step 0.1), refresh the baseline as in step 0, then
-      `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict: `git -C .worktrees/<n> merge --abort`, then
+      the head the earlier step 7.4.1 left. Keep it in your conversation as `<before>`. Then `git fetch origin main`,
+      `WORKSHOP_PULL=1 git pull --ff-only` (when it fails, stop and ask, as in step 0.1) and refresh the baseline as
+      in step 0. Then merge `main`. Any other job: `git -C .worktrees/<n> merge --no-edit origin/main`. Such a job
+      merges an id, in three steps:
+      - Read `<main>`, `git rev-parse origin/main`, now: after the fetch, the pull and the baseline refresh, and
+        before the merge. Keep that full commit id in your conversation and never read it again for this merge. It
+        is what "the fetched `origin/main`" means for such a job in the looks of step 7.4 and in the `--team`
+        section's rule on the reviewed head. A step 7.4.1 that step 7.4.3 sent the job back to reads a new one.
+      - Ask GitHub whether its own `main` contains it:
+        `gh api 'repos/{owner}/{repo}/compare/main...<main>' --jq .ahead_by`, the number of commits `<main>` has that
+        GitHub's `main` lacks. The local `origin/main` isn't enough: a process a job left running can move it and put
+        it back before the merge gate checks it. Only exit 0 with exactly `0` lets the merge run, so a GitHub `main`
+        that has moved on since the fetch passes. Any other number, any other output or a failed call: merge
+        nothing, never run the merge gate, and stop and tell the person, quoting the answer.
+      - `git -C .worktrees/<n> merge --no-edit <main>`, never the name `origin/main`, so an `origin/main` that moves
+        after the read changes neither the merge nor the check below.
+
+      A conflict in either merge: `git -C .worktrees/<n> merge --abort`, then
       `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1 (escalate on
       `Job.ConflictsExhausted`).
-      After the merge and before the merge gate, such a job's head must be unchanged, when the merge brought nothing
-      in, or have the head from before the merge as its first parent and the fetched `origin/main` as its second.
+      After the merge and before the merge gate, check for such a job that the head is what git makes of the two
+      sides, whether or not the merge brought anything in. Read the worktree's head again and keep it as `<after>`,
+      the head this step leaves. It must be `<before>`, when the merge brought nothing in, or have `<before>` as its
+      first parent and `<main>` as its second, and in both cases its tree must be the one git computes from merging
+      `<main>` into `<before>`. Run this from the repository's root as one command, outside the sandbox as the merge
+      does, with `<before>`, `<main>` and `<after>` each the full commit id you kept:
+
+      ```bash
+      (
+        before=<before>; main=<main>; after=<after>; from="$PWD/.worktrees/<n>"
+        mkdir -p ~/.cache 2>/dev/null && check=$(mktemp -d ~/.cache/workshop-merge-check.XXXXXX 2>/dev/null) \
+          || { echo "NO FOLDER"; exit 2; }
+        trap 'rm -rf "$check"' EXIT
+        export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
+        own=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
+          -c advice.graftFileDeprecated=false --git-dir="$check" -c core.hooksPath=/dev/null -C "$check")
+        git --git-dir="$check" -c core.hooksPath=/dev/null -C "$check" -c core.sharedRepository=false \
+          init --bare --quiet --template= "$check" || exit 1
+        "${own[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
+          -c protocol.version=2 -c protocol.file.allow=always \
+          fetch --no-tags --quiet -- "$from" "$before" "$main" "$after" || exit 1
+        if [ "$after" != "$before" ]; then
+          line=$("${own[@]}" rev-list --parents -n 1 "$after") || exit 1
+          [ "$line" = "$after $before $main" ] || exit 1
+        fi
+        tree=$("${own[@]}" rev-parse --verify "$after^{tree}") || exit 1
+        made=$("${own[@]}" --attr-source="$before" merge-tree --write-tree "$before" "$main") || exit 1
+        [ "$made" = "$tree" ] || exit 1
+        echo MATCHES
+      )
+      ```
+
+      Its bare repository is your own: a new folder under `~/.cache`, made by this command for this one check and
+      removed by it however it ends, never kept for a rerun or another job. It's never in `$TMPDIR`, `/tmp`, the
+      repository, the worktree or `factory/jobs/`, which a job's commands can write, and no agent is told its path.
+      Only exit 0 with exactly `MATCHES` lets the job go on to the merge gate. `NO FOLDER` means nothing was
+      compared: stop and tell the person. Anything else (a different tree, other parents, a conflict, a commit or
+      object git can't read, any other output or exit code) gets
+      `job.cs move <n> escalated --note "head moved after review"`, never a push or a merge.
       Then read the pull request's head, `gh pr view <pr> --json headRefOid --jq .headRefOid`, and keep it in your
       conversation as the head from before the push.
    2. `gate.cs <n> --merge --push`, which adds the slow tier (AppHost and E2E tests). Run it with
@@ -691,11 +743,18 @@ approver, and go on as step 3 does after its move.
       `job.cs move <n> escalated --note "no reviewed head in this run"`, and go on as step 7.3 does after its move.
       With a kept head, the worktree's head must still be the head step 7.4.1 left, and so must `gate.json`'s `head`.
       So must the pull request's head on GitHub, `gh pr view <pr> --json headRefOid --jq .headRefOid`, since a commit
-      can reach the branch there without the worktree. Just after a push GitHub can still show the old head: while
-      the pull request shows the head it had right before this step's push, wait in the background (`sleep 60`) and
-      look again, never running `job.cs merge`, for step 7.4.3's 30 minutes at most, counted from the first look. The
-      old head still shown after those 30 minutes gets that escalation too. When `gh` can't give the head, don't run
-      `job.cs merge` either: stop and tell the person.
+      can reach the branch there without the worktree. Ask about the head it shows in this order:
+      - The head step 7.4.1 left: go on to `job.cs merge <n>` at once, whatever the pull request showed before the
+        push. A merge that brought nothing in is the case where this holds before any push shows: the pull request
+        had that head already, so its head from before the push is the same one, and neither the wait nor its
+        escalation applies.
+      - Otherwise the head from before the push, which then differs from the head step 7.4.1 left: just after a
+        push GitHub can still show it, so wait in the background (`sleep 60`) and look again, never running
+        `job.cs merge`, for step 7.4.3's 30 minutes at most, counted from the first look. Still shown after those 30
+        minutes, it gets `job.cs move <n> escalated --note "head moved after review"`.
+      - Otherwise, any other head: `job.cs move <n> escalated --note "head moved after review"`, never a merge.
+
+      When `gh` can't give the head, don't run `job.cs merge` either: stop and tell the person.
    3. `job.cs merge <n>`. While it refuses with `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait
       in the background for the pull request's checks, and run it again once the wait exits, for up to 30 minutes
       from the first try:
@@ -710,8 +769,11 @@ approver, and go on as step 3 does after its move.
       fourth such refusal: `job.cs move <n> escalated --note "main keeps moving"` and stop. Any other refusal: stop and
       tell the person.
       For a job whose `gate.json` has `"noPersonReview": true`, repeat step 7.4.2's looks after each wait, before
-      every rerun of `job.cs merge <n>`: the worktree's head, `gate.json`'s `head` and the pull request's head must
-      each still be the head step 7.4.1 left, and the old head only waits.
+      every rerun of `job.cs merge <n>`. The worktree's head and `gate.json`'s `head` must each still be the head
+      step 7.4.1 left. Ask about the pull request's head in the same order: the head step 7.4.1 left goes on to the
+      rerun; otherwise the head from before the push, which differs from it, waits for the next look, never a rerun,
+      until this step's 30 minutes end; otherwise, and once they end, the job gets
+      `job.cs move <n> escalated --note "head moved after review"`.
    4. `MERGED`: the merge starts the Release workflow, which opens a blog pull request from `docs/release-notes` that
       merges itself. Wait in the background for it to merge, since `main` takes only up-to-date branches; the wait
       exits 0 once it has, and 1 after 30 minutes:
