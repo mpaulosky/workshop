@@ -229,6 +229,39 @@ public sealed class JobCostsTests : IDisposable
 	}
 
 	[Fact]
+	public async Task WriteAsync_RelativeTranscriptLinkInALinkedFolder_StillCountsIt()
+	{
+		// Arrange
+		// The link's ".." climbs from the folder's real place, not from the session that links the folder.
+		using TempDirectory elsewhere = new();
+		string subagents = Path.Combine(elsewhere.Path, "subagents");
+		string transcripts = Path.Combine(elsewhere.Path, "transcripts");
+		string session = Path.Combine(_projects.Path, "session-1");
+		Directory.CreateDirectory(subagents);
+		Directory.CreateDirectory(transcripts);
+		Directory.CreateDirectory(session);
+		await File.WriteAllTextAsync(
+			Path.Combine(subagents, "agent-a1.meta.json"),
+			"""{"agentType":"workshop-builder","description":"#42 builder round 1"}""",
+			TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			Path.Combine(transcripts, "agent-a1.jsonl"),
+			Reply("claude-opus-5-5", 1_000_000, 0),
+			TestContext.Current.CancellationToken);
+		File.CreateSymbolicLink(
+			Path.Combine(subagents, "agent-a1.jsonl"), Path.Combine("..", "transcripts", "agent-a1.jsonl"));
+		Directory.CreateSymbolicLink(Path.Combine(session, "subagents"), subagents);
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().BeNull(written.Message);
+		written.Value!.Runs.Should().ContainSingle().Which.Usd.Should().Be(4m);
+		written.Value.TotalUsd.Should().Be(4m);
+	}
+
+	[Fact]
 	public async Task WriteAsync_DifferentAgentIdsWithTheSameDescription_CountsEach()
 	{
 		// Arrange
