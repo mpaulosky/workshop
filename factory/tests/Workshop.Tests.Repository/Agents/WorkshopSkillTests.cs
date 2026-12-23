@@ -2018,7 +2018,8 @@ public sealed class WorkshopSkillTests
 				+ "instead: the Agent tool with the agent `workshop-builder`, the name `job-<n>`, the description "
 				+ "`#<n> builder round <k>`, the model `route.json` names as `builder` (with none there, the agent's "
 				+ "own), and step 4.1's whole prompt plus one line: `You are the teammate job-<n>.`")
-			.And.Contain("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").And.Contain("one teammate per builder run");
+			.And.Contain("`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` must be `1`")
+			.And.Contain("one teammate per builder run");
 		skill.Should().NotContain("workshop-job");
 	}
 
@@ -2084,12 +2085,15 @@ public sealed class WorkshopSkillTests
 		// Assert
 		team.Should().Contain("asks it to shut down at once")
 			.And.Contain("no teammate is left while the job is at Gate, Review or Approve")
-			.And.Contain("waits until Claude Code reports the teammate ended").And.Contain("a message to `job-<n>`")
+			.And.Contain("waits until Claude Code reports the teammate ended before it moves the job on")
+			.And.Contain("a message to `job-<n>`")
 			.And.Contain("only from `job-<n>`")
 			.And.Contain(
 				"In team mode that shutdown takes the place of `TaskStop` wherever a step stops the job's builder, step "
 				+ "4.1 and a stalled job's restart included.")
-			.And.Contain("--note \"teammate didn't shut down\"")
+			.And.Contain(
+				"A teammate that declines, or hasn't ended a few minutes after the request: `job.cs move <n> escalated "
+				+ "--note \"teammate didn't shut down\"`.")
 			.And.Contain(
 				"The few minutes don't run out while the teammate is still running checks the Stop hook sent it back "
 				+ "for: the lead then escalates only once it declines, or is still alive a few minutes after those runs.")
