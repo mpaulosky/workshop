@@ -12,7 +12,8 @@ using System.Text.Json;
 namespace Workshop.Costs;
 
 /// <summary>
-///   The models' prices, from <c>prices</c> in <c>factory/config.json</c> (factory/docs/workshop.md, "Models and routing").
+///   The models' prices, from <c>factory/prices.json</c> (factory/docs/workshop.md, "Models and routing"). The Workshop
+///   owns that file, so a reapply brings its prices to every repository.
 /// </summary>
 public sealed class PriceList
 {
@@ -26,15 +27,26 @@ public sealed class PriceList
 	}
 
 	/// <summary>
+	///   Reads a repository's prices from its <c>factory/prices.json</c>, and only from there: a <c>prices</c> section left
+	///   in its <c>factory/config.json</c> is ignored.
+	/// </summary>
+	/// <param name="repositoryRoot">The main checkout.</param>
+	/// <returns>The prices, or <c>Config.Missing</c> or <c>Config.Invalid</c>.</returns>
+	public static Outcome<PriceList> ForRepository(string repositoryRoot)
+	{
+		return Load(Path.Combine(repositoryRoot, "factory", "prices.json"));
+	}
+
+	/// <summary>
 	///   Reads and checks the prices in <paramref name="path" />.
 	/// </summary>
-	/// <param name="path">The path of the config file.</param>
+	/// <param name="path">The path of the price list.</param>
 	/// <returns>The prices, or <c>Config.Missing</c> or <c>Config.Invalid</c>.</returns>
 	public static Outcome<PriceList> Load(string path)
 	{
 		if (!File.Exists(path))
 		{
-			return Outcome<PriceList>.Fail("Config.Missing", $"There's no Workshop config at {path}.");
+			return Outcome<PriceList>.Fail("Config.Missing", $"There's no Workshop price list at {path}.");
 		}
 
 		PricesSection? section;

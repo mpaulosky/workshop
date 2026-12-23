@@ -10,7 +10,7 @@
 namespace Workshop.Costs;
 
 /// <summary>
-///   The part of <c>factory/config.json</c> that <see cref="PriceList" /> reads.
+///   <c>factory/prices.json</c>, as <see cref="PriceList" /> reads it.
 /// </summary>
 /// <param name="Prices">Each model ID's price tiers.</param>
 internal sealed record PricesSection(Dictionary<string, List<ModelPrice>>? Prices);

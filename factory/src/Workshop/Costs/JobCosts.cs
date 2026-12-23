@@ -29,16 +29,16 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 	private const string AgentPrefix = "workshop-";
 
 	/// <summary>
-	///   The costs of a repository's jobs, priced with the <c>prices</c> in its <c>factory/config.json</c>, from the
-	///   sessions Claude Code keeps under <paramref name="claudeFolder" />. When the prices won't load, every write fails
-	///   with the config's error, so a merge only warns that the cost is missing.
+	///   The costs of a repository's jobs, priced with its <c>factory/prices.json</c>, from the sessions Claude Code
+	///   keeps under <paramref name="claudeFolder" />. When the prices won't load, every write fails with the price list's
+	///   error, so a merge only warns that the cost is missing.
 	/// </summary>
 	/// <param name="repositoryRoot">The main checkout.</param>
 	/// <param name="claudeFolder">Claude Code's folder: <c>CLAUDE_CONFIG_DIR</c>, or <c>~/.claude</c>.</param>
 	/// <returns>What writes each job's <c>cost.json</c>.</returns>
 	public static IJobCosts For(string repositoryRoot, string claudeFolder)
 	{
-		Outcome<PriceList> prices = PriceList.Load(Path.Combine(repositoryRoot, "factory", "config.json"));
+		Outcome<PriceList> prices = PriceList.ForRepository(repositoryRoot);
 		return prices.Value is PriceList list
 			? new JobCosts(repositoryRoot, CostCli.ProjectsFolder(claudeFolder, repositoryRoot), list)
 			: new Unpriced(prices.ErrorCode!, prices.Message!);
