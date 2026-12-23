@@ -468,8 +468,11 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `ASPNETCORE_URLS=http://127.0.0.1:<port> dotnet run --project .worktrees/<n>/<browser.preview.project>
    --no-launch-profile`. Wait until the URL answers, and stop it once the UX reviewer answers. With no
    `browser.preview`, there's no app to click through: don't spawn the UX reviewer, and tell the approver so.
-5. Spawn every listed reviewer at once, each with its listed model and the issue number; give the UX reviewer the app's
-   URL too. From Round 2 on, tell each reviewer to read every earlier Round's findings in
+5. Delete each listed reviewer's earlier answer, `rm -f factory/jobs/<n>/review-<name>.json`, in every Review, one after
+   a `--conflict` move included. That move keeps the Round and files nothing, so an answer left there would count as a
+   review of commits nobody reviewed when step 6 leaves the new one out.
+   Then spawn every listed reviewer at once, each with its listed model and the issue number; give the UX reviewer the
+   app's URL too. From Round 2 on, tell each reviewer to read every earlier Round's findings in
    `factory/jobs/<n>/rounds/<round>/review-*.json`, so it can set `repeats` on a finding that names a rule an earlier
    Round named.
    Start them as background agents, and act on each answer when it arrives.
@@ -477,10 +480,11 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `review-<reviewer>.json`. It refuses an answer that doesn't name this issue and this reviewer, or has no `verdict`
    of `pass` or `changes` or no `findings` list, or a `critical` or `warning` finding without a `specForbidsFix` of
    `true` or `false`, which step 7 needs to tell whether the spec forbids its fix, or a `critical` or `warning`
-   finding without a `needsSpec` of `true` or `false`, which step 7 needs to tell whether its fix needs the spec. On a
-   refusal, spawn that reviewer once more, telling it what the refusal says and to end with the fenced block; a second
-   refusal: leave the file out (the approver escalates it; on a job whose go-ahead holds, step 7.1 does, since `job.cs
-   go-ahead` lapses on it).
+   finding without a `needsSpec` of `true` or `false`, which step 7 needs to tell whether its fix needs the spec.
+   Before the second spawn after a refusal, delete that reviewer's answer again,
+   `rm -f factory/jobs/<n>/review-<name>.json`. On a refusal, spawn that reviewer once more, telling it what the
+   refusal says and to end with the fenced block; a second refusal: leave the file out (the approver escalates it; on a
+   job whose go-ahead holds, step 7.1 does, since `job.cs go-ahead` lapses on it).
 7. When the job's go-ahead holds ([A go-ahead that holds](#a-go-ahead-that-holds)) and any answer has a `critical` or
    `warning` finding, disputed by the builder or not, the person hasn't seen those findings: go to step 7.3 with the
    reason "go-ahead lapsed: review findings" and the findings. The `## Findings not applied` rule below doesn't apply
