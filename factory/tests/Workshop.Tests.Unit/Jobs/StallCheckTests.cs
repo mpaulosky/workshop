@@ -471,7 +471,8 @@ public sealed class StallCheckTests : IDisposable
 	public void Limit_RunWithAStop_LeavesOutTheStoppedTime(string history)
 	{
 		// Arrange: each Build run is 50 minutes of work once its stopped time is left out
-		(JobStage, JobStage, int)[] buildOf110 = [(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 490)];
+		(JobStage, JobStage, int)[] buildOf110 =
+			[(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 490)];
 		switch (history)
 		{
 			case "a Build run of 110 minutes with one resumed stop of 60":

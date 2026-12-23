@@ -216,7 +216,8 @@ public sealed partial class Gate(
 	/// <returns>
 	///   The pushed run, or <c>Gate.NoWorktree</c>; <c>Gate.Stopped</c> when a person stopped the job, before the
 	///   release or during it, resumed since or not; <c>JobFile.Unreadable</c> when <c>job.json</c> can't be read right
-	///   before the push, and <c>Job.NotFound</c> when it's gone by then; <c>Gate.NoGoAhead</c> when no go-ahead on protected changes holds;
+	///   before the push, and <c>Job.NotFound</c> when it's gone by then; <c>Gate.NoGoAhead</c> when no go-ahead on
+	///   protected changes holds;
 	///   <c>Gate.NotPassed</c> when <c>gate.json</c> didn't pass that head; <c>Gate.HeadMoved</c> when the worktree
 	///   isn't clean at it; <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
 	///   (<c>feature/&lt;issue&gt;-*</c> or <c>fix/&lt;issue&gt;-*</c>); <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
