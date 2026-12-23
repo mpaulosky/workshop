@@ -91,7 +91,8 @@ public sealed partial class TriageWorkflowTests
 	// author's, so strangers' issues fill the limit. It still refuses a limit under 100. It appends one line to
 	// list-calls beside it for each `issue list` call, answered or not: the author, a tab and the limit, either
 	// empty when the call didn't give it. With `fails` set to a login, the listing for that author fails; with
-	// `answers` set to one, it prints `answer` as it is instead; and with `strangers` set to one, the answer for that
+	// `answers` set to one, it prints `answer` as it is instead; with `silent` set to one, it prints nothing for that
+	// author and succeeds; and with `strangers` set to one, the answer for that
 	// author also holds the issues of `reader`, who has no write access. The other is the listing of
 	// o/r's collaborators, with at most a per_page query: any other path, one account's permission included, and any
 	// option but --paginate and --jq (or -q), in any order, is refused. The listing has two pages, each entry as
@@ -106,6 +107,8 @@ public sealed partial class TriageWorkflowTests
 	// 403 before any page, `cut` a 500 after the first page was printed, `object` an answer that is no list, `bare` a
 	// first page whose entry for `owner` has no permissions, `nameless` one whose admin entry has no login, and
 	// `push-text` and `admin-text` one whose entry for `owner` has that one flag as the text "false", the other false.
+	// `readers` isn't an answer gone wrong: it's a whole listing of one page whose only entry is `reader`, so no account
+	// in it has write access.
 	private const string ListingGh = """
 		if [[ "${1:-}" == api ]]; then
 			# One line a call, whatever its arguments: a filter that spans lines adds none.
@@ -161,6 +164,10 @@ public sealed partial class TriageWorkflowTests
 				nameless) first="[$(entry owner admin true true true true true | jq -c 'del(.login)')]" ;;
 				push-text) first="[$(entry owner admin false true '"false"' true true)]" ;;
 				admin-text) first="[$(entry owner admin '"false"' true false true true)]" ;;
+				readers)
+					first="[$(entry reader read false false false false true)]"
+					second=""
+					;;
 			esac
 			jq -r "$filter" <<<"$first" || exit 1
 			if [[ "${collaborators:-}" == cut ]]; then
@@ -228,6 +235,7 @@ public sealed partial class TriageWorkflowTests
 				printf '%s\n' "${answer:-}"
 				exit 0
 			fi
+			if [[ "$author" == "${silent:-}" ]]; then exit 0; fi
 			if [[ "$author" == "${strangers:-}" ]]; then also=reader; fi
 		fi
 		jq --arg fields "$fields" --arg authored "$authored" --arg author "$author" --arg also "$also" \
@@ -260,6 +268,9 @@ public sealed partial class TriageWorkflowTests
 	// The entry for `owner` has `admin` as the text "false", and `push` false.
 	private const string AdminTextCollaboratorsGh = "collaborators=admin-text\n" + ListingGh;
 
+	// The collaborators call succeeds, and its only entry is `reader`, who has read access.
+	private const string OnlyReadersGh = "collaborators=readers\n" + ListingGh;
+
 	// The listing of the issues by `owner`, the first account with write access, fails. Every other account's answers.
 	private const string FailingOwnerGh = "fails=owner\n" + ListingGh;
 
@@ -274,6 +285,12 @@ public sealed partial class TriageWorkflowTests
 
 	// The answer for `admin-only` is `{}`, which jq iterates without an error.
 	private const string ObjectAdminOnlyGh = "answers=admin-only\nanswer='{}'\n" + ListingGh;
+
+	// The listing for `owner`, the first account with write access, exits 0 and prints nothing, not even `[]`.
+	private const string SilentOwnerGh = "silent=owner\n" + ListingGh;
+
+	// The listing for `admin-only`, the last account with write access, exits 0 and prints nothing.
+	private const string SilentAdminOnlyGh = "silent=admin-only\n" + ListingGh;
 
 	// The answer for `owner` also holds the issue of `reader`, #12 in OpenIssues, as if GitHub's filter let it through.
 	private const string StrangersIssueGh = "strangers=owner\n" + ListingGh;
@@ -692,6 +709,43 @@ public sealed partial class TriageWorkflowTests
 		// Assert
 		run.OpenIssues.Should().Be(
 			$"# Open issues\n\nThe open issues couldn't be read: {reason}. Triage went on without them.\n",
+			run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	// With no account to ask for, the step asks for nothing: never a listing with an empty author.
+	[Fact]
+	public async Task Workflow_OpenIssuesStepWhenNoAccountHasWriteAccess_AsksForNoIssues()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+
+		// Act
+		StepRun run = await RunStepAsync(script, OnlyReadersGh);
+
+		// Assert
+		run.Listings.Should().BeEmpty(run.Output);
+		run.OpenIssues.Should().Be("# Open issues\n\nNo other issue is open.\n", run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	// gh prints `[]` for an account with no open issue, so an answer of nothing wasn't read: `owner` and `writer` have
+	// issues in OpenIssues, and nothing of them is left when one account's listing prints nothing.
+	[Theory]
+	[InlineData(SilentOwnerGh)]
+	[InlineData(SilentAdminOnlyGh)]
+	public async Task Workflow_OpenIssuesStepWhenOneAuthorsListingPrintsNothing_WritesOnlyTheNoteAndSucceeds(string gh)
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+
+		// Act
+		StepRun run = await RunStepAsync(script, gh);
+
+		// Assert
+		run.OpenIssues.Should().Be(
+			"# Open issues\n\nThe open issues couldn't be read: GitHub's answer wasn't the JSON expected. "
+			+ "Triage went on without them.\n",
 			run.Output);
 		run.ExitCode.Should().Be(0, run.Output);
 	}
