@@ -3834,6 +3834,89 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
 	}
 
+	[Theory]
+	[InlineData("gate")]
+	[InlineData("gate, on a job.json unreadable at the first read")]
+	[InlineData("release")]
+	public async Task Push_JobGoneBeforeThePush_IsRefusedAndPushesNothing(string command)
+	{
+		// Arrange: job.json was there when the command first read it, and is deleted during the last git read
+		string jobPath = Path.Combine(Folder.Path, "job.json");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		switch (command)
+		{
+			case "gate":
+				Folder.WriteJob(Job.Start(Issue, "Add User search") with { Stage = JobStage.Gate, Round = 1 });
+				break;
+			case "release":
+				GoAhead(Head, "patch-1");
+				Gated(Head, passed: true);
+				break;
+			default:
+				await File.WriteAllTextAsync(jobPath, "not a job", TestContext.Current.CancellationToken);
+				break;
+		}
+
+		DuringTheHooksRead(() => File.Delete(jobPath));
+
+		// Act
+		Outcome<GateRun> outcome = command == "release"
+			? await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken)
+			: await GateAsync(push: true);
+
+		// Assert
+		string? message;
+		if (command == "release")
+		{
+			outcome.ErrorCode.Should().Be("Job.NotFound");
+			outcome.Value.Should().BeNull();
+			message = outcome.Message;
+		}
+		else
+		{
+			outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, ErrorCode = "Job.NotFound" });
+			Folder.ReadGate().Value!.Passed.Should().BeTrue();
+			message = outcome.Value!.Message;
+		}
+
+		message.Should().Contain("job.json is gone").And.Contain("a stop can't be ruled out");
+		File.Exists(jobPath).Should().BeFalse();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("a Workshop job with no protected changes")]
+	[InlineData("a manual job with protected changes")]
+	public async Task GateJobAsync_PushOnNoGoAheadStoppedAndResumedMeanwhile_PushesIt(string job)
+	{
+		// Arrange: no go-ahead lets this push through, so a stop the person lifted again ends nothing it rests on
+		if (job == "a manual job with protected changes")
+		{
+			Folder.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+			Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		}
+		else
+		{
+			Folder.WriteJob(Job.Start(Issue, "Add User search") with { Stage = JobStage.Gate, Round = 1 });
+		}
+
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		DuringTheHooksRead(() => Stop(resume: true));
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, Held = false, ErrorCode = (string?)null, Message = (string?)null });
+		Folder.ReadJob().Value.Should().BeEquivalentTo(new { IsStopped = false });
+		Folder.ReadJob().Value!.Stops.Should().ContainSingle().Which.ResumeNote.Should().Be("go on");
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
 	// Saves a stop of the job as job.cs stop would, and its resume when asked.
 	private void Stop(bool resume = false)
 	{

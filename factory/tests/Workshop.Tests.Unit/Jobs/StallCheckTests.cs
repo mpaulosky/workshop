@@ -462,6 +462,84 @@ public sealed class StallCheckTests : IDisposable
 		onceResumed.Should().BeTrue();
 	}
 
+	[Theory]
+	[InlineData("a Build run of 110 minutes with one resumed stop of 60")]
+	[InlineData("a Build run of 110 minutes with two resumed stops, of 20 and 40")]
+	[InlineData("a Build run of 50 minutes after a Spec run with a resumed stop of 40")]
+	[InlineData("a Build run of 500 minutes a sync ended at Merged, stopped after 50 and never resumed")]
+	[InlineData("a Build run of 50 minutes, and in another job one of 200 with a resumed stop of 170")]
+	public void Limit_RunWithAStop_LeavesOutTheStoppedTime(string history)
+	{
+		// Arrange: each Build run is 50 minutes of work once its stopped time is left out
+		(JobStage, JobStage, int)[] buildOf110 = [(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 490)];
+		switch (history)
+		{
+			case "a Build run of 110 minutes with one resumed stop of 60":
+				SaveStopped(1, JobStage.Gate, buildOf110, (580, 520));
+				break;
+			case "a Build run of 110 minutes with two resumed stops, of 20 and 40":
+				SaveStopped(1, JobStage.Gate, buildOf110, (580, 560), (550, 510));
+				break;
+			case "a Build run of 50 minutes after a Spec run with a resumed stop of 40":
+				SaveStopped(
+					1,
+					JobStage.Gate,
+					[
+						(JobStage.Intake, JobStage.Spec, 700), (JobStage.Spec, JobStage.Build, 600),
+						(JobStage.Build, JobStage.Gate, 550),
+					],
+					(680, 640));
+				break;
+			case "a Build run of 500 minutes a sync ended at Merged, stopped after 50 and never resumed":
+				SaveStopped(
+					1,
+					JobStage.Merged,
+					[(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Merged, 100)],
+					(550, null));
+				break;
+			case "a Build run of 50 minutes, and in another job one of 200 with a resumed stop of 170":
+				Save(1, JobStage.Gate, [(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 550)]);
+				SaveStopped(
+					2,
+					JobStage.Gate,
+					[(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 400)],
+					(590, 420));
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(history), history, "No such history.");
+		}
+
+		StallCheck check = Check();
+
+		// Act
+		TimeSpan limit = check.Limit(JobStage.Build);
+
+		// Assert
+		limit.Should().Be(TimeSpan.FromMinutes(60));
+	}
+
+	// Saves a job with the given moves and stops, each the given minutes before noon; a stop with no resume is still on.
+	private void SaveStopped(
+		int issue,
+		JobStage stage,
+		(JobStage From, JobStage To, int Minutes)[] moves,
+		params (int At, int? ResumedAt)[] stops)
+	{
+		Job job = Save(issue, stage, moves);
+		JobStop[] saved =
+		[
+			.. stops.Select(stop => new JobStop(
+				At(stop.At),
+				"hold on",
+				moves.Count(move => move.Minutes >= stop.At),
+				stop.ResumedAt is int resumed ? At(resumed) : null,
+				stop.ResumedAt is null ? null : "go on")),
+		];
+		JobFolder folder = Folders.For(issue);
+		folder.WriteJob(job with { Stops = saved });
+		File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "job.json"), s_old.UtcDateTime);
+	}
+
 	private static DateTimeOffset At(int minutesBeforeNoon)
 	{
 		return FixedTime.Noon.AddMinutes(-minutesBeforeNoon);

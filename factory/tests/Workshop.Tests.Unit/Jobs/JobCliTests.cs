@@ -1152,7 +1152,6 @@ public sealed class JobCliTests : IDisposable
 			.Returns(Outcome<IReadOnlyList<QueuedIssue>>.Ok(issues));
 	}
 
-	// Saves a job that moved to Build at the given time, its job.json last written long ago.
 	[Fact]
 	public async Task RunAsync_ListWithAStoppedJob_PrintsStoppedAfterItsStage()
 	{
@@ -1242,6 +1241,7 @@ public sealed class JobCliTests : IDisposable
 			.Should().Equal(saved);
 	}
 
+	// Saves a job that moved to Build at the given time, its job.json last written long ago.
 	private void SaveAtBuild(int issue, string title, DateTimeOffset movedAt, DateTimeOffset written)
 	{
 		JobFolder folder = _jobs.For(issue);

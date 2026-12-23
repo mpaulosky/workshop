@@ -2541,6 +2541,63 @@ public sealed class PipelineTests : IDisposable
 		}
 	}
 
+	[Theory]
+	[InlineData(JobStage.NeedsInfo)]
+	[InlineData(JobStage.Build)]
+	public async Task MoveAsync_RejectedWhileStopped_SavesItAsRejected(JobStage stage)
+	{
+		// Arrange: neither Stage can move to Rejected unless the job is stopped
+		JobEvent arrived = new(JobStage.Intake, stage, FixedTime.Noon.AddHours(-1), "how it got here");
+		Save(new Job(42, "Add User search", stage, 1, [arrived]));
+		await _pipeline.StopAsync(42, "hold on", TestContext.Current.CancellationToken);
+		_issues.ClearReceivedCalls();
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Rejected, "not needed any more", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(JobStage.Rejected);
+		saved.History.Should().HaveCount(2);
+		saved.History[^1].Should().BeEquivalentTo(
+			new { From = stage, To = JobStage.Rejected, Note = "not needed any more" });
+		saved.Stops.Should().BeEquivalentTo([new JobStop(FixedTime.Noon, "hold on", 1)]);
+		await _issues.Received(1).CloseAsync(42, "not_planned", Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("a blank note", "Job.NoteRequired")]
+	[InlineData("a job that isn't stopped", "Job.NotStopped")]
+	[InlineData("a job.lock that never frees", "Job.Busy")]
+	public async Task ResumeAsync_Refused_KeepsTheJobsQuestion(string scenario, string code)
+	{
+		// Arrange
+		Waiting(JobStage.Build);
+		if (code != "Job.NotStopped")
+		{
+			await StopAsync(resume: false);
+		}
+
+		byte[] asked = Ask(42);
+		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		await using FileStream? held = code == "Job.Busy" ? HoldLock() : null;
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), delay: (_, _) => Task.CompletedTask);
+
+		// Act
+		Outcome<Job> resumed = await pipeline.ResumeAsync(
+			42, code == "Job.NoteRequired" ? "  " : "go on", TestContext.Current.CancellationToken);
+
+		// Assert
+		scenario.Should().NotBeEmpty();
+		resumed.ErrorCode.Should().Be(code);
+		resumed.Value.Should().BeNull();
+		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(asked);
+		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(before);
+	}
+
 	// Stops job 42 through a second Pipeline, as another job.cs run would, and resumes it when asked.
 	private async Task StopAsync(bool resume)
 	{

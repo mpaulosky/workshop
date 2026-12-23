@@ -772,6 +772,31 @@ public sealed class PipelineMergeTests : IDisposable
 		await _pulls.ReceivedWithAnyArgs(1).SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
+	[Fact]
+	public async Task MergeAsync_JobUnreadableAfterTheChecks_MergesNothing()
+	{
+		// Arrange: job.json turns unreadable while the merge reads the check runs, all of them green
+		AtApprove();
+		Green();
+		string jobPath = Path.Combine(_jobs.For(42).Path, "job.json");
+		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>()).Returns(async call =>
+		{
+			await File.WriteAllTextAsync(jobPath, "not a job", call.Arg<CancellationToken>());
+			return Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]);
+		});
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("JobFile.Unreadable");
+		merged.Value.Should().BeNull();
+		await _pulls.DidNotReceiveWithAnyArgs().SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+		(await File.ReadAllBytesAsync(jobPath, TestContext.Current.CancellationToken))
+			.Should().Equal(Encoding.UTF8.GetBytes("not a job"));
+	}
+
 	// Stops job 42 through a second Pipeline, as another job.cs run would, and resumes it when asked.
 	private async Task StopAsync(bool resume)
 	{
