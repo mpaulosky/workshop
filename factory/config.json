@@ -65,6 +65,7 @@
 		"factory/checks.sh"
 	],
 	"uiPaths": [],
+	"personReviewsProtected": false,
 	"routing": {
 		"code": {
 			"low": "sonnet",
