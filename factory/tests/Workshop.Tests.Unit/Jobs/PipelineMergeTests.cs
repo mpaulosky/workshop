@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text;
+
 using Workshop.Config;
 using Workshop.Costs;
 using Workshop.Issues;
@@ -17,6 +19,8 @@ namespace Workshop.Tests.Unit.Jobs;
 public sealed class PipelineMergeTests : IDisposable
 {
 	private const string Head = "abc123";
+
+	private const string GoAheadHead = "0123456789abcdef0123456789abcdef01234567";
 
 	private static readonly WorkshopConfig s_config = new(
 		1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"), [], [],
@@ -627,6 +631,158 @@ public sealed class PipelineMergeTests : IDisposable
 			{ [new CheckRun("Checks", "completed", "failure")], "Merge.ChecksFailed" },
 			{ [new CheckRun("Checks", "completed", "cancelled")], "Merge.ChecksFailed" },
 		};
+	}
+
+	[Theory]
+	[InlineData("before the merge")]
+	[InlineData("while the merge reads the checks")]
+	public async Task MergeAsync_StoppedBeforeOrDuringTheChecks_MergesNothing(string stopped)
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		if (stopped == "before the merge")
+		{
+			await StopAsync(resume: false);
+		}
+		else
+		{
+			_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>()).Returns(async _ =>
+			{
+				await StopAsync(resume: false);
+				return Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]);
+			});
+		}
+
+		_pulls.ClearReceivedCalls();
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Job.Stopped");
+		merged.Value.Should().BeNull();
+		await _pulls.DidNotReceiveWithAnyArgs().SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+		if (stopped == "before the merge")
+		{
+			_pulls.ReceivedCalls().Should().BeEmpty();
+		}
+
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve, IsStopped = true });
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task MergeAsync_ResumedWithoutANewGoAhead_IsRefused()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		await StopAsync(resume: true);
+		_pulls.ClearReceivedCalls();
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Job.NoGoAhead");
+		merged.Value.Should().BeNull();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Approve);
+	}
+
+	[Fact]
+	public async Task MergeAsync_StoppedAndResumedDuringTheChecks_MergesNothing()
+	{
+		// Arrange: the job holds a go-ahead when the merge starts
+		Job escalated = new(42, "Add User search", JobStage.Escalated, 1, []);
+		Save(escalated.MoveTo(JobStage.Approve, 3, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!);
+		Green();
+		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>()).Returns(async _ =>
+		{
+			await StopAsync(resume: true);
+			return Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]);
+		});
+		bool heldAGoAhead = _jobs.For(42).ReadJob().Value!.GoAhead is not null;
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		heldAGoAhead.Should().BeTrue();
+		merged.ErrorCode.Should().Be("Job.Stopped");
+		merged.Value.Should().BeNull();
+		await _pulls.DidNotReceiveWithAnyArgs().SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve, IsStopped = false });
+		_jobs.For(42).ReadJob().Value!.Stops.Should().ContainSingle().Which.ResumeNote.Should().Be("go on");
+	}
+
+	[Theory]
+	[InlineData("a job.lock that never frees", "Job.Busy")]
+	[InlineData("a job.json that turns unreadable during the squash-merge", "JobFile.Unreadable")]
+	public async Task MergeAsync_SaveCantBeMadeAfterTheMerge_SaysThePullRequestIsMerged(string scenario, string code)
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		string jobPath = Path.Combine(_jobs.For(42).Path, "job.json");
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), costs: _costs,
+			delay: (_, _) => Task.CompletedTask);
+		FileStream? held = null;
+		_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+		{
+			if (code == "Job.Busy")
+			{
+				held = HoldLock();
+			}
+			else
+			{
+				File.WriteAllText(jobPath, "not a job");
+			}
+
+			return Outcome<bool>.Ok(true);
+		});
+
+		// Act
+		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		byte[] after = await File.ReadAllBytesAsync(jobPath, TestContext.Current.CancellationToken);
+		held?.Dispose();
+
+		// Assert
+		scenario.Should().NotBeEmpty();
+		merged.ErrorCode.Should().Be(code);
+		merged.Value.Should().BeNull();
+		merged.Message.Should().Contain("PR #7 is merged").And.Contain("job.json wasn't updated").And.Contain("job.cs sync");
+		if (code == "Job.Busy")
+		{
+			_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve, History = Array.Empty<JobEvent>() });
+		}
+		else
+		{
+			after.Should().Equal(Encoding.UTF8.GetBytes("not a job"));
+		}
+
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+		await _pulls.ReceivedWithAnyArgs(1).SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	// Stops job 42 through a second Pipeline, as another job.cs run would, and resumes it when asked.
+	private async Task StopAsync(bool resume)
+	{
+		Pipeline other = new(_jobs, s_config, _issues, Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		(await other.StopAsync(42, "hold on", TestContext.Current.CancellationToken)).ErrorCode.Should().BeNull();
+		if (resume)
+		{
+			(await other.ResumeAsync(42, "go on", TestContext.Current.CancellationToken)).ErrorCode.Should().BeNull();
+		}
+	}
+
+	// Holds job 42's lock as another job.cs run would while it saves.
+	private FileStream HoldLock()
+	{
+		return new FileStream(
+			Path.Combine(_jobs.For(42).Path, "job.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 	}
 
 	private void AtApprove()

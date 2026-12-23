@@ -3667,6 +3667,192 @@ public sealed class GateTests : IDisposable
 		return checks;
 	}
 
+	[Theory]
+	[InlineData("before the run")]
+	[InlineData("while the checks ran")]
+	[InlineData("during the read of the hooks folder")]
+	public async Task GateJobAsync_PushOfAStoppedJob_KeepsThePassAndPushesNothing(string stopped)
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Add User search") with { Stage = JobStage.Gate, Round = 1 });
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		switch (stopped)
+		{
+			case "before the run":
+				Stop();
+				break;
+			case "while the checks ran":
+				_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(_ =>
+				{
+					Stop();
+					return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+				});
+				break;
+			default:
+				DuringTheHooksRead(() => Stop());
+				break;
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, ErrorCode = "Gate.Stopped" });
+		Folder.ReadGate().Value!.Passed.Should().BeTrue();
+		Folder.ReadJob().Value!.IsStopped.Should().BeTrue();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("before the release")]
+	[InlineData("while the release reads the branch")]
+	public async Task ReleaseAsync_StoppedJob_IsRefusedAndPushesNothing(string stopped)
+	{
+		// Arrange: the go-ahead and the gate would release the job
+		GoAhead(Head, "patch-1");
+		Gated(Head, passed: true);
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		if (stopped == "before the release")
+		{
+			Stop();
+		}
+		else
+		{
+			_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+			{
+				Stop();
+				return Outcome<BranchChanges>.Ok(_changes);
+			});
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.Stopped");
+		outcome.Value.Should().BeNull();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task GateJobAsync_PushWithAnUnreadableJob_PushesNothing(bool jobJsonExists)
+	{
+		// Arrange: a job.json that can't be read may hold a stop; a job with none has no stop to hold
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		if (jobJsonExists)
+		{
+			await File.WriteAllTextAsync(
+				Path.Combine(Folder.Path, "job.json"), "not a job", TestContext.Current.CancellationToken);
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		if (jobJsonExists)
+		{
+			outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, ErrorCode = "JobFile.Unreadable" });
+			await _git.DidNotReceive().RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+		}
+		else
+		{
+			outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, ErrorCode = (string?)null });
+			await _git.Received(1).RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+		}
+	}
+
+	[Theory]
+	[InlineData("release")]
+	[InlineData("gate")]
+	public async Task Push_OnAGoAheadStoppedAndResumedMeanwhile_IsRefusedAndPushesNothing(string command)
+	{
+		// Arrange: the push rests on a go-ahead, and the job is stopped and resumed after that go-ahead was read
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		GoAhead(Head, "patch-1");
+		Patch("patch-1");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		if (command == "release")
+		{
+			Gated(Head, passed: true);
+			_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+			{
+				Stop(resume: true);
+				return Outcome<BranchChanges>.Ok(_changes);
+			});
+		}
+		else
+		{
+			DuringTheHooksRead(() => Stop(resume: true));
+		}
+
+		// Act
+		Outcome<GateRun> outcome = command == "release"
+			? await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken)
+			: await GateAsync(push: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(command == "release" ? "Gate.Stopped" : null);
+		if (command == "gate")
+		{
+			outcome.Value.Should().BeEquivalentTo(
+				new { Passed = true, Pushed = false, Held = false, ErrorCode = "Gate.Stopped" });
+		}
+
+		Folder.ReadJob().Value.Should().BeEquivalentTo(new { IsStopped = false });
+		Folder.ReadJob().Value!.Stops.Should().ContainSingle();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task ReleaseAsync_JobUnreadableBeforeThePush_IsRefusedAndPushesNothing()
+	{
+		// Arrange
+		GoAhead(Head, "patch-1");
+		Gated(Head, passed: true);
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+		{
+			File.WriteAllText(Path.Combine(Folder.Path, "job.json"), "not a job");
+			return Outcome<BranchChanges>.Ok(_changes);
+		});
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("JobFile.Unreadable");
+		outcome.Value.Should().BeNull();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// Saves a stop of the job as job.cs stop would, and its resume when asked.
+	private void Stop(bool resume = false)
+	{
+		Job stopped = Folder.ReadJob().Value!.Stop(FixedTime.Noon, "hold on").Value!;
+		Folder.WriteJob(resume ? stopped.Resume(FixedTime.Noon, "go on").Value! : stopped);
+	}
+
+	// Runs the action during the Gate's last git read before a push: the main checkout's common git folder, which
+	// names the hooks folder the push runs with.
+	private void DuringTheHooksRead(Action action)
+	{
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "rev-parse"), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				action();
+				return new CommandResult(0, GitCommonDir + "\n", string.Empty);
+			});
+	}
+
 	// A Workshop job whose intake lists the protected files it may change, as its move to Spec checked them.
 	private Task ProtectedFilesAsync(params string[] files)
 	{

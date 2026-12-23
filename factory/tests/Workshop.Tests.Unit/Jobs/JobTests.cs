@@ -714,4 +714,249 @@ public class JobTests
 		moved.Value!.Stage.Should().Be(to);
 		moved.Value.PullRequest.Should().Be(7);
 	}
+
+	public static TheoryData<JobStage, JobStage, string, JobTrack> ForwardMoves => new()
+	{
+		{ JobStage.Intake, JobStage.Spec, "plain", JobTrack.Workshop },
+		{ JobStage.Intake, JobStage.NeedsInfo, "plain", JobTrack.Workshop },
+		{ JobStage.NeedsInfo, JobStage.Intake, "plain", JobTrack.Workshop },
+		{ JobStage.Spec, JobStage.Build, "plain", JobTrack.Workshop },
+		{ JobStage.Build, JobStage.Gate, "plain", JobTrack.Workshop },
+		{ JobStage.Gate, JobStage.Review, "plain", JobTrack.Workshop },
+		{ JobStage.Gate, JobStage.Build, "plain", JobTrack.Workshop },
+		{ JobStage.Review, JobStage.Approve, "plain", JobTrack.Workshop },
+		{ JobStage.Review, JobStage.Build, "plain", JobTrack.Workshop },
+		{ JobStage.Approve, JobStage.Merged, "plain", JobTrack.Workshop },
+		{ JobStage.Approve, JobStage.Build, "plain", JobTrack.Workshop },
+		{ JobStage.Escalated, JobStage.Build, "plain", JobTrack.Workshop },
+		{ JobStage.Escalated, JobStage.Approve, "plain", JobTrack.Workshop },
+		{ JobStage.Gate, JobStage.Build, "conflict", JobTrack.Workshop },
+		{ JobStage.Approve, JobStage.Build, "conflict", JobTrack.Workshop },
+		{ JobStage.Review, JobStage.Spec, "tests", JobTrack.Workshop },
+		{ JobStage.Build, JobStage.Spec, "tests", JobTrack.Workshop },
+		{ JobStage.Approve, JobStage.Spec, "tests", JobTrack.Workshop },
+		{ JobStage.Escalated, JobStage.Approve, "go-ahead", JobTrack.Workshop },
+		{ JobStage.Build, JobStage.Delivered, "plain", JobTrack.Manual },
+		{ JobStage.Escalated, JobStage.Delivered, "plain", JobTrack.Manual },
+	};
+
+	[Theory]
+	[InlineData(JobStage.Merged)]
+	[InlineData(JobStage.Rejected)]
+	[InlineData(JobStage.Delivered)]
+	public void Stop_FinishedJob_IsRefused(JobStage stage)
+	{
+		// Arrange
+		Job job = At(stage);
+
+		// Act
+		Outcome<Job> stopped = job.Stop(FixedTime.Noon, "hold on");
+
+		// Assert
+		stopped.ErrorCode.Should().Be("Job.Finished");
+		stopped.Value.Should().BeNull();
+	}
+
+	[Fact]
+	public void Stop_JobAlreadyStopped_KeepsTheFirstStop()
+	{
+		// Arrange
+		Job first = At(JobStage.Build).Stop(FixedTime.Noon, "hold on").Value!;
+
+		// Act
+		Outcome<Job> second = first.Stop(FixedTime.Noon.AddHours(1), "hold on, I said");
+
+		// Assert
+		second.ErrorCode.Should().BeNull();
+		second.Value!.IsStopped.Should().BeTrue();
+		second.Value.Stops.Should().BeEquivalentTo([new JobStop(FixedTime.Noon, "hold on", 0)]);
+		second.Value.Resume(FixedTime.Noon.AddHours(2), "go on").Value!.IsStopped.Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData("stop", null)]
+	[InlineData("stop", "")]
+	[InlineData("stop", "  ")]
+	[InlineData("resume", null)]
+	[InlineData("resume", "")]
+	[InlineData("resume", "  ")]
+	public void StopOrResume_WithoutANote_IsRefused(string command, string? note)
+	{
+		// Arrange
+		Job running = At(JobStage.Build);
+		Job stopped = running.Stop(FixedTime.Noon, "hold on").Value!;
+
+		// Act
+		Outcome<Job> outcome = command == "stop"
+			? running.Stop(FixedTime.Noon, note)
+			: stopped.Resume(FixedTime.Noon.AddHours(1), note);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.NoteRequired");
+		outcome.Value.Should().BeNull();
+	}
+
+	[Theory]
+	[MemberData(nameof(ForwardMoves))]
+	public void MoveTo_ForwardWhileStopped_IsRefused(JobStage from, JobStage to, string how, JobTrack track)
+	{
+		// Arrange
+		Job running = At(from, track);
+		Job stopped = running.Stop(FixedTime.Noon, "hold on").Value!;
+		string? goAhead = how == "go-ahead" ? GoAheadHead : null;
+
+		// Act
+		Outcome<Job> whileRunning = running.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", conflict: how == "conflict", goAhead: goAhead, tests: how == "tests");
+		Outcome<Job> whileStopped = stopped.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", conflict: how == "conflict", goAhead: goAhead, tests: how == "tests");
+
+		// Assert: the same move is legal for the job that isn't stopped, so only the stop refuses it
+		whileRunning.ErrorCode.Should().BeNull();
+		whileStopped.ErrorCode.Should().Be("Job.Stopped");
+		whileStopped.Value.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Spec)]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Gate)]
+	[InlineData(JobStage.Review)]
+	[InlineData(JobStage.Approve)]
+	public void MoveTo_EscalatedWhileStopped_MovesAndStaysStopped(JobStage from)
+	{
+		// Arrange
+		Job stopped = At(from).Stop(FixedTime.Noon, "hold on").Value!;
+
+		// Act
+		Outcome<Job> escalated = stopped.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "needs a person");
+
+		// Assert
+		escalated.ErrorCode.Should().BeNull();
+		escalated.Value!.Stage.Should().Be(JobStage.Escalated);
+		escalated.Value.IsStopped.Should().BeTrue();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Intake)]
+	[InlineData(JobStage.NeedsInfo)]
+	[InlineData(JobStage.Spec)]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Gate)]
+	[InlineData(JobStage.Review)]
+	[InlineData(JobStage.Approve)]
+	[InlineData(JobStage.Escalated)]
+	public void MoveTo_RejectedWhileStopped_NeedsOnlyANote(JobStage from)
+	{
+		// Arrange
+		Job stopped = At(from).Stop(FixedTime.Noon, "hold on").Value!;
+
+		// Act
+		Outcome<Job> dropped = stopped.MoveTo(JobStage.Rejected, MaxRounds, FixedTime.Noon, "replaced by #50");
+		Outcome<Job> withoutANote = stopped.MoveTo(JobStage.Rejected, MaxRounds, FixedTime.Noon, null);
+		Outcome<Job> withABlankNote = stopped.MoveTo(JobStage.Rejected, MaxRounds, FixedTime.Noon, "  ");
+
+		// Assert
+		dropped.ErrorCode.Should().BeNull();
+		dropped.Value!.Stage.Should().Be(JobStage.Rejected);
+		dropped.Value.IsStopped.Should().BeFalse();
+		dropped.Value.History[^1].Should().BeEquivalentTo(
+			new JobEvent(from, JobStage.Rejected, FixedTime.Noon, "replaced by #50"));
+		withoutANote.ErrorCode.Should().Be("Job.NoteRequired");
+		withABlankNote.ErrorCode.Should().Be("Job.NoteRequired");
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void MoveTo_MergedAfterAResume_NeedsANewGoAhead(bool goAheadBeforeTheStop)
+	{
+		// Arrange: approved on a go-ahead, or on the approver's word, then stopped and resumed
+		Job approved = goAheadBeforeTheStop
+			? At(JobStage.Escalated).MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "go ahead", goAhead: GoAheadHead).Value!
+			: At(JobStage.Review).MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "approved").Value!;
+		Job resumed = approved.Stop(FixedTime.Noon, "hold on").Value!.Resume(FixedTime.Noon.AddHours(1), "go on").Value!;
+		Job givenAgain = resumed.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon.AddHours(2), "needs a new go-ahead").Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(3), "go ahead again", goAhead: GoAheadHead).Value!;
+
+		// Act
+		Outcome<Job> withoutOne = resumed.MoveTo(JobStage.Merged, MaxRounds, FixedTime.Noon.AddHours(2), null);
+		Outcome<Job> withOne = givenAgain.MoveTo(JobStage.Merged, MaxRounds, FixedTime.Noon.AddHours(4), null);
+
+		// Assert
+		withoutOne.ErrorCode.Should().Be("Job.NoGoAhead");
+		withoutOne.Value.Should().BeNull();
+		withOne.ErrorCode.Should().BeNull();
+		withOne.Value!.Stage.Should().Be(JobStage.Merged);
+	}
+
+	[Fact]
+	public void GoAhead_GivenAfterAResume_IsTheNewOne()
+	{
+		// Arrange: the go-ahead is the first move after the stop
+		Job escalated = At(JobStage.Approve).MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "needs a person").Value!;
+		Job resumed = escalated.Stop(FixedTime.Noon, "hold on").Value!.Resume(FixedTime.Noon.AddHours(1), "go on").Value!;
+
+		// Act
+		Job approved = resumed.MoveTo(
+			JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(2), "merge it when green", goAhead: GoAheadHead).Value!;
+
+		// Assert
+		approved.Stops.Should().ContainSingle().Which.Moves.Should().Be(1);
+		approved.GoAhead.Should().NotBeNull().And.BeSameAs(approved.History[^1]);
+		approved.GoAhead!.GoAhead.Should().Be(GoAheadHead);
+	}
+
+	[Theory]
+	[InlineData("never stopped")]
+	[InlineData("stopped and resumed")]
+	[InlineData("stopped and since rejected")]
+	public void Resume_JobNotStopped_IsRefused(string scenario)
+	{
+		// Arrange
+		Job stopped = At(JobStage.Build).Stop(FixedTime.Noon, "hold on").Value!;
+		Job job = scenario switch
+		{
+			"never stopped" => At(JobStage.Build),
+			"stopped and resumed" => stopped.Resume(FixedTime.Noon.AddHours(1), "go on").Value!,
+			_ => stopped.MoveTo(JobStage.Rejected, MaxRounds, FixedTime.Noon.AddHours(1), "dropped").Value!,
+		};
+
+		// Act
+		Outcome<Job> resumed = job.Resume(FixedTime.Noon.AddHours(2), "go on");
+
+		// Assert
+		resumed.ErrorCode.Should().Be("Job.NotStopped");
+		resumed.Value.Should().BeNull();
+	}
+
+	[Fact]
+	public void Stop_AgainAfterAResume_StopsTheJobAndEndsTheNewGoAhead()
+	{
+		// Arrange: stopped, resumed and given a new go-ahead on its move to Approve
+		Job approved = At(JobStage.Escalated).Stop(FixedTime.Noon, "hold on").Value!
+			.Resume(FixedTime.Noon.AddHours(1), "go on").Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(2), "merge it when green", goAhead: GoAheadHead).Value!;
+
+		// Act
+		Job stoppedAgain = approved.Stop(FixedTime.Noon.AddHours(3), "not yet").Value!;
+		Job resumedAgain = stoppedAgain.Resume(FixedTime.Noon.AddHours(4), "go on").Value!;
+
+		// Assert
+		approved.GoAhead.Should().NotBeNull();
+		stoppedAgain.IsStopped.Should().BeTrue();
+		stoppedAgain.GoAhead.Should().BeNull();
+		stoppedAgain.Stops.Should().BeEquivalentTo(
+		[
+			new JobStop(FixedTime.Noon, "hold on", 0, FixedTime.Noon.AddHours(1), "go on"),
+			new JobStop(FixedTime.Noon.AddHours(3), "not yet", 1),
+		]);
+		resumedAgain.IsStopped.Should().BeFalse();
+		resumedAgain.GoAhead.Should().BeNull();
+	}
+
+	private static Job At(JobStage stage, JobTrack track = JobTrack.Workshop)
+	{
+		return Job.Start(42, "Add User search", track) with { Stage = stage, Round = 1 };
+	}
 }

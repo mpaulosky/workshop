@@ -482,6 +482,32 @@ public sealed class DashboardJobsTests : IDisposable
 	}
 
 	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void Load_StoppedJob_ShowsAnAmberStoppedChipAfterItsStagesChips(bool withAStallCheck)
+	{
+		// Arrange: job 42 would be stalled, and job 7 was stopped and then rejected
+		DateTimeOffset old = FixedTime.Noon.AddHours(-1);
+		Folders.For(42).WriteJob(Job.Start(42, "Add User search").Stop(old, "hold on").Value!);
+		Folders.For(7).WriteJob(
+			Job.Start(7, "Fix sign-out").Stop(old, "hold on").Value!.MoveTo(JobStage.Rejected, 3, old, "dropped").Value!);
+		Quiet(old);
+		StallCheck? stalls = withAStallCheck
+			? new(Folders, new StallSettings(MarginPercent: 20, FloorMinutes: 5), new FixedTime(FixedTime.Noon))
+			: null;
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders, stalls);
+
+		// Assert
+		jobs.Select(job => job.Job.Issue).Should().Equal(7, 42);
+		jobs[0].Indicators.Should().BeEmpty();
+		jobs[1].Indicators.Should().Equal(
+			new JobIndicator("intake", "reading", IndicatorTone.Waiting),
+			new JobIndicator("stopped", "stopped", IndicatorTone.Waiting));
+	}
+
+	[Theory]
 	[MemberData(nameof(NotStalled))]
 	public void Load_JobNotStalled_ShowsNoStalledChip(string state, JobIndicator[] indicators)
 	{

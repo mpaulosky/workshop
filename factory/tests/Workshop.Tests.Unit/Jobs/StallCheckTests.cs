@@ -431,6 +431,37 @@ public sealed class StallCheckTests : IDisposable
 		build.Should().NotThrow();
 	}
 
+	[Theory]
+	[InlineData(JobStage.Intake)]
+	[InlineData(JobStage.Spec)]
+	[InlineData(JobStage.Build)]
+	public void IsStalled_StoppedJob_IsFalseUntilItsResumed(JobStage stage)
+	{
+		// Arrange: past the limit, without the Stage's file and quiet, so only the stop keeps it from being stalled
+		Job job = stage switch
+		{
+			JobStage.Build => Save(
+				Issue, JobStage.Build, [(JobStage.Intake, JobStage.Spec, 600), (JobStage.Spec, JobStage.Build, 598)]),
+			JobStage.Spec => Save(Issue, JobStage.Spec, [(JobStage.Intake, JobStage.Spec, 600)]),
+			_ => Save(
+				Issue,
+				JobStage.Intake,
+				[(JobStage.Intake, JobStage.NeedsInfo, 600), (JobStage.NeedsInfo, JobStage.Intake, 500)]),
+		};
+		WriteInWorktree(Path.Combine("src", "Program.cs"), s_old);
+		Job stopped = job.Stop(s_old, "hold on").Value!;
+		Job resumed = stopped.Resume(s_old, "go on").Value!;
+		StallCheck check = Check();
+
+		// Act
+		bool whileStopped = check.IsStalled(stopped);
+		bool onceResumed = check.IsStalled(resumed);
+
+		// Assert
+		whileStopped.Should().BeFalse();
+		onceResumed.Should().BeTrue();
+	}
+
 	private static DateTimeOffset At(int minutesBeforeNoon)
 	{
 		return FixedTime.Noon.AddMinutes(-minutesBeforeNoon);

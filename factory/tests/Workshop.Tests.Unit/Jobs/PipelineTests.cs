@@ -7,6 +7,7 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text;
 using System.Text.Json;
 
 using Workshop.Config;
@@ -2072,6 +2073,501 @@ public sealed class PipelineTests : IDisposable
 		errorCode.Should().Be(merge ? "Merge.ChecksFailed" : null);
 		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(merge ? JobStage.Approve : JobStage.Escalated);
 		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(asked);
+	}
+
+	[Theory]
+	[InlineData(JobStage.Intake)]
+	[InlineData(JobStage.NeedsInfo)]
+	[InlineData(JobStage.Spec)]
+	[InlineData(JobStage.Build)]
+	[InlineData(JobStage.Gate)]
+	[InlineData(JobStage.Review)]
+	[InlineData(JobStage.Approve)]
+	[InlineData(JobStage.Escalated)]
+	public async Task StopAsync_UnfinishedJob_SavesTheMarkAndKeepsItsStage(JobStage stage)
+	{
+		// Arrange
+		JobEvent[] history = [new(JobStage.Intake, stage, FixedTime.Noon.AddHours(-1), "how it got here")];
+		Save(new Job(42, "Add User search", stage, 1, history));
+
+		// Act
+		Outcome<Job> stopped = await _pipeline.StopAsync(42, "hold on", TestContext.Current.CancellationToken);
+
+		// Assert
+		stopped.ErrorCode.Should().BeNull();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		foreach (Job job in new[] { stopped.Value!, saved })
+		{
+			job.Should().BeEquivalentTo(new { Stage = stage, Round = 1, IsStopped = true });
+			job.History.Should().BeEquivalentTo(history);
+			job.Stops.Should().BeEquivalentTo([new JobStop(FixedTime.Noon, "hold on", 1)]);
+		}
+
+		_issues.ReceivedCalls().Should().BeEmpty();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task FindGoAhead_GivenBeforeAStop_NeverHoldsAgain()
+	{
+		// Arrange
+		Job escalated = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		Save(escalated.MoveTo(JobStage.Approve, 3, FixedTime.Noon, "go ahead", goAhead: GoAheadHead).Value!);
+		SaveRoute(Reviewer.Code);
+		Outcome<JobEvent> beforeTheStop = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+
+		// Act
+		await _pipeline.StopAsync(42, "hold on", TestContext.Current.CancellationToken);
+		Outcome<JobEvent> whileStopped = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+		await _pipeline.ResumeAsync(42, "go on", TestContext.Current.CancellationToken);
+		Outcome<JobEvent> onceResumed = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+		foreach (JobStage stage in new[] { JobStage.Build, JobStage.Gate, JobStage.Review, JobStage.Approve })
+		{
+			(await _pipeline.MoveAsync(42, stage, "checks failed", TestContext.Current.CancellationToken))
+				.ErrorCode.Should().BeNull();
+		}
+
+		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
+		Outcome<JobEvent> afterAPassingReview = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		beforeTheStop.Value.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
+		whileStopped.ErrorCode.Should().Be("Job.NoGoAhead");
+		onceResumed.ErrorCode.Should().Be("Job.NoGoAhead");
+		afterAPassingReview.ErrorCode.Should().Be("Job.NoGoAhead");
+		afterAPassingReview.Message.Should().Contain("stopped");
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Approve);
+	}
+
+	[Theory]
+	[InlineData(JobStage.Spec, JobStage.Build)]
+	[InlineData(JobStage.Intake, JobStage.Spec)]
+	[InlineData(JobStage.NeedsInfo, JobStage.Intake)]
+	public async Task ResumeAsync_StoppedJob_GoesOnFromItsStage(JobStage stage, JobStage next)
+	{
+		// Arrange: a job at Spec has no spec.md here, so nothing but the mark says where it stands
+		Save(new Job(42, "Add User search", stage, 0, []));
+		await _pipeline.StopAsync(42, "hold on", TestContext.Current.CancellationToken);
+		Ask(42);
+		_issues.ClearReceivedCalls();
+
+		// Act
+		Outcome<Job> resumed = await _pipeline.ResumeAsync(42, "go on", TestContext.Current.CancellationToken);
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		bool questionLeft = File.Exists(QuestionPath(42));
+		int gitHubCalls = _issues.ReceivedCalls().Count();
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, next, "on it goes", TestContext.Current.CancellationToken);
+
+		// Assert
+		resumed.ErrorCode.Should().BeNull();
+		foreach (Job job in new[] { resumed.Value!, saved })
+		{
+			job.Should().BeEquivalentTo(new { Stage = stage, Round = 0, IsStopped = false });
+			job.History.Should().BeEmpty();
+			job.Stops.Should().BeEquivalentTo([new JobStop(FixedTime.Noon, "hold on", 0, FixedTime.Noon, "go on")]);
+		}
+
+		questionLeft.Should().BeFalse();
+		gitHubCalls.Should().Be(0);
+		moved.ErrorCode.Should().BeNull();
+		moved.Value!.Stage.Should().Be(next);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task MoveAsync_StoppedWhileItWaitsOnGitHub_IsRefusedAndKeepsTheMark(bool gitHubRefusesThePutBack)
+	{
+		// Arrange: a second Pipeline saves the stop during the move's label call
+		Save(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		_issues.RemoveLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>()).Returns(async _ =>
+		{
+			await StopAsync(resume: false);
+			return Outcome<bool>.Ok(true);
+		});
+		if (gitHubRefusesThePutBack)
+		{
+			_issues.AddLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		}
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Approve, "merge it when green", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.Stopped");
+		moved.Value.Should().BeNull();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Should().BeEquivalentTo(new { Stage = JobStage.Escalated, IsStopped = true });
+		saved.History.Should().BeEmpty();
+		saved.GoAhead.Should().BeNull();
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		await _issues.Received(1).AddLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>());
+		if (gitHubRefusesThePutBack)
+		{
+			_pipeline.CommentWarning.Should().Contain("GitHub.Failed: HTTP 502");
+		}
+		else
+		{
+			_pipeline.CommentWarning.Should().BeNull();
+		}
+	}
+
+	[Theory]
+	[InlineData(JobStage.Escalated, JobStage.Approve, "workshop:needs-human")]
+	[InlineData(JobStage.NeedsInfo, JobStage.Intake, "workshop:needs-info")]
+	public async Task MoveAsync_StoppedAndResumedWhileItWaitsOnGitHub_IsRefused(JobStage from, JobStage to, string label)
+	{
+		// Arrange: a second Pipeline saves the stop and the resume during the move's label call
+		JobEvent[] history = [new(JobStage.Intake, from, FixedTime.Noon.AddHours(-1), "how it got here")];
+		Save(new Job(42, "Add User search", from, 1, history));
+		_issues.RemoveLabelAsync(42, label, Arg.Any<CancellationToken>()).Returns(async _ =>
+		{
+			await StopAsync(resume: true);
+			return Outcome<bool>.Ok(true);
+		});
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, to, "on it goes", TestContext.Current.CancellationToken,
+			goAhead: to == JobStage.Approve ? GoAheadHead : null);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.Stopped");
+		moved.Value.Should().BeNull();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Should().BeEquivalentTo(new { Stage = from, IsStopped = false });
+		saved.History.Should().BeEquivalentTo(history);
+		saved.Stops.Should().BeEquivalentTo([new JobStop(FixedTime.Noon, "hold on", 1, FixedTime.Noon, "go on")]);
+		saved.GoAhead.Should().BeNull();
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		await _issues.Received(1).AddLabelAsync(42, label, Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("move to escalated")]
+	[InlineData("sync")]
+	[InlineData("merge")]
+	[InlineData("pr")]
+	public async Task Save_StoppedWhileACommandWaitsOnGitHub_KeepsTheStop(string command)
+	{
+		// Arrange: a second Pipeline saves the stop during the command's own call to GitHub
+		IWorktreeBranch branches = Substitute.For<IWorktreeBranch>();
+		Pipeline pipeline = new(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), branches: branches);
+		Func<Task<string?>> run;
+		switch (command)
+		{
+			case "move to escalated":
+				Waiting(JobStage.Build);
+				_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
+					.Returns(_ => StoppedMeanwhileAsync(Outcome<bool>.Ok(true)));
+				run = async () =>
+					(await pipeline.MoveAsync(42, JobStage.Escalated, "needs a person", TestContext.Current.CancellationToken))
+					.ErrorCode;
+				break;
+			case "sync":
+				Waiting(JobStage.Escalated);
+				_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
+					Outcome<IReadOnlyList<MergedPull>>.Ok(
+						[new MergedPull(7, "feature/42-add-search", FixedTime.Noon, InThisRepository: true)]));
+				_issues.RemoveLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>())
+					.Returns(_ => StoppedMeanwhileAsync(Outcome<bool>.Ok(true)));
+				run = async () => (await pipeline.SyncAsync(TestContext.Current.CancellationToken)).ErrorCode;
+				break;
+			case "merge":
+				Waiting(JobStage.Approve);
+				OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false, InThisRepository: true));
+				Checks("success");
+				_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+					.Returns(_ => StoppedMeanwhileAsync(Outcome<bool>.Ok(true)));
+				run = async () => (await pipeline.MergeAsync(42, TestContext.Current.CancellationToken)).ErrorCode;
+				break;
+			default:
+				Waiting(JobStage.Gate);
+				branches.ReadAsync(_jobs.For(42).Worktree, Arg.Any<CancellationToken>())
+					.Returns(Outcome<string>.Ok("feature/42-add-search"));
+				_pulls.ListForBranchAsync("feature/42-add-search", Arg.Any<CancellationToken>())
+					.Returns(Outcome<IReadOnlyList<BranchPull>>.Ok([]));
+				_pulls.CreateDraftAsync("feature/42-add-search", "feat(a): B", "body", Arg.Any<CancellationToken>())
+					.Returns(_ => StoppedMeanwhileAsync(Outcome<int>.Ok(7)));
+				_issues.ReadMilestoneAsync(42, Arg.Any<CancellationToken>()).Returns(Outcome<int>.Ok(0));
+				run = async () =>
+					(await pipeline.OpenPullRequestAsync(42, "feat(a): B", "body", TestContext.Current.CancellationToken))
+					.ErrorCode;
+				break;
+		}
+
+		// Act
+		string? errorCode = await run();
+
+		// Assert
+		errorCode.Should().BeNull();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stops.Should().BeEquivalentTo([new JobStop(FixedTime.Noon, "hold on", 1)]);
+		saved.Should().BeEquivalentTo(command switch
+		{
+			"move to escalated" => new { Stage = JobStage.Escalated, PullRequest = (int?)null, IsStopped = true },
+			"pr" => new { Stage = JobStage.Gate, PullRequest = (int?)7, IsStopped = true },
+			_ => new { Stage = JobStage.Merged, PullRequest = (int?)null, IsStopped = false },
+		});
+	}
+
+	[Fact]
+	public async Task MoveAsync_StopSavedWhileItWaitsForTheLock_IsRefusedAndFilesNothing()
+	{
+		// Arrange: another job.cs holds the lock, saves a stop and lets go while the move waits
+		Job reviewed = new(42, "Add User search", JobStage.Review, 2, []);
+		Save(reviewed);
+		string folder = _jobs.For(42).Path;
+		await File.WriteAllTextAsync(Path.Combine(folder, "review-code.json"), """{ "verdict": "changes" }""",
+			TestContext.Current.CancellationToken);
+		FileStream held = HoldLock();
+		List<TimeSpan> waits = [];
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: (wait, _) =>
+			{
+				waits.Add(wait);
+				Save(reviewed.Stop(FixedTime.Noon, "hold on").Value!);
+				held.Dispose();
+				return Task.CompletedTask;
+			});
+
+		// Act
+		Outcome<Job> moved = await pipeline.MoveAsync(
+			42, JobStage.Build, "review findings", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.Stopped");
+		waits.Should().Equal(TimeSpan.FromMilliseconds(100));
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Review, Round = 2, IsStopped = true });
+		File.Exists(Path.Combine(folder, "review-code.json")).Should().BeTrue();
+		Directory.Exists(Path.Combine(folder, "rounds")).Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task StopAsync_LockNeverFreed_IsRefusedAsBusy()
+	{
+		// Arrange
+		Waiting(JobStage.Build);
+		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		using FileStream held = HoldLock();
+		List<TimeSpan> waits = [];
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: (wait, _) =>
+			{
+				waits.Add(wait);
+				return Task.CompletedTask;
+			});
+
+		// Act
+		Outcome<Job> stopped = await pipeline.StopAsync(42, "hold on", TestContext.Current.CancellationToken);
+
+		// Assert
+		stopped.ErrorCode.Should().Be("Job.Busy");
+		stopped.Value.Should().BeNull();
+		waits.Should().HaveCount(100).And.OnlyContain(wait => wait == TimeSpan.FromMilliseconds(100));
+		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(before);
+	}
+
+	[Theory]
+	[InlineData("stop", "no job")]
+	[InlineData("resume", "no job")]
+	[InlineData("stop", "an unreadable job.json")]
+	[InlineData("resume", "an unreadable job.json")]
+	[InlineData("stop", "a job.json that turns unreadable while it waits for the lock")]
+	[InlineData("resume", "a job.json that turns unreadable while it waits for the lock")]
+	public async Task StopOrResume_JobMissingOrUnreadable_IsRefusedAndWritesNothing(string command, string scenario)
+	{
+		// Arrange
+		string folder = _jobs.For(42).Path;
+		FileStream? held = null;
+		List<TimeSpan> waits = [];
+		switch (scenario)
+		{
+			case "no job":
+				break;
+			case "an unreadable job.json":
+				Directory.CreateDirectory(folder);
+				await File.WriteAllTextAsync(JobPath(42), "not a job", TestContext.Current.CancellationToken);
+				break;
+			default:
+				Job job = new(42, "Add User search", JobStage.Build, 1, []);
+				Save(command == "stop" ? job : job.Stop(FixedTime.Noon, "hold on").Value!);
+				held = HoldLock();
+				break;
+		}
+
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: (wait, _) =>
+			{
+				waits.Add(wait);
+				File.WriteAllText(JobPath(42), "not a job");
+				held?.Dispose();
+				return Task.CompletedTask;
+			});
+
+		// Act
+		Outcome<Job> outcome = command == "stop"
+			? await pipeline.StopAsync(42, "hold on", TestContext.Current.CancellationToken)
+			: await pipeline.ResumeAsync(42, "go on", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		if (scenario == "no job")
+		{
+			outcome.ErrorCode.Should().Be("Job.NotFound");
+			waits.Should().BeEmpty();
+			Directory.Exists(folder).Should().BeFalse();
+			return;
+		}
+
+		outcome.ErrorCode.Should().Be("JobFile.Unreadable");
+		(await File.ReadAllTextAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Be("not a job");
+		if (scenario == "an unreadable job.json")
+		{
+			waits.Should().BeEmpty();
+			File.Exists(Path.Combine(folder, "job.lock")).Should().BeFalse();
+		}
+		else
+		{
+			waits.Should().ContainSingle();
+		}
+	}
+
+	[Theory]
+	[InlineData("Job.Busy")]
+	[InlineData("JobFile.Unreadable")]
+	public async Task MoveAsync_SaveCantBeMade_IsRefusedAndPutsTheLabelBack(string code)
+	{
+		// Arrange: the lock never frees, or job.json turns unreadable during the move's label call
+		Save(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		byte[] asked = Ask(42);
+		byte[] atTheSave = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		FileStream? held = code == "Job.Busy" ? HoldLock() : null;
+		if (code == "JobFile.Unreadable")
+		{
+			atTheSave = Encoding.UTF8.GetBytes("not a job");
+			_issues.RemoveLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>()).Returns(_ =>
+			{
+				File.WriteAllBytes(JobPath(42), atTheSave);
+				return Outcome<bool>.Ok(true);
+			});
+		}
+
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), delay: (_, _) => Task.CompletedTask);
+
+		// Act
+		Outcome<Job> moved = await pipeline.MoveAsync(
+			42, JobStage.Approve, "merge it when green", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+		byte[] after = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		held?.Dispose();
+
+		// Assert
+		moved.ErrorCode.Should().Be(code);
+		moved.Value.Should().BeNull();
+		after.Should().Equal(atTheSave);
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		await _issues.Received(1).AddLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>());
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(asked);
+	}
+
+	[Theory]
+	[InlineData("sync")]
+	[InlineData("pr")]
+	public async Task SyncOrPullRequest_LockNeverFreed_LeavesTheJobUnwritten(string command)
+	{
+		// Arrange
+		IWorktreeBranch branches = Substitute.For<IWorktreeBranch>();
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), branches: branches,
+			delay: (_, _) => Task.CompletedTask);
+		Waiting(command == "sync" ? JobStage.Escalated : JobStage.Gate);
+		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
+			Outcome<IReadOnlyList<MergedPull>>.Ok(
+				[new MergedPull(7, "feature/42-add-search", FixedTime.Noon, InThisRepository: true)]));
+		branches.ReadAsync(_jobs.For(42).Worktree, Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok("feature/42-add-search"));
+		_pulls.ListForBranchAsync("feature/42-add-search", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<BranchPull>>.Ok([]));
+		_pulls.CreateDraftAsync("feature/42-add-search", "feat(a): B", "body", Arg.Any<CancellationToken>())
+			.Returns(Outcome<int>.Ok(7));
+		_issues.ReadMilestoneAsync(42, Arg.Any<CancellationToken>()).Returns(Outcome<int>.Ok(3));
+		_pulls.SetMilestoneAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		FileStream held = HoldLock();
+
+		// Act
+		SyncResult? synced = null;
+		Outcome<OpenedPull>? opened = null;
+		if (command == "sync")
+		{
+			synced = await pipeline.SyncAsync(TestContext.Current.CancellationToken);
+		}
+		else
+		{
+			opened = await pipeline.OpenPullRequestAsync(42, "feat(a): B", "body", TestContext.Current.CancellationToken);
+		}
+
+		byte[] whileHeld = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		await held.DisposeAsync();
+		SyncResult? syncedAgain = command == "sync" ? await pipeline.SyncAsync(TestContext.Current.CancellationToken) : null;
+
+		// Assert
+		whileHeld.Should().Equal(before);
+		if (command == "sync")
+		{
+			synced!.ErrorCode.Should().Be("Job.Busy");
+			synced.Ended.Should().BeEmpty();
+			syncedAgain!.ErrorCode.Should().BeNull();
+			syncedAgain.Ended.Should().ContainSingle().Which.PullRequest.Should().Be(7);
+			_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		}
+		else
+		{
+			opened!.Value.Should().Be(new OpenedPull(7, Created: true));
+			await _pulls.Received(1).SetMilestoneAsync(7, 3, Arg.Any<CancellationToken>());
+			_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Gate, PullRequest = (int?)null });
+		}
+	}
+
+	// Stops job 42 through a second Pipeline, as another job.cs run would, and resumes it when asked.
+	private async Task StopAsync(bool resume)
+	{
+		Pipeline other = new(
+			_jobs, s_config, Substitute.For<IIssueTracker>(), Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
+		(await other.StopAsync(42, "hold on", TestContext.Current.CancellationToken)).ErrorCode.Should().BeNull();
+		if (resume)
+		{
+			(await other.ResumeAsync(42, "go on", TestContext.Current.CancellationToken)).ErrorCode.Should().BeNull();
+		}
+	}
+
+	// Answers a call to GitHub once a second Pipeline has stopped job 42, as a stop made during that call would.
+	private async Task<Outcome<T>> StoppedMeanwhileAsync<T>(Outcome<T> answer)
+	{
+		await StopAsync(resume: false);
+		return answer;
+	}
+
+	// Holds job 42's lock as another job.cs run would while it saves.
+	private FileStream HoldLock()
+	{
+		return new FileStream(
+			Path.Combine(_jobs.For(42).Path, "job.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+	}
+
+	private string JobPath(int issue)
+	{
+		return Path.Combine(_jobs.For(issue).Path, "job.json");
 	}
 
 	// Gives the repository the one dependency file the research questions are checked against.

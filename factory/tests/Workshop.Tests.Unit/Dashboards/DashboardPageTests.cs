@@ -95,6 +95,45 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
+	public void Render_StoppedJob_IsNotShownAsWorking()
+	{
+		// Arrange
+		Job atTheGate = Reached(Job.Start(42, "Add User search"), JobStage.Gate);
+		Job stopped = atTheGate.Stop(s_start.AddHours(1), "hold on").Value!;
+
+		// Act
+		string working = DashboardPage.Render(Repository, [Dashboard(atTheGate)], s_start, live: false);
+		string held = DashboardPage.Render(Repository, [Dashboard(stopped)], s_start, live: false);
+
+		// Assert
+		CardClasses(working).Should().Contain("live");
+		working.Should().Contain("""<span class="flag">in the gate</span>""");
+		CardClasses(held).Should().Contain("card").And.NotContain("live");
+		held.Should().NotContain("in the gate");
+	}
+
+	[Fact]
+	public void Render_StoppedJobs_CountOnceAsWaitingOnAPerson()
+	{
+		// Arrange: four wait on a person, three of them stopped; one works and one was stopped and then dropped
+		DateTimeOffset at = s_start.AddHours(1);
+		Job stoppedAtBuild = Moved(Job.Start(1, "one"), JobStage.Spec, JobStage.Build).Stop(at, "hold on").Value!;
+		Job stoppedEscalated = Moved(Job.Start(2, "two"), JobStage.Spec, JobStage.Escalated).Stop(at, "hold on").Value!;
+		Job stoppedNeedsInfo = Moved(Job.Start(3, "three"), JobStage.NeedsInfo).Stop(at, "hold on").Value!;
+		Job working = Moved(Job.Start(4, "four"), JobStage.Spec, JobStage.Build);
+		Job escalated = Moved(Job.Start(5, "five"), JobStage.Spec, JobStage.Escalated);
+		Job dropped = Moved(Job.Start(6, "six"), JobStage.Spec, JobStage.Build).Stop(at, "hold on").Value!
+			.MoveTo(JobStage.Rejected, 3, at, "dropped").Value!;
+		Job[] jobs = [stoppedAtBuild, stoppedEscalated, stoppedNeedsInfo, working, escalated, dropped];
+
+		// Act
+		string html = DashboardPage.Render(Repository, [.. jobs.Select(job => Dashboard(job))], s_start, live: false);
+
+		// Assert
+		html.Should().Contain("""<dd data-total="jobs">6</dd>""").And.Contain("""<dd data-total="waiting">4</dd>""");
+	}
+
+	[Fact]
 	public void Render_EscalatedJobWithRisks_CountsThemOnItsCardAndListsThemInItsDrawer()
 	{
 		// Arrange
@@ -839,6 +878,16 @@ public sealed class DashboardPageTests
 		int from = html.IndexOf(start, StringComparison.Ordinal);
 		from.Should().BeGreaterThanOrEqualTo(0, $"the page has {start}");
 		return html[from..html.IndexOf(end, from, StringComparison.Ordinal)];
+	}
+
+	// The classes of job 42's card.
+	private static string[] CardClasses(string html)
+	{
+		const string End = "\" data-job=\"42\"";
+		int end = html.IndexOf(End, StringComparison.Ordinal);
+		end.Should().BeGreaterThanOrEqualTo(0, "the page has job 42's card");
+		int start = html.LastIndexOf("class=\"", end, StringComparison.Ordinal) + "class=\"".Length;
+		return html[start..end].Split(' ', StringSplitOptions.RemoveEmptyEntries);
 	}
 
 	private static DashboardJob Dashboard(

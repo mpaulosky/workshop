@@ -1019,6 +1019,94 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	// Saves a job that moved to Build at the given time, its job.json last written long ago.
+	[Fact]
+	public async Task RunAsync_ListWithAStoppedJob_PrintsStoppedAfterItsStage()
+	{
+		// Arrange: job 42 would be stalled, and job 7 was stopped and then rejected
+		DateTimeOffset old = FixedTime.Noon.AddDays(-2);
+		SaveAtBuild(7, "Fix sign-out", FixedTime.Noon.AddHours(-10), old);
+		SaveAtBuild(42, "Add User search", FixedTime.Noon.AddHours(-10), old);
+		Job stopped = _jobs.For(42).ReadJob().Value!.Stop(old, "hold on").Value!;
+		Job rejected = _jobs.For(7).ReadJob().Value!.Stop(old, "hold on").Value!
+			.MoveTo(JobStage.Rejected, 3, old, "replaced by #50").Value!;
+		_jobs.For(42).WriteJob(stopped);
+		_jobs.For(7).WriteJob(rejected);
+		File.SetLastWriteTimeUtc(Path.Combine(_jobs.For(42).Path, "job.json"), old.UtcDateTime);
+		File.SetLastWriteTimeUtc(Path.Combine(_jobs.For(7).Path, "job.json"), old.UtcDateTime);
+		FixedTime time = new(FixedTime.Noon);
+		JobCli cli = new(
+			new Pipeline(_jobs, s_config, _issues, _pulls, time), _output, _error,
+			stalls: new StallCheck(_jobs, new StallSettings(MarginPercent: 20, FloorMinutes: 5), time));
+
+		// Act
+		int exitCode = await cli.RunAsync(["list"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(
+			$"7\tRejected\t1\tWorkshop\tFix sign-out{Environment.NewLine}"
+				+ $"42\tBuild stopped\t1\tWorkshop\tAdd User search{Environment.NewLine}");
+	}
+
+	[Fact]
+	public async Task RunAsync_StopThenResume_PrintsEachWithItsStage()
+	{
+		// Arrange
+		SaveAtBuild(42, "Add User search", FixedTime.Noon, FixedTime.Noon);
+
+		// Act
+		int stopExit = await _cli.RunAsync(["stop", "42", "--note", "hold on"], TestContext.Current.CancellationToken);
+		Job stopped = _jobs.For(42).ReadJob().Value!;
+		int resumeExit = await _cli.RunAsync(["resume", "42", "--note", "go on"], TestContext.Current.CancellationToken);
+		Job resumed = _jobs.For(42).ReadJob().Value!;
+
+		// Assert
+		stopExit.Should().Be(0);
+		resumeExit.Should().Be(0);
+		_output.ToString().Should().Be(
+			$"STOPPED 42 at Build{Environment.NewLine}RESUMED 42 at Build{Environment.NewLine}");
+		_error.ToString().Should().BeEmpty();
+		stopped.IsStopped.Should().BeTrue();
+		stopped.Stops.Should().BeEquivalentTo([new JobStop(FixedTime.Noon, "hold on", 2)]);
+		resumed.IsStopped.Should().BeFalse();
+		resumed.Stops.Should().BeEquivalentTo([new JobStop(FixedTime.Noon, "hold on", 2, FixedTime.Noon, "go on")]);
+	}
+
+	[Theory]
+	[InlineData("stop", "42")]
+	[InlineData("stop", "42", "--note")]
+	[InlineData("stop", "x", "--note", "hold on")]
+	[InlineData("stop", "0", "--note", "hold on")]
+	[InlineData("stop", "42", "--note", "hold on", "extra")]
+	[InlineData("resume", "42")]
+	[InlineData("resume", "42", "--note")]
+	[InlineData("resume", "x", "--note", "go on")]
+	[InlineData("resume", "0", "--note", "go on")]
+	[InlineData("resume", "42", "--note", "go on", "extra")]
+	public async Task RunAsync_StopOrResumeBadArguments_PrintsUsageNamingBothAndExitsTwo(params string[] args)
+	{
+		// Arrange: a stop's bad arguments meet a running job, and a resume's a stopped one
+		SaveAtBuild(42, "Add User search", FixedTime.Noon, FixedTime.Noon);
+		if (args[0] == "resume")
+		{
+			_jobs.For(42).WriteJob(_jobs.For(42).ReadJob().Value!.Stop(FixedTime.Noon, "hold on").Value!);
+		}
+
+		byte[] saved = await File.ReadAllBytesAsync(
+			Path.Combine(_jobs.For(42).Path, "job.json"), TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_output.ToString().Should().BeEmpty();
+		_error.ToString().Split('\n').Select(line => line.Trim())
+			.Should().Contain(["job stop <issue> --note <text>", "job resume <issue> --note <text>"]);
+		(await File.ReadAllBytesAsync(Path.Combine(_jobs.For(42).Path, "job.json"), TestContext.Current.CancellationToken))
+			.Should().Equal(saved);
+	}
+
 	private void SaveAtBuild(int issue, string title, DateTimeOffset movedAt, DateTimeOffset written)
 	{
 		JobFolder folder = _jobs.For(issue);
