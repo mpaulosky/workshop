@@ -666,7 +666,7 @@ public sealed class Pipeline(
 			return;
 		}
 
-		foreach (PullRequest pull in open.Where(pull => pull.InThisRepository && IsJobBranch(pull.Branch, job.Issue)))
+		foreach (PullRequest pull in open.Where(pull => IsJobsPull(pull.InThisRepository, pull.Branch, job.Issue)))
 		{
 			string named = string.Create(CultureInfo.InvariantCulture, $"its pull request #{pull.Number}");
 
@@ -866,9 +866,10 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Squash-merges an approved job's one open pull request, pinned to its branch's head and only once every check run
-	///   on it finished green, then moves the job to Merged and clears its label. Once the job is saved, it says so in a
-	///   comment on the issue, naming the pull request; a comment GitHub refuses leaves the job merged, with
-	///   <see cref="CommentWarning" /> set.
+	///   on it finished green, then moves the job to Merged and clears its label. Only a pull request whose head is in
+	///   this repository counts as the job's: a fork's on a branch named for the job is neither merged nor counted. Once
+	///   the job is saved, it says so in a comment on the issue, naming the pull request; a comment GitHub refuses leaves
+	///   the job merged, with <see cref="CommentWarning" /> set.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
@@ -1080,9 +1081,10 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Ends each active job whose pull request a person merged on GitHub: one on the job's branch, merged after the job
-	///   started, with none still open on it. Once such a job is saved, it says so in a comment on the issue, naming the
-	///   pull request; a comment GitHub refuses leaves the job ended, with its warning added to
-	///   <see cref="CommentWarning" />.
+	///   started, with none still open on it. Only pull requests whose head is in this repository count, merged or open:
+	///   a fork's on a branch named for the job neither ends the job nor keeps it waiting. Once such a job is saved, it
+	///   says so in a comment on the issue, naming the pull request; a comment GitHub refuses leaves the job ended, with
+	///   its warning added to <see cref="CommentWarning" />.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>
@@ -1116,8 +1118,9 @@ public sealed class Pipeline(
 
 		foreach (Job job in waiting)
 		{
-			if (open.Any(pull => IsJobBranch(pull.Branch, job.Issue))
-				|| merged.FirstOrDefault(pull => IsJobBranch(pull.Branch, job.Issue) && pull.MergedAt > job.History[0].At)
+			if (open.Any(pull => IsJobsPull(pull.InThisRepository, pull.Branch, job.Issue))
+				|| merged.FirstOrDefault(pull =>
+						IsJobsPull(pull.InThisRepository, pull.Branch, job.Issue) && pull.MergedAt > job.History[0].At)
 					is not MergedPull done)
 			{
 				continue;
@@ -1162,6 +1165,7 @@ public sealed class Pipeline(
 	}
 
 	// The job's one open pull request, once it shows its branch's head and every check run on that head finished green.
+	// A fork's pull request on a branch named for the job isn't the job's, so it's passed over before any is counted.
 	private async Task<Outcome<PullRequest>> FindMergeablePullAsync(int issue, CancellationToken cancellationToken)
 	{
 		Outcome<IReadOnlyList<PullRequest>> listed = await pulls.ListOpenAsync(cancellationToken).ConfigureAwait(false);
@@ -1170,7 +1174,7 @@ public sealed class Pipeline(
 			return Fail<PullRequest>(listed.ErrorCode, listed.Message);
 		}
 
-		List<PullRequest> mine = [.. open.Where(pull => IsJobBranch(pull.Branch, issue))];
+		List<PullRequest> mine = [.. open.Where(pull => IsJobsPull(pull.InThisRepository, pull.Branch, issue))];
 		if (mine is not [PullRequest pull])
 		{
 			return mine.Count == 0
@@ -1285,6 +1289,13 @@ public sealed class Pipeline(
 		}
 
 		return message + ".";
+	}
+
+	// The one rule for whose pull request is a job's, for merge, sync and the move to Rejected. A fork can give a branch
+	// any name, so the branch alone never makes a pull request the job's: its head must be in this repository too.
+	private static bool IsJobsPull(bool inThisRepository, string branch, int issue)
+	{
+		return inThisRepository && IsJobBranch(branch, issue);
 	}
 
 	private static bool IsJobBranch(string branch, int issue)

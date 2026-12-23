@@ -94,7 +94,11 @@
   `Print` takes a missing value as a refusal, which an `int` never is, so `JobCli` prints a release by its code.
 - `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
-  ready first, and squash-merges pinned to that head. A workflow run again on the same head leaves its earlier runs
+  ready first, and squash-merges pinned to that head. Only a pull request whose head repository is this repository
+  counts as the job's (`PullRequest.InThisRepository`, through `Pipeline`'s one rule, which `sync` and the move to
+  Rejected share): a fork's, or a deleted fork's, on a branch named for the job never does, so it's never merged and
+  never makes the job's own ambiguous, and a job with only such a one is refused with `Merge.NoPullRequest`. A
+  workflow run again on the same head leaves its earlier runs
   listed, so only runs of one name from one source (`CheckRun.Source`: the app and, when a name repeats, the workflow
   file and event from the commit's workflow runs) replace each other: those in the newest check suite, the one with the
   largest id, all count. A run without a source, id or suite keeps every run of its name judged, so neither another
@@ -201,7 +205,11 @@
   gives the pull request the issue's milestone, when it has one; a milestone it can't read or set refuses with
   `PullRequest.MilestoneNotSet`, the pull request left open, so running it again only sets it.
 - `job.cs sync` ends a job whose pull request was merged without `job.cs merge`: a pull request into `main` on the
-  job's branch, merged after the job started, with none still open on it. It's the only way to `Merged` besides `merge`
+  job's branch, merged after the job started, with none still open on it. Only a pull request whose head repository is
+  this repository counts, open or merged (`PullRequest.InThisRepository` and `MergedPull.InThisRepository`, which
+  `GhPullRequests.ListMergedAsync` fills as `ListOpenAsync` does): a fork's, or a deleted fork's, on a branch named
+  for the job never does, so an open one doesn't keep the job waiting and a merged one doesn't end it. It's the only
+  way to `Merged` besides `merge`
   and the move from `Approve`: a pull request closed without merging doesn't count. It writes each ended job's
   `cost.json` as `merge` does, with the same warning when it can't. After the `MERGED` lines of the jobs it ended, it
   prints at most one such `NEXT:` line for the whole run, with the count from `SyncResult.FreeSlots`, and only when it
