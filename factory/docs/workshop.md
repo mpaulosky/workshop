@@ -102,7 +102,9 @@ right before `git push`, so it's refused too, and tells the person to run it aga
 `job.lock` in its folder, so a stop is never overwritten. Earlier go-aheads end for good with the stop, so a merge
 needs a new one, given after it (`Job.NoGoAhead` until then). The mark holds across sessions, and only `resume` clears
 it: `job.cs resume <issue> --note <text>`, once the person says what they want, leaves the job at its Stage to go on
-from there. A drop needs no resume: the stopped job moves straight to Rejected with its note.
+from there. A drop needs no resume: the stopped job moves straight to Rejected with its note. A stopped job that is
+dropped while `gate.cs` runs isn't pushed either: a push and a release ask whether the last stop was ever resumed, not
+the Stage, and refuse it with `Gate.Stopped`.
 
 That folder is on one machine, so the issue carries the job's timeline too. Each start (`job.cs new`, `job.cs next`) and
 each move (`job.cs move`) posts a one-line comment on the issue, once `job.json` is saved: where the job went, its round

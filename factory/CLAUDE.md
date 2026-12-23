@@ -152,7 +152,8 @@
   a new one, and `Job.MoveTo` and `job.cs merge` refuse a job that was ever stopped and has none since with
   `Job.NoGoAhead`. Every save of an existing job in `Pipeline` (stop, resume, move, merge, sync and `pr`) takes
   `job.lock` in the job's folder (`FileShare.None`, tried again up to 100 times, 100 ms apart, through `Pipeline`'s
-  `delay`, then `Job.Busy`), reads `job.json` again and keeps the stops it finds; the lock is held only for that file
+  `delay`, then `Job.Busy`; one that can't be opened for lack of permission is refused at once with
+  `Job.LockDenied`, never waited for, and takes the same paths as `Job.Busy` below), reads `job.json` again and keeps the stops it finds; the lock is held only for that file
   work, never during a call to GitHub, and the operating system frees it when its holder ends. A stop the second read
   holds and the command's first read didn't, resumed since or not, refuses a move forward, a merge right before the
   squash-merge, a release, and a `--push` that only a go-ahead let through, saying to run the command again; a move
@@ -164,7 +165,10 @@
   pushes nothing (`JobFile.Unreadable`), and neither does one that was there, readable or not, when the command
   first read it and is gone by then (`Job.NotFound`), since a stop can't be ruled out; only a job that never had one
   pushes as before. A push that rests on no go-ahead still goes through when the job was stopped and resumed during
-  the run. Agents can write `factory/jobs/`, so
+  the run. A push and a release ask the last stop itself, not `Job.IsStopped`: one that was never resumed
+  (`Job.HasUnresumedStop`) refuses both with `Gate.Stopped` even once the job is dropped or ended, as when a person
+  drops a stopped job while `gate.cs` runs, and the message then names no `job.cs resume`, which refuses a finished
+  job. Agents can write `factory/jobs/`, so
   the mark and the lock guard against a race between commands, not against an agent.
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds

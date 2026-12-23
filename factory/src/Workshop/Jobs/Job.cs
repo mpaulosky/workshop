@@ -89,7 +89,20 @@ public sealed record Job(
 	[JsonIgnore]
 	public bool IsStopped => Stops is [.., { ResumedAt: null }] && !IsFinished;
 
-	private bool IsFinished => Stage is JobStage.Merged or JobStage.Rejected or JobStage.Delivered;
+	/// <summary>
+	///   Gets a value indicating whether the job's last stop was never resumed, whatever its Stage: a stopped job that
+	///   was dropped or ended since still answers true, though <see cref="IsStopped" /> is false once it's finished. A
+	///   push and a release ask this, since a person can drop a stopped job while the Gate runs.
+	/// </summary>
+	[JsonIgnore]
+	public bool HasUnresumedStop => Stops is [.., { ResumedAt: null }];
+
+	/// <summary>
+	///   Gets a value indicating whether the job has ended, at <see cref="JobStage.Merged" />,
+	///   <see cref="JobStage.Rejected" /> or <see cref="JobStage.Delivered" />, so it can be neither stopped nor resumed.
+	/// </summary>
+	[JsonIgnore]
+	public bool IsFinished => Stage is JobStage.Merged or JobStage.Rejected or JobStage.Delivered;
 
 	/// <summary>
 	///   Gets the person's go-ahead to merge the job when it's green, while it holds: it's given on a move from

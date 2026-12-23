@@ -478,7 +478,7 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels a wait for the job's lock.</param>
 	/// <returns>
 	///   The stopped job, or <c>Job.NotFound</c>, <c>JobFile.Unreadable</c>, <c>Job.NoteRequired</c>,
-	///   <c>Job.Finished</c> or <c>Job.Busy</c>, with nothing written.
+	///   <c>Job.Finished</c>, <c>Job.Busy</c> or <c>Job.LockDenied</c>, with nothing written.
 	/// </returns>
 	public async Task<Outcome<Job>> StopAsync(int issue, string? note, CancellationToken cancellationToken)
 	{
@@ -499,7 +499,7 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels a wait for the job's lock.</param>
 	/// <returns>
 	///   The resumed job, or <c>Job.NotFound</c>, <c>JobFile.Unreadable</c>, <c>Job.NoteRequired</c>,
-	///   <c>Job.NotStopped</c> or <c>Job.Busy</c>, with nothing written.
+	///   <c>Job.NotStopped</c>, <c>Job.Busy</c> or <c>Job.LockDenied</c>, with nothing written.
 	/// </returns>
 	public async Task<Outcome<Job>> ResumeAsync(int issue, string? note, CancellationToken cancellationToken)
 	{
@@ -562,10 +562,11 @@ public sealed class Pipeline(
 	///   <c>Job.ReplacedByInvalid</c>, <c>Job.ReplacedBySelf</c>, <c>Job.ReplacedByNotOpen</c> for a replacement that
 	///   isn't an open issue, and GitHub's own error for one it can't read, among them. <c>Job.Stopped</c> refuses
 	///   every move of a stopped job but one to Escalated or Rejected, and one a stop was saved under while it waited
-	///   on GitHub, resumed since or not. <c>Job.Busy</c> (a <c>job.lock</c> that never frees) and
-	///   <c>JobFile.Unreadable</c> (a <c>job.json</c> that can't be read again) refuse a move whose save can't be
-	///   made. Each of the three, once the issue's label has changed, puts the Stage's own label back, with a line in
-	///   <see cref="CommentWarning" /> when GitHub refuses that, and keeps the job's question.
+	///   on GitHub, resumed since or not. <c>Job.Busy</c> (a <c>job.lock</c> that never frees),
+	///   <c>Job.LockDenied</c> (one that can't be opened for lack of permission) and <c>JobFile.Unreadable</c> (a
+	///   <c>job.json</c> that can't be read again) refuse a move whose save can't be made. Each of the four, once the
+	///   issue's label has changed, puts the Stage's own label back, with a line in <see cref="CommentWarning" /> when
+	///   GitHub refuses that, and keeps the job's question.
 	/// </returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
@@ -1002,8 +1003,8 @@ public sealed class Pipeline(
 	///   <c>Job.Stopped</c> for a job its person stopped, before the merge or while it read the checks, resumed since or
 	///   not; <c>Job.NoGoAhead</c> for one stopped earlier with no go-ahead since; and <c>JobFile.Unreadable</c> for a
 	///   <c>job.json</c> that can't be read right before the squash-merge. A save that can't be made after the
-	///   squash-merge fails with <c>Job.Busy</c> or <c>JobFile.Unreadable</c> and leaves the pull request merged: the
-	///   message names it, and <c>job.cs sync</c> ends the job.
+	///   squash-merge fails with <c>Job.Busy</c>, <c>Job.LockDenied</c> or <c>JobFile.Unreadable</c> and leaves the
+	///   pull request merged: the message names it, and <c>job.cs sync</c> ends the job.
 	/// </returns>
 	public async Task<Outcome<MergeResult>> MergeAsync(int issue, CancellationToken cancellationToken)
 	{
@@ -1146,7 +1147,8 @@ public sealed class Pipeline(
 
 		// Kept before the milestone step: the pull request is open either way, so the board can name it. The job is read
 		// again, since a move saved during the calls to GitHub must not be undone; one that can't be read keeps no number.
-		// It's written under the job's lock, and one that never frees keeps no number either.
+		// It's written under the job's lock, and one that never frees, or can't be opened for lack of permission, keeps
+		// no number either: the answer is the pull request all the same, and its milestone is still set.
 		await SaveUnderLockAsync(
 			issue, current => Outcome<Job>.Ok(current with { PullRequest = pull.Number }), cancellationToken)
 			.ConfigureAwait(false);
@@ -1252,7 +1254,8 @@ public sealed class Pipeline(
 	/// <returns>
 	///   The jobs it ended, and the failure that stopped it, if one did. A job it couldn't end is left as it was, for the
 	///   next run. A job whose save can't be made stops the sync with <c>Job.Busy</c> (a <c>job.lock</c> that never
-	///   frees) or <c>JobFile.Unreadable</c>: it isn't listed as ended and stays at its Stage for the next run, with the
+	///   frees), <c>Job.LockDenied</c> (one that can't be opened for lack of permission) or
+	///   <c>JobFile.Unreadable</c>: it isn't listed as ended and stays at its Stage for the next run, with the
 	///   label the sync removed left off, since its pull request is merged.
 	/// </returns>
 	public async Task<SyncResult> SyncAsync(CancellationToken cancellationToken)
@@ -1537,13 +1540,28 @@ public sealed class Pipeline(
 	// Saves an existing job: takes its lock, reads job.json again and writes what the change makes of it, so a stop
 	// another command saved meanwhile is seen and kept. The lock, job.lock in the job's folder, is held only for that
 	// file work, never during a call to GitHub, and the operating system frees it when its holder ends. A refused
-	// change, a job that can't be read again and a lock that never frees write nothing. Once the job is saved, a job
+	// change, a job that can't be read again, a lock that never frees (Job.Busy) and one that can't be opened for lack
+	// of permission (Job.LockDenied, refused at once, since waiting gives no permission) write nothing. Once the job is saved, a job
 	// that moved, merged, ended or resumed has its question deleted by the caller, so the board stops showing it.
 	private async Task<Outcome<Job>> SaveUnderLockAsync(
 		int issue, Func<Job, Outcome<Job>> change, CancellationToken cancellationToken)
 	{
 		JobFolder folder = folders.For(issue);
-		FileStream? held = await TakeLockAsync(folder, cancellationToken).ConfigureAwait(false);
+		FileStream? held;
+		try
+		{
+			held = await TakeLockAsync(folder, cancellationToken).ConfigureAwait(false);
+		}
+		catch (UnauthorizedAccessException)
+		{
+			return Outcome<Job>.Fail(
+				"Job.LockDenied",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"Job {issue}'s job.lock can't be opened, since permission to it is missing, so job.json wasn't "
+					+ $"written: give {Path.Combine(folder.Path, "job.lock")} back to the user that runs job.cs."));
+		}
+
 		if (held is null)
 		{
 			return Outcome<Job>.Fail(
@@ -1571,7 +1589,10 @@ public sealed class Pipeline(
 		}
 	}
 
-	// Opens the job's lock for this command alone, trying again while another holds it; null when it never frees.
+	// Opens the job's lock for this command alone, trying again while another holds it; null when it never frees. A
+	// lock that can't be opened for lack of permission isn't a busy one and never frees by waiting, so its
+	// UnauthorizedAccessException, which is no IOException, leaves at once: SaveUnderLockAsync turns it into
+	// Job.LockDenied, so the caller still undoes or reports what it did on GitHub.
 	private async Task<FileStream?> TakeLockAsync(JobFolder folder, CancellationToken cancellationToken)
 	{
 		Func<TimeSpan, CancellationToken, Task> wait = delay ?? Task.Delay;
