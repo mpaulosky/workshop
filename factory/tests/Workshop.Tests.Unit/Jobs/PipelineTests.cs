@@ -2324,16 +2324,15 @@ public sealed class PipelineTests : IDisposable
 		string folder = _jobs.For(42).Path;
 		await File.WriteAllTextAsync(Path.Combine(folder, "review-code.json"), """{ "verdict": "changes" }""",
 			TestContext.Current.CancellationToken);
-		FileStream held = HoldLock();
+		await using FileStream held = HoldLock();
 		List<TimeSpan> waits = [];
 		Pipeline pipeline = new(
 			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
-			delay: (wait, _) =>
+			delay: async (wait, _) =>
 			{
 				waits.Add(wait);
 				Save(reviewed.Stop(FixedTime.Noon, "hold on").Value!);
-				held.Dispose();
-				return Task.CompletedTask;
+				await held.DisposeAsync();
 			});
 
 		// Act
@@ -2354,7 +2353,7 @@ public sealed class PipelineTests : IDisposable
 		// Arrange
 		Waiting(JobStage.Build);
 		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
-		using FileStream held = HoldLock();
+		await using FileStream held = HoldLock();
 		List<TimeSpan> waits = [];
 		Pipeline pipeline = new(
 			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
@@ -2385,8 +2384,8 @@ public sealed class PipelineTests : IDisposable
 	{
 		// Arrange
 		string folder = _jobs.For(42).Path;
-		FileStream? held = null;
 		List<TimeSpan> waits = [];
+		bool turnsUnreadable = false;
 		switch (scenario)
 		{
 			case "no job":
@@ -2398,18 +2397,21 @@ public sealed class PipelineTests : IDisposable
 			default:
 				Job job = new(42, "Add User search", JobStage.Build, 1, []);
 				Save(command == "stop" ? job : job.Stop(FixedTime.Noon, "hold on").Value!);
-				held = HoldLock();
+				turnsUnreadable = true;
 				break;
 		}
 
+		await using FileStream? held = turnsUnreadable ? HoldLock() : null;
 		Pipeline pipeline = new(
 			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
-			delay: (wait, _) =>
+			delay: async (wait, cancellationToken) =>
 			{
 				waits.Add(wait);
-				File.WriteAllText(JobPath(42), "not a job");
-				held?.Dispose();
-				return Task.CompletedTask;
+				await File.WriteAllTextAsync(JobPath(42), "not a job", cancellationToken);
+				if (held is not null)
+				{
+					await held.DisposeAsync();
+				}
 			});
 
 		// Act
@@ -2449,7 +2451,7 @@ public sealed class PipelineTests : IDisposable
 		Save(new Job(42, "Add User search", JobStage.Escalated, 1, []));
 		byte[] asked = Ask(42);
 		byte[] atTheSave = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
-		FileStream? held = code == "Job.Busy" ? HoldLock() : null;
+		await using FileStream? held = code == "Job.Busy" ? HoldLock() : null;
 		if (code == "JobFile.Unreadable")
 		{
 			atTheSave = Encoding.UTF8.GetBytes("not a job");
@@ -2467,7 +2469,6 @@ public sealed class PipelineTests : IDisposable
 		Outcome<Job> moved = await pipeline.MoveAsync(
 			42, JobStage.Approve, "merge it when green", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
 		byte[] after = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
-		held?.Dispose();
 
 		// Assert
 		moved.ErrorCode.Should().Be(code);
@@ -2503,7 +2504,7 @@ public sealed class PipelineTests : IDisposable
 		_pulls.SetMilestoneAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
 		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
-		FileStream held = HoldLock();
+		await using FileStream held = HoldLock();
 
 		// Act
 		SyncResult? synced = null;

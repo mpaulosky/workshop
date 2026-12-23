@@ -1086,6 +1086,7 @@ public sealed class JobCliTests : IDisposable
 	public async Task RunAsync_StopOrResumeBadArguments_PrintsUsageNamingBothAndExitsTwo(params string[] args)
 	{
 		// Arrange: a stop's bad arguments meet a running job, and a resume's a stopped one
+		ArgumentNullException.ThrowIfNull(args);
 		SaveAtBuild(42, "Add User search", FixedTime.Noon, FixedTime.Noon);
 		if (args[0] == "resume")
 		{

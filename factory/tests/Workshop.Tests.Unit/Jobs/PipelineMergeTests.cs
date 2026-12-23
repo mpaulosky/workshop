@@ -730,7 +730,7 @@ public sealed class PipelineMergeTests : IDisposable
 			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), costs: _costs,
 			delay: (_, _) => Task.CompletedTask);
 		FileStream? held = null;
-		_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+		_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(async call =>
 		{
 			if (code == "Job.Busy")
 			{
@@ -738,7 +738,7 @@ public sealed class PipelineMergeTests : IDisposable
 			}
 			else
 			{
-				File.WriteAllText(jobPath, "not a job");
+				await File.WriteAllTextAsync(jobPath, "not a job", call.Arg<CancellationToken>());
 			}
 
 			return Outcome<bool>.Ok(true);
@@ -747,7 +747,10 @@ public sealed class PipelineMergeTests : IDisposable
 		// Act
 		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
 		byte[] after = await File.ReadAllBytesAsync(jobPath, TestContext.Current.CancellationToken);
-		held?.Dispose();
+		if (held is not null)
+		{
+			await held.DisposeAsync();
+		}
 
 		// Assert
 		scenario.Should().NotBeEmpty();
