@@ -294,6 +294,7 @@ check "restores an owned file" cmp -s "$source_dir/factory/checks.sh" "$target/f
 check "removes a file the Workshop no longer has" test ! -e "$target/factory/src/Workshop/Retired.cs"
 check "removes a file retired.txt names" test ! -e "$target/factory/ADOPTING.md"
 check "removes the retired workshop-job agent" test ! -e "$target/.claude/agents/workshop-job.md"
+# shellcheck disable=SC2016 # the inner shell expands $1
 check "ships no workshop-job agent" bash -c '[[ ! -e "$1/.claude/agents/workshop-job.md" ]] &&
 	! grep -qxF .claude/agents/workshop-job.md "$1/owned.txt"' _ "$source_dir"
 equals "adds each project to the solution once" "1" \
