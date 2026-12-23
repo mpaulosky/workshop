@@ -157,21 +157,22 @@ public sealed partial class Gate(
 		GateRun run = new(
 			issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null, held,
 			result.ChecksFrom);
+		// A push of a Workshop job's protected changes that isn't held got through on the person's go-ahead.
+		PushedJob pushing = new(folder, read?.Stops?.Count ?? 0, OnGoAhead: !manual && result.ProtectedChanged.Count > 0);
 		return held
 			? Outcome<GateRun>.Ok(run)
-			: await PushIfAskedAsync(folder, run, push, cancellationToken).ConfigureAwait(false);
+			: await PushIfAskedAsync(pushing, run, push, cancellationToken).ConfigureAwait(false);
 	}
 
 	private async Task<Outcome<GateRun>> PushIfAskedAsync(
-		JobFolder folder, GateRun run, bool push, CancellationToken cancellationToken)
+		PushedJob job, GateRun run, bool push, CancellationToken cancellationToken)
 	{
 		if (!push || !run.Passed)
 		{
 			return Outcome<GateRun>.Ok(run);
 		}
 
-		Outcome<bool> pushed = await PushAsync(folder.Worktree, run.Issue, run.Head, cancellationToken)
-			.ConfigureAwait(false);
+		Outcome<bool> pushed = await PushAsync(job, run.Issue, run.Head, cancellationToken).ConfigureAwait(false);
 		return Outcome<GateRun>.Ok(pushed.ErrorCode is null
 			? run with { Pushed = true }
 			: run with { ErrorCode = pushed.ErrorCode, Message = pushed.Message });
@@ -191,6 +192,10 @@ public sealed partial class Gate(
 				: null;
 	}
 
+	// The job a push is for: its folder, how many stops its job.json held when the command first read it, and whether
+	// the push rests on a person's go-ahead, which a stop made since ends even when the job was resumed.
+	private sealed record PushedJob(JobFolder Folder, int Stops, bool OnGoAhead);
+
 	// A passing run of the checks at a head against a GitHub main, and its log.
 	private sealed record ChecksRun(string Head, string Main, DateTimeOffset At, string Log);
 
@@ -202,7 +207,8 @@ public sealed partial class Gate(
 	/// <param name="issue">The job's issue number.</param>
 	/// <param name="cancellationToken">Stops the push.</param>
 	/// <returns>
-	///   The pushed run, or <c>Gate.NoWorktree</c>; <c>Gate.NoGoAhead</c> when no go-ahead on protected changes holds;
+	///   The pushed run, or <c>Gate.NoWorktree</c>; <c>Gate.Stopped</c> when a person stopped the job, before the
+	///   release or during it; <c>Gate.NoGoAhead</c> when no go-ahead on protected changes holds;
 	///   <c>Gate.NotPassed</c> when <c>gate.json</c> didn't pass that head; <c>Gate.HeadMoved</c> when the worktree
 	///   isn't clean at it; <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
 	///   (<c>feature/&lt;issue&gt;-*</c> or <c>fix/&lt;issue&gt;-*</c>); <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
@@ -215,7 +221,13 @@ public sealed partial class Gate(
 			return Outcome<GateRun>.Fail("Gate.NoWorktree", $"There's no worktree at {folder.Worktree}.");
 		}
 
+		// The mark comes first: a stop ends the go-ahead too, and the person is told what they did, not what's missing.
 		Job? job = folder.ReadJob().Value;
+		if (job?.IsStopped == true)
+		{
+			return Outcome<GateRun>.Fail("Gate.Stopped", StoppedMessage(issue));
+		}
+
 		if (job?.Track != JobTrack.Workshop || job.GoAhead is not { GoAhead: string head, ProtectedPatch: not null })
 		{
 			return Outcome<GateRun>.Fail(
@@ -246,7 +258,8 @@ public sealed partial class Gate(
 		}
 
 		GateRun run = new(issue, head, [], 0, Pushed: false, ErrorCode: null, Message: null);
-		Outcome<bool> pushed = await PushAsync(folder.Worktree, issue, head, cancellationToken).ConfigureAwait(false);
+		PushedJob pushing = new(folder, job.Stops?.Count ?? 0, OnGoAhead: true);
+		Outcome<bool> pushed = await PushAsync(pushing, issue, head, cancellationToken).ConfigureAwait(false);
 		return pushed.ErrorCode is null
 			? Outcome<GateRun>.Ok(run with { Pushed = true })
 			: Outcome<GateRun>.Fail(pushed.ErrorCode, pushed.Message ?? string.Empty);
@@ -922,10 +935,11 @@ public sealed partial class Gate(
 	// checks, can move after it was judged. git takes a bare id as a ref's name before it reads it as an object's, so
 	// the source is <id>^{commit}, which no ref can be named, and --no-replace-objects keeps a replace ref from giving
 	// another object for the id. It goes to the full ref of the job's own branch, so the worktree's branch only names
-	// where it goes, and a worktree on any other branch, or on none, pushes nothing.
-	private async Task<Outcome<bool>> PushAsync(
-		string worktree, int issue, string head, CancellationToken cancellationToken)
+	// where it goes, and a worktree on any other branch, or on none, pushes nothing. A stopped job pushes nothing
+	// either: its job.json is read after the last git read, right before the push.
+	private async Task<Outcome<bool>> PushAsync(PushedJob job, int issue, string head, CancellationToken cancellationToken)
 	{
+		string worktree = job.Folder.Worktree;
 		Outcome<string> read = await ReadBranchAsync(worktree, cancellationToken).ConfigureAwait(false);
 		if (read.Value is not string branch)
 		{
@@ -947,6 +961,11 @@ public sealed partial class Gate(
 			return Outcome<bool>.Fail(hooks.ErrorCode ?? "Gate.GitFailed", hooks.Message ?? string.Empty);
 		}
 
+		if (ReadStop(job, issue) is (string code, string message))
+		{
+			return Outcome<bool>.Fail(code, message);
+		}
+
 		CommandResult push = await git.RunAsync(
 			[
 				"-C", worktree, "--no-replace-objects", "-c", $"core.hooksPath={hooksFolder}", "push", "--no-verify",
@@ -954,6 +973,31 @@ public sealed partial class Gate(
 			],
 			cancellationToken).ConfigureAwait(false);
 		return push.ExitCode == 0 ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("Gate.PushFailed", push.Error.Trim());
+	}
+
+	// Why the job may not be pushed now, read from job.json as it is at this moment: it's stopped; it was stopped since
+	// the command first read it and the push rests on a go-ahead, which the stop ended though the job was resumed; or
+	// the file is there and can't be read, so a stop can't be ruled out. A job with no job.json has no stop to hold.
+	private static (string Code, string Message)? ReadStop(PushedJob job, int issue)
+	{
+		Outcome<Job> read = job.Folder.ReadJob();
+		if (read.Value is not Job now)
+		{
+			return read.ErrorCode == "Job.NotFound"
+				? null
+				: (read.ErrorCode ?? "JobFile.Unreadable", read.Message ?? string.Empty);
+		}
+
+		return now.IsStopped || (job.OnGoAhead && (now.Stops?.Count ?? 0) > job.Stops)
+			? ("Gate.Stopped", StoppedMessage(issue))
+			: null;
+	}
+
+	private static string StoppedMessage(int issue)
+	{
+		return string.Create(
+			CultureInfo.InvariantCulture,
+			$"Job #{issue} was stopped by its person, so nothing is pushed: job.cs resume {issue} lifts the stop.");
 	}
 
 	// The branch the worktree is on, read as a full ref with refs/heads/ taken off: the short name git gives is

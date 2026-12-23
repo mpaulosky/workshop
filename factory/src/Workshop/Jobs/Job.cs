@@ -13,6 +13,24 @@ using System.Text.Json.Serialization;
 namespace Workshop.Jobs;
 
 /// <summary>
+///   A person's stop of a job, which holds until they resume it. A stop isn't a move: it adds no
+///   <see cref="JobEvent" />, so the Round, the send-back rules and the stall limits don't change.
+/// </summary>
+/// <param name="At">When the job was stopped.</param>
+/// <param name="Note">Why, in the person's words.</param>
+/// <param name="Moves">
+///   How many moves the history held then: every go-ahead among them ended for good with the stop.
+/// </param>
+/// <param name="ResumedAt">When the person resumed the job. Null, and left out of the file, while it's stopped.</param>
+/// <param name="ResumeNote">What the person wants on the resume. Null, and left out of the file, until then.</param>
+public sealed record JobStop(
+	DateTimeOffset At,
+	string Note,
+	int Moves,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ResumedAt = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ResumeNote = null);
+
+/// <summary>
 ///   The Workshop's work on one GitHub issue.
 /// </summary>
 /// <param name="Issue">The issue number, which is also the job's id.</param>
@@ -28,6 +46,10 @@ namespace Workshop.Jobs;
 ///   it, so the board can name it. Null before then, and for a <c>job.json</c> written before jobs kept it; left out of
 ///   the file while it's null.
 /// </param>
+/// <param name="Stops">
+///   Each time a person stopped the job, oldest first, kept beside the Stage. Null, and left out of the file, for a job
+///   never stopped.
+/// </param>
 public sealed record Job(
 	int Issue,
 	string Title,
@@ -35,7 +57,8 @@ public sealed record Job(
 	int Round,
 	IReadOnlyList<JobEvent> History,
 	JobTrack Track = JobTrack.Workshop,
-	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PullRequest = null)
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PullRequest = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<JobStop>? Stops = null)
 {
 	private static readonly FrozenDictionary<JobStage, JobStage[]> s_legalMoves = new Dictionary<JobStage, JobStage[]>
 	{
@@ -59,11 +82,22 @@ public sealed record Job(
 		Stage is not (JobStage.NeedsInfo or JobStage.Rejected or JobStage.Merged or JobStage.Delivered);
 
 	/// <summary>
+	///   Gets a value indicating whether a person stopped the job and hasn't resumed it: the last stop has no resume and
+	///   the job is unfinished. A stopped job moves only to <see cref="JobStage.Escalated" /> or
+	///   <see cref="JobStage.Rejected" />, and is neither merged nor pushed.
+	/// </summary>
+	[JsonIgnore]
+	public bool IsStopped => Stops is [.., { ResumedAt: null }] && !IsFinished;
+
+	private bool IsFinished => Stage is JobStage.Merged or JobStage.Rejected or JobStage.Delivered;
+
+	/// <summary>
 	///   Gets the person's go-ahead to merge the job when it's green, while it holds: it's given on a move from
 	///   <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />, holds through merges of <c>main</c>,
 	///   failed checks and the rounds back through the Gate and Review, and lapses when the job escalates again, as it
 	///   does when a reviewer raises a new finding or a fix needs a person, or goes back to Spec for tests, which
-	///   changes what the job does after the person saw it. Null when there's none.
+	///   changes what the job does after the person saw it. A stop ends every go-ahead given before it for good,
+	///   whether or not the job is resumed. Null when there's none.
 	/// </summary>
 	[JsonIgnore]
 	public JobEvent? GoAhead
@@ -72,7 +106,9 @@ public sealed record Job(
 		{
 			// The latest go-ahead counts, unless the job escalated or went back to Spec for tests after it: either ends
 			// every go-ahead before it.
-			for (int index = History.Count - 1; index >= 0; index--)
+			// A stop ended every go-ahead among the moves the history held then, so the search ends at the last stop's.
+			int first = Stops is [.., { } last] ? last.Moves : 0;
+			for (int index = History.Count - 1; index >= first; index--)
 			{
 				if (History[index].GoAhead is not null)
 				{
@@ -133,11 +169,56 @@ public sealed record Job(
 	}
 
 	/// <summary>
+	///   Stops the job for its person, at whatever unfinished Stage it's at. Stopping a stopped job changes nothing, so
+	///   one resume clears it.
+	/// </summary>
+	/// <param name="at">When the person stopped it.</param>
+	/// <param name="note">Why, in the person's words.</param>
+	/// <returns>The stopped job, or <c>Job.NoteRequired</c> or <c>Job.Finished</c>.</returns>
+	public Outcome<Job> Stop(DateTimeOffset at, string? note)
+	{
+		if (string.IsNullOrWhiteSpace(note))
+		{
+			return Outcome<Job>.Fail("Job.NoteRequired", $"Say why job {Issue} is stopped, with --note.");
+		}
+
+		if (IsFinished)
+		{
+			return Outcome<Job>.Fail("Job.Finished", $"Job {Issue} is {Stage}, so it can't be stopped.");
+		}
+
+		return Outcome<Job>.Ok(IsStopped ? this : this with { Stops = [.. Stops ?? [], new JobStop(at, note, History.Count)] });
+	}
+
+	/// <summary>
+	///   Lifts the person's stop, leaving the job at its Stage. The go-aheads given before the stop stay ended.
+	/// </summary>
+	/// <param name="at">When the person resumed it.</param>
+	/// <param name="note">What the person wants.</param>
+	/// <returns>The resumed job, or <c>Job.NoteRequired</c> or <c>Job.NotStopped</c>.</returns>
+	public Outcome<Job> Resume(DateTimeOffset at, string? note)
+	{
+		if (string.IsNullOrWhiteSpace(note))
+		{
+			return Outcome<Job>.Fail("Job.NoteRequired", $"Say what job {Issue}'s person wants, with --note.");
+		}
+
+		if (!IsStopped || Stops is not [.., { } last])
+		{
+			return Outcome<Job>.Fail("Job.NotStopped", $"Job {Issue} isn't stopped.");
+		}
+
+		return Outcome<Job>.Ok(this with { Stops = [.. Stops.SkipLast(1), last with { ResumedAt = at, ResumeNote = note }] });
+	}
+
+	/// <summary>
 	///   Moves the job to <paramref name="to" /> when that's a legal move, starting a new build round on each move to
 	///   <see cref="JobStage.Build" />, except one for a conflict with <c>main</c> and the one from
 	///   <see cref="JobStage.Spec" /> right after a send-back for tests. Only a manual job at Build or Escalated moves
 	///   to <see cref="JobStage.Delivered" />, and only with a note saying what delivered its change. A person drops an
-	///   escalated job by moving it to <see cref="JobStage.Rejected" />, also only with a note saying why.
+	///   escalated job by moving it to <see cref="JobStage.Rejected" />, also only with a note saying why. A stopped job
+	///   moves only to <see cref="JobStage.Escalated" />, where it stays stopped, or to <see cref="JobStage.Rejected" />,
+	///   from any Stage with a note; and a job that was ever stopped merges only on a go-ahead given since.
 	/// </summary>
 	/// <param name="to">The stage to move to.</param>
 	/// <param name="maxBuildRounds">
@@ -161,7 +242,8 @@ public sealed record Job(
 	/// </param>
 	/// <returns>
 	///   The moved job, or <c>Job.IllegalMove</c>, <c>Job.RoundsExhausted</c>, <c>Job.ConflictsExhausted</c>,
-	///   <c>Job.TestsExhausted</c>, <c>Job.NoteRequired</c> or <c>Job.HeadRequired</c>.
+	///   <c>Job.TestsExhausted</c>, <c>Job.NoteRequired</c>, <c>Job.HeadRequired</c>, <c>Job.Stopped</c> or
+	///   <c>Job.NoGoAhead</c>.
 	/// </returns>
 	public Outcome<Job> MoveTo(
 		JobStage to,
@@ -172,6 +254,12 @@ public sealed record Job(
 		string? goAhead = null,
 		bool tests = false)
 	{
+		// Before every other rule, so no flag (a go-ahead, tests, a conflict) and no move to Delivered gets past a stop.
+		if (IsStopped)
+		{
+			return MoveWhileStopped(to, at, note, plain: goAhead is null && !conflict && !tests);
+		}
+
 		if (goAhead is not null && (Stage != JobStage.Escalated || to != JobStage.Approve || conflict))
 		{
 			return Outcome<Job>.Fail(
@@ -208,6 +296,14 @@ public sealed record Job(
 			return MoveBackForAConflict(to, maxBuildRounds, at, note);
 		}
 
+		// The stop ended the approver's word with the go-aheads: only the person's own, given since, merges the job.
+		if (to == JobStage.Merged && Stops is { Count: > 0 } && GoAhead is null)
+		{
+			return Outcome<Job>.Fail(
+				"Job.NoGoAhead",
+				$"Job {Issue} was stopped, and no go-ahead was given since: its merge needs a new one from the person.");
+		}
+
 		// Intake rejects with its reasons in intake.json; a person dropping an escalated job leaves only this note.
 		if (Stage == JobStage.Escalated && to == JobStage.Rejected && string.IsNullOrWhiteSpace(note))
 		{
@@ -234,6 +330,28 @@ public sealed record Job(
 			Round = to == JobStage.Build && !sentBackForTests ? Round + 1 : Round,
 			History = [.. History, new JobEvent(Stage, to, at, note, GoAhead: goAhead)],
 		});
+	}
+
+	// A stopped job waits on its person: it only escalates, staying stopped, or is dropped, from wherever it stopped.
+	private Outcome<Job> MoveWhileStopped(JobStage to, DateTimeOffset at, string? note, bool plain)
+	{
+		bool escalates = to == JobStage.Escalated && s_legalMoves.TryGetValue(Stage, out JobStage[]? moves)
+			&& moves.Contains(to);
+		if (!plain || (to != JobStage.Rejected && !escalates))
+		{
+			return Outcome<Job>.Fail(
+				"Job.Stopped",
+				$"Job {Issue} is stopped, so it can't move from {Stage} to {to}: its person resumes it with job.cs resume.");
+		}
+
+		if (to == JobStage.Rejected && string.IsNullOrWhiteSpace(note))
+		{
+			return Outcome<Job>.Fail(
+				"Job.NoteRequired",
+				$"Say why job {Issue} is dropped, with --note, such as the issue that replaces it.");
+		}
+
+		return Outcome<Job>.Ok(this with { Stage = to, History = [.. History, new JobEvent(Stage, to, at, note)] });
 	}
 
 	// A full commit name, SHA-1 or SHA-256, in git's lowercase hex: never a ref or a short name that can move.

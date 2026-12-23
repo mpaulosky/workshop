@@ -74,7 +74,8 @@ public sealed class StallCheck(JobFolders folders, StallSettings settings, TimeP
 			JobStage.Build when job.Track == JobTrack.Workshop => "build.md",
 			_ => null,
 		};
-		if (stageFile is null)
+		// A stopped job waits on its person, so its quiet folder says nothing about a lost agent.
+		if (stageFile is null || job.IsStopped)
 		{
 			return false;
 		}

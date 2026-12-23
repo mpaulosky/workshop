@@ -234,7 +234,8 @@ public static class DashboardPage
 		[
 			.. jobs.Where(job => job.Job.Stage == JobStage.Merged && job.Cost is not null).Select(job => job.Cost!.TotalUsd),
 		];
-		int waiting = jobs.Count(job => job.Job.Stage is JobStage.Escalated or JobStage.NeedsInfo);
+		// A stopped job waits on its person at any Stage, and counts once when it's also escalated or asked its author.
+		int waiting = jobs.Count(job => job.Job.IsStopped || job.Job.Stage is JobStage.Escalated or JobStage.NeedsInfo);
 		string average = mergedCosts.Length == 0 ? None : Usd(mergedCosts.Average());
 		html.Append("<dl class=\"totals\">\n");
 		Total(html, "jobs", "Jobs", Count(jobs.Count));
@@ -411,6 +412,8 @@ public static class DashboardPage
 			JobStage.Escalated => " human",
 			JobStage.Merged or JobStage.Rejected or JobStage.Delivered => " finished",
 			JobStage.NeedsInfo => string.Empty,
+			// A stopped job waits on its person, so its card doesn't look like one at work.
+			_ when job.IsStopped => string.Empty,
 			_ => " live",
 		};
 		string flag = job.Stage switch
@@ -420,7 +423,7 @@ public static class DashboardPage
 			JobStage.Rejected => "<span class=\"flag\">rejected</span>",
 			JobStage.Delivered => "<span class=\"flag\">delivered</span>",
 			// Build and Gate share a column; the flag tells the builder's turn from the checks'.
-			JobStage.Gate => "<span class=\"flag\">in the gate</span>",
+			JobStage.Gate when !job.IsStopped => "<span class=\"flag\">in the gate</span>",
 			_ => string.Empty,
 		};
 		// A person builds a manual job, so its card says so: it parks at Build without the builder.
