@@ -284,7 +284,8 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Saves the question a job waits on its person with, once <see cref="JobQuestion.Read" /> finds it whole, so the
-	///   board can show it. Every move of the job, and a merge or sync that ends it, deletes it again.
+	///   board can show it. Every move of the job, a resume that lifts its stop, and a merge or sync that ends it,
+	///   deletes it again; a refused one keeps it.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="question">The question's JSON, as the lead gave it.</param>
@@ -559,7 +560,12 @@ public sealed class Pipeline(
 	/// <returns>
 	///   The moved job, or why it didn't move, with the job left as it was: <c>Job.NoteRequired</c>,
 	///   <c>Job.ReplacedByInvalid</c>, <c>Job.ReplacedBySelf</c>, <c>Job.ReplacedByNotOpen</c> for a replacement that
-	///   isn't an open issue, and GitHub's own error for one it can't read, among them.
+	///   isn't an open issue, and GitHub's own error for one it can't read, among them. <c>Job.Stopped</c> refuses
+	///   every move of a stopped job but one to Escalated or Rejected, and one a stop was saved under while it waited
+	///   on GitHub, resumed since or not. <c>Job.Busy</c> (a <c>job.lock</c> that never frees) and
+	///   <c>JobFile.Unreadable</c> (a <c>job.json</c> that can't be read again) refuse a move whose save can't be
+	///   made. Each of the three, once the issue's label has changed, puts the Stage's own label back, with a line in
+	///   <see cref="CommentWarning" /> when GitHub refuses that, and keeps the job's question.
 	/// </returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
@@ -992,7 +998,12 @@ public sealed class Pipeline(
 	/// <returns>
 	///   The merge, or why it didn't happen, with the job left at Approve: <c>Job.IllegalMove</c>,
 	///   <c>Merge.NoPullRequest</c>, <c>Merge.AmbiguousPullRequest</c>, <c>Merge.HeadNotCurrent</c>,
-	///   <c>Merge.NoChecks</c>, <c>Merge.ChecksPending</c>, <c>Merge.ChecksFailed</c> or GitHub's failure.
+	///   <c>Merge.NoChecks</c>, <c>Merge.ChecksPending</c>, <c>Merge.ChecksFailed</c> or GitHub's failure;
+	///   <c>Job.Stopped</c> for a job its person stopped, before the merge or while it read the checks, resumed since or
+	///   not; <c>Job.NoGoAhead</c> for one stopped earlier with no go-ahead since; and <c>JobFile.Unreadable</c> for a
+	///   <c>job.json</c> that can't be read right before the squash-merge. A save that can't be made after the
+	///   squash-merge fails with <c>Job.Busy</c> or <c>JobFile.Unreadable</c> and leaves the pull request merged: the
+	///   message names it, and <c>job.cs sync</c> ends the job.
 	/// </returns>
 	public async Task<Outcome<MergeResult>> MergeAsync(int issue, CancellationToken cancellationToken)
 	{
@@ -1240,7 +1251,9 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>
 	///   The jobs it ended, and the failure that stopped it, if one did. A job it couldn't end is left as it was, for the
-	///   next run.
+	///   next run. A job whose save can't be made stops the sync with <c>Job.Busy</c> (a <c>job.lock</c> that never
+	///   frees) or <c>JobFile.Unreadable</c>: it isn't listed as ended and stays at its Stage for the next run, with the
+	///   label the sync removed left off, since its pull request is merged.
 	/// </returns>
 	public async Task<SyncResult> SyncAsync(CancellationToken cancellationToken)
 	{

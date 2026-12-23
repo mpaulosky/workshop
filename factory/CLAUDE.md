@@ -99,8 +99,9 @@
   writes the typed record (`JobFolder.WriteQuestion`), not the text it read, so any other field is dropped. A repeat
   with every field the same leaves the file untouched, so the question keeps its age, the file's last write
   (`JobFolder.QuestionWrittenAt`); any changed field replaces it and starts the age again. Every `job.cs move` that
-  succeeds deletes the file, whatever the Stages, and so do a `merge` and a `sync` that end the job, each once
-  `job.json` is saved (`Pipeline.SaveUnderLockAsync`); a refused move or merge, and a sync that leaves the job, keep it.
+  succeeds deletes the file, whatever the Stages, and so do a `resume` that lifts the job's stop and a `merge` and a
+  `sync` that end the job, each once `job.json` is saved (`Pipeline.SaveUnderLockAsync`); a refused move, resume or
+  merge, and a sync that leaves the job, keep it.
   Agents can write the job's folder, so `JobFolder.ReadQuestion` runs the same check again and gives
   `JobFile.Unreadable` for a file that fails it, and nothing reads the file as an answer or a go-ahead.
 - `job.cs turn take <issue>`, `job.cs turn release <issue> [--force]` and `job.cs turn show` hold the checkout turn,
@@ -160,7 +161,10 @@
   (`Job.Busy`, `JobFile.Unreadable`). A merge whose save can't be made after the squash-merge fails naming the merged
   pull request and `job.cs sync`, a sync stops and leaves the job for its next run, and `pr` keeps no number. The
   Gate reads the mark after its last git read, right before `git push`: a `job.json` that is there and can't be read
-  pushes nothing (`JobFile.Unreadable`), and a job with none pushes as before. Agents can write `factory/jobs/`, so
+  pushes nothing (`JobFile.Unreadable`), and neither does one that was there, readable or not, when the command
+  first read it and is gone by then (`Job.NotFound`), since a stop can't be ruled out; only a job that never had one
+  pushes as before. A push that rests on no go-ahead still goes through when the job was stopped and resumed during
+  the run. Agents can write `factory/jobs/`, so
   the mark and the lock guard against a race between commands, not against an agent.
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
@@ -260,7 +264,8 @@
   Intake has no move into it, so only its quiet folder times it, and any `intake.json` counts. A manual job at Build,
   and a job at any other Stage, is never stalled. A Stage's limit is its longest finished run in every job's
   `job.json` (from a move into it to the next move, leaving out a run that ended at Escalated, NeedsInfo or
-  Rejected), plus `stall.marginPercent` percent of it, never under `stall.floorMinutes` minutes, which a Stage with no
+  Rejected, and leaving out of each run the time the job was stopped within it, up to the run's end for a stop never
+  resumed), plus `stall.marginPercent` percent of it, never under `stall.floorMinutes` minutes, which a Stage with no
   finished run takes (`StallSettings` in `factory/config.json`, 20 and 5 when left out; a negative value is refused
   with `Config.Invalid`). The history is read only when `list` asks, so a `job.json` it can't read fails no other
   command.
