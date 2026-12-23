@@ -98,7 +98,10 @@ the issue gets no comment or label for it. While the mark is there, `job.cs` ref
 Rejected, and a merge, with `Job.Stopped`; `gate.cs` pushes and releases nothing, with `Gate.Stopped`; `job.cs list`
 and the board show the job as `stopped`, never `stalled?`, and count it as waiting on a person. A command that was
 already running when the stop was saved reads `job.json` again before it saves, right before the squash-merge and
-right before `git push`, so it's refused too, and tells the person to run it again. Every save of a job is made under
+right before `git push`. That read refuses a move forward, a merge, a release and a push that rests on a go-ahead,
+resumed since or not, telling the person to run it again, and any push while the stop was never resumed. What the
+command did before that read stays: a move's labels changed, which it puts back, and a merge's pull request marked
+ready. A move to Escalated or Rejected, `job.cs sync` and `job.cs pr` are still saved, the stop kept. Every save of a job is made under
 `job.lock` in its folder, so a stop is never overwritten. Earlier go-aheads end for good with the stop, so a merge
 needs a new one, given after it (`Job.NoGoAhead` until then). The mark holds across sessions, and only `resume` clears
 it: `job.cs resume <issue> --note <text>`, once the person says what they want, leaves the job at its Stage to go on

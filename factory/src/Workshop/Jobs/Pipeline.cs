@@ -471,7 +471,11 @@ public sealed class Pipeline(
 	/// <summary>
 	///   Stops a job for its person at whatever unfinished Stage it's at, as a mark in <c>job.json</c> beside the Stage.
 	///   It calls nothing on GitHub, so an outage can't block a stop, and waits for no other command: a move, merge or
-	///   push that is under way reads the mark before it saves or sends anything.
+	///   push that is under way reads the mark again before its save, its squash-merge or its push, though a move's
+	///   labels, which a refused move puts back, and a merge's ready pull request are already changed by then. That
+	///   read refuses only a move forward, a merge, a release and a push: any push while the stop was never resumed,
+	///   and one that rests on a go-ahead even once it was. A move to Escalated or Rejected, a sync and a pull
+	///   request's number are still saved.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="note">Why, in the person's words.</param>
