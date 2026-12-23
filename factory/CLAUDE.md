@@ -85,7 +85,10 @@
   printing `SAVED question.json`, so the dashboard can show it. It goes through `Pipeline.SaveQuestion`, which refuses
   an issue with no job (`Job.NotFound`), and `JobQuestion.Read` holds the rules, each refusal one fixed line that
   never quotes the text: `Question.Unparseable` (not JSON, not an object, a key given twice, a field of the wrong
-  type, or half a character such as `\ud800`, which no text can hold), `Question.NoText` (no `question`),
+  type, or half a character such as `\ud800`, which no text can hold), `Question.HiddenText` (a character that breaks
+  the line or hides, the set `HiddenText` holds for a move's note too, in the `question`, the `why` or any option's
+  `label` or `say`; never stripped, and a blank text that holds one is refused rather than counted as missing),
+  `Question.NoText` (no `question`),
   `Question.NoOptions` (no `options`, or none in it), `Question.NoSay`
   (an option without `say`, named by its place from 1) and `Question.SuggestedOutOfRange` (`suggested` missing or not
   an option's place from 0). Text that is missing, `null` or blank counts as missing, and `label` and `why` may be. It
