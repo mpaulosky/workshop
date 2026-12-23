@@ -330,14 +330,21 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 			await planted.FilterAsync(_git, worktree, "work.txt", filter: string.Empty, marker: "empty");
 			await planted.ControlAsync(_git, worktree, ["empty"], ["work.txt"]);
 		});
+		WorktreeGitTests.RecordingGit git = new(_git);
 
 		// Act
-		int exitCode = await Clean();
+		int exitCode = await CleanWith(git);
 
 		// Assert
 		exitCode.Should().Be(0, _error.ToString());
 		planted.Ran("empty").Should().BeFalse("clean.cs runs no filter, one with an empty name included");
 		Directory.Exists(worktree).Should().BeFalse(_output.ToString());
+
+		// git runs no clean command of a filter whose process is set, to nothing too, so the marker alone doesn't show
+		// that the remove was given all three overrides.
+		git.Calls.Where(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal)).Should()
+			.ContainSingle().Which.Variables.Should()
+			.Contain("=filter..clean|").And.Contain("=filter..process|").And.Contain("=filter..required|");
 	}
 
 	[Fact]
