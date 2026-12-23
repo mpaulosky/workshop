@@ -103,12 +103,16 @@ jobs:
       # same file. It runs once .git is gone, writes into the checkout Claude reads, and only reads from GitHub.
       # Anyone can write an issue, so it lists only the ones whose authors have admin or write permission, the
       # access the author job asks of the new issue's: nothing of anyone else's issue reaches Claude, its title
-      # included. It reads who has that access from the repository's collaborators, in one paginated call however
-      # many accounts opened issues, so issues opened from many accounts cost no more calls and can't keep the
-      # list from being written. Of a listed body it takes only the code spans under a level-2 heading that names
+      # included. It reads who has that access first, from the repository's collaborators in one paginated call,
+      # and then asks GitHub for the open issues of each of those accounts on its own. A listing answers at most
+      # 1,000 issues, so one listing of every author's would let 1,000 newer issues from strangers push the
+      # trusted ones out of it. Asked for by author, an issue by anyone else never counts toward a listing's
+      # limit, and the calls grow with the accounts that have write access, never with the accounts that open
+      # issues. Of a listed body it takes only the code spans under a level-2 heading that names
       # Files or Change, since a body names other files for other reasons, or every code span of a body with no
       # such heading. Of those only the files of this checkout get through, and of a title one line. A listing
-      # that fails, of the issues or of the collaborators, leaves a note in the list's place, and triage goes on.
+      # that fails or isn't the JSON expected, of the collaborators or of any one account's issues, leaves a
+      # note in the list's place, never a part of the list, and triage goes on.
       - name: List the open issues
         id: open-issues
         if: steps.key.outputs.set == 'true'
@@ -123,13 +127,9 @@ jobs:
             echo "::warning::The open issues couldn't be read: $1."
             exit 0
           }
-          # Asked for by state, and for more than gh's default of 30.
-          if ! issues="$(gh issue list --repo "$REPOSITORY" --state open --limit 1000 \
-            --json number,title,labels,body,blockedBy,author)"; then
-            unread "gh failed"
-          fi
           # The accounts with write access, one login a line: every page of the repository's collaborators, in one
-          # call whoever opened the issues. An entry's own flags decide: push is true for the write, maintain and
+          # call whoever opened the issues. It comes first, since it says whose issues to ask for, and its exit
+          # status is checked here. An entry's own flags decide: push is true for the write, maintain and
           # admin roles, and false for triage and read. gh runs the filter on each page, and fails when a page's
           # request or the filter does, so an answer that isn't a list, or an entry without a login or either
           # flag, leaves the note as a failed call does: no issue is listed on a listing that wasn't read whole.
@@ -142,12 +142,38 @@ jobs:
           ')"; then
             unread "gh failed"
           fi
+          # The open issues of each of those accounts, one listing an account: asked for by state and by author,
+          # and for more than gh's default of 30. GitHub filters by author before the limit, so a listing holds up
+          # to 1,000 of that account's own issues, however many newer ones others opened. One listing that fails
+          # leaves the note, whichever account's it is: a list without that account's issues would look whole.
+          # So does one that prints nothing: gh prints [] for an account with no open issue, so an empty answer
+          # wasn't read, and jq would pass over it as if that account had none. The answers are kept as gh printed
+          # them, one after the other.
+          answers=""
+          while IFS= read -r login; do
+            if [[ -z "$login" ]]; then
+              continue
+            fi
+            if ! answer="$(gh issue list --repo "$REPOSITORY" --state open --author "$login" --limit 1000 \
+              --json number,title,labels,body,blockedBy,author)"; then
+              unread "gh failed"
+            fi
+            if [[ ! "$answer" =~ [^[:space:]] ]]; then
+              unread "GitHub's answer wasn't the JSON expected"
+            fi
+            answers+="$answer"$'\n'
+          done <<<"$writers"
+          # jq reads the answers on stdin, never as an argument: the bodies can be larger than one argument may
+          # be. Each answer must be a list before its issues join the others', so null or {} for one account
+          # fails as text that isn't JSON does; an account gh printed nothing for has left the note already. Each
+          # issue's own author is still checked against the accounts with write access: the listing's author filter
+          # isn't trusted for it. The issues of every account are then one list, sorted by number.
           # jq fails on an answer of any other shape. It writes one record a line: T, a line of the list as it
           # stands; P, a code span of the body, which may be a path; E, the end of an issue. blockedBy holds the
           # closed blockers too, so only the open ones are kept. A body's sections start at its level-2 headings,
           # "## " at the start of a line outside a fenced code block (between lines that start with three
           # backticks), and only those whose heading holds Files, files or Change give their spans, unless it has none.
-          if ! records="$(jq -r --arg issue "$ISSUE" --arg writers "$writers" '
+          if ! records="$(jq -rn --arg issue "$ISSUE" --arg writers "$writers" '
             def text: if type == "string" then . else error("not text") end;
             def number: if type == "number" then . else error("not a number") end;
             def line: text | gsub("[\\s\\p{Z}\\p{Cc}]+"; " ") | sub("^ "; "") | sub(" $"; "");
@@ -164,7 +190,7 @@ jobs:
                 | if .open then .kept += $spans else . end)
               | if .found then .kept else .all end
               | .[];
-            if type == "array" then . else error("not a list") end
+            [inputs | if type == "array" then .[] else error("not a list") end]
             | ($writers | split("\n") | map(select(length > 0))) as $trusted
             | map(select((.number | number | tostring) != $issue))
             | map(select(.author.login | if type == "string" then IN($trusted[]) else false end))
@@ -177,7 +203,7 @@ jobs:
               "T\t  - Blocked by: \($blockers)",
               (.body // "" | text | files | "P\t\(.)"),
               "E"
-          ' <<<"$issues")"; then
+          ' <<<"$answers")"; then
             unread "GitHub's answer wasn't the JSON expected"
           fi
           list=""

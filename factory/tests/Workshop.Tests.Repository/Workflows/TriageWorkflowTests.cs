@@ -85,7 +85,18 @@ public sealed partial class TriageWorkflowTests
 
 	// A stand-in gh that answers two calls, and fails any other. One is a listing of repository o/r's open issues, asked
 	// for explicitly and for more than gh's default of 30, from issues.json beside it. Like gh, it answers only the
-	// fields --json names, so a field the step doesn't ask for is one it doesn't get. The other is the listing of
+	// fields --json names, so a field the step doesn't ask for is one it doesn't get. Like gh too, with --author (or
+	// -A, or --author=) it keeps only the issues whose author.login is exactly that login, and with --limit (or -L, or
+	// --limit=) only the first that many of those, in the order of issues.json: without --author it keeps every
+	// author's, so strangers' issues fill the limit. Like gh again, it takes an empty author (--author "", -A "" or
+	// --author=) as no author, and keeps every author's issues, up to the limit. It still refuses a limit under 100.
+	// It appends one line to list-calls beside it for each `issue list` call, answered or not: the author, a tab and
+	// the limit, either empty when the call didn't give it, or gave it empty. With `fails` set to a login, the listing
+	// for that author fails; with `answers` set to one, it prints `answer` and a newline instead, so an `answer` of
+	// whitespace is an answer of nothing but whitespace; with `silent` set to one, it prints nothing for that author
+	// and succeeds; and with `strangers` set to one, the answer for that author also holds the issues of `reader`, who
+	// has no write access. None of those four applies to a call with no author or an empty one, and one that isn't set
+	// applies to no call. The other is the listing of
 	// o/r's collaborators, with at most a per_page query: any other path, one account's permission included, and any
 	// option but --paginate and --jq (or -q), in any order, is refused. The listing has two pages, each entry as
 	// GitHub answers it, with its role and all five permission flags: `owner` (admin), `reader` (read) and `triager`
@@ -99,6 +110,8 @@ public sealed partial class TriageWorkflowTests
 	// 403 before any page, `cut` a 500 after the first page was printed, `object` an answer that is no list, `bare` a
 	// first page whose entry for `owner` has no permissions, `nameless` one whose admin entry has no login, and
 	// `push-text` and `admin-text` one whose entry for `owner` has that one flag as the text "false", the other false.
+	// `readers` isn't an answer gone wrong: it's a whole listing of one page whose only entry is `reader`, so no account
+	// in it has write access.
 	private const string ListingGh = """
 		if [[ "${1:-}" == api ]]; then
 			# One line a call, whatever its arguments: a filter that spans lines adds none.
@@ -154,6 +167,10 @@ public sealed partial class TriageWorkflowTests
 				nameless) first="[$(entry owner admin true true true true true | jq -c 'del(.login)')]" ;;
 				push-text) first="[$(entry owner admin false true '"false"' true true)]" ;;
 				admin-text) first="[$(entry owner admin '"false"' true false true true)]" ;;
+				readers)
+					first="[$(entry reader read false false false false true)]"
+					second=""
+					;;
 			esac
 			jq -r "$filter" <<<"$first" || exit 1
 			if [[ "${collaborators:-}" == cut ]]; then
@@ -169,13 +186,25 @@ public sealed partial class TriageWorkflowTests
 		many=false
 		repository="${GH_REPO:-}"
 		fields=""
+		authored=false
+		author=""
+		limit=""
 		arguments=("$@")
 		for ((at = 0; at < ${#arguments[@]}; at++)); do
 			next="${arguments[at + 1]:-}"
 			case "${arguments[at]}" in
 				--state | -s) if [[ "$next" == open ]]; then open=true; fi ;;
 				--state=open | *state=open*) open=true ;;
-				--limit | -L) if [[ "$next" =~ ^[0-9]+$ ]] && ((next >= 100)); then many=true; fi ;;
+				--limit | -L) limit="$next" ;;
+				--limit=*) limit="${arguments[at]#--limit=}" ;;
+				--author | -A)
+					authored=true
+					author="$next"
+					;;
+				--author=*)
+					authored=true
+					author="${arguments[at]#--author=}"
+					;;
 				--paginate) many=true ;;
 				--repo | -R) repository="$next" ;;
 				--repo=*) repository="${arguments[at]#--repo=}" ;;
@@ -183,6 +212,16 @@ public sealed partial class TriageWorkflowTests
 				--json=*) fields="${arguments[at]#--json=}" ;;
 			esac
 		done
+		if [[ "${1:-} ${2:-}" == "issue list" ]]; then
+			printf '%s\t%s\n' "$author" "$limit" >>"$(dirname "$0")/list-calls"
+		fi
+		# gh takes an empty author as none, so no setting for one named account applies to such a call.
+		if [[ -z "$author" ]]; then authored=false; fi
+		if [[ "$limit" =~ ^[0-9]+$ ]]; then
+			if ((limit >= 100)); then many=true; fi
+		else
+			limit=""
+		fi
 		if [[ "$open" != true || "$many" != true || "${1:-} ${2:-}" != "issue list" ]]; then
 			echo "gh stand-in: refused '$*'" >&2
 			exit 1
@@ -191,8 +230,24 @@ public sealed partial class TriageWorkflowTests
 			echo "gh stand-in: refused '$*': not o/r's issues as JSON" >&2
 			exit 1
 		fi
-		jq --arg fields "$fields" '
+		also=""
+		if [[ "$authored" == true ]]; then
+			if [[ "$author" == "${fails:-}" ]]; then
+				echo "gh: Bad Gateway (HTTP 502)" >&2
+				exit 1
+			fi
+			if [[ "$author" == "${answers:-}" ]]; then
+				printf '%s\n' "${answer:-}"
+				exit 0
+			fi
+			if [[ "$author" == "${silent:-}" ]]; then exit 0; fi
+			if [[ "$author" == "${strangers:-}" ]]; then also=reader; fi
+		fi
+		jq --arg fields "$fields" --arg authored "$authored" --arg author "$author" --arg also "$also" \
+			--arg limit "$limit" '
 			($fields | split(",")) as $named
+			| map(select($authored != "true" or .author.login == $author or ($also != "" and .author.login == $also)))
+			| if $limit == "" then . else .[:($limit | tonumber)] end
 			| map(with_entries(select(.key as $key | $named | index($key) != null)))
 		' "$(dirname "$0")/issues.json"
 		""";
@@ -217,6 +272,40 @@ public sealed partial class TriageWorkflowTests
 
 	// The entry for `owner` has `admin` as the text "false", and `push` false.
 	private const string AdminTextCollaboratorsGh = "collaborators=admin-text\n" + ListingGh;
+
+	// The collaborators call succeeds, and its only entry is `reader`, who has read access.
+	private const string OnlyReadersGh = "collaborators=readers\n" + ListingGh;
+
+	// The listing of the issues by `owner`, the first account with write access, fails. Every other account's answers.
+	private const string FailingOwnerGh = "fails=owner\n" + ListingGh;
+
+	// The listing of the issues by `admin-only`, the last account with write access, fails.
+	private const string FailingAdminOnlyGh = "fails=admin-only\n" + ListingGh;
+
+	// The answer for `owner` isn't JSON.
+	private const string NotJsonOwnerGh = "answers=owner\nanswer='not json'\n" + ListingGh;
+
+	// The answer for `maintainer` is JSON's null, which jq adds to a list without an error.
+	private const string NullMaintainerGh = "answers=maintainer\nanswer=null\n" + ListingGh;
+
+	// The answer for `admin-only` is `{}`, which jq iterates without an error.
+	private const string ObjectAdminOnlyGh = "answers=admin-only\nanswer='{}'\n" + ListingGh;
+
+	// The listing for `owner`, the first account with write access, exits 0 and prints nothing, not even `[]`.
+	private const string SilentOwnerGh = "silent=owner\n" + ListingGh;
+
+	// The listing for `admin-only`, the last account with write access, exits 0 and prints nothing.
+	private const string SilentAdminOnlyGh = "silent=admin-only\n" + ListingGh;
+
+	// The listing for `owner` exits 0 and prints two spaces and a newline.
+	private const string SpacesOwnerGh = "answers=owner\nanswer='  '\n" + ListingGh;
+
+	// The listing for `admin-only` exits 0 and prints a space, a tab, a carriage return, a newline, a space and a
+	// newline: whitespace of every kind, on more than one line.
+	private const string WhitespaceAdminOnlyGh = "answers=admin-only\nanswer=$' \\t\\r\\n '\n" + ListingGh;
+
+	// The answer for `owner` also holds the issue of `reader`, #12 in OpenIssues, as if GitHub's filter let it through.
+	private const string StrangersIssueGh = "strangers=owner\n" + ListingGh;
 
 	[Fact]
 	public void Workflow_Trigger_IsOnlyAnOpenedIssue()
@@ -559,6 +648,190 @@ public sealed partial class TriageWorkflowTests
 		run.ExitCode.Should().Be(0, run.Output);
 	}
 
+	// The bug: the step took the newest 1,000 open issues of every author and only then dropped the strangers', so
+	// 1,000 newer issues from strangers pushed every trusted one out. Both of `owner`'s are past the first 1,000 here.
+	[Fact]
+	public async Task Workflow_OpenIssuesStepWithMoreThan1000NewerIssuesFromStrangers_StillListsTheTrustedAuthorsIssues()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+		string[] strangers = [.. Strangers(1001, 2001)];
+		string issues = Listing([NewIssue, .. strangers, OwnersSecond, OwnersFirst]);
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh, issues);
+
+		// Assert
+		strangers.Should().HaveCountGreaterThan(1000);
+		run.OpenIssues.Should().Be(
+			"# Open issues\n\n"
+			+ "- #101 Edit the skill\n"
+			+ "  - Labels: enhancement, workshop\n"
+			+ "  - Blocked by: #9\n"
+			+ "  - Files: `.claude/skills/workshop/SKILL.md`\n"
+			+ "- #201 Another change\n"
+			+ "  - Labels: none\n"
+			+ "  - Blocked by: none\n"
+			+ "  - Files: none\n",
+			run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	// One listing for each account with write access, and none that an issue by anyone else could fill: never one
+	// without an author, and never one for `reader`, `triager` or `named-admin`.
+	[Fact]
+	public async Task Workflow_OpenIssuesStep_AsksForIssuesOnceByEachAccountWithWriteAccessAndNoOther()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh);
+
+		// Assert
+		run.Listings.Should().BeEquivalentTo(
+			[
+				new Listed("owner", "1000"),
+				new Listed("maintainer", "1000"),
+				new Listed("writer", "1000"),
+				new Listed("admin-only", "1000"),
+			],
+			run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	// No list is written from a part of the answers: `owner` and `writer` have issues in OpenIssues, and nothing of
+	// them is left when another account's listing, or their own, fails or isn't a list.
+	[Theory]
+	[InlineData(FailingOwnerGh, "gh failed")]
+	[InlineData(FailingAdminOnlyGh, "gh failed")]
+	[InlineData(NotJsonOwnerGh, "GitHub's answer wasn't the JSON expected")]
+	[InlineData(NullMaintainerGh, "GitHub's answer wasn't the JSON expected")]
+	[InlineData(ObjectAdminOnlyGh, "GitHub's answer wasn't the JSON expected")]
+	public async Task Workflow_OpenIssuesStepWhenOneAuthorsListingFails_WritesOnlyTheNoteAndSucceeds(
+		string gh,
+		string reason)
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+
+		// Act
+		StepRun run = await RunStepAsync(script, gh);
+
+		// Assert
+		run.OpenIssues.Should().Be(
+			$"# Open issues\n\nThe open issues couldn't be read: {reason}. Triage went on without them.\n",
+			run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	// With no account to ask for, the step asks for nothing: never a listing with an empty author.
+	[Fact]
+	public async Task Workflow_OpenIssuesStepWhenNoAccountHasWriteAccess_AsksForNoIssues()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+
+		// Act
+		StepRun run = await RunStepAsync(script, OnlyReadersGh);
+
+		// Assert
+		run.Listings.Should().BeEmpty(run.Output);
+		run.OpenIssues.Should().Be("# Open issues\n\nNo other issue is open.\n", run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	// gh prints `[]` for an account with no open issue, so an answer of nothing, or of nothing but whitespace, wasn't
+	// read: `owner` and `writer` have issues in OpenIssues, and nothing of them is left when one account's listing
+	// prints nothing, or only spaces, tabs and line breaks.
+	[Theory]
+	[InlineData(SilentOwnerGh)]
+	[InlineData(SilentAdminOnlyGh)]
+	[InlineData(SpacesOwnerGh)]
+	[InlineData(WhitespaceAdminOnlyGh)]
+	public async Task Workflow_OpenIssuesStepWhenOneAuthorsListingPrintsNothing_WritesOnlyTheNoteAndSucceeds(string gh)
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+
+		// Act
+		StepRun run = await RunStepAsync(script, gh);
+
+		// Assert
+		run.OpenIssues.Should().Be(
+			"# Open issues\n\nThe open issues couldn't be read: GitHub's answer wasn't the JSON expected. "
+			+ "Triage went on without them.\n",
+			run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	[Fact]
+	public async Task Workflow_OpenIssuesStepWithSeveralTrustedAuthors_ListsTheirIssuesTogetherByNumber()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+		string issues = Listing([Issue(30, "owner"), Issue(20, "writer")]);
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh, issues);
+
+		// Assert
+		run.OpenIssues.Should().Be(
+			"# Open issues\n\n"
+			+ "- #20 Change a file\n  - Labels: none\n  - Blocked by: none\n  - Files: none\n"
+			+ "- #30 Change a file\n  - Labels: none\n  - Blocked by: none\n  - Files: none\n",
+			run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	// The step still checks each issue's own author: what GitHub answers for a trusted account isn't trusted for it.
+	[Fact]
+	public async Task Workflow_OpenIssuesStepWhenAnAuthorsListingHoldsAStrangersIssue_LeavesItOut()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+
+		// Act
+		StepRun run = await RunStepAsync(script, StrangersIssueGh);
+
+		// Assert
+		run.OpenIssues.Should().Be(
+			"# Open issues\n\n"
+			+ "- #10 Edit the skill\n"
+			+ "  - Labels: enhancement, workshop\n"
+			+ "  - Blocked by: #9\n"
+			+ "  - Files: `.claude/skills/workshop/SKILL.md`\n"
+			+ "- #11 First Second\n"
+			+ "  - Labels: none\n"
+			+ "  - Blocked by: none\n"
+			+ "  - Files: none\n",
+			run.Output);
+		run.ExitCode.Should().Be(0, run.Output);
+	}
+
+	// Linux starts no command with one argument of 131,072 bytes or more, and the answer for `owner` alone is larger.
+	[Fact]
+	public async Task Workflow_OpenIssuesStepWithLargeBodies_ListsEveryTrustedAuthorsIssues()
+	{
+		// Arrange
+		string script = StepScript(Step(Job(Workflow(), "triage"), "open-issues"));
+		string body = new('a', 70_000);
+		string issues = Listing([Issue(40, "owner", body), Issue(30, "owner", body), Issue(20, "writer", body)]);
+
+		// Act
+		StepRun run = await RunStepAsync(script, ListingGh, issues);
+
+		// Assert
+		string output = run.Output[..Math.Min(run.Output.Length, 2000)];
+		run.OpenIssues.Should().Be(
+			"# Open issues\n\n"
+			+ "- #20 Change a file\n  - Labels: none\n  - Blocked by: none\n  - Files: none\n"
+			+ "- #30 Change a file\n  - Labels: none\n  - Blocked by: none\n  - Files: none\n"
+			+ "- #40 Change a file\n  - Labels: none\n  - Blocked by: none\n  - Files: none\n",
+			output);
+		run.ExitCode.Should().Be(0, output);
+	}
+
 	// Write access is the entry's own flags, push or admin, for that exact account: `maintainer` has push without the
 	// write role's name, `admin-only` has admin without push, and `triager` and `reader` are collaborators without
 	// either, as is `named-admin`, whose role's name and maintain flag say otherwise. The rest are no collaborators,
@@ -784,8 +1057,13 @@ public sealed partial class TriageWorkflowTests
 		+ "one stays.")]
 	[InlineData(
 		"factory/docs/workshop.md",
-		"the step reads the repository's collaborators in one paginated call, however many authors there are, and "
-		+ "lists only the issues of those with `admin` or `write` permission.")]
+		"the step reads the repository's collaborators in one paginated call, then lists the open issues of each account "
+		+ "with `admin` or `write` permission on its own, so an issue by anyone else never counts toward a listing's "
+		+ "limit.")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"When the collaborators or any one account's open issues can't be read, the file says so, triage goes on, and "
+		+ "the proposal says it checked no other open issue.")]
 	public void Docs_TriageWorkflow_SayWhatItDoesAndWhatItNeeds(string file, string phrase)
 	{
 		// Arrange
@@ -880,8 +1158,18 @@ public sealed partial class TriageWorkflowTests
 	private static string StepScript(string step) =>
 		string.Join('\n', Lines(RunScript(step)).Skip(1).Select(line => line.Length > 10 ? line[10..] : ""));
 
-	// ApiCalls is how many `gh api` calls the stand-in recorded, which only ListingGh does.
-	private sealed record StepRun(int ExitCode, string Output, string? OpenIssues, int ApiCalls);
+	// ApiCalls is how many `gh api` calls the stand-in recorded, and Listings its `gh issue list` calls in the order
+	// they were made, which only ListingGh records.
+	private sealed record StepRun(
+		int ExitCode,
+		string Output,
+		string? OpenIssues,
+		int ApiCalls,
+		IReadOnlyList<Listed> Listings);
+
+	// One `gh issue list` call the stand-in recorded: the login after --author and the number after --limit, each
+	// empty when the call didn't give it.
+	private sealed record Listed(string Author, string Limit);
 
 	// The files the section tests' bodies name, each a file of the scratch checkout, so none is dropped for missing.
 	private static readonly string[] SectionFiles = ["a.md", "b.cs", "c.md", "d.md", "e.md"];
@@ -898,6 +1186,18 @@ public sealed partial class TriageWorkflowTests
 				"author": { "id": "U1", "is_bot": false, "login": "{{login}}", "name": "Author" }
 			}
 		]
+		""";
+
+	// An open issue <number> by <login> with <body>, no labels and no blockers, as `gh issue list` answers it.
+	private static string Issue(int number, string login, string body = "") => $$"""
+		{
+			"number": {{number}},
+			"title": "Change a file",
+			"labels": [],
+			"body": "{{JsonEncodedText.Encode(body).Value}}",
+			"blockedBy": { "nodes": [], "totalCount": 0 },
+			"author": { "id": "U{{number}}", "is_bot": false, "login": "{{login}}", "name": "Author" }
+		}
 		""";
 
 	// The new issue, #50, by an account no other issue has, and no collaborator: the step leaves the new issue out by
@@ -978,7 +1278,8 @@ public sealed partial class TriageWorkflowTests
 	// Runs a step's script as Actions does (bash --noprofile --norc -eo pipefail), in a scratch checkout that holds one
 	// file and one folder, plus <files> at its root, with a file beside the checkout and <gh> as the gh first on PATH,
 	// listing <issues> (OpenIssues when none). It reports the exit code, what the script printed, the
-	// open-issues.md it left at the checkout's root, if any, and how many `gh api` calls the stand-in recorded.
+	// open-issues.md it left at the checkout's root, if any, how many `gh api` calls the stand-in recorded, and each
+	// `gh issue list` call it recorded, with its author and limit.
 	private static async Task<StepRun> RunStepAsync(
 		string script,
 		string gh,
@@ -1048,7 +1349,13 @@ public sealed partial class TriageWorkflowTests
 			string? openIssues = File.Exists(written) ? await File.ReadAllTextAsync(written, cancellationToken) : null;
 			string recorded = Path.Combine(bin, "api-calls");
 			int apiCalls = File.Exists(recorded) ? (await File.ReadAllLinesAsync(recorded, cancellationToken)).Length : 0;
-			return new StepRun(process.ExitCode, output, openIssues, apiCalls);
+			string listed = Path.Combine(bin, "list-calls");
+			Listed[] listings = File.Exists(listed)
+				? [.. (await File.ReadAllLinesAsync(listed, cancellationToken))
+					.Select(line => line.Split('\t'))
+					.Select(parts => new Listed(parts[0], parts.Length > 1 ? parts[1] : ""))]
+				: [];
+			return new StepRun(process.ExitCode, output, openIssues, apiCalls, listings);
 		}
 		finally
 		{
