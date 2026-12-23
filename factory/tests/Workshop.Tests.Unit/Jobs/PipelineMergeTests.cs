@@ -726,7 +726,8 @@ public sealed class PipelineMergeTests : IDisposable
 		// Arrange
 		AtApprove();
 		Green();
-		Assert.SkipWhen(code == "Job.LockDenied" && !DenyLock(), LockStaysOpen);
+		bool denied = scenario == "a job.lock that can't be opened for lack of permission";
+		Assert.SkipWhen(denied && !DenyLock(), LockStaysOpen);
 		string jobPath = Path.Combine(_jobs.For(42).Path, "job.json");
 		Pipeline pipeline = new(
 			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), costs: _costs,
@@ -734,11 +735,11 @@ public sealed class PipelineMergeTests : IDisposable
 		FileStream? held = null;
 		_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(async call =>
 		{
-			if (code == "Job.Busy")
+			if (scenario == "a job.lock that never frees")
 			{
 				held = HoldLock();
 			}
-			else if (code == "JobFile.Unreadable")
+			else if (scenario == "a job.json that turns unreadable during the squash-merge")
 			{
 				await File.WriteAllTextAsync(jobPath, "not a job", call.Arg<CancellationToken>());
 			}
@@ -755,7 +756,6 @@ public sealed class PipelineMergeTests : IDisposable
 		}
 
 		// Assert
-		scenario.Should().NotBeEmpty();
 		merged.ErrorCode.Should().Be(code);
 		merged.Value.Should().BeNull();
 		merged.Message.Should().Contain("PR #7 is merged").And.Contain("job.json wasn't updated")

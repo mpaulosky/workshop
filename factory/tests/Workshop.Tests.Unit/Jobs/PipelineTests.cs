@@ -2677,23 +2677,22 @@ public sealed class PipelineTests : IDisposable
 	{
 		// Arrange
 		Waiting(JobStage.Build);
-		if (code != "Job.NotStopped")
+		if (scenario != "a job that isn't stopped")
 		{
 			await StopAsync(resume: false);
 		}
 
 		byte[] asked = Ask(42);
 		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
-		await using FileStream? held = code == "Job.Busy" ? HoldLock() : null;
+		await using FileStream? held = scenario == "a job.lock that never frees" ? HoldLock() : null;
 		Pipeline pipeline = new(
 			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), delay: (_, _) => Task.CompletedTask);
 
 		// Act
 		Outcome<Job> resumed = await pipeline.ResumeAsync(
-			42, code == "Job.NoteRequired" ? "  " : "go on", TestContext.Current.CancellationToken);
+			42, scenario == "a blank note" ? "  " : "go on", TestContext.Current.CancellationToken);
 
 		// Assert
-		scenario.Should().NotBeEmpty();
 		resumed.ErrorCode.Should().Be(code);
 		resumed.Value.Should().BeNull();
 		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(asked);
