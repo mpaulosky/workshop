@@ -2,9 +2,9 @@
 # Puts the person's own Claude Code controls from this checkout into ~/.claude, so every machine and every project
 # reads one versioned copy:
 #
-#   - copies personal/CLAUDE.md and personal/hooks/question-pane.sh into ~/.claude, keeping a different file already
-#     there as <name>.bak-<time>. Copies, never links: a sandboxed command can write this checkout, and the hook runs
-#     outside the sandbox, so a change here reaches ~/.claude only when the person runs this again;
+#   - copies personal/CLAUDE.md into ~/.claude, keeping a different file already there as <name>.bak-<time>. Copies,
+#     never links: a sandboxed command can write this checkout, so a change here reaches ~/.claude only when the person
+#     runs this again;
 #   - merges personal/settings.json into ~/.claude/settings.json: objects merge, lists gain the entries they lack, and
 #     a value set on both sides keeps the machine's own, so this machine's paths, endpoints and grants stay as they are.
 #     The shared settings grant nothing in the sandbox: each machine's grants are its person's own call;
@@ -52,7 +52,6 @@ put() {
 }
 
 put "$claude_dir/CLAUDE.md" "$root/personal/CLAUDE.md" 644
-put "$claude_dir/hooks/question-pane.sh" "$root/personal/hooks/question-pane.sh" 755
 
 # The machine's settings with the fragment's filled in; the machine's own value wins where both set one.
 settings="$claude_dir/settings.json"

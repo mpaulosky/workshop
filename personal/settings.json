@@ -5,28 +5,6 @@
 		"MSBUILDDISABLENODEREUSE": "1",
 		"DOTNET_CLI_USE_MSBUILD_SERVER": "0"
 	},
-	"hooks": {
-		"Stop": [
-			{
-				"hooks": [
-					{
-						"type": "command",
-						"command": "\"$HOME/.claude/hooks/question-pane.sh\""
-					}
-				]
-			}
-		],
-		"UserPromptSubmit": [
-			{
-				"hooks": [
-					{
-						"type": "command",
-						"command": "\"$HOME/.claude/hooks/question-pane.sh\""
-					}
-				]
-			}
-		]
-	},
 	"autoMode": {
 		"environment": [
 			"$defaults",
