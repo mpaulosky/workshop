@@ -10,6 +10,7 @@
 using System.Text.Json;
 
 using Workshop.Costs;
+using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Costs;
 
@@ -181,6 +182,96 @@ public sealed class JobCostsTests : IDisposable
 		File.Exists(CostPath).Should().BeFalse();
 	}
 
+	[Theory]
+	[InlineData("session-1", "session-2")]
+	[InlineData("session-2", "session-1")]
+	public async Task WriteAsync_RunLinkedFromAnotherSessionsFolder_CountsItOnce(string original, string linking)
+	{
+		// Arrange
+		string transcript = Run("a1", "#42 builder round 1", original);
+		await File.WriteAllTextAsync(
+			transcript, Reply("claude-opus-5-5", 1_000_000, 0), TestContext.Current.CancellationToken);
+		LinkRun(Path.GetDirectoryName(transcript)!, linking);
+		AgentRunCost run = new("workshop-builder", "#42 builder round 1", 1_000_000, 0, 4m);
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.Value!.Runs.Should().Equal(run);
+		written.Value.TotalUsd.Should().Be(4m);
+		JobCost saved = new JobFolders(_root.Path).For(42).ReadCost().Value!;
+		saved.Runs.Should().Equal(run);
+		saved.TotalUsd.Should().Be(4m);
+	}
+
+	[Fact]
+	public async Task WriteAsync_RunWhoseOnlyCopyIsALink_StillCountsIt()
+	{
+		// Arrange
+		using TempDirectory elsewhere = new();
+		await File.WriteAllTextAsync(
+			Path.Combine(elsewhere.Path, "agent-a1.meta.json"),
+			"""{"agentType":"workshop-builder","description":"#42 builder round 1"}""",
+			TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			Path.Combine(elsewhere.Path, "agent-a1.jsonl"),
+			Reply("claude-opus-5-5", 1_000_000, 0),
+			TestContext.Current.CancellationToken);
+		LinkRun(elsewhere.Path, "session-1");
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.Value!.Runs.Should().ContainSingle().Which.Usd.Should().Be(4m);
+		written.Value.TotalUsd.Should().Be(4m);
+	}
+
+	[Fact]
+	public async Task WriteAsync_DifferentAgentIdsWithTheSameDescription_CountsEach()
+	{
+		// Arrange
+		string reply = Reply("claude-opus-5-5", 1_000_000, 0);
+		await File.WriteAllTextAsync(
+			Run("a1", "#42 builder round 1"), reply, TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			Run("a2", "#42 builder round 1", "session-2"), reply, TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.Value!.Runs.Select(run => run.Usd).Should().Equal(4m, 4m);
+		written.Value.TotalUsd.Should().Be(8m);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task WriteAsync_FirstCopyHasNoTranscript_CountsTheCopyThatHasOne(bool danglingLink)
+	{
+		// Arrange
+		string missing = Run("a1", "#42 builder round 1");
+		if (danglingLink)
+		{
+			File.CreateSymbolicLink(missing, Path.Combine(_root.Path, "gone.jsonl"));
+		}
+
+		await File.WriteAllTextAsync(
+			Run("a1", "#42 builder round 1", "session-2"),
+			Reply("claude-opus-5-5", 1_000_000, 0),
+			TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().BeNull(written.Message);
+		written.Value!.Runs.Should().ContainSingle().Which.Usd.Should().Be(4m);
+		written.Value.TotalUsd.Should().Be(4m);
+	}
+
 	private static bool CanRead(string path)
 	{
 		try
@@ -194,14 +285,25 @@ public sealed class JobCostsTests : IDisposable
 		}
 	}
 
-	private string Run(string agentId, string description)
+	private string Run(string agentId, string description, string session = "session-1")
 	{
-		string folder = Path.Combine(_projects.Path, "session-1", "subagents");
+		string folder = Path.Combine(_projects.Path, session, "subagents");
 		Directory.CreateDirectory(folder);
 		File.WriteAllText(
 			Path.Combine(folder, $"agent-{agentId}.meta.json"),
 			$$"""{"agentType":"workshop-builder","description":"{{description}}","toolUseId":"toolu_1"}""");
 		return Path.Combine(folder, $"agent-{agentId}.jsonl");
+	}
+
+	// Links agent a1's transcript and meta file, which are in the folder from, into a session's folder.
+	private void LinkRun(string from, string session)
+	{
+		string folder = Path.Combine(_projects.Path, session, "subagents");
+		Directory.CreateDirectory(folder);
+		foreach (string name in new[] { "agent-a1.meta.json", "agent-a1.jsonl" })
+		{
+			File.CreateSymbolicLink(Path.Combine(folder, name), Path.Combine(from, name));
+		}
 	}
 
 	private static string Reply(string model, long input, long output)
