@@ -22,6 +22,7 @@ factory/checks.sh
 factory/release-docs-only.sh
 factory/install-chromium.sh
 factory/labels.tsv
+factory/prices.json
 .github/workflows/release.yml
 .github/workflows/backfill-blog-posts.yml
 .github/workflows/codeql.yml

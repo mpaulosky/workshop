@@ -130,7 +130,9 @@ public static class DashboardPage
 		.chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 		.chip { font: 0.65rem var(--mono); padding: 0.1rem 0.35rem; border-radius: 4px; border: 1px solid currentColor; }
 		.chip.good { color: var(--good); } .chip.warn { color: var(--warn); } .chip.stop { color: var(--stop); }
-		.meta { display: flex; gap: 0.6rem; margin-top: 0.5rem; font: 0.68rem var(--mono); color: var(--muted); }
+		.incomplete { color: var(--warn); }
+		.meta { display: flex; flex-wrap: wrap; gap: 0.1rem 0.6rem; margin-top: 0.5rem; font: 0.68rem var(--mono);
+		  color: var(--muted); }
 		.drawer { display: none; } .drawer:target { display: block; }
 		.scrim { position: fixed; inset: 0; background: rgb(5 6 10 / 0.55); }
 		.panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(920px, 100vw); overflow-y: auto;
@@ -142,7 +144,7 @@ public static class DashboardPage
 		.panel h4 { font-size: 0.8rem; color: var(--muted); margin: 1.25rem 0 0.5rem; }
 		ol.history { margin: 0; padding-left: 1.2rem; font: 0.75rem var(--mono); }
 		ol.history .note { color: var(--muted); }
-		ul.risks { margin: 0; padding-left: 1.2rem; font-size: 0.85rem; }
+		ul.risks, ul.unpriced { margin: 0; padding-left: 1.2rem; font-size: 0.85rem; overflow-wrap: anywhere; }
 		details { border: 1px solid var(--line); border-radius: 8px; margin: 0.5rem 0; background: var(--card); }
 		summary { cursor: pointer; padding: 0.4rem 0.75rem; font: 0.8rem var(--mono); }
 		pre { margin: 0; padding: 0.75rem; border-top: 1px solid var(--line); white-space: pre-wrap;
@@ -230,17 +232,20 @@ public static class DashboardPage
 
 	private static void AppendTotals(StringBuilder html, IReadOnlyList<DashboardJob> jobs)
 	{
-		decimal[] mergedCosts =
+		JobCost[] costs = [.. jobs.Select(job => job.Cost).OfType<JobCost>()];
+		JobCost[] mergedCosts =
 		[
-			.. jobs.Where(job => job.Job.Stage == JobStage.Merged && job.Cost is not null).Select(job => job.Cost!.TotalUsd),
+			.. jobs.Where(job => job.Job.Stage == JobStage.Merged).Select(job => job.Cost).OfType<JobCost>(),
 		];
 		int waiting = jobs.Count(job => job.Job.Stage is JobStage.Escalated or JobStage.NeedsInfo);
-		string average = mergedCosts.Length == 0 ? None : Usd(mergedCosts.Average());
+		string average = mergedCosts.Length == 0
+			? None
+			: Marked(mergedCosts.Average(cost => cost.TotalUsd), mergedCosts.Any(IsIncomplete));
 		html.Append("<dl class=\"totals\">\n");
 		Total(html, "jobs", "Jobs", Count(jobs.Count));
 		Total(html, "merged", "Merged", Count(jobs.Count(job => job.Job.Stage == JobStage.Merged)));
 		Total(html, "waiting", "Waiting on a person", Count(waiting));
-		Total(html, "cost", "Total cost", Usd(jobs.Sum(job => job.Cost?.TotalUsd ?? 0)));
+		Total(html, "cost", "Total cost", Marked(costs.Sum(cost => cost.TotalUsd), costs.Any(IsIncomplete)));
 		Total(html, "average", "Average per merged job", average);
 		html.Append("</dl>\n");
 	}
@@ -516,6 +521,17 @@ public static class DashboardPage
 			html.Append("</ul>\n");
 		}
 
+		if (IsIncomplete(dashboardJob.Cost))
+		{
+			html.Append("<h4>Models with no price, counted as $0</h4>\n<ul class=\"unpriced\">\n");
+			foreach (string model in dashboardJob.Cost!.Unpriced)
+			{
+				html.Append(CultureInfo.InvariantCulture, $"<li>{Encode(model)}</li>\n");
+			}
+
+			html.Append("</ul>\n");
+		}
+
 		html.Append("<h4>History</h4>\n");
 		if (job.History.Count == 0)
 		{
@@ -564,37 +580,46 @@ public static class DashboardPage
 		};
 	}
 
-	// One series, so one hue and no legend: each bar is labelled with its role and value.
+	// One series, so one hue and no legend: each bar is labelled with its role and value. A job's cost names the models
+	// it couldn't price but not whose runs they were, so every role that ran in an incomplete job is marked.
 	private static void AppendRoles(StringBuilder html, IReadOnlyList<DashboardJob> jobs)
 	{
 		html.Append("<section class=\"costs\">\n<h2>Cost by agent role</h2>\n");
-		(string Role, decimal Usd)[] roles =
+		(string Role, decimal Usd, bool Incomplete)[] roles =
 		[
-			.. jobs.Where(job => job.Cost is not null).SelectMany(job => job.Cost!.Runs)
-				.GroupBy(run => run.Agent.StartsWith(AgentPrefix, StringComparison.Ordinal) ? run.Agent[AgentPrefix.Length..] : run.Agent)
-				.Select(group => (group.Key, group.Sum(run => run.Usd)))
-				.OrderByDescending(role => role.Item2)
-				.ThenBy(role => role.Key, StringComparer.Ordinal),
+			.. jobs.Select(job => job.Cost).OfType<JobCost>()
+				.SelectMany(cost => cost.Runs, (cost, run) => (Role: RoleOf(run), run.Usd, Incomplete: IsIncomplete(cost)))
+				.GroupBy(run => run.Role)
+				.Select(group =>
+					(Role: group.Key, Usd: group.Sum(run => run.Usd), Incomplete: group.Any(run => run.Incomplete)))
+				.OrderByDescending(role => role.Usd)
+				.ThenBy(role => role.Role, StringComparer.Ordinal),
 		];
 		decimal largest = roles.Length == 0 ? 0 : roles[0].Usd;
-		if (largest <= 0)
+		if (largest <= 0 && !roles.Any(role => role.Incomplete))
 		{
 			html.Append("<p class=\"muted\">No costs yet. <code>cost.cs &lt;issue&gt;</code> writes a job's.</p>\n</section>\n");
 			return;
 		}
 
 		html.Append("<div class=\"bars\">\n");
-		foreach ((string role, decimal usd) in roles)
+		foreach ((string role, decimal usd, bool incomplete) in roles)
 		{
 			string name = Encode(role);
-			string width = (100m * usd / largest).ToString("0.0", CultureInfo.InvariantCulture);
-			html.Append(CultureInfo.InvariantCulture, $"""
-				<span>{name}</span><div class="track"><div class="bar" data-role="{name}" style="width: {width}%" title="{name}: {Usd(usd)}"></div></div><span>{Usd(usd)}</span>
-
-				""");
+			string mark = incomplete ? " incomplete" : string.Empty;
+			string width = (largest <= 0 ? 0 : 100m * usd / largest).ToString("0.0", CultureInfo.InvariantCulture);
+			html.Append(CultureInfo.InvariantCulture, $"<span>{name}</span><div class=\"track\">")
+				.Append(CultureInfo.InvariantCulture, $"<div class=\"bar\" data-role=\"{name}\" style=\"width: {width}%\"")
+				.Append(CultureInfo.InvariantCulture, $" title=\"{name}: {Usd(usd)}{mark}\"></div></div>")
+				.Append(CultureInfo.InvariantCulture, $"<span>{Marked(usd, incomplete)}</span>\n");
 		}
 
 		html.Append("</div>\n</section>\n");
+	}
+
+	private static string RoleOf(AgentRunCost run)
+	{
+		return run.Agent.StartsWith(AgentPrefix, StringComparison.Ordinal) ? run.Agent[AgentPrefix.Length..] : run.Agent;
 	}
 
 	private static string Number(Job job)
@@ -628,7 +653,20 @@ public static class DashboardPage
 
 	private static string Cost(DashboardJob job)
 	{
-		return job.Cost is null ? None : Usd(job.Cost.TotalUsd);
+		return job.Cost is null ? None : Marked(job.Cost.TotalUsd, IsIncomplete(job.Cost));
+	}
+
+	// A model with no price counted as $0, so the cost is only a part of what the job spent. A cost.json from before the
+	// list was written has none, whatever its type says, and reads as complete.
+	private static bool IsIncomplete(JobCost? cost)
+	{
+		return cost?.Unpriced is { Count: > 0 };
+	}
+
+	// An amount as HTML, with a word after it when it's incomplete, so the mark isn't only a colour.
+	private static string Marked(decimal amount, bool incomplete)
+	{
+		return incomplete ? $"{Usd(amount)} <span class=\"incomplete\">incomplete</span>" : Usd(amount);
 	}
 
 	// From the first move to now, or to the last move once the job is finished.

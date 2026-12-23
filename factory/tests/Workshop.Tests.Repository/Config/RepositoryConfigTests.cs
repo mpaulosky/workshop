@@ -11,7 +11,6 @@ using System.Diagnostics;
 using System.Text.Json;
 
 using Workshop.Config;
-using Workshop.Costs;
 using Workshop.Gates;
 
 namespace Workshop.Tests.Repository.Config;
@@ -155,6 +154,23 @@ public sealed class RepositoryConfigTests
 		project.GetProperty("number").GetInt32().Should().Be(8);
 	}
 
+	// The prices are the Workshop's, in factory/prices.json, which a reapply brings. A section here would be ignored.
+	[Theory]
+	[InlineData("factory/config.json")]
+	[InlineData("seed/factory/config.json")]
+	public void Read_TheRepositorysAndTheSeedsConfig_HoldNoPrices(string file)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), file);
+
+		// Act
+		using JsonDocument config = JsonDocument.Parse(File.ReadAllText(path));
+
+		// Assert
+		config.RootElement.EnumerateObject().Select(property => property.Name).Should().Contain("concurrency")
+			.And.NotContain("prices");
+	}
+
 	// factory/docs/workshop.md records this number as a decision, and the /workshop skill's steps are written for it.
 	[Fact]
 	public void Load_TheRepositorysConfig_AllowsFourJobsAtOnce()
@@ -235,19 +251,5 @@ public sealed class RepositoryConfigTests
 		// Assert
 		rows.Should().ContainSingle()
 			.Which.Should().Equal("needs-triage", "d4c5f9", "Maintainer needs to evaluate this issue");
-	}
-
-	[Fact]
-	public void Load_TheRepositorysConfig_HasAPriceForEveryModelTheAgentsUse()
-	{
-		// Arrange
-		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
-
-		// Act
-		PriceList prices = PriceList.Load(path).Value!;
-
-		// Assert
-		string[] models = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
-		models.Should().AllSatisfy(model => prices.CostOf(new TokenUsage(model, 1, 1, 1, 1, 1)).Should().BePositive());
 	}
 }

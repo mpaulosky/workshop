@@ -325,6 +325,15 @@ github.ref == 'refs/heads/main' && needs.release.result == 'success' && github.e
 
 # --- The blog post --------------------------------------------------------------------------------------------------
 
+python3 - "$release" "$source_dir/.github/workflows/backfill-blog-posts.yml" >"$work/models.txt" <<'PY'
+import sys, yaml
+for workflow in sys.argv[1:]:
+    print(yaml.safe_load(open(workflow))["env"]["ANTHROPIC_MODEL"])
+PY
+sed -n 's/^.*const string DefaultModel = "\(.*\)";$/\1/p' "$source_dir/.github/scripts/ReleasePost.cs" >>"$work/models.txt"
+equals "the release post, its backfill and the default model run on claude-sonnet-5-6" \
+	$'claude-sonnet-5-6\nclaude-sonnet-5-6\nclaude-sonnet-5-6' "$(cat "$work/models.txt")"
+
 if post_output="$(cd "$source_dir/tests" && dotnet run --file release_post.test.cs 2>&1)"; then
 	pass
 else

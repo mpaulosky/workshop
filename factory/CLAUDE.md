@@ -476,7 +476,9 @@
   reflection-based JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.
 - `cost.cs` prices the transcripts of the agent runs `/workshop` named `#<issue> <role>`, found under Claude Code's
   `projects/<repo path with every non-alphanumeric as ->/*/subagents/` (in `CLAUDE_CONFIG_DIR`, or `~/.claude`), with
-  `prices` in `factory/config.json`. A model with no price counts as $0 and is listed as `UNPRICED`; add it there.
+  `factory/prices.json` (`PriceList.ForRepository`, which a merge uses too). The Workshop owns that file, so a reapply
+  brings its prices, and a `prices` section left in a `factory/config.json` is ignored. A model with no price counts as
+  $0 and is listed as `UNPRICED`; add it there, in the Workshop's own repository.
   `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
   of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
   `isSidechain`, so no agent run is counted twice.
@@ -518,7 +520,10 @@
   the repository in `X-Workshop-Repository`. With `--open`, a port this repository's dashboard already serves isn't an
   error, and its page is opened only if no tab has loaded it in the last 90 seconds; a port another repository's board
   or any other program holds fails, naming the holder, so give each repository that runs the Workshop its own port.
-  A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. An escalated job's
+  A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. A cost
+  whose `unpriced` names a model is marked `incomplete` on the card and in the panel, which lists those models, and so
+  is every total it's part of: the total cost, the average when the job merged, and each role that ran in the job, since
+  `unpriced` is known only per job. An escalated job's
   card counts the `risks` in its `approval.json`, and its panel lists them. Each Stage shows its own chips, and a card
   only its current Stage's (`DashboardJobs`), so moving on clears the last Stage's: an escalated job, or one waiting on
   its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost that can't be
