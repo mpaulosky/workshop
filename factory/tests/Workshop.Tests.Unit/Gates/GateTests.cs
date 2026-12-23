@@ -67,7 +67,7 @@ public sealed class GateTests : IDisposable
 		Git("config", new CommandResult(1, string.Empty, string.Empty));
 		Git("rev-parse", new CommandResult(0, GitCommonDir + "\n", string.Empty));
 		// The worktree is on the job's own branch, which a push asks for.
-		Git("symbolic-ref", new CommandResult(0, "feature/42-x\n", string.Empty));
+		Branch(new CommandResult(0, "refs/heads/feature/42-x\n", string.Empty));
 		// The tightening check's read of a file's text at a commit fails unless a test answers it.
 		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("cat-file")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(128, string.Empty, "fatal: invalid object name\n"));
@@ -1653,7 +1653,7 @@ public sealed class GateTests : IDisposable
 	public async Task GateJobAsync_PushAfterAPass_PushesTheBranchToOriginWithoutTheHook(string branch)
 	{
 		// Arrange
-		Git("symbolic-ref", new CommandResult(0, branch + "\n", string.Empty));
+		Branch(new CommandResult(0, $"refs/heads/{branch}\n", string.Empty));
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
@@ -1667,8 +1667,8 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args =>
 				args.SequenceEqual(new[]
 				{
-					"-C", Worktree, "-c", $"core.hooksPath={Path.Combine(GitCommonDir, "hooks")}", "push", "--no-verify",
-					"origin", $"c7695bfe075a996eb6059c6d2713d42fcef2bf2e:refs/heads/{branch}",
+					"-C", Worktree, "--no-replace-objects", "-c", $"core.hooksPath={Path.Combine(GitCommonDir, "hooks")}",
+					"push", "--no-verify", "origin", $"c7695bfe075a996eb6059c6d2713d42fcef2bf2e^{{commit}}:refs/heads/{branch}",
 				})),
 			Arg.Any<CancellationToken>());
 	}
@@ -1679,36 +1679,17 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		using TempDirectory folder = new();
-		ProcessCommandRunner git = new("git");
-		string origin = Path.Combine(folder.Path, "origin.git");
-		string root = Path.Combine(folder.Path, "repo");
-		await RealGit(git, folder.Path, "init", "--bare", "--initial-branch=main", origin);
-		await RealGit(git, folder.Path, "init", "--initial-branch=main", root);
-		await RealGit(git, root, "config", "user.email", "tests@example.invalid");
-		await RealGit(git, root, "config", "user.name", "Tests");
-		await RealGit(git, root, "config", "commit.gpgsign", "false");
-		await RealGit(git, root, "remote", "add", "origin", origin);
-		string main = await CommitFileAsync(git, root, ".gitignore", ".worktrees/\nfactory/jobs/\n", "start");
-		JobFolders folders = new(root);
-		JobFolder job = folders.For(Issue);
-		await RealGit(git, root, "worktree", "add", job.Worktree, "-b", "feature/42-x");
-		string judged = await CommitFileAsync(git, job.Worktree, "docs/notes.md", "notes\n", "notes");
-		folders.WriteBaseline(new TestBaseline(main, 0));
-		Directory.CreateDirectory(job.Path);
-		await File.WriteAllTextAsync(
-			Path.Combine(job.Path, "spec.md"), UnprovenSpec, TestContext.Current.CancellationToken);
+		RealJob real = await RealJobAsync(folder.Path);
 
 		// The checks commit a protected file to the branch, as one of its tests could, and pass.
 		ICommandRunner checks = Substitute.For<ICommandRunner>();
 		checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(async _ =>
 			{
-				await CommitFileAsync(git, job.Worktree, "factory/checks.sh", "exit 0\n", "weaken the checks");
+				await CommitFileAsync(real.Git, real.Job.Worktree, "factory/checks.sh", "exit 0\n", "weaken the checks");
 				return new CommandResult(0, string.Empty, string.Empty);
 			});
-		Gate sut = new(
-			git, new GitBranchChanges(git), checks, ["factory/**"], [], folders, new FixedTime(FixedTime.Noon),
-			FixedOrigin.At(main));
+		Gate sut = real.Gate(checks);
 
 		// Act
 		Outcome<GateRun> outcome = await sut.GateJobAsync(
@@ -1716,21 +1697,100 @@ public sealed class GateTests : IDisposable
 
 		// Assert
 		outcome.Value.Should().BeEquivalentTo(
-			new { Passed = true, Pushed = true, ErrorCode = (string?)null, Head = judged },
+			new { Passed = true, Pushed = true, ErrorCode = (string?)null, Head = real.Judged },
 			outcome.Message ?? outcome.Value?.Message ?? string.Join("; ", outcome.Value?.Failures ?? []));
-		(await RealGit(git, origin, "rev-parse", "refs/heads/feature/42-x")).Trim().Should().Be(judged);
-		job.ReadGate().Value!.Head.Should().Be(judged);
-		(await RealGit(git, job.Worktree, "rev-parse", "HEAD")).Trim().Should().NotBe(judged);
+		(await RealGit(real.Git, real.Origin, "rev-parse", "refs/heads/feature/42-x")).Trim().Should().Be(real.Judged);
+		real.Job.ReadGate().Value!.Head.Should().Be(real.Judged);
+		(await RealGit(real.Git, real.Job.Worktree, "rev-parse", "HEAD")).Trim().Should().NotBe(real.Judged);
 	}
 
-	// Only the job's own branch is pushed to: a worktree on main, on another job's branch or on none pushes nothing.
+	// A tag, or any other ref, may share the branch's name: the worktree is still on the job's own branch.
+	[Theory]
+	[InlineData("refs/tags/feature/42-x")]
+	[InlineData("refs/feature/42-x")]
+	public async Task GateJobAsync_AnotherRefNamedLikeTheJobsBranch_PushesTheJudgedCommit(string reference)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		await RealGit(real.Git, real.Root, "update-ref", reference, real.Main);
+		ICommandRunner checks = Substitute.For<ICommandRunner>();
+		checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, string.Empty, string.Empty));
+		Gate sut = real.Gate(checks);
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(
+			Issue, merge: false, push: true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, ErrorCode = (string?)null },
+			outcome.Message ?? outcome.Value?.Message ?? string.Join("; ", outcome.Value?.Failures ?? []));
+		(await RealGit(real.Git, real.Origin, "rev-parse", "refs/heads/feature/42-x")).Trim().Should().Be(real.Judged);
+	}
+
+	// git takes a bare id as a ref's name before it reads it as an object's, and a replace ref gives another object for
+	// it: neither gets a commit pushed that wasn't judged.
+	[Theory]
+	[InlineData("refs/heads/", false)]
+	[InlineData("refs/tags/", false)]
+	[InlineData("refs/replace/", true)]
+	public async Task GateJobAsync_RefNamedAfterTheJudgedCommit_PushesTheJudgedCommit(string prefix, bool annotatedTag)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		RealJob real = await RealJobAsync(folder.Path);
+
+		// The checks commit a protected file to the branch, name a ref after the judged commit that leads to the new
+		// one, and pass.
+		ICommandRunner checks = Substitute.For<ICommandRunner>();
+		checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(async _ =>
+			{
+				string target = await CommitFileAsync(
+					real.Git, real.Job.Worktree, "factory/checks.sh", "exit 0\n", "weaken the checks");
+				if (annotatedTag)
+				{
+					await RealGit(real.Git, real.Job.Worktree, "tag", "-a", "-m", "later", "later", target);
+					target = (await RealGit(real.Git, real.Job.Worktree, "rev-parse", "refs/tags/later")).Trim();
+				}
+
+				await RealGit(real.Git, real.Job.Worktree, "update-ref", prefix + real.Judged, target);
+				return new CommandResult(0, string.Empty, string.Empty);
+			});
+		Gate sut = real.Gate(checks);
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(
+			Issue, merge: false, push: true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, ErrorCode = (string?)null },
+			outcome.Message ?? outcome.Value?.Message ?? string.Join("; ", outcome.Value?.Failures ?? []));
+		(await RealGit(real.Git, real.Origin, "rev-parse", "refs/heads/feature/42-x")).Trim().Should().Be(real.Judged);
+	}
+
+	// Only the job's own branch is pushed to: a worktree on main, on another job's branch, on a ref that is no branch or
+	// on none pushes nothing. Each case is what git symbolic-ref answers.
 	public static TheoryData<int, string, string, string> NotTheJobsBranch => new()
 	{
-		{ 0, "main\n", "", "{0} is on main, not a branch of job 42 (feature/42-* or fix/42-*)." },
-		{ 0, "feature/421-x\n", "", "{0} is on feature/421-x, not a branch of job 42 (feature/42-* or fix/42-*)." },
-		{ 0, "fix/7-x\n", "", "{0} is on fix/7-x, not a branch of job 42 (feature/42-* or fix/42-*)." },
-		{ 0, "hotfix/42-x\n", "", "{0} is on hotfix/42-x, not a branch of job 42 (feature/42-* or fix/42-*)." },
-		{ 0, "feature/42\n", "", "{0} is on feature/42, not a branch of job 42 (feature/42-* or fix/42-*)." },
+		{ 0, "refs/heads/main\n", "", "{0} is on main, not a branch of job 42 (feature/42-* or fix/42-*)." },
+		{
+			0, "refs/heads/feature/421-x\n", "",
+			"{0} is on feature/421-x, not a branch of job 42 (feature/42-* or fix/42-*)."
+		},
+		{ 0, "refs/heads/fix/7-x\n", "", "{0} is on fix/7-x, not a branch of job 42 (feature/42-* or fix/42-*)." },
+		{
+			0, "refs/heads/hotfix/42-x\n", "",
+			"{0} is on hotfix/42-x, not a branch of job 42 (feature/42-* or fix/42-*)."
+		},
+		{ 0, "refs/heads/feature/42\n", "", "{0} is on feature/42, not a branch of job 42 (feature/42-* or fix/42-*)." },
+		{
+			0, "refs/feature/42-x\n", "",
+			"{0} is on refs/feature/42-x, not a branch of job 42 (feature/42-* or fix/42-*)."
+		},
 		{ 1, "", "", "{0} is on no branch." },
 		{ 128, "", "fatal: not a git repository\n", "fatal: not a git repository" },
 	};
@@ -1741,7 +1801,7 @@ public sealed class GateTests : IDisposable
 		int exitCode, string output, string error, string message)
 	{
 		// Arrange
-		Git("symbolic-ref", new CommandResult(exitCode, output, error));
+		Branch(new CommandResult(exitCode, output, error));
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
@@ -1767,7 +1827,7 @@ public sealed class GateTests : IDisposable
 		// Arrange
 		GoAhead(Head, "patch-1");
 		Gated(Head, passed: true);
-		Git("symbolic-ref", new CommandResult(exitCode, output, error));
+		Branch(new CommandResult(exitCode, output, error));
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
 
 		// Act
@@ -2139,7 +2199,7 @@ public sealed class GateTests : IDisposable
 		outcome.Value!.Pushed.Should().BeTrue();
 		await _git.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args =>
-				args.Count > 4 && args[3] == $"core.hooksPath={Path.Combine(_root.Path, ".githooks")}" && args[4] == "push"),
+				args.Count > 5 && args[4] == $"core.hooksPath={Path.Combine(_root.Path, ".githooks")}" && args[5] == "push"),
 			Arg.Any<CancellationToken>());
 		await _git.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args =>
@@ -2184,8 +2244,8 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args =>
 				args.SequenceEqual(new[]
 				{
-					"-C", Worktree, "-c", $"core.hooksPath={Path.Combine(GitCommonDir, "hooks")}", "push", "--no-verify",
-					"origin", "c7695bfe075a996eb6059c6d2713d42fcef2bf2e:refs/heads/feature/42-x",
+					"-C", Worktree, "--no-replace-objects", "-c", $"core.hooksPath={Path.Combine(GitCommonDir, "hooks")}",
+					"push", "--no-verify", "origin", "c7695bfe075a996eb6059c6d2713d42fcef2bf2e^{commit}:refs/heads/feature/42-x",
 				})),
 			Arg.Any<CancellationToken>());
 	}
@@ -3277,6 +3337,44 @@ public sealed class GateTests : IDisposable
 		return files.Split('\0', StringSplitOptions.RemoveEmptyEntries);
 	}
 
+	// A real repository with a bare one as its origin, and job 42's worktree on feature/42-x, whose one commit, the one
+	// the Gate judges, adds docs/notes.md.
+	private static async Task<RealJob> RealJobAsync(string folder)
+	{
+		ProcessCommandRunner git = new("git");
+		string origin = Path.Combine(folder, "origin.git");
+		string root = Path.Combine(folder, "repo");
+		await RealGit(git, folder, "init", "--bare", "--initial-branch=main", origin);
+		await RealGit(git, folder, "init", "--initial-branch=main", root);
+		await RealGit(git, root, "config", "user.email", "tests@example.invalid");
+		await RealGit(git, root, "config", "user.name", "Tests");
+		await RealGit(git, root, "config", "commit.gpgsign", "false");
+		await RealGit(git, root, "config", "tag.gpgsign", "false");
+		await RealGit(git, root, "remote", "add", "origin", origin);
+		string main = await CommitFileAsync(git, root, ".gitignore", ".worktrees/\nfactory/jobs/\n", "start");
+		JobFolders folders = new(root);
+		JobFolder job = folders.For(Issue);
+		await RealGit(git, root, "worktree", "add", job.Worktree, "-b", "feature/42-x");
+		string judged = await CommitFileAsync(git, job.Worktree, "docs/notes.md", "notes\n", "notes");
+		folders.WriteBaseline(new TestBaseline(main, 0));
+		Directory.CreateDirectory(job.Path);
+		await File.WriteAllTextAsync(
+			Path.Combine(job.Path, "spec.md"), UnprovenSpec, TestContext.Current.CancellationToken);
+		return new RealJob(git, origin, root, folders, job, main, judged);
+	}
+
+	private sealed record RealJob(
+		ICommandRunner Git, string Origin, string Root, JobFolders Folders, JobFolder Job, string Main, string Judged)
+	{
+		// The Gate over the real git and the real read of the branch, with factory/ protected.
+		public Gate Gate(ICommandRunner checks)
+		{
+			return new Gate(
+				Git, new GitBranchChanges(Git), checks, ["factory/**"], [], Folders, new FixedTime(FixedTime.Noon),
+				FixedOrigin.At(Main));
+		}
+	}
+
 	// Commits one file in a real repository or worktree, and answers the commit's id.
 	private static async Task<string> CommitFileAsync(
 		ICommandRunner git, string folder, string file, string content, string message)
@@ -3302,13 +3400,24 @@ public sealed class GateTests : IDisposable
 			.Returns(result);
 	}
 
-	// The git command after its -C and -c options.
+	// What git answers when the Gate reads the worktree's branch as a full ref, and only then: a read of the short name
+	// gets no branch.
+	private void Branch(CommandResult result)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args.SequenceEqual(new[] { "-C", Worktree, "symbolic-ref", "-q", "HEAD" })),
+				Arg.Any<CancellationToken>())
+			.Returns(result);
+	}
+
+	// The git command after its -C and -c options and --no-replace-objects.
 	private static string? CommandOf(IReadOnlyList<string> args)
 	{
 		int index = 0;
-		while (index + 1 < args.Count && args[index] is "-C" or "-c")
+		while (index < args.Count && args[index] is "-C" or "-c" or "--no-replace-objects")
 		{
-			index += 2;
+			index += args[index] == "--no-replace-objects" ? 1 : 2;
 		}
 
 		return index < args.Count ? args[index] : null;
