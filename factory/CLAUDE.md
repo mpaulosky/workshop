@@ -406,8 +406,8 @@
   remove, or one already gone by then, never changes the push's answer. That `init` carries
   `core.sharedRepository=false`, so the folder keeps its mode when the person's own config shares repositories with
   a group or with everyone. A temporary folder that can't be made, as in a scratch folder that is a file or that
-  its user may not write, is `Gate.GitFailed` (`The temporary folder for the push couldn't be made: ` and the
-  error's own message), before any git command runs. The folder gets the judged commit by a fetch of its id
+  its user may not write, is `Gate.GitFailed` (`The temporary folder for the push couldn't be made:`, a space and
+  the error's own message), before any git command runs. The folder gets the judged commit by a fetch of its id
   from the worktree, with no tags and no ref of the worktree's, which starts with `WorktreeGit`'s options and runs
   with its variables, so an object the worktree lacks fails the push with `Gate.GitFailed` and no promisor remote's
   program runs; so does an `init` that fails. The push goes to `https://github.com/<repository>.git`, the
