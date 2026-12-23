@@ -410,7 +410,8 @@ visual snapshots.
   in a temp folder with the hook's `GIT_DIR` still set changes the repository instead of that folder. It leaves out
   other branches, tags and worktrees, and the config's `branch.*` lines, which other sessions in the same repository
   change while the checks run. `gate.cs --push`
-  skips the hook (`--no-verify`): it has just run the main checkout's `checks.sh` on the same commit, and with two jobs
+  runs no hook, this one included: it pushes from a fresh repository of its own with `core.hooksPath=/dev/null`
+  ("Protected paths"). It has just run the main checkout's `checks.sh` on the same commit, and with two jobs
   at once the other job's builder commits during the hook's run, which the hook would take for its checks changing
   the repository.
 
@@ -537,8 +538,16 @@ before it's pushed:
 
 A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` escalate at Approve only when no
 go-ahead holds, since the go-ahead on a held push is also the person's decision on them, and the owned files stay out
-of every job's reach. Every push, held or not, runs with `core.hooksPath` set to the main checkout's hooks folder, as
-an absolute path, so the push never runs hooks from the job's branch. The Gate's checks still run the branch's code
+of every job's reach. The Gate pushes outside the sandbox, and sandboxed commands can write the git config of the
+job's worktree and of its checkout: an SSH command, a credential helper, a remote's address, a hooks folder. So no
+push, held or not, runs there (`GitBranchPush`). It goes from a new bare repository of the Gate's own, in a
+temporary folder only its user can open, filled by a fetch of the judged commit from the worktree and removed
+afterwards, to `https://github.com/<repository>.git`: the `repository` `factory/config.json` names, and only when the
+person's `WORKSHOP_TRUSTED_REPOSITORIES` lists it, as for the origin check; otherwise nothing is pushed
+(`Gate.OriginUnverified`). The checkout's `origin` is never read. The person's own git config still counts, so
+their credential helper, their SSH command and an `insteadOf` of theirs work, and no hook runs, whoever's config
+names one. A sandboxed command can write the temporary folder too, so that repository is user-only, not
+agent-proof. The Gate's checks still run the branch's code
 and tests, as for any job, which is why a person reads a protected change before the push and not after. That the
 Gate runs the main checkout's `checks.sh` and never the branch's, a job that changes the Workshop's own engine
 included, is pinned by
