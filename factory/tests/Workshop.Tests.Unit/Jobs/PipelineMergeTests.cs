@@ -756,10 +756,12 @@ public sealed class PipelineMergeTests : IDisposable
 		scenario.Should().NotBeEmpty();
 		merged.ErrorCode.Should().Be(code);
 		merged.Value.Should().BeNull();
-		merged.Message.Should().Contain("PR #7 is merged").And.Contain("job.json wasn't updated").And.Contain("job.cs sync");
+		merged.Message.Should().Contain("PR #7 is merged").And.Contain("job.json wasn't updated")
+			.And.Contain("job.cs sync");
 		if (code == "Job.Busy")
 		{
-			_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve, History = Array.Empty<JobEvent>() });
+			_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(
+				new { Stage = JobStage.Approve, History = Array.Empty<JobEvent>() });
 		}
 		else
 		{

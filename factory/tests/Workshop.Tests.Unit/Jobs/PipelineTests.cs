@@ -2520,7 +2520,8 @@ public sealed class PipelineTests : IDisposable
 
 		byte[] whileHeld = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
 		await held.DisposeAsync();
-		SyncResult? syncedAgain = command == "sync" ? await pipeline.SyncAsync(TestContext.Current.CancellationToken) : null;
+		SyncResult? syncedAgain =
+			command == "sync" ? await pipeline.SyncAsync(TestContext.Current.CancellationToken) : null;
 
 		// Assert
 		whileHeld.Should().Equal(before);

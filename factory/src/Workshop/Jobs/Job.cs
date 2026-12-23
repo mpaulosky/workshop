@@ -187,7 +187,8 @@ public sealed record Job(
 			return Outcome<Job>.Fail("Job.Finished", $"Job {Issue} is {Stage}, so it can't be stopped.");
 		}
 
-		return Outcome<Job>.Ok(IsStopped ? this : this with { Stops = [.. Stops ?? [], new JobStop(at, note, History.Count)] });
+		JobStop stop = new(at, note, History.Count);
+		return Outcome<Job>.Ok(IsStopped ? this : this with { Stops = [.. Stops ?? [], stop] });
 	}
 
 	/// <summary>
@@ -208,7 +209,8 @@ public sealed record Job(
 			return Outcome<Job>.Fail("Job.NotStopped", $"Job {Issue} isn't stopped.");
 		}
 
-		return Outcome<Job>.Ok(this with { Stops = [.. Stops.SkipLast(1), last with { ResumedAt = at, ResumeNote = note }] });
+		JobStop resumed = last with { ResumedAt = at, ResumeNote = note };
+		return Outcome<Job>.Ok(this with { Stops = [.. Stops.SkipLast(1), resumed] });
 	}
 
 	/// <summary>

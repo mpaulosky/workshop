@@ -1065,7 +1065,8 @@ public sealed class Pipeline(
 				saved.ErrorCode ?? "JobFile.Unreadable",
 				string.Create(
 					CultureInfo.InvariantCulture,
-					$"PR #{pull.Number} is merged, but job.json wasn't updated ({saved.Message}): run job.cs sync to end job {issue}."));
+					$"PR #{pull.Number} is merged, but job.json wasn't updated ({saved.Message}): "
+					+ $"run job.cs sync to end job {issue}."));
 		}
 
 		folders.For(issue).DeleteQuestion();

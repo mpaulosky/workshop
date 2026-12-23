@@ -873,10 +873,12 @@ public class JobTests
 	{
 		// Arrange: approved on a go-ahead, or on the approver's word, then stopped and resumed
 		Job approved = goAheadBeforeTheStop
-			? At(JobStage.Escalated).MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "go ahead", goAhead: GoAheadHead).Value!
+			? At(JobStage.Escalated)
+				.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "go ahead", goAhead: GoAheadHead).Value!
 			: At(JobStage.Review).MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "approved").Value!;
 		Job resumed = approved.Stop(FixedTime.Noon, "hold on").Value!.Resume(FixedTime.Noon.AddHours(1), "go on").Value!;
-		Job givenAgain = resumed.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon.AddHours(2), "needs a new go-ahead").Value!
+		Job givenAgain = resumed
+			.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon.AddHours(2), "needs a new go-ahead").Value!
 			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(3), "go ahead again", goAhead: GoAheadHead).Value!;
 
 		// Act
@@ -936,7 +938,8 @@ public class JobTests
 		// Arrange: stopped, resumed and given a new go-ahead on its move to Approve
 		Job approved = At(JobStage.Escalated).Stop(FixedTime.Noon, "hold on").Value!
 			.Resume(FixedTime.Noon.AddHours(1), "go on").Value!
-			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(2), "merge it when green", goAhead: GoAheadHead).Value!;
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(2), "merge it when green", goAhead: GoAheadHead)
+			.Value!;
 
 		// Act
 		Job stoppedAgain = approved.Stop(FixedTime.Noon.AddHours(3), "not yet").Value!;

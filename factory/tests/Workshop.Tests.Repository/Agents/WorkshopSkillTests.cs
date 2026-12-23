@@ -2448,7 +2448,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain(
 				"A go-ahead needs a head the person saw and is recorded only from Escalated, so a job at another Stage is "
 				+ "escalated first")
-			.And.Contain("Refused with `Job.Finished`, the job is merged, rejected or delivered and can't be stopped: say so.")
+			.And.Contain(
+				"Refused with `Job.Finished`, the job is merged, rejected or delivered and can't be stopped: say so.")
 			.And.Contain("Any other refusal: run it once more, then tell the person.")
 			.And.Contain(
 				"Start nothing new for the job until Claude Code reports its old agent or teammate ended.");

@@ -26,9 +26,9 @@ namespace Workshop.Dashboards;
 ///   Given a <see cref="StallCheck" />, a job it says is stalled gets an amber <c>stalled?</c> chip after the shown
 ///   Stage's chips; it's asked about the job itself, not the Stage its card shows, and a <c>job.json</c> or
 ///   worktree it can't read costs only that chip. A job its person stopped gets an amber <c>stopped</c> chip there
-///   instead, with or without a <see cref="StallCheck" />, until it's resumed or finished. A job that hasn't finished also gets the question it waits on its
-///   person with, and when it was asked, whatever its Stage; a <c>question.json</c> that isn't a valid question gives
-///   it none.
+///   instead, with or without a <see cref="StallCheck" />, until it's resumed or finished. A job that hasn't finished
+///   also gets the question it waits on its person with, and when it was asked, whatever its Stage; a
+///   <c>question.json</c> that isn't a valid question gives it none.
 /// </summary>
 public static class DashboardJobs
 {

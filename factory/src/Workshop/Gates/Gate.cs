@@ -937,7 +937,8 @@ public sealed partial class Gate(
 	// another object for the id. It goes to the full ref of the job's own branch, so the worktree's branch only names
 	// where it goes, and a worktree on any other branch, or on none, pushes nothing. A stopped job pushes nothing
 	// either: its job.json is read after the last git read, right before the push.
-	private async Task<Outcome<bool>> PushAsync(PushedJob job, int issue, string head, CancellationToken cancellationToken)
+	private async Task<Outcome<bool>> PushAsync(
+		PushedJob job, int issue, string head, CancellationToken cancellationToken)
 	{
 		string worktree = job.Folder.Worktree;
 		Outcome<string> read = await ReadBranchAsync(worktree, cancellationToken).ConfigureAwait(false);
