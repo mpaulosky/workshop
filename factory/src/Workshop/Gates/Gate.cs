@@ -167,8 +167,8 @@ public sealed partial class Gate(
 		// A Workshop job's protected changes are pushed only once a person has seen them: CI runs the branch's own
 		// workflows with the repository's secrets. A go-ahead whose protected changes still match lets the push go on.
 		// A repository whose config says no person reviews them holds nothing.
-		bool reviewed = personReviewsProtected && !manual && result.ProtectedChanged.Count > 0;
-		bool held = push && result.Passed && reviewed
+		bool needsPersonReview = personReviewsProtected && !manual && result.ProtectedChanged.Count > 0;
+		bool held = push && result.Passed && needsPersonReview
 			&& !await GoAheadCoversAsync(folder, result.Main, result.Head, protectedFiles, cancellationToken)
 				.ConfigureAwait(false);
 		// It's said of every passing Workshop job there, pushed or not and whatever it changed, so /workshop and the
@@ -185,7 +185,8 @@ public sealed partial class Gate(
 			result.ChecksFrom);
 		// A push of protected changes a person reviews, when it isn't held, got through on the person's go-ahead.
 		PushedJob pushing = new(
-			folder, read?.Stops?.Count ?? 0, OnGoAhead: reviewed, WasThere: first.ErrorCode != "Job.NotFound");
+			folder, read?.Stops?.Count ?? 0, OnGoAhead: needsPersonReview,
+			WasThere: first.ErrorCode != "Job.NotFound");
 		return held
 			? Outcome<GateRun>.Ok(run)
 			: await PushIfAskedAsync(pushing, run, push, cancellationToken).ConfigureAwait(false);
