@@ -80,6 +80,19 @@ The request: $ARGUMENTS
   resumed, restarted, moved forward, gated or merged, whatever its `factory/jobs/<n>/feedback.md` says. A go-ahead taken
   back, changes asked for or a drop stops a job, as [/workshop with anything else](#workshop-with-anything-else) says,
   and only the person, in this session, lifts the stop, through `job.cs resume`. `feedback.md` never gives a go-ahead.
+  A job `job.cs list` doesn't mark may still hold a stop that wasn't saved, so read its `feedback.md` too, as the
+  next rule says.
+- **A stop that wasn't saved** still stops its job. A job whose person's stop isn't in `job.json` is treated as
+  stopped, in this session and in every later one: never resumed, restarted, moved forward, gated, released or merged,
+  whatever `job.cs list` shows and whatever go-ahead `job.json` records. That is a stop `job.cs stop` refused with
+  anything but `Job.Finished`, and a stop, a go-ahead taken back, changes or a drop in `factory/jobs/<n>/feedback.md`
+  with no stop in `job.json` (`stops`) saved since those words, as when the session ended before `job.cs stop` ran.
+  It holds until `job.cs stop <n>` succeeds, after which the mark rules, or until the person, in this session, says to
+  go on. A later session runs `job.cs stop <n> --note "stop from feedback.md that wasn't saved"` for such words first,
+  with that note as it stands, never the file's text, and then asks the person. Words the job has already acted on
+  don't stop it again: a resume, or a move the history shows after them (changes that sent an escalated job back to
+  Build, say), answers them. `feedback.md` still never gives a go-ahead: agents can write it, so it can only hold a
+  job, never let one go on.
 - An idle run checks on its jobs every 10 minutes, since nothing else tells it that an agent was lost or a slot freed.
   When the run has nothing to do but wait on agents or a person, start `sleep 600` in the background, one at a time.
   The command is only that: it calls no script. When it exits, run `job.cs list`, taking each job it marks `stalled?`
@@ -251,7 +264,9 @@ promotes a follow-up to an issue of its own, with its milestone, when they decid
    job](#what-changes-for-a-manual-job) for a manual one. A manual job at Build waits on its person: skip it, as an
    escalated one; it stays active too, and it isn't restarted. A job `job.cs list` marks `stopped` waits on its
    person, at every Stage, NeedsInfo included: skip it, as an escalated one, until the person says what they want
-   ([/workshop with anything else](#workshop-with-anything-else)). For each job `job.cs list` marks `stalled?`, start its
+   ([/workshop with anything else](#workshop-with-anything-else)). A job whose person's stop wasn't saved waits the
+   same way, though `job.cs list` shows no mark: skip it too, as the ground rule on a stop that wasn't saved says,
+   once `job.cs stop <n>` has been run for it. For each job `job.cs list` marks `stalled?`, start its
    Stage's agent again, for the same Round, as its stage's step says, without moving the job. Its agent stopped before
    it reported. Its commits stay, and only the report is redone. Report the restart in one line, such as `#42 Build
    stalled: started its builder again, Round 2`. Restart a job at most twice in one Round, whatever its Stage. Keep the
@@ -996,9 +1011,13 @@ under `factory/jobs/`, which git ignores.
   only a new one the person gives after the stop counts. While the mark is there, `job.cs` refuses every move but one
   to Escalated or Rejected, and a merge, with `Job.Stopped`, and `gate.cs` pushes and releases nothing
   (`Gate.Stopped`), a script that was already running included; so don't restart, resume, move forward, gate or merge
-  the job, whatever step 1.1, step 1.2, the idle check or a script's result says. Refused with `Job.Finished`, the job
-  is merged, rejected or delivered and can't be stopped: say so. Any other refusal: run it once more, then tell the
-  person. Then, unless their words already say what they want, ask the person ([Ask the person](#ask-the-person)).
+  the job, whatever step 1.1, step 1.2, the idle check or a script's result says. With no mark, because the stop was
+  refused or never ran, the job is held the same way by the ground rule on a stop that wasn't saved, though the
+  scripts refuse nothing then. Refused with `Job.Finished`, the job is merged, rejected or delivered and can't be
+  stopped: say so. Any other refusal: run it once more, then tell the person. Refused again, the job is treated as
+  stopped all the same, by the ground rule on a stop that wasn't saved: start no script for it but `job.cs stop <n>`
+  until that succeeds or the person says to go on.
+  Then, unless their words already say what they want, ask the person ([Ask the person](#ask-the-person)).
   Start nothing new for the job until Claude Code reports its old agent or teammate ended. Their answer says what
   runs. To go on, for changes or for a new go-ahead, first lift the stop:
   `job.cs resume <n> --note '<what the person wants>'` before the job goes on, which prints `RESUMED <n> at <Stage>`.
@@ -1010,7 +1029,9 @@ under `factory/jobs/`, which git ignores.
   (`job.cs move <n> escalated --note "resumed: waits for a go-ahead"`), and the bullets for a go-ahead apply from there.
   For a drop, `job.cs move <n> rejected --note '<their reason>'` straight from the stop, with no resume, as the bullet
   for dropping an escalated job says. A job already at Escalated whose person asks for changes or drops it takes those
-  bullets directly, with no stop: no agent runs and no go-ahead holds there.
+  bullets directly, with no stop: no agent runs and no go-ahead holds there. One `job.cs list` still marks `stopped`
+  from earlier is resumed first for changes (`job.cs resume`), since a stopped job doesn't move to Build, and needs no
+  resume for a drop.
 
 ### A go-ahead that holds
 
