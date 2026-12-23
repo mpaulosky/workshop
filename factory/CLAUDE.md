@@ -134,13 +134,18 @@
   to the 10 lines on each side of it. `<main>` is the commit `IOriginCheck` reads from GitHub (`GitHubOriginCheck`,
   built in `job.cs` as in `gate.cs`), never the name `origin/main`, which a branch's own tests can move; the Gate passes
   the commit its origin check verified. Sandboxed commands can write the worktree's `.git`, and git rehashes only the
-  commits a command names, so the patch isn't read there: each read makes a new bare repository in a temporary folder
-  only its user can open, fills it by fetching `<main>` and the head from the worktree with `transfer.fsckObjects=true`
+  commits a command names, so the patch isn't read there: each read first resolves `<main>` and the head to full
+  commit ids, each once, in the worktree (`git rev-parse --verify <name>^{commit}`, taken only when git exits 0 and
+  prints 40 or 64 hex digits; a name that is no commit fails the read with `Gate.GitFailed` before anything is
+  fetched). Then it makes a new bare repository in a temporary folder
+  only its user can open, fills it by fetching those two ids from the worktree with `transfer.fsckObjects=true`
   and `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
-  each object is hashed and checked on the way in, reads the diffs and the modes from it, and removes it afterwards,
+  each object is hashed and checked on the way in, reads the diffs and the modes from it, naming the commits by those
+  ids and never by `refs/checked/main`, `refs/checked/head` or `FETCH_HEAD`, and removes it afterwards,
   leaving behind one it can't remove without changing the read's answer. A fetch that fails fails the read with
   `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before the reads and again after
-  them. The four reads of git's objects (the fetch, the two diffs and the `ls-tree`) run with
+  them. The six reads of git's objects (the two commands that resolve the names, the fetch, the two diffs and the
+  `ls-tree`) run with
   `GIT_GRAFT_FILE=/dev/null`, so git reads its grafts from a file that holds none: a grafts file written and removed
   between those two looks isn't seen, but it gives no commit other parents in those reads. The looks stay as a second
   safeguard, and their lookup of the file runs without the variable, since with it git answers the variable's path.
@@ -172,9 +177,11 @@
   `--git-dir=<folder>`, so git never looks for one around it, and carries `core.hooksPath=/dev/null` and
   `core.logAllRefUpdates=false`, so no hook planted there runs and no reflog is written. The looks still miss an
   object planted between the first look and the fetch, an object replaced after the fetch, a listed entry other than
-  the config whose contents were changed (a ref, say), and anything planted and removed between the looks: a grafts
-  file planted and removed like that is still not seen, but with `GIT_GRAFT_FILE=/dev/null` it no longer changes
-  what the four reads take as a commit's parents. The move
+  the config whose contents were changed, and anything planted and removed between the looks. A ref rewritten after
+  the fetch is such an entry: the looks still don't see it, but it no longer changes what is read, since every read
+  after the fetch names the commits by the ids pinned before it. A grafts
+  file planted and removed between the looks is still not seen either, but with `GIT_GRAFT_FILE=/dev/null` it no
+  longer changes what the six reads take as a commit's parents. The move
   fails, leaving the job escalated, when it
   can't read an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline`
   built without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and
