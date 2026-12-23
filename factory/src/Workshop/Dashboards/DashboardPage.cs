@@ -85,7 +85,7 @@ public static class DashboardPage
 		  border: 1px solid var(--stop); border-radius: 10px; }
 		section.needs-you h2 { margin: 0 0 0.6rem; font-size: 0.9rem; color: var(--stop); }
 		.ask { border-top: 1px solid var(--line); padding: 0.75rem 0 0.25rem; }
-		.ask h3 { margin: 0; font-size: 0.85rem; font-weight: 600; }
+		.ask h3 { margin: 0; font-size: 0.85rem; font-weight: 600; overflow-wrap: anywhere; }
 		.ask h3 a { color: var(--active); margin-right: 0.4rem; }
 		.ask p { margin: 0.3rem 0 0.5rem; font-size: 0.9rem; overflow-wrap: anywhere; }
 		.ask ol { margin: 0; padding-left: 1.4rem; }
@@ -101,7 +101,7 @@ public static class DashboardPage
 		.ask [data-ask="suggested"] { font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
 		  text-transform: uppercase; color: var(--good); }
 		.ask [data-ask="why"] { color: var(--muted); }
-				.board { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.75rem; padding: 1.25rem 2rem;
+		.board { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.75rem; padding: 1.25rem 2rem;
 		  align-items: start; }
 		.col-head { display: flex; align-items: center; gap: 0.5rem; padding-bottom: 0.6rem; margin-bottom: 0.75rem;
 		  border-bottom: 1px solid var(--line); }

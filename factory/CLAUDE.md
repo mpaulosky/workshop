@@ -85,7 +85,8 @@
   printing `SAVED question.json`, so the dashboard can show it. It goes through `Pipeline.SaveQuestion`, which refuses
   an issue with no job (`Job.NotFound`), and `JobQuestion.Read` holds the rules, each refusal one fixed line that
   never quotes the text: `Question.Unparseable` (not JSON, not an object, a key given twice, a field of the wrong
-  type), `Question.NoText` (no `question`), `Question.NoOptions` (no `options`, or none in it), `Question.NoSay`
+  type, or half a character such as `\ud800`, which no text can hold), `Question.NoText` (no `question`),
+  `Question.NoOptions` (no `options`, or none in it), `Question.NoSay`
   (an option without `say`, named by its place from 1) and `Question.SuggestedOutOfRange` (`suggested` missing or not
   an option's place from 0). Text that is missing, `null` or blank counts as missing, and `label` and `why` may be. It
   writes the typed record (`JobFolder.WriteQuestion`), not the text it read, so any other field is dropped. A repeat

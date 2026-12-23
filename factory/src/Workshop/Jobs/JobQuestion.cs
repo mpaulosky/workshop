@@ -123,8 +123,9 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 
 			return Outcome<JobQuestion>.Ok(new JobQuestion(question, options, suggested, why));
 		}
-		catch (JsonException)
+		catch (Exception exception) when (exception is JsonException or InvalidOperationException)
 		{
+			// Half a character, such as "\ud800", is valid JSON that no text can hold: reading it is the second exception.
 			return Malformed();
 		}
 	}
