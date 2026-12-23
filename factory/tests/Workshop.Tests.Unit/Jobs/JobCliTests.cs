@@ -1010,6 +1010,24 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_AskAQuestionWithABlankLabelAndWhy_SavesThemAsMissing()
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		string asked = Asked(why: "\"  \"", options: Options(secondLabel: "\"  \""));
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		exitCode.Should().Be(0);
+		JobQuestion saved = _jobs.For(42).ReadQuestion().Value!;
+		saved.Why.Should().BeNull();
+		saved.Options.Should().Equal(
+			new QuestionOption("Go ahead", "go ahead with #42"), new QuestionOption(null, "drop #42, replaced"));
+	}
+
+	[Fact]
 	public async Task RunAsync_AskWithoutAJob_IsRefusedWithJobNotFound()
 	{
 		// Arrange
