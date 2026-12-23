@@ -884,7 +884,7 @@ public sealed class JobCliTests : IDisposable
 		// Arrange
 
 		// Act
-		int exitCode = await AskAsync(Asked(), "ask", "7");
+		int exitCode = await AskAsync(Asked(), ["ask", "7"]);
 
 		// Assert
 		exitCode.Should().Be(1);
@@ -1045,11 +1045,11 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	// Runs `ask 42`, or the arguments given, with the text on standard input.
-	private async Task<int> AskAsync(string asked, params string[] args)
+	private async Task<int> AskAsync(string asked, IReadOnlyList<string>? args = null)
 	{
 		using StringReader input = new(asked);
 		JobCli cli = new(
 			new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon)), _output, _error, input);
-		return await cli.RunAsync(args.Length == 0 ? ["ask", "42"] : args, TestContext.Current.CancellationToken);
+		return await cli.RunAsync(args ?? ["ask", "42"], TestContext.Current.CancellationToken);
 	}
 }

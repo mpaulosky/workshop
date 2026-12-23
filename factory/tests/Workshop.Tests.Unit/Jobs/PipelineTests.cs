@@ -2015,7 +2015,7 @@ public sealed class PipelineTests : IDisposable
 		// Assert
 		moved.ErrorCode.Should().Be(scenario == "an illegal move" ? "Job.IllegalMove" : "GitHub.Failed");
 		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Spec);
-		File.ReadAllBytes(QuestionPath(42)).Should().Equal(asked);
+		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(asked);
 	}
 
 	[Theory]
@@ -2071,7 +2071,7 @@ public sealed class PipelineTests : IDisposable
 		// Assert
 		errorCode.Should().Be(merge ? "Merge.ChecksFailed" : null);
 		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(merge ? JobStage.Approve : JobStage.Escalated);
-		File.ReadAllBytes(QuestionPath(42)).Should().Equal(asked);
+		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(asked);
 	}
 
 	private void DependOnFluentAssertions()
