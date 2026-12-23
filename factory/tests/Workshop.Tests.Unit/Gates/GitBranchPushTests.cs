@@ -235,32 +235,48 @@ public sealed class GitBranchPushTests : IDisposable
 			&& fetch.Variables == WorktreeGitTests.Variables);
 	}
 
-	// The system's temporary folder is shared, so the fresh repository's folder is one only its user can open.
+	// The system's temporary folder is shared, so the fresh repository's folder is one only its user can open. With
+	// core.sharedRepository in the person's config, git init gives a repository's folder to its group or to everyone.
 	[Fact]
 	[UnsupportedOSPlatform("windows")]
 	public async Task PushAsync_FreshRepository_IsInAFolderOnlyItsUserCanOpen()
 	{
 		// Arrange
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
-		ICommandRunner git = AnsweringGit();
-		List<(string Folder, UnixFileMode Mode)> seen = [];
-		foreach (string command in new[] { "fetch", "push" })
+		Pushing job = await NewJobAsync();
+		await job.Git.SetAsync("core.sharedRepository", "all");
+
+		// A plain git init --bare widens a folder made with exactly that mode.
+		string control = Path.Combine(_outside.Path, "control.git");
+		Directory.CreateDirectory(control, UserOnly);
+		File.GetUnixFileMode(control).Should().Be(UserOnly);
+		await WorktreeGitTests.GitAsync(job.Git, control, "init", "--bare");
+		File.GetUnixFileMode(control).Should().HaveFlag(UnixFileMode.OtherExecute, "the person's config shares it");
+
+		List<(string Command, string Folder, UnixFileMode Mode)> seen = [];
+		WorktreeGitTests.RecordingGit git = new(job.Git)
 		{
-			Answer(git, command, args =>
+			Before = args =>
 			{
-				string folder = FreshFolderOf(args);
-				seen.Add((folder, File.GetUnixFileMode(folder)));
-				return s_done;
-			});
-		}
+				string? command = args.FirstOrDefault(arg => arg is "fetch" or "push");
+				if (command is not null)
+				{
+					string folder = FreshFolderOf(args);
+					seen.Add((command, folder, File.GetUnixFileMode(folder)));
+				}
+
+				return Task.CompletedTask;
+			},
+		};
 
 		// Act
 		Outcome<bool> outcome = await Sut(git).PushAsync(
-			_folder.Path, Commit, Branch, Go, TestContext.Current.CancellationToken);
+			job.Worktree, job.Judged, Branch, Go, TestContext.Current.CancellationToken);
 
 		// Assert
 		outcome.ErrorCode.Should().BeNull(outcome.Message);
-		seen.Should().HaveCount(2);
+		(await RefAsync(job.Git, job.Trusted, "refs/heads/" + Branch)).Should().Be(job.Judged);
+		seen.Select(entry => entry.Command).Should().Equal("fetch", "push");
 		seen.Should().OnlyContain(entry => entry.Mode == UserOnly && entry.Folder == seen[0].Folder);
 		Path.GetDirectoryName(seen[0].Folder).Should().Be(_scratch.Path);
 	}
@@ -385,6 +401,85 @@ public sealed class GitBranchPushTests : IDisposable
 			if (locked is not null)
 			{
 				File.SetUnixFileMode(locked, UserOnly);
+			}
+		}
+	}
+
+	// Another process can delete the folder during the push: the removal then starts on a folder that isn't there.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1)]
+	public async Task PushAsync_FreshRepositoryGoneBeforeTheRemoval_KeepsThePushsAnswer(int pushExitCode)
+	{
+		// Arrange
+		ICommandRunner git = AnsweringGit();
+		List<bool> wasThere = [];
+		Answer(git, "push", args =>
+		{
+			string folder = FreshFolderOf(args);
+			wasThere.Add(Directory.Exists(folder));
+			Directory.Delete(folder, recursive: true);
+			return new CommandResult(pushExitCode, string.Empty, "! [rejected] (fetch first)\n");
+		});
+
+		// Act
+		Outcome<bool> outcome = await Sut(git).PushAsync(
+			_folder.Path, Commit, Branch, Go, TestContext.Current.CancellationToken);
+
+		// Assert
+		wasThere.Should().Equal([true], "the folder is deleted during the one push");
+		Directory.EnumerateFileSystemEntries(_scratch.Path).Should().BeEmpty();
+		if (pushExitCode == 0)
+		{
+			outcome.Should().BeEquivalentTo(new { Value = true, ErrorCode = (string?)null });
+		}
+		else
+		{
+			outcome.Should().BeEquivalentTo(new { ErrorCode = "Gate.PushFailed", Message = "! [rejected] (fetch first)" });
+		}
+	}
+
+	// The substituted git answers every command with exit code 0, so an ignored failure would go on to the push.
+	[Theory]
+	[InlineData("a plain file")]
+	[InlineData("a folder its user may not write")]
+	public async Task PushAsync_TemporaryFolderCantBeMade_FailsWithTheErrorAndPushesNothing(string scratchFolder)
+	{
+		// Arrange
+		const string Start = "The temporary folder for the push couldn't be made: ";
+		bool readOnly = scratchFolder == "a folder its user may not write";
+		Assert.SkipWhen(readOnly && OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		string scratch = Path.Combine(_outside.Path, "scratch");
+		if (!readOnly)
+		{
+			await File.WriteAllTextAsync(scratch, "no folder", TestContext.Current.CancellationToken);
+		}
+		else if (!OperatingSystem.IsWindows())
+		{
+			Directory.CreateDirectory(scratch, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+		}
+
+		ICommandRunner git = AnsweringGit();
+		GitBranchPush sut = new(git, Repository, [Repository], scratch);
+
+		try
+		{
+			// Act
+			Outcome<bool> outcome = await sut.PushAsync(
+				_folder.Path, Commit, Branch, Go, TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.ErrorCode.Should().Be("Gate.GitFailed");
+			outcome.Message.Should().StartWith(Start);
+			outcome.Message![Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows");
+			git.ReceivedCalls().Should().BeEmpty();
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (readOnly && !OperatingSystem.IsWindows())
+			{
+				File.SetUnixFileMode(scratch, UserOnly);
 			}
 		}
 	}
