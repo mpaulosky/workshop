@@ -403,7 +403,8 @@
   `url.<x>.insteadOf`). Every push, `--push`'s (with or without `--merge`) and `--release`'s, goes from a new bare
   repository of the Gate's own, in a temporary folder only its user can open (`workshop-branch-push-<id>`, made with
   that mode before `git init --bare --template=`), and removed afterwards, however the push ends; one it can't
-  remove, or one already gone by then, never changes the push's answer. That `init` carries
+  remove, or one already gone by then, never changes the push's answer. A link put in the folder's own place
+  meanwhile is removed as a link, with nothing behind it looked at or changed. That `init` carries
   `core.sharedRepository=false`, so the folder keeps its mode when the person's own config shares repositories with
   a group or with everyone. A temporary folder that can't be made, as in a scratch folder that is a file or that
   its user may not write, is `Gate.GitFailed` (`The temporary folder for the push couldn't be made:`, a space and

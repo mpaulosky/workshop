@@ -130,12 +130,21 @@ public sealed class GitBranchPush(
 
 	// As well as it can: a file another process holds or a folder made read-only stays behind, as a killed process's
 	// folder does, and never replaces what the push answered or the exception that stopped it. git stores its objects
-	// read-only, which stops a delete on Windows. A link is left as it is and never entered.
+	// read-only, which stops a delete on Windows. A link under the folder is left as it is and never entered. A link
+	// put in the folder's own place, as a sandboxed command can during the push, is removed as a link, and nothing
+	// behind it is looked at or changed: the enumeration skips the links under the folder it's given, not that folder
+	// itself. One put there between that look and the delete isn't seen.
 	private static void Remove(string folder)
 	{
 		try
 		{
 			DirectoryInfo fresh = new(folder);
+			if (fresh.LinkTarget is not null)
+			{
+				fresh.Delete();
+				return;
+			}
+
 			EnumerationOptions own = new()
 			{
 				RecurseSubdirectories = true,
