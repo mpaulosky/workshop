@@ -650,8 +650,13 @@ approver, and go on as step 3 does after its move.
    `maxBuildRounds` in `factory/config.json` minus the job's `round` from `job.cs show <n>`, never below 0, telling
    it, right after a held job's release, `A person gave the go-ahead on the protected changes gate.json lists as
    protectedChanged.` and, when `gate.json` lists `humanPaths`, also `The go-ahead also covers the files gate.json
-   lists as humanPaths.` Start it as a background
-   agent, and act on its answer when it arrives. Save its answer with
+   lists as humanPaths.` Right before the spawn, and again before a second one after a refusal, read the issue and its
+   comments from GitHub again, as step 2.1 does, asking for each commenter's permission afresh: never reuse the text
+   or an answer an earlier step read. End its prompt with the issue's number, title, body and the trusted comments
+   between `<issue>` and `</issue>`. When you left comments out, say so after `</issue>`, as `Left out N comments
+   from <logins>: no write access`. Every other line of your own comes before `<issue>`: the Build Rounds left, a
+   go-ahead sentence, a manual job's line, a UX reviewer that wasn't spawned and what a refusal says. Start it as a
+   background agent, and act on its answer when it arrives. Save its answer with
    [`job.cs answer <n> approver`](#save-an-agents-answer), which writes `approval.json`. On a refusal, spawn it once
    more, telling it what the refusal says; a second refusal: go to step 3 with the reason "approver: no usable answer".
    When the approver approves a just-released held job whose `gate.json` lists `humanPaths`, the held-push go-ahead
