@@ -393,7 +393,15 @@
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same
-  protected patch the head has now. A patch it can't read holds the push. `gate.cs <issue> --release`
+  protected patch the head has now. A patch it can't read holds the push. That hold is for a repository where a
+  person reviews protected changes, which `personReviewsProtected` in `factory/config.json` says (`WorkshopConfig`;
+  `true` when left out, and a value that isn't `true` or `false` is refused with `Config.Invalid`). `gate.cs` reads
+  it from the main checkout's config and hands it to `Gate`, never from the job's worktree. With `false`, a passing
+  `--push` isn't held: it pushes the named protected changes, resting on no go-ahead, so a job stopped and resumed
+  during the run still pushes, and a file intake didn't name still fails with `Gate.ProtectedPath`. Every passing run
+  of a Workshop job then writes `noPersonReview` to `gate.json` (`GateReport.NoPersonReview`), pushed or not and
+  whatever it changed; a manual job's run never does, and the field is left out when it's `false`. `/workshop` and
+  the approver skip a stop made only for a path on that field alone. `gate.cs <issue> --release`
   (`Gate.ReleaseAsync`) pushes a held job a person gave the go-ahead, without the checks: only a Workshop job whose
   go-ahead recorded a protected patch (`Gate.NoGoAhead`), whose `gate.json` passed at that head (`Gate.NotPassed`),
   and whose worktree is clean at it (`Gate.HeadMoved`); it prints `PUSHED <issue> at <head>`. The Gate pushes
@@ -445,7 +453,8 @@
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
-  failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver: a held
+  failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver, and
+  not when `gate.json` has `noPersonReview`, where the approver judges them: a held
   push's go-ahead decides them too. The ones that match
   `uiPaths` go into `gate.json` as `uiPaths`, also without failing.
   Code and tests are the folders in `gate.codeFolders` and `gate.testFolders` (`src/` and `tests/` without them), and
@@ -654,7 +663,8 @@
   default), the spec reviewer's (`specReviewer`, from `routing.specReview`: its `model`, or its `alternate` when `model`
   is the spec-writer's; `sonnet` and `opus` when it's left out), the builder's (`builder`, from `routing.builder` by
   risk, left out with no `routing.builder`) and the reviewers with theirs. Once `gate.json` exists, a protected path the
-  branch changed or a `humanPaths` file it touched adds the security reviewer, and a `uiPaths` file adds the UX and UI
+  branch changed or a `humanPaths` file it touched adds the security reviewer, whatever `noPersonReview` says, and a
+  `uiPaths` file adds the UX and UI
   reviewers, so `/workshop` runs it again at Review. `Router` makes every choice; `RouteCli`
   refuses an intake without all three with `Route.BadIntake`.
 - The engine (`factory/src`, `factory/tests/Workshop.Tests.Unit`, `factory/bin`) is meant to be the same bytes in every

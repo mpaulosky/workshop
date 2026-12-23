@@ -68,8 +68,9 @@ public sealed class RepositoryConfigTests
 		outcome.ErrorCode.Should().BeNull();
 	}
 
-	// The files that run outside the sandbox or decide what passes stop a job at Approve for a person, after CI and the
-	// reviews. The rest of the engine, the agents and the skills don't, or every engine job would wait there.
+	// The files that run outside the sandbox or decide what passes are this repository's humanPaths, which the Gate
+	// lists in gate.json and which always add the security reviewer. A job no longer stops at Approve for them, since
+	// personReviewsProtected is false here. The rest of the engine, the agents and the skills stay out of the list.
 	[Theory]
 	[InlineData(".claude/hooks/on-stop.py", true)]
 	[InlineData(".github/hooks/pre-push", true)]
@@ -82,7 +83,7 @@ public sealed class RepositoryConfigTests
 	[InlineData(".claude/agents/workshop-builder.md", false)]
 	[InlineData("factory/bin/gate.cs", false)]
 	[InlineData("factory/src/Workshop/Gates/Gate.cs", false)]
-	public void Load_TheRepositorysConfig_StopsJobsThatChangeTheSandboxOrTheChecksAtApprove(string path, bool matches)
+	public void Load_TheRepositorysConfig_ListsTheSandboxAndTheChecksAsHumanPaths(string path, bool matches)
 	{
 		// Arrange
 		WorkshopConfig config = WorkshopConfig.Load(Path.Combine(RepositoryRoot.Find(), "factory", "config.json")).Value!;
@@ -92,6 +93,85 @@ public sealed class RepositoryConfigTests
 
 		// Assert
 		touched.Should().BeEquivalentTo(matches ? [path] : Array.Empty<string>());
+	}
+
+	// Here the reviewers and the approver judge a job's protected changes, and no person reads them before the push.
+	[Fact]
+	public void Load_TheRepositorysConfig_LetsProtectedChangesGoWithoutAPersonsReview()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.PersonReviewsProtected.Should().BeFalse();
+	}
+
+	// With the setting off, the repository's own docs would be wrong to say a person reads each protected change.
+	[Theory]
+	[InlineData("CLAUDE.md", "Don't arm auto-merge on a pull request that changes")]
+	[InlineData("CLAUDE.md", "the Gate then holds the push for a person")]
+	[InlineData("README.md", "the Gate holds its push")]
+	public void Docs_ThisRepository_NoLongerSayAPersonReadsEachProtectedChange(string file, string removed)
+	{
+		// Arrange & Act
+		string text = ReadCollapsed(file);
+
+		// Assert
+		text.Should().NotBeEmpty().And.NotContain(removed);
+	}
+
+	// The auto-merge rule went, but a branch is still reviewed before each push, by the Workshop's own reviewers too.
+	[Fact]
+	public void Docs_ThisRepository_KeepsTheReviewBeforeEachPush()
+	{
+		// Arrange
+		const string review = "Review the branch before the push.";
+		const string reviewers = "- That review includes the Workshop's own reviewers";
+		const string end = "Fix or answer each finding before the push.";
+
+		// Act
+		string text = ReadCollapsed("CLAUDE.md");
+
+		// Assert
+		text.Should().Contain(review).And.Contain(reviewers);
+		int bullet = text.IndexOf(reviewers, StringComparison.Ordinal);
+		text.IndexOf(review, StringComparison.Ordinal).Should().BeLessThan(bullet, "\"That review\" refers to it");
+		string rest = text[(bullet + 2)..];
+		int next = rest.IndexOf(" - ", StringComparison.Ordinal);
+		(next < 0 ? rest : rest[..next]).Should().Contain("`.claude/skills/branch-review/SKILL.md`").And.EndWith(end);
+	}
+
+	// The rule is this repository's own, so it stands below the marker: the bullets above it are the seed's, word for
+	// word, and describe a repository where a person does review.
+	[Fact]
+	public void Triage_ThisRepositorysRules_SayNoPersonReadsAProtectedDiff()
+	{
+		// Arrange
+		const string marker = "<!-- Rules only this repository follows go below. -->";
+
+		// Act
+		string text = ReadCollapsed("factory/triage.md");
+		int from = text.IndexOf(marker, StringComparison.Ordinal);
+		int to = text.IndexOf("## Commands", StringComparison.Ordinal);
+
+		// Assert
+		from.Should().BeGreaterThanOrEqualTo(0);
+		to.Should().BeGreaterThan(from);
+		text[from..to].Should().Contain("`personReviewsProtected`")
+			.And.Contain("no person reads a protected diff before the push")
+			.And.Contain("a `humanPaths` change doesn't stop at Approve")
+			.And.Contain("The issue still has to name each protected file");
+	}
+
+	// A file's text with each run of whitespace as one space, so a pinned sentence holds however its lines wrap.
+	private static string ReadCollapsed(string file)
+	{
+		string text = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), file));
+		return string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 	}
 
 	// A manual-run issue is one a person chose to write by hand, with /workshop manual. Excluding its label keeps

@@ -36,6 +36,10 @@ Followed by `/triage` and by the Workshop when it files an issue.
   (`/workshop`'s "File a follow-up"), which stays `on-hold`: promote one to an issue of its own, with the open release,
   to work it.
 - **Tracking issues** take no state label: `manual-run` would have a person build one with `/workshop manual <n>`.
+- **Protected paths:** `personReviewsProtected` is `false` in this repository's `factory/config.json`, so here no
+  person reads a protected diff before the push and a `humanPaths` change doesn't stop at Approve: the reviewers,
+  always with the security reviewer, and the approver judge it. The issue still has to name each protected file, as
+  the rule above the marker says, and where that rule says a person reads the diff, read it as those reviews.
 
 ## Commands
 

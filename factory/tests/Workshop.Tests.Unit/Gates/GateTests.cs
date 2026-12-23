@@ -2091,6 +2091,214 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, Held = true });
 	}
 
+	// A repository that says nothing, or says a person reviews protected changes, keeps the hold, and its report
+	// doesn't tell /workshop to skip anyone.
+	[Theory]
+	[InlineData(null)]
+	[InlineData(true)]
+	public async Task GateJobAsync_PersonReviewsProtectedLeftOutOrTrue_HoldsThePushAndSaysNoReviewIsSkipped(
+		bool? personReviewsProtected)
+	{
+		// Arrange
+		Gate sut = GateReviewing(personReviewsProtected);
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, Held = true });
+		Folder.ReadGate().Value!.Held.Should().BeTrue();
+		(await GateJsonAsync()).Should().Contain("\"held\": true").And.NotContain("noPersonReview");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// With the setting off the push isn't held, and the report still names every file the reviewers and the approver
+	// judge in the person's place.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalse_PushesProtectedChangesAndSaysNoPersonReviews()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff(
+			"M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0A\0src/UI/Security/LocalReturnUrl.cs\0"
+			+ "A\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Commit("c1", "src/UI/Program.cs\0src/UI/Security/LocalReturnUrl.cs");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Security/LocalReturnUrl.cs", [1, 1]));
+		FileAt(Base, CiPath, CiWorkflow);
+		FileAt(Head, CiPath, CiWorkflow + "      issues: write\n");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, Held = false, ErrorCode = (string?)null });
+		Folder.ReadJob().Value!.GoAhead.Should().BeNull("no go-ahead is recorded");
+		GateReport report = Folder.ReadGate().Value!;
+		report.ProtectedChanged.Should().Equal(".github/workflows/ci.yml");
+		report.HumanPaths.Should().Equal("src/UI/Security/LocalReturnUrl.cs");
+		report.Tightening.Should().BeEquivalentTo(
+			[new TighteningVerdict(".github/workflows/ci.yml", "loosens", ["job build widens issues to write"])]);
+		report.Held.Should().BeFalse();
+		report.NoPersonReview.Should().BeTrue();
+		(await GateJsonAsync()).Should().Contain("\"noPersonReview\": true").And.NotContain("\"held\"");
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	// The setting lifts the person's review of the files the issue named, never the rule that the issue names them.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalseAndAnUnnamedProtectedFile_StillFails()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0.github/workflows/release.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().ContainSingle().Which.Should().Be(
+			new GateFailure(
+				"Gate.ProtectedPath",
+				"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: "
+				+ ".github/workflows/release.yml."));
+		outcome.Value.Should().BeEquivalentTo(new { Passed = false, Pushed = false, Held = false });
+		(await GateJsonAsync()).Should().NotContain("noPersonReview");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// A job's branch can't lift its own review: the Gate goes by what it was given, from the main checkout's config,
+	// whatever the config in the job's worktree says.
+	[Fact]
+	public async Task GateJobAsync_JobsOwnConfigTurnsPersonReviewsOff_StillHoldsThePush()
+	{
+		// Arrange
+		Gate sut = GateReviewing(true);
+		string config = Path.Combine(Worktree, "factory", "config.json");
+		Directory.CreateDirectory(Path.GetDirectoryName(config)!);
+		await File.WriteAllTextAsync(config, ConfigWithoutAPersonsReview, TestContext.Current.CancellationToken);
+		WorkshopConfig.Load(config).Value!.PersonReviewsProtected.Should().BeFalse("the job's own config turns it off");
+		await ProtectedFilesAsync("factory/config.json");
+		Diff("M\0factory/config.json\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, Held = true });
+		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal("factory/config.json");
+		(await GateJsonAsync()).Should().Contain("\"held\": true").And.NotContain("noPersonReview");
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// gate.cs is the only place that builds the Gate a person runs, and its config is the main checkout's: the setting
+	// reaches the Gate from there, or false in the config would change nothing.
+	[Fact]
+	public void GateScript_Gate_GetsPersonReviewsProtectedFromTheMainCheckoutsConfig()
+	{
+		// Arrange
+		DirectoryInfo? folder = new(AppContext.BaseDirectory);
+		while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "factory", "bin", "gate.cs")))
+		{
+			folder = folder.Parent;
+		}
+
+		string script = File.ReadAllText(Path.Combine(folder!.FullName, "factory", "bin", "gate.cs"));
+
+		// Act: the script with its comments and whitespace left out
+		string code = string.Concat(
+			script.Split('\n').Select(line => line.Split("//")[0])
+				.SelectMany(line => line.Where(c => !char.IsWhiteSpace(c))));
+
+		// Assert
+		const string Construction = "Gategate=new(";
+		const string Load = "WorkshopConfig.Load(";
+		code.Should().Contain(Construction);
+		string construction = code[code.IndexOf(Construction, StringComparison.Ordinal)..];
+		construction[..construction.IndexOf(';', StringComparison.Ordinal)].Should().Contain(
+			"personReviewsProtected:settings?.PersonReviewsProtected??true");
+		code.Split(Load).Should().HaveCount(2, "the script reads one config");
+		code.Should().Contain(Load + "Path.Combine(rootPath,\"factory\",\"config.json\"))");
+	}
+
+	// No go-ahead let this push through, so a stop the person lifted again ends nothing it rests on.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalseStoppedAndResumedMeanwhile_PushesIt()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		DuringTheFetch(() => Stop(resume: true));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, Held = false, ErrorCode = (string?)null, Message = (string?)null });
+		Folder.ReadJob().Value!.Stops.Should().ContainSingle().Which.ResumeNote.Should().Be("go on");
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	// A manual job's person still decides its merge, so its report never says that nobody reviews.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalseOnAManualJob_DoesntSayNoPersonReviews()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		Folder.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, Held = false });
+		Folder.ReadGate().Value!.ProtectedChanged.Should().Equal(".github/workflows/ci.yml");
+		(await GateJsonAsync()).Should().NotContain("noPersonReview");
+	}
+
+	// /workshop stops a job at Approve for a humanPaths file alone, so the report says so for one too, protected file
+	// or not.
+	[Fact]
+	public async Task GateJobAsync_PersonReviewsProtectedFalseAndOnlyAHumanPathChanged_SaysNoPersonReviews()
+	{
+		// Arrange
+		Gate sut = GateReviewing(false);
+		Folder.WriteJob(Job.Start(Issue, "Add User search") with { Stage = JobStage.Gate, Round = 1 });
+		Diff("M\0src/UI/Program.cs\0A\0src/UI/Security/LocalReturnUrl.cs\0A\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Commit("c1", "src/UI/Program.cs\0src/UI/Security/LocalReturnUrl.cs");
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), ("src/UI/Security/LocalReturnUrl.cs", [1, 1]));
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = true, Held = false });
+		GateReport report = Folder.ReadGate().Value!;
+		report.HumanPaths.Should().Equal("src/UI/Security/LocalReturnUrl.cs");
+		report.ProtectedChanged.Should().BeEmpty();
+		(await GateJsonAsync()).Should().Contain("\"noPersonReview\": true");
+	}
+
 	// The verdict compares where the branch left main with its head, as the changed-file list does, so a main that
 	// moved on isn't counted against the branch, and a replace ref can't swap either side.
 	[Fact]
@@ -3705,6 +3913,45 @@ public sealed class GateTests : IDisposable
 			new FixedTime(FixedTime.Noon), _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
 			scratchFolder: _scratch.Path, branchPush: branchPush);
 	}
+
+	// That Gate, told whether a person reviews a job's protected changes, or told nothing, as a repository whose config
+	// leaves the setting out.
+	private Gate GateReviewing(bool? personReviewsProtected)
+	{
+		GitBranchPush push = new(_git, Repository, [Repository], _pushes.Path);
+		return personReviewsProtected is not bool reviews
+			? GateWith(push)
+			: new Gate(
+				_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
+				new FixedTime(FixedTime.Noon), _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch,
+				scripts: _scripts, scratchFolder: _scratch.Path, branchPush: push, personReviewsProtected: reviews);
+	}
+
+	// gate.json as the Gate wrote it, since a field that's left out reads back the same as one that's false.
+	private Task<string> GateJsonAsync()
+	{
+		return File.ReadAllTextAsync(Path.Combine(Folder.Path, "gate.json"), TestContext.Current.CancellationToken);
+	}
+
+	// A whole config a job's branch might carry, which loads and turns the person's review off.
+	private const string ConfigWithoutAPersonsReview = """
+		{
+			"personReviewsProtected": false,
+			"concurrency": 1,
+			"maxBuildRounds": 3,
+			"labels": { "queue": "q", "inProgress": "p", "needsInfo": "i", "needsHuman": "h" },
+			"protectedPaths": [ "factory/**" ],
+			"humanPaths": [],
+			"routing": {
+				"code": { "low": "haiku", "medium": "sonnet", "high": "sonnet" },
+				"security": "opus",
+				"ux": "sonnet",
+				"ui": "haiku",
+				"spec": { "default": "opus", "overrides": [] }
+			},
+			"browser": { "portBase": 5100, "portStride": 10, "palettes": [ "blue" ] }
+		}
+		""";
 
 	// The one push git got, as its arguments joined by "|", which ran with no variables.
 	private string ThePush()

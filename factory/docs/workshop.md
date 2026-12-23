@@ -497,7 +497,15 @@ More tests aren't better tests. Each test must prove a behavior no other test pr
 The protected paths are `factory/**`, `.claude/**`, `.github/**`, `global.json`, `.editorconfig`,
 `Directory.Build.props` and `NuGet.config` (`protectedPaths` in `factory/config.json`). The builder works from issue
 text, so it changes one only when the issue of an author with write access names it, and a person reads the change
-before it's pushed:
+before it's pushed, unless the repository says otherwise.
+
+That is `personReviewsProtected` in `factory/config.json`. It's `true` when left out, and a value that isn't `true` or
+`false` is refused with `Config.Invalid`. `gate.cs` reads it from the main checkout's config and never from the job's
+branch, so a job can't turn its own review off. With `false`, steps 1 to 3 below stay as they are, a file the issue
+didn't name included, but the Gate holds no push and steps 4 and 5 don't happen: a passing run's `gate.json` has
+`noPersonReview` instead, on every Workshop job, whatever it changed, and the reviewers, always with the security
+reviewer, and the approver judge the protected changes. A manual job's `gate.json` never has it, since its person
+decides its merge. With `true`:
 
 1. **The issue names them.** Only the issue body names protected files, each as an exact path, new files included, and
    marked as protected; a comment can't add one. Intake accepts such an issue only when its author has write access
@@ -508,6 +516,7 @@ before it's pushed:
    history, and the Gate trusts only those, so a list written or changed after the move names none. That record stays
    in `job.json`, though sandboxed agents can write it: the same sandboxed commands can also write the Gate's own
    code, so moving the record wouldn't stop them, and a person reads every protected change before it's pushed.
+   With `personReviewsProtected` `false` nobody does, and the reviewers, the approver and CI are what's left.
    `job.cs next` doesn't judge the paths an issue names: intake does.
 2. **The spec and the build.** The spec-writer repeats `protectedFiles` in the spec's Files section, marked as
    protected, and the builder may change those files and no other protected one.
@@ -515,12 +524,14 @@ before it's pushed:
    `Gate.ProtectedPath`, as does one the Workshop owns (`owned` in `factory/workshop.json`) whatever intake says. The
    job goes back to the builder, and the same failure in the next Round escalates it. The named files it changed are
    listed in `gate.json` as `protectedChanged`; then `gate.cs --push` doesn't push but prints `HELD`, and `gate.json`
-   has `held`.
+   has `held`. With `personReviewsProtected` `false` it pushes them, resting on no go-ahead, and `gate.json` has
+   `noPersonReview` and no `held`.
 4. **The person's review.** The reviewers judge the held job's local `review.diff`, always with the security reviewer.
    On a pass the job escalates with the note "protected paths: held for a person": the orchestrator shows the person
    the full diff, the reviews and the protected files, each with its tightening verdict (below), and comments a
    summary on the issue (the files, each with its tightening verdict and reasons, and the reviewers' verdicts, with
-   no diff).
+   no diff). A job whose `gate.json` has `noPersonReview` isn't held, so it goes from Review to Approve like any
+   other, and the approver doesn't escalate a file `gate.json` lists in `protectedChanged` for its path alone.
 5. **The go-ahead.** `job.cs move <n> approve --go-ahead <head>` on a held job also records the `git patch-id
    --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with 3 lines of context and with 10, joined
    with a hash of those files' modes and paths at the head (`JobEvent.ProtectedPatch`). `<main>` is the commit GitHub
@@ -537,7 +548,8 @@ before it's pushed:
    merging.
 
 A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` escalate at Approve only when no
-go-ahead holds, since the go-ahead on a held push is also the person's decision on them, and the owned files stay out
+go-ahead holds and `gate.json` doesn't have `noPersonReview`, since the go-ahead on a held push is also the person's
+decision on them and, with `noPersonReview`, the approver judges them, and the owned files stay out
 of every job's reach. The Gate pushes outside the sandbox, and sandboxed commands can write the git config of the
 job's worktree and of its checkout: an SSH command, a credential helper, a remote's address, a hooks folder. So no
 push, held or not, runs there (`GitBranchPush`). It goes from a new bare repository of the Gate's own, in a
@@ -548,18 +560,21 @@ person's `WORKSHOP_TRUSTED_REPOSITORIES` lists it, as for the origin check; othe
 their credential helper, their SSH command and an `insteadOf` of theirs work, and no hook runs, whoever's config
 names one. A sandboxed command can write the temporary folder too, so that repository is user-only, not
 agent-proof. The Gate's checks still run the branch's code
-and tests, as for any job, which is why a person reads a protected change before the push and not after. That the
+and tests, as for any job, which is why a person reads a protected change before the push and not after, where a
+person reads it at all. That the
 Gate runs the main checkout's `checks.sh` and never the branch's, a job that changes the Workshop's own engine
 included, is pinned by
 `GateTests.GateJobAsync_Checks_RunsTheMainCopyInTheWorktreeAndKeepsItsOutput`. It doesn't cover what that `checks.sh`
 runs: the test projects and the linter settings come from the branch, so the person's read of the held push is what
-guards those.
+guards those or, with `personReviewsProtected` `false`, the reviewers, the security reviewer among them, and the
+approver.
 
 Here `humanPaths` includes the pre-push hook (`.github/hooks/**`), because it runs outside the sandbox like
 `.claude/hooks/**`. The agents (`.claude/agents/**`), `factory/bin/gate.cs` and the Gate's code
 (`factory/src/Workshop/Gates/**`) stay out of it. Every change to them is protected, so a person reads it, with its
 reviews, while the push is held, and the security reviewer looks at tools an agent gains and at checks the Gate
-loosens. A second stop at Approve would make nearly every engine job wait twice and tell the person nothing new.
+loosens. A second stop at Approve would make nearly every engine job wait twice and tell the person nothing new. With
+`personReviewsProtected` `false` neither stop happens, and the security reviewer and the approver are who looks.
 
 For each file in `protectedChanged` the Gate also writes a verdict to `gate.json`'s `tightening` (`Tightening.Judge`):
 `tightens`, `loosens` with reasons, or `cantJudge` with why. It compares the file where the branch left GitHub's
@@ -820,10 +835,13 @@ secrets. Once the repository is public they become available, and stay optional.
 ## Escalate to a human
 
 A job whose branch changes a file matching `humanPaths` in `factory/config.json` (the sign-in, Admin access and
-Management API token files) escalates at Approve, without running the approver, only when no go-ahead holds: the Gate
+Management API token files) escalates at Approve, without running the approver, only when no go-ahead holds and
+`gate.json` doesn't have `noPersonReview`: the Gate
 lists those files in `gate.json`, so the rule is the same for every job. A held job's go-ahead on its push is also the
 person's decision on them, so right after its release the approver runs, told so, and its approval sends the job on to
-the merge. The approver also escalates a change that touches sign-in, the Admin
+the merge. Where `personReviewsProtected` is `false`, the Gate writes `noPersonReview` and the approver runs instead:
+a listed file's path alone is no reason for it to escalate, and what the change does to sign-in, authorization,
+tokens or secrets still is. The approver also escalates a change that touches sign-in, the Admin
 policy, the Management API's scopes or token handling elsewhere, `.github/`, a new package, a snapshot baseline the spec
 didn't ask for, or a spec assumption that's really a product decision.
 

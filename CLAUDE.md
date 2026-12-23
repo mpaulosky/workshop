@@ -33,18 +33,13 @@ the notes on each script, and `factory/docs/workshop.md` the design.
   branch, and the milestone's close publishes its Release (`RELEASE_CADENCE` is `milestone` here). `Targets`
   reapplies the branch to each repository in `ci.yml`'s `target` matrix and builds it, when the change touches what a
   reapply copies. Review the branch before the push.
-- Don't arm auto-merge on a pull request that changes what runs outside the sandbox or decides what passes:
-  `.claude/`, `.github/`, `factory/`, `personal/`, `plugins/`, `seed/`, `templates/`, `tests/`, `apply.sh`,
-  `owned.txt`, `CLAUDE.md`, the `.slnx`, `global.json`, `NuGet.config`, `package.json`, `pnpm-lock.yaml`,
-  `.editorconfig`, the linters' settings, or a `Directory.*.props` or `.targets`. No review gates the `main` ruleset,
-  so leave it for the person to read and merge, and say so. When a later commit brings such a change to a pull request
-  that's already armed, disarm it first (`gh pr merge <n> --disable-auto`).
 - That review includes the Workshop's own reviewers, so a branch isn't judged only by the session that wrote it: follow
   `.claude/skills/branch-review/SKILL.md` yourself, starting its reviewers as it says, though its frontmatter leaves
   the skill to a person. Fix or answer each finding before the push.
 - Triage an issue when it's created with `/triage`, by `factory/triage.md`: one triage label
   (`docs/agents/triage-labels.md`), `workshop` when it says what to change and how to tell it's done, whether or not
-  it names a protected path (the Gate then holds the push for a person), `manual-run` only when a person chooses to
+  it names a protected path (`personReviewsProtected` is `false` here, so the Gate pushes it without a person's
+  review), `manual-run` only when a person chooses to
   write it by hand, and `needs-triage` otherwise.
 - When working "the next open issue" by hand, take only one labelled `manual-run`, and skip one labelled `on-hold` or in
   the `Later` milestone: a person schedules those. `/workshop run` takes the ones labelled `workshop`. Take open `bug`

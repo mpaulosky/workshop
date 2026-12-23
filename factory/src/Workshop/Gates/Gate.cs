@@ -28,10 +28,12 @@ namespace Workshop.Gates;
 /// <param name="checks">Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to.</param>
 /// <param name="protectedPaths">
 ///   The patterns a Workshop job may change only in the files intake's <c>protectedFiles</c> names, and only with a
-///   person's go-ahead before the push.
+///   person's go-ahead before the push, unless <paramref name="personReviewsProtected" /> is <see langword="false" />.
 /// </param>
 /// <param name="humanPaths">
-///   The patterns whose change a person decides on, which the report lists without failing the job.
+///   The patterns whose change a person decides on, or the reviewers and the approver when
+///   <paramref name="personReviewsProtected" /> is <see langword="false" />, which the report lists without failing the
+///   job.
 /// </param>
 /// <param name="folders">Where the jobs and <c>main</c>'s test count are kept.</param>
 /// <param name="time">The clock for the report.</param>
@@ -66,6 +68,12 @@ namespace Workshop.Gates;
 ///   Pushes a judged commit to the job's branch in the configured repository, when the person trusts it
 ///   (<see cref="GitBranchPush" />); with none, every push is refused with <c>Gate.OriginUnverified</c>.
 /// </param>
+/// <param name="personReviewsProtected">
+///   Whether a person reviews a Workshop job's protected changes before the push, as the main checkout's
+///   <c>factory/config.json</c> says, never the job's own; <see langword="true" /> when left out. With
+///   <see langword="false" />, a passing push isn't held and rests on no go-ahead, and the report says that no person
+///   reviews (<see cref="GateReport.NoPersonReview" />). A protected file intake didn't name fails the job either way.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -82,7 +90,8 @@ public sealed partial class Gate(
 	ICommandRunner? scripts = null,
 	string? scratchFolder = null,
 	IReadOnlyList<string>? trustedBuildFiles = null,
-	GitBranchPush? branchPush = null)
+	GitBranchPush? branchPush = null,
+	bool personReviewsProtected = true)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
@@ -157,21 +166,26 @@ public sealed partial class Gate(
 
 		// A Workshop job's protected changes are pushed only once a person has seen them: CI runs the branch's own
 		// workflows with the repository's secrets. A go-ahead whose protected changes still match lets the push go on.
-		bool held = push && result.Passed && !manual && result.ProtectedChanged.Count > 0
+		// A repository whose config says no person reviews them holds nothing.
+		bool needsPersonReview = personReviewsProtected && !manual && result.ProtectedChanged.Count > 0;
+		bool held = push && result.Passed && needsPersonReview
 			&& !await GoAheadCoversAsync(folder, result.Main, result.Head, protectedFiles, cancellationToken)
 				.ConfigureAwait(false);
+		// It's said of every passing Workshop job there, pushed or not and whatever it changed, so /workshop and the
+		// approver skip a stop for a path only on the Gate's word. A manual job's person still decides its merge.
+		bool noPersonReview = result.Passed && !manual && !personReviewsProtected;
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
 				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held, result.Main, merge, intakeId,
-				result.ChecksFrom, result.Tightening ?? []),
+				result.ChecksFrom, result.Tightening ?? [], noPersonReview),
 			result.Log,
 			folder.ReadChecksSummary());
 		GateRun run = new(
 			issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null, held,
 			result.ChecksFrom);
-		// A push of a Workshop job's protected changes that isn't held got through on the person's go-ahead.
+		// A push of protected changes a person reviews, when it isn't held, got through on the person's go-ahead.
 		PushedJob pushing = new(
-			folder, read?.Stops?.Count ?? 0, OnGoAhead: !manual && result.ProtectedChanged.Count > 0,
+			folder, read?.Stops?.Count ?? 0, OnGoAhead: needsPersonReview,
 			WasThere: first.ErrorCode != "Job.NotFound");
 		return held
 			? Outcome<GateRun>.Ok(run)
@@ -447,10 +461,11 @@ public sealed partial class Gate(
 
 		// The two streams can't be interleaved after the fact, so the errors follow under their own heading.
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
-		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve.
+		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve
+		// where a person reviews such changes.
 		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanPaths, changed.Select(file => file.Path));
 		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], changed.Select(file => file.Path));
-		// Advisory, for the person who reads the protected changes: no verdict changes a failure, the hold or the push.
+		// Advisory, for whoever reads the protected changes: no verdict changes a failure, the hold or the push.
 		IReadOnlyList<TighteningVerdict> tightening = await JudgeTighteningAsync(
 			worktree, branch, protectedChanged, cancellationToken).ConfigureAwait(false);
 		return Outcome<GateResult>.Ok(new GateResult(
