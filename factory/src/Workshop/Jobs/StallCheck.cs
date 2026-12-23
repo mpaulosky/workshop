@@ -16,9 +16,9 @@ namespace Workshop.Jobs;
 ///   watched, each with its own file (<c>intake.json</c>, <c>spec.md</c>, <c>build.md</c>). A job at one of them is
 ///   stalled when it has been at the Stage longer than the Stage's <see cref="Limit" />, counted from its latest move
 ///   into the Stage; the Stage's file wasn't written at or after that move; and nothing in its worktree (outside
-///   <c>.git</c>) or its job folder was written within the limit, symbolic links there left out. A manual job at Build
-///   waits on its person, so it's never stalled, and neither is a job at any other Stage. Nothing is read until a
-///   question is asked.
+///   <c>.git</c>) or its job folder was written within the limit, symbolic links there left out, and so is either folder
+///   when it's itself one. A manual job at Build waits on its person, so it's never stalled, and neither is a job at any
+///   other Stage. Nothing is read until a question is asked.
 /// </summary>
 /// <param name="folders">Where the jobs are.</param>
 /// <param name="settings">The margin and the floor of each Stage's limit.</param>
@@ -110,9 +110,10 @@ public sealed class StallCheck(JobFolders folders, StallSettings settings, TimeP
 
 	// Hidden files count too, and a folder that can't be read is skipped rather than failing the list. Symbolic links, to
 	// a folder or to a file, are skipped at any depth: one an agent plants could lead anywhere, or back to the worktree.
+	// The enumeration skips only the links it finds, so a folder that is itself a link is left out before it.
 	private static bool WrittenSince(string folder, DateTimeOffset since, bool leaveOutGit)
 	{
-		if (!Directory.Exists(folder))
+		if (!Directory.Exists(folder) || new DirectoryInfo(folder).LinkTarget is not null)
 		{
 			return false;
 		}
