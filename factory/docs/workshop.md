@@ -101,8 +101,8 @@ already running when the stop was saved reads `job.json` again before it saves, 
 right before `git push`. That read refuses a move forward, a merge, a release and a push that rests on a go-ahead,
 resumed since or not, telling the person to run it again, and any push while the stop was never resumed. What the
 command did before that read stays: a move's labels changed, which it puts back, and a merge's pull request marked
-ready. A move to Escalated or Rejected, `job.cs sync` and `job.cs pr` are still saved, the stop kept. Every save of a job is made under
-`job.lock` in its folder, so a stop is never overwritten. Earlier go-aheads end for good with the stop, so a merge
+ready. A move to Escalated or Rejected, `job.cs sync` and `job.cs pr` are still saved, the stop kept. Every save of
+a job is made under `job.lock` in its folder, so a stop is never overwritten. Earlier go-aheads end for good with the stop, so a merge
 needs a new one, given after it (`Job.NoGoAhead` until then). The mark holds across sessions, and only `resume` clears
 it: `job.cs resume <issue> --note <text>`, once the person says what they want, leaves the job at its Stage to go on
 from there. A drop needs no resume: the stopped job moves straight to Rejected with its note. A stopped job that is
