@@ -162,7 +162,7 @@
   with a line in `Pipeline.CommentWarning` when GitHub refuses that, and so does one whose save can't be made
   (`Job.Busy`, `JobFile.Unreadable`). A merge whose save can't be made after the squash-merge fails naming the merged
   pull request and `job.cs sync`, a sync stops and leaves the job for its next run, and `pr` keeps no number. The
-  Gate reads the mark after its last git read, right before `git push`: a `job.json` that is there and can't be read
+  Gate reads the mark after its last git command, the fetch for the push, right before `git push`: a `job.json` that is there and can't be read
   pushes nothing (`JobFile.Unreadable`), and neither does one that was there, readable or not, when the command
   first read it and is gone by then (`Job.NotFound`), since a stop can't be ruled out; only a job that never had one
   pushes as before. A push that rests on no go-ahead still goes through when the job was stopped and resumed during
@@ -395,15 +395,32 @@
   protected patch the head has now. A patch it can't read holds the push. `gate.cs <issue> --release`
   (`Gate.ReleaseAsync`) pushes a held job a person gave the go-ahead, without the checks: only a Workshop job whose
   go-ahead recorded a protected patch (`Gate.NoGoAhead`), whose `gate.json` passed at that head (`Gate.NotPassed`),
-  and whose worktree is clean at it (`Gate.HeadMoved`); it prints `PUSHED <issue> at <head>`. Every push runs with
-  `core.hooksPath` set to the main checkout's hooks folder as an absolute path (its own `core.hooksPath`, or the
-  common git folder's `hooks`, read with `--type=path`), so the push never runs hooks from the job's branch.
-  Every push, `--push`'s (with or without `--merge`) and `--release`'s, sends the judged commit by its id, the head
-  the Gate judged or the go-ahead's, to the full ref of the Job's own branch on `origin`
+  and whose worktree is clean at it (`Gate.HeadMoved`); it prints `PUSHED <issue> at <head>`. The Gate pushes
+  outside the sandbox, and sandboxed commands can write the git config of the job's worktree and of its checkout,
+  so no push runs in either (`GitBranchPush`): none runs a program that config names, an SSH command, a credential
+  helper, an `ext::` address or a hook, and none goes where it leads (`remote.origin.url`, `pushurl`,
+  `url.<x>.insteadOf`). Every push, `--push`'s (with or without `--merge`) and `--release`'s, goes from a new bare
+  repository of the Gate's own, in a temporary folder only its user can open (`workshop-branch-push-<id>`, made with
+  that mode before `git init --bare --template=`), and removed afterwards, however the push ends; one it can't
+  remove stays behind and never changes the push's answer. The folder gets the judged commit by a fetch of its id
+  from the worktree, with no tags and no ref of the worktree's, which starts with `WorktreeGit`'s options and runs
+  with its variables, so an object the worktree lacks fails the push with `Gate.GitFailed` and no promisor remote's
+  program runs; so does an `init` that fails. The push goes to `https://github.com/<repository>.git`, the
+  `repository` `factory/config.json` names, and only when the person's `WORKSHOP_TRUSTED_REPOSITORIES` lists it
+  (`TrustedRepositories`, as for the origin check): with no `repository`, one the list leaves out, or a `Gate` built
+  without a `GitBranchPush`, nothing is pushed and no git command of the push runs (`Gate.OriginUnverified`, a
+  `--push` run keeping its pass). The checkout's `origin` is never read. `gate.cs` builds the push from
+  `settings?.Repository` and that variable, which `GateCliTests.GateScript_Gate_GetsThePushForTheTrustedRepository`
+  pins. Each of the three commands names the fresh repository with `--git-dir=<folder>` and `-C <folder>` and
+  carries `core.hooksPath=/dev/null`, so git reads only that repository's config and the person's own: their
+  credential helper, their `core.sshCommand` and their `insteadOf` still count, and no hook runs, `pre-push` or
+  `reference-transaction`, whoever's config names one. A sandboxed command can write the temporary folder too, so
+  that repository is user-only, not agent-proof. The push sends the judged commit by its id, the head
+  the Gate judged or the go-ahead's, to the full ref of the Job's own branch
   (`<commit>^{commit}:refs/heads/<branch>`), never `HEAD`, which a process left running or a test during the checks
   can move after it was judged. git takes a bare id as a ref's name before it reads it as an object's, so a branch or
   tag named after the judged id would be pushed in its place: no ref's name can hold `^`, so `^{commit}` leaves only
-  the object. The push runs with `--no-replace-objects`, so no replace ref gives another object for that id. The
+  the object, and the fresh repository holds no ref of the worktree's. The
   branch is the one the worktree is on, which must be `feature/<issue>-*` or `fix/<issue>-*`: any other branch, or
   none, is refused with `Gate.NotJobBranch` and nothing is pushed, for `--release` too. The Gate reads it as a full
   ref (`git symbolic-ref -q HEAD` through `WorktreeGit`, with exactly `refs/heads/` taken off), not through
@@ -413,8 +430,8 @@
   refuses.
   The Gate's other reads of a worktree go through `WorktreeGit` too: the `cat-file` that reads a protected file's
   text for the tightening check, where a blob the worktree lacks isn't fetched and reads as `cantJudge`, and the
-  baseline's forced `git worktree remove`. Its two reads of the hooks folder, the push, `worktree add` and `worktree
-  prune` don't.
+  baseline's forced `git worktree remove`. The push's fetch from the worktree carries its options and variables;
+  the push's `init` and `git push`, which run on the fresh repository, `worktree add` and `worktree prune` don't.
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
@@ -460,8 +477,8 @@
   `--no-replace-objects`, `--no-lazy-fetch` (no fetch of a missing object, which would run a promisor remote's
   program), `--no-optional-locks` (no index refresh, so no `post-index-change` hook), `core.commitGraph=false`,
   `advice.graftFileDeprecated=false`, `core.fsmonitor=false` and `--shallow-file` with an empty name. It runs with
-  `GIT_GRAFT_FILE=/dev/null` and `GIT_NO_LAZY_FETCH=1`. The options don't set `core.hooksPath`, which the Gate reads
-  for its push. A git too old to know `--no-lazy-fetch` fails every such read, the Gate's included. The lookups of
+  `GIT_GRAFT_FILE=/dev/null` and `GIT_NO_LAZY_FETCH=1`. The options don't set `core.hooksPath`: the Gate's push sets
+  it to `/dev/null` itself, on its own fresh repository. A git too old to know `--no-lazy-fetch` fails every such read, the Gate's included. The lookups of
   the grafts file carry the options but not the variables, since with `GIT_GRAFT_FILE` git answers the variable's
   path and not the repository's file; `patch-id` does too, since `IInputCommandRunner` has no overload that takes
   both input and variables. The diffs add `--no-ext-diff` and `--no-textconv`, and the one that reads lines
