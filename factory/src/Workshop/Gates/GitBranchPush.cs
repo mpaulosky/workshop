@@ -46,9 +46,11 @@ public sealed class GitBranchPush(
 	/// <param name="cancellationToken">Stops the push.</param>
 	/// <returns>
 	///   Success, or <c>Gate.OriginUnverified</c> when no repository is trusted, before any git command runs and with no
-	///   folder made; <c>Gate.GitFailed</c> with git's error when the fresh repository can't be made or the fetch
-	///   fails, as for a commit or an object the worktree lacks, which isn't fetched from a promisor remote; the
-	///   refusal of <paramref name="beforePush" />; or <c>Gate.PushFailed</c> with git's error when git refuses the push.
+	///   folder made; <c>Gate.GitFailed</c> when the temporary folder can't be made, before any git command runs, with
+	///   <c>The temporary folder for the push couldn't be made: </c> and the error's own message;
+	///   <c>Gate.GitFailed</c> with git's error when the fresh repository can't be made or the fetch fails, as for a
+	///   commit or an object the worktree lacks, which isn't fetched from a promisor remote; the refusal of
+	///   <paramref name="beforePush" />; or <c>Gate.PushFailed</c> with git's error when git refuses the push.
 	/// </returns>
 	public async Task<Outcome<bool>> PushAsync(
 		string worktree, string commit, string branch, Func<Outcome<bool>> beforePush,
@@ -73,7 +75,20 @@ public sealed class GitBranchPush(
 				+ "separated by spaces) and gate again.");
 		}
 
-		string folder = CreateFolder();
+		string folder;
+		try
+		{
+			folder = CreateFolder();
+		}
+		catch (IOException e)
+		{
+			return CantMake(e);
+		}
+		catch (UnauthorizedAccessException e)
+		{
+			return CantMake(e);
+		}
+
 		try
 		{
 			return await PushFromAsync(
@@ -88,7 +103,8 @@ public sealed class GitBranchPush(
 	}
 
 	// A new folder only this user can open, made here and not by git init, which would give it the usual mode: the
-	// system's temporary folder is shared. As a full path, since the commands name it with --git-dir.
+	// system's temporary folder is shared. init runs with core.sharedRepository=false, so it keeps that mode whatever
+	// the person's config says. As a full path, since the commands name it with --git-dir.
 	private string CreateFolder()
 	{
 		string folder = Path.GetFullPath(Path.Combine(
@@ -103,6 +119,13 @@ public sealed class GitBranchPush(
 		}
 
 		return folder;
+	}
+
+	// A scratch folder that is a file, or one its user may not write: an answer, as for a repository git can't make.
+	private static Outcome<bool> CantMake(Exception error)
+	{
+		return Outcome<bool>.Fail(
+			"Gate.GitFailed", "The temporary folder for the push couldn't be made: " + error.Message);
 	}
 
 	// As well as it can: a file another process holds or a folder made read-only stays behind, as a killed process's
@@ -138,10 +161,11 @@ public sealed class GitBranchPush(
 		string folder, string address, string worktree, string commit, string branch, Func<Outcome<bool>> beforePush,
 		CancellationToken cancellationToken)
 	{
-		// An empty template, so init copies no hook or config of the person's into the repository.
+		// An empty template, so init copies no hook or config of the person's into the repository. With
+		// core.sharedRepository in the person's config, init would open the folder to its group or to everyone.
 		CommandResult made = await git.RunAsync(
-			[.. OnFresh(folder), "init", "--bare", "--quiet", "--template=", folder], cancellationToken)
-			.ConfigureAwait(false);
+			[.. OnFresh(folder), "-c", "core.sharedRepository=false", "init", "--bare", "--quiet", "--template=", folder],
+			cancellationToken).ConfigureAwait(false);
 		if (made.ExitCode != 0)
 		{
 			return Outcome<bool>.Fail("Gate.GitFailed", made.Error.Trim());
