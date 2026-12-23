@@ -175,6 +175,162 @@ public sealed partial class AgentFilesTests
 			.And.Contain("Gate.UnprovenCriterion");
 	}
 
+	// Each deliberate break once reran a whole test project, minutes at a time, though only the criterion's own tests can
+	// catch it.
+	[Fact]
+	public void Instructions_BuilderOnAFailsIfChange_RunsOnlyTheCoveringTestClasses()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rules = SkillText.Between(text, "## Test-first", "## A rule the job turns on");
+
+		// Assert
+		rules.Should().Contain(
+				"each `Fails if:` change, and each variant of it, run only the test classes that cover the criterion")
+			.And.Contain("`dotnet test --project <test project> -c Release --filter-class \"*.<Class>\"`")
+			.And.Contain("never the whole project");
+	}
+
+	// The Gate reads Failed as the proof, so the table says which run it counts: the one filtered to the covering classes.
+	[Fact]
+	public void Instructions_BuildersFailsIfTable_CountsTheFailuresOfTheFilteredRun()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rules = SkillText.Between(text, "## Test-first", "## A rule the job turns on");
+
+		// Assert
+		rules.Should().Contain("Failed the number of tests that failed in that filtered run");
+		text.Should().NotContain("the number of tests that failed while it was in place");
+	}
+
+	// A mistyped class name runs no test, which looks like a break nothing caught, or, if only the exit code is read, like
+	// one that was.
+	[Fact]
+	public void Instructions_BuilderOnAFilterThatMatchesNoTest_TakesItAsNoProof()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rules = SkillText.Between(text, "## Test-first", "## A rule the job turns on");
+
+		// Assert
+		rules.Should().Contain("A run whose filter matches no test proves nothing")
+			.And.Contain("check that the test named for the criterion ran before you record the row");
+	}
+
+	// A formatting slip or a long line found after the full run costs another full run, so the cheap checks come first; and
+	// the line-width check doesn't see a line that isn't committed yet, so the commit comes before both.
+	[Fact]
+	public void Instructions_BuilderBeforeTheLastFullRun_CommitsThenChecksFormatAndLineWidth()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rules = SkillText.Between(text, "## Test-first", "## A rule the job turns on");
+		string step = SkillText.Between(rules, " 4. ", "A test the spec doesn't name, one that");
+
+		// Assert
+		const string commit = "every `Fails if:` change is undone and everything is committed";
+		int committed = step.IndexOf(commit, StringComparison.Ordinal);
+		int format = step.IndexOf("`dotnet format <solution> --verify-no-changes`", StringComparison.Ordinal);
+		int lineWidth = step.IndexOf(
+			"`dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .worktrees/<issue>`", StringComparison.Ordinal);
+		int fix = step.IndexOf("Fix and commit what either check finds before the full run", StringComparison.Ordinal);
+		int fullRun = step.IndexOf("factory/checks.sh --in", StringComparison.Ordinal);
+		committed.Should().BeGreaterThanOrEqualTo(0, "step 4 should say to undo every change and commit");
+		step.LastIndexOf(commit, StringComparison.Ordinal).Should().Be(committed, "step 4 should say it once");
+		format.Should().BeGreaterThan(committed, "the format check should follow the commit");
+		lineWidth.Should().BeGreaterThan(format, "the line-width check should follow the format check");
+		fix.Should().BeGreaterThan(lineWidth, "what the two checks find should be fixed after both");
+		fullRun.Should().BeGreaterThan(fix, "the full run should come last");
+		step.Should().Contain("reads only committed lines")
+			.And.Contain("In the worktree, run `dotnet format").And.Contain("From the main checkout, run `dotnet run");
+	}
+
+	// checks.sh runs every fast-tier test project, so a run of the touched ones before it ran the same tests twice. It
+	// leaves the slow tier out, so a fix for a failure there also needs both runs again, or the final commit goes unproven.
+	[Fact]
+	public void Instructions_BuildersLastFullRun_IsOneChecksRunOnTheFinalCommit()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rules = SkillText.Between(text, "## Test-first", "## A rule the job turns on");
+		string step = SkillText.Between(rules, " 4. ", "A test the spec doesn't name, one that");
+
+		// Assert
+		int lineWidth = step.IndexOf("gate.cs -- --long-lines", StringComparison.Ordinal);
+		int slowTier = step.IndexOf(
+			"When you touched a slow-tier test project, which `checks.sh` leaves out without `--merge`, run it once yourself",
+			StringComparison.Ordinal);
+		int fullRun = step.IndexOf("`factory/checks.sh --in .worktrees/<issue>`", StringComparison.Ordinal);
+		lineWidth.Should().BeGreaterThanOrEqualTo(0, "step 4 should check the line width");
+		slowTier.Should().BeGreaterThan(lineWidth, "the slow-tier run should follow the line-width check");
+		fullRun.Should().BeGreaterThan(slowTier, "checks.sh should follow the slow-tier run");
+		step.Should().Contain("run the whole test projects once, on the final commit")
+			.And.Contain("`factory/checks.sh --in .worktrees/<issue>`: it is that run")
+			.And.Contain("don't also run the test projects you touched whole before it")
+			.And.Contain("When the slow-tier run or `checks.sh` fails, fix it, commit, and repeat this step from the format check, " +
+				"so both run again on the new final commit")
+			.And.Contain("With no touched slow-tier project, only `checks.sh` runs again")
+			.And.Contain("Both must pass before `STATUS: DONE`");
+		text.Should().NotContain("Run the test projects you touched, then `factory/checks.sh --in");
+	}
+
+	// A builder that splits checks.sh runs its parts by this list, so a part it leaves out is one the Gate finds first.
+	[Fact]
+	public void Instructions_BuilderSplittingTheChecks_ChecksFormatAndLineWidthBeforeTheTests()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rules = SkillText.Between(text, "## Waiting for a command", "## Fix jobs");
+		string split = SkillText.Between(rules, "For `factory/checks.sh`, run its parts", "The Gate still runs");
+
+		// Assert
+		int build = split.IndexOf("`dotnet build`", StringComparison.Ordinal);
+		int format = split.IndexOf("`dotnet format --verify-no-changes`", StringComparison.Ordinal);
+		int lineWidth = split.IndexOf("`gate.cs -- --long-lines`", StringComparison.Ordinal);
+		int tests = split.IndexOf("each test project", StringComparison.Ordinal);
+		build.Should().BeGreaterThanOrEqualTo(0, "the parts should start with the build");
+		format.Should().BeGreaterThan(build, "the format check should follow the build");
+		lineWidth.Should().BeGreaterThan(format, "the line-width check should follow the format check");
+		tests.Should().BeGreaterThan(lineWidth, "the tests should come last");
+	}
+
+	// Step 4 has every builder run the line-width check, which is gate.cs; every other form of it judges or pushes a job,
+	// which only the lead does.
+	[Fact]
+	public void Instructions_BuilderAsATeammate_RunsOnlyTheLineWidthFormOfTheGate()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-builder.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rules = SkillText.Between(text, "## As a teammate", "## What you may change");
+
+		// Assert
+		rules.Should().Contain(
+			"never run `job.cs` or `gate.cs` but `gate.cs -- --long-lines`, never answer for the person");
+		Regex.Count(rules, @"gate\.cs").Should().Be(2, "no other form of gate.cs should be allowed");
+	}
+
 	// A To-confirm fallback once dropped the only case that ran a bug's path, so the fix's test passed without proving
 	// it; and a layout claim only the preview could check was left for the builder to find false after building.
 	[Fact]
