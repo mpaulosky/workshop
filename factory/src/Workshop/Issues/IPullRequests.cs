@@ -24,10 +24,10 @@ public interface IPullRequests
 	Task<Outcome<IReadOnlyList<PullRequest>>> ListOpenAsync(CancellationToken cancellationToken);
 
 	/// <summary>
-	///   Lists the pull requests merged into <c>main</c> among the 100 closed ones updated most recently, forks' included.
-	///   A pull request closed without merging is left out. Each says whether its head branch was in this repository
-	///   (<see cref="MergedPull.InThisRepository" />), marked as <see cref="ListOpenAsync" /> marks an open one: a
-	///   fork's, or one whose fork was deleted, isn't.
+	///   Lists the pull requests merged into <c>main</c> among the 100 closed ones updated most recently, forks'
+	///   included. A pull request closed without merging is left out. Each says whether its head branch was in this
+	///   repository (<see cref="MergedPull.InThisRepository" />), marked as <see cref="ListOpenAsync" /> marks an open
+	///   one: a fork's, or one whose fork was deleted, isn't.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels the call.</param>
 	/// <returns>The merged pull requests, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>

@@ -357,7 +357,8 @@ public sealed class PipelineMergeTests : IDisposable
 		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
-		merged.Value!.PullRequest.Should().Be(new PullRequest(7, "feature/42-add-search", Head, draft, InThisRepository: true));
+		merged.Value!.PullRequest.Should().Be(
+			new PullRequest(7, "feature/42-add-search", Head, draft, InThisRepository: true));
 		await _pulls.Received(readyCalls).MarkReadyAsync(7, Arg.Any<CancellationToken>());
 		await _pulls.Received(1).SquashMergeAsync(7, Head, Arg.Any<CancellationToken>());
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new

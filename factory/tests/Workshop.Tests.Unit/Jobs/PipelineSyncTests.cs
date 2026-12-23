@@ -255,7 +255,8 @@ public sealed class PipelineSyncTests : IDisposable
 
 		// Assert
 		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
-		synced.Ended.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Job = new { Issue = 42 }, PullRequest = 7 });
+		synced.Ended.Should().ContainSingle()
+			.Which.Should().BeEquivalentTo(new { Job = new { Issue = 42 }, PullRequest = 7 });
 	}
 
 	// Nor does a fork's merged pull request end the job: a person merging it didn't merge the job's work.
