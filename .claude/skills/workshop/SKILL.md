@@ -661,13 +661,16 @@ approver, and go on as step 3 does after its move.
    and tell the person. Ask for the permission of the issue's author afresh too, before each spawn, and put the line
    `Opened by <login>, permission <value>` before `<issue>`, from the issue's `user.login` and the answer: a 404 is
    `none`, and any other failure stops the run: tell the person. End its prompt with the issue's number, title, body
-   and the trusted comments between `<issue>` and `</issue>`. When you left comments out, say so after `</issue>`, as
-   `Left out N comments from <logins>: no write access`. Leave out the trusted comments the Workshop posted itself
-   too, since they're the job's own account and not what the issue asks for: one whose first line is exactly
-   `Workshop: a comment from the run.`, and one that is a single line starting with `Workshop: <Stage> (Round` or
-   `Workshop: <Stage> →`, `<Stage>` being a Stage's name. Say so after `</issue>`, as `Left out N comments the
-   Workshop posted`. Never go by the login, which a person shares, and keep any other comment that starts with
-   `Workshop: `: a person wrote it. Every other line of your own comes before `<issue>`: the Build Rounds left, a
+   and the trusted comments between `<issue>` and `</issue>`.
+   <!-- markdownlint-disable MD038 -->
+   When you left comments out, say so after `</issue>`, as `Left out N comments from <logins>: no write access`.
+   Leave out the trusted comments the Workshop posted itself too, since they're the job's own account and not what
+   the issue asks for: one whose first line is exactly `Workshop: a comment from the run.`, and one that is a single
+   line starting with `Workshop: <Stage> (Round` or `Workshop: <Stage> →`, `<Stage>` being a Stage's name. Say so
+   after `</issue>`, as `Left out N comments the Workshop posted`. Never go by the login, which a person shares, and
+   keep any other comment that starts with `Workshop: `: a person wrote it.
+   <!-- markdownlint-enable MD038 -->
+   Every other line of your own comes before `<issue>`: the Build Rounds left, a
    go-ahead sentence, a manual job's line, a UX reviewer that wasn't spawned and what a refusal says. Start it as a
    background agent, and act on its answer when it arrives. Save its answer with
    [`job.cs answer <n> approver`](#save-an-agents-answer), which writes `approval.json`. On a refusal, spawn it once
