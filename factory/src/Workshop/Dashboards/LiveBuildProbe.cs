@@ -22,8 +22,8 @@ namespace Workshop.Dashboards;
 ///   refs, and reads the branch at most once a minute for each job and head, since the served page reloads every 5
 ///   seconds; a new head is read at once, and a failed read is kept for the minute too. A job with no worktree, or one
 ///   git can't read, is told nothing. A job's agents can write the worktree's git config, and the dashboard runs
-///   outside their sandbox, so no read here runs a program that config names: it reads the commits itself, and not
-///   through <see cref="IBranchChanges" />, whose <c>git status</c> can.
+///   outside their sandbox, so no read here runs a program that config names: each goes through
+///   <see cref="WorktreeGit" />, and it reads only the commits, not the whole of <see cref="IBranchChanges" />.
 /// </summary>
 /// <param name="folders">Where the jobs' worktrees and <c>intake.json</c> are.</param>
 /// <param name="git">Runs git.</param>
@@ -33,25 +33,6 @@ public sealed class LiveBuildProbe(
 	JobFolders folders, ICommandRunner git, GateSettings settings, TimeProvider time)
 	: IBuildProbe
 {
-	// What every read of the commits starts with, so git reads each commit's parents from the commit itself: no replace
-	// ref, commit-graph file or shallow file, and no hint about the grafts file s_objectReads names. GitBranchChanges
-	// says how each one changes the parents. core.fsmonitor names a program, which diff-tree runs too. --no-lazy-fetch
-	// starts no fetch of a missing object from a promisor remote, since the config names the program that fetch runs, and
-	// a git too old to know the option fails the read, where it would ignore GIT_NO_LAZY_FETCH.
-	private static readonly string[] s_asStored =
-	[
-		"--no-replace-objects", "--no-lazy-fetch", "-c", "core.commitGraph=false",
-		"-c", "advice.graftFileDeprecated=false", "-c", "core.fsmonitor=false", "--shallow-file", string.Empty,
-	];
-
-	// What every read of the commits runs with: grafts from a file that holds none, and the variable for what
-	// --no-lazy-fetch says.
-	private static readonly Dictionary<string, string> s_objectReads = new(StringComparer.Ordinal)
-	{
-		["GIT_GRAFT_FILE"] = "/dev/null",
-		["GIT_NO_LAZY_FETCH"] = "1",
-	};
-
 	private static readonly TimeSpan s_branchFor = TimeSpan.FromMinutes(1);
 
 	private readonly ConcurrentDictionary<int, CachedCommits> _commits = new();
@@ -67,9 +48,7 @@ public sealed class LiveBuildProbe(
 			return BuildSignals.Unknown;
 		}
 
-		CommandResult head = await git.RunAsync(
-				["--no-replace-objects", "-C", worktree, "rev-parse", "HEAD"], cancellationToken)
-			.ConfigureAwait(false);
+		CommandResult head = await ObjectsAsync(worktree, ["rev-parse", "HEAD"], cancellationToken).ConfigureAwait(false);
 		if (head.ExitCode != 0 || head.Output.Trim() is not { Length: > 0 } sha)
 		{
 			return BuildSignals.Unknown;
@@ -158,7 +137,7 @@ public sealed class LiveBuildProbe(
 	private Task<CommandResult> ObjectsAsync(
 		string worktree, IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
-		return git.RunAsync(["-C", worktree, .. s_asStored, .. args], s_objectReads, cancellationToken);
+		return WorktreeGit.ReadAsync(git, worktree, args, cancellationToken);
 	}
 
 	private sealed record CachedCommits(string Head, DateTimeOffset At, IReadOnlyList<BranchCommit>? Commits);

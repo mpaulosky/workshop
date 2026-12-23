@@ -222,16 +222,15 @@ public sealed class DashboardJobsTests : IDisposable
 
 		// Everything but the failure answers, with tests committed before code, so only the failure hides those chips.
 		ICommandRunner git = Substitute.For<ICommandRunner>();
-		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
-			.Returns(failure == "head"
-				? new CommandResult(128, string.Empty, "fatal: not a git repository")
-				: new CommandResult(0, "1111111111111111111111111111111111111111\n", string.Empty));
 		git.RunAsync(
 				Arg.Any<IReadOnlyList<string>>(),
 				Arg.Any<IReadOnlyDictionary<string, string>>(),
 				Arg.Any<CancellationToken>())
 			.Returns(call => call.Arg<IReadOnlyList<string>>() switch
 			{
+				[.., "rev-parse", "HEAD"] when failure == "head" =>
+					new CommandResult(128, string.Empty, "fatal: not a git repository"),
+				[.., "rev-parse", "HEAD"] => new CommandResult(0, "1111111111111111111111111111111111111111\n", string.Empty),
 				// A failed read's commits are still in its output.
 				[.., "origin/main..HEAD"] when failure == "branch" => new CommandResult(128, "a\nb\n", "fatal: bad object"),
 				[.., "origin/main..HEAD"] => new CommandResult(0, "a\nb\n", string.Empty),

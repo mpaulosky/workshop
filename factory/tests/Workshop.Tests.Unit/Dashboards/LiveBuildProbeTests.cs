@@ -127,8 +127,13 @@ public sealed class LiveBuildProbeTests : IDisposable
 			Arg.Any<IReadOnlyDictionary<string, string>>(),
 			Arg.Any<CancellationToken>());
 		await _git.Received(2).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args =>
-				args.SequenceEqual(new[] { "--no-replace-objects", "-C", Worktree, "rev-parse", "HEAD" })),
+			Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[]
+			{
+				"-C", Worktree, "--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "-c",
+				"core.commitGraph=false", "-c", "advice.graftFileDeprecated=false", "-c", "core.fsmonitor=false",
+				"--shallow-file", string.Empty, "rev-parse", "HEAD",
+			})),
+			Arg.Any<IReadOnlyDictionary<string, string>>(),
 			Arg.Any<CancellationToken>());
 	}
 
@@ -204,10 +209,10 @@ public sealed class LiveBuildProbeTests : IDisposable
 		await Probe().ReadAsync(_job, TestContext.Current.CancellationToken);
 
 		// Assert
-		string protections = $"-C|{Worktree}|--no-replace-objects|--no-lazy-fetch|-c|core.commitGraph=false|"
-			+ "-c|advice.graftFileDeprecated=false|-c|core.fsmonitor=false|--shallow-file||";
+		string protections = $"-C|{Worktree}|--no-replace-objects|--no-lazy-fetch|--no-optional-locks|"
+			+ "-c|core.commitGraph=false|-c|advice.graftFileDeprecated=false|-c|core.fsmonitor=false|--shallow-file||";
 		calls.Should().Equal(
-			($"--no-replace-objects|-C|{Worktree}|rev-parse|HEAD", null, null),
+			(protections + "rev-parse|HEAD", "/dev/null", "1"),
 			(protections + "rev-list|--reverse|--no-merges|origin/main..HEAD", "/dev/null", "1"),
 			(protections + "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv|a1", "/dev/null", "1"),
 			(protections + "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv|b2", "/dev/null", "1"));
@@ -222,7 +227,10 @@ public sealed class LiveBuildProbeTests : IDisposable
 
 	private void HeadIs(string head)
 	{
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")), Arg.Any<CancellationToken>())
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("rev-parse")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, head + "\n", string.Empty));
 	}
 
@@ -235,7 +243,8 @@ public sealed class LiveBuildProbeTests : IDisposable
 	}
 
 	// Only the job's worktree, and origin/main..HEAD in it, is answered, so a read of anything else fails. As git does,
-	// it lists the newest commit first without --reverse, and ends each path with a line feed without -z.
+	// it lists the newest commit first without --reverse, and ends each path with a line feed without -z. The head is
+	// HeadIs's to answer.
 	private void CommitsAre(params BranchCommit[] commits)
 	{
 		CommandResult Answer(IReadOnlyList<string> args)
@@ -261,7 +270,7 @@ public sealed class LiveBuildProbeTests : IDisposable
 		}
 
 		_git.RunAsync(
-				Arg.Any<IReadOnlyList<string>>(),
+				Arg.Is<IReadOnlyList<string>>(args => !args.Contains("rev-parse")),
 				Arg.Any<IReadOnlyDictionary<string, string>>(),
 				Arg.Any<CancellationToken>())
 			.Returns(call => Answer(call.Arg<IReadOnlyList<string>>()));

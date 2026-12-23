@@ -371,6 +371,60 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 		outcome.Message.Should().Contain(Path.Combine(Root, "nuget.config"));
 	}
 
+	// The gate runs outside the sandbox, and git fetches an object the checkout lacks from a promisor remote by itself,
+	// with the program the config names: the read of a build file's blob at the merge base fails instead.
+	[Fact]
+	public async Task GateJobAsync_PromisorRemoteProgramAndAMissingMergeBaseTree_IsRefusedWithoutRunningIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		await planted.PromisorAsync(_git, Root, "planted");
+		await WorktreeGitTests.DeleteObjectAsync(_git, Root, $"{_mergeBase}^{{tree}}");
+		await planted.ControlAsync(
+			_git, Root, ["promisor"], [], "rev-parse", "--verify", "--quiet", $"{_mergeBase}:nuget.config");
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync();
+
+		// Assert
+		planted.Ran("promisor").Should().BeFalse("the gate fetches no object the checkout lacks");
+		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
+		outcome.Message.Should().Contain(Path.Combine(Root, "nuget.config"));
+	}
+
+	[Fact]
+	public async Task GateJobAsync_ProgramsInTheCheckoutsConfig_PassesWithoutRunningThem()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		await planted.FsmonitorAsync(_git, Root);
+		await planted.FilterAsync(_git, Root, ".gitignore");
+		await planted.ControlAsync(_git, Root, ["fsmonitor", "planted"], [".gitignore"]);
+		await planted.PromisorAsync(_git, Root, "planted");
+		WorktreeGitTests.RecordingGit git = new(_git);
+		Gate gate = new(git, _branches, _checks, [], [], new JobFolders(Root), new FixedTime(FixedTime.Noon), _origin);
+
+		// Act
+		Outcome<GateRun> outcome =
+			await gate.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		planted.Markers().Should().BeEmpty("no program the config names may run");
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		string read = $"-C|{Root}|{WorktreeGitTests.Options}rev-parse|--verify|--quiet|{_mergeBase}:";
+		git.Calls.Where(call => call.Line.Contains(_mergeBase + ":", StringComparison.Ordinal)).Distinct().Should()
+			.BeEquivalentTo(new (string, string?)[]
+			{
+				(read + ".editorconfig", WorktreeGitTests.Variables),
+				(read + "Directory.Build.props", WorktreeGitTests.Variables),
+				(read + "nuget.config", WorktreeGitTests.Variables),
+			});
+	}
+
 	// The blobs at the root of the commit's tree and its .config folder, by path, as GitHub's tree lists them.
 	private async Task<IReadOnlyDictionary<string, string>> RootBlobsAsync(string commit)
 	{

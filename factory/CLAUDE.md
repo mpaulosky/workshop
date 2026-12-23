@@ -6,6 +6,10 @@
   `gh api`, which fills `{owner}/{repo}` from the repository it runs in. `clean.cs` asks for a branch's pull requests
   through `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or `GitHub.BadResponse`
   through `GhCalls`. Tests substitute `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.
+  `clean.cs` runs outside the sandbox on worktrees whose git config a job's commands can write, so it uses
+  `WorktreeGit` (below) for a worktree's status, for the `merge-base` that asks whether a branch is behind the merged
+  head, and for `git worktree remove`, whose own check for changes gets the same filters turned off. A status git
+  can't give, a failed lookup included, keeps the worktree.
 - `job.cs new`, `next`, `move`, `merge` and `sync` also call GitHub to comment the start or move on the job's issue in
   one line (`IIssueTracker.CommentAsync`, the body as one `gh api -f` argument, which never reads a leading `@` as a
   file),
@@ -141,8 +145,12 @@
   commits a command names, so the patch isn't read there: each read first resolves `<main>` and the head to full
   commit ids, each once, in the worktree (`git rev-parse --verify <name>^{commit}`, taken only when git exits 0 and
   prints 40 or 64 hex digits; a name that is no commit fails the read with `Gate.GitFailed` before anything is
-  fetched). Those two commands carry `--no-lazy-fetch`: they run outside the sandbox on a worktree whose git config
-  sandboxed commands can write, so a commit the worktree lacks fails the read and runs no promisor remote's program.
+  fetched). Those two commands run through `WorktreeGit`, as every command of the read on the worktree does, the
+  lookups of the grafts file and the two `patch-id` runs with its options and no variables: they run outside the
+  sandbox on a worktree whose git config sandboxed commands can write, so a commit the worktree lacks fails the read
+  and runs no promisor remote's program. The commands that read git's objects on the bare repository (the fetch, the
+  two diffs, the `ls-tree` and the check of its objects) start with the same options and run with the same
+  variables; its `init` carries neither.
   Then it makes a new bare repository in a temporary folder
   only its user can open, fills it by fetching those two ids from the worktree with `transfer.fsckObjects=true`
   and `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
@@ -319,8 +327,9 @@
   the folders' physical paths, which a build sees, and the worktree or a folder between it and the checkout's root
   being a symbolic link refuses it. Any under `.worktrees/` counts, since git ignores that folder. One at the root
   counts unless its bytes, or them with CRLF turned into LF, hash to the blob the job's merge base holds at that path,
-  read with `git --no-replace-objects rev-parse` from a merge base found the same way, and to the blob GitHub's `main`
-  holds there; a symbolic link there counts too. Sandboxed commands can write the checkout's `.git`, so its index,
+  read with `git rev-parse` through `WorktreeGit` from a merge base found the same way, and to the blob GitHub's `main`
+  holds there; a symbolic link there counts too. A tree or blob the checkout lacks isn't fetched, so the file counts.
+  Sandboxed commands can write the checkout's `.git`, so its index,
   filters, file monitor and replace refs aren't asked, and a commit or object only it holds vouches for nothing. A
   checkout behind the merge base is
   refused until it's pulled, and a branch behind the checkout until it merges `origin/main`. Above the repository one
@@ -355,10 +364,15 @@
   the object. The push runs with `--no-replace-objects`, so no replace ref gives another object for that id. The
   branch is the one the worktree is on, which must be `feature/<issue>-*` or `fix/<issue>-*`: any other branch, or
   none, is refused with `Gate.NotJobBranch` and nothing is pushed, for `--release` too. The Gate reads it as a full
-  ref (`git symbolic-ref -q HEAD`, with exactly `refs/heads/` taken off), not through `GitWorktreeBranch`, whose
+  ref (`git symbolic-ref -q HEAD` through `WorktreeGit`, with exactly `refs/heads/` taken off), not through
+  `GitWorktreeBranch`, whose
   `--short` answers `heads/<branch>` when a tag or `refs/<branch>` has the branch's name; a ref outside `refs/heads/`
   keeps its full name and is refused. On `--push` the run keeps its pass and carries the error, as for a push git
   refuses.
+  The Gate's other reads of a worktree go through `WorktreeGit` too: the `cat-file` that reads a protected file's
+  text for the tightening check, where a blob the worktree lacks isn't fetched and reads as `cantJudge`, and the
+  baseline's forced `git worktree remove`. Its two reads of the hooks folder, the push, `worktree add` and `worktree
+  prune` don't.
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
@@ -397,6 +411,42 @@
   rules and shoot take that record, so their tests hand one in; only `GitBranchChangesTests` fakes git's commands.
   It resolves `HEAD` once (`rev-parse HEAD`), and every later read, the two diffs, the `merge-base` and the
   `rev-list`, names that commit id, so a `HEAD` that moves during the read changes nothing it reports.
+- `WorktreeGit` (`factory/src/Workshop/Gates/`) runs every git command the engine reads a job's worktree with, outside
+  the sandbox, so that none runs a program the worktree's git config names, which a job's commands can write:
+  `GitBranchChanges`, the Gate's own reads, `GitHubOriginCheck`'s read of `origin/main`, `GitProtectedPatch`,
+  `GitWorktreeBranch`, both dashboard probes and `clean.cs`. A read is `-C <folder>`, its options, then the command:
+  `--no-replace-objects`, `--no-lazy-fetch` (no fetch of a missing object, which would run a promisor remote's
+  program), `--no-optional-locks` (no index refresh, so no `post-index-change` hook), `core.commitGraph=false`,
+  `advice.graftFileDeprecated=false`, `core.fsmonitor=false` and `--shallow-file` with an empty name. It runs with
+  `GIT_GRAFT_FILE=/dev/null` and `GIT_NO_LAZY_FETCH=1`. The options don't set `core.hooksPath`, which the Gate reads
+  for its push. A git too old to know `--no-lazy-fetch` fails every such read, the Gate's included. The lookups of
+  the grafts file carry the options but not the variables, since with `GIT_GRAFT_FILE` git answers the variable's
+  path and not the repository's file; `patch-id` does too, since `IInputCommandRunner` has no overload that takes
+  both input and variables. The diffs add `--no-ext-diff` and `--no-textconv`, and the one that reads lines
+  `--submodule=short`. A status (`WorktreeGit.StatusAsync`) first lists the settings of the filters the config names,
+  in the worktree itself so its `config.worktree` counts (`config -z --name-only --get-regexp ^filter\.`, exit 1 for
+  none), a pattern that asks nothing of a name's bytes, and picks each filter's `clean`, `process` and `required`
+  itself, a filter with an empty name (`filter..clean`) included. Then it runs `status --porcelain
+  --ignore-submodules=dirty` with each filter's `clean` and `process` set to nothing and its `required` to `false`,
+  through `GIT_CONFIG_COUNT` and its keys and values, since a filter's name can hold `=`. The overrides come after
+  the settings the script inherited that way: they start at the inherited count, an unset or empty one being 0, and
+  the count becomes the total, so the person's own settings still count. So every filter is off for a status, the
+  person's own included: a filtered file git has to compare is compared as it is, and can count as changed where its
+  filter would have made it look committed. git starts no status in a submodule: the status lists them (`ls-files
+  --stage -z`, mode 160000) and, before it runs `git status`, looks at each one's place. Nothing is asked through a
+  link, in the place itself or in any folder between the worktree and it, which git reports as a change by itself;
+  a place that isn't a folder or holds no `.git` is unpopulated; and in one that holds a `.git`, git is asked whether
+  the folder is the top of a repository of its own (`rev-parse --show-cdup`, which must answer blank), since git run
+  beside a `.git` that is no repository answers for the repository around it. Each populated one is then asked the
+  same way, and so on down; one with changes is a line for its path marked `M`, and a command that fails in one
+  fails the whole status with its exit code and error. The runner reads and passes text as UTF-8, so a filter's name
+  that isn't UTF-8 can't be turned off and a submodule's path that isn't can't be looked at: either fails the status,
+  and so does a submodule's `.git` that is no repository, each with exit code 128, an error of the helper's own and
+  no `git status` run. `clean.cs`'s `git worktree remove` gets the filter overrides too, listed in the worktree it
+  removes and placed after the inherited settings the same way, and removes nothing when that lookup fails or names
+  a filter that isn't UTF-8; the baseline's forced remove starts no status and needs none. It doesn't stop a filter
+  or a submodule written between a lookup and the status that follows it, by a process a job's commands left
+  running.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
 - `shoot.cs` runs the job's preview host (`browser.preview.project`; with no `browser.preview` it prints `NONE`) on its
@@ -481,10 +531,11 @@
   unreadable shows the Stage's waiting chip. `tests` and `code` come from `LiveBuildProbe` (an `IBuildProbe`), which
   reads the commits of the job's worktree since the local `origin/main` itself (`rev-list`, then a `diff-tree` per
   commit), at most once a minute per job and head. The dashboard runs outside the sandbox and a job's agents can write
-  the worktree's git config, so the probe runs no program that config names: it never asks `git status`, its reads turn
-  `core.fsmonitor` and textconv off, and `--no-lazy-fetch` (with `GIT_NO_LAZY_FETCH`) stops a promisor remote's fetch,
-  or fails the read in a git too old to know it. They ignore replace refs, the commit-graph, the shallow file and the
-  grafts file, as `GitBranchChanges` does. `tests` shows once a commit
+  the worktree's git config, so the probe runs no program that config names: it never asks `git status`, and every
+  read, its `rev-parse HEAD` included, goes through `WorktreeGit`, with textconv off on the `diff-tree`. So
+  `core.fsmonitor` is off, and `--no-lazy-fetch` (with `GIT_NO_LAZY_FETCH`) stops a promisor remote's fetch, or fails
+  the read in a git too old to know it. They ignore replace refs, the commit-graph, the shallow file and the grafts
+  file, as `GitBranchChanges` does. `tests` shows once a commit
   changes only test folders, which a refactor or test-fix never shows, and `code` once a later commit changes code (any
   commit, for a kind that skips test-first); a worktree git can't read shows neither. `proven`
   (`FailsIfTable.CountProven`, amber until every criterion is proven) and `built` (once `FailsIfTable.Judge` passes the
@@ -494,8 +545,9 @@
   that can't be read shows no chip, only an answer with no verdict.
   A job at Approve, escalated from it, or merged after reaching it shows the stage's steps as chips
   (`ApproveIndicators`), with the approver's answer when it isn't `approve`: sync (whether the head of the job's
-  worktree, or else of its one branch, holds the local `origin/main`, which the dashboard never fetches, reading with
-  `--no-replace-objects`), approval (`approval.json`'s `approve`, written after the job's latest move to Approve, or a
+  worktree, or else of its one branch, holds the local `origin/main`, which the dashboard never fetches, reading
+  through `WorktreeGit`, so a commit the repository lacks leaves it unknown),
+  approval (`approval.json`'s `approve`, written after the job's latest move to Approve, or a
   person's go-ahead as `manual approved`, which wins) and GitHub's checks on that head (`CheckRuns.Judge`, as `job.cs
   merge` judges them). `LiveApproveProbe` asks git and GitHub, at most once a minute per job and head for the checks;
   what it can't tell shows no chip, and a merged job's steps are all green without asking. The Done column shows ten

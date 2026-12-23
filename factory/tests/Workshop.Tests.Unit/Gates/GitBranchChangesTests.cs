@@ -20,12 +20,13 @@ public sealed class GitBranchChangesTests
 	private const string Head = "c7695bfe075a996eb6059c6d2713d42fcef2bf2e";
 	private const string Base = "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6";
 
-	// What every read of objects starts with, after -C <worktree>: no replace refs, no commit-graph, no hint about the
-	// grafts file GIT_GRAFT_FILE names, no shallow file.
+	// What every command of a read starts with, after -C <worktree>: no replace refs, no fetch of a missing object, no
+	// index refresh, no commit-graph, no hint about the grafts file GIT_GRAFT_FILE names, no file monitor, no shallow
+	// file.
 	private static readonly string[] AsStored =
 	[
-		"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
-		"--shallow-file", "",
+		"--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "-c", "core.commitGraph=false",
+		"-c", "advice.graftFileDeprecated=false", "-c", "core.fsmonitor=false", "--shallow-file", "",
 	];
 
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
@@ -34,20 +35,29 @@ public sealed class GitBranchChangesTests
 	public GitBranchChangesTests()
 	{
 		_sut = new GitBranchChanges(_git);
-		Git(["status", "--porcelain"], new CommandResult(0, string.Empty, string.Empty));
-		Git(["rev-parse", "HEAD"], new CommandResult(0, Head + "\n", string.Empty));
 		Git(
-			["rev-parse", "--git-path", "info/grafts"],
+			[.. AsStored, "config", "-z", "--name-only", "--get-regexp", WorktreeGitTests.FilterNames],
+			new CommandResult(1, string.Empty, string.Empty));
+		Git([.. AsStored, "ls-files", "--stage", "-z"], new CommandResult(0, string.Empty, string.Empty));
+		Git(
+			[.. AsStored, "status", "--porcelain", "--ignore-submodules=dirty"],
+			new CommandResult(0, string.Empty, string.Empty));
+		Git([.. AsStored, "rev-parse", "HEAD"], new CommandResult(0, Head + "\n", string.Empty));
+		Git(
+			[.. AsStored, "rev-parse", "--git-path", "info/grafts"],
 			new CommandResult(0, ".git/no-such-folder/info/grafts\n", string.Empty));
 		Git(
-			["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"],
+			[.. AsStored, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts"],
 			new CommandResult(0, "/repo/.git/no-such-folder/info/grafts\n", string.Empty));
 		Git(
-			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"origin/main...{Head}"],
+			[
+				.. AsStored, "diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv",
+				$"origin/main...{Head}",
+			],
 			new CommandResult(0, "M\0src/UI/Program.cs\0A\0tests/UI.Tests.Unit/Program Tests.cs\0", string.Empty));
 		Git(
 			[
-				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
 				$"origin/main...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, "--- a/src/UI/Program.cs\n+++ b/src/UI/Program.cs\n@@ -4,0 +5 @@\n+app.Run();\n", string.Empty));
@@ -95,11 +105,14 @@ public sealed class GitBranchChangesTests
 		// Arrange
 		const string main = "e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4";
 		Git(
-			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"{main}...{Head}"],
+			[
+				.. AsStored, "diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv",
+				$"{main}...{Head}",
+			],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
 			[
-				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
 				$"{main}...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, string.Empty, string.Empty));
@@ -121,7 +134,9 @@ public sealed class GitBranchChangesTests
 	public async Task ReadAsync_UncommittedOrUntrackedFiles_IsNotClean()
 	{
 		// Arrange
-		Git(["status", "--porcelain"], new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty));
+		Git(
+			[.. AsStored, "status", "--porcelain", "--ignore-submodules=dirty"],
+			new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty));
 
 		// Act
 		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
@@ -136,7 +151,10 @@ public sealed class GitBranchChangesTests
 	{
 		// Arrange
 		Git(
-			[.. AsStored, "diff", "-z", "--name-status", "--no-renames", $"origin/main...{Head}"],
+			[
+				.. AsStored, "diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", "--no-textconv",
+				$"origin/main...{Head}",
+			],
 			new CommandResult(0, string.Empty, string.Empty));
 		Git(
 			[.. AsStored, "rev-list", "--reverse", "--no-merges", $"origin/main..{Head}"],
@@ -166,21 +184,11 @@ public sealed class GitBranchChangesTests
 	{
 		// Arrange
 		CommandResult failure = new(128, string.Empty, "fatal: bad revision 'origin/main...HEAD'\n");
-		if (command is "status" or "rev-parse")
-		{
-			_git.RunAsync(
-					Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == command),
-					Arg.Any<CancellationToken>())
-				.Returns(failure);
-		}
-		else
-		{
-			_git.RunAsync(
-					Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == command),
-					Arg.Any<IReadOnlyDictionary<string, string>>(),
-					Arg.Any<CancellationToken>())
-				.Returns(failure);
-		}
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == command),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(failure);
 
 		// Act
 		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
@@ -446,7 +454,9 @@ public sealed class GitBranchChangesTests
 	public async Task ReadAsync_GraftsLookupAsWrittenFails_FailsAsGitFailedWithItsError()
 	{
 		// Arrange
-		Git(["rev-parse", "--git-path", "info/grafts"], new CommandResult(128, string.Empty, "fatal: no path\n"));
+		Git(
+			[.. AsStored, "rev-parse", "--git-path", "info/grafts"],
+			new CommandResult(128, string.Empty, "fatal: no path\n"));
 
 		// Act
 		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
@@ -460,7 +470,7 @@ public sealed class GitBranchChangesTests
 	public async Task ReadAsync_GraftsLookupAsWrittenPrintsNoPath_FailsAsGitFailed()
 	{
 		// Arrange
-		Git(["rev-parse", "--git-path", "info/grafts"], new CommandResult(0, "\n", string.Empty));
+		Git([.. AsStored, "rev-parse", "--git-path", "info/grafts"], new CommandResult(0, "\n", string.Empty));
 
 		// Act
 		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
@@ -508,16 +518,16 @@ public sealed class GitBranchChangesTests
 		string[] objectReads = ["diff", "merge-base", "rev-list", "diff-tree"];
 		List<IReadOnlyList<string>> reads = [.. calls.Where(args => objectReads.Contains(CommandOf(args)))];
 		reads.Select(CommandOf).Should().Equal("diff", "diff", "merge-base", "rev-list", "diff-tree", "diff-tree");
-		reads.Should().AllSatisfy(args => args.Skip(2).Take(7).Should().Equal(
+		reads.Should().AllSatisfy(args => args.Skip(2).Take(11).Should().Equal(
 			[
-				"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
-				"--shallow-file", "",
+				"--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "-c", "core.commitGraph=false",
+				"-c", "advice.graftFileDeprecated=false", "-c", "core.fsmonitor=false", "--shallow-file", "",
 			],
 			string.Join(' ', args)));
 	}
 
 	[Fact]
-	public async Task ReadAsync_CleanBranch_SetsTheGraftFileOnEveryObjectReadAndNoOtherCall()
+	public async Task ReadAsync_CleanBranch_SetsTheGraftFileOnEveryReadButTheGraftsLookups()
 	{
 		// Arrange
 		List<(string? Command, string? GraftFile)> calls = [];
@@ -529,8 +539,10 @@ public sealed class GitBranchChangesTests
 
 		// Assert
 		calls.Should().Equal(
-			("status", null),
-			("rev-parse", null),
+			("config", "/dev/null"),
+			("ls-files", "/dev/null"),
+			("status", "/dev/null"),
+			("rev-parse", "/dev/null"),
 			("rev-parse", null),
 			("rev-parse", null),
 			("diff", "/dev/null"),
@@ -622,24 +634,350 @@ public sealed class GitBranchChangesTests
 		(await RealGit(git, root, "symbolic-ref", "HEAD")).Trim().Should().Be("refs/heads/decoy");
 	}
 
+	// The Gate reads a branch outside the sandbox, and a job's commands can write the worktree's git config, which
+	// names programs git runs by itself: none of them runs, and the read answers as it would without them.
+	[Theory]
+	[InlineData("fsmonitor")]
+	[InlineData("clean filter")]
+	[InlineData("process filter")]
+	[InlineData("textconv")]
+	[InlineData("hook")]
+	public async Task ReadAsync_ProgramsInTheWorktreesConfig_ReadsTheBranchWithoutRunningThem(string program)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory folder = new();
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string main = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		await CommitFileAsync(git, root, "branch.cs", "branch");
+		string marker = program;
+		switch (program)
+		{
+			case "fsmonitor":
+				await planted.FsmonitorAsync(git, root);
+				await planted.ControlAsync(git, root, [marker], []);
+				break;
+			case "clean filter":
+				marker = "planted";
+				await planted.FilterAsync(git, root, "start.txt");
+				await planted.ControlAsync(git, root, [marker], ["start.txt"]);
+				break;
+			case "process filter":
+				marker = "planted";
+				await planted.FilterAsync(git, root, "start.txt", kind: "process");
+				await planted.ControlAsync(git, root, [marker], ["start.txt"]);
+				break;
+			case "textconv":
+				await planted.TextconvAsync(git, root, "*.cs");
+				await planted.ControlAsync(git, root, [marker], [], "diff", main, "HEAD");
+				break;
+			default:
+				await planted.HookAsync(git, root);
+				WorktreeGitTests.Planted.Touch(Path.Combine(root, "start.txt"));
+				await planted.ControlAsync(git, root, [marker], ["start.txt"]);
+				break;
+		}
+
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		planted.Ran(marker).Should().BeFalse("the read runs no program the worktree's git config names");
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Clean.Should().BeTrue();
+		outcome.Value.Changed.Should().Equal(new ChangedFile("A", "branch.cs"));
+		outcome.Value.Added.Should().Equal(new AddedLine("branch.cs", 1, "branch"));
+	}
+
+	// git fetches an object the repository lacks from a promisor remote by itself, with the program the config names
+	// for it: the status, which needs the head's tree, and the first diff, which needs main's commit, fail instead.
+	[Theory]
+	[InlineData("the head's tree")]
+	[InlineData("main's commit")]
+	public async Task ReadAsync_PromisorRemoteProgramAndAMissingObject_FailsWithoutRunningIt(string missing)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		using TempDirectory folder = new();
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string main = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		await CommitFileAsync(git, root, "branch.cs", "branch");
+		await planted.PromisorAsync(git, root, "planted");
+		bool tree = missing == "the head's tree";
+		await WorktreeGitTests.DeleteObjectAsync(git, root, tree ? "HEAD^{tree}" : main);
+		string[] control = tree ? ["status"] : ["diff", "--name-status", $"{main}...HEAD"];
+		await planted.ControlAsync(git, root, ["promisor"], [], control);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		planted.Ran("promisor").Should().BeFalse("the read fetches no missing object");
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().NotBeNullOrWhiteSpace();
+	}
+
+	[Fact]
+	public async Task ReadAsync_CleanBranch_RunsEveryCommandWithTheProtections()
+	{
+		// Arrange
+		// Every call is answered, whatever its options, so a read that lost some still runs and is judged below.
+		const string Read = $"-C|{Worktree}|{WorktreeGitTests.Options}";
+		const string Diff = "--no-ext-diff|--no-textconv";
+		const string Files = "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv";
+		List<(string Line, string? Variables)> calls = [];
+		RecordEveryCall((args, environment) => calls.Add((
+			string.Join('|', args),
+			environment is null ? null : string.Join('|', environment
+				.OrderBy(variable => variable.Key, StringComparer.Ordinal)
+				.Select(variable => $"{variable.Key}={variable.Value}")))));
+
+		// Act
+		await _sut.ReadAsync(Worktree, "origin/main", TestContext.Current.CancellationToken);
+
+		// Assert
+		calls.Should().Equal(
+			(Read + WorktreeGitTests.FiltersLookup, WorktreeGitTests.Variables),
+			(Read + WorktreeGitTests.SubmodulesLookup, WorktreeGitTests.Variables),
+			(Read + WorktreeGitTests.Status, WorktreeGitTests.Variables),
+			(Read + "rev-parse|HEAD", WorktreeGitTests.Variables),
+			(Read + "rev-parse|--path-format=absolute|--git-path|info/grafts", null),
+			(Read + "rev-parse|--git-path|info/grafts", null),
+			(Read + $"diff|-z|--name-status|--no-renames|{Diff}|origin/main...", WorktreeGitTests.Variables),
+			(
+				Read + $"diff|-U0|--no-color|{Diff}|--submodule=short|--no-renames|origin/main...|--|*.cs|*.razor",
+				WorktreeGitTests.Variables),
+			(Read + "merge-base|origin/main|", WorktreeGitTests.Variables),
+			(Read + "rev-list|--reverse|--no-merges|origin/main..", WorktreeGitTests.Variables),
+			(Read + Files + "|t1", WorktreeGitTests.Variables),
+			(Read + Files + "|c1", WorktreeGitTests.Variables));
+	}
+
+	// A submodule has a git config of its own, which a job's commands can write too, and git status asks each
+	// submodule for its changes by itself. The status asks none that way and reads each one as it reads the worktree.
+	[Theory]
+	[InlineData("fsmonitor", false)]
+	[InlineData("fsmonitor", true)]
+	[InlineData("clean filter", false)]
+	[InlineData("clean filter", true)]
+	public async Task ReadAsync_ProgramInASubmodulesConfig_ReadsWhetherItIsCleanWithoutRunningIt(
+		string program, bool edited)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory folder = new();
+		using TempDirectory outside = new();
+		ProcessCommandRunner git = new("git");
+		string root = await RepositoryWithSubmodulesAsync(git, folder, nested: false);
+		string main = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+		string marker = await PlantInSubmoduleAsync(git, new(outside.Path), root, "lib", "lib.txt", program, edited);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		new WorktreeGitTests.Planted(outside.Path).Ran(marker).Should()
+			.BeFalse("the read runs no program a submodule's git config names");
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Clean.Should().Be(!edited);
+	}
+
+	// git run in a folder with no repository of its own answers for the one around it, so asking a submodule's empty
+	// folder would ask the worktree again, for ever. And a link there leads out of the worktree, to a repository whose
+	// config is anyone's: neither is asked anything.
+	[Theory]
+	[InlineData("an empty folder", true)]
+	[InlineData("a link", false)]
+	public async Task ReadAsync_SubmodulesPlaceIsEmptyOrALink_AsksNothingThere(string place, bool clean)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows() && place == "a link", "A link needs a right Windows may not give.");
+		using TempDirectory folder = new();
+		ProcessCommandRunner real = new("git");
+		string target = await WorktreeGitTests.NewRepositoryAsync(real, Path.Combine(folder.Path, "target"), "lib.txt");
+		string recorded = (await RealGit(real, target, "rev-parse", "HEAD")).Trim();
+		string root = await NewRepositoryAsync(real, folder);
+		await CommitFileAsync(real, root, "start.txt", "start");
+		await RealGit(real, root, "update-index", "--add", "--cacheinfo", $"160000,{recorded},lib");
+		await RealGit(real, root, "commit", "-m", "a submodule");
+		string main = (await RealGit(real, root, "rev-parse", "HEAD")).Trim();
+		string lib = Path.Combine(root, "lib");
+		if (place == "a link")
+		{
+			Directory.CreateSymbolicLink(lib, target);
+		}
+		else
+		{
+			Directory.CreateDirectory(lib);
+		}
+
+		string[] refused = [lib, target];
+		WorktreeGitTests.RecordingGit git = new(real)
+		{
+			Answer = args => refused.Contains(args[1])
+				? new CommandResult(128, string.Empty, $"fatal: asked in {args[1]}\n")
+				: null,
+		};
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Clean.Should().Be(clean);
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => refused.Contains(call.Line.Split('|')[1]), "nothing is asked there");
+	}
+
+	// A link in a folder above a submodule leads out of the worktree as one in its place does.
+	[Fact]
+	public async Task ReadAsync_SubmodulesParentFolderIsALink_AsksNothingThere()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "A link needs a right Windows may not give.");
+		using TempDirectory folder = new();
+		ProcessCommandRunner real = new("git");
+		string outside = Path.Combine(folder.Path, "outside");
+		string target = await WorktreeGitTests.NewRepositoryAsync(real, Path.Combine(outside, "lib"), "lib.txt");
+		string recorded = (await RealGit(real, target, "rev-parse", "HEAD")).Trim();
+		string root = await NewRepositoryAsync(real, folder);
+		await CommitFileAsync(real, root, "start.txt", "start");
+		await RealGit(real, root, "update-index", "--add", "--cacheinfo", $"160000,{recorded},libs/lib");
+		await RealGit(real, root, "commit", "-m", "a submodule");
+		string main = (await RealGit(real, root, "rev-parse", "HEAD")).Trim();
+		Directory.CreateSymbolicLink(Path.Combine(root, "libs"), outside);
+		string[] refused = [Path.Combine(root, "libs", "lib"), target];
+		WorktreeGitTests.RecordingGit git = new(real)
+		{
+			Answer = args => refused.Contains(args[1])
+				? new CommandResult(128, string.Empty, $"fatal: asked in {args[1]}\n")
+				: null,
+		};
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Clean.Should().BeFalse();
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => refused.Contains(call.Line.Split('|')[1]), "nothing is asked there");
+	}
+
+	// A submodule can hold submodules, each with a config of its own again.
+	[Theory]
+	[InlineData("fsmonitor", false)]
+	[InlineData("fsmonitor", true)]
+	[InlineData("clean filter", false)]
+	[InlineData("clean filter", true)]
+	public async Task ReadAsync_ProgramInANestedSubmodulesConfig_ReadsWhetherItIsCleanWithoutRunningIt(
+		string program, bool edited)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory folder = new();
+		using TempDirectory outside = new();
+		ProcessCommandRunner git = new("git");
+		string root = await RepositoryWithSubmodulesAsync(git, folder, nested: true);
+		string main = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+		string marker = await PlantInSubmoduleAsync(
+			git, new(outside.Path), root, Path.Combine("lib", "inner"), "inner.txt", program, edited);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		new WorktreeGitTests.Planted(outside.Path).Ran(marker).Should()
+			.BeFalse("the read runs no program a nested submodule's git config names");
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Clean.Should().Be(!edited);
+	}
+
+	// A real repository with the submodule lib, which holds lib.txt, checked out in it. Nested, lib has a submodule of
+	// its own, inner, which holds inner.txt, checked out too.
+	private static async Task<string> RepositoryWithSubmodulesAsync(ICommandRunner git, TempDirectory folder, bool nested)
+	{
+		string[] fromAFile = ["-c", "protocol.file.allow=always"];
+		string lib = await WorktreeGitTests.NewRepositoryAsync(git, Path.Combine(folder.Path, "lib-origin"), "lib.txt");
+		if (nested)
+		{
+			string inner =
+				await WorktreeGitTests.NewRepositoryAsync(git, Path.Combine(folder.Path, "inner-origin"), "inner.txt");
+			await RealGit(git, lib, [.. fromAFile, "submodule", "add", inner, "inner"]);
+			await RealGit(git, lib, "commit", "-m", "inner");
+		}
+
+		string root = await NewRepositoryAsync(git, folder);
+		await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, [.. fromAFile, "submodule", "add", lib, "lib"]);
+		await RealGit(git, root, [.. fromAFile, "submodule", "update", "--init", "--recursive"]);
+		await RealGit(git, root, "commit", "-m", "lib");
+		return root;
+	}
+
+	// Plants a program in one submodule's own config, with a file of it touched, or edited and left uncommitted, shows
+	// that a plain git status of the worktree runs it, and answers its marker.
+	private static async Task<string> PlantInSubmoduleAsync(
+		ICommandRunner git, WorktreeGitTests.Planted planted, string root, string submodule, string file, string program,
+		bool edited)
+	{
+		string folder = Path.Combine(root, submodule);
+		string marker = "fsmonitor";
+		if (program == "fsmonitor")
+		{
+			await planted.FsmonitorAsync(git, folder);
+			WorktreeGitTests.Planted.Touch(Path.Combine(folder, file));
+		}
+		else
+		{
+			marker = "planted";
+			await planted.FilterAsync(git, folder, file);
+		}
+
+		await planted.ControlAsync(git, root, [marker], [Path.Combine(submodule, file)]);
+		if (edited)
+		{
+			await File.WriteAllTextAsync(Path.Combine(folder, file), "edited\n", TestContext.Current.CancellationToken);
+		}
+
+		return marker;
+	}
+
 	private void Commit(string sha, string files)
 	{
 		Git(
-			[.. AsStored, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", sha],
+			[.. AsStored, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-textconv", sha],
 			new CommandResult(0, files, string.Empty));
 	}
 
-	// Answers exactly this git command run in the worktree: an object read, which starts with AsStored, only when it
-	// runs with GIT_GRAFT_FILE=/dev/null and nothing else, and any other command only when it runs with no variables.
+	// Answers exactly this git command run in the worktree: a read only when it runs with GIT_GRAFT_FILE=/dev/null,
+	// GIT_NO_LAZY_FETCH=1 and nothing else, and a lookup of the grafts file only when it runs with no variables.
 	private void Git(string[] args, CommandResult result)
 	{
 		string[] expected = ["-C", Worktree, .. args];
-		if (args.Take(AsStored.Length).SequenceEqual(AsStored))
+		if (!args.Contains("--git-path"))
 		{
 			_git.RunAsync(
 					Arg.Is<IReadOnlyList<string>>(actual => actual.SequenceEqual(expected)),
 					Arg.Is<IReadOnlyDictionary<string, string>>(environment =>
-						environment.Count == 1 && environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"),
+						environment.Count == 2 && environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"
+						&& environment.GetValueOrDefault("GIT_NO_LAZY_FETCH") == "1"),
 					Arg.Any<CancellationToken>())
 				.Returns(result);
 			return;
@@ -671,7 +1009,7 @@ public sealed class GitBranchChangesTests
 			.Returns(call => Answer(call.Arg<IReadOnlyList<string>>(), call.Arg<IReadOnlyDictionary<string, string>>()));
 	}
 
-	// The git command after -C <folder> and any options before it. The whole of an object read's options is skipped,
+	// The git command after -C <folder> and any options before it. The whole of a read's options is skipped,
 	// and nothing less, so a call with only a part of them answers no command's name.
 	private static string? CommandOf(IReadOnlyList<string> args)
 	{
@@ -826,22 +1164,22 @@ public sealed class GitBranchChangesTests
 	// left running could: after the head was read, and before any object is.
 	private sealed class HeadMovedOnceItWasRead(ICommandRunner git, string branch) : ICommandRunner
 	{
-		public async Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
-			CommandResult result = await git.RunAsync(args, cancellationToken);
-			if (args.Count == 4 && args[2] == "rev-parse" && args[3] == "HEAD")
+			return git.RunAsync(args, cancellationToken);
+		}
+
+		public async Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			CommandResult result = await git.RunAsync(args, environment, cancellationToken);
+			if (args[^2] == "rev-parse" && args[^1] == "HEAD")
 			{
 				CommandResult moved = await git.RunAsync(["-C", args[1], "symbolic-ref", "HEAD", branch], cancellationToken);
 				moved.ExitCode.Should().Be(0, moved.Error);
 			}
 
 			return result;
-		}
-
-		public Task<CommandResult> RunAsync(
-			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
-		{
-			return git.RunAsync(args, environment, cancellationToken);
 		}
 	}
 

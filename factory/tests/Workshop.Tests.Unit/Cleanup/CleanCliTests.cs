@@ -9,6 +9,7 @@
 
 using Workshop.Cleanup;
 using Workshop.Issues;
+using Workshop.Tests.Unit.Gates;
 
 namespace Workshop.Tests.Unit.Cleanup;
 
@@ -204,6 +205,315 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		_error.ToString().Should().Be("Clean.GitHubFailed: HTTP 502" + Environment.NewLine);
 		(await Branches()).Should().Equal("feature/8-a", "feature/9-b", "main");
 		(await OriginBranches()).Should().Equal("feature/8-a", "feature/9-b", "main");
+	}
+
+	// clean.cs runs outside the sandbox, and a job's commands can write a worktree's git config and its files: a clean
+	// filter that prints the committed content hides a changed file from git, so the status asks with every filter off.
+	// The check git worktree remove makes by itself is asked the same way, for a change made after the status passed.
+	[Theory]
+	[InlineData("before the status")]
+	[InlineData("as the worktree is removed")]
+	public async Task RunAsync_UncommittedChangeAFilterHides_KeepsTheWorktreeWithoutRunningIt(string changed)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string worktree = Path.Combine(_clone, ".worktrees", "7");
+		string file = Path.Combine(worktree, "work.txt");
+		string head = await BranchWithAFile("feature/7-hidden", "7");
+		Pull("feature/7-hidden", new BranchPull(20, Open: false, Merged: true, head));
+		await GitIn(
+			worktree, "config", "filter.planted.clean", planted.Program("planted", "cat > /dev/null\nprintf 'work\\n'"));
+		await WorktreeGitTests.Planted.AttributeAsync(_git, worktree, "work.txt filter=planted");
+		bool before = changed == "before the status";
+		if (before)
+		{
+			// The filter prints the committed content, so a plain status runs it and reports nothing.
+			await File.WriteAllTextAsync(file, "WORK\n", TestContext.Current.CancellationToken);
+			(await GitIn(worktree, "--no-optional-locks", "status", "--porcelain")).Should().BeEmpty();
+			planted.Ran("planted").Should().BeTrue();
+			planted.Forget("planted");
+		}
+
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Before = args => before || !args.Contains("remove")
+				? Task.CompletedTask
+				: File.WriteAllTextAsync(file, "WORK\n", TestContext.Current.CancellationToken),
+		};
+
+		// Act
+		await CleanWith(git);
+
+		// Assert
+		planted.Ran("planted").Should().BeFalse("clean.cs runs no filter the worktree's config names");
+		(await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be("WORK\n");
+		(await Branches()).Should().Equal("feature/7-hidden", "main");
+		string kept = Lines(_output.ToString()).Should()
+			.ContainSingle(line => line.StartsWith("KEPT local feature/7-hidden: ", StringComparison.Ordinal)).Subject;
+		if (before)
+		{
+			kept.Should().Be("KEPT local feature/7-hidden: its worktree has uncommitted changes");
+		}
+		else
+		{
+			git.Calls.Should().Contain(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal));
+		}
+	}
+
+	[Theory]
+	[InlineData("fsmonitor")]
+	[InlineData("clean filter")]
+	[InlineData("clean filter in the worktree's own config")]
+	[InlineData("hook")]
+	public async Task RunAsync_ProgramsInTheConfigOfACleanWorktree_RemovesItWithoutRunningThem(string program)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string worktree = Path.Combine(_clone, ".worktrees", "8");
+		string head = await BranchWithAFile("feature/8-done", "8");
+		Pull("feature/8-done", new BranchPull(21, Open: false, Merged: true, head));
+		string marker = program switch { "fsmonitor" or "hook" => program, _ => "planted" };
+
+		// Planted once the fetch from origin is over, since what that runs isn't this test's.
+		WhenAskedFor("feature/8-done", async () =>
+		{
+			string[] touched = ["work.txt"];
+			switch (program)
+			{
+				case "fsmonitor":
+					await planted.FsmonitorAsync(_git, worktree);
+					touched = [];
+					break;
+				case "clean filter":
+					await planted.FilterAsync(_git, worktree, "work.txt");
+					break;
+				case "hook":
+					await planted.HookAsync(_git, worktree);
+					WorktreeGitTests.Planted.Touch(Path.Combine(worktree, "work.txt"));
+					break;
+				default:
+					await Git("config", "extensions.worktreeConfig", "true");
+					await planted.FilterAsync(_git, worktree, "work.txt", worktreeConfig: true);
+					break;
+			}
+
+			await planted.ControlAsync(_git, worktree, [marker], touched);
+		});
+
+		// Act
+		int exitCode = await Clean();
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		planted.Ran(marker).Should().BeFalse("clean.cs runs no program the worktree's config names");
+		Directory.Exists(worktree).Should().BeFalse(_output.ToString());
+	}
+
+	[Fact]
+	public async Task RunAsync_FilterWithAnEmptyNameInACleanWorktree_RemovesItWithoutRunningIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string worktree = Path.Combine(_clone, ".worktrees", "8");
+		string head = await BranchWithAFile("feature/8-done", "8");
+		Pull("feature/8-done", new BranchPull(21, Open: false, Merged: true, head));
+
+		// Planted once the fetch from origin is over, since what that runs isn't this test's.
+		WhenAskedFor("feature/8-done", async () =>
+		{
+			await planted.FilterAsync(_git, worktree, "work.txt", filter: string.Empty, marker: "empty");
+			await planted.ControlAsync(_git, worktree, ["empty"], ["work.txt"]);
+		});
+		WorktreeGitTests.RecordingGit git = new(_git);
+
+		// Act
+		int exitCode = await CleanWith(git);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		planted.Ran("empty").Should().BeFalse("clean.cs runs no filter, one with an empty name included");
+		Directory.Exists(worktree).Should().BeFalse(_output.ToString());
+
+		// git runs no clean command of a filter whose process is set, to nothing too, so the marker alone doesn't show
+		// that the remove was given all three overrides.
+		git.Calls.Where(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal)).Should()
+			.ContainSingle().Which.Variables.Should()
+			.Contain("=filter..clean|").And.Contain("=filter..process|").And.Contain("=filter..required|");
+	}
+
+	[Fact]
+	public async Task RunAsync_PromisorRemoteProgramAndAnUnknownMergedHead_KeepsTheBranchWithoutRunningIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		const string Unknown = "0123456789abcdef0123456789abcdef01234567";
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string tip = await Branch("feature/9-unknown");
+		Pull("feature/9-unknown", new BranchPull(22, Open: false, Merged: true, Unknown));
+		WhenAskedFor("feature/9-unknown", async () =>
+		{
+			await planted.PromisorAsync(_git, _clone, "planted");
+			await planted.ControlAsync(_git, _clone, ["promisor"], [], "merge-base", "--is-ancestor", tip, Unknown);
+		});
+
+		// Act
+		await Clean();
+
+		// Assert
+		planted.Ran("promisor").Should().BeFalse("clean.cs fetches no commit the clone lacks");
+		(await Branches()).Should().Equal("feature/9-unknown", "main");
+		_output.ToString().Should().Contain("KEPT local feature/9-unknown: has commits that #22 didn't merge");
+	}
+
+	// A status that failed says nothing about the worktree, so it isn't removed.
+	[Theory]
+	[InlineData("config")]
+	[InlineData("ls-files")]
+	public async Task RunAsync_ALookupOfTheWorktreesStatusFails_KeepsTheWorktree(string lookup)
+	{
+		// Arrange
+		string worktree = Path.Combine(_clone, ".worktrees", "25");
+		string head = await BranchWithAFile("feature/25-unread", "25");
+		Pull("feature/25-unread", new BranchPull(23, Open: false, Merged: true, head));
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Answer = args => Path.GetFileName(args[1]) == "25" && args.Contains(lookup)
+				? new CommandResult(128, string.Empty, "fatal: unreadable\n")
+				: null,
+		};
+
+		// Act
+		await CleanWith(git);
+
+		// Assert
+		Directory.Exists(worktree).Should().BeTrue();
+		(await GitIn(worktree, "status", "--porcelain")).Should().BeEmpty();
+		(await Branches()).Should().Equal("feature/25-unread", "main");
+		Lines(_output.ToString()).Should().Contain("KEPT local feature/25-unread: its worktree has uncommitted changes");
+		git.Calls.Should().Contain(call => call.Line.Contains($"|{lookup}|", StringComparison.Ordinal))
+			.And.NotContain(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal));
+	}
+
+	// With an object of the head missing git can't tell whether the worktree has changes: it's kept, and nothing is
+	// fetched from the promisor remote the config names, in the status or in the check git worktree remove makes.
+	[Theory]
+	[InlineData("the head's commit", "before the status")]
+	[InlineData("the head's tree", "before the status")]
+	[InlineData("the head's tree", "as the worktree is removed")]
+	public async Task RunAsync_PromisorRemoteProgramAndAMissingObject_KeepsTheWorktreeWithoutRunningIt(
+		string missing, string deleted)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string worktree = Path.Combine(_clone, ".worktrees", "26");
+		string head = await BranchWithAFile("feature/26-missing", "26", push: false);
+		Pull("feature/26-missing", new BranchPull(24, Open: false, Merged: true, head));
+		bool beforeTheStatus = deleted == "before the status";
+		async Task DeleteAsync()
+		{
+			await planted.PromisorAsync(_git, worktree, "planted");
+			await WorktreeGitTests.DeleteObjectAsync(_git, worktree, missing == "the head's tree" ? "HEAD^{tree}" : "HEAD");
+			await planted.ControlAsync(_git, worktree, ["promisor"], []);
+		}
+
+		// Once the fetch from origin is over, since what that runs isn't this test's.
+		WhenAskedFor("feature/26-missing", () => beforeTheStatus ? DeleteAsync() : Task.CompletedTask);
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Before = args => beforeTheStatus || !args.Contains("remove") ? Task.CompletedTask : DeleteAsync(),
+		};
+
+		// Act
+		await CleanWith(git);
+
+		// Assert
+		planted.Ran("promisor").Should().BeFalse("clean.cs fetches no object the clone lacks");
+		Directory.Exists(worktree).Should().BeTrue();
+		(await Branches()).Should().Equal("feature/26-missing", "main");
+		string kept = Lines(_output.ToString()).Should()
+			.ContainSingle(line => line.StartsWith("KEPT local feature/26-missing: ", StringComparison.Ordinal)).Subject;
+		bool removeAsked = git.Calls.Any(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal));
+		if (beforeTheStatus)
+		{
+			kept.Should().EndWith(": its worktree has uncommitted changes");
+		}
+
+		removeAsked.Should().Be(!beforeTheStatus);
+	}
+
+	[Fact]
+	public async Task RunAsync_ProgramsInTheConfigAndABranchBehindTheMergedHead_FindsItMergedWithoutRunningThem()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string tip = await Branch("feature/31-behind");
+		await Git("switch", "feature/31-behind");
+		string head = await Commit("more");
+		await Git("switch", "main");
+		await Git("branch", "-f", "feature/31-behind", tip);
+		Pull("feature/31-behind", new BranchPull(25, Open: false, Merged: true, head));
+		WhenAskedFor("feature/31-behind", async () =>
+		{
+			await planted.FsmonitorAsync(_git, _clone);
+			await planted.FilterAsync(_git, _clone, ".gitignore");
+			await planted.ControlAsync(_git, _clone, ["fsmonitor", "planted"], [".gitignore"]);
+			await planted.PromisorAsync(_git, _clone, "planted");
+		});
+		WorktreeGitTests.RecordingGit git = new(_git);
+
+		// Act
+		await CleanWith(git, "--dry-run");
+
+		// Assert
+		Lines(_output.ToString()).Should().Contain($"WOULD DELETE local feature/31-behind (was {tip})");
+		planted.Markers().Should().BeEmpty("no program the config names may run");
+		git.Of("merge-base").Should().NotBeEmpty().And.AllBeEquivalentTo((
+			$"-C|{_clone}|{WorktreeGitTests.Options}merge-base|--is-ancestor|{tip}|{head}", WorktreeGitTests.Variables));
+	}
+
+	private Task<int> CleanWith(ICommandRunner git, params string[] args)
+	{
+		return new CleanCli(_clone, git, _pulls, _output, _error).RunAsync(args, TestContext.Current.CancellationToken);
+	}
+
+	// Runs something when clean.cs asks GitHub for a branch's pull requests, which is after its fetch from origin and
+	// before it reads or removes anything.
+	private void WhenAskedFor(string branch, Func<Task> run)
+	{
+		_pulls.ListForBranchAsync(branch, Arg.Any<CancellationToken>())
+			.Returns(async _ =>
+			{
+				await run();
+				return Outcome<IReadOnlyList<BranchPull>>.Ok(_branchPulls[branch]);
+			});
+	}
+
+	// A branch one commit ahead of main, which adds work.txt, checked out in .worktrees/<worktree> and pushed or not.
+	private async Task<string> BranchWithAFile(string name, string worktree, bool push = true)
+	{
+		await Git("switch", "-c", name, "main");
+		await File.WriteAllTextAsync(Path.Combine(_clone, "work.txt"), "work\n", TestContext.Current.CancellationToken);
+		await Git("add", "work.txt");
+		string head = await Commit(name);
+		if (push)
+		{
+			await Git("push", "origin", name);
+		}
+
+		await Git("switch", "main");
+		await Git("worktree", "add", Path.Combine(".worktrees", worktree), name);
+		return head;
 	}
 
 	private Task<int> Clean(params string[] args)

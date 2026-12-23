@@ -78,8 +78,10 @@ public sealed class GitHubOriginCheck(
 			return Unverified($"GitHub's answer for {repository}'s main wasn't a commit and its tree: {main.Output.Trim()}");
 		}
 
-		CommandResult local = await git.RunAsync(
-				["-C", repositoryRoot, "rev-parse", "--verify", "--quiet", "origin/main^{commit}"], cancellationToken)
+		// Sandboxed commands can write the checkout's git config, so the read goes through WorktreeGit: a commit the
+		// checkout lacks isn't fetched, and reads as a different origin/main.
+		CommandResult local = await WorktreeGit.ReadAsync(
+				git, repositoryRoot, ["rev-parse", "--verify", "--quiet", "origin/main^{commit}"], cancellationToken)
 			.ConfigureAwait(false);
 		string localCommit = local.ExitCode == 0 ? local.Output.Trim() : string.Empty;
 		if (!string.Equals(localCommit, commit, StringComparison.OrdinalIgnoreCase))
