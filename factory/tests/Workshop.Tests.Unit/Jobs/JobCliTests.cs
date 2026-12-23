@@ -23,6 +23,9 @@ public sealed class JobCliTests : IDisposable
 	private const string Unparseable =
 		"Question.Unparseable: The question isn't a JSON object of the shape job.cs ask reads.";
 
+	private const string HiddenTextRefusal =
+		"Question.HiddenText: The question holds a line break or a hidden character.";
+
 	// Half a character, which JSON can escape and no text can hold.
 	private const string LoneSurrogate = "\"\\ud800\"";
 
@@ -812,6 +815,44 @@ public sealed class JobCliTests : IDisposable
 		{ Asked(suggested: "1.5"), OutOfRange },
 	};
 
+	// Valid but for one character between visible letters, as a JSON escape: a raw control character isn't valid JSON.
+	public static TheoryData<string> HiddenTextQuestions => new()
+	{
+		{ Asked(question: Around("\\u202E")) },
+		{ Asked(why: Around("\\u202E")) },
+		{ Asked(options: Options(firstLabel: Around("\\u202E"))) },
+		{ Asked(options: Options(firstSay: Around("\\u202E"))) },
+		{ Asked(options: Options(secondLabel: Around("\\u202E"))) },
+		{ Asked(options: Options(secondSay: Around("\\u202E"))) },
+		{ Asked(options: Options(secondSay: Around("\\u001B"))) },
+		{ Asked(options: Options(secondSay: Around("\\u000A"))) },
+		{ Asked(options: Options(secondSay: Around("\\u2028"))) },
+		{ Asked(options: Options(secondSay: Around("\\u2029"))) },
+		{ Asked(options: Options(secondSay: Around("\\u200B"))) },
+		{ Asked(options: Options(secondSay: Around("\\uDB40\\uDC41"))) }, // U+E0041
+		{ Asked(options: Options(secondSay: Around("\\uFE0F"))) },
+		{ Asked(options: Options(secondSay: Around("\\uDB40\\uDD00"))) }, // U+E0100
+		{ Asked(options: Options(secondSay: Around("\\u034F"))) },
+		{ Asked(options: Options(secondSay: Around("\\u3164"))) },
+		{ Asked(options: Options(secondSay: Around("\\uDB40\\uDC00"))) }, // U+E0000, unassigned
+	};
+
+	public static TheoryData<string> MarkedHiddenTextQuestions => new()
+	{
+		{ Asked(question: Around("\\u202E")) },
+		{ Asked(why: Around("\\u202E")) },
+		{ Asked(options: Options(secondLabel: Around("\\u202E"))) },
+		{ Asked(options: Options(secondSay: Around("\\u202E"))) },
+	};
+
+	public static TheoryData<string> BlankHiddenTextQuestions => new()
+	{
+		{ Asked(question: "\"\\n\"") },
+		{ Asked(why: "\"\\n\"") },
+		{ Asked(options: Options(secondLabel: "\"\\u2028\"")) },
+		{ Asked(options: Options(secondSay: "\"\\n\"")) },
+	};
+
 	public static TheoryData<string, bool> AskedAgain => new()
 	{
 		{ Asked(), false },
@@ -891,6 +932,99 @@ public sealed class JobCliTests : IDisposable
 		exitCode.Should().Be(1);
 		_error.ToString().Should().Be(refusal + Environment.NewLine);
 		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(earlier);
+	}
+
+	[Theory]
+	[MemberData(nameof(HiddenTextQuestions))]
+	public async Task RunAsync_AskAQuestionWithHiddenText_IsRefusedAndSavesNothing(string asked)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		await AskAsync(Asked());
+		byte[] earlier = await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("Question.HiddenText: ");
+		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(earlier);
+	}
+
+	[Theory]
+	[MemberData(nameof(MarkedHiddenTextQuestions))]
+	public async Task RunAsync_AskAQuestionWithHiddenText_PrintsOneFixedLineWithoutTheText(string asked)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Be(HiddenTextRefusal + Environment.NewLine);
+		_output.ToString().Should().BeEmpty();
+	}
+
+	[Theory]
+	[MemberData(nameof(BlankHiddenTextQuestions))]
+	public async Task RunAsync_AskAQuestionWithBlankHiddenText_IsRefusedWithHiddenText(string asked)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().Be(HiddenTextRefusal + Environment.NewLine);
+		File.Exists(QuestionPath(42)).Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData("D\u00E9j\u00E0 vu, se\u00F1or?")]
+	[InlineData("cafe\u0301")]
+	[InlineData("\u0421\u043B\u0438\u0442\u044C \u0441\u0435\u0439\u0447\u0430\u0441?")]
+	[InlineData("\u73B0\u5728\u5408\u5E76\u5417\uFF1F")]
+	[InlineData("\u0647\u0644 \u0646\u062F\u0645\u062C \u0627\u0644\u0622\u0646\u061F")]
+	[InlineData("ship it \U0001F600")]
+	public async Task RunAsync_AskAQuestionInOrdinaryText_SavesItAsWritten(string text)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		string value = $"\"{text}\"";
+		string asked = Asked(question: value, why: value, options: Options(secondLabel: value, secondSay: value));
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		exitCode.Should().Be(0);
+		JobQuestion saved = _jobs.For(42).ReadQuestion().Value!;
+		(saved.Question, saved.Why).Should().Be((text, text));
+		saved.Options.Should().Equal(
+			new QuestionOption("Go ahead", "go ahead with #42"), new QuestionOption(text, text));
+	}
+
+	[Fact]
+	public async Task RunAsync_AskAQuestionWithABlankLabelAndWhy_SavesThemAsMissing()
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		string asked = Asked(why: "\"  \"", options: Options(secondLabel: "\"  \""));
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		exitCode.Should().Be(0);
+		JobQuestion saved = _jobs.For(42).ReadQuestion().Value!;
+		saved.Why.Should().BeNull();
+		saved.Options.Should().Equal(
+			new QuestionOption("Go ahead", "go ahead with #42"), new QuestionOption(null, "drop #42, replaced"));
 	}
 
 	[Fact]
@@ -1045,13 +1179,27 @@ public sealed class JobCliTests : IDisposable
 			.Select(field => $"\"{field.Name}\": {field.Value}")) + " }";
 	}
 
-	// The full question's two options; each argument replaces the second option's field, and null leaves it out.
-	private static string Options(string? secondLabel = "\"Drop it\"", string? secondSay = "\"drop #42, replaced\"")
+	// The full question's two options; each argument replaces that option's field, and null leaves it out.
+	private static string Options(
+		string? secondLabel = "\"Drop it\"",
+		string? secondSay = "\"drop #42, replaced\"",
+		string? firstLabel = "\"Go ahead\"",
+		string? firstSay = "\"go ahead with #42\"")
 	{
-		(string Name, string? Value)[] fields = [("label", secondLabel), ("say", secondSay)];
-		string second = string.Join(", ", fields.Where(field => field.Value is not null)
-			.Select(field => $"\"{field.Name}\": {field.Value}"));
-		return $$"""[ { "label": "Go ahead", "say": "go ahead with #42" }, { {{second}} } ]""";
+		return $"[ {Option(firstLabel, firstSay)}, {Option(secondLabel, secondSay)} ]";
+	}
+
+	private static string Option(string? label, string? say)
+	{
+		(string Name, string? Value)[] fields = [("label", label), ("say", say)];
+		return "{ " + string.Join(", ", fields.Where(field => field.Value is not null)
+			.Select(field => $"\"{field.Name}\": {field.Value}")) + " }";
+	}
+
+	// A JSON text with the escape between visible letters, in a word no refusal may repeat.
+	private static string Around(string escape)
+	{
+		return $"\"mar{escape}ker\"";
 	}
 
 	private string QuestionPath(int issue)
