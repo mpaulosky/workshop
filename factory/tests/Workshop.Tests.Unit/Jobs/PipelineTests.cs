@@ -2027,13 +2027,14 @@ public sealed class PipelineTests : IDisposable
 		byte[] asked = Ask(42);
 		if (command == "merge")
 		{
-			OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false));
+			OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false, InThisRepository: true));
 			Checks("success");
 		}
 		else
 		{
 			_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
-				Outcome<IReadOnlyList<MergedPull>>.Ok([new MergedPull(7, "feature/42-add-search", FixedTime.Noon)]));
+				Outcome<IReadOnlyList<MergedPull>>.Ok(
+					[new MergedPull(7, "feature/42-add-search", FixedTime.Noon, InThisRepository: true)]));
 		}
 
 		// Act
@@ -2057,7 +2058,7 @@ public sealed class PipelineTests : IDisposable
 		bool merge = scenario == "a merge refused for a failed check";
 		Waiting(merge ? JobStage.Approve : JobStage.Escalated);
 		byte[] asked = Ask(42);
-		OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false));
+		OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false, InThisRepository: true));
 		Checks("failure");
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
 			Outcome<IReadOnlyList<MergedPull>>.Ok([new MergedPull(6, "feature/42-first-half", FixedTime.Noon)]));
