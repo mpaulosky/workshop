@@ -114,7 +114,7 @@ readonly record struct InlineItem(int Start, int End, InlineKind Kind, string? C
 
 static class ReleasePost
 {
-	public const string DefaultModel = "claude-sonnet-5-5";
+	public const string DefaultModel = "claude-sonnet-5-6";
 	public const string AnthropicUrl = "https://api.anthropic.com/v1/messages";
 	public const int ApiTimeoutSeconds = 60;
 	public const int DiffLimit = 60_000;

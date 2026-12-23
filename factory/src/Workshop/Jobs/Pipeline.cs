@@ -1634,14 +1634,8 @@ public sealed class Pipeline(
 	}
 
 	// A note comes from whoever ran the move, and GitHub renders the comment as Markdown. A newline or a line or
-	// paragraph separator in it would turn the comment into more than its one line, and a format character (a bidi
-	// override, a zero-width space, a tag character), a variation selector (U+FE00..U+FE0F, U+E0100..U+E01EF) or an
-	// unassigned code point would reorder or hide what it says, so each becomes a space. So does each of the other
-	// invisible code points, which are combining marks or letters by category and so are matched by value: the
-	// combining grapheme joiner (U+034F), the Khmer inherent vowels (U+17B4, U+17B5), the Mongolian free variation
-	// selectors (U+180B..U+180D, U+180F) and the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0). Other combining marks
-	// stay, so accented text reads as written. The note is read by code point, so one outside the BMP is judged whole
-	// rather than as two surrogate halves. A note that's blank after that is no note.
+	// paragraph separator in it would turn the comment into more than its one line, and a hidden character would
+	// reorder or hide what it says, so each becomes a space (HiddenText). A note that's blank after that is no note.
 	private static string OneLine(string? note)
 	{
 		if (string.IsNullOrWhiteSpace(note))
@@ -1652,7 +1646,7 @@ public sealed class Pipeline(
 		StringBuilder builder = new(note.Length);
 		foreach (Rune rune in note.EnumerateRunes())
 		{
-			if (BreaksOrHides(rune))
+			if (HiddenText.BreaksOrHides(rune))
 			{
 				builder.Append(' ');
 			}
@@ -1664,22 +1658,6 @@ public sealed class Pipeline(
 
 		string line = builder.ToString();
 		return string.IsNullOrWhiteSpace(line) ? string.Empty : line;
-	}
-
-	private static bool BreaksOrHides(Rune rune)
-	{
-		return rune.Value
-				is (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF)
-				or 0x034F
-				or 0x17B4 or 0x17B5
-				or (>= 0x180B and <= 0x180D) or 0x180F
-				or 0x115F or 0x1160 or 0x3164 or 0xFFA0
-			|| Rune.GetUnicodeCategory(rune)
-				is UnicodeCategory.Control
-				or UnicodeCategory.LineSeparator
-				or UnicodeCategory.ParagraphSeparator
-				or UnicodeCategory.Format
-				or UnicodeCategory.OtherNotAssigned;
 	}
 
 	// The note as an inline code span, so an @name in it pings nobody and a #12 links nothing. The fence is one

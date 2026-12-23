@@ -140,7 +140,8 @@ own Round reads as none. `retro.cs` counts, per job, the findings that repeat an
 | Doctor | `factory/bin/doctor.cs` | Checks what a repository needs beyond its files (config and its `repository` against `origin`, unfilled seeds, hook, baseline, labels, merge settings, `main`'s rules, CodeQL, secrets); `--fix` makes what it can, only adding, but for a `repository` that doesn't name `origin`, which it corrects |
 | Screenshots | `factory/bin/shoot.cs` | Playwright for .NET; see "Browser" |
 | Checks | `factory/checks.sh` | The repo's checks; the only stack-specific script |
-| Config | `factory/config.json` | Concurrency, rounds, labels, routing, protected paths, human paths, ports, prices |
+| Config | `factory/config.json` | Concurrency, rounds, labels, routing, protected paths, human paths, ports |
+| Prices | `factory/prices.json` | Each model's price, for the per-job cost figure; the Workshop's own, so a reapply brings it |
 | Tests | `factory/tests/Workshop.Tests.Unit/` | xUnit v3 tests for the scripts, the same in every repository |
 | Repository tests | `factory/tests/Workshop.Tests.Repository/` | This repository's config, agents, skills and hooks |
 | Main-checkout hook | `.claude/hooks/main-checkout.py` | Refuses a Bash command that would change a main checkout; see below |
@@ -232,19 +233,24 @@ it. At Review it runs again on the Gate's `gate.json`, so routing follows what t
 expected: a protected path or a `humanPaths` file adds the security reviewer, and a file matching `uiPaths` (the
 components, layouts and styles a person sees) adds the UX and UI reviewers.
 
-Prices for the per-job cost figure (USD per million tokens, checked 2026-12-06 and again 2026-12-07 against
+Prices for the per-job cost figure (USD per million tokens, checked 2026-12-22 against
 [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing)). They live under `prices` in
-`factory/config.json`, keyed by model ID; a dated model ID (`claude-opus-5-5-20261101`) takes its model's price:
+`factory/prices.json`, keyed by model ID; a dated model ID (`claude-opus-5-5-20261101`) takes its model's price. The
+Workshop owns the file, so a reapply brings a new price to every repository, and a `prices` section left in a
+repository's `factory/config.json` is ignored:
 
 | Model ID | Input | Output | 5m cache write | 1h cache write | Cache read |
 | --- | --- | --- | --- | --- | --- |
 | `claude-fable-5-2` | 8 | 40 | 10 | 16 | 0.20 |
 | `claude-opus-5-5` | 4 | 20 | 5 | 8 | 0.20 |
+| `claude-opus-5-6` | 4 | 20 | 5 | 8 | 0.20 |
 | `claude-sonnet-5-5` | 2 | 10 | 2.50 | 4 | 0.10 |
+| `claude-sonnet-5-6` | 2 | 10 | 2.50 | 4 | 0.10 |
 | `claude-haiku-5-5` (prompts up to 100K) | 0.10 | 0.50 | 0.125 | 0.20 | 0.01 |
 | `claude-haiku-5-5` (prompts over 100K) | 0.50 | 2.50 | 0.625 | 1 | 0.05 |
 
-A model with no price logs a warning and counts as zero; it never stops a job.
+A model with no price logs a warning and counts as zero; it never stops a job. The dashboard marks that job's cost, and
+every total it's part of, as `incomplete`, and names the model in the job's panel.
 
 A routing change is a trial: `/quality-review <step> since <issue>` reviews the step again once enough jobs have run
 on it, against the same measures, and so does every other change to a step's agent. The skill measures one step across
@@ -816,11 +822,12 @@ meanwhile.
 The terminal scrolls, so a question about a job is also saved for the board: after the job's move, the orchestrator runs
 `job.cs ask <n>` with the same question, options and suggestion as JSON on standard input, written to a file with the
 Write tool and never put in a shell command. `job.cs ask` checks it (it has text, at least one option, a `say` for each
-option, which is the exact words that choose it, and a `suggested` that names one of them) and saves the typed record
-as `factory/jobs/<n>/question.json`. A question asked again in the same words leaves the file untouched, so it keeps
-its age; changed words make it a new question. Every move of the job deletes the file, and so does a `job.cs merge` or a
-`job.cs sync` that ends the job, so no question outlives its wait: a refused move, a refused merge and a sync that
-leaves the job waiting keep it.
+option, which is the exact words that choose it, and a `suggested` that names one of them), refuses a line break or a
+hidden character in any of the texts, since the Copy button would copy what the person can't see, and saves the typed
+record as `factory/jobs/<n>/question.json`. A question asked again in the same words leaves the file untouched, so it
+keeps its age; changed words make it a new question. Every move of the job deletes the file, and so does a
+`job.cs merge` or a `job.cs sync` that ends the job, so no question outlives its wait: a refused move, a refused merge
+and a sync that leaves the job waiting keep it.
 
 The dashboard shows those questions in a **Needs you** panel above the board, the one that has waited longest first:
 the job, the question, and each option with its `say` text and a Copy button for it, the suggested one marked with its

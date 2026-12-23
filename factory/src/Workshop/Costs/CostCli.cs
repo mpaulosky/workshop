@@ -151,7 +151,7 @@ public sealed partial class CostCli(
 	{
 		foreach (string model in models)
 		{
-			await WriteAsync($"UNPRICED {model}: counted as $0; add it to prices in factory/config.json", cancellationToken)
+			await WriteAsync($"UNPRICED {model}: counted as $0; add it to prices in factory/prices.json", cancellationToken)
 				.ConfigureAwait(false);
 		}
 	}

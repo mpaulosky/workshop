@@ -58,12 +58,15 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 	///   Reads a question: one JSON object with a <c>question</c>, an <c>options</c> array whose entries each have a
 	///   <c>say</c> and may have a <c>label</c>, a <c>suggested</c> index into it, and maybe a <c>why</c>. Text that is
 	///   missing, <c>null</c> or blank counts as missing. Any other field is dropped. <c>job.cs ask</c> and the read of
-	///   <c>question.json</c> both go through here, so the file is held to the rules it was saved by.
+	///   <c>question.json</c> both go through here, so the file is held to the rules it was saved by. A text that holds
+	///   a line break or a hidden character is refused, never stripped, even when it's otherwise blank: the board's
+	///   Copy button would copy words the person never saw.
 	/// </summary>
 	/// <param name="json">The whole text, which must be the one JSON object.</param>
 	/// <returns>
-	///   The question, or <c>Question.Unparseable</c>, <c>Question.NoText</c>, <c>Question.NoOptions</c>,
-	///   <c>Question.NoSay</c> or <c>Question.SuggestedOutOfRange</c>. A refusal never quotes the text it read.
+	///   The question, or <c>Question.Unparseable</c>, <c>Question.HiddenText</c>, <c>Question.NoText</c>,
+	///   <c>Question.NoOptions</c>, <c>Question.NoSay</c> or <c>Question.SuggestedOutOfRange</c>. A refusal never quotes
+	///   the text it read.
 	/// </returns>
 	public static Outcome<JobQuestion> Read(string json)
 	{
@@ -82,7 +85,13 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 				return Malformed();
 			}
 
-			if (question is null)
+			// Before the tests for missing text: a line feed alone is blank too.
+			if (HiddenText.IsIn(question) || HiddenText.IsIn(why))
+			{
+				return Hidden();
+			}
+
+			if (string.IsNullOrWhiteSpace(question))
 			{
 				return Outcome<JobQuestion>.Fail("Question.NoText", "The question has no text.");
 			}
@@ -102,14 +111,19 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 					return Malformed();
 				}
 
-				if (say is null)
+				if (HiddenText.IsIn(label) || HiddenText.IsIn(say))
+				{
+					return Hidden();
+				}
+
+				if (string.IsNullOrWhiteSpace(say))
 				{
 					return Outcome<JobQuestion>.Fail(
 						"Question.NoSay",
 						string.Create(CultureInfo.InvariantCulture, $"Option {options.Count + 1} has no say text."));
 				}
 
-				options.Add(new QuestionOption(label, say));
+				options.Add(new QuestionOption(NullIfBlank(label), say));
 			}
 
 			// A number that's no whole one, or too big for one, names no option either.
@@ -121,7 +135,7 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 					string.Create(CultureInfo.InvariantCulture, $"suggested must be a number from 0 to {options.Count - 1}."));
 			}
 
-			return Outcome<JobQuestion>.Ok(new JobQuestion(question, options, suggested, why));
+			return Outcome<JobQuestion>.Ok(new JobQuestion(question, options, suggested, NullIfBlank(why)));
 		}
 		catch (Exception exception) when (exception is JsonException or InvalidOperationException)
 		{
@@ -137,21 +151,24 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 			Unparseable, "The question isn't a JSON object of the shape job.cs ask reads.");
 	}
 
-	// A text field: missing, null and blank all read as null. False when it holds anything but text.
+	// One fixed line, whichever text holds the character, so it never repeats what the text hides.
+	private static Outcome<JobQuestion> Hidden()
+	{
+		return Outcome<JobQuestion>.Fail(
+			"Question.HiddenText", "The question holds a line break or a hidden character.");
+	}
+
+	private static string? NullIfBlank(string? text)
+	{
+		return string.IsNullOrWhiteSpace(text) ? null : text;
+	}
+
+	// A text field as written, blank or not: missing and null both read as null. False when it holds anything but text.
 	private static bool TryText(JsonElement parent, string name, out string? text)
 	{
-		text = null;
-		if (!TryValue(parent, name, JsonValueKind.String, out JsonElement? value))
-		{
-			return false;
-		}
-
-		if (value?.GetString() is string given && !string.IsNullOrWhiteSpace(given))
-		{
-			text = given;
-		}
-
-		return true;
+		bool isText = TryValue(parent, name, JsonValueKind.String, out JsonElement? value);
+		text = isText ? value?.GetString() : null;
+		return isText;
 	}
 
 	// A field of the kind asked for: missing and null both read as null. False when it holds another kind.

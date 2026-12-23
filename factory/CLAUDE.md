@@ -89,7 +89,10 @@
   printing `SAVED question.json`, so the dashboard can show it. It goes through `Pipeline.SaveQuestion`, which refuses
   an issue with no job (`Job.NotFound`), and `JobQuestion.Read` holds the rules, each refusal one fixed line that
   never quotes the text: `Question.Unparseable` (not JSON, not an object, a key given twice, a field of the wrong
-  type, or half a character such as `\ud800`, which no text can hold), `Question.NoText` (no `question`),
+  type, or half a character such as `\ud800`, which no text can hold), `Question.HiddenText` (a character that breaks
+  the line or hides, the set `HiddenText` holds for a move's note too, in the `question`, the `why` or any option's
+  `label` or `say`; never stripped, and a blank text that holds one is refused rather than counted as missing),
+  `Question.NoText` (no `question`),
   `Question.NoOptions` (no `options`, or none in it), `Question.NoSay`
   (an option without `say`, named by its place from 1) and `Question.SuggestedOutOfRange` (`suggested` missing or not
   an option's place from 0). Text that is missing, `null` or blank counts as missing, and `label` and `why` may be. It
@@ -97,9 +100,9 @@
   with every field the same leaves the file untouched, so the question keeps its age, the file's last write
   (`JobFolder.QuestionWrittenAt`); any changed field replaces it and starts the age again. Every `job.cs move` that
   succeeds deletes the file, whatever the Stages, and so do a `merge` and a `sync` that end the job, each once
-  `job.json` is saved (`Pipeline.SaveMoved`); a refused move or merge, and a sync that leaves the job, keep it. Agents
-  can write the job's folder, so `JobFolder.ReadQuestion` runs the same check again and gives `JobFile.Unreadable` for
-  a file that fails it, and nothing reads the file as an answer or a go-ahead.
+  `job.json` is saved (`Pipeline.SaveUnderLockAsync`); a refused move or merge, and a sync that leaves the job, keep it.
+  Agents can write the job's folder, so `JobFolder.ReadQuestion` runs the same check again and gives
+  `JobFile.Unreadable` for a file that fails it, and nothing reads the file as an answer or a go-ahead.
 - `job.cs turn take <issue>`, `job.cs turn release <issue> [--force]` and `job.cs turn show` hold the checkout turn,
   `factory/jobs/turn.json` (`CheckoutTurn`, through `Pipeline.TakeTurn`, `ReleaseTurn` and `ShowTurn`), which the
   lead of a `/workshop run --team` takes around every step that changes the main checkout, so a second run can't
@@ -178,8 +181,8 @@
   lookups of the grafts file and the two `patch-id` runs with its options and no variables: they run outside the
   sandbox on a worktree whose git config sandboxed commands can write, so a commit the worktree lacks fails the read
   and runs no promisor remote's program. The commands that read git's objects on the bare repository (the fetch, the
-  two diffs and the `ls-tree`) start with the same options and run with the same variables; its `init` carries
-  neither.
+  two diffs, the `ls-tree` and the check of its objects) start with the same options and run with the same
+  variables; its `init` carries neither.
   Then it makes a new bare repository in a temporary folder
   only its user can open, fills it by fetching those two ids from the worktree with `transfer.fsckObjects=true`
   and `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
@@ -187,8 +190,8 @@
   ids and never by `refs/checked/main`, `refs/checked/head` or `FETCH_HEAD`, and removes it afterwards,
   leaving behind one it can't remove without changing the read's answer. A fetch that fails fails the read with
   `Gate.GitFailed`, and so does a grafts file in the worktree's `.git`, looked for before the reads and again after
-  them. The six reads of git's objects (the two commands that resolve the names, the fetch, the two diffs and the
-  `ls-tree`) run with
+  them. The seven reads of git's objects (the two commands that resolve the names, the fetch, the two diffs, the
+  `ls-tree` and the check of every object against its id) run with
   `GIT_GRAFT_FILE=/dev/null`, so git reads its grafts from a file that holds none: a grafts file written and removed
   between those two looks isn't seen, but it gives no commit other parents in those reads. The looks stay as a second
   safeguard, and their lookup of the file runs without the variable, since with it git answers the variable's path.
@@ -202,7 +205,7 @@
   wouldn't write, or none (only `[core]` and `[extensions]` with the names `init` sets, such as `bare` and
   `objectformat`, each with a value of letters and digits); any object, which is anything under `objects/` but the
   empty `info` and `pack` folders, named as `objects`; and any other entry `init` doesn't make. The second look, after
-  the last of git's reads, also when the files have no changes, refuses the same two paths, a config whose bytes
+  the diffs and the `ls-tree`, also when the files have no changes, refuses the same two paths, a config whose bytes
   differ from the ones the first look read, and any other entry neither `init` nor the fetch makes. Both go by an
   allow-list, never a list of bad names: an entry passes only with a listed path as a plain file that isn't empty or
   a real folder, so a link, a FIFO or a file in a folder's place never passes, an unlisted folder (`hooks`, a `.git`)
@@ -216,15 +219,28 @@
   look opens the config only when it's a plain file of 1 to 4096 bytes, so a FIFO, a link or a huge file planted there
   is refused unread, and removing the folder afterwards enters no link, a link put in the folder's own place
   included, and changes nothing a link leads to. Each of
-  the five commands on that repository (`init`, the fetch, the two diffs and the `ls-tree`) names it with an explicit
+  the six commands on that repository (`init`, the fetch, the two diffs, the `ls-tree` and the check of its objects)
+  names it with an explicit
   `--git-dir=<folder>`, so git never looks for one around it, and carries `core.hooksPath=/dev/null` and
-  `core.logAllRefUpdates=false`, so no hook planted there runs and no reflog is written. The looks still miss an
-  object planted between the first look and the fetch, an object replaced after the fetch, a listed entry other than
-  the config whose contents were changed, and anything planted and removed between the looks. A ref rewritten after
+  `core.logAllRefUpdates=false`, so no hook planted there runs and no reflog is written. Neither look reads an
+  object's contents, and a fetch checks only the objects it receives. So once the second look has passed, also when
+  the files have no changes, `git fsck --full` checks every object in that repository, loose or packed, against its
+  id, as the last of git's reads there, and any exit code but 0 fails the read with `Gate.GitFailed` and no id (`git
+  fsck refused <folder> with exit code <code>, so the diff can't be trusted.`, then git's error when it wrote one,
+  which says why: the code alone doesn't tell a swapped object from a repository git couldn't read). That refuses
+  an object replaced after the fetch, and one planted between the first
+  look and the fetch with contents its id doesn't name: planted alone it already failed the fetch, which compares
+  what it receives with what is there, but among all the other objects of both commits the fetch asks the worktree
+  for nothing and compares nothing. The check writes nothing to the repository and runs only git's own `refs verify`
+  and `multi-pack-index verify`. It reads the person's `fsck.<id>` and never their `fetch.fsck.<id>`, so a history
+  the fetch took only because `fetch.fsck.<id>` ignores a message fails the read: it fails closed, and the person
+  sets `fsck.<id>` to match. The looks and the check still miss an object swapped and put back before the check, a
+  listed entry other than
+  the config whose contents were changed, and anything else planted and removed between the looks. A ref rewritten after
   the fetch is such an entry: the looks still don't see it, but it no longer changes what is read, since every read
   after the fetch names the commits by the ids pinned before it. A grafts
   file planted and removed between the looks is still not seen either, but with `GIT_GRAFT_FILE=/dev/null` it no
-  longer changes what the six reads take as a commit's parents. The move
+  longer changes what the seven reads take as a commit's parents. The move
   fails, leaving the job escalated, when it
   can't read an id or GitHub's `main` can't be verified (the check's code, or `Gate.OriginUnverified` for a `Pipeline`
   built without a check). `go-ahead` then reads GitHub's `main` afresh and that id again at the worktree's head, and
@@ -489,7 +505,9 @@
   reflection-based JSON, so `shoot.cs` turns it back on; the Workshop library stays source-generated.
 - `cost.cs` prices the transcripts of the agent runs `/workshop` named `#<issue> <role>`, found under Claude Code's
   `projects/<repo path with every non-alphanumeric as ->/*/subagents/` (in `CLAUDE_CONFIG_DIR`, or `~/.claude`), with
-  `prices` in `factory/config.json`. A model with no price counts as $0 and is listed as `UNPRICED`; add it there.
+  `factory/prices.json` (`PriceList.ForRepository`, which a merge uses too). The Workshop owns that file, so a reapply
+  brings its prices, and a `prices` section left in a `factory/config.json` is ignored. A model with no price counts as
+  $0 and is listed as `UNPRICED`; add it there, in the Workshop's own repository.
   `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
   of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
   `isSidechain`, so no agent run is counted twice.
@@ -531,7 +549,10 @@
   the repository in `X-Workshop-Repository`. With `--open`, a port this repository's dashboard already serves isn't an
   error, and its page is opened only if no tab has loaded it in the last 90 seconds; a port another repository's board
   or any other program holds fails, naming the holder, so give each repository that runs the Workshop its own port.
-  A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. An escalated job's
+  A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. A cost
+  whose `unpriced` names a model is marked `incomplete` on the card and in the panel, which lists those models, and so
+  is every total it's part of: the total cost, the average when the job merged, and each role that ran in the job, since
+  `unpriced` is known only per job. An escalated job's
   card counts the `risks` in its `approval.json`, and its panel lists them. Each Stage shows its own chips, and a card
   only its current Stage's (`DashboardJobs`), so moving on clears the last Stage's: an escalated job, or one waiting on
   its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost that can't be

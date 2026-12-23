@@ -406,6 +406,145 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
+	public void Render_JobWithAnUnpricedModel_MarksItsCostIncompleteOnItsCardAndInItsPanel()
+	{
+		// Arrange
+		JobCost cost = Cost(42, ("workshop-builder", 9.6m)) with { Unpriced = ["claude-mystery-9"] };
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(Job.Start(42, "x"), cost)], s_start, live: false);
+
+		// Assert
+		html.Should().Contain("<span data-cost=\"42\">$9.60 <span class=\"incomplete\">incomplete</span></span>");
+		Drawer(html, 42).Should().Contain(
+			"<p class=\"num\">#42 · Intake · $9.60 <span class=\"incomplete\">incomplete</span> · —</p>");
+	}
+
+	[Fact]
+	public void Render_JobWithUnpricedModels_ListsThemInItsPanel()
+	{
+		// Arrange
+		string[] models = ["claude-mystery-9", "<b>claude-odd</b>"];
+		JobFile[] files = [new("cost.json", "claude-mystery-9 <b>claude-odd</b>")];
+		DashboardJob unpriced =
+			Dashboard(Job.Start(42, "x"), Cost(42, ("workshop-builder", 1m)) with { Unpriced = models }, files);
+		DashboardJob priced = Dashboard(Job.Start(7, "y"), Cost(7, ("workshop-builder", 1m)));
+
+		// Act
+		string html = DashboardPage.Render(Repository, [priced, unpriced], s_start, live: false);
+
+		// Assert
+		string panel = Drawer(html, 42);
+		panel.Should().Contain("<h4>Models with no price, counted as $0</h4>\n<ul class=\"unpriced\">");
+		string list = Between(panel, "<ul class=\"unpriced\">", "</ul>");
+		Regex.Matches(list, "<li>(.*?)</li>", RegexOptions.Singleline).Select(item => item.Groups[1].Value)
+			.Should().Equal("claude-mystery-9", "&lt;b&gt;claude-odd&lt;/b&gt;");
+		html.Split("class=\"unpriced\"").Should().HaveCount(2, "only that job's panel has the list, once");
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Render_FullyPricedJob_ShowsNoIncompleteMark(bool withoutTheList)
+	{
+		// Arrange
+		// A cost.json from before the list was written reads as null.
+		JobCost cost = Cost(42, ("workshop-builder", 1.25m)) with { Unpriced = withoutTheList ? null! : [] };
+		Job job = Reached(Job.Start(42, "x"), JobStage.Merged);
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(job, cost)], s_start, live: false);
+
+		// Assert
+		string body = html[html.IndexOf("</style>", StringComparison.Ordinal)..];
+		body.Should().Contain("<span data-cost=\"42\">$1.25</span>")
+			.And.Contain("<dd data-total=\"cost\">$1.25</dd>")
+			.And.Contain("<dd data-total=\"average\">$1.25</dd>")
+			.And.Contain("title=\"builder: $1.25\"></div></div><span>$1.25</span>")
+			.And.NotContain("class=\"incomplete\"")
+			.And.NotContain("class=\"unpriced\"");
+	}
+
+	[Theory]
+	[InlineData(JobStage.Merged, "$2.00 <span class=\"incomplete\">incomplete</span>")]
+	[InlineData(JobStage.Escalated, "$1.00")]
+	public void Render_TotalsWithAnIncompleteCost_MarksOnlyTheTotalsThatIncludeIt(JobStage stage, string average)
+	{
+		// Arrange
+		DashboardJob priced =
+			Dashboard(Reached(Job.Start(1, "one"), JobStage.Merged), Cost(1, ("workshop-builder", 1m)));
+		DashboardJob incomplete = Dashboard(
+			Reached(Job.Start(2, "two"), stage),
+			Cost(2, ("workshop-builder", 3m)) with { Unpriced = ["claude-mystery-9"] });
+
+		// Act
+		string html = DashboardPage.Render(Repository, [priced, incomplete], s_start, live: false);
+
+		// Assert
+		html.Should().Contain("<dd data-total=\"cost\">$4.00 <span class=\"incomplete\">incomplete</span></dd>")
+			.And.Contain($"<dd data-total=\"average\">{average}</dd>");
+	}
+
+	[Fact]
+	public void Render_RolesWithAnIncompleteJob_MarksOnlyTheRolesThatRanInIt()
+	{
+		// Arrange
+		JobCost priced = Cost(1, ("workshop-builder", 1m), ("workshop-reviewer-code", 0.5m));
+		JobCost incomplete = Cost(2, ("workshop-builder", 3m)) with { Unpriced = ["claude-mystery-9"] };
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository,
+			[Dashboard(Job.Start(1, "one"), priced), Dashboard(Job.Start(2, "two"), incomplete)],
+			s_start,
+			live: false);
+
+		// Assert
+		html.Should().Contain(
+			"data-role=\"builder\" style=\"width: 100.0%\" title=\"builder: $4.00 incomplete\"></div></div>"
+			+ "<span>$4.00 <span class=\"incomplete\">incomplete</span></span>")
+			.And.Contain(
+				"data-role=\"reviewer-code\" style=\"width: 12.5%\" title=\"reviewer-code: $0.50\"></div></div>"
+				+ "<span>$0.50</span>");
+	}
+
+	[Fact]
+	public void Render_OnlyIncompleteCostsOfZero_ListsTheRolesMarkedInsteadOfNoCostsYet()
+	{
+		// Arrange
+		JobCost cost = Cost(42, ("workshop-builder", 0m), ("workshop-reviewer-code", 0m)) with
+		{
+			Unpriced = ["claude-mystery-9"],
+		};
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(Job.Start(42, "x"), cost)], s_start, live: false);
+
+		// Assert
+		html.Should().NotContain("No costs yet");
+		foreach (string role in new[] { "builder", "reviewer-code" })
+		{
+			html.Should().Contain(
+				$"data-role=\"{role}\" style=\"width: 0.0%\" title=\"{role}: $0.00 incomplete\"></div></div>"
+				+ "<span>$0.00 <span class=\"incomplete\">incomplete</span></span>");
+		}
+	}
+
+	[Fact]
+	public void Render_FullyPricedCostsOfZero_SaysNoCostsYetAndListsNoRoles()
+	{
+		// Arrange
+		JobCost cost = Cost(42, ("workshop-builder", 0m));
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(Job.Start(42, "x"), cost)], s_start, live: false);
+
+		// Assert
+		html.Should().Contain("<p class=\"muted\">No costs yet. <code>cost.cs &lt;issue&gt;</code> writes a job's.</p>")
+			.And.NotContain("data-role=");
+	}
+
+	[Fact]
 	public void Render_Indicators_ShowAfterTheVerdictsInTheirTones()
 	{
 		// Arrange
@@ -900,6 +1039,12 @@ public sealed class DashboardPageTests
 	private static DashboardJob Asking(Job job, JobQuestion question, DateTimeOffset askedAt)
 	{
 		return new DashboardJob(job, null, [], [], [], [], question, askedAt);
+	}
+
+	// A job's panel, up to its end.
+	private static string Drawer(string html, int issue)
+	{
+		return Between(html, $"<section class=\"drawer\" id=\"job-{issue}\"", "</section>");
 	}
 
 	// A question with two options, the second one suggested.

@@ -24,6 +24,15 @@ public sealed class JobCostsTests : IDisposable
 		}
 		""";
 
+	// A config.json from before factory/prices.json, which prices the same model at another rate.
+	private const string OlderConfig = """
+		{
+			"prices": {
+				"claude-opus-5-5": [ { "input": 40, "output": 20, "cacheWrite5m": 5, "cacheWrite1h": 8, "cacheRead": 0.2 } ]
+			}
+		}
+		""";
+
 	private readonly TempDirectory _root = new();
 	private readonly TempDirectory _projects = new();
 	private readonly JobCosts _costs;
@@ -140,20 +149,10 @@ public sealed class JobCostsTests : IDisposable
 	public async Task For_RepositoryWithPrices_WritesTheJobsCost()
 	{
 		// Arrange
-		Directory.CreateDirectory(Path.Combine(_root.Path, "factory"));
-		await File.WriteAllTextAsync(
-			Path.Combine(_root.Path, "factory", "config.json"), Config, TestContext.Current.CancellationToken);
+		await WriteFactoryFile("prices.json", Config);
+		await WriteFactoryFile("config.json", OlderConfig);
 		using TempDirectory claude = new();
-		string folder = Path.Combine(CostCli.ProjectsFolder(claude.Path, _root.Path), "session-1", "subagents");
-		Directory.CreateDirectory(folder);
-		await File.WriteAllTextAsync(
-			Path.Combine(folder, "agent-a1.meta.json"),
-			"""{"agentType":"workshop-builder","description":"#42 builder round 1"}""",
-			TestContext.Current.CancellationToken);
-		await File.WriteAllTextAsync(
-			Path.Combine(folder, "agent-a1.jsonl"),
-			Reply("claude-opus-5-5", 1_000_000, 0),
-			TestContext.Current.CancellationToken);
+		await RunUnder(claude.Path);
 		IJobCosts costs = JobCosts.For(_root.Path, claude.Path);
 
 		// Act
@@ -165,12 +164,10 @@ public sealed class JobCostsTests : IDisposable
 	}
 
 	[Fact]
-	public async Task For_RepositoryWhosePricesWontLoad_FailsEveryWriteWithTheConfigsError()
+	public async Task For_RepositoryWhosePricesWontLoad_FailsEveryWriteWithThePriceListsError()
 	{
 		// Arrange
-		Directory.CreateDirectory(Path.Combine(_root.Path, "factory"));
-		await File.WriteAllTextAsync(
-			Path.Combine(_root.Path, "factory", "config.json"), "{}", TestContext.Current.CancellationToken);
+		await WriteFactoryFile("prices.json", "{}");
 		IJobCosts costs = JobCosts.For(_root.Path, _projects.Path);
 
 		// Act
@@ -179,6 +176,25 @@ public sealed class JobCostsTests : IDisposable
 		// Assert
 		written.ErrorCode.Should().Be("Config.Invalid");
 		written.Message.Should().Contain("prices needs at least one model");
+		File.Exists(CostPath).Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task For_RepositoryWithPricesOnlyInItsConfig_FailsEveryWriteWithConfigMissing()
+	{
+		// Arrange
+		await WriteFactoryFile("config.json", OlderConfig);
+		using TempDirectory claude = new();
+		await RunUnder(claude.Path);
+		IJobCosts costs = JobCosts.For(_root.Path, claude.Path);
+
+		// Act
+		Outcome<JobCost> written = await costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		string prices = Path.Combine(_root.Path, "factory", "prices.json");
+		written.ErrorCode.Should().Be("Config.Missing");
+		written.Message.Should().Be($"There's no Workshop price list at {prices}.");
 		File.Exists(CostPath).Should().BeFalse();
 	}
 
@@ -316,6 +332,28 @@ public sealed class JobCostsTests : IDisposable
 		{
 			return false;
 		}
+	}
+
+	private async Task WriteFactoryFile(string name, string text)
+	{
+		string folder = Path.Combine(_root.Path, "factory");
+		Directory.CreateDirectory(folder);
+		await File.WriteAllTextAsync(Path.Combine(folder, name), text, TestContext.Current.CancellationToken);
+	}
+
+	// One run of job 42 with a million input tokens, where Claude Code's folder keeps this repository's sessions.
+	private async Task RunUnder(string claudeFolder)
+	{
+		string folder = Path.Combine(CostCli.ProjectsFolder(claudeFolder, _root.Path), "session-1", "subagents");
+		Directory.CreateDirectory(folder);
+		await File.WriteAllTextAsync(
+			Path.Combine(folder, "agent-a1.meta.json"),
+			"""{"agentType":"workshop-builder","description":"#42 builder round 1"}""",
+			TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			Path.Combine(folder, "agent-a1.jsonl"),
+			Reply("claude-opus-5-5", 1_000_000, 0),
+			TestContext.Current.CancellationToken);
 	}
 
 	private string Run(string agentId, string description, string session = "session-1")

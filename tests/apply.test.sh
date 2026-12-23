@@ -192,7 +192,7 @@ for owned in .github/workflows/release.yml .github/workflows/backfill-blog-posts
 	.github/workflows/milestone.yml .github/workflows/update-branches.yml .github/workflows/workshop-update.yml \
 	.github/scripts/workshop_update.sh .github/scripts/release_post.cs .github/scripts/ReleasePost.cs \
 	.github/scripts/Directory.Packages.props .github/hooks/pre-push factory/release-docs-only.sh factory/install-chromium.sh factory/labels.tsv \
-	factory/bin/doctor.cs; do
+	factory/prices.json factory/bin/doctor.cs; do
 	check "copies $owned" cmp -s "$source_dir/$owned" "$target/$owned"
 done
 # GitHub blocks pull_request_target in public repositories by default, so a Release starts on the push a merge makes.
@@ -313,6 +313,26 @@ printf '# ours\n' >>"$target/.github/workflows/ci.yml"
 git -C "$target" add -A && git -C "$target" commit -q -m "ci: ours"
 "$source_dir/reapply.sh" "$target" >/dev/null 2>&1 || fail "reapply runs over a changed template"
 check "restores a template it gave before" cmp -s "$source_dir/templates/.github/workflows/ci.yml" "$target/.github/workflows/ci.yml"
+
+# --- Prices: the Workshop's file reaches a repository that has its own config, which stays as it was -----------------
+
+target="$(fixture own-prices)"
+config="$target/factory/config.json"
+mkdir -p "$target/factory"
+older_prices='{"claude-opus-5-5": [{"input": 40, "output": 200, "cacheWrite5m": 50, "cacheWrite1h": 80, "cacheRead": 2}]}'
+jq --tab --argjson prices "$older_prices" '.prices = $prices' "$source_dir/seed/factory/config.json" >"$config"
+cp "$config" "$work/config-before"
+git -C "$target" add -A && git -C "$target" commit -q -m "own config"
+apply "$target" >/dev/null || fail "applies over a config with an older prices section"
+check "brings the Workshop's prices to a repository with its own config" \
+	cmp -s "$source_dir/factory/prices.json" "$target/factory/prices.json"
+check "leaves a config with an older prices section as it was: the apply" cmp -s "$work/config-before" "$config"
+jq -n --tab --argjson prices "$older_prices" '{prices: $prices}' >"$target/factory/prices.json"
+git -C "$target" add -A && git -C "$target" commit -q -m "older prices"
+"$source_dir/reapply.sh" "$target" >/dev/null 2>&1 || fail "reapplies over an older copy of the prices"
+check "a reapply replaces an older copy of the prices" \
+	cmp -s "$source_dir/factory/prices.json" "$target/factory/prices.json"
+check "leaves a config with an older prices section as it was: the reapply" cmp -s "$work/config-before" "$config"
 
 # --- The tool manifest: ReportGenerator added where it's missing, the repository's other tools kept ----------------
 
@@ -1790,6 +1810,40 @@ if [[ "$full" == true ]]; then
 		contains "target.sh names the file and the error" \
 			"::error title=acme/Full (build)::factory/tests/Workshop.Tests.Repository/Config/Renamed.cs(5," "$out"
 		contains "target.sh names the missing member" "NoSuchMember" "$out"
+	fi
+
+	# cost.cs in a repository whose config still has the prices from before factory/prices.json, with one run to price.
+	mkdir -p "$work/costs/factory"
+	costs="$(cd "$work/costs" && pwd -P)"
+	cp "$source_dir/global.json" "$costs/global.json"
+	one_price() {
+		printf '{"prices": {"claude-opus-5-5": [{"input": %s, "output": 20, "cacheWrite5m": 5, "cacheWrite1h": 8, "cacheRead": 0.2}]}}\n' "$1"
+	}
+	one_price 40 >"$costs/factory/config.json"
+	one_price 4 >"$costs/factory/prices.json"
+	runs="$work/cost-claude/projects/${costs//[^A-Za-z0-9]/-}/session-1/subagents"
+	mkdir -p "$runs"
+	printf '{"agentType": "workshop-builder", "description": "#42 builder round 1"}\n' >"$runs/agent-a1.meta.json"
+	printf '{"type": "assistant", "message": {"id": "m", "model": "claude-opus-5-5", "usage": {"input_tokens": 1000000, "output_tokens": 0}}}\n' \
+		>"$runs/agent-a1.jsonl"
+	# Its output and errors go to $work/cost-out and $work/cost-err, and its exit code is printed.
+	cost_run() {
+		(cd "$costs" && CLAUDE_CONFIG_DIR="$work/cost-claude" \
+			dotnet run --no-launch-profile "$source_dir/factory/bin/cost.cs" -- 42) >"$work/cost-out" 2>"$work/cost-err" &&
+			echo 0 || echo $?
+	}
+	code="$(cost_run)"
+	# shellcheck disable=SC2016 # a price, not a parameter
+	equals "cost.cs prices from factory/prices.json, not an older config section" \
+		'0 TOTAL 42 $4.0000 (1 agent runs)' "$code $(grep '^TOTAL' "$work/cost-out" || cat "$work/cost-err")"
+	rm "$costs/factory/prices.json"
+	code="$(cost_run)"
+	if [[ "$code" != 0 ]] &&
+		grep -qxF "Config.Missing: There's no Workshop price list at $costs/factory/prices.json." "$work/cost-err" &&
+		! grep -q '^TOTAL' "$work/cost-out"; then
+		pass
+	else
+		fail "cost.cs refuses a missing factory/prices.json instead of an older config section: exit $code:"$'\n'"$(cat "$work/cost-out" "$work/cost-err")"
 	fi
 fi
 

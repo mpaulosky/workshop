@@ -10,6 +10,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Text;
 
 using Workshop.Gates;
@@ -209,6 +210,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
 				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call => InitOrFetch(call.Arg<IReadOnlyList<string>>()));
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fsck")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, string.Empty, string.Empty));
 		GitProtectedPatch sut = new(git);
 		string before = (await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken)).Value!;
 
@@ -602,9 +607,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().Be(honest, "the id a person approved is {0}", approved);
 	}
 
-	// GIT_GRAFT_FILE names the file git reads its grafts from, so the six commands that read commits (the two that
-	// resolve main and the head, each once and before init, the fetch, the two diffs and the ls-tree) run with it
-	// naming a file that holds none. The lookups of the worktree's own grafts file run without it, since with it git
+	// GIT_GRAFT_FILE names the file git reads its grafts from, so the seven commands that read commits (the two that
+	// resolve main and the head, each once and before init, the fetch, the two diffs, the ls-tree and the check of
+	// every object against its id, which comes after them) run with it naming a file that holds none. The lookups of
+	// the worktree's own grafts file run without it, since with it git
 	// would answer the variable's path, and init and patch-id read no commit.
 	[Fact]
 	public async Task ReadAsync_ProtectedPatch_SetsTheGraftFileOnEveryObjectReadAndNoOtherCall()
@@ -631,6 +637,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 			("diff", "/dev/null"),
 			("patch-id", null),
 			("ls-tree", "/dev/null"),
+			("fsck", "/dev/null"),
 			("rev-parse", null));
 	}
 
@@ -1457,8 +1464,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 	}
 
 	// git finds a repository by looking around the folder it runs in, and runs the hooks it finds there. So each of
-	// the five commands on the checked repository names it outright and points its hooks at nothing, and the fetch
-	// starts no maintenance that would write there after it.
+	// the six commands on the checked repository, the check of its objects included, names it outright and points its
+	// hooks at nothing, and the fetch starts no maintenance that would write there after it.
 	[Fact]
 	public async Task ReadAsync_EveryCommandOnTheCheckedRepository_NamesItAndRunsNoHooks()
 	{
@@ -1467,7 +1474,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// path in --git-dir is the read's own doing: the fetch, the diffs and the ls-tree run in the folder, where a
 		// relative one would name another place.
 		using TempDirectory parent = new();
-		string[] subcommands = ["init", "fetch", "diff", "ls-tree"];
+		string[] subcommands = ["init", "fetch", "diff", "ls-tree", "fsck"];
 		string main = await BranchWithAProtectedChangeAsync();
 		PlantingGit git = new("init", _ => { });
 		GitProtectedPatch sut = new(git, Path.GetRelativePath(Directory.GetCurrentDirectory(), parent.Path));
@@ -1483,7 +1490,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		Path.GetDirectoryName(git.Folder).Should().Be(parent.Path);
 		List<List<string>> onChecked = [.. git.Commands.Where(args => args.Any(subcommands.Contains))];
 		onChecked.Select(args => args.First(subcommands.Contains)).Should()
-			.BeEquivalentTo(["init", "fetch", "diff", "diff", "ls-tree"]);
+			.BeEquivalentTo(["init", "fetch", "diff", "diff", "ls-tree", "fsck"]);
 		foreach (List<string> command in onChecked)
 		{
 			int subcommand = command.FindIndex(subcommands.Contains);
@@ -1741,8 +1748,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// The modes are read from the head's tree, which the worktree's .git could swap as well: every command that reads
 	// git's objects starts with the same options, the two rev-parse commands that resolve main and the head to commit
-	// ids, the fetch that fills the checked repository, the diffs and the ls-tree. One of them turns off git's hint
-	// about a grafts file, which would otherwise come before its error.
+	// ids, the fetch that fills the checked repository, the diffs, the ls-tree and the check of every object against
+	// its id. One of them turns off git's hint about a grafts file, which would otherwise come before its error.
 	[Fact]
 	public async Task ReadAsync_EveryCommandReadingGitsObjects_ReadsThemAsStored()
 	{
@@ -1770,6 +1777,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 		await git.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch") && args.Take(11).SequenceEqual(asStored)),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
+		await git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("fsck") && args.Take(11).SequenceEqual(asStored)),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
+		CommandsOf(git).Where(args => args.Contains("fsck")).Should().ContainSingle();
 		CommandsOf(git).Where(args => args.Contains("fetch")).Should().NotBeEmpty()
 			.And.OnlyContain(args => args.Take(11).SequenceEqual(asStored));
 		CommandsOf(git)
@@ -2209,9 +2220,237 @@ public sealed class GitProtectedPatchTests : IDisposable
 		git.Commands.Should().NotContain(args => args.Contains("fetch"));
 	}
 
+	// Sandboxed commands can write the checked repository, and neither look reads an object's contents. So an object
+	// replaced once the fetch has returned, by contents its id doesn't name, would be what the diff reads: here the
+	// head's blob of the workflow file gives main's contents, the diff is empty, and the read would answer the empty
+	// id for a branch that changes the file. The check of every object against its id refuses it, whether the
+	// repository holds its objects loose or in the pack the fetch kept.
+	[Theory]
+	[InlineData("loose")]
+	[InlineData("pack")]
+	public async Task ReadAsync_ObjectReplacedAfterTheFetch_IsRefused(string held)
+	{
+		// Arrange
+		using TempDirectory persons = new();
+		string config = Path.Combine(persons.Path, "gitconfig");
+		await File.WriteAllTextAsync(config, "[fetch]\n\tunpackLimit = 1\n", TestContext.Current.CancellationToken);
+		string main = await BranchWithAProtectedChangeAsync();
+		string mains = await ObjectOfAsync($"{main}:{Workflow}");
+		string heads = await ObjectOfAsync($"HEAD:{Workflow}");
+		CommandResult? fetched = null;
+		bool replaced = false;
+		List<CommandResult> diffs = [];
+		WatchedGit git = new(
+			(_, _) => { },
+			(args, folder, result) =>
+			{
+				if (args.Contains("diff"))
+				{
+					diffs.Add(result);
+				}
+
+				// Once the fetch has returned, and so before the first diff.
+				if (args.Contains("fetch"))
+				{
+					fetched = result;
+					replaced = held == "loose"
+						? ReplaceByLooseObjects(folder!, heads, mains)
+						: ReplaceInThePacksIndex(folder!, heads, mains);
+				}
+			},
+			held == "pack" ? config : null);
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		heads.Should().NotBe(mains);
+		fetched.Should().NotBeNull();
+		fetched!.ExitCode.Should().Be(0, fetched.Error);
+		replaced.Should().BeTrue("the head's blob gives main's contents once the fetch has returned");
+		diffs.Should().ContainSingle().Which.ExitCode.Should().Be(0);
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().NotBeNullOrWhiteSpace();
+	}
+
+	// An object planted alone before the fetch fails the fetch, which compares each object it receives with one
+	// already there. With every object of both commits planted, the fetch finds the commits complete, asks the
+	// worktree for nothing and so compares nothing: one swapped among them, the head's blob of the workflow file
+	// holding main's contents, would be read as the head's. The check of every object against its id refuses it.
+	[Fact]
+	public async Task ReadAsync_ObjectWithOtherContentsPlantedJustBeforeTheFetch_IsRefused()
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		string mains = await ObjectOfAsync($"{main}:{Workflow}");
+		string heads = await ObjectOfAsync($"HEAD:{Workflow}");
+		CommandResult? fetched = null;
+		bool stillSwapped = false;
+		List<CommandResult> diffs = [];
+		WatchedGit git = new(
+			(args, folder) =>
+			{
+				// After the first look, and just before the fetch starts.
+				if (args.Contains("fetch") && folder is not null)
+				{
+					CopyLooseObjects(folder, heads, mains);
+				}
+			},
+			(args, folder, result) =>
+			{
+				if (args.Contains("diff"))
+				{
+					diffs.Add(result);
+				}
+
+				if (args.Contains("fetch"))
+				{
+					fetched = result;
+					stillSwapped = HoldsTheBytesOf(folder!, heads, mains);
+				}
+			});
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		heads.Should().NotBe(mains);
+		fetched.Should().NotBeNull();
+		fetched!.ExitCode.Should().Be(0, fetched.Error);
+		stillSwapped.Should().BeTrue("the fetch left the planted blob as it was");
+		diffs.Should().ContainSingle().Which.ExitCode.Should().Be(0);
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().NotBeNullOrWhiteSpace();
+	}
+
+	// With no change to the named files the read stops after its first diff, which never reads the blob of another
+	// file. The check still runs: an object replaced after the fetch fails the read, which never answers the empty id
+	// from a repository something wrote to.
+	[Fact]
+	public async Task ReadAsync_ObjectReplacedWhenTheFilesHaveNoChanges_IsRefused()
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		string mains = await ObjectOfAsync($"{main}:{Workflow}");
+		string heads = await ObjectOfAsync($"HEAD:{Workflow}");
+		CommandResult? fetched = null;
+		bool replaced = false;
+		bool listed = false;
+		List<CommandResult> diffs = [];
+		WatchedGit git = new(
+			(_, _) => { },
+			(args, folder, result) =>
+			{
+				listed |= args.Contains("ls-tree");
+				if (args.Contains("diff"))
+				{
+					diffs.Add(result);
+				}
+
+				// Once the fetch has returned, and so before the first diff.
+				if (args.Contains("fetch"))
+				{
+					fetched = result;
+					replaced = ReplaceByLooseObjects(folder!, heads, mains);
+				}
+			});
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", ["docs/unchanged.md"], TestContext.Current.CancellationToken);
+
+		// Assert
+		heads.Should().NotBe(mains);
+		fetched.Should().NotBeNull();
+		fetched!.ExitCode.Should().Be(0, fetched.Error);
+		replaced.Should().BeTrue("the head's blob gives main's contents once the fetch has returned");
+		CommandResult diff = diffs.Should().ContainSingle().Subject;
+		diff.ExitCode.Should().Be(0);
+		diff.Output.Should().BeEmpty();
+		listed.Should().BeFalse("the read stops after its first diff");
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().NotBeNullOrWhiteSpace();
+	}
+
+	// git's exit code says what the check found, 1 for an object that isn't its id's and others for a missing one or a
+	// repository it can't read, and it doesn't always say why on stderr. Any code but 0 fails the read, with a message
+	// of the read's own.
+	[Theory]
+	[InlineData(1)]
+	[InlineData(2)]
+	[InlineData(128)]
+	public async Task ReadAsync_ObjectCheckExitsNonzeroWithNoError_IsRefusedWithAMessage(int exitCode)
+	{
+		// Arrange
+		IInputCommandRunner git = AnsweringGit();
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fsck")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(exitCode, string.Empty, string.Empty));
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+		// Assert
+		await git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("fsck")),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().NotBeNullOrWhiteSpace();
+	}
+
+	// A fetch may leave loose objects instead of a pack. The check takes them as it takes a pack: with the pack's files
+	// gone and the same objects there loose, each with the contents its id names, the read answers the id it does
+	// from the pack.
+	[Fact]
+	public async Task ReadAsync_FetchedObjectsHeldLoose_ReadsTheSameId()
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		Outcome<string> untouched = await ReadAsync(main, "HEAD");
+		CommandResult? fetched = null;
+		bool noPackLeft = false;
+		WatchedGit git = new(
+			(_, _) => { },
+			(args, folder, result) =>
+			{
+				// Once the fetch has returned, and so before the first diff.
+				if (args.Contains("fetch"))
+				{
+					fetched = result;
+					noPackLeft = ReplaceByLooseObjects(folder!, null, null);
+				}
+			});
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		untouched.ErrorCode.Should().BeNull(untouched.Message);
+		fetched.Should().NotBeNull();
+		fetched!.ExitCode.Should().Be(0, fetched.Error);
+		noPackLeft.Should().BeTrue("the checked repository holds its objects loose");
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value.Should().NotBeNullOrEmpty().And.Be(untouched.Value);
+	}
+
 	// A git that answers every command the pin runs, so a test can read the arguments it was given: the fetch, the
-	// diffs and the ls-tree where they're run with an environment, and init and the lookup of the grafts file where
-	// they're run without. The two rev-parse commands run with an environment resolve the names: the first of a read
+	// diffs, the ls-tree and the check of the objects, which finds nothing, where they're run with an environment, and
+	// init and the lookup of the grafts file where they're run without. The two rev-parse commands run with an
+	// environment resolve the names: the first of a read
 	// is main's and the second the head's, and each gets a full id of its own.
 	private IInputCommandRunner AnsweringGit()
 	{
@@ -2241,6 +2480,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
 				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call => InitOrFetch(call.Arg<IReadOnlyList<string>>()));
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fsck")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, string.Empty, string.Empty));
 		return git;
 	}
 
@@ -2550,6 +2793,115 @@ public sealed class GitProtectedPatchTests : IDisposable
 		return result.Output.Trim();
 	}
 
+	// An object's full id, from a name such as <commit>:<path>.
+	private async Task<string> ObjectOfAsync(string name)
+	{
+		CommandResult result = await new ScratchGit()
+			.RunAsync(["-C", Tree, "rev-parse", "--verify", name], TestContext.Current.CancellationToken);
+		result.ExitCode.Should().Be(0, result.Error);
+		return result.Output.Trim();
+	}
+
+	// Copies every loose object of the worktree's .git, which holds all of both commits' objects loose, to the same
+	// path in the checked repository. With a swapped id, the file at that id's path is a copy of the other object's
+	// file instead, so it holds contents its id doesn't name.
+	private void CopyLooseObjects(string folder, string? swapped, string? with)
+	{
+		string objects = Path.Combine(Tree, ".git", "objects");
+		foreach (string file in Directory.GetFiles(objects, "*", SearchOption.AllDirectories))
+		{
+			string name = Path.GetRelativePath(objects, file);
+			if (Path.GetDirectoryName(name) is not { Length: 2 })
+			{
+				continue;
+			}
+
+			string copy = Path.Combine(folder, "objects", name);
+			Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+			File.Copy(swapped is not null && file == LooseObject(swapped) ? LooseObject(with!) : file, copy);
+		}
+	}
+
+	// Whether the file at an object's id in the checked repository holds the bytes of another object's file.
+	private bool HoldsTheBytesOf(string folder, string id, string others)
+	{
+		string file = In(folder, $"objects/{id[..2]}/{id[2..]}");
+		return File.Exists(file) && File.ReadAllBytes(file).AsSpan().SequenceEqual(File.ReadAllBytes(LooseObject(others)));
+	}
+
+	// Has the checked repository hold its objects loose, as a sandboxed command could once the fetch has returned:
+	// every file in objects/pack is deleted, and the worktree's loose objects are copied in, one of them swapped when
+	// the test names it, so the swapped file is the only object git can read under that id. Answers whether that was
+	// done: no pack is left, and the swapped file holds the other object's bytes.
+	private bool ReplaceByLooseObjects(string folder, string? swapped, string? with)
+	{
+		string pack = In(folder, "objects/pack");
+		foreach (string file in Directory.GetFiles(pack))
+		{
+			File.SetAttributes(file, FileAttributes.Normal);
+			File.Delete(file);
+		}
+
+		CopyLooseObjects(folder, swapped, with);
+		return Directory.GetFileSystemEntries(pack).Length == 0
+			&& (swapped is null || HoldsTheBytesOf(folder, swapped, with!));
+	}
+
+	// Rewrites the index of the pack the fetch kept, as a sandboxed command could: one object gets another's offset and
+	// CRC, so git reads the other's bytes from the pack under its id, and the index's own checksum is recomputed, so
+	// the index reads as whole. The format is git's gitformat-pack, version 2: an 8-byte header, 256 counts, the
+	// sorted ids, a CRC for each, a 4-byte offset for each, the pack's checksum and the index's own. The pack's
+	// reverse index (.rev) is deleted too, as such a command would: git checks it against the index even when it
+	// rehashes no packed object, so left there it alone would refuse the pack, and the second look accepts a pack
+	// without one. Answers whether that was done: the one pack's index gives both objects the same place, and no
+	// reverse index is left.
+	private static bool ReplaceInThePacksIndex(string folder, string id, string others)
+	{
+		const int Oid = 20;
+		const int Names = 8 + (256 * 4);
+		string pack = In(folder, "objects/pack");
+		string[] indexes = Directory.GetFiles(pack, "*.idx");
+		if (indexes.Length != 1)
+		{
+			return false;
+		}
+
+		foreach (string reverse in Directory.GetFiles(pack, "*.rev"))
+		{
+			File.SetAttributes(reverse, FileAttributes.Normal);
+			File.Delete(reverse);
+		}
+
+		byte[] index = File.ReadAllBytes(indexes[0]);
+		int count = (int)BinaryPrimitives.ReadUInt32BigEndian(index.AsSpan(Names - 4));
+		int PlaceOf(string name)
+		{
+			return Enumerable.Range(0, count)
+				.First(place => Convert.ToHexStringLower(index.AsSpan(Names + (Oid * place), Oid)) == name);
+		}
+
+		int crcs = Names + (Oid * count);
+		int offsets = crcs + (4 * count);
+		int to = PlaceOf(id);
+		int from = PlaceOf(others);
+		index.AsSpan(crcs + (4 * from), 4).CopyTo(index.AsSpan(crcs + (4 * to)));
+		index.AsSpan(offsets + (4 * from), 4).CopyTo(index.AsSpan(offsets + (4 * to)));
+		using (IncrementalHash checksum = IncrementalHash.CreateHash(HashAlgorithmName.SHA1))
+		{
+			checksum.AppendData(index.AsSpan(0, index.Length - Oid));
+			checksum.GetHashAndReset().CopyTo(index, index.Length - Oid);
+		}
+
+		File.SetAttributes(indexes[0], FileAttributes.Normal);
+		File.Delete(indexes[0]);
+		File.WriteAllBytes(indexes[0], index);
+		byte[] written = File.ReadAllBytes(indexes[0]);
+		return to != from
+			&& Directory.GetFiles(pack, "*.rev").Length == 0
+			&& written.AsSpan(offsets + (4 * to), 4).SequenceEqual(written.AsSpan(offsets + (4 * from), 4))
+			&& written.AsSpan(crcs + (4 * to), 4).SequenceEqual(written.AsSpan(crcs + (4 * from), 4));
+	}
+
 	// The file that holds a loose object in the scratch repository's .git.
 	private string LooseObject(string id)
 	{
@@ -2651,12 +3003,14 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// Real git that tells a test of each command before it starts and once it has returned, with the folder the read's
 	// init named, on all three ways of running one. So a test can write a file at one command and remove it at a later
-	// one, as a sandboxed command timing itself between the read's two looks could.
+	// one, as a sandboxed command timing itself between the read's two looks could. A test can give it a file as the
+	// person's own (global) config.
 	private sealed class WatchedGit(
-		Action<IReadOnlyList<string>, string?> before, Action<IReadOnlyList<string>, string?, CommandResult> after)
+		Action<IReadOnlyList<string>, string?> before, Action<IReadOnlyList<string>, string?, CommandResult> after,
+		string? globalConfig = null)
 		: IInputCommandRunner
 	{
-		private readonly ScratchGit _git = new();
+		private readonly ScratchGit _git = new(globalConfig);
 		private string? _folder;
 
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
@@ -2695,7 +3049,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 	// of the grafts file.
 	private sealed class RecordingGit(string noGrafts) : IInputCommandRunner
 	{
-		private static readonly string[] Subcommands = ["init", "fetch", "diff", "patch-id", "ls-tree", "rev-parse"];
+		private static readonly string[] Subcommands =
+			["init", "fetch", "diff", "patch-id", "ls-tree", "fsck", "rev-parse"];
 
 		private int _resolved;
 

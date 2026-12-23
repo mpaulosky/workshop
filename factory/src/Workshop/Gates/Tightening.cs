@@ -160,30 +160,10 @@ public static class Tightening
 				return shown.Append('…').ToString();
 			}
 
-			shown.Append(BreaksOrHides(rune) ? " " : rune.ToString());
+			shown.Append(HiddenText.BreaksOrHides(rune) ? " " : rune.ToString());
 		}
 
 		return shown.ToString();
-	}
-
-	// The code points a move's note hides (Pipeline.BreaksOrHides), kept the same set here. The variation selectors
-	// (U+FE00..U+FE0F, U+E0100..U+E01EF), the combining grapheme joiner (U+034F), the Khmer inherent vowels (U+17B4,
-	// U+17B5), the Mongolian free variation selectors (U+180B..U+180D, U+180F) and the Hangul fillers (U+115F, U+1160,
-	// U+3164, U+FFA0) are combining marks or letters by category, so they're matched by value.
-	private static bool BreaksOrHides(Rune rune)
-	{
-		return rune.Value
-				is (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF)
-				or 0x034F
-				or 0x17B4 or 0x17B5
-				or (>= 0x180B and <= 0x180D) or 0x180F
-				or 0x115F or 0x1160 or 0x3164 or 0xFFA0
-			|| Rune.GetUnicodeCategory(rune)
-				is UnicodeCategory.Control
-				or UnicodeCategory.LineSeparator
-				or UnicodeCategory.ParagraphSeparator
-				or UnicodeCategory.Format
-				or UnicodeCategory.OtherNotAssigned;
 	}
 
 	// The lines between line feeds, each without the carriage return that may end it.
