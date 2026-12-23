@@ -138,7 +138,9 @@ public sealed class GitBranchPushTests : IDisposable
 	public async Task PushAsync_OtherAddressInTheCheckout_SendsItNothing(string planted)
 	{
 		// Arrange
-		Pushing job = await NewJobAsync();
+		// The person's config leads all of GitHub somewhere, a shorter match than a planted one for the trusted address:
+		// git takes the longest match, and of two as long the one it read first, which is the person's.
+		Pushing job = await NewJobAsync(byPrefix: true);
 		string other = await BareAsync(job.Git, Path.Combine(_folder.Path, "other.git"));
 		switch (planted)
 		{
@@ -161,6 +163,15 @@ public sealed class GitBranchPushTests : IDisposable
 					job.Git, job.Worktree, "config", "--worktree", $"url.{other}.insteadOf", Address);
 				break;
 		}
+
+		// A plain push in the worktree, of the remote for a planted remote and of the trusted address for a planted
+		// rewrite of it, reaches the other repository and not the trusted one.
+		string pushedTo = planted is "remote.origin.url" or "remote.origin.pushurl" ? "origin" : Address;
+		await WorktreeGitTests.GitAsync(job.Git, job.Worktree, "push", pushedTo, Branch);
+		(await RefAsync(job.Git, other, "refs/heads/" + Branch)).Should().Be(job.Judged, "the planted address leads there");
+		(await WorktreeGitTests.GitAsync(job.Git, job.Trusted, "for-each-ref")).Should().BeEmpty();
+		await WorktreeGitTests.GitAsync(job.Git, other, "update-ref", "-d", "refs/heads/" + Branch);
+		(await WorktreeGitTests.GitAsync(job.Git, other, "for-each-ref")).Should().BeEmpty();
 
 		// Act
 		Outcome<bool> outcome = await Sut(job.Git).PushAsync(
@@ -185,8 +196,10 @@ public sealed class GitBranchPushTests : IDisposable
 	public async Task PushAsync_NoTrustedRepository_IsRefusedWithoutRunningGit(string? repository, string[] trusted)
 	{
 		// Arrange
+		// A scratch folder that isn't there yet: making a folder in it makes it too, and removing that one leaves it.
+		string scratch = Path.Combine(_outside.Path, "scratch");
 		ICommandRunner git = AnsweringGit();
-		GitBranchPush sut = new(git, repository, trusted, _scratch.Path);
+		GitBranchPush sut = new(git, repository, trusted, scratch);
 
 		// Act
 		Outcome<bool> outcome = await sut.PushAsync(
@@ -195,7 +208,8 @@ public sealed class GitBranchPushTests : IDisposable
 		// Assert
 		outcome.ErrorCode.Should().Be("Gate.OriginUnverified");
 		git.ReceivedCalls().Should().BeEmpty();
-		Directory.EnumerateFileSystemEntries(_scratch.Path).Should().BeEmpty();
+		Directory.Exists(scratch).Should().BeFalse("no folder is made, not even one that is removed again");
+		Directory.EnumerateFileSystemEntries(_outside.Path).Should().BeEmpty();
 		if (repository is not null)
 		{
 			outcome.Message.Should().Contain(repository).And.Contain("WORKSHOP_TRUSTED_REPOSITORIES");
@@ -471,7 +485,8 @@ public sealed class GitBranchPushTests : IDisposable
 			// Assert
 			outcome.ErrorCode.Should().Be("Gate.GitFailed");
 			outcome.Message.Should().StartWith(Start);
-			outcome.Message![Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows");
+			outcome.Message![Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows")
+				.And.Contain(scratch, "both errors name the folder that couldn't be made, in the scratch folder");
 			git.ReceivedCalls().Should().BeEmpty();
 		}
 		finally
@@ -496,12 +511,23 @@ public sealed class GitBranchPushTests : IDisposable
 	}
 
 	// A checkout with job 42's worktree on its branch, whose one commit is the judged one, and the trusted repository:
-	// the person's config leads the trusted address to it, or to the address given.
-	private async Task<Pushing> NewJobAsync(string? address = null)
+	// the person's config leads the trusted address to it, or to the address given, or leads all of GitHub to a folder
+	// that holds it at the repository's own name.
+	private async Task<Pushing> NewJobAsync(string? address = null, bool byPrefix = false)
 	{
 		PersonsGit git = new(Path.Combine(_folder.Path, "person.gitconfig"));
-		string trusted = await BareAsync(git, Path.Combine(_folder.Path, "trusted.git"));
-		await git.LeadsToAsync(address ?? trusted);
+		string github = Path.Combine(_folder.Path, "github");
+		string trusted = await BareAsync(
+			git, byPrefix ? Path.Combine(github, "octo", "app.git") : Path.Combine(_folder.Path, "trusted.git"));
+		if (byPrefix)
+		{
+			await git.SetAsync($"url.{github}/.insteadOf", "https://github.com/");
+		}
+		else
+		{
+			await git.LeadsToAsync(address ?? trusted);
+		}
+
 		string checkout = await WorktreeGitTests.NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "README.md");
 		string worktree = Path.Combine(_folder.Path, "worktree");
 		await WorktreeGitTests.GitAsync(git, checkout, "worktree", "add", worktree, "-b", Branch);
@@ -584,8 +610,9 @@ public sealed class GitBranchPushTests : IDisposable
 	}
 
 	/// <summary>
-	///   A git whose person's own config is the given file, on every call, and no system config. It inherits none of
-	///   the variables that would decide a push for it: a program for SSH or for a password, or a proxy.
+	///   A git whose person's own config is the given file, on every call that names no other, and no system config.
+	///   It inherits none of the variables that would decide a push for it: a program for SSH or for a password, or a
+	///   proxy.
 	/// </summary>
 	internal sealed class PersonsGit : ICommandRunner
 	{
@@ -626,8 +653,10 @@ public sealed class GitBranchPushTests : IDisposable
 		public Task<CommandResult> RunAsync(
 			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
 		{
-			Dictionary<string, string> both = new(environment, StringComparer.Ordinal);
-			foreach ((string name, string value) in _own)
+			// The call's own variables win, as they would over the person's environment: a call that names another
+			// config for the person, or none, gets it.
+			Dictionary<string, string> both = new(_own, StringComparer.Ordinal);
+			foreach ((string name, string value) in environment)
 			{
 				both[name] = value;
 			}
