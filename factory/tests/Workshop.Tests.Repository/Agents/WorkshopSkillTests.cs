@@ -1233,19 +1233,23 @@ public sealed class WorkshopSkillTests
 	}
 
 	// The docs describe the same rule as the skill: humanPaths stop a job at Approve only while no go-ahead holds and
-	// its gate.json doesn't say that no person reviews.
+	// its gate.json doesn't say that no person reviews. Each section names noPersonReview again where it explains the
+	// rule, so a row pins the condition's own words, not the bare name.
 	[Theory]
 	[InlineData(
 		"factory/docs/workshop.md", "A held job stays at Escalated", "the owned files stay out",
-		"`humanPaths` still escalate at Approve")]
+		"`humanPaths` still escalate at Approve",
+		"only when no go-ahead holds and `gate.json` doesn't have `noPersonReview`")]
 	[InlineData(
 		"factory/docs/workshop.md", "## Escalate to a human", "An escalation, like any other wait",
-		"escalates at Approve without running the approver")]
+		"escalates at Approve without running the approver",
+		"only when no go-ahead holds and `gate.json` doesn't have `noPersonReview`")]
 	[InlineData(
 		"factory/CLAUDE.md", "It lists the changed files that match `humanPaths`", "The ones that match `uiPaths`",
-		"`/workshop` then escalates the job at Approve instead of spawning the approver")]
+		"`/workshop` then escalates the job at Approve instead of spawning the approver",
+		"and not when `gate.json` has `noPersonReview`")]
 	public void Docs_HumanPaths_EscalateAtApproveOnlyWhenNoGoAheadHolds(
-		string file, string start, string end, string unconditional)
+		string file, string start, string end, string unconditional, string condition)
 	{
 		// Arrange
 		string text = ReadCollapsed(file);
@@ -1255,7 +1259,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		section.Should().Contain("only when no go-ahead holds").And.NotContain(unconditional)
-			.And.Contain("`noPersonReview`");
+			.And.Contain(condition);
 	}
 
 	[Fact]

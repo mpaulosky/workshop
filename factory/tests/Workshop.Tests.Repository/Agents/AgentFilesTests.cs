@@ -480,7 +480,8 @@ public sealed partial class AgentFilesTests
 	// A person's go-ahead on a held push decides the job's humanPaths too, so the approver doesn't escalate them again,
 	// but one the gate didn't list still goes to a person. Where the repository's personReviewsProtected is false,
 	// gate.json says no person reviews, and a listed file's path alone is no reason either: what the change does to
-	// sign-in, authorization, tokens or secrets still is.
+	// sign-in, authorization, tokens or secrets still is. Such a job reaches the approver with no go-ahead, so the
+	// bullet says a humanPaths change comes only with one for a gate.json without the field.
 	[Fact]
 	public void Instructions_Approver_TakesTheGoAheadOnHumanPaths()
 	{
@@ -502,7 +503,10 @@ public sealed partial class AgentFilesTests
 			.And.Contain(
 				"A change to sign-in, authorization, tokens or secrets still escalates for what it does, in a listed file "
 				+ "too.")
-			.And.Contain("escalate any other change to them that you find");
+			.And.Contain(
+				"A job whose `gate.json` doesn't have `\"noPersonReview\": true` reaches you with such a change only "
+				+ "then; escalate any other change to them that you find.")
+			.And.NotContain("A job that changes one reaches you only then");
 	}
 
 	// Where no person reviews, the Gate's list is what the approver goes by: a protected file it named is judged as
