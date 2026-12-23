@@ -266,6 +266,38 @@ public sealed class StallCheckTests : IDisposable
 	}
 
 	[Theory]
+	[InlineData("worktree")]
+	[InlineData("job folder")]
+	public void IsStalled_RecentFileOnlyBehindALinkedRoot_IsTrue(string root)
+	{
+		// Arrange
+		using TempDirectory outside = new();
+		Touch(Path.Combine(outside.Path, "new.txt"), s_recent);
+		Job job = SaveQuietPastTheLimit();
+		switch (root)
+		{
+			case "worktree":
+				Directory.Delete(Job42.Worktree, recursive: true);
+				Directory.CreateSymbolicLink(Job42.Worktree, outside.Path);
+				break;
+			case "job folder":
+				// A move keeps job.json's old last write.
+				File.Move(Path.Combine(Job42.Path, "job.json"), Path.Combine(outside.Path, "job.json"));
+				Directory.Delete(Job42.Path);
+				Directory.CreateSymbolicLink(Job42.Path, outside.Path);
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(root), root, "No such root.");
+		}
+
+		// Act
+		bool stalled = Check().IsStalled(job);
+
+		// Assert
+		stalled.Should().BeTrue();
+	}
+
+	[Theory]
 	[InlineData("README.md")]
 	[InlineData("src/Jobs/Search.cs")]
 	[InlineData(".config/tools.json")]
