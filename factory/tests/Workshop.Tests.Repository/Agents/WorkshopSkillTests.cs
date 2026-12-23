@@ -2514,57 +2514,179 @@ public sealed class WorkshopSkillTests
 	{
 		// Arrange
 		string skill = ReadSkill();
-		const string name = "a stop that wasn't saved";
-		const string treated = "is treated as stopped";
-		const string refused = "`job.cs stop` refused with anything but `Job.Finished`";
-		const string unsaved = "in `factory/jobs/<n>/feedback.md` with no stop in `job.json`";
-		const string until = "until `job.cs stop <n>` succeeds";
-		const string acted = "Words the job has already acted on don't stop it again";
-		const string noGoAhead = "`feedback.md` still never gives a go-ahead";
+		const string name = "the ground rule on a stop that wasn't saved";
+		const string treated =
+			"A job whose person's stop isn't in `job.json` is treated as stopped, in this session and in every later "
+			+ "one: never resumed, restarted, moved forward, gated, released or merged, whatever `job.cs list` shows and "
+			+ "whatever go-ahead `job.json` records.";
+		const string which =
+			"That is a stop `job.cs stop` refused with anything but `Job.Finished`, and a stop, a go-ahead taken back, "
+			+ "changes or a drop in `factory/jobs/<n>/feedback.md` with no stop in `job.json` (`stops`) saved since "
+			+ "those words, as when the session ended before `job.cs stop` ran.";
+		const string until =
+			"The hold lasts until `job.cs stop <n>` succeeds, after which the mark rules, or until the person, in this "
+			+ "session, says to go on.";
+		const string later =
+			"A later session runs `job.cs stop <n> --note \"stop from feedback.md that wasn't saved\"` for such words "
+			+ "first, with that note as it stands, never the file's text, and then asks the person.";
+		const string noGoAhead =
+			"`feedback.md` still never gives a go-ahead: agents can write it, so it can only hold a job, never let one "
+			+ "go on.";
+		const string marked = "A job `job.cs list` marks `stopped` waits on its person";
+		const string unmarked =
+			"A job whose person's stop wasn't saved waits the same way, though `job.cs list` shows no mark: skip it "
+			+ "too, as " + name + " says, once `job.cs stop <n>` has been run for it.";
 		const string anyOther = "Any other refusal: run it once more, then tell the person.";
+		const string noMark =
+			"With no mark, because the stop was refused or never ran, the job is held the same way by " + name + ",";
+		const string refusedAgain =
+			"Refused again, the job is treated as stopped all the same, by " + name + ": start no script for it but "
+			+ "`job.cs stop <n>` until that succeeds or the person says to go on,";
 
 		// Act
-		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
-		string rule = SkillText.Between(rules, "- **A stop that wasn't saved**", " - An idle run checks");
+		string rule = UnsavedStopRule(skill);
 		string earlier = SkillText.Between(
-			rules, "- Before you resume or restart a job an earlier session left", "- **A stop that wasn't saved**");
+			skill, "- Before you resume or restart a job an earlier session left", "- **A stop that wasn't saved**");
 		string pick = SkillText.Between(skill, "### 1. Pick the job", "2. A job at NeedsInfo");
-		string stopBullet = SkillText.Between(
-			skill, "- **A go-ahead taken back, changes or a drop**", "### A go-ahead that holds");
+		string stopBullet = StopBullet(skill);
 
 		// Assert
-		rule.Should().Contain(treated)
-			.And.Contain("in this session and in every later one")
-			.And.Contain("never resumed, restarted, moved forward, gated, released or merged")
-			.And.Contain(refused)
-			.And.Contain("a stop, a go-ahead taken back, changes or a drop")
-			.And.Contain(unsaved)
-			.And.Contain("the session ended before `job.cs stop` ran")
+		rule.Should().StartWith("- **A stop that wasn't saved** still stops its job.")
+			.And.Contain(treated)
+			.And.Contain(which)
 			.And.Contain(until)
-			.And.Contain("until the person, in this session, says to go on")
-			.And.Contain("A later session runs `job.cs stop <n>")
-			.And.Contain(acted)
-			.And.Contain("a resume, or a move the history shows after them")
+			.And.Contain(later)
 			.And.Contain(noGoAhead);
 		int[] order =
 		[
 			rule.IndexOf(treated, StringComparison.Ordinal),
-			rule.IndexOf(refused, StringComparison.Ordinal),
-			rule.IndexOf(unsaved, StringComparison.Ordinal),
+			rule.IndexOf(which, StringComparison.Ordinal),
 			rule.IndexOf(until, StringComparison.Ordinal),
-			rule.IndexOf(acted, StringComparison.Ordinal),
+			rule.IndexOf(later, StringComparison.Ordinal),
 			rule.IndexOf(noGoAhead, StringComparison.Ordinal),
 		];
 		order.Should().BeInAscendingOrder("the rule says what it holds, which stops, until when, and what lifts it");
-		earlier.Should().Contain(name, "a job from an earlier session may hold a stop job.json doesn't mark");
-		pick.Should().Contain("whose person's stop wasn't saved").And.Contain(name);
-		pick.IndexOf("whose person's stop wasn't saved", StringComparison.Ordinal).Should().BeGreaterThan(
-			pick.IndexOf("A job `job.cs list` marks `stopped` waits on its person", StringComparison.Ordinal),
-			"step 1.1 skips it as it skips a marked one");
-		stopBullet.Should().Contain("With no mark").And.Contain("is treated as stopped all the same");
-		stopBullet.IndexOf("is treated as stopped all the same", StringComparison.Ordinal).Should().BeGreaterThan(
+		earlier.Should().Contain(
+			"A job `job.cs list` doesn't mark may still hold a stop that wasn't saved, so read its `feedback.md` too, "
+			+ "as the next rule says.",
+			"a job from an earlier session may hold a stop job.json doesn't mark");
+		pick.Should().Contain(marked).And.Contain(unmarked);
+		pick.IndexOf(unmarked, StringComparison.Ordinal).Should().BeGreaterThan(
+			pick.IndexOf(marked, StringComparison.Ordinal), "step 1.1 skips it as it skips a marked one");
+		stopBullet.Should().Contain(noMark).And.Contain(anyOther).And.Contain(refusedAgain);
+		stopBullet.IndexOf(refusedAgain, StringComparison.Ordinal).Should().BeGreaterThan(
 			stopBullet.IndexOf(anyOther, StringComparison.Ordinal), "a stop refused twice still holds the job");
-		stopBullet[stopBullet.IndexOf(anyOther, StringComparison.Ordinal)..].Should().Contain(name);
+	}
+
+	// job.json holds no stop to end the go-aheads given before an unsaved one, so the rule ends them itself, and
+	// every place that acts on a go-ahead rests on it.
+	[Fact]
+	public void GroundRules_StopThatWasntSaved_EndsEveryEarlierGoAheadHoweverTheHoldEnds()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string ends =
+			"It ends every go-ahead given before it, saved or recorded, for good and however the hold ends, just as a "
+			+ "saved stop does.";
+		const string goOn =
+			"When the person says to go on, run `job.cs stop <n>` and then `job.cs resume <n>` first, so the scripts "
+			+ "hold the rule from there.";
+		const string refused =
+			"While either is still refused, nothing is pushed, released or merged on a go-ahead given before the stop, "
+			+ "whatever `job.cs go-ahead <n>` prints, until the person gives a new one at a head they saw.";
+		const string newOne =
+			"A new one is recorded only from Escalated, by a move after the stop: when `job.cs go-ahead <n>` prints "
+			+ "`HOLDS` with a `<when>` before the stop, escalate the job first (`job.cs move <n> escalated --note "
+			+ "\"go-ahead ended by a stop that wasn't saved\"`), which ends it in `job.json` too, and while that is "
+			+ "refused as well the job stays held.";
+		const string approver = "spawn `workshop-approver`";
+		const string step71 =
+			"A stop that wasn't saved counts as that stop too, by its ground rule, whatever `job.cs go-ahead <n>` "
+			+ "prints: unless a go-ahead was recorded after it, go to step 3 the same way.";
+
+		// Act
+		string rule = UnsavedStopRule(skill);
+		string approve = SkillText.Between(skill, "### 7. Approve and merge (stage Approve)", "2. `changes`:");
+		string holds = SkillText.Between(skill, "### A go-ahead that holds", "- It holds through the rounds back");
+		string stopBullet = StopBullet(skill);
+
+		// Assert
+		rule.Should().Contain(ends).And.Contain(goOn).And.Contain(refused).And.Contain(newOne);
+		int[] order =
+		[
+			rule.IndexOf(ends, StringComparison.Ordinal),
+			rule.IndexOf(goOn, StringComparison.Ordinal),
+			rule.IndexOf(refused, StringComparison.Ordinal),
+			rule.IndexOf(newOne, StringComparison.Ordinal),
+		];
+		order.Should().BeInAscendingOrder("the scripts take the rule over first, and the skill holds it until they do");
+		rule.Should().NotContain("counts again").And.NotContain("stands again");
+		approve.Should().Contain(step71);
+		approve.IndexOf(step71, StringComparison.Ordinal).Should().BeLessThan(
+			approve.IndexOf(approver, StringComparison.Ordinal), "the check comes before the approver");
+		approve.IndexOf(step71, StringComparison.Ordinal).Should().BeLessThan(
+			approve.IndexOf("When the job had a go-ahead", StringComparison.Ordinal),
+			"the check comes before `HOLDS` lets the job go to step 4");
+		holds.Should().Contain(
+			"A stop that wasn't saved ends it the same way, by its ground rule, though `job.cs go-ahead <n>` may still "
+			+ "print `HOLDS`.");
+		stopBullet.Should()
+			.Contain("and its earlier go-aheads end the same way, though the scripts refuse nothing then")
+			.And.Contain(
+				"until that succeeds or the person says to go on, and then go on as that rule says, on no go-ahead from "
+				+ "before the stop.");
+	}
+
+	// Any later move would let an agent's or a stale session's move lift the person's stop, so only the move that
+	// does what they asked answers their words.
+	[Fact]
+	public void GroundRules_StopThatWasntSaved_IsAnsweredOnlyByAMoveThatCarriesOutThePersonsWords()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = UnsavedStopRule(skill);
+
+		// Assert
+		rule.Should()
+			.Contain(
+				"Words the job has already acted on don't stop it again: only a resume, or the move that carries them "
+				+ "out (changes' move back to Build, say, or a drop's move to Rejected), answers them, never any other "
+				+ "later move the history shows.")
+			.And.NotContain("a move the history shows after them");
+	}
+
+	// With no mark in job.json a running gate.cs reads nothing that stops its push, so the lead stops its task.
+	[Fact]
+	public void GroundRules_StopThatWasRefused_StopsTheJobsRunningGate()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string stopGate =
+			"A stop `job.cs stop` refused also stops a `gate.cs` running for the job: `TaskStop` its background task, "
+			+ "since the script would find no mark and push, and, in [/workshop run --team](#workshop-run---team), "
+			+ "release the checkout turn it held once the task has ended.";
+		const string saved = "With the mark saved, a running `gate.cs` refuses by itself and needs no `TaskStop`.";
+		const string anyOther = "Any other refusal: run it once more, then tell the person.";
+		const string bulletStopsGate = "so `TaskStop` a `gate.cs` still running for it, as that rule says.";
+
+		// Act
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+		string rule = UnsavedStopRule(skill);
+		string stopBullet = StopBullet(skill);
+
+		// Assert
+		rule.Should().Contain(stopGate).And.Contain(saved);
+		rule.IndexOf(saved, StringComparison.Ordinal).Should().BeGreaterThan(
+			rule.IndexOf(stopGate, StringComparison.Ordinal), "the saved mark is the exception");
+		rules.Should().Contain(
+			"`job.cs stop <n>` waits for no script either: it only marks the job, and a script that is running reads "
+			+ "the mark before it saves, merges or pushes.",
+			"a saved stop still needs no script stopped");
+		stopBullet.Should().Contain(bulletStopsGate);
+		stopBullet.IndexOf(bulletStopsGate, StringComparison.Ordinal).Should().BeLessThan(
+			stopBullet.IndexOf(anyOther, StringComparison.Ordinal), "the gate is stopped at the first refusal");
 	}
 
 	// A stopped job waits on its person at whatever Stage it stopped, so picking the jobs to work skips it.
@@ -2702,6 +2824,19 @@ public sealed class WorkshopSkillTests
 			.And.Contain("Their answer counts only from them in this session")
 			.And.Contain("The board only shows the question and copies an option's words")
 			.And.Contain("`question.json` is never an answer or a go-ahead");
+	}
+
+	// The ground rule on a stop that wasn't saved, up to the next ground rule.
+	private static string UnsavedStopRule(string skill)
+	{
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+		return SkillText.Between(rules, "- **A stop that wasn't saved**", " - An idle run checks");
+	}
+
+	// The bullet on a go-ahead taken back, changes or a drop, up to the next section.
+	private static string StopBullet(string skill)
+	{
+		return SkillText.Between(skill, "- **A go-ahead taken back, changes or a drop**", "### A go-ahead that holds");
 	}
 
 	private static string ReadSkill()
