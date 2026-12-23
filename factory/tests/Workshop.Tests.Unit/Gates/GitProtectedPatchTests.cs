@@ -434,7 +434,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 	public async Task ReadAsync_ProtectedPatch_IsReadFromAFsckCheckedBareRepositoryOutsideTheWorktree()
 	{
 		// Arrange
-		const string Main = "0123456789abcdef0123456789abcdef01234567";
+		const string Main = "main";
 		const string Head = "feature/1-ci";
 		using TempDirectory parent = new();
 		IInputCommandRunner git = AnsweringGit();
@@ -445,6 +445,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 		// Assert
 		outcome.Value.Should().NotBeEmpty();
+		// Neither name is the id it resolves to, so a name passed on in place of its id shows below.
+		Main.Should().NotBe(ResolvedMain);
+		Head.Should().NotBe(ResolvedHead);
 		List<List<string>> commands = CommandsOf(git);
 		string folder = CheckedFolderOf(commands);
 		Path.GetDirectoryName(folder).Should().Be(parent.Path);
@@ -469,7 +472,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		}
 
 		fetches.SelectMany(fetch => fetch).Should()
-			.Contain(arg => arg.StartsWith(Main + ":", StringComparison.Ordinal))
+			.Contain(arg => arg.StartsWith(ResolvedMain + ":", StringComparison.Ordinal))
 			.And.Contain(arg => arg.StartsWith(ResolvedHead + ":", StringComparison.Ordinal));
 		// The fetch asks for the ids the two names resolved to, never for a name the worktree could move meanwhile.
 		fetches.Should().ContainSingle().Which.TakeLast(2).Should()
@@ -2012,14 +2015,19 @@ public sealed class GitProtectedPatchTests : IDisposable
 	}
 
 	// Only a full commit id is taken from the rev-parse that resolves a name: an empty answer would make a refspec
-	// with no source, which deletes, and a short or malformed one names nothing certain. Nothing is fetched for it.
+	// with no source, which deletes, and a short or malformed one names nothing certain. Nor does one that's too long,
+	// a digit more than a SHA-1 id or than a SHA-256 one: a full id has exactly 40 or 64. Nothing is fetched for it.
 	[Theory]
 	[InlineData("main", "empty")]
 	[InlineData("main", "39 digits")]
 	[InlineData("main", "not hex")]
+	[InlineData("main", "41 digits")]
+	[InlineData("main", "65 digits")]
 	[InlineData("head", "empty")]
 	[InlineData("head", "39 digits")]
 	[InlineData("head", "not hex")]
+	[InlineData("head", "41 digits")]
+	[InlineData("head", "65 digits")]
 	public async Task ReadAsync_ResolvedNameIsNoFullId_FailsAndFetchesNothing(string which, string printed)
 	{
 		// Arrange
@@ -2027,6 +2035,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		{
 			"empty" => "\n",
 			"39 digits" => ResolvedHead[..39] + "\n",
+			"41 digits" => ResolvedHead + "0\n",
+			"65 digits" => ResolvedHead + "89abcdef0123456789abcdef" + "0\n",
 			_ => ResolvedHead[..39] + "g\n",
 		};
 		IInputCommandRunner git = AnsweringGit();
@@ -2091,6 +2101,49 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Value.Should().NotBeNullOrEmpty();
 		CommandsOf(git).Should().ContainSingle(args => args.Contains("fetch")).Which.TakeLast(2).Should()
 			.Equal($"{Main}:refs/checked/main", $"{Head}:refs/checked/head");
+	}
+
+	// The read runs outside the sandbox, and sandboxed commands can write the worktree's git config: a promisor remote
+	// there names the program its fetch runs. git fetches a missing object from such a remote by itself, so the two
+	// commands that resolve the names turn that off: a missing commit fails the read, and the program never runs.
+	[Theory]
+	[InlineData("main")]
+	[InlineData("head")]
+	public async Task ReadAsync_PromisorRemoteProgramAndAMissingCommit_FailsWithoutRunningIt(string missing)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		string main = await BranchWithAProtectedChangeAsync();
+		using TempDirectory outside = new();
+		string script = Path.Combine(outside.Path, "program.sh");
+		string marker = Path.Combine(outside.Path, "program-ran");
+		await File.WriteAllTextAsync(script, $"echo ran > '{marker}'\n", TestContext.Current.CancellationToken);
+		await GitAsync("config", "core.repositoryFormatVersion", "1");
+		await GitAsync("config", "extensions.partialClone", "origin");
+		await GitAsync("config", "remote.origin.url", outside.Path);
+		await GitAsync("config", "remote.origin.promisor", "true");
+		await GitAsync("config", "remote.origin.uploadpack", $"sh '{script}'");
+		string name = missing == "main" ? main : "HEAD";
+		File.Delete(LooseObject(missing == "main" ? main : await CommitOfAsync("HEAD")));
+
+		// The plain rev-parse fetches the missing commit, which runs the program, so no marker means no fetch.
+		await new ScratchGit().RunAsync(
+			["-C", Tree, "rev-parse", "--verify", $"{name}^{{commit}}"], TestContext.Current.CancellationToken);
+		File.Exists(marker).Should().BeTrue("git fetches a missing commit from the promisor remote by itself");
+		File.Delete(marker);
+		PlantingGit git = new("init", _ => { });
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		File.Exists(marker).Should().BeFalse("the read runs no program the worktree's git config names");
+		outcome.ErrorCode.Should().Be("Gate.GitFailed");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().NotBeNullOrWhiteSpace();
+		git.Commands.Should().NotContain(args => args.Contains("fetch"));
 	}
 
 	// A git that answers every command the pin runs, so a test can read the arguments it was given: the fetch, the
