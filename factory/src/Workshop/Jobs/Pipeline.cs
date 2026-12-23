@@ -1541,8 +1541,9 @@ public sealed class Pipeline(
 	// another command saved meanwhile is seen and kept. The lock, job.lock in the job's folder, is held only for that
 	// file work, never during a call to GitHub, and the operating system frees it when its holder ends. A refused
 	// change, a job that can't be read again, a lock that never frees (Job.Busy) and one that can't be opened for lack
-	// of permission (Job.LockDenied, refused at once, since waiting gives no permission) write nothing. Once the job is saved, a job
-	// that moved, merged, ended or resumed has its question deleted by the caller, so the board stops showing it.
+	// of permission (Job.LockDenied, refused at once, since waiting gives no permission) write nothing. Once the job
+	// is saved, a job that moved, merged, ended or resumed has its question deleted by the caller, so the board stops
+	// showing it.
 	private async Task<Outcome<Job>> SaveUnderLockAsync(
 		int issue, Func<Job, Outcome<Job>> change, CancellationToken cancellationToken)
 	{

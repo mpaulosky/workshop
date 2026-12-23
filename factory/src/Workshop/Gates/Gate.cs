@@ -107,8 +107,8 @@ public sealed partial class Gate(
 	///   checked against it; <c>Gate.BuildFileAbove</c> when a build in the worktree would read a file above it that no
 	///   diff shows, before the checks or after them. A run that passed and pushed nothing carries why as its own
 	///   error: <c>Gate.Stopped</c> when a person stopped the job, dropped or ended since included, or stopped and
-	///   resumed it under a push that rests on a go-ahead; <c>JobFile.Unreadable</c> when <c>job.json</c> can't be read right before the push; and
-	///   <c>Job.NotFound</c> when it was there at the first read and is gone by then.
+	///   resumed it under a push that rests on a go-ahead; <c>JobFile.Unreadable</c> when <c>job.json</c> can't be
+	///   read right before the push; and <c>Job.NotFound</c> when it was there at the first read and is gone by then.
 	/// </returns>
 	public async Task<Outcome<GateRun>> GateJobAsync(int issue, bool merge, bool push, CancellationToken cancellationToken)
 	{
@@ -215,8 +215,8 @@ public sealed partial class Gate(
 	/// <param name="cancellationToken">Stops the push.</param>
 	/// <returns>
 	///   The pushed run, or <c>Gate.NoWorktree</c>; <c>Gate.Stopped</c> when a person stopped the job, before the
-	///   release or during it, resumed since or not, and dropped or ended since or not; <c>JobFile.Unreadable</c> when <c>job.json</c> can't be read right
-	///   before the push, and <c>Job.NotFound</c> when it's gone by then; <c>Gate.NoGoAhead</c> when no go-ahead on
+	///   release or during it, resumed since or not, and dropped or ended since or not; <c>JobFile.Unreadable</c>
+	///   when <c>job.json</c> can't be read right before the push, and <c>Job.NotFound</c> when it's gone by then; <c>Gate.NoGoAhead</c> when no go-ahead on
 	///   protected changes holds;
 	///   <c>Gate.NotPassed</c> when <c>gate.json</c> didn't pass that head; <c>Gate.HeadMoved</c> when the worktree
 	///   isn't clean at it; <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
@@ -947,7 +947,8 @@ public sealed partial class Gate(
 	// another object for the id. It goes to the full ref of the job's own branch, so the worktree's branch only names
 	// where it goes, and a worktree on any other branch, or on none, pushes nothing. A stopped job pushes nothing
 	// either: its job.json is read after the last git read, right before the push, which is refused with Gate.Stopped
-	// for a stop, the job dropped or ended since or not, JobFile.Unreadable for a file that can't be read and Job.NotFound for one gone since the first read.
+	// for a stop, the job dropped or ended since or not, JobFile.Unreadable for a file that can't be read and
+	// Job.NotFound for one gone since the first read.
 	private async Task<Outcome<bool>> PushAsync(
 		PushedJob job, int issue, string head, CancellationToken cancellationToken)
 	{
