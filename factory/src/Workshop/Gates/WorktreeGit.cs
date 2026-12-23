@@ -207,7 +207,8 @@ internal static class WorktreeGit
 		const string Section = "filter.";
 		List<(string Key, string Value)> settings = [];
 		foreach (string filter in named.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-			.Where(name => name.StartsWith(Section, StringComparison.Ordinal) && name.LastIndexOf('.', StringComparison.Ordinal) > Section.Length)
+			.Where(name => name.StartsWith(Section, StringComparison.Ordinal)
+				&& name.LastIndexOf('.', StringComparison.Ordinal) > Section.Length)
 			.Select(name => name[..name.LastIndexOf('.', StringComparison.Ordinal)])
 			.Distinct(StringComparer.Ordinal))
 		{

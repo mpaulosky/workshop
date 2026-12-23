@@ -772,7 +772,8 @@ public sealed class GitBranchChangesTests
 	[InlineData("fsmonitor", true)]
 	[InlineData("clean filter", false)]
 	[InlineData("clean filter", true)]
-	public async Task ReadAsync_ProgramInASubmodulesConfig_ReadsWhetherItIsCleanWithoutRunningIt(string program, bool edited)
+	public async Task ReadAsync_ProgramInASubmodulesConfig_ReadsWhetherItIsCleanWithoutRunningIt(
+		string program, bool edited)
 	{
 		// Arrange
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");

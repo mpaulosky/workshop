@@ -90,7 +90,8 @@ public sealed class GitWorktreeBranchTests
 		git.Calls.Clear();
 
 		// Act
-		Outcome<string> branch = await new GitWorktreeBranch(git).ReadAsync(worktree, TestContext.Current.CancellationToken);
+		Outcome<string> branch = await new GitWorktreeBranch(git)
+			.ReadAsync(worktree, TestContext.Current.CancellationToken);
 
 		// Assert
 		planted.Markers().Should().BeEmpty("no program the config names may run");

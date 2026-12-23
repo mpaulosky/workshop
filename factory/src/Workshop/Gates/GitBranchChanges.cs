@@ -115,14 +115,14 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 			GitDiff.ParseAddedLines(lines.Output)));
 	}
 
-	// A grafts file gives commits other parents too. Git never reads the worktree's own on the reads of objects, which
-	// run with WorktreeGit's variables, so this refusal is a second safeguard: it tells of a file a job's commands left there, and
-	// holds if the variable ever stops reaching git. Git is asked which file it would read, as a full path, since a
-	// relative one is relative to the worktree and not to this process's folder (in a linked worktree it's the common
-	// folder's), and anything there but an empty plain file fails the read. That full path is what a symbolic link
-	// leads to, so git is asked for the path as written too, which names the link itself. Both lookups run without
-	// the variable: with it, git answers the path the variable names and not the repository's file. Answers null when
-	// there's nothing to refuse.
+	// A grafts file gives commits other parents too. Git never reads the worktree's own on the reads of objects,
+	// which run with WorktreeGit's variables, so this refusal is a second safeguard: it tells of a file a job's
+	// commands left there, and holds if the variable ever stops reaching git. Git is asked which file it would read,
+	// as a full path, since a relative one is relative to the worktree and not to this process's folder (in a linked
+	// worktree it's the common folder's), and anything there but an empty plain file fails the read. That full path
+	// is what a symbolic link leads to, so git is asked for the path as written too, which names the link itself.
+	// Both lookups run without the variable: with it, git answers the path the variable names and not the
+	// repository's file. Answers null when there's nothing to refuse.
 	private async Task<Outcome<BranchChanges>?> RefuseGraftsAsync(string worktree, CancellationToken cancellationToken)
 	{
 		string[] paths = new string[2];

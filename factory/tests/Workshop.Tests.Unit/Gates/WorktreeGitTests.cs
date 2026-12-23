@@ -112,7 +112,8 @@ public sealed class WorktreeGitTests : IDisposable
 		};
 
 		// Act
-		CommandResult status = await WorktreeGit.StatusAsync(git, "/repo/.worktrees/42", TestContext.Current.CancellationToken);
+		CommandResult status = await WorktreeGit
+			.StatusAsync(git, "/repo/.worktrees/42", TestContext.Current.CancellationToken);
 
 		// Assert
 		status.Should().Be(new CommandResult(128, string.Empty, error));
@@ -249,7 +250,8 @@ public sealed class WorktreeGitTests : IDisposable
 			return Answer(args) ?? await git.RunAsync(args, environment, cancellationToken);
 		}
 
-		public async Task<CommandResult> RunAsync(IReadOnlyList<string> args, string input, CancellationToken cancellationToken)
+		public async Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, string input, CancellationToken cancellationToken)
 		{
 			Calls.Add((string.Join('|', args), null));
 			await Before(args);
@@ -313,8 +315,8 @@ public sealed class WorktreeGitTests : IDisposable
 			bool worktreeConfig = false)
 		{
 			string[] scope = worktreeConfig ? ["--worktree"] : [];
-			await GitAsync(
-				git, folder, ["config", .. scope, $"filter.{filter}.{kind}", Program(filter, kind == "clean" ? "cat" : "exit 1")]);
+			string program = Program(filter, kind == "clean" ? "cat" : "exit 1");
+			await GitAsync(git, folder, ["config", .. scope, $"filter.{filter}.{kind}", program]);
 			await AttributeAsync(git, folder, $"{file} filter={filter}");
 			Touch(Path.Combine(folder, file));
 		}

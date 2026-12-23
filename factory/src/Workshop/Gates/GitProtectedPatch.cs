@@ -589,7 +589,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	private async Task<Outcome<string>> RefuseGraftsAsync(string worktree, CancellationToken cancellationToken)
 	{
 		CommandResult path = await WorktreeGit
-			.LookUpAsync(git, worktree, ["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"], cancellationToken)
+			.LookUpAsync(
+				git, worktree, ["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"], cancellationToken)
 			.ConfigureAwait(false);
 		if (path.ExitCode != 0)
 		{
