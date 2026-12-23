@@ -95,7 +95,10 @@ public sealed partial class Gate(
 	/// </summary>
 	/// <param name="issue">The job's issue number.</param>
 	/// <param name="merge">Whether to run the slow tier too (<c>checks.sh --merge</c>), as before a merge.</param>
-	/// <param name="push">Whether to push the branch to <c>origin</c> once it passes.</param>
+	/// <param name="push">
+	///   Whether to push the judged commit to the job's own branch on <c>origin</c> once it passes. A worktree on any
+	///   other branch, or on none, keeps the pass and pushes nothing: the run's error is <c>Gate.NotJobBranch</c>.
+	/// </param>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
 	///   How it went, or <c>Gate.NoWorktree</c>, <c>JobFile.Unreadable</c> (its <c>intake.json</c>),
@@ -167,7 +170,8 @@ public sealed partial class Gate(
 			return Outcome<GateRun>.Ok(run);
 		}
 
-		Outcome<bool> pushed = await PushAsync(folder.Worktree, cancellationToken).ConfigureAwait(false);
+		Outcome<bool> pushed = await PushAsync(folder.Worktree, run.Issue, run.Head, cancellationToken)
+			.ConfigureAwait(false);
 		return Outcome<GateRun>.Ok(pushed.ErrorCode is null
 			? run with { Pushed = true }
 			: run with { ErrorCode = pushed.ErrorCode, Message = pushed.Message });
@@ -192,14 +196,16 @@ public sealed partial class Gate(
 
 	/// <summary>
 	///   Pushes a held job once a person gave it the go-ahead, as it is and without judging it again: the commit the Gate
-	///   passed, the person saw and the go-ahead names must be the worktree's head, with nothing uncommitted.
+	///   passed, the person saw and the go-ahead names must be the worktree's head, with nothing uncommitted. That commit
+	///   is pushed by its id to the job's own branch, whatever the worktree's head is by then.
 	/// </summary>
 	/// <param name="issue">The job's issue number.</param>
 	/// <param name="cancellationToken">Stops the push.</param>
 	/// <returns>
 	///   The pushed run, or <c>Gate.NoWorktree</c>; <c>Gate.NoGoAhead</c> when no go-ahead on protected changes holds;
 	///   <c>Gate.NotPassed</c> when <c>gate.json</c> didn't pass that head; <c>Gate.HeadMoved</c> when the worktree
-	///   isn't clean at it; <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
+	///   isn't clean at it; <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
+	///   (<c>feature/&lt;issue&gt;-*</c> or <c>fix/&lt;issue&gt;-*</c>); <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
 	/// </returns>
 	public async Task<Outcome<GateRun>> ReleaseAsync(int issue, CancellationToken cancellationToken)
 	{
@@ -240,7 +246,7 @@ public sealed partial class Gate(
 		}
 
 		GateRun run = new(issue, head, [], 0, Pushed: false, ErrorCode: null, Message: null);
-		Outcome<bool> pushed = await PushAsync(folder.Worktree, cancellationToken).ConfigureAwait(false);
+		Outcome<bool> pushed = await PushAsync(folder.Worktree, issue, head, cancellationToken).ConfigureAwait(false);
 		return pushed.ErrorCode is null
 			? Outcome<GateRun>.Ok(run with { Pushed = true })
 			: Outcome<GateRun>.Fail(pushed.ErrorCode, pushed.Message ?? string.Empty);
@@ -902,12 +908,32 @@ public sealed partial class Gate(
 		return current.Value is string patch && patch.Length > 0 && patch == approved;
 	}
 
-	// Call it only after the gate passed at the same head. The gate has just run the main checkout's checks.sh on that
+	// Call it only after the gate passed at that head. The gate has just run the main checkout's checks.sh on that
 	// commit, so the pre-push hook would only run them again. It also refuses a push when any branch moved during its
 	// run, which another job's builder committing does. Git still runs other hooks on a push, so it runs the main
-	// checkout's: a relative core.hooksPath would otherwise name the branch's own hooks in its worktree.
-	private async Task<Outcome<bool>> PushAsync(string worktree, CancellationToken cancellationToken)
+	// checkout's: a relative core.hooksPath would otherwise name the branch's own hooks in its worktree. The push names
+	// the judged commit by its id, never HEAD, which a process a job's commands left running, or a test during the
+	// checks, can move after it was judged. It goes to the full ref of the job's own branch, so the worktree's branch
+	// only names where it goes, and a worktree on any other branch, or on none, pushes nothing.
+	private async Task<Outcome<bool>> PushAsync(
+		string worktree, int issue, string head, CancellationToken cancellationToken)
 	{
+		Outcome<string> read = await new GitWorktreeBranch(git).ReadAsync(worktree, cancellationToken)
+			.ConfigureAwait(false);
+		if (read.Value is not string branch)
+		{
+			return Outcome<bool>.Fail("Gate.NotJobBranch", read.Message ?? string.Empty);
+		}
+
+		if (!IsJobBranch(branch, issue))
+		{
+			return Outcome<bool>.Fail(
+				"Gate.NotJobBranch",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"{worktree} is on {branch}, not a branch of job {issue} (feature/{issue}-* or fix/{issue}-*)."));
+		}
+
 		Outcome<string> hooks = await ReadHooksFolderAsync(cancellationToken).ConfigureAwait(false);
 		if (hooks.Value is not string hooksFolder)
 		{
@@ -915,9 +941,21 @@ public sealed partial class Gate(
 		}
 
 		CommandResult push = await git.RunAsync(
-			["-C", worktree, "-c", $"core.hooksPath={hooksFolder}", "push", "--no-verify", "-u", "origin", "HEAD"],
+			[
+				"-C", worktree, "-c", $"core.hooksPath={hooksFolder}", "push", "--no-verify", "origin",
+				$"{head}:refs/heads/{branch}",
+			],
 			cancellationToken).ConfigureAwait(false);
 		return push.ExitCode == 0 ? Outcome<bool>.Ok(true) : Outcome<bool>.Fail("Gate.PushFailed", push.Error.Trim());
+	}
+
+	// Whether the branch is the job's own: feature/<issue>-* or fix/<issue>-*, as job.cs pr and merge take it. The "-"
+	// after the number keeps job 42 from pushing to a branch of job 421.
+	private static bool IsJobBranch(string branch, int issue)
+	{
+		string number = issue.ToString(CultureInfo.InvariantCulture);
+		return branch.StartsWith($"feature/{number}-", StringComparison.Ordinal)
+			|| branch.StartsWith($"fix/{number}-", StringComparison.Ordinal);
 	}
 
 	// The main checkout's hooks folder as an absolute path: its core.hooksPath read from the checkout's root, or git's
