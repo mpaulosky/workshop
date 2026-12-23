@@ -463,9 +463,8 @@ public sealed class WorkshopSkillTests
 		// Arrange
 		const string stopTask = "First stop its agent's task with `TaskStop` if it's still running.";
 		const string stopTeammate =
-			"In [/workshop run --team](#workshop-run---team), where you can't stop a builder its teammate started, ask "
-			+ "`job-<n>` to shut down instead, and wait until Claude Code reports it ended, as step 3 of [The "
-			+ "lead](#the-lead) says.";
+			"In [/workshop run --team](#workshop-run---team), ask `job-<n>` to shut down instead, and wait until Claude "
+			+ "Code reports it ended, as step 3 of [The lead](#the-lead) says.";
 		string skill = ReadSkill();
 
 		// Act
@@ -473,7 +472,7 @@ public sealed class WorkshopSkillTests
 		int escalation = step.IndexOf("At Spec or Build, `job.cs move <n> escalated", StringComparison.Ordinal);
 
 		// Assert
-		step.Should().Contain(stopTask).And.Contain(stopTeammate);
+		step.Should().Contain(stopTask).And.Contain(stopTeammate).And.NotContain("its teammate started");
 		step.IndexOf(stopTask, StringComparison.Ordinal).Should().BeLessThan(escalation);
 		step.IndexOf(stopTeammate, StringComparison.Ordinal).Should().BeLessThan(escalation);
 	}
@@ -610,6 +609,25 @@ public sealed class WorkshopSkillTests
 				"A run with nothing to do but wait starts a background `sleep 600`, which calls no script, then runs "
 				+ "`job.cs list` and step 1.4")
 			.And.NotContain("new round").And.NotContain("job.cs move");
+	}
+
+	[Fact]
+	public void Docs_PanePerJob_SaysTheBuilderIsTheTeammate()
+	{
+		// Arrange
+		string docs = ReadCollapsed("factory/docs/workshop.md");
+
+		// Act
+		string decision = SkillText.Between(
+			docs, "**A pane per job, as a trial**", "**Everything is checked locally before a push**");
+
+		// Assert
+		decision.Should().Contain("The teammate is `workshop-builder` itself")
+			.And.Contain("has a shell but decides nothing")
+			.And.Contain("the lead acts on its first `done` message and has it shut down")
+			.And.Contain("before the job moves on")
+			.And.NotContain("workshop-job").And.NotContain("no shell")
+			.And.NotContain("WORKSHOP_TEAMMATE_LIMIT_CONFIRMED");
 	}
 
 	// Nothing makes a person start a manual-run issue with /workshop manual, so the retro shows the ones closed without
@@ -1983,10 +2001,10 @@ public sealed class WorkshopSkillTests
 		drop.Should().Contain("--replaced-by <m>");
 	}
 
-	// A pane per job: the lead starts one teammate for each job, from its own agent, named so the person and the lead
-	// can tell the panes apart and message them.
+	// A pane per job: the lead starts the builder itself as the job's teammate, so the pane shows the builder's own work,
+	// named so the person and the lead can tell the panes apart and message them.
 	[Fact]
-	public void Body_RunTeam_StartsOneWorkshopJobTeammatePerJob()
+	public void Body_RunTeam_StartsTheBuilderItselfAsTheJobsTeammate()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -1995,13 +2013,18 @@ public sealed class WorkshopSkillTests
 		string team = SkillText.Between(skill, "## /workshop run --team", "## /workshop manual");
 
 		// Assert
-		team.Should().Contain("`workshop-job`").And.Contain("`job-<n>`")
+		team.Should().Contain(
+				"Where step 4.1 spawns `workshop-builder`, the lead starts `workshop-builder` as the job's teammate "
+				+ "instead: the Agent tool with the agent `workshop-builder`, the name `job-<n>`, the description "
+				+ "`#<n> builder round <k>`, the model `route.json` names as `builder` (with none there, the agent's "
+				+ "own), and step 4.1's whole prompt plus one line: `You are the teammate job-<n>.`")
 			.And.Contain("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").And.Contain("one teammate per builder run");
+		skill.Should().NotContain("workshop-job");
 	}
 
-	// A teammate reads untrusted text, so it gets no shell and decides nothing: the lead runs every script, makes every
-	// move and starts every agent whose answer decides something, and a teammate runs only the builder, whose answer
-	// the Gate checks against its commits.
+	// A teammate reads untrusted text, so it decides nothing: the lead runs every script, makes every move and starts
+	// every other agent, and the builder's answer is checked against its commits by the Gate. The builder has a shell,
+	// so what keeps it off the job is the rule that it never runs `job.cs` or `gate.cs`.
 	[Fact]
 	public void Body_RunTeam_LeavesEveryScriptMoveAndVerdictToTheLead()
 	{
@@ -2013,12 +2036,41 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		team.Should().Contain("The lead runs every script and makes every move")
-			.And.Contain("Where step 4.1 spawns `workshop-builder`, the lead starts the job's teammate instead")
-			.And.Contain("The lead spawns every other agent itself").And.Contain("`done #<n> builder`")
-			.And.Contain("never a verdict").And.Contain("never runs a script");
+			.And.Contain("The lead spawns every other agent itself")
+			.And.Contain("the builder's answer after that line is the answer step 4 goes on with")
+			.And.Contain("never a verdict").And.Contain("A teammate decides nothing and never runs `job.cs` or `gate.cs`")
+			.And.NotContain("no shell").And.NotContain("never runs a script");
 	}
 
-	// A teammate outlives nothing: it ends with its builder's answer, so no builder can run at Review or Approve and
+	// The Stop hook can send a teammate back after its answer, so only its first `done` message counts, and a teammate
+	// that goes quiet without one mustn't leave the lead waiting.
+	[Fact]
+	public void Body_RunTeam_ActsOnTheFirstDoneMessageAndIgnoresLaterOnes()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string team = SkillText.Between(skill, "## /workshop run --team", "## /workshop manual");
+
+		// Assert
+		team.Should().Contain(
+				"From each teammate it starts, a new Round's or a restarted one included, it acts on the first message "
+				+ "from `job-<n>` whose first line is `done #<n> builder`")
+			.And.Contain(
+				"A later message from that same teammate, such as one it sends after the Stop hook sent it back to run "
+				+ "the checks, is not an answer: the lead ignores it, so it neither replaces the first answer nor "
+				+ "escalates the job.")
+			.And.Contain(
+				"While no `done` message has come from that teammate, a message without that first line, or naming "
+				+ "another job, is taken as `STATUS: BLOCKED: no answer from the teammate`.")
+			.And.Contain(
+				"So is no message at all: when Claude Code reports `job-<n>` idle or ended with no `done` message from "
+				+ "it, the lead takes that status and has it shut down if it hasn't ended, rather than waiting on.")
+			.And.Contain("That doesn't cover a teammate the lead itself asked to shut down before it answered");
+	}
+
+	// A teammate outlives nothing: it ends once its builder has answered, so no builder can run at Review or Approve and
 	// nothing it started holds the main checkout.
 	[Fact]
 	public void Body_RunTeam_ShutsEachTeammateDownAfterItsBuilderAnswers()
@@ -2030,10 +2082,18 @@ public sealed class WorkshopSkillTests
 		string team = SkillText.Between(skill, "## /workshop run --team", "## /workshop manual");
 
 		// Assert
-		team.Should().Contain("asks it to shut down at once").And.Contain("skips step 4.1's `TaskStop`")
+		team.Should().Contain("asks it to shut down at once")
 			.And.Contain("no teammate is left while the job is at Gate, Review or Approve")
 			.And.Contain("waits until Claude Code reports the teammate ended").And.Contain("a message to `job-<n>`")
-			.And.Contain("only from `job-<n>`");
+			.And.Contain("only from `job-<n>`")
+			.And.Contain(
+				"In team mode that shutdown takes the place of `TaskStop` wherever a step stops the job's builder, step "
+				+ "4.1 and a stalled job's restart included.")
+			.And.Contain("--note \"teammate didn't shut down\"")
+			.And.Contain(
+				"The few minutes don't run out while the teammate is still running checks the Stop hook sent it back "
+				+ "for: the lead then escalates only once it declines, or is still alive a few minutes after those runs.")
+			.And.NotContain("a builder it didn't start");
 	}
 
 	// A teammate that kept working past its shutdown could commit after review, so the lead merges only the head the
@@ -2058,20 +2118,16 @@ public sealed class WorkshopSkillTests
 			.And.Contain("--note \"no reviewed head in this run\"").And.Contain("--note \"head moved after review\"");
 	}
 
-	// Whether Claude Code holds a teammate to Agent(workshop-builder) is the person's to confirm, in an environment
-	// variable no agent can set, so an unconfirmed limit fails closed.
+	// The check guarded the go-between's `Agent(workshop-builder)` limit, so without that agent it would only stop every
+	// team run.
 	[Fact]
-	public void Body_RunTeam_StopsUntilThePersonConfirmedTheTeammatesAgentLimit()
+	public void Body_RunTeam_NoLongerWaitsOnTheTeammatesAgentLimit()
 	{
 		// Arrange
 		string skill = ReadSkill();
 
-		// Act
-		string team = SkillText.Between(skill, "## /workshop run --team", "### The checkout turn");
-
-		// Assert
-		team.Should().Contain("WORKSHOP_TEAMMATE_LIMIT_CONFIRMED").And.Contain("refused `general-purpose`")
-			.And.Contain("never through a settings file's `env`");
+		// Act, Assert
+		skill.Should().NotContain("WORKSHOP_TEAMMATE_LIMIT_CONFIRMED").And.NotContain("general-purpose");
 	}
 
 	// Teammates read untrusted text and message each other, so only the person's own words to /workshop decide a job.
