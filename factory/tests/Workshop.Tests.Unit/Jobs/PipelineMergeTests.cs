@@ -720,11 +720,13 @@ public sealed class PipelineMergeTests : IDisposable
 	[Theory]
 	[InlineData("a job.lock that never frees", "Job.Busy")]
 	[InlineData("a job.json that turns unreadable during the squash-merge", "JobFile.Unreadable")]
+	[InlineData("a job.lock that can't be opened for lack of permission", "Job.LockDenied")]
 	public async Task MergeAsync_SaveCantBeMadeAfterTheMerge_SaysThePullRequestIsMerged(string scenario, string code)
 	{
 		// Arrange
 		AtApprove();
 		Green();
+		Assert.SkipWhen(code == "Job.LockDenied" && !DenyLock(), LockStaysOpen);
 		string jobPath = Path.Combine(_jobs.For(42).Path, "job.json");
 		Pipeline pipeline = new(
 			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), costs: _costs,
@@ -758,7 +760,7 @@ public sealed class PipelineMergeTests : IDisposable
 		merged.Value.Should().BeNull();
 		merged.Message.Should().Contain("PR #7 is merged").And.Contain("job.json wasn't updated")
 			.And.Contain("job.cs sync");
-		if (code == "Job.Busy")
+		if (code != "JobFile.Unreadable")
 		{
 			_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(
 				new { Stage = JobStage.Approve, History = Array.Empty<JobEvent>() });
@@ -813,6 +815,30 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		return new FileStream(
 			Path.Combine(_jobs.For(42).Path, "job.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+	}
+
+	private const string LockStaysOpen =
+		"Unix file modes keep job.lock from being opened, unless the user opens any file.";
+
+	// Leaves job 42's lock where its user has no permission to open it; false when this user opens it all the same.
+	private bool DenyLock()
+	{
+		string path = Path.Combine(_jobs.For(42).Path, "job.lock");
+		File.WriteAllBytes(path, []);
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(path, UnixFileMode.None);
+		}
+
+		try
+		{
+			using FileStream opened = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+			return false;
+		}
+		catch (UnauthorizedAccessException)
+		{
+			return true;
+		}
 	}
 
 	private void AtApprove()

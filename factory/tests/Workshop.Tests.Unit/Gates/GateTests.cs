@@ -3917,6 +3917,83 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
 	}
 
+	[Theory]
+	[InlineData("gate, stopped and dropped before the run")]
+	[InlineData("gate, stopped and dropped while the checks ran")]
+	[InlineData("gate, stopped and dropped during the read of the hooks folder")]
+	[InlineData("gate, stopped and ended at Merged during the read of the hooks folder")]
+	[InlineData("release, stopped and dropped before the release")]
+	public async Task Push_StoppedJobThatHasEnded_IsRefusedAndPushesNothing(string scenario)
+	{
+		// Arrange: the job's last stop was never resumed, and the job has ended since, so IsStopped is false
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		bool release = scenario == "release, stopped and dropped before the release";
+		if (release)
+		{
+			GoAhead(Head, "patch-1");
+			Gated(Head, passed: true);
+		}
+		else
+		{
+			Folder.WriteJob(Job.Start(Issue, "Add User search") with { Stage = JobStage.Gate, Round = 1 });
+		}
+
+		switch (scenario)
+		{
+			case "gate, stopped and dropped while the checks ran":
+				_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(_ =>
+				{
+					StopAndEnd(JobStage.Rejected);
+					return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+				});
+				break;
+			case "gate, stopped and dropped during the read of the hooks folder":
+				DuringTheHooksRead(() => StopAndEnd(JobStage.Rejected));
+				break;
+			case "gate, stopped and ended at Merged during the read of the hooks folder":
+				DuringTheHooksRead(() => StopAndEnd(JobStage.Merged));
+				break;
+			default:
+				StopAndEnd(JobStage.Rejected);
+				break;
+		}
+
+		// Act
+		Outcome<GateRun> outcome = release
+			? await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken)
+			: await GateAsync(push: true);
+
+		// Assert
+		string? message;
+		if (release)
+		{
+			outcome.ErrorCode.Should().Be("Gate.Stopped");
+			outcome.Value.Should().BeNull();
+			message = outcome.Message;
+		}
+		else
+		{
+			outcome.Value.Should().BeEquivalentTo(new { Passed = true, Pushed = false, ErrorCode = "Gate.Stopped" });
+			Folder.ReadGate().Value!.Passed.Should().BeTrue();
+			message = outcome.Value!.Message;
+		}
+
+		message.Should().Contain("was stopped").And.NotContain("job.cs resume");
+		Folder.ReadJob().Value!.IsStopped.Should().BeFalse();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// Saves a stop of the job and then its end, with the stop never resumed: a drop to Rejected as job.cs move makes
+	// it, or the end at Merged a sync records.
+	private void StopAndEnd(JobStage end)
+	{
+		Job stopped = Folder.ReadJob().Value!.Stop(FixedTime.Noon, "hold on").Value!;
+		Folder.WriteJob(end == JobStage.Merged
+			? stopped.RecordMerge(FixedTime.Noon, "Merged PR #7")
+			: stopped.MoveTo(JobStage.Rejected, 3, FixedTime.Noon, "not needed any more").Value!);
+	}
+
 	// Saves a stop of the job as job.cs stop would, and its resume when asked.
 	private void Stop(bool resume = false)
 	{

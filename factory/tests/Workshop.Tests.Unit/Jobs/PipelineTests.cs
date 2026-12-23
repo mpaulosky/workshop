@@ -2445,12 +2445,15 @@ public sealed class PipelineTests : IDisposable
 	[Theory]
 	[InlineData("Job.Busy")]
 	[InlineData("JobFile.Unreadable")]
+	[InlineData("Job.LockDenied")]
 	public async Task MoveAsync_SaveCantBeMade_IsRefusedAndPutsTheLabelBack(string code)
 	{
-		// Arrange: the lock never frees, or job.json turns unreadable during the move's label call
+		// Arrange: the lock never frees or can't be opened for lack of permission, or job.json turns unreadable during
+		// the move's label call
 		Save(new Job(42, "Add User search", JobStage.Escalated, 1, []));
 		byte[] asked = Ask(42);
 		byte[] atTheSave = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		Assert.SkipWhen(code == "Job.LockDenied" && !DenyLock(), LockStaysOpen);
 		await using FileStream? held = code == "Job.Busy" ? HoldLock() : null;
 		if (code == "JobFile.Unreadable")
 		{
@@ -2528,6 +2531,105 @@ public sealed class PipelineTests : IDisposable
 		if (command == "sync")
 		{
 			synced!.ErrorCode.Should().Be("Job.Busy");
+			synced.Ended.Should().BeEmpty();
+			syncedAgain!.ErrorCode.Should().BeNull();
+			syncedAgain.Ended.Should().ContainSingle().Which.PullRequest.Should().Be(7);
+			_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		}
+		else
+		{
+			opened!.Value.Should().Be(new OpenedPull(7, Created: true));
+			await _pulls.Received(1).SetMilestoneAsync(7, 3, Arg.Any<CancellationToken>());
+			_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Gate, PullRequest = (int?)null });
+		}
+	}
+
+	[Theory]
+	[InlineData("stop")]
+	[InlineData("resume")]
+	public async Task StopOrResume_LockDenied_IsRefusedAtOnceAndWritesNothing(string command)
+	{
+		// Arrange
+		Waiting(JobStage.Build);
+		if (command == "resume")
+		{
+			await StopAsync(resume: false);
+		}
+
+		byte[] asked = Ask(42);
+		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		Assert.SkipUnless(DenyLock(), LockStaysOpen);
+		List<TimeSpan> waits = [];
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: (wait, _) =>
+			{
+				waits.Add(wait);
+				return Task.CompletedTask;
+			});
+
+		// Act
+		Outcome<Job> outcome = command == "stop"
+			? await pipeline.StopAsync(42, "hold on", TestContext.Current.CancellationToken)
+			: await pipeline.ResumeAsync(42, "go on", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.LockDenied");
+		outcome.Value.Should().BeNull();
+		outcome.Message.Should().Contain("job.lock");
+		waits.Should().BeEmpty();
+		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(before);
+		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(asked);
+	}
+
+	[Theory]
+	[InlineData("sync")]
+	[InlineData("pr")]
+	public async Task SyncOrPullRequest_LockDenied_LeavesTheJobUnwritten(string command)
+	{
+		// Arrange
+		IWorktreeBranch branches = Substitute.For<IWorktreeBranch>();
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), branches: branches,
+			delay: (_, _) => Task.CompletedTask);
+		Waiting(command == "sync" ? JobStage.Escalated : JobStage.Gate);
+		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
+			Outcome<IReadOnlyList<MergedPull>>.Ok(
+				[new MergedPull(7, "feature/42-add-search", FixedTime.Noon, InThisRepository: true)]));
+		branches.ReadAsync(_jobs.For(42).Worktree, Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok("feature/42-add-search"));
+		_pulls.ListForBranchAsync("feature/42-add-search", Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<BranchPull>>.Ok([]));
+		_pulls.CreateDraftAsync("feature/42-add-search", "feat(a): B", "body", Arg.Any<CancellationToken>())
+			.Returns(Outcome<int>.Ok(7));
+		_issues.ReadMilestoneAsync(42, Arg.Any<CancellationToken>()).Returns(Outcome<int>.Ok(3));
+		_pulls.SetMilestoneAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Ok(true));
+		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		Assert.SkipUnless(DenyLock(), LockStaysOpen);
+
+		// Act
+		SyncResult? synced = null;
+		Outcome<OpenedPull>? opened = null;
+		if (command == "sync")
+		{
+			synced = await pipeline.SyncAsync(TestContext.Current.CancellationToken);
+		}
+		else
+		{
+			opened = await pipeline.OpenPullRequestAsync(42, "feat(a): B", "body", TestContext.Current.CancellationToken);
+		}
+
+		byte[] whileDenied = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+		AllowLock();
+		SyncResult? syncedAgain =
+			command == "sync" ? await pipeline.SyncAsync(TestContext.Current.CancellationToken) : null;
+
+		// Assert
+		whileDenied.Should().Equal(before);
+		if (command == "sync")
+		{
+			synced!.ErrorCode.Should().Be("Job.LockDenied");
 			synced.Ended.Should().BeEmpty();
 			syncedAgain!.ErrorCode.Should().BeNull();
 			syncedAgain.Ended.Should().ContainSingle().Which.PullRequest.Should().Be(7);
@@ -2622,6 +2724,40 @@ public sealed class PipelineTests : IDisposable
 	{
 		return new FileStream(
 			Path.Combine(_jobs.For(42).Path, "job.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+	}
+
+	private const string LockStaysOpen =
+		"Unix file modes keep job.lock from being opened, unless the user opens any file.";
+
+	// Leaves job 42's lock where its user has no permission to open it; false when this user opens it all the same.
+	private bool DenyLock()
+	{
+		string path = Path.Combine(_jobs.For(42).Path, "job.lock");
+		File.WriteAllBytes(path, []);
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(path, UnixFileMode.None);
+		}
+
+		try
+		{
+			using FileStream opened = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+			return false;
+		}
+		catch (UnauthorizedAccessException)
+		{
+			return true;
+		}
+	}
+
+	// Gives job 42's lock back the permissions a save made it with.
+	private void AllowLock()
+	{
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(
+				Path.Combine(_jobs.For(42).Path, "job.lock"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+		}
 	}
 
 	private string JobPath(int issue)

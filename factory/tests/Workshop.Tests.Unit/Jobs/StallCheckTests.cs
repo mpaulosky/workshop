@@ -468,6 +468,7 @@ public sealed class StallCheckTests : IDisposable
 	[InlineData("a Build run of 50 minutes after a Spec run with a resumed stop of 40")]
 	[InlineData("a Build run of 500 minutes a sync ended at Merged, stopped after 50 and never resumed")]
 	[InlineData("a Build run of 50 minutes, and in another job one of 200 with a resumed stop of 170")]
+	[InlineData("a Build run of 50 minutes before a resumed stop of 40 in a later Stage")]
 	public void Limit_RunWithAStop_LeavesOutTheStoppedTime(string history)
 	{
 		// Arrange: each Build run is 50 minutes of work once its stopped time is left out
@@ -505,6 +506,10 @@ public sealed class StallCheckTests : IDisposable
 					JobStage.Gate,
 					[(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 400)],
 					(590, 420));
+				break;
+			case "a Build run of 50 minutes before a resumed stop of 40 in a later Stage":
+				SaveStopped(
+					1, JobStage.Gate, [(JobStage.Spec, JobStage.Build, 600), (JobStage.Build, JobStage.Gate, 550)], (540, 500));
 				break;
 			default:
 				throw new ArgumentOutOfRangeException(nameof(history), history, "No such history.");
