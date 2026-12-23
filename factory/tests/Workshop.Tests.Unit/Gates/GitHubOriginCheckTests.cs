@@ -242,6 +242,55 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 		outcome.ErrorCode.Should().BeNull(outcome.Message);
 	}
 
+	// The gate runs outside the sandbox, and git fetches a commit the checkout lacks from a promisor remote by itself,
+	// with the program the config names: the check of origin/main fails instead, as for one that's missing.
+	[Fact]
+	public async Task ReadAsync_PromisorRemoteProgramAndAMissingOriginMain_FailsWithOriginMismatchWithoutRunningIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		await planted.PromisorAsync(_git, Root, "planted");
+		await WorktreeGitTests.DeleteObjectAsync(_git, Root, "origin/main");
+		await planted.ControlAsync(
+			_git, Root, ["promisor"], [], "rev-parse", "--verify", "--quiet", "origin/main^{commit}");
+
+		// Act
+		Outcome<OriginMain> outcome = await ReadAsync();
+
+		// Assert
+		planted.Ran("promisor").Should().BeFalse("the check fetches no commit the checkout lacks");
+		outcome.ErrorCode.Should().Be("Gate.OriginMismatch");
+		outcome.Message.Should().Contain("origin/main is missing").And.Contain(_main);
+	}
+
+	[Fact]
+	public async Task ReadAsync_ProgramsInTheCheckoutsConfig_GivesTheCommitWithoutRunningThem()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		await planted.FsmonitorAsync(_git, Root);
+		await planted.FilterAsync(_git, Root, "nuget.config");
+		await planted.ControlAsync(_git, Root, ["fsmonitor", "planted"], ["nuget.config"]);
+		await planted.PromisorAsync(_git, Root, "planted");
+		WorktreeGitTests.RecordingGit git = new(_git);
+		GitHubOriginCheck check = new(git, _gh, Repo, [Repo]);
+
+		// Act
+		Outcome<OriginMain> outcome = await check.ReadAsync(Root, TestContext.Current.CancellationToken);
+
+		// Assert
+		planted.Markers().Should().BeEmpty("no program the config names may run");
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Commit.Should().Be(_main);
+		git.Calls.Should().Equal((
+			$"-C|{Root}|{WorktreeGitTests.Options}rev-parse|--verify|--quiet|origin/main^{{commit}}",
+			WorktreeGitTests.Variables));
+	}
+
 	private Task<Outcome<OriginMain>> ReadAsync()
 	{
 		return new GitHubOriginCheck(_git, _gh, Repo, [Repo]).ReadAsync(Root, TestContext.Current.CancellationToken);
