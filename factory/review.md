@@ -32,9 +32,9 @@ every repository it's applied to, so a change here reaches all of them on their 
   `release` environment, and no untrusted text (an issue or pull request's title or body) expanded into a `run:` line.
 - Escalate a change to the Gate, the checks, an agent's tools, the hooks, the settings' rules or a workflow's
   permissions only when it loosens one of them and the issue doesn't ask for that loosening, or when the approver
-  can't tell whether it loosens one of them. Loosening means that something refused, checked or asked about before no
-  longer is. A change that tightens one of them, or that leaves what it refuses as it was, is no reason to escalate by
-  itself. Neither is a loosening the issue asks for.
+  can't tell whether it loosens one of them or whether the issue asks for it. Loosening means that something refused,
+  checked or asked about before no longer is. A change that tightens one of them, or that leaves what it refuses,
+  checks or asks about as it was, is no reason to escalate by itself. Neither is a loosening the issue asks for.
 
 ## Browser
 
