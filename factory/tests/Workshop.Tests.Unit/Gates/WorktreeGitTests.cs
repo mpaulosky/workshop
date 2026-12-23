@@ -7,6 +7,9 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
+
 using Workshop.Gates;
 using Workshop.Issues;
 
@@ -25,10 +28,14 @@ public sealed class WorktreeGitTests : IDisposable
 	internal const string Variables = "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1";
 
 	// The two lookups a status makes before it asks git status, and the status itself.
-	internal const string FilterNames = @"^filter\..*\.(clean|process|required)$";
+	internal const string FilterNames = @"^filter\.";
 	internal const string FiltersLookup = "config|-z|--name-only|--get-regexp|" + FilterNames;
 	internal const string SubmodulesLookup = "ls-files|--stage|-z";
 	internal const string Status = "status|--porcelain|--ignore-submodules=dirty";
+
+	// The locale git runs in where a test says so: in a UTF-8 one, a pattern's "." matches no byte that isn't UTF-8.
+	private static readonly Dictionary<string, string> Utf8Locale =
+		new(StringComparer.Ordinal) { ["LC_ALL"] = "C.UTF-8" };
 
 	private readonly TempDirectory _folder = new();
 	private readonly TempDirectory _outside = new();
@@ -176,6 +183,193 @@ public sealed class WorktreeGitTests : IDisposable
 		status.Error.Should().Be(error);
 	}
 
+	[Fact]
+	public async Task StatusAsync_FilterWithAnEmptyName_ReportsATouchedFileAsUnchangedWithoutRunningIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		await _planted.FilterAsync(git, root, "one.txt", filter: string.Empty, marker: "empty");
+		await _planted.ControlAsync(git, root, ["empty"], [], "--no-optional-locks", "status");
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		status.Output.Should().BeEmpty();
+		_planted.Ran("empty").Should().BeFalse("a status runs no filter, one with an empty name included");
+	}
+
+	[Fact]
+	public async Task StatusAsync_FilterWithANameThatIsNotUtf8_FailsWithoutRunningIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		ProcessCommandRunner real = new("git");
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		await _planted.FilterNotUtf8Async(real, root, "one.txt");
+		await _planted.ControlAsync(real, root, ["planted"], [], "--no-optional-locks", "status");
+		RecordingGit git = new(real) { Always = Utf8Locale };
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.Should().Be(new CommandResult(
+			128, string.Empty, $"{root}'s git config names a filter whose name isn't UTF-8, so it can't be turned off.\n"));
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => call.Line.Contains(Options + "status", StringComparison.Ordinal));
+		_planted.Ran("planted").Should().BeFalse("no status ran, so no filter did");
+	}
+
+	[Fact]
+	public async Task RemoveUnchangedAsync_FilterWithANameThatIsNotUtf8_RemovesNothingAndDoesNotRunIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		ProcessCommandRunner real = new("git");
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string worktree = Path.Combine(_folder.Path, "linked");
+		await GitAsync(real, root, "worktree", "add", worktree, "-b", "feature/7-x");
+		await _planted.FilterNotUtf8Async(real, worktree, "one.txt");
+		await _planted.ControlAsync(real, worktree, ["planted"], [], "--no-optional-locks", "status");
+		RecordingGit git = new(real) { Always = Utf8Locale };
+
+		// Act
+		CommandResult removed = await WorktreeGit
+			.RemoveUnchangedAsync(git, root, worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		removed.ExitCode.Should().Be(128);
+		removed.Error.Should()
+			.Be($"{worktree}'s git config names a filter whose name isn't UTF-8, so it can't be turned off.\n");
+		Directory.Exists(worktree).Should().BeTrue();
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal));
+		_planted.Ran("planted").Should().BeFalse("nothing was removed, so git checked nothing");
+	}
+
+	[Fact]
+	public async Task StatusAsync_SubmoduleWithAPathThatIsNotUtf8_Fails()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The index entry is made by a shell.");
+		ProcessCommandRunner real = new("git");
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string head = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
+		await IndexEntryNotUtf8Async(root, "160000", head);
+		RecordingGit git = new(real);
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.Should().Be(new CommandResult(
+			128, string.Empty, $"{root} has a submodule whose path isn't UTF-8, so its changes can't be read.\n"));
+		git.Calls.Should().NotBeEmpty().And.NotContain(call => call.Line.Contains("|status|", StringComparison.Ordinal));
+	}
+
+	[Fact]
+	public async Task StatusAsync_FileWithAPathThatIsNotUtf8_AnswersAsGitDoes()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The index entry is made by a shell.");
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string blob = (await GitAsync(git, root, "rev-parse", "HEAD:one.txt")).Trim();
+		await IndexEntryNotUtf8Async(root, "100644", blob);
+		string plain = await GitAsync(git, root, "--no-optional-locks", "status", "--porcelain");
+		plain.Should().NotBeEmpty("the index lists a file the worktree lacks");
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		status.Output.Should().Be(plain);
+	}
+
+	[Theory]
+	[InlineData("an empty folder")]
+	[InlineData("a folder that makes no repository")]
+	[InlineData("a file that names no folder")]
+	public async Task StatusAsync_SubmodulesGitIsNoRepository_Fails(string own)
+	{
+		// Arrange
+		ProcessCommandRunner real = new("git");
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string head = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
+		await GitAsync(real, root, "update-index", "--add", "--cacheinfo", $"160000,{head},lib");
+		string lib = Path.Combine(root, "lib");
+		Directory.CreateDirectory(lib);
+		await File.WriteAllTextAsync(Path.Combine(lib, "edit.txt"), "edit\n", TestContext.Current.CancellationToken);
+		string place = Path.Combine(lib, ".git");
+		switch (own)
+		{
+			case "an empty folder":
+				Directory.CreateDirectory(place);
+				break;
+			case "a folder that makes no repository":
+				Directory.CreateDirectory(place);
+				await File.WriteAllTextAsync(
+					Path.Combine(place, "HEAD"), "ref: refs/heads/main\n", TestContext.Current.CancellationToken);
+				break;
+			default:
+				await File.WriteAllTextAsync(place, "gitdir: nowhere\n", TestContext.Current.CancellationToken);
+				break;
+		}
+
+		RecordingGit git = new(real);
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.Should().Be(new CommandResult(
+			128, string.Empty, $"{lib} is no repository of its own, so its changes can't be read.\n"));
+		git.Calls.Should().NotBeEmpty().And.NotContain(call => call.Line.Contains("|status|", StringComparison.Ordinal));
+	}
+
+	[Fact]
+	public async Task RemoveUnchangedAsync_FilterLookupFails_FailsWithGitsErrorAndRemovesNothing()
+	{
+		// Arrange
+		const string Error = "fatal: bad config line 3 in file .git/config\n";
+		ProcessCommandRunner real = new("git");
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string worktree = Path.Combine(_folder.Path, "linked");
+		await GitAsync(real, root, "worktree", "add", worktree, "-b", "feature/7-x");
+		RecordingGit git = new(real)
+		{
+			Answer = args => args[1] == worktree && args.Contains("config")
+				? new CommandResult(128, string.Empty, Error)
+				: null,
+		};
+
+		// Act
+		CommandResult removed = await WorktreeGit
+			.RemoveUnchangedAsync(git, root, worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		removed.Should().Be(new CommandResult(128, string.Empty, Error));
+		Directory.Exists(worktree).Should().BeTrue();
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal));
+	}
+
+	// Adds an index entry whose path is "li", the byte 0xFF and "b", which is no UTF-8. .NET can't pass that byte as an
+	// argument, so a shell's printf makes the entry and git reads it from its input.
+	internal static async Task IndexEntryNotUtf8Async(string folder, string mode, string id)
+	{
+		const string Script =
+			"printf '%s %s 0\\tli\\377b\\0' \"$1\" \"$2\" | git -C \"$0\" update-index -z --index-info";
+		CommandResult made = await new ProcessCommandRunner("sh")
+			.RunAsync(["-c", Script, folder, mode, id], TestContext.Current.CancellationToken);
+		made.ExitCode.Should().Be(0, made.Error);
+	}
+
 	// A new real repository at the path, on main, that commits without a person's settings and holds these files, each
 	// with its own name as its one line.
 	internal static async Task<string> NewRepositoryAsync(ICommandRunner git, string root, params string[] files)
@@ -235,11 +429,17 @@ public sealed class WorktreeGitTests : IDisposable
 		// Runs just before a call is passed on, as a process a job's commands left running could.
 		public Func<IReadOnlyList<string>, Task> Before { get; init; } = _ => Task.CompletedTask;
 
+		// Variables real git gets on every call that takes any, beside the call's own, which are the ones recorded.
+		public IReadOnlyDictionary<string, string> Always { get; init; } =
+			new Dictionary<string, string>(StringComparer.Ordinal);
+
 		public async Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
 			Calls.Add((string.Join('|', args), null));
 			await Before(args);
-			return Answer(args) ?? await git.RunAsync(args, cancellationToken);
+			return Answer(args) ?? (Always.Count == 0
+				? await git.RunAsync(args, cancellationToken)
+				: await git.RunAsync(args, Always, cancellationToken));
 		}
 
 		public async Task<CommandResult> RunAsync(
@@ -247,7 +447,13 @@ public sealed class WorktreeGitTests : IDisposable
 		{
 			Calls.Add((string.Join('|', args), Written(environment)));
 			await Before(args);
-			return Answer(args) ?? await git.RunAsync(args, environment, cancellationToken);
+			Dictionary<string, string> both = new(environment, StringComparer.Ordinal);
+			foreach ((string name, string value) in Always)
+			{
+				both[name] = value;
+			}
+
+			return Answer(args) ?? await git.RunAsync(args, both, cancellationToken);
 		}
 
 		public async Task<CommandResult> RunAsync(
@@ -310,14 +516,26 @@ public sealed class WorktreeGitTests : IDisposable
 
 		// A filter on one file, which is then touched, so git has to compare it and runs the filter to do so. A clean
 		// filter hands the file on as it is, and a process filter never answers. Its marker is the filter's name.
+		// A filter with an empty name gets a marker of another name.
 		public async Task FilterAsync(
 			ICommandRunner git, string folder, string file, string kind = "clean", string filter = "planted",
-			bool worktreeConfig = false)
+			bool worktreeConfig = false, string? marker = null)
 		{
 			string[] scope = worktreeConfig ? ["--worktree"] : [];
-			string program = Program(filter, kind == "clean" ? "cat" : "exit 1");
+			string program = Program(marker ?? filter, kind == "clean" ? "cat" : "exit 1");
 			await GitAsync(git, folder, ["config", .. scope, $"filter.{filter}.{kind}", program]);
 			await AttributeAsync(git, folder, $"{file} filter={filter}");
+			Touch(Path.Combine(folder, file));
+		}
+
+		// A clean filter whose name is "a", the byte 0xFF and "b", which is no UTF-8, on one file, which is then
+		// touched. .NET can't pass that byte as an argument, so the config and the attributes files get the bytes
+		// themselves. Its marker is "planted".
+		public async Task FilterNotUtf8Async(ICommandRunner git, string folder, string file)
+		{
+			string program = Program("planted", "cat");
+			await AppendAsync(await PathInGitAsync(git, folder, "config"), "[filter \"a", $"b\"]\n\tclean = {program}\n");
+			await AppendAsync(await PathInGitAsync(git, folder, "info/attributes"), $"{file} filter=a", "b\n");
 			Touch(Path.Combine(folder, file));
 		}
 
@@ -386,10 +604,24 @@ public sealed class WorktreeGitTests : IDisposable
 		// Adds a line to the repository's own attributes file, which no commit holds.
 		public static async Task AttributeAsync(ICommandRunner git, string folder, string line)
 		{
-			string file =
-				(await GitAsync(git, folder, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes")).Trim();
-			Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+			string file = await PathInGitAsync(git, folder, "info/attributes");
 			await File.AppendAllTextAsync(file, line + "\n", TestContext.Current.CancellationToken);
+		}
+
+		// Where git keeps a file of the repository a folder is in, with the folder it's in made.
+		private static async Task<string> PathInGitAsync(ICommandRunner git, string folder, string name)
+		{
+			string file = (await GitAsync(git, folder, "rev-parse", "--path-format=absolute", "--git-path", name)).Trim();
+			Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+			return file;
+		}
+
+		// Adds text to a file with the byte 0xFF in the middle of it.
+		private static async Task AppendAsync(string file, string before, string after)
+		{
+			byte[] bytes = [.. Encoding.UTF8.GetBytes(before), 0xFF, .. Encoding.UTF8.GetBytes(after)];
+			await using FileStream stream = new(file, FileMode.Append);
+			await stream.WriteAsync(bytes, TestContext.Current.CancellationToken);
 		}
 
 		private string MarkerOf(string name)
@@ -413,6 +645,177 @@ public sealed class WorktreeGitTests : IDisposable
 		{
 			Dictionary<string, string> both = new(environment, StringComparer.Ordinal) { ["GIT_CONFIG_GLOBAL"] = config };
 			return git.RunAsync(args, both, cancellationToken);
+		}
+	}
+}
+
+/// <summary>
+///   Tests that set this process's own environment, which every program a test starts inherits. They run while no
+///   other test does.
+/// </summary>
+[CollectionDefinition(DisableParallelization = true)]
+[SuppressMessage(
+	"Maintainability", "CA1515:Consider making public types internal",
+	Justification = "xUnit requires a public collection definition.")]
+public sealed class SetsTheEnvironment;
+
+// The git settings a script inherits through GIT_CONFIG_COUNT and its keys and values, which a status and a remove
+// add their own to.
+[Collection(typeof(SetsTheEnvironment))]
+public sealed class WorktreeGitInheritedConfigTests : IDisposable
+{
+	private const string Count = "GIT_CONFIG_COUNT";
+
+	private static readonly string[] s_inherited =
+	[
+		Count, "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1",
+	];
+
+	private readonly TempDirectory _folder = new();
+	private readonly TempDirectory _outside = new();
+	private readonly WorktreeGitTests.Planted _planted;
+
+	public WorktreeGitInheritedConfigTests()
+	{
+		_planted = new WorktreeGitTests.Planted(_outside.Path);
+	}
+
+	public void Dispose()
+	{
+		_folder.Dispose();
+		_outside.Dispose();
+	}
+
+	[Theory]
+	[InlineData("status")]
+	[InlineData("remove")]
+	public async Task StatusOrRemove_SettingsInheritedFromTheEnvironment_KeepsThemAndRunsNoFilter(string command)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		ProcessCommandRunner git = new("git");
+		(string root, string worktree) = await LinkedWorktreeAsync(git);
+		string file = Path.Combine(worktree, "one.txt");
+		string ignores = Path.Combine(_outside.Path, "ignores");
+		await File.WriteAllTextAsync(ignores, "notes.txt\n", TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(Path.Combine(worktree, "notes.txt"), "notes\n", TestContext.Current.CancellationToken);
+		await WorktreeGitTests.Planted.AttributeAsync(git, worktree, "one.txt filter=planted");
+		WorktreeGitTests.Planted.Touch(file);
+		string[] status = ["-C", worktree, "--no-optional-locks", "status", "--porcelain"];
+		Dictionary<string, string?> before = Inherited();
+		try
+		{
+			Environment.SetEnvironmentVariable(Count, "2");
+			Environment.SetEnvironmentVariable("GIT_CONFIG_KEY_0", "core.excludesFile");
+			Environment.SetEnvironmentVariable("GIT_CONFIG_VALUE_0", ignores);
+			Environment.SetEnvironmentVariable("GIT_CONFIG_KEY_1", "filter.planted.clean");
+			Environment.SetEnvironmentVariable("GIT_CONFIG_VALUE_1", _planted.Program("planted", "cat"));
+
+			// With the inherited settings a plain status ignores the notes and runs the filter; without them it does neither.
+			(await git.RunAsync(status, TestContext.Current.CancellationToken)).Should()
+				.Be(new CommandResult(0, string.Empty, string.Empty));
+			_planted.Ran("planted").Should().BeTrue("plain git runs the filter the environment names");
+			_planted.Forget("planted");
+			Dictionary<string, string> none = new(StringComparer.Ordinal) { [Count] = "0" };
+			(await git.RunAsync(status, none, TestContext.Current.CancellationToken)).Output.Should().Be("?? notes.txt\n");
+			_planted.Ran("planted").Should().BeFalse();
+
+			// Required, so the override of required, the last one, matters as much as the first.
+			await WorktreeGitTests.GitAsync(git, root, "config", "filter.planted.required", "true");
+			WorktreeGitTests.Planted.Touch(file);
+
+			// Act
+			CommandResult result = command == "status"
+				? await WorktreeGit.StatusAsync(git, worktree, TestContext.Current.CancellationToken)
+				: await WorktreeGit.RemoveUnchangedAsync(git, root, worktree, TestContext.Current.CancellationToken);
+
+			// Assert
+			result.ExitCode.Should().Be(0, result.Error);
+			if (command == "status")
+			{
+				result.Output.Should().BeEmpty("the inherited core.excludesFile still ignores the notes");
+			}
+			else
+			{
+				Directory.Exists(worktree).Should().BeFalse();
+			}
+
+			_planted.Ran("planted").Should().BeFalse("the filter the environment names is turned off too");
+		}
+		finally
+		{
+			PutBack(before);
+		}
+	}
+
+	[Theory]
+	[InlineData("status")]
+	[InlineData("remove")]
+	public async Task StatusOrRemove_InheritedCountIsEmpty_RunsNoFilter(string command)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		ProcessCommandRunner git = new("git");
+		(string root, string worktree) = await LinkedWorktreeAsync(git);
+		await _planted.FilterAsync(git, worktree, "one.txt");
+		Dictionary<string, string?> before = Inherited();
+		try
+		{
+			Environment.SetEnvironmentVariable(Count, string.Empty);
+			string? count = Environment.GetEnvironmentVariable(Count);
+			count.Should().NotBeNull("the variable is set").And.BeEmpty();
+
+			// git takes the empty count as no settings, and runs the filter the repository's config names.
+			CommandResult plain = await git.RunAsync(
+				["-C", worktree, "--no-optional-locks", "status", "--porcelain"], TestContext.Current.CancellationToken);
+			plain.Should().Be(new CommandResult(0, string.Empty, string.Empty));
+			_planted.Ran("planted").Should().BeTrue("plain git runs the filter");
+			_planted.Forget("planted");
+
+			// Act
+			CommandResult result = command == "status"
+				? await WorktreeGit.StatusAsync(git, worktree, TestContext.Current.CancellationToken)
+				: await WorktreeGit.RemoveUnchangedAsync(git, root, worktree, TestContext.Current.CancellationToken);
+
+			// Assert
+			result.ExitCode.Should().Be(0, result.Error);
+			if (command == "status")
+			{
+				result.Output.Should().BeEmpty();
+			}
+			else
+			{
+				Directory.Exists(worktree).Should().BeFalse();
+			}
+
+			_planted.Ran("planted").Should().BeFalse("the filter is turned off");
+		}
+		finally
+		{
+			PutBack(before);
+		}
+	}
+
+	// A real repository that holds one.txt, and a linked worktree of it with nothing uncommitted.
+	private async Task<(string Root, string Worktree)> LinkedWorktreeAsync(ProcessCommandRunner git)
+	{
+		string root = await WorktreeGitTests.NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string worktree = Path.Combine(_folder.Path, "linked");
+		await WorktreeGitTests.GitAsync(git, root, "worktree", "add", worktree, "-b", "feature/7-x");
+		return (root, worktree);
+	}
+
+	// What this process's environment holds for the variables a test sets, a missing one as null.
+	private static Dictionary<string, string?> Inherited()
+	{
+		return s_inherited.ToDictionary(name => name, Environment.GetEnvironmentVariable, StringComparer.Ordinal);
+	}
+
+	private static void PutBack(Dictionary<string, string?> before)
+	{
+		foreach ((string name, string? value) in before)
+		{
+			Environment.SetEnvironmentVariable(name, value);
 		}
 	}
 }

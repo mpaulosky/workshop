@@ -314,6 +314,33 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_FilterWithAnEmptyNameInACleanWorktree_RemovesItWithoutRunningIt()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string worktree = Path.Combine(_clone, ".worktrees", "8");
+		string head = await BranchWithAFile("feature/8-done", "8");
+		Pull("feature/8-done", new BranchPull(21, Open: false, Merged: true, head));
+
+		// Planted once the fetch from origin is over, since what that runs isn't this test's.
+		WhenAskedFor("feature/8-done", async () =>
+		{
+			await planted.FilterAsync(_git, worktree, "work.txt", filter: string.Empty, marker: "empty");
+			await planted.ControlAsync(_git, worktree, ["empty"], ["work.txt"]);
+		});
+
+		// Act
+		int exitCode = await Clean();
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		planted.Ran("empty").Should().BeFalse("clean.cs runs no filter, one with an empty name included");
+		Directory.Exists(worktree).Should().BeFalse(_output.ToString());
+	}
+
+	[Fact]
 	public async Task RunAsync_PromisorRemoteProgramAndAnUnknownMergedHead_KeepsTheBranchWithoutRunningIt()
 	{
 		// Arrange

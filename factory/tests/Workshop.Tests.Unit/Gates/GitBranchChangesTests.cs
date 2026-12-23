@@ -843,6 +843,42 @@ public sealed class GitBranchChangesTests
 			.And.NotContain(call => refused.Contains(call.Line.Split('|')[1]), "nothing is asked there");
 	}
 
+	// A link in a folder above a submodule leads out of the worktree as one in its place does.
+	[Fact]
+	public async Task ReadAsync_SubmodulesParentFolderIsALink_AsksNothingThere()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "A link needs a right Windows may not give.");
+		using TempDirectory folder = new();
+		ProcessCommandRunner real = new("git");
+		string outside = Path.Combine(folder.Path, "outside");
+		string target = await WorktreeGitTests.NewRepositoryAsync(real, Path.Combine(outside, "lib"), "lib.txt");
+		string recorded = (await RealGit(real, target, "rev-parse", "HEAD")).Trim();
+		string root = await NewRepositoryAsync(real, folder);
+		await CommitFileAsync(real, root, "start.txt", "start");
+		await RealGit(real, root, "update-index", "--add", "--cacheinfo", $"160000,{recorded},libs/lib");
+		await RealGit(real, root, "commit", "-m", "a submodule");
+		string main = (await RealGit(real, root, "rev-parse", "HEAD")).Trim();
+		Directory.CreateSymbolicLink(Path.Combine(root, "libs"), outside);
+		string[] refused = [Path.Combine(root, "libs", "lib"), target];
+		WorktreeGitTests.RecordingGit git = new(real)
+		{
+			Answer = args => refused.Contains(args[1])
+				? new CommandResult(128, string.Empty, $"fatal: asked in {args[1]}\n")
+				: null,
+		};
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Clean.Should().BeFalse();
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => refused.Contains(call.Line.Split('|')[1]), "nothing is asked there");
+	}
+
 	// A submodule can hold submodules, each with a config of its own again.
 	[Theory]
 	[InlineData("fsmonitor", false)]
