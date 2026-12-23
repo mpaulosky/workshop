@@ -232,8 +232,8 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
-	///   Saves the question <see cref="JobQuestion.Read" /> checked as <c>question.json</c>, replacing the file whole: the
-	///   typed record, never the text it was read from. The question the file already holds is left untouched, so one
+	///   Saves the question <see cref="JobQuestion.Read" /> checked as <c>question.json</c>, replacing the file whole:
+	///   the typed record, never the text it was read from. The question the file already holds is left untouched, so one
 	///   asked again in the same words keeps the time it was first asked.
 	/// </summary>
 	/// <param name="question">The checked question.</param>

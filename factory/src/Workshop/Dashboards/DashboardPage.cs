@@ -98,8 +98,8 @@ public static class DashboardPage
 		.ask button:hover { border-color: var(--active); }
 		.ask button:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
 		.ask button:active { background: var(--line); }
-		.ask [data-ask="suggested"] { font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
-		  color: var(--good); }
+		.ask [data-ask="suggested"] { font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
+		  text-transform: uppercase; color: var(--good); }
 		.ask [data-ask="why"] { color: var(--muted); }
 				.board { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.75rem; padding: 1.25rem 2rem;
 		  align-items: start; }
