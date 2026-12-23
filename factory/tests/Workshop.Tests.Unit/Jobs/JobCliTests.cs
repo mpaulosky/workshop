@@ -519,7 +519,8 @@ public sealed class JobCliTests : IDisposable
 		// Arrange
 		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, []));
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
-			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok([new PullRequest(7, "feature/42-add-search", Head, false)]));
+			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(
+				[new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true)]));
 		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(Head));
 		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
@@ -556,7 +557,8 @@ public sealed class JobCliTests : IDisposable
 		}
 
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
-			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok([new PullRequest(7, "feature/42-add-search", Head, false)]));
+			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(
+				[new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true)]));
 		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(Head));
 		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
@@ -589,8 +591,8 @@ public sealed class JobCliTests : IDisposable
 			case "two ended":
 				_jobs.For(7).WriteJob(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
 				_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, history));
-				merged.Add(new MergedPull(8, "fix/7-sign-out", started.AddHours(1)));
-				merged.Add(new MergedPull(9, "feature/42-add-search", started.AddHours(1)));
+				merged.Add(new MergedPull(8, "fix/7-sign-out", started.AddHours(1), InThisRepository: true));
+				merged.Add(new MergedPull(9, "feature/42-add-search", started.AddHours(1), InThisRepository: true));
 				break;
 			case "none ended":
 				_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Build, 1, history));
@@ -599,7 +601,7 @@ public sealed class JobCliTests : IDisposable
 				_jobs.For(7).WriteJob(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
 				_jobs.For(41).WriteJob(new Job(41, "Add sign-in", JobStage.Build, 1, history));
 				_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Build, 1, history));
-				merged.Add(new MergedPull(8, "fix/7-sign-out", started.AddHours(1)));
+				merged.Add(new MergedPull(8, "fix/7-sign-out", started.AddHours(1), InThisRepository: true));
 				break;
 		}
 
@@ -624,8 +626,8 @@ public sealed class JobCliTests : IDisposable
 		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, started, null)]));
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok(
 		[
-			new MergedPull(8, "fix/7-sign-out", started.AddHours(1)),
-			new MergedPull(9, "feature/42-add-search", started.AddHours(1)),
+			new MergedPull(8, "fix/7-sign-out", started.AddHours(1), InThisRepository: true),
+			new MergedPull(9, "feature/42-add-search", started.AddHours(1), InThisRepository: true),
 		]));
 		_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
@@ -655,7 +657,8 @@ public sealed class JobCliTests : IDisposable
 		{
 			_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, []));
 			_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
-				.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok([new PullRequest(7, "feature/42-add-search", Head, false)]));
+				.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(
+				[new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true)]));
 			_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>())
 				.Returns(Outcome<string>.Ok(Head));
 			_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
@@ -667,8 +670,8 @@ public sealed class JobCliTests : IDisposable
 			_jobs.For(7).WriteJob(new Job(7, "Fix sign-out", JobStage.Escalated, 1, history));
 			_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok(
 			[
-				new MergedPull(8, "fix/7-sign-out", started.AddHours(1)),
-				new MergedPull(9, "feature/42-add-search", started.AddHours(1)),
+				new MergedPull(8, "fix/7-sign-out", started.AddHours(1), InThisRepository: true),
+				new MergedPull(9, "feature/42-add-search", started.AddHours(1), InThisRepository: true),
 			]));
 		}
 
@@ -699,7 +702,7 @@ public sealed class JobCliTests : IDisposable
 		_jobs.For(7).WriteJob(
 			new Job(7, "Fix sign-out", JobStage.Escalated, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, started, null)]));
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok(
-			[new MergedPull(8, "fix/7-sign-out", started.AddHours(1))]));
+			[new MergedPull(8, "fix/7-sign-out", started.AddHours(1), InThisRepository: true)]));
 		IJobCosts costs = Substitute.For<IJobCosts>();
 		costs.WriteAsync(7, Arg.Any<CancellationToken>())
 			.Returns(Outcome<JobCost>.Fail("Cost.Unreadable", "transcript locked"));
