@@ -86,6 +86,29 @@ check "a dry run calls no claude command that changes anything" changed_nothing
 install "$repo/personal/install.sh" >/dev/null
 check "copies CLAUDE.md, not a link" test ! -L "$home/.claude/CLAUDE.md"
 check "copies CLAUDE.md as it is" cmp -s "$repo/personal/CLAUDE.md" "$home/.claude/CLAUDE.md"
+# The section's last paragraph on one line, so the check holds however the file wraps it.
+checkouts_ends_with() {
+	local ending="$1" text
+	text="$(awk '
+		/^## / { inside = ($0 == "## Checkouts"); next }
+		!inside { next }
+		NF == 0 { ended = 1; next }
+		ended { text = ""; ended = 0 }
+		{ $1 = $1; text = text (text == "" ? "" : " ") $0 }
+		END { print text }' "$home/.claude/CLAUDE.md")" || return 1
+	[[ "$text" == *"$ending" ]]
+}
+skill_step="A skill's step that writes \`gh\` into a pipe, loop or chain (a background wait for checks, say) runs as the"
+skill_step+=" skill writes it."
+check "the installed CLAUDE.md lets a skill's step run gh as the skill writes it" \
+	checkouts_ends_with "take it outside the sandbox. $skill_step"
+no_line_over_120() {
+	local LC_ALL=C.UTF-8 line
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		if ((${#line} > 120)); then return 1; fi
+	done <"$home/.claude/CLAUDE.md"
+}
+check "the installed CLAUDE.md has no line over 120 columns" no_line_over_120
 check "adds no question-pane hook" test ! -e "$home/.claude/hooks/question-pane.sh"
 check "keeps the old CLAUDE.md as a backup" grep -qx 'old instructions' "$home"/.claude/CLAUDE.md.bak-*
 settings="$home/.claude/settings.json"
