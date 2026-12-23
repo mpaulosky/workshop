@@ -175,8 +175,8 @@ public sealed partial class AgentFilesTests
 			.And.Contain("Gate.UnprovenCriterion");
 	}
 
-	// Each deliberate break once reran a whole test project, minutes at a time, though only the criterion's own tests can
-	// catch it.
+	// Each deliberate break once reran a whole test project, minutes at a time, though only the criterion's own tests
+	// can catch it.
 	[Fact]
 	public void Instructions_BuilderOnAFailsIfChange_RunsOnlyTheCoveringTestClasses()
 	{
@@ -194,7 +194,8 @@ public sealed partial class AgentFilesTests
 			.And.Contain("never the whole project");
 	}
 
-	// The Gate reads Failed as the proof, so the table says which run it counts: the one filtered to the covering classes.
+	// The Gate reads Failed as the proof, so the table says which run it counts: the one filtered to the covering
+	// classes.
 	[Fact]
 	public void Instructions_BuildersFailsIfTable_CountsTheFailuresOfTheFilteredRun()
 	{
@@ -210,8 +211,8 @@ public sealed partial class AgentFilesTests
 		text.Should().NotContain("the number of tests that failed while it was in place");
 	}
 
-	// A mistyped class name runs no test, which looks like a break nothing caught, or, if only the exit code is read, like
-	// one that was.
+	// A mistyped class name runs no test, which looks like a break nothing caught, or, if only the exit code is read,
+	// like one that was.
 	[Fact]
 	public void Instructions_BuilderOnAFilterThatMatchesNoTest_TakesItAsNoProof()
 	{
@@ -227,8 +228,8 @@ public sealed partial class AgentFilesTests
 			.And.Contain("check that the test named for the criterion ran before you record the row");
 	}
 
-	// A formatting slip or a long line found after the full run costs another full run, so the cheap checks come first; and
-	// the line-width check doesn't see a line that isn't committed yet, so the commit comes before both.
+	// A formatting slip or a long line found after the full run costs another full run, so the cheap checks come first;
+	// and the line-width check doesn't see a line that isn't committed yet, so the commit comes before both.
 	[Fact]
 	public void Instructions_BuilderBeforeTheLastFullRun_CommitsThenChecksFormatAndLineWidth()
 	{
@@ -258,8 +259,8 @@ public sealed partial class AgentFilesTests
 			.And.Contain("In the worktree, run `dotnet format").And.Contain("From the main checkout, run `dotnet run");
 	}
 
-	// checks.sh runs every fast-tier test project, so a run of the touched ones before it ran the same tests twice. It
-	// leaves the slow tier out, so a fix for a failure there also needs both runs again, or the final commit goes unproven.
+	// checks.sh runs every fast-tier test project, so a run of the touched ones before it ran the same tests twice.
+	// It leaves the slow tier out, so a fix for a failure there also needs both runs again, or the final commit goes unproven.
 	[Fact]
 	public void Instructions_BuildersLastFullRun_IsOneChecksRunOnTheFinalCommit()
 	{
@@ -283,8 +284,8 @@ public sealed partial class AgentFilesTests
 		step.Should().Contain("run the whole test projects once, on the final commit")
 			.And.Contain("`factory/checks.sh --in .worktrees/<issue>`: it is that run")
 			.And.Contain("don't also run the test projects you touched whole before it")
-			.And.Contain("When the slow-tier run or `checks.sh` fails, fix it, commit, and repeat this step from the format check, " +
-				"so both run again on the new final commit")
+			.And.Contain("When the slow-tier run or `checks.sh` fails, fix it, commit, and repeat this step from the format " +
+				"check, so both run again on the new final commit")
 			.And.Contain("With no touched slow-tier project, only `checks.sh` runs again")
 			.And.Contain("Both must pass before `STATUS: DONE`");
 		text.Should().NotContain("Run the test projects you touched, then `factory/checks.sh --in");
