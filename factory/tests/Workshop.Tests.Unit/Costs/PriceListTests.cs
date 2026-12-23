@@ -32,6 +32,19 @@ public sealed class PriceListTests : IDisposable
 
 	private readonly TempDirectory _folder = new();
 
+	// Each row of factory/docs/workshop.md's prices: the model, the size of its prompt, and its five rates in USD per
+	// million tokens. Haiku's two rows are at the edge of its tiers.
+	public static TheoryData<string, long, decimal, decimal, decimal, decimal, decimal> Rates => new()
+	{
+		{ "claude-fable-5-2", 1_000_000, 8m, 40m, 10m, 16m, 0.20m },
+		{ "claude-opus-5-5", 1_000_000, 4m, 20m, 5m, 8m, 0.20m },
+		{ "claude-opus-5-6", 1_000_000, 4m, 20m, 5m, 8m, 0.20m },
+		{ "claude-sonnet-5-5", 1_000_000, 2m, 10m, 2.50m, 4m, 0.10m },
+		{ "claude-sonnet-5-6", 1_000_000, 2m, 10m, 2.50m, 4m, 0.10m },
+		{ "claude-haiku-5-5", 100_000, 0.10m, 0.50m, 0.125m, 0.20m, 0.01m },
+		{ "claude-haiku-5-5", 100_001, 0.50m, 2.50m, 0.625m, 1m, 0.05m },
+	};
+
 	public void Dispose()
 	{
 		_folder.Dispose();
@@ -103,6 +116,43 @@ public sealed class PriceListTests : IDisposable
 
 		// Assert
 		outcome.ErrorCode.Should().Be("Config.Invalid");
+	}
+
+	[Theory]
+	[MemberData(nameof(Rates))]
+	public void Load_TheWorkshopsPricesFile_PricesEachModelAtItsRates(
+		string model, long prompt, decimal input, decimal output, decimal write5m, decimal write1h, decimal read)
+	{
+		// Arrange
+		string path = Path.Combine(FindCopy(), "factory", "prices.json");
+		TokenUsage none = new(model, Input: 0, Output: 0, CacheWrite5m: 0, CacheWrite1h: 0, CacheRead: 0);
+		decimal millions = prompt / 1_000_000m;
+
+		// Act
+		Outcome<PriceList> outcome = PriceList.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		PriceList prices = outcome.Value!;
+		prices.CostOf(none with { Input = prompt }).Should().Be(input * millions, "that's the input's rate");
+		prices.CostOf(none with { CacheWrite5m = prompt }).Should().Be(write5m * millions, "that's the 5m write's rate");
+		prices.CostOf(none with { CacheWrite1h = prompt }).Should().Be(write1h * millions, "that's the 1h write's rate");
+		prices.CostOf(none with { CacheRead = prompt }).Should().Be(read * millions, "that's the cache read's rate");
+		// Output doesn't count toward the prompt's size, so its rate is what it adds to a prompt of that size.
+		decimal? withOutput = prices.CostOf(none with { Input = prompt, Output = 1_000_000 });
+		(withOutput - prices.CostOf(none with { Input = prompt })).Should().Be(output, "that's the output's rate");
+	}
+
+	// The repository's root, from the test's output.
+	private static string FindCopy()
+	{
+		DirectoryInfo? folder = new(AppContext.BaseDirectory);
+		while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "factory", "checks.sh")))
+		{
+			folder = folder.Parent;
+		}
+
+		return folder?.FullName ?? throw new InvalidOperationException("No factory/checks.sh above the test's output.");
 	}
 
 	private PriceList Load(string json)
