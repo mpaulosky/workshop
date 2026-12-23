@@ -178,9 +178,9 @@ public sealed class WorkshopSkillTests
 			.BeLessThan(build.IndexOf("`STATUS: BLOCKED: <why>`:", StringComparison.Ordinal));
 	}
 
-	// A send-back for tests keeps the Round, and with it the Round's review-*.json, which judged the earlier diff. Step 6.5
-	// deletes a listed reviewer's answer before it spawns that reviewer, and step 4.1's removal still clears every answer
-	// of the Round, listed or not, so the approver never reads one as a review of commits nobody reviewed.
+	// A send-back for tests keeps the Round, and with it the Round's review-*.json, which judged the earlier diff. Step
+	// 6.5 deletes a listed reviewer's answer before it spawns that reviewer, and step 4.1's removal still clears every
+	// answer of the Round, listed or not, so the approver never reads one as a review of commits nobody reviewed.
 	[Fact]
 	public void Body_BuildAfterASendBackForTests_RemovesTheRoundsReviewAnswers()
 	{
