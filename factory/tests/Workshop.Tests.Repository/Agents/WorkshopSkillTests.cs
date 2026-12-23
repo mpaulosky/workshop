@@ -1045,7 +1045,10 @@ public sealed class WorkshopSkillTests
 		review.Should().Contain("A held job is reviewed on this local diff alone")
 			.And.Contain("so always on a held job")
 			.And.Contain("`job.cs move <n> escalated --note \"protected paths: held for a person\"`")
-			.And.Contain("with no diff, since the change isn't public yet");
+			.And.Contain("with no diff, since the change isn't public yet")
+			.And.Contain(
+				"A job whose `gate.json` has `\"noPersonReview\": true` has no `held` and isn't escalated here for a "
+				+ "protected or `humanPaths` file: it goes on to step 9.");
 	}
 
 	// The go-ahead on a held job pushes the head the person read, as it is, pull request or not, then the job goes
@@ -1091,7 +1094,7 @@ public sealed class WorkshopSkillTests
 	}
 
 	// A job that touches a humanPaths file but was never held has no person's word on it, so it still stops for one
-	// before the approver runs.
+	// before the approver runs, unless its gate.json says no person reviews: then the approver judges the file.
 	[Fact]
 	public void Body_Approve_EscalatesHumanPathsOnlyWhenNoGoAheadHolds()
 	{
@@ -1103,13 +1106,95 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		const string escalation =
-			"When `factory/jobs/<n>/gate.json` lists any `humanPaths` and no go-ahead holds, a person decides: don't "
-			+ "spawn the approver, and go to step 3 with the reason \"changes files a person decides on:\" followed by "
-			+ "those files.";
+			"When `factory/jobs/<n>/gate.json` lists any `humanPaths`, doesn't have `\"noPersonReview\": true`, and no "
+			+ "go-ahead holds, a person decides: don't spawn the approver, and go to step 3 with the reason \"changes "
+			+ "files a person decides on:\" followed by those files. A `noPersonReview` that's left out or `false` keeps "
+			+ "this stop.";
 		approve.Should().Contain(escalation);
 		approve.IndexOf(escalation, StringComparison.Ordinal)
 			.Should().BeLessThan(approve.IndexOf("Otherwise spawn `workshop-approver`", StringComparison.Ordinal));
 	}
+
+	// The files rule ends a go-ahead when a humanPaths file changed since. Where no person reviews those files, the
+	// job isn't sent to one for it, and isn't merged on the ended go-ahead either: the approver judges the change.
+	[Fact]
+	public void Body_Approve_FilesRuleWithNoPersonReview_SpawnsTheApproverInsteadOfEscalating()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string exception =
+			"But when it ends it because a `humanPaths` file changed since, and `gate.json` has `\"noPersonReview\": "
+			+ "true`, don't go to step 3 for it: the go-ahead has ended, and the job goes on below as one with no "
+			+ "go-ahead, so the approver answers, with no go-ahead sentence in its spawn prompt. Never take it straight "
+			+ "to step 4.";
+		const string approver = "Otherwise spawn `workshop-approver`";
+
+		// Act
+		string approve = SkillText.Between(skill, "### 7. Approve and merge (stage Approve)", "2. `changes`:");
+		string rule = SkillText.Between(skill, "**The files rule:**", "- A clean merge of `main`");
+
+		// Assert
+		approve.Should().Contain(exception)
+			.And.Contain("A diff git can't make still goes to step 3, with git's message.")
+			.And.Contain(StoppedEarlierStillEscalates);
+		approve.IndexOf(exception, StringComparison.Ordinal).Should().BeLessThan(
+			approve.IndexOf(approver, StringComparison.Ordinal), "the job then meets the approver");
+		rule.Should()
+			.Contain(
+				"When `gate.json` has `\"noPersonReview\": true`, step 7.1 doesn't escalate the job for it: the go-ahead "
+				+ "has still ended, and the approver answers, as on a job with no go-ahead, unless the job was stopped "
+				+ "earlier, which still needs a new go-ahead since the stop.")
+			.And.Contain(
+				"ends it too, with git's message as the reason, and still escalates whatever `noPersonReview` says.");
+	}
+
+	// job.cs go-ahead refuses a go-ahead whose protected changes moved on. Where no person reviews those changes,
+	// that one refusal sends the job to the approver; every other lapse, and every lapse elsewhere, still stops it.
+	[Fact]
+	public void Body_Approve_ProtectedChangesLapsedWithNoPersonReview_SpawnsTheApproverInsteadOfEscalating()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string stoppedFirst =
+			"its merge needs a new go-ahead since the stop: don't spawn the approver, and go to step 3 with the reason "
+			+ "\"needs a new go-ahead since the stop\".";
+		const string everyOther =
+			"`job.cs go-ahead <n>` refusing with `Job.GoAheadLapsed` goes to step 3 with its message as the reason: a "
+			+ "review since the go-ahead that didn't pass or can't be read, and protected changes or a GitHub `main` "
+			+ "that can't be read or verified, whose message gives the reason in parentheses.";
+		const string theCase =
+			"One refusal is the exception, and only when `gate.json` has `\"noPersonReview\": true`: the message \"the "
+			+ "branch's protected changes aren't the ones the person approved\", with no reason in parentheses after it.";
+		const string approverAnswers =
+			"No person reviews those changes then, so don't go to step 3 for it: the go-ahead has ended, and the job "
+			+ "goes on below as one with no go-ahead, so the approver answers, with no go-ahead sentence in its spawn "
+			+ "prompt. Never take it straight to step 4.";
+		const string leftOut = "With `noPersonReview` left out or `false`, that refusal goes to step 3 like every other.";
+
+		// Act
+		string approve = SkillText.Between(skill, "### 7. Approve and merge (stage Approve)", "2. `changes`:");
+
+		// Assert
+		approve.Should().Contain(stoppedFirst).And.Contain(everyOther).And.Contain(theCase).And.Contain(approverAnswers)
+			.And.Contain(leftOut).And.Contain(StoppedEarlierStillEscalates);
+		int[] order =
+		[
+			approve.IndexOf(stoppedFirst, StringComparison.Ordinal),
+			approve.IndexOf(everyOther, StringComparison.Ordinal),
+			approve.IndexOf(theCase, StringComparison.Ordinal),
+			approve.IndexOf(approverAnswers, StringComparison.Ordinal),
+			approve.IndexOf(leftOut, StringComparison.Ordinal),
+			approve.IndexOf("Otherwise spawn `workshop-approver`", StringComparison.Ordinal),
+		];
+		order.Should().BeInAscendingOrder("a stopped job goes to step 3 first, and the one case then meets the approver");
+		Regex.Matches(approve, Regex.Escape("\"noPersonReview\": true`: the message")).Should().ContainSingle(
+			"only one refusal is the exception");
+	}
+
+	// Step 7.1's sentence that keeps a job stopped earlier out of both exceptions.
+	private const string StoppedEarlierStillEscalates =
+		"In both exceptions, a job that was stopped earlier (`job.json` has `stops`) goes to step 3 all the same, with "
+		+ "the reason \"needs a new go-ahead since the stop\"";
 
 	// The approver escalates a humanPaths change under its own bullet unless the orchestrator says the go-ahead covers
 	// it, and only a job whose gate.json lists humanPaths gets that sentence.
@@ -1147,7 +1232,8 @@ public sealed class WorkshopSkillTests
 			+ "green, and name those files.");
 	}
 
-	// The docs describe the same rule as the skill: humanPaths stop a job at Approve only while no go-ahead holds.
+	// The docs describe the same rule as the skill: humanPaths stop a job at Approve only while no go-ahead holds and
+	// its gate.json doesn't say that no person reviews.
 	[Theory]
 	[InlineData(
 		"factory/docs/workshop.md", "A held job stays at Escalated", "the owned files stay out",
@@ -1168,7 +1254,8 @@ public sealed class WorkshopSkillTests
 		string section = SkillText.Between(text, start, end);
 
 		// Assert
-		section.Should().Contain("only when no go-ahead holds").And.NotContain(unconditional);
+		section.Should().Contain("only when no go-ahead holds").And.NotContain(unconditional)
+			.And.Contain("`noPersonReview`");
 	}
 
 	[Fact]
