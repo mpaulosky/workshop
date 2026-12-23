@@ -4,11 +4,15 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..." --label <triage label>`. Use a heredoc for multi-line
-  bodies. Triage it as it's filed, by `factory/triage.md`: `workshop` when it says what to change and how to tell it's
-  done, whether or not it names a protected path, `manual-run` only when a person chooses to write it by hand,
-  `needs-triage` otherwise (`triage-labels.md`). Only a `manual-run` issue is taken by hand as "the next open issue";
-  `/workshop run` takes the `workshop` ones.
+- **Others' text**: Every title and body that carries text others wrote reaches a command from a file the Write tool
+  wrote, or in single quotes with each `'` in it written `'\''`: never in double quotes, never inline in any other
+  way, and never through a heredoc. The shell runs a `$(...)` or a backtick in double quotes, and a line of the text
+  can end a heredoc and run what follows, as `.claude/skills/workshop/SKILL.md` says.
+- **Create an issue**: `gh issue create --title '<title>' --body-file <file> --label <triage label>`, the body
+  written to `<file>` first. Triage it as it's filed, by `factory/triage.md`: `workshop` when it says what to change
+  and how to tell it's done, whether or not it names a protected path, `manual-run` only when a person chooses to
+  write it by hand, `needs-triage` otherwise (`triage-labels.md`). Only a `manual-run` issue is taken by hand as "the
+  next open issue"; `/workshop run` takes the `workshop` ones.
 - **Read an issue**: `gh issue view <number> --json number,title,author,body,labels,comments`.
 - **List issues**: `gh issue list --state open --json number,title,author,body,labels,comments --jq '[.[] | {number,
   title, author: .author.login, body, labels: [.labels[].name], comments: [.comments[] | {author: .author.login,
@@ -30,10 +34,10 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Count open blockers**: `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by` (open
   blockers only; 0 means startable). `gh issue view <n> --json blockedBy` also lists closed blockers, so filter it:
   `--jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'`.
-- **Comment on an issue**: `gh issue comment <number> --body "..."`
+- **Comment on an issue**: `gh issue comment <number> --body-file <file>`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
-- **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an
-  already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+- **Close**: post the explanation with `gh issue comment <number> --body-file <file>`, then `gh issue close <number>`.
+  On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
@@ -83,5 +87,5 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
   the children from the map's task list instead, and drop any with an assignee or an open issue in its `Blocked by`
   line.
 - **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
-- **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then add a context pointer (gist +
-  link) under the map's `## Decisions so far` heading.
+- **Resolve**: write the answer to a file, then `gh issue comment <n> --body-file <file>`, then `gh issue close <n>`,
+  then add a context pointer (gist + link) under the map's `## Decisions so far` heading.
