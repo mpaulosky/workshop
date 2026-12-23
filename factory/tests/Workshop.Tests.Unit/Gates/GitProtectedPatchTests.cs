@@ -2016,17 +2016,20 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// Only a full commit id is taken from the rev-parse that resolves a name: an empty answer would make a refspec
 	// with no source, which deletes, and a short or malformed one names nothing certain. Nor does one that's too long,
-	// a digit more than a SHA-1 id or than a SHA-256 one: a full id has exactly 40 or 64. Nothing is fetched for it.
+	// a digit more than a SHA-1 id or than a SHA-256 one: a full id has exactly 40 or 64. A length that fits makes no
+	// id either, at 40 characters or at 64, when one of them isn't a hex digit. Nothing is fetched for it.
 	[Theory]
 	[InlineData("main", "empty")]
 	[InlineData("main", "39 digits")]
 	[InlineData("main", "not hex")]
 	[InlineData("main", "41 digits")]
+	[InlineData("main", "64 not hex")]
 	[InlineData("main", "65 digits")]
 	[InlineData("head", "empty")]
 	[InlineData("head", "39 digits")]
 	[InlineData("head", "not hex")]
 	[InlineData("head", "41 digits")]
+	[InlineData("head", "64 not hex")]
 	[InlineData("head", "65 digits")]
 	public async Task ReadAsync_ResolvedNameIsNoFullId_FailsAndFetchesNothing(string which, string printed)
 	{
@@ -2036,6 +2039,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 			"empty" => "\n",
 			"39 digits" => ResolvedHead[..39] + "\n",
 			"41 digits" => ResolvedHead + "0\n",
+			"64 not hex" => ResolvedHead + "89abcdef0123456789abcde" + "g\n",
 			"65 digits" => ResolvedHead + "89abcdef0123456789abcdef" + "0\n",
 			_ => ResolvedHead[..39] + "g\n",
 		};
@@ -2055,16 +2059,19 @@ public sealed class GitProtectedPatchTests : IDisposable
 	}
 
 	// A rev-parse that fails resolved nothing, whatever it printed: the read fails with git's error and fetches
-	// nothing, and the full id in its output is never used.
+	// nothing, and the full id in its output is never used. Any exit code but 0 is a failure, 128 as much as 1.
 	[Theory]
-	[InlineData("main")]
-	[InlineData("head")]
-	public async Task ReadAsync_ResolvingANameFails_FailsWithGitsErrorAndFetchesNothing(string which)
+	[InlineData("main", 128)]
+	[InlineData("main", 1)]
+	[InlineData("head", 128)]
+	[InlineData("head", 1)]
+	public async Task ReadAsync_ResolvingANameFails_FailsWithGitsErrorAndFetchesNothing(string which, int exitCode)
 	{
 		// Arrange
 		IInputCommandRunner git = AnsweringGit();
 		ResolveAs(
-			git, which == "main" ? "main" : "HEAD", new CommandResult(128, ResolvedHead + "\n", "fatal: bad revision\n"));
+			git, which == "main" ? "main" : "HEAD",
+			new CommandResult(exitCode, ResolvedHead + "\n", "fatal: bad revision\n"));
 		GitProtectedPatch sut = new(git);
 
 		// Act
