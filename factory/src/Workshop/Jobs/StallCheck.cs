@@ -18,7 +18,8 @@ namespace Workshop.Jobs;
 ///   into the Stage; the Stage's file wasn't written at or after that move; and nothing in its worktree (outside
 ///   <c>.git</c>) or its job folder was written within the limit, symbolic links there left out, and so is either
 ///   folder when it's itself one. A manual job at Build waits on its person, so it's never stalled, and neither is a
-///   job at any other Stage. Nothing is read until a question is asked.
+///   job at any other Stage, nor one its person stopped, until it's resumed. A Stage's limit leaves out the time a
+///   job was stopped. Nothing is read until a question is asked.
 /// </summary>
 /// <param name="folders">Where the jobs are.</param>
 /// <param name="settings">The margin and the floor of each Stage's limit.</param>
@@ -30,7 +31,9 @@ public sealed class StallCheck(JobFolders folders, StallSettings settings, TimeP
 	/// <summary>
 	///   Gives how long a job may stay at <paramref name="stage" />: the longest finished run of it across every job's
 	///   history, plus the margin, and never under the floor. A run starts at a move into the Stage and ends at the next
-	///   move; one that ended at Escalated, NeedsInfo or Rejected doesn't count, nor one that hasn't ended.
+	///   move; one that ended at Escalated, NeedsInfo or Rejected doesn't count, nor one that hasn't ended. The time a
+	///   job was stopped within a run is left out of it, up to the run's end for a stop never resumed, so a job that
+	///   waited on its person doesn't raise every job's limit.
 	/// </summary>
 	/// <param name="stage">The Stage.</param>
 	/// <returns>Its limit; the floor when no run of it finished.</returns>
@@ -44,11 +47,16 @@ public sealed class StallCheck(JobFolders folders, StallSettings settings, TimeP
 			for (int index = 0; index < job.History.Count - 1; index++)
 			{
 				JobEvent next = job.History[index + 1];
-				if (job.History[index].To == stage
-					&& next.To is not (JobStage.Escalated or JobStage.NeedsInfo or JobStage.Rejected)
-					&& next.At - job.History[index].At > longest)
+				if (job.History[index].To != stage
+					|| next.To is JobStage.Escalated or JobStage.NeedsInfo or JobStage.Rejected)
 				{
-					longest = next.At - job.History[index].At;
+					continue;
+				}
+
+				TimeSpan worked = next.At - job.History[index].At - StoppedWithin(job, job.History[index].At, next.At);
+				if (worked > longest)
+				{
+					longest = worked;
 				}
 			}
 		}
@@ -74,7 +82,8 @@ public sealed class StallCheck(JobFolders folders, StallSettings settings, TimeP
 			JobStage.Build when job.Track == JobTrack.Workshop => "build.md",
 			_ => null,
 		};
-		if (stageFile is null)
+		// A stopped job waits on its person, so its quiet folder says nothing about a lost agent.
+		if (stageFile is null || job.IsStopped)
 		{
 			return false;
 		}
@@ -101,6 +110,24 @@ public sealed class StallCheck(JobFolders folders, StallSettings settings, TimeP
 		DateTimeOffset quietSince = now - limit;
 		return !WrittenSince(folder.Path, quietSince, leaveOutGit: false)
 			&& !WrittenSince(folder.Worktree, quietSince, leaveOutGit: true);
+	}
+
+	// How long the job was stopped between the two moves of a run: the part of each stop that falls within it. A stop
+	// with no resume lasts to the run's end.
+	private static TimeSpan StoppedWithin(Job job, DateTimeOffset from, DateTimeOffset to)
+	{
+		TimeSpan stopped = TimeSpan.Zero;
+		foreach (JobStop stop in job.Stops ?? [])
+		{
+			DateTimeOffset start = stop.At > from ? stop.At : from;
+			DateTimeOffset end = stop.ResumedAt is DateTimeOffset resumed && resumed < to ? resumed : to;
+			if (end > start)
+			{
+				stopped += end - start;
+			}
+		}
+
+		return stopped;
 	}
 
 	private static DateTimeOffset? WrittenAt(string path)

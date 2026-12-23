@@ -93,8 +93,8 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 /// <param name="costs">Writes a job's <c>cost.json</c> once it's merged; with none, nothing is priced.</param>
 /// <param name="branches">Reads the branch a job's worktree is on; with none, no pull request is opened.</param>
 /// <param name="delay">
-///   Waits before a retry of a call GitHub answered 5xx; <see cref="Task.Delay(TimeSpan, CancellationToken)" /> when
-///   none is given.
+///   Waits before a retry of a call GitHub answered 5xx, and before another try for a job's lock that's busy;
+///   <see cref="Task.Delay(TimeSpan, CancellationToken)" /> when none is given.
 /// </param>
 /// <param name="origin">
 ///   Reads GitHub's <c>main</c>, the commit a go-ahead's protected changes are read against; with none, a go-ahead on
@@ -122,6 +122,10 @@ public sealed class Pipeline(
 	// Four tries in all, about 14 seconds: GitHub's 5xx spells are mostly brief.
 	private static readonly TimeSpan[] s_retryWaits =
 		[TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)];
+
+	// A save holds job.lock only while it reads and writes job.json, so 10 seconds outlasts any other save.
+	private const int LockWaits = 100;
+	private static readonly TimeSpan s_lockWait = TimeSpan.FromMilliseconds(100);
 
 	/// <summary>
 	///   Gets the warning the last <see cref="StartAsync" />, <see cref="NextAsync" />, <see cref="MoveAsync" />,
@@ -280,7 +284,8 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Saves the question a job waits on its person with, once <see cref="JobQuestion.Read" /> finds it whole, so the
-	///   board can show it. Every move of the job, and a merge or sync that ends it, deletes it again.
+	///   board can show it. Every move of the job, a resume that lifts its stop, and a merge or sync that ends it,
+	///   deletes it again; a refused one keeps it.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="question">The question's JSON, as the lead gave it.</param>
@@ -335,7 +340,7 @@ public sealed class Pipeline(
 		{
 			return Outcome<JobEvent>.Fail(
 				"Job.NoGoAhead",
-				$"Job {issue} has no go-ahead that holds: none was given, or the job escalated since.");
+				$"Job {issue} has no go-ahead that holds: none was given, or the job escalated or was stopped since.");
 		}
 
 		bool reviewedSince = job.History.SkipWhile(move => !ReferenceEquals(move, goAhead)).Skip(1)
@@ -464,6 +469,62 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
+	///   Stops a job for its person at whatever unfinished Stage it's at, as a mark in <c>job.json</c> beside the Stage.
+	///   It calls nothing on GitHub, so an outage can't block a stop, and waits for no other command: a move, merge or
+	///   push that is under way reads the mark again before its save, its squash-merge or its push, though a move's
+	///   labels, which a refused move puts back, and a merge's ready pull request are already changed by then. That
+	///   read refuses only a move forward, a merge, a release and a push: any push while the stop was never resumed,
+	///   and one that rests on a go-ahead even once it was. A move to Escalated or Rejected, a sync and a pull
+	///   request's number are still saved.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="note">Why, in the person's words.</param>
+	/// <param name="cancellationToken">Cancels a wait for the job's lock.</param>
+	/// <returns>
+	///   The stopped job, or <c>Job.NotFound</c>, <c>JobFile.Unreadable</c>, <c>Job.NoteRequired</c>,
+	///   <c>Job.Finished</c>, <c>Job.Busy</c> or <c>Job.LockDenied</c>, with nothing written.
+	/// </returns>
+	public async Task<Outcome<Job>> StopAsync(int issue, string? note, CancellationToken cancellationToken)
+	{
+		// Read before the lock is taken, so a job that isn't there gets no folder and no lock file.
+		Outcome<Job> loaded = folders.For(issue).ReadJob();
+		return loaded.Value is null
+			? loaded
+			: await SaveUnderLockAsync(issue, current => current.Stop(time.GetUtcNow(), note), cancellationToken)
+				.ConfigureAwait(false);
+	}
+
+	/// <summary>
+	///   Lifts a person's stop, leaving the job at its Stage, and deletes the question it waited with. The go-aheads
+	///   given before the stop stay ended. It calls nothing on GitHub.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="note">What the person wants.</param>
+	/// <param name="cancellationToken">Cancels a wait for the job's lock.</param>
+	/// <returns>
+	///   The resumed job, or <c>Job.NotFound</c>, <c>JobFile.Unreadable</c>, <c>Job.NoteRequired</c>,
+	///   <c>Job.NotStopped</c>, <c>Job.Busy</c> or <c>Job.LockDenied</c>, with nothing written.
+	/// </returns>
+	public async Task<Outcome<Job>> ResumeAsync(int issue, string? note, CancellationToken cancellationToken)
+	{
+		JobFolder folder = folders.For(issue);
+		Outcome<Job> loaded = folder.ReadJob();
+		if (loaded.Value is null)
+		{
+			return loaded;
+		}
+
+		Outcome<Job> resumed = await SaveUnderLockAsync(
+			issue, current => current.Resume(time.GetUtcNow(), note), cancellationToken).ConfigureAwait(false);
+		if (resumed.Value is not null)
+		{
+			folder.DeleteQuestion();
+		}
+
+		return resumed;
+	}
+
+	/// <summary>
 	///   Moves a job to another stage and gives its issue the label of whoever acts next. Once the move is saved, it
 	///   says where the job went, its round and the note in a one-line comment on the issue; a comment GitHub refuses
 	///   leaves the job moved, with <see cref="CommentWarning" /> set.
@@ -503,7 +564,13 @@ public sealed class Pipeline(
 	/// <returns>
 	///   The moved job, or why it didn't move, with the job left as it was: <c>Job.NoteRequired</c>,
 	///   <c>Job.ReplacedByInvalid</c>, <c>Job.ReplacedBySelf</c>, <c>Job.ReplacedByNotOpen</c> for a replacement that
-	///   isn't an open issue, and GitHub's own error for one it can't read, among them.
+	///   isn't an open issue, and GitHub's own error for one it can't read, among them. <c>Job.Stopped</c> refuses
+	///   every move of a stopped job but one to Escalated or Rejected, and one a stop was saved under while it waited
+	///   on GitHub, resumed since or not. <c>Job.Busy</c> (a <c>job.lock</c> that never frees),
+	///   <c>Job.LockDenied</c> (one that can't be opened for lack of permission) and <c>JobFile.Unreadable</c> (a
+	///   <c>job.json</c> that can't be read again) refuse a move whose save can't be made. Each of the four, once the
+	///   issue's label has changed, puts the Stage's own label back, with a line in <see cref="CommentWarning" /> when
+	///   GitHub refuses that, and keeps the job's question.
 	/// </returns>
 	public async Task<Outcome<Job>> MoveAsync(
 		int issue,
@@ -631,14 +698,45 @@ public sealed class Pipeline(
 			return Fail<Job>(labelled.ErrorCode, labelled.Message);
 		}
 
-		// Each move back to Build ends a round: keep that round's answers before the next round's overwrite them. A
-		// conflict keeps the round, so its answers stay, and the round's next reviews replace them.
-		if (next.Stage == JobStage.Build && next.Round > job.Round && job.Round > 0)
+		// The job is read again under its lock, since a stop may have been saved during the calls above: it refuses
+		// every move but one to Escalated or Rejected, and is kept in the file either way.
+		// Each move back to Build ends a round: keep that round's answers before the next round's overwrite them, but
+		// only once the move is sure to be saved. A conflict keeps the round, so its answers stay, and the round's next
+		// reviews replace them.
+		Job checkedMove = next;
+		Outcome<Job> saved = await SaveUnderLockAsync(
+			issue,
+			current =>
+			{
+				if (checkedMove.Stage is not (JobStage.Escalated or JobStage.Rejected) && StoppedSince(job, current))
+				{
+					return StoppedMeanwhile<Job>(issue);
+				}
+
+				if (checkedMove.Stage == JobStage.Build && checkedMove.Round > job.Round && job.Round > 0)
+				{
+					folder.ArchiveRound(job.Round);
+				}
+
+				return Outcome<Job>.Ok(checkedMove with { Stops = current.Stops });
+			},
+			cancellationToken).ConfigureAwait(false);
+		if (saved.Value is null)
 		{
-			folders.For(issue).ArchiveRound(job.Round);
+			// The label already changed for a move that isn't saved, so the Stage's own goes back on. The question stays.
+			Outcome<bool> putBack = await SyncLabelAsync(next.Stage, job.Stage, issue, cancellationToken)
+				.ConfigureAwait(false);
+			if (putBack.ErrorCode is not null)
+			{
+				Warn(job, "its issue's label wasn't put back", putBack);
+			}
+
+			return saved;
 		}
 
-		SaveMoved(next);
+		next = saved.Value;
+		moved = saved;
+		folder.DeleteQuestion();
 		string comment = MoveComment(job, next, note, conflict, goAhead, tests)
 			+ (replacement is int replacedWith
 				? string.Create(CultureInfo.InvariantCulture, $" Replaced by #{replacedWith}.")
@@ -905,7 +1003,12 @@ public sealed class Pipeline(
 	/// <returns>
 	///   The merge, or why it didn't happen, with the job left at Approve: <c>Job.IllegalMove</c>,
 	///   <c>Merge.NoPullRequest</c>, <c>Merge.AmbiguousPullRequest</c>, <c>Merge.HeadNotCurrent</c>,
-	///   <c>Merge.NoChecks</c>, <c>Merge.ChecksPending</c>, <c>Merge.ChecksFailed</c> or GitHub's failure.
+	///   <c>Merge.NoChecks</c>, <c>Merge.ChecksPending</c>, <c>Merge.ChecksFailed</c> or GitHub's failure;
+	///   <c>Job.Stopped</c> for a job its person stopped, before the merge or while it read the checks, resumed since or
+	///   not; <c>Job.NoGoAhead</c> for one stopped earlier with no go-ahead since; and <c>JobFile.Unreadable</c> for a
+	///   <c>job.json</c> that can't be read right before the squash-merge. A save that can't be made after the
+	///   squash-merge fails with <c>Job.Busy</c>, <c>Job.LockDenied</c> or <c>JobFile.Unreadable</c> and leaves the
+	///   pull request merged: the message names it, and <c>job.cs sync</c> ends the job.
 	/// </returns>
 	public async Task<Outcome<MergeResult>> MergeAsync(int issue, CancellationToken cancellationToken)
 	{
@@ -916,8 +1019,15 @@ public sealed class Pipeline(
 			return Fail<MergeResult>(loaded.ErrorCode, loaded.Message);
 		}
 
-		// Only an approved job may merge; checking the move first keeps every other job away from GitHub.
-		if (job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), null).Value is null)
+		// Only an approved job may merge; checking the move first keeps every other job away from GitHub. A stopped job,
+		// and one resumed with no go-ahead since, is told so: what it needs isn't a move.
+		Outcome<Job> allowed = job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), null);
+		if (allowed.ErrorCode is "Job.Stopped" or "Job.NoGoAhead")
+		{
+			return Fail<MergeResult>(allowed.ErrorCode, allowed.Message);
+		}
+
+		if (allowed.Value is null)
 		{
 			return Outcome<MergeResult>.Fail("Job.IllegalMove", $"Job {issue} is at {job.Stage}; only an approved job merges.");
 		}
@@ -937,6 +1047,19 @@ public sealed class Pipeline(
 			}
 		}
 
+		// The last look at the mark, right before the merge that can't be taken back: a stop saved while the checks were
+		// read refuses it, resumed since or not, and a job.json that can't be read may hold one.
+		Outcome<Job> again = folders.For(issue).ReadJob();
+		if (again.Value is not Job latest)
+		{
+			return Fail<MergeResult>(again.ErrorCode, again.Message);
+		}
+
+		if (StoppedSince(job, latest))
+		{
+			return StoppedMeanwhile<MergeResult>(issue);
+		}
+
 		Outcome<bool> merged = await pulls.SquashMergeAsync(pull.Number, pull.HeadSha, cancellationToken).ConfigureAwait(false);
 		if (merged.ErrorCode is not null)
 		{
@@ -945,9 +1068,24 @@ public sealed class Pipeline(
 
 		string note = string.Create(CultureInfo.InvariantCulture, $"Squash-merged PR #{pull.Number}");
 
-		// The move was checked above, before anything reached GitHub.
-		Job done = job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), note).Value!;
-		SaveMoved(done);
+		// The move was checked above, before anything reached GitHub. A stop saved during the merge call is kept, though
+		// it came too late to hold the merge.
+		Job merging = job.MoveTo(JobStage.Merged, config.MaxBuildRounds, time.GetUtcNow(), note).Value!;
+		Outcome<Job> saved = await SaveUnderLockAsync(
+			issue, current => Outcome<Job>.Ok(merging with { Stops = current.Stops }), cancellationToken)
+			.ConfigureAwait(false);
+		if (saved.Value is not Job done)
+		{
+			// GitHub has merged it, so nothing here can be run again: job.cs sync ends the job from GitHub's word.
+			return Outcome<MergeResult>.Fail(
+				saved.ErrorCode ?? "JobFile.Unreadable",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"PR #{pull.Number} is merged, but job.json wasn't updated ({saved.Message}): "
+					+ $"run job.cs sync to end job {issue}."));
+		}
+
+		folders.For(issue).DeleteQuestion();
 		await CommentAsync(done, MergedComment(job, done, pull.Number), cancellationToken).ConfigureAwait(false);
 
 		// The pull request is merged whatever happens to the label, so a failure here is only reported.
@@ -1013,10 +1151,11 @@ public sealed class Pipeline(
 
 		// Kept before the milestone step: the pull request is open either way, so the board can name it. The job is read
 		// again, since a move saved during the calls to GitHub must not be undone; one that can't be read keeps no number.
-		if (folder.ReadJob().Value is Job current)
-		{
-			folder.WriteJob(current with { PullRequest = pull.Number });
-		}
+		// It's written under the job's lock, and one that never frees, or can't be opened for lack of permission, keeps
+		// no number either: the answer is the pull request all the same, and its milestone is still set.
+		await SaveUnderLockAsync(
+			issue, current => Outcome<Job>.Ok(current with { PullRequest = pull.Number }), cancellationToken)
+			.ConfigureAwait(false);
 
 		Outcome<int> milestone = await issues.ReadMilestoneAsync(issue, cancellationToken).ConfigureAwait(false);
 		Outcome<bool> set = milestone.Value switch
@@ -1118,7 +1257,10 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>
 	///   The jobs it ended, and the failure that stopped it, if one did. A job it couldn't end is left as it was, for the
-	///   next run.
+	///   next run. A job whose save can't be made stops the sync with <c>Job.Busy</c> (a <c>job.lock</c> that never
+	///   frees), <c>Job.LockDenied</c> (one that can't be opened for lack of permission) or
+	///   <c>JobFile.Unreadable</c>: it isn't listed as ended and stays at its Stage for the next run, with the
+	///   label the sync removed left off, since its pull request is merged.
 	/// </returns>
 	public async Task<SyncResult> SyncAsync(CancellationToken cancellationToken)
 	{
@@ -1164,8 +1306,19 @@ public sealed class Pipeline(
 			}
 
 			string note = string.Create(CultureInfo.InvariantCulture, $"PR #{done.Number} was merged outside job.cs");
-			Job recorded = job.RecordMerge(time.GetUtcNow(), note);
-			SaveMoved(recorded);
+			Job ending = job.RecordMerge(time.GetUtcNow(), note);
+
+			// A stop saved meanwhile is kept, and a job that can't be saved is left for the next run: its pull request
+			// is merged, so the label stays off.
+			Outcome<Job> saved = await SaveUnderLockAsync(
+				job.Issue, current => Outcome<Job>.Ok(ending with { Stops = current.Stops }), cancellationToken)
+				.ConfigureAwait(false);
+			if (saved.Value is not Job recorded)
+			{
+				return Stopped(ended, saved.ErrorCode, saved.Message);
+			}
+
+			folders.For(job.Issue).DeleteQuestion();
 			await CommentAsync(recorded, MergedComment(job, recorded, done.Number), cancellationToken).ConfigureAwait(false);
 			string? costWarning = await WriteCostAsync(job.Issue, cancellationToken).ConfigureAwait(false);
 			ended.Add(new EndedJob(recorded, done.Number, costWarning));
@@ -1388,12 +1541,98 @@ public sealed class Pipeline(
 		folders.For(job.Issue).WriteJob(job);
 	}
 
-	// A job that moved, merged or ended no longer waits on the question it was asked, so the board stops showing it.
-	// Only once the job is saved: a move that was refused leaves the job waiting, and its question with it.
-	private void SaveMoved(Job job)
+	// Saves an existing job: takes its lock, reads job.json again and writes what the change makes of it, so a stop
+	// another command saved meanwhile is seen and kept. The lock, job.lock in the job's folder, is held only for that
+	// file work, never during a call to GitHub, and the operating system frees it when its holder ends. A refused
+	// change, a job that can't be read again, a lock that never frees (Job.Busy) and one that can't be opened for lack
+	// of permission (Job.LockDenied, refused at once, since waiting gives no permission) write nothing. Once the job
+	// is saved, a job that moved, merged, ended or resumed has its question deleted by the caller, so the board stops
+	// showing it.
+	private async Task<Outcome<Job>> SaveUnderLockAsync(
+		int issue, Func<Job, Outcome<Job>> change, CancellationToken cancellationToken)
 	{
-		Save(job);
-		folders.For(job.Issue).DeleteQuestion();
+		JobFolder folder = folders.For(issue);
+		FileStream? held;
+		try
+		{
+			held = await TakeLockAsync(folder, cancellationToken).ConfigureAwait(false);
+		}
+		catch (UnauthorizedAccessException)
+		{
+			return Outcome<Job>.Fail(
+				"Job.LockDenied",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"Job {issue}'s job.lock can't be opened, since permission to it is missing, so job.json wasn't "
+					+ $"written: give {Path.Combine(folder.Path, "job.lock")} back to the user that runs job.cs."));
+		}
+
+		if (held is null)
+		{
+			return Outcome<Job>.Fail(
+				"Job.Busy",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"Job {issue}'s job.lock stayed held by another command, so job.json wasn't written: run it again."));
+		}
+
+		await using (held.ConfigureAwait(false))
+		{
+			Outcome<Job> current = folder.ReadJob();
+			if (current.Value is not Job job)
+			{
+				return current;
+			}
+
+			Outcome<Job> changed = change(job);
+			if (changed.Value is Job next)
+			{
+				folder.WriteJob(next);
+			}
+
+			return changed;
+		}
+	}
+
+	// Opens the job's lock for this command alone, trying again while another holds it; null when it never frees. A
+	// lock that can't be opened for lack of permission isn't a busy one and never frees by waiting, so its
+	// UnauthorizedAccessException, which is no IOException, leaves at once: SaveUnderLockAsync turns it into
+	// Job.LockDenied, so the caller still undoes or reports what it did on GitHub.
+	private async Task<FileStream?> TakeLockAsync(JobFolder folder, CancellationToken cancellationToken)
+	{
+		Func<TimeSpan, CancellationToken, Task> wait = delay ?? Task.Delay;
+		string path = Path.Combine(folder.Path, "job.lock");
+		for (int waits = 0; ; waits++)
+		{
+			try
+			{
+				return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+			}
+			catch (IOException) when (waits < LockWaits)
+			{
+				await wait(s_lockWait, cancellationToken).ConfigureAwait(false);
+			}
+			catch (IOException)
+			{
+				return null;
+			}
+		}
+	}
+
+	// Whether the job as it's saved now is stopped, or holds a stop the command's first read didn't: a new stop counts
+	// even when a resume has lifted it since, as the person stopped what this command was doing.
+	private static bool StoppedSince(Job first, Job current)
+	{
+		return current.IsStopped || (current.Stops?.Count ?? 0) > (first.Stops?.Count ?? 0);
+	}
+
+	private static Outcome<T> StoppedMeanwhile<T>(int issue)
+	{
+		return Outcome<T>.Fail(
+			"Job.Stopped",
+			string.Create(
+				CultureInfo.InvariantCulture,
+				$"Job {issue} was stopped while the command ran, so nothing was saved: run it again once the job goes on."));
 	}
 
 	// Posted only once the job is saved, so the issue never shows a start or move that didn't happen. A comment GitHub

@@ -91,6 +91,24 @@ instead. `/workshop run` drains the queue; `/workshop manual <n>` takes a job a 
 (see "The manual track"); `/workshop <anything>` answers questions, passes feedback to an escalated job, or files a new
 issue.
 
+A person can stop a job at any unfinished Stage: "stop #42", a go-ahead taken back, changes or a drop. The run saves
+their words, stops the job's agents and runs `job.cs stop <issue> --note <text>` at once, whatever script is running.
+The stop is a mark beside the Stage in `job.json` (`stops`), not a move: the Stage, the Round and the history stay, and
+the issue gets no comment or label for it. While the mark is there, `job.cs` refuses every move but one to Escalated or
+Rejected, and a merge, with `Job.Stopped`; `gate.cs` pushes and releases nothing, with `Gate.Stopped`; `job.cs list` and
+the board show the job as `stopped`, never `stalled?`, and count it as waiting on a person. A command that was already
+running when the stop was saved reads `job.json` again before it saves, right before the squash-merge and right before
+`git push`. That read refuses a move forward, a merge, a release and a push that rests on a go-ahead, resumed since or
+not, telling the person to run it again, and any push while the stop was never resumed. What the command did before that
+read stays: a move's labels changed, which it puts back, and a merge's pull request marked ready. A move to Escalated or
+Rejected, `job.cs sync` and `job.cs pr` are still saved, the stop kept. Every save of a job is made under `job.lock` in
+its folder, so a stop is never overwritten. Earlier go-aheads end for good with the stop, so a merge needs a new one,
+given after it (`Job.NoGoAhead` until then). The mark holds across sessions, and only `resume` clears it: `job.cs resume
+<issue> --note <text>`, once the person says what they want, leaves the job at its Stage to go on from there. A drop
+needs no resume: the stopped job moves straight to Rejected with its note. A stopped job that is dropped while `gate.cs`
+runs isn't pushed either: a push and a release ask whether the last stop was ever resumed, not the Stage, and refuse it
+with `Gate.Stopped`.
+
 That folder is on one machine, so the issue carries the job's timeline too. Each start (`job.cs new`, `job.cs next`) and
 each move (`job.cs move`) posts a one-line comment on the issue, once `job.json` is saved: where the job went, its round
 and the move's note, such as ``Workshop: Intake → Spec, Round 0: `accepted`.`` The note is shown as code, with its
@@ -813,8 +831,8 @@ option, which is the exact words that choose it, and a `suggested` that names on
 hidden character in any of the texts, since the Copy button would copy what the person can't see, and saves the typed
 record as `factory/jobs/<n>/question.json`. A question asked again in the same words leaves the file untouched, so it
 keeps its age; changed words make it a new question. Every move of the job deletes the file, and so does a
-`job.cs merge` or a `job.cs sync` that ends the job, so no question outlives its wait: a refused move, a refused merge
-and a sync that leaves the job waiting keep it.
+`job.cs resume` that lifts its stop, and a `job.cs merge` or a `job.cs sync` that ends the job, so no question
+outlives its wait: a refused move, a refused resume, a refused merge and a sync that leaves the job waiting keep it.
 
 The dashboard shows those questions in a **Needs you** panel above the board, the one that has waited longest first:
 the job, the question, and each option with its `say` text and a Copy button for it, the suggested one marked with its

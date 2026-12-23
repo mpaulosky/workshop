@@ -45,6 +45,8 @@ public sealed class JobCli(
 		       job move <issue> rejected --note <text> [--replaced-by <issue>]
 		       job move <issue> approve --go-ahead <head> [--note <text>]
 		       job go-ahead <issue>
+		       job stop <issue> --note <text>
+		       job resume <issue> --note <text>
 		       job show <issue>
 		       job list
 		       job queue
@@ -103,6 +105,14 @@ public sealed class JobCli(
 					await pipeline.FindGoAheadAsync(number, cancellationToken).ConfigureAwait(false),
 					goAhead => string.Create(
 						CultureInfo.InvariantCulture, $"HOLDS {goAhead.GoAhead} {goAhead.At:O} {goAhead.Note}").TrimEnd()),
+			["stop", string issue, "--note", string note] when TryParseIssue(issue, out int number) =>
+				Print(
+					await pipeline.StopAsync(number, note, cancellationToken).ConfigureAwait(false),
+					job => string.Create(CultureInfo.InvariantCulture, $"STOPPED {job.Issue} at {job.Stage}")),
+			["resume", string issue, "--note", string note] when TryParseIssue(issue, out int number) =>
+				Print(
+					await pipeline.ResumeAsync(number, note, cancellationToken).ConfigureAwait(false),
+					job => string.Create(CultureInfo.InvariantCulture, $"RESUMED {job.Issue} at {job.Stage}")),
 			["show", string issue] when TryParseIssue(issue, out int number) =>
 				Print(pipeline.Find(number), job => JsonSerializer.Serialize(job, WorkshopJson.Default.Job)),
 			["list"] => Print(Outcome<IReadOnlyList<Job>>.Ok(pipeline.List()), ListLines),
@@ -192,7 +202,10 @@ public sealed class JobCli(
 	{
 		return Lines(jobs.Select(job =>
 		{
-			string stage = stalls?.IsStalled(job) == true ? $"{job.Stage} stalled?" : job.Stage.ToString();
+			// A stopped job waits on its person, so it's never asked whether it stalled.
+			string stage = job.IsStopped ? $"{job.Stage} stopped"
+				: stalls?.IsStalled(job) == true ? $"{job.Stage} stalled?"
+				: job.Stage.ToString();
 			return string.Create(
 				CultureInfo.InvariantCulture, $"{job.Issue}\t{stage}\t{job.Round}\t{job.Track}\t{job.Title}");
 		}));

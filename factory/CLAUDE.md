@@ -99,10 +99,11 @@
   writes the typed record (`JobFolder.WriteQuestion`), not the text it read, so any other field is dropped. A repeat
   with every field the same leaves the file untouched, so the question keeps its age, the file's last write
   (`JobFolder.QuestionWrittenAt`); any changed field replaces it and starts the age again. Every `job.cs move` that
-  succeeds deletes the file, whatever the Stages, and so do a `merge` and a `sync` that end the job, each once
-  `job.json` is saved (`Pipeline.SaveMoved`); a refused move or merge, and a sync that leaves the job, keep it. Agents
-  can write the job's folder, so `JobFolder.ReadQuestion` runs the same check again and gives `JobFile.Unreadable` for
-  a file that fails it, and nothing reads the file as an answer or a go-ahead.
+  succeeds deletes the file, whatever the Stages, and so do a `resume` that lifts the job's stop and a `merge` and a
+  `sync` that end the job, each once `job.json` is saved (`Pipeline.SaveUnderLockAsync`); a refused move, resume or
+  merge, and a sync that leaves the job, keep it.
+  Agents can write the job's folder, so `JobFolder.ReadQuestion` runs the same check again and gives
+  `JobFile.Unreadable` for a file that fails it, and nothing reads the file as an answer or a go-ahead.
 - `job.cs turn take <issue>`, `job.cs turn release <issue> [--force]` and `job.cs turn show` hold the checkout turn,
   `factory/jobs/turn.json` (`CheckoutTurn`, through `Pipeline.TakeTurn`, `ReleaseTurn` and `ShowTurn`), which the
   lead of a `/workshop run --team` takes around every step that changes the main checkout, so a second run can't
@@ -133,6 +134,43 @@
   is `MergeResult.FreeSlots`, which `Pipeline.FreeSlots` counts from the saved jobs as `concurrency` minus the active
   ones, never below 0. It's counted after the merge has already changed GitHub and the job, so a `job.json` it can't
   read makes it 0: no slot is reported and no `NEXT:` line prints, and the merge never fails or throws for that.
+- `job.cs stop <issue> --note <text>` stops a job for its person at any unfinished Stage and prints `STOPPED <issue>
+  at <Stage>`; `job.cs resume <issue> --note <text>` lifts the stop and prints `RESUMED <issue> at <Stage>`
+  (`Pipeline.StopAsync` and `ResumeAsync`, which call nothing on GitHub, so an outage can't block a stop). The stop
+  is a mark beside the Stage in `job.json`: `Job.Stops`, a list of `JobStop` (when, the note, how many moves the
+  history held, and the resume's time and note), left out for a job never stopped. It's no move, so it adds no
+  `JobEvent` and changes neither the Round nor the stall limits. `Job.IsStopped` is true while the last stop has no
+  resume and the job is unfinished, and only `resume` clears it. A note that's missing or blank is refused with
+  `Job.NoteRequired`, a stop of a merged, rejected or delivered job with `Job.Finished`, and a resume of a job that
+  isn't stopped with `Job.NotStopped`; stopping a stopped job changes nothing. While a job is stopped, `Job.MoveTo`
+  refuses every move with `Job.Stopped` but one to Escalated, where it stays stopped, and one to Rejected, from any
+  Stage with a note. `job.cs merge` is refused with `Job.Stopped` too, `gate.cs` pushes and releases nothing
+  (`Gate.Stopped`, a `--push` run keeping its pass), `StallCheck` never calls the job stalled, `job.cs list` prints
+  `stopped` after its Stage (`Build stopped`), and the board gives it an amber `stopped` chip in place of `stalled?`,
+  shows its card as not at work and counts it once as waiting on a person. Earlier go-aheads end for good:
+  `Job.GoAhead` ignores every one among the moves the history held at the last stop, resumed or not, so a merge needs
+  a new one, and `Job.MoveTo` and `job.cs merge` refuse a job that was ever stopped and has none since with
+  `Job.NoGoAhead`. Every save of an existing job in `Pipeline` (stop, resume, move, merge, sync and `pr`) takes
+  `job.lock` in the job's folder (`FileShare.None`, tried again up to 100 times, 100 ms apart, through `Pipeline`'s
+  `delay`, then `Job.Busy`; one that can't be opened for lack of permission is refused at once with
+  `Job.LockDenied`, never waited for, and takes the same paths as `Job.Busy` below), reads `job.json` again and
+  keeps the stops it finds; the lock is held only for that file work, never during a call to GitHub, and the
+  operating system frees it when its holder ends. A stop the second read
+  holds and the command's first read didn't, resumed since or not, refuses a move forward, a merge right before the
+  squash-merge, a release, and a `--push` that only a go-ahead let through, saying to run the command again; a move
+  to Escalated or Rejected, and what GitHub already did, are still saved. A refused move puts the Stage's label back,
+  with a line in `Pipeline.CommentWarning` when GitHub refuses that, and so does one whose save can't be made
+  (`Job.Busy`, `JobFile.Unreadable`). A merge whose save can't be made after the squash-merge fails naming the merged
+  pull request and `job.cs sync`, a sync stops and leaves the job for its next run, and `pr` keeps no number. The
+  Gate reads the mark after its last git read, right before `git push`: a `job.json` that is there and can't be read
+  pushes nothing (`JobFile.Unreadable`), and neither does one that was there, readable or not, when the command
+  first read it and is gone by then (`Job.NotFound`), since a stop can't be ruled out; only a job that never had one
+  pushes as before. A push that rests on no go-ahead still goes through when the job was stopped and resumed during
+  the run. A push and a release ask the last stop itself, not `Job.IsStopped`: one that was never resumed
+  (`Job.HasUnresumedStop`) refuses both with `Gate.Stopped` even once the job is dropped or ended, as when a person
+  drops a stopped job while `gate.cs` runs, and the message then names no `job.cs resume`, which refuses a finished
+  job. Agents can write `factory/jobs/`, so
+  the mark and the lock guard against a race between commands, not against an agent.
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
   or refuses with `Job.NoGoAhead`. It holds until the job escalates again or goes back to Spec for tests
@@ -231,7 +269,8 @@
   Intake has no move into it, so only its quiet folder times it, and any `intake.json` counts. A manual job at Build,
   and a job at any other Stage, is never stalled. A Stage's limit is its longest finished run in every job's
   `job.json` (from a move into it to the next move, leaving out a run that ended at Escalated, NeedsInfo or
-  Rejected), plus `stall.marginPercent` percent of it, never under `stall.floorMinutes` minutes, which a Stage with no
+  Rejected, and leaving out of each run the time the job was stopped within it, up to the run's end for a stop never
+  resumed), plus `stall.marginPercent` percent of it, never under `stall.floorMinutes` minutes, which a Stage with no
   finished run takes (`StallSettings` in `factory/config.json`, 20 and 5 when left out; a negative value is refused
   with `Config.Invalid`). The history is read only when `list` asks, so a `job.json` it can't read fails no other
   command.

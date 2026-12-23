@@ -25,9 +25,10 @@ namespace Workshop.Dashboards;
 ///   steps when it reached Approve; a rejected or delivered one none. A cost that can't be read shows at every Stage.
 ///   Given a <see cref="StallCheck" />, a job it says is stalled gets an amber <c>stalled?</c> chip after the shown
 ///   Stage's chips; it's asked about the job itself, not the Stage its card shows, and a <c>job.json</c> or
-///   worktree it can't read costs only that chip. A job that hasn't finished also gets the question it waits on its
-///   person with, and when it was asked, whatever its Stage; a <c>question.json</c> that isn't a valid question gives
-///   it none.
+///   worktree it can't read costs only that chip. A job its person stopped gets an amber <c>stopped</c> chip there
+///   instead, with or without a <see cref="StallCheck" />, until it's resumed or finished. A job that hasn't finished
+///   also gets the question it waits on its person with, and when it was asked, whatever its Stage; a
+///   <c>question.json</c> that isn't a valid question gives it none.
 /// </summary>
 public static class DashboardJobs
 {
@@ -144,7 +145,12 @@ public static class DashboardJobs
 				ApproveIndicators.For(job, approval.Value, folder.ApprovalWrittenAt(), signals),
 			_ => [],
 		};
-		if (Stalled(job, stalls))
+		// A stopped job waits on its person, so it's never asked whether it stalled: its chip says why it's quiet.
+		if (job.IsStopped)
+		{
+			indicators = [.. indicators, new JobIndicator("stopped", "stopped", IndicatorTone.Waiting)];
+		}
+		else if (Stalled(job, stalls))
 		{
 			indicators = [.. indicators, new JobIndicator("stalled", "stalled?", IndicatorTone.Waiting)];
 		}
