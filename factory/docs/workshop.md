@@ -172,14 +172,19 @@ A session starts agents and never messages them afterwards: a reviewer whose ans
 prompt asking for a compact answer. `/workshop run --team` still needs `SendMessage` between its lead and each job's
 teammate, so a `PreToolUse` hook (`.claude/hooks/team-message.py`) lets it reach only `job-<n>` and `team-lead`, and
 refuses any other recipient, such as an agent's id. Only the lead may reach a `job-<n>`: a call whose hook input names
-an agent (`agent_type` or `agent_id`) may reach only `team-lead`. A teammate in its own tmux pane whose input names
-no agent looks like the lead to the hook, so one job's teammate reaching another's is stopped there only by the
-teammate's own rule to take orders from the lead alone. The hook refuses whatever it can't judge, and the settings
-run it with `|| exit 2`, so one that can't start refuses too. It replaced a deny rule on `SendMessage` (#194), which
-left team mode no way to talk. `apply.sh` adds each deny rule the Workshop's settings have to a repository's, after
-its own, and removes only the ones it lists as retired (`SendMessage`), even one a repository added itself: a
-repository that wants the blanket deny back puts it in its `.claude/settings.local.json`. Any other rule the Workshop
-drops stays in each repository until someone removes it there.
+an agent (`agent_type` or `agent_id`) may reach only `team-lead`. A teammate in its own tmux pane may fire the hook
+with an input that names no agent, so for a message to a `job-<n>` the hook also walks up from itself to the Claude
+process that launched it, reading each process's command line and parent from `/proc`, and refuses the message when
+that process carries `--agent-name` or `--parent-session-id`, as a teammate's does and the lead's doesn't. Two things
+are left of the gap. Where `/proc` can't be read, as on a machine without it, a pane teammate whose input names no
+agent can still reach another job's teammate, stopped only by its own rule to take orders from the lead alone. And the
+two flags are undocumented, seen on Claude Code 2.1.355, so a release that renames them brings the gap back. The hook
+refuses whatever else it can't judge, and the settings run it with `|| exit 2`, so one that can't start refuses too.
+It replaced a deny rule on `SendMessage` (#194), which left team mode no way to talk. `apply.sh` adds each deny rule
+the Workshop's settings have to a repository's, after its own, and removes only the ones it lists as retired
+(`SendMessage`), even one a repository added itself: a repository that wants the blanket deny back puts it in its
+`.claude/settings.local.json`. Any other rule the Workshop drops stays in each repository until someone removes it
+there.
 
 ## Models and routing
 
