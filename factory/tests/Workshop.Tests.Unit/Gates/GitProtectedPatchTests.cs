@@ -1749,8 +1749,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Arrange
 		string[] asStored =
 		[
-			"--no-replace-objects", "-c", "core.commitGraph=false", "-c", "advice.graftFileDeprecated=false",
-			"--shallow-file", string.Empty,
+			"--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "-c", "core.commitGraph=false", "-c",
+			"advice.graftFileDeprecated=false", "-c", "core.fsmonitor=false", "--shallow-file", string.Empty,
 		];
 		IInputCommandRunner git = AnsweringGit();
 		GitProtectedPatch sut = new(git);
@@ -1762,19 +1762,99 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Assert
 		outcome.Value.Should().NotBeEmpty();
 		await git.Received(2).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args.Take(7).SequenceEqual(asStored)),
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("diff") && args.Take(11).SequenceEqual(asStored)),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 		await git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree") && args.Take(7).SequenceEqual(asStored)),
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree") && args.Take(11).SequenceEqual(asStored)),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 		await git.Received(1).RunAsync(
-			Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch") && args.Take(7).SequenceEqual(asStored)),
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch") && args.Take(11).SequenceEqual(asStored)),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 		CommandsOf(git).Where(args => args.Contains("fetch")).Should().NotBeEmpty()
-			.And.OnlyContain(args => args.Take(7).SequenceEqual(asStored));
+			.And.OnlyContain(args => args.Take(11).SequenceEqual(asStored));
 		CommandsOf(git)
 			.Where(args => args.Contains("rev-parse") && args.Any(arg => arg.EndsWith("^{commit}", StringComparison.Ordinal)))
-			.Should().HaveCount(2).And.OnlyContain(args => args.Take(7).SequenceEqual(asStored));
+			.Should().HaveCount(2).And.OnlyContain(args =>
+				args.Take(2).SequenceEqual(new[] { "-C", Tree }) && args.Skip(2).Take(11).SequenceEqual(asStored));
+	}
+
+	[Fact]
+	public async Task ReadAsync_ProtectedPatch_RunsEveryCommandOnTheWorktreeWithTheProtections()
+	{
+		// Arrange
+		string main = await BranchWithAProtectedChangeAsync();
+		WorktreeGitTests.RecordingGit git = new(new ScratchGit());
+		GitProtectedPatch sut = new(git);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().NotBeNullOrEmpty(outcome.Message);
+		string read = $"-C|{Tree}|{WorktreeGitTests.Options}";
+		(string, string?) grafts = (read + "rev-parse|--path-format=absolute|--git-path|info/grafts", null);
+		git.Of("--git-path").Should().Equal(grafts, grafts);
+		git.Of("patch-id").Should().Equal((read + "patch-id|--verbatim", null), (read + "patch-id|--verbatim", null));
+		git.Of("--verify").Should().Equal(
+			($"{read}rev-parse|--verify|{main}^{{commit}}", WorktreeGitTests.Variables),
+			($"{read}rev-parse|--verify|HEAD^{{commit}}", WorktreeGitTests.Variables));
+		List<(string Line, string? Variables)> fetches = git.Of("fetch");
+		fetches.Should().ContainSingle();
+		fetches[0].Line.Should().StartWith(WorktreeGitTests.Options + "--git-dir=");
+		fetches[0].Variables.Should().Be(WorktreeGitTests.Variables);
+	}
+
+	// The read runs outside the sandbox on a worktree whose git config sandboxed commands can write: whatever that
+	// config names, the id is the one it was before, or the read fails.
+	[Theory]
+	[InlineData("fsmonitor")]
+	[InlineData("clean filter")]
+	[InlineData("textconv")]
+	[InlineData("promisor remote")]
+	public async Task ReadAsync_ProgramsInTheWorktreesConfig_ReadsThePatchWithoutRunningThem(string program)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		string main = await BranchWithAProtectedChangeAsync();
+		string before = (await ReadAsync(main, "HEAD")).Value!;
+		using TempDirectory outside = new();
+		ScratchGit git = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		if (program == "fsmonitor")
+		{
+			await planted.FsmonitorAsync(git, Tree);
+		}
+		else if (program == "clean filter")
+		{
+			await planted.FilterAsync(git, Tree, Workflow);
+		}
+		else if (program == "textconv")
+		{
+			await planted.TextconvAsync(git, Tree, Workflow);
+			await planted.ControlAsync(git, Tree, ["textconv"], [], "diff", main, "HEAD", "--", Workflow);
+		}
+		else
+		{
+			await planted.PromisorAsync(git, Tree, "planted");
+			await WorktreeGitTests.DeleteObjectAsync(git, Tree, "HEAD:" + Workflow);
+		}
+
+		// Act
+		Outcome<string> outcome = await ReadAsync(main, "HEAD");
+
+		// Assert
+		planted.Markers().Should().BeEmpty("no program the config names may run");
+		before.Should().NotBeNullOrEmpty();
+		if (program == "promisor remote")
+		{
+			outcome.ErrorCode.Should().Be("Gate.GitFailed");
+			outcome.Value.Should().BeNull();
+		}
+		else
+		{
+			outcome.Value.Should().Be(before, outcome.Message);
+		}
 	}
 
 	// An attribute, which the worktree's .git can set too, can mark a protected file binary, and a binary diff holds

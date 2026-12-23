@@ -10,6 +10,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -50,8 +51,8 @@ public sealed class LiveApproveProbe(JobFolders folders, ICommandRunner git, IPu
 		}
 
 		// merge-base --is-ancestor answers 0 for yes and 1 for no; anything else is git failing to tell.
-		CommandResult ancestor = await git.RunAsync(
-				["--no-replace-objects", "-C", at, "merge-base", "--is-ancestor", "origin/main", sha], cancellationToken)
+		CommandResult ancestor = await WorktreeGit
+			.ReadAsync(git, at, ["merge-base", "--is-ancestor", "origin/main", sha], cancellationToken)
 			.ConfigureAwait(false);
 		bool? synced = ancestor.ExitCode switch
 		{
@@ -64,8 +65,7 @@ public sealed class LiveApproveProbe(JobFolders folders, ICommandRunner git, IPu
 
 	private async Task<string?> WorktreeHeadAsync(string worktree, CancellationToken cancellationToken)
 	{
-		CommandResult head = await git.RunAsync(
-				["--no-replace-objects", "-C", worktree, "rev-parse", "HEAD"], cancellationToken)
+		CommandResult head = await WorktreeGit.ReadAsync(git, worktree, ["rev-parse", "HEAD"], cancellationToken)
 			.ConfigureAwait(false);
 		return head.ExitCode == 0 && head.Output.Trim() is { Length: > 0 } sha ? sha : null;
 	}
@@ -74,11 +74,14 @@ public sealed class LiveApproveProbe(JobFolders folders, ICommandRunner git, IPu
 	private async Task<string?> BranchHeadAsync(int issue, CancellationToken cancellationToken)
 	{
 		string number = issue.ToString(CultureInfo.InvariantCulture);
-		CommandResult listed = await git.RunAsync(
+		CommandResult listed = await WorktreeGit.ReadAsync(
+				git,
+				folders.RepositoryRoot,
 				[
-					"--no-replace-objects", "-C", folders.RepositoryRoot, "for-each-ref",
-					"--format=%(refname:lstrip=2) %(objectname)",
-					$"refs/heads/feature/{number}-*", $"refs/heads/fix/{number}-*"], cancellationToken)
+					"for-each-ref", "--format=%(refname:lstrip=2) %(objectname)",
+					$"refs/heads/feature/{number}-*", $"refs/heads/fix/{number}-*",
+				],
+				cancellationToken)
 			.ConfigureAwait(false);
 		if (listed.ExitCode != 0)
 		{
