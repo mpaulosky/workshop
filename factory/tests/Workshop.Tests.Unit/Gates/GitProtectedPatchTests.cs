@@ -953,22 +953,47 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Message.Should().Be(NotAsInitMadeIt(In(git.Folder!, named)));
 	}
 
-	// A config a look can't read is refused as a folder it can't read is, and the read never throws for it.
+	// A config a look can't read is refused as a folder it can't read is, and the read never throws for it, whether
+	// its mode forbids opening it or another handle holds it exclusively: each fails the open with its own exception.
 	[Theory]
-	[InlineData("init")]
-	[InlineData("ls-tree")]
+	[InlineData("init", "mode")]
+	[InlineData("init", "held")]
+	[InlineData("ls-tree", "mode")]
+	[InlineData("ls-tree", "held")]
 	[UnsupportedOSPlatform("windows")]
-	public async Task ReadAsync_ConfigALookCantRead_IsRefused(string after)
+	public async Task ReadAsync_ConfigALookCantRead_IsRefused(string after, string unreadable)
 	{
 		// Arrange
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
 		string main = await BranchWithAProtectedChangeAsync();
-		PlantingGit git = new(after, folder => File.SetUnixFileMode(In(folder, "config"), UnixFileMode.None));
+		FileStream? held = null;
+		PlantingGit git = new(after, folder =>
+		{
+			string config = In(folder, "config");
+			if (unreadable == "held")
+			{
+				held = new FileStream(config, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+			}
+			else
+			{
+				File.SetUnixFileMode(config, UnixFileMode.None);
+			}
+		});
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Outcome<string> outcome =
-			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+		Outcome<string> outcome;
+		try
+		{
+			outcome = await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+		}
+		finally
+		{
+			if (held is not null)
+			{
+				await held.DisposeAsync();
+			}
+		}
 
 		// Assert
 		git.Folder.Should().NotBeNull();
@@ -1008,21 +1033,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Task<Outcome<string>> read = Task.Run(
-			() => sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken),
-			TestContext.Current.CancellationToken);
-		Task waited = await Task.WhenAny(
-			read, Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
-		bool held = waited != read;
-		if (held)
-		{
-			// A read held at the FIFO goes on once something writes to it. Opened for reading too, so this never waits
-			// itself for a reader that isn't there.
-			await using FileStream writer = new(fifo!, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
-			await writer.WriteAsync("planted\n"u8.ToArray(), TestContext.Current.CancellationToken);
-		}
-
-		Outcome<string> outcome = await read;
+		(Outcome<string> outcome, bool held) = await ReadPastAFifoAsync(sut, main, () => fifo!);
 
 		// Assert
 		held.Should().BeFalse("a look never opens a FIFO");
@@ -1100,22 +1111,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		GitProtectedPatch sut = new(git);
 
 		// Act
-		Task<Outcome<string>> read = Task.Run(
-			() => sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken),
-			TestContext.Current.CancellationToken);
-		Task waited = await Task.WhenAny(
-			read, Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
-		bool held = waited != read;
-		if (held)
-		{
-			// A read held at a FIFO goes on once something writes to it. Opened for reading too, so this never waits
-			// itself for a reader that isn't there.
-			await using FileStream writer = new(
-				In(git.Folder!, entry), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
-			await writer.WriteAsync("planted\n"u8.ToArray(), TestContext.Current.CancellationToken);
-		}
-
-		Outcome<string> outcome = await read;
+		(Outcome<string> outcome, bool held) = await ReadPastAFifoAsync(sut, main, () => In(git.Folder!, entry));
 
 		// Assert
 		held.Should().BeFalse("nothing opens what a look refuses");
@@ -1127,28 +1123,6 @@ public sealed class GitProtectedPatchTests : IDisposable
 		{
 			git.Commands.Should().NotContain(args => args.Contains("fetch"));
 		}
-	}
-
-	// refs/checked is the fetch's to make, so the first look, which uses init's list, refuses one that's there before
-	// the fetch, naming the folder and not the ref in it.
-	[Fact]
-	public async Task ReadAsync_FetchedRefPlantedBeforeTheFetch_IsRefused()
-	{
-		// Arrange
-		string main = await BranchWithAProtectedChangeAsync();
-		PlantingGit git = new("init", folder => Plant(In(folder, "refs/checked/main"), main + "\n"));
-		GitProtectedPatch sut = new(git);
-
-		// Act
-		Outcome<string> outcome =
-			await sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
-
-		// Assert
-		git.Folder.Should().NotBeNull();
-		outcome.ErrorCode.Should().Be("Gate.GitFailed");
-		outcome.Value.Should().BeNull();
-		outcome.Message.Should().Be(NotAsInitMadeIt(In(git.Folder!, "refs/checked")));
-		git.Commands.Should().NotContain(args => args.Contains("fetch"));
 	}
 
 	// A sandboxed command can move the checked repository away and put a link in its place. Removing it then removes
@@ -1340,7 +1314,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// The first look allows only what init makes, so anything else in the checked repository is refused before the
 	// fetch, whatever it's named: a .git or a commondir that sends git elsewhere, a hook, a ref, a FETCH_HEAD, which
-	// only the fetch makes, and a link in the place of a file init made.
+	// only the fetch makes, and a link in the place of a file init made. refs/checked is the fetch's to make too, so a
+	// ref planted in it is refused by naming that folder and not the ref.
 	[Theory]
 	[InlineData(".git")]
 	[InlineData(".git/")]
@@ -1348,6 +1323,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 	[InlineData("hooks/reference-transaction")]
 	[InlineData("FETCH_HEAD")]
 	[InlineData("refs/heads/planted")]
+	[InlineData("refs/checked/main")]
 	[InlineData("planted")]
 	[InlineData("HEAD@link")]
 	[InlineData("config@link")]
@@ -2277,8 +2253,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 	// Plants one entry in the checked repository and answers the path a look names for it. A name that ends in "/" is
 	// a folder, and one that ends in "@link" a file replaced by a link to a copy of itself in the folder outside, or,
 	// where git made no such file, a link to a new file there. A hook is named by its folder, which neither init nor
-	// the fetch makes. A file under objects/ab is named itself: a folder of two hex digits is one a fetch makes for
-	// loose objects, though this fetch keeps a pack.
+	// the fetch makes, and refs/checked/main by refs/checked, which is the fetch's to make: planted as a plain file,
+	// it's refused only by the look before the fetch. A file under objects/ab is named itself: a folder of two hex
+	// digits is one a fetch makes for loose objects, though this fetch keeps a pack.
 	private static string PlantEntry(string folder, string entry, string outside)
 	{
 		if (entry.EndsWith(Link, StringComparison.Ordinal))
@@ -2307,6 +2284,11 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 		string path = In(folder, entry);
 		Plant(path, "planted\n");
+		if (entry == "refs/checked/main")
+		{
+			return In(folder, "refs/checked");
+		}
+
 		return entry.StartsWith("hooks/", StringComparison.Ordinal) ? In(folder, "hooks") : path;
 	}
 
@@ -2336,6 +2318,29 @@ public sealed class GitProtectedPatchTests : IDisposable
 		List<string> init = commands.Should().ContainSingle(args => args.Contains("init")).Subject;
 		init.Should().Contain("--bare");
 		return FolderOf(init) ?? init[^1];
+	}
+
+	// Reads with a FIFO planted, and says whether the read was held at it: it's given 30 seconds, and then released, so
+	// a test whose read opens the FIFO fails instead of hanging. The FIFO's path is asked for only once the read is
+	// held, since the checked folder is known only after init.
+	private async Task<(Outcome<string> Outcome, bool Held)> ReadPastAFifoAsync(
+		GitProtectedPatch sut, string main, Func<string> fifo)
+	{
+		Task<Outcome<string>> read = Task.Run(
+			() => sut.ReadAsync(Tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken),
+			TestContext.Current.CancellationToken);
+		Task waited = await Task.WhenAny(
+			read, Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+		bool held = waited != read;
+		if (held)
+		{
+			// A read held at a FIFO goes on once something writes to it. Opened for reading too, so this never waits
+			// itself for a reader that isn't there.
+			await using FileStream writer = new(fifo(), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+			await writer.WriteAsync("planted\n"u8.ToArray(), TestContext.Current.CancellationToken);
+		}
+
+		return (await read, held);
 	}
 
 	private Task<Outcome<string>> ReadAsync(string main, string head)
