@@ -237,8 +237,8 @@ public sealed class PipelineMergeTests : IDisposable
 		// Arrange
 		AtApprove();
 		Open(
-			new PullRequest(7, "feature/420-other-job", "def456", false),
-			new PullRequest(8, "feature/1-mentions-42", "fed654", false));
+			new PullRequest(7, "feature/420-other-job", "def456", false, InThisRepository: true),
+			new PullRequest(8, "feature/1-mentions-42", "fed654", false, InThisRepository: true));
 
 		// Act
 		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
@@ -269,14 +269,56 @@ public sealed class PipelineMergeTests : IDisposable
 		// Arrange
 		AtApprove();
 		Open(
-			new PullRequest(7, "feature/42-add-search", Head, false),
-			new PullRequest(8, "fix/42-add-search", "def456", false));
+			new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true),
+			new PullRequest(8, "fix/42-add-search", "def456", false, InThisRepository: true));
 
 		// Act
 		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("Merge.AmbiguousPullRequest");
+	}
+
+	// A fork's branch can carry the job's name, so its pull request neither makes the job's own ambiguous nor is merged.
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task MergeAsync_WithAForksPullRequestOnAJobNamedBranch_MergesOnlyTheJobsOwn(bool forkListedFirst)
+	{
+		// Arrange
+		AtApprove();
+		PullRequest own = new(7, "feature/42-add-search", Head, false, InThisRepository: true);
+		PullRequest forks = new(8, "fix/42-x", Head, false, InThisRepository: false);
+		Open(forkListedFirst ? [forks, own] : [own, forks]);
+		Checks(new CheckRun("Checks", "completed", "success"));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().BeNull();
+		merged.Value!.PullRequest.Should().Be(own);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Merged });
+		await _pulls.Received(1).SquashMergeAsync(7, Head, Arg.Any<CancellationToken>());
+		await _pulls.ReceivedWithAnyArgs(1).SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task MergeAsync_WithOnlyAForksPullRequestOnAJobNamedBranch_FailsAndMergesNothing()
+	{
+		// Arrange
+		AtApprove();
+		Open(new PullRequest(8, "fix/42-x", Head, true, InThisRepository: false));
+		Checks(new CheckRun("Checks", "completed", "success"));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.NoPullRequest");
+		await _pulls.DidNotReceiveWithAnyArgs().MarkReadyAsync(default, TestContext.Current.CancellationToken);
+		await _pulls.DidNotReceiveWithAnyArgs().SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
 	}
 
 	[Theory]
@@ -286,7 +328,7 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		// Arrange
 		AtApprove();
-		Open(new PullRequest(7, "feature/42-add-search", Head, true));
+		Open(new PullRequest(7, "feature/42-add-search", Head, true, InThisRepository: true));
 		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok(runs));
 
@@ -308,14 +350,14 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		// Arrange
 		AtApprove();
-		Open(new PullRequest(7, "feature/42-add-search", Head, draft));
+		Open(new PullRequest(7, "feature/42-add-search", Head, draft, InThisRepository: true));
 		Checks(new CheckRun("Checks", "completed", "success"), new CheckRun("Lint", "completed", "skipped"));
 
 		// Act
 		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
 
 		// Assert
-		merged.Value!.PullRequest.Should().Be(new PullRequest(7, "feature/42-add-search", Head, draft));
+		merged.Value!.PullRequest.Should().Be(new PullRequest(7, "feature/42-add-search", Head, draft, InThisRepository: true));
 		await _pulls.Received(readyCalls).MarkReadyAsync(7, Arg.Any<CancellationToken>());
 		await _pulls.Received(1).SquashMergeAsync(7, Head, Arg.Any<CancellationToken>());
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new
@@ -330,7 +372,7 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		// Arrange
 		AtApprove();
-		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Open(new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true));
 		Checks(
 			new CheckRun("Checks", "completed", "success", 20, Ci, 2),
 			new CheckRun("Checks", "completed", "failure", 10, Ci, 1),
@@ -349,7 +391,7 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		// Arrange
 		AtApprove();
-		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Open(new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true));
 		Checks(
 			new CheckRun("Checks", "completed", "success", 10, Ci), new CheckRun("Checks", "completed", "failure", 20, Ci));
 
@@ -413,7 +455,7 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		// Arrange
 		AtApprove();
-		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Open(new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true));
 		Checks(runs);
 
 		// Act
@@ -429,7 +471,7 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		// Arrange
 		AtApprove();
-		Open(new PullRequest(7, "fix/42-sign-out", Head, false));
+		Open(new PullRequest(7, "fix/42-sign-out", Head, false, InThisRepository: true));
 		Checks(new CheckRun("Checks", "completed", "success"));
 		_pulls.SquashMergeAsync(7, Head, Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "Head branch was modified (HTTP 409)"));
@@ -593,7 +635,7 @@ public sealed class PipelineMergeTests : IDisposable
 
 	private void Green()
 	{
-		Open(new PullRequest(7, "feature/42-add-search", Head, false));
+		Open(new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true));
 		Checks(new CheckRun("Checks", "completed", "success"));
 	}
 

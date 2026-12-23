@@ -57,7 +57,7 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(stage);
-		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
 
 		// Act
 		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
@@ -84,14 +84,14 @@ public sealed class PipelineSyncTests : IDisposable
 		if (scenario == "finished")
 		{
 			Save(new Job(7, "Fix sign-out", JobStage.Build, 1, history));
-			Merged(new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+			Merged(new MergedPull(9, "feature/42-add-search", s_started.AddHours(1), InThisRepository: true));
 		}
 		else
 		{
 			Save(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
 			Merged(
-				new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
-				new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+				new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1), InThisRepository: true),
+				new MergedPull(9, "feature/42-add-search", s_started.AddHours(1), InThisRepository: true));
 			_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
 				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
 		}
@@ -127,8 +127,8 @@ public sealed class PipelineSyncTests : IDisposable
 		Save(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
 		Save(new Job(42, "Add User search", JobStage.Approve, 1, history));
 		Merged(
-			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
-			new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1), InThisRepository: true),
+			new MergedPull(9, "feature/42-add-search", s_started.AddHours(1), InThisRepository: true));
 		if (scenario != "finished")
 		{
 			_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
@@ -158,7 +158,7 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(JobStage.Approve);
-		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
 		_costs.WriteAsync(42, Arg.Any<CancellationToken>())
 			.Returns(_ =>
 			{
@@ -179,7 +179,7 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(JobStage.Approve);
-		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
 		_costs.WriteAsync(42, Arg.Any<CancellationToken>())
 			.Returns(Outcome<JobCost>.Fail("Cost.Unreadable", "transcript locked"));
 
@@ -198,7 +198,7 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(JobStage.Approve);
-		Merged(new MergedPull(7, "fix/420-other-job", s_started.AddHours(1)));
+		Merged(new MergedPull(7, "fix/420-other-job", s_started.AddHours(1), InThisRepository: true));
 
 		// Act
 		await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
@@ -215,7 +215,7 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(JobStage.Escalated);
-		Merged(new MergedPull(7, branch, s_started.AddHours(hoursAfterStart)));
+		Merged(new MergedPull(7, branch, s_started.AddHours(hoursAfterStart), InThisRepository: true));
 
 		// Act
 		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
@@ -231,14 +231,66 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(JobStage.Escalated);
-		Merged(new MergedPull(7, "fix/42-first-half", s_started.AddHours(1)));
-		Open(new PullRequest(8, "fix/42-second-half", "abc123", false));
+		Merged(new MergedPull(7, "fix/42-first-half", s_started.AddHours(1), InThisRepository: true));
+		Open(new PullRequest(8, "fix/42-second-half", "abc123", false, InThisRepository: true));
 
 		// Act
 		await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
 
 		// Assert
 		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Escalated);
+	}
+
+	// A fork's branch can carry the job's name, so its open pull request doesn't keep the job waiting.
+	[Fact]
+	public async Task SyncAsync_WithAForksPullRequestStillOpen_EndsTheJob()
+	{
+		// Arrange
+		At(JobStage.Approve);
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
+		Open(new PullRequest(8, "fix/42-x", "abc123", false, InThisRepository: false));
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		synced.Ended.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Job = new { Issue = 42 }, PullRequest = 7 });
+	}
+
+	// Nor does a fork's merged pull request end the job: a person merging it didn't merge the job's work.
+	[Fact]
+	public async Task SyncAsync_WithOnlyAForksPullRequestMerged_LeavesTheJobWaiting()
+	{
+		// Arrange
+		At(JobStage.Escalated);
+		Merged(new MergedPull(8, "fix/42-x", s_started.AddHours(1), InThisRepository: false));
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.Ended.Should().BeEmpty();
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Escalated);
+		_issues.ReceivedCalls().Should().BeEmpty();
+		await _costs.DidNotReceive().WriteAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task SyncAsync_WithAForksMergeListedFirst_EndsTheJobWithItsOwnPullRequest()
+	{
+		// Arrange
+		At(JobStage.Approve);
+		Merged(
+			new MergedPull(8, "fix/42-x", s_started.AddHours(1), InThisRepository: false),
+			new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.Ended.Should().ContainSingle().Which.PullRequest.Should().Be(7);
+		_jobs.For(42).ReadJob().Value!.History[^1].Note.Should().Be("PR #7 was merged outside job.cs");
 	}
 
 	[Fact]
@@ -274,7 +326,7 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(JobStage.Escalated);
-		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
 		_issues.RemoveLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
 
@@ -312,7 +364,7 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(stage);
-		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
 
 		// Act
 		await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
@@ -327,7 +379,7 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(JobStage.Approve);
-		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
 		string? saved = null;
 		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(_ =>
@@ -352,8 +404,8 @@ public sealed class PipelineSyncTests : IDisposable
 		Save(new Job(7, "Fix sign-out", JobStage.Escalated, 1, history));
 		Save(new Job(42, "Add User search", JobStage.Approve, 1, history));
 		Merged(
-			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
-			new MergedPull(9, "feature/42-add-search", s_started.AddHours(1)));
+			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1), InThisRepository: true),
+			new MergedPull(9, "feature/42-add-search", s_started.AddHours(1), InThisRepository: true));
 		_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
 
@@ -375,8 +427,8 @@ public sealed class PipelineSyncTests : IDisposable
 		Save(new Job(7, "Fix sign-out", JobStage.Approve, 1, history));
 		Save(new Job(42, "Sign out", JobStage.Approve, 1, history));
 		Merged(
-			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1)),
-			new MergedPull(9, "fix/42-sign-out", s_started.AddHours(1)));
+			new MergedPull(8, "fix/7-sign-out", s_started.AddHours(1), InThisRepository: true),
+			new MergedPull(9, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
 		_issues.CommentAsync(7, Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
 		_issues.CommentAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -402,7 +454,7 @@ public sealed class PipelineSyncTests : IDisposable
 	{
 		// Arrange
 		At(JobStage.Approve);
-		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1)));
+		Merged(new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true));
 		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
 		await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
