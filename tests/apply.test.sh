@@ -1833,11 +1833,13 @@ if [[ "$full" == true ]]; then
 			echo 0 || echo $?
 	}
 	code="$(cost_run)"
+	# shellcheck disable=SC2016 # a price, not a parameter
 	equals "cost.cs prices from factory/prices.json, not an older config section" \
 		'0 TOTAL 42 $4.0000 (1 agent runs)' "$code $(grep '^TOTAL' "$work/cost-out" || cat "$work/cost-err")"
 	rm "$costs/factory/prices.json"
 	code="$(cost_run)"
-	if [[ "$code" != 0 ]] && grep '^Config\.Missing: ' "$work/cost-err" | grep -qF "$costs/factory/prices.json" &&
+	if [[ "$code" != 0 ]] &&
+		grep -qxF "Config.Missing: There's no Workshop price list at $costs/factory/prices.json." "$work/cost-err" &&
 		! grep -q '^TOTAL' "$work/cost-out"; then
 		pass
 	else
