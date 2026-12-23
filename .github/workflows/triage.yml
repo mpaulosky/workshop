@@ -253,7 +253,7 @@ jobs:
           settings: '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}'
           claude_args: |
             --model claude-sonnet-5-6
-            --max-turns 20
+            --max-turns 30
             --permission-mode dontAsk
             --setting-sources user
             --strict-mcp-config

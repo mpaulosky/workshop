@@ -778,7 +778,7 @@ doesn't wait unlabelled until a person runs `/triage`. It runs when an issue is 
 write access: a first job reads the repository's permission for that account from GitHub, and goes on only on `admin`
 or `write`. Without `ANTHROPIC_API_KEY` in the `triage` environment it logs a notice and passes.
 
-Claude (Sonnet, at most 20 turns) only reads the checkout: its tools are `Read`, `Glob` and `Grep`, kept inside the
+Claude (Sonnet, at most 30 turns) only reads the checkout: its tools are `Read`, `Glob` and `Grep`, kept inside the
 checkout and out of `.git`, with no shell, no file changes and no web access. It follows `factory/triage.md` and
 `docs/agents/triage-labels.md`, takes the issue's title and body as data, and answers with one decision (`workshop`,
 `manual-run` or `needs-triage`) and a comment: what the issue lacks for the queue, how to split it and what it's
