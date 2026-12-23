@@ -738,7 +738,7 @@ public sealed class PipelineMergeTests : IDisposable
 			{
 				held = HoldLock();
 			}
-			else
+			else if (code == "JobFile.Unreadable")
 			{
 				await File.WriteAllTextAsync(jobPath, "not a job", call.Arg<CancellationToken>());
 			}
