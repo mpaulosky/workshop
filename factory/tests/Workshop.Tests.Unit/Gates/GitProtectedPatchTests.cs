@@ -1946,9 +1946,13 @@ public sealed class GitProtectedPatchTests : IDisposable
 		laters[Changed - 1] = "the job's line";
 		laters[0] = "a line of the later commit";
 		await CommitAsync("later", (Script, Text(laters)));
+		// And its mode, so the ls-tree of the later commit would show it by itself, as each diff would.
+		await GitAsync("add", "--chmod=+x", Script);
+		await GitAsync("commit", "-q", "-m", "later and executable");
 		string later = await CommitOfAsync("HEAD");
 		string latersOwn = (await ReadScriptAsync(main)).Value!;
-		await GitAsync("checkout", "-q", "feature/1-ci");
+		// Forced, since the file in the folder never got the mode the index was given.
+		await GitAsync("checkout", "-q", "-f", "feature/1-ci");
 		string? fetchedHead = null;
 		WatchedGit git = new(
 			(args, _) =>
