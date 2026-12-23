@@ -30,10 +30,17 @@ namespace Workshop.Dashboards;
 ///   The shown Stage's chips: <see cref="StageIndicators" /> at Intake, Spec, Build and Gate, and the steps of the
 ///   Approve stage (<see cref="ApproveIndicators" />) at Approve.
 /// </param>
+/// <param name="Question">
+///   The question the job waits on its person with, or <see langword="null" /> when it has none, its
+///   <c>question.json</c> isn't a valid question, or the job has finished.
+/// </param>
+/// <param name="AskedAt">When that question was asked, which orders the board's <c>Needs you</c> panel.</param>
 public sealed record DashboardJob(
 	Job Job,
 	JobCost? Cost,
 	IReadOnlyList<JobFile> Files,
 	IReadOnlyList<JobAnswer> Answers,
 	IReadOnlyList<string> Risks,
-	IReadOnlyList<JobIndicator> Indicators);
+	IReadOnlyList<JobIndicator> Indicators,
+	JobQuestion? Question = null,
+	DateTimeOffset? AskedAt = null);

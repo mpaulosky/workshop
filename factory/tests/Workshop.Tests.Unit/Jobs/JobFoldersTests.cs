@@ -930,4 +930,26 @@ public sealed class JobFoldersTests : IDisposable
 		Directory.CreateDirectory(Path.GetDirectoryName(path)!); // Every name is a file under the job's folder.
 		File.WriteAllText(path, text);
 	}
+
+	[Theory]
+	[InlineData("not json")]
+	[InlineData("null")]
+	[InlineData("""{ "question": "Merge?", "options": [], "suggested": 0, "why": "w" }""")]
+	[InlineData("""{ "question": "Merge?", "options": [ { "label": "a", "say": "a" }, null ], "suggested": 0 }""")]
+	[InlineData("""{ "question": "Merge?", "options": [ { "say": "a" }, { "label": "b" } ], "suggested": 0 }""")]
+	[InlineData("""{ "question": "Merge?", "options": [ { "say": "a" }, { "say": "b" } ], "suggested": 2 }""")]
+	[InlineData("""{ "question": "\ud800", "options": [ { "say": "a" } ], "suggested": 0 }""")]
+	public void ReadQuestion_FileThatIsntAValidQuestion_FailsWithUnreadable(string text)
+	{
+		// Arrange
+		WriteFile("question.json", text);
+
+		// Act
+		Outcome<JobQuestion> read = Folders.For(42).ReadQuestion();
+
+		// Assert
+		read.Value.Should().BeNull();
+		read.ErrorCode.Should().Be("JobFile.Unreadable");
+		read.Message.Should().StartWith($"{Path.Combine(JobsFolder, "42", "question.json")} can't be read: ");
+	}
 }

@@ -237,16 +237,31 @@ public sealed class DashboardCli(
 		using HttpListenerResponse response = context.Response;
 		response.Headers["Cache-Control"] = "no-store";
 		response.Headers[RepositoryHeader] = Uri.EscapeDataString(repository);
+
+		// The board only shows: whatever the address, nothing but a read is answered, so no request can change a job.
+		string method = context.Request.HttpMethod;
+		bool head = method == "HEAD";
+		if (!head && method != "GET")
+		{
+			response.Headers["Allow"] = "GET, HEAD";
+			await RespondAsync(
+				response, HttpStatusCode.MethodNotAllowed, "text/plain", "Method not allowed", head, cancellationToken)
+				.ConfigureAwait(false);
+			return;
+		}
+
 		if (context.Request.Url?.AbsolutePath == ViewingPath)
 		{
-			await RespondAsync(response, HttpStatusCode.OK, "text/plain", _tabs.TabOpen ? "yes" : "no", cancellationToken)
+			await RespondAsync(
+				response, HttpStatusCode.OK, "text/plain", _tabs.TabOpen ? "yes" : "no", head, cancellationToken)
 				.ConfigureAwait(false);
 			return;
 		}
 
 		if (context.Request.Url?.AbsolutePath != "/")
 		{
-			await RespondAsync(response, HttpStatusCode.NotFound, "text/plain", "Not found", cancellationToken).ConfigureAwait(false);
+			await RespondAsync(response, HttpStatusCode.NotFound, "text/plain", "Not found", head, cancellationToken)
+				.ConfigureAwait(false);
 			return;
 		}
 
@@ -266,13 +281,19 @@ public sealed class DashboardCli(
 		{
 			// A job file half-written by a running /workshop reads as broken for a moment; the page's next reload gets it.
 			await error.WriteLineAsync($"dashboard: {exception.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
-			await RespondAsync(response, HttpStatusCode.InternalServerError, "text/plain", exception.Message, cancellationToken)
+			await RespondAsync(
+				response, HttpStatusCode.InternalServerError, "text/plain", exception.Message, head, cancellationToken)
 				.ConfigureAwait(false);
 			return;
 		}
 
-		_tabs.PageLoaded();
-		await RespondAsync(response, HttpStatusCode.OK, "text/html", page, cancellationToken).ConfigureAwait(false);
+		// A HEAD shows the page to nobody, so it doesn't count as a tab that has it open.
+		if (!head)
+		{
+			_tabs.PageLoaded();
+		}
+
+		await RespondAsync(response, HttpStatusCode.OK, "text/html", page, head, cancellationToken).ConfigureAwait(false);
 	}
 
 	// Anything but a clear yes opens a tab, and only a board that names its repository counts as one: an older dashboard
@@ -302,12 +323,23 @@ public sealed class DashboardCli(
 		}
 	}
 
+	// A HEAD gets the status and the headers of the answer and no body.
 	private static async Task RespondAsync(
-		HttpListenerResponse response, HttpStatusCode status, string contentType, string body, CancellationToken cancellationToken)
+		HttpListenerResponse response,
+		HttpStatusCode status,
+		string contentType,
+		string body,
+		bool head,
+		CancellationToken cancellationToken)
 	{
 		byte[] bytes = Encoding.UTF8.GetBytes(body);
 		response.StatusCode = (int)status;
 		response.ContentType = $"{contentType}; charset=utf-8";
+		if (head)
+		{
+			return;
+		}
+
 		response.ContentLength64 = bytes.Length;
 		await response.OutputStream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
 	}

@@ -189,6 +189,80 @@ public sealed class DashboardCliTests : IDisposable
 	}
 
 	[Theory]
+	[InlineData("POST")]
+	[InlineData("PUT")]
+	[InlineData("DELETE")]
+	public async Task RunAsync_ServeAMethodThatIsntARead_IsRefusedAndChangesNothing(string method)
+	{
+		// Arrange
+		int port = FreePort();
+		JobFolder folder = new JobFolders(_root.Path).For(42);
+		folder.WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		folder.WriteQuestion(new JobQuestion("Merge it now?", [new QuestionOption("Go ahead", "go ahead")], 0, "Green."));
+		string[] files = [Path.Combine(folder.Path, "question.json"), Path.Combine(folder.Path, "job.json")];
+		byte[][] before = [.. files.Select(File.ReadAllBytes)];
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve", port.ToString(CultureInfo.InvariantCulture)], stop.Token);
+		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+		List<(string Path, HttpStatusCode Status, string Allow)> answers = [];
+
+		// Act
+		foreach (string path in new[] { "/", "/viewing", "/ask", "/jobs/42/question.json" })
+		{
+			using HttpRequestMessage request = new(new HttpMethod(method), new Uri(path, UriKind.Relative));
+			if (method != "DELETE")
+			{
+				request.Content = new StringContent("""{ "answer": "go ahead" }""");
+			}
+
+			using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+			answers.Add((path, response.StatusCode, string.Join(", ", response.Content.Headers.Allow)));
+		}
+
+		await stop.CancelAsync();
+		await serving;
+
+		// Assert
+		answers.Should().Equal(
+			("/", HttpStatusCode.MethodNotAllowed, "GET, HEAD"),
+			("/viewing", HttpStatusCode.MethodNotAllowed, "GET, HEAD"),
+			("/ask", HttpStatusCode.MethodNotAllowed, "GET, HEAD"),
+			("/jobs/42/question.json", HttpStatusCode.MethodNotAllowed, "GET, HEAD"));
+		files.Select(File.ReadAllBytes).Should().BeEquivalentTo(before, options => options.WithStrictOrdering());
+	}
+
+	[Fact]
+	public async Task RunAsync_ServeHead_IsAnsweredAndTheServerKeepsServing()
+	{
+		// Arrange
+		int port = FreePort();
+		new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Add User search"));
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve", port.ToString(CultureInfo.InvariantCulture)], stop.Token);
+		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+
+		// Act
+		using HttpRequestMessage request = new(HttpMethod.Head, new Uri("/", UriKind.Relative));
+		using HttpResponseMessage head = await client.SendAsync(request, TestContext.Current.CancellationToken);
+		using HttpResponseMessage get =
+			await client.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+		string page = await get.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+		await stop.CancelAsync();
+		int exitCode = await serving;
+
+		// Assert
+		head.StatusCode.Should().Be(HttpStatusCode.OK);
+		get.StatusCode.Should().Be(HttpStatusCode.OK);
+		page.Should().Contain("Add User search").And.EndWith("</html>\n");
+		exitCode.Should().Be(0);
+		_error.ToString().Should().BeEmpty();
+	}
+
+	[Theory]
 	[InlineData(null, 1)]
 	[InlineData("", 1)]
 	[InlineData("two", 1)]

@@ -25,7 +25,9 @@ namespace Workshop.Dashboards;
 ///   steps when it reached Approve; a rejected or delivered one none. A cost that can't be read shows at every Stage.
 ///   Given a <see cref="StallCheck" />, a job it says is stalled gets an amber <c>stalled?</c> chip after the shown
 ///   Stage's chips; it's asked about the job itself, not the Stage its card shows, and a <c>job.json</c> or
-///   worktree it can't read costs only that chip.
+///   worktree it can't read costs only that chip. A job that hasn't finished also gets the question it waits on its
+///   person with, and when it was asked, whatever its Stage; a <c>question.json</c> that isn't a valid question gives
+///   it none.
 /// </summary>
 public static class DashboardJobs
 {
@@ -154,14 +156,25 @@ public static class DashboardJobs
 			answers.RemoveAll(answer => answer is { Key: "approval", Verdict: "approve" });
 		}
 
-		return new DashboardJob(job, cost.Value, files, answers, approval.Value?.Risks ?? [], indicators);
+		// A finished job waits on nobody. A question.json that isn't a valid question, as agents can write the job's
+		// folder, costs only the question: the job still loads, without one.
+		JobQuestion? question = Finished(job) ? null : folder.ReadQuestion().Value;
+		DateTimeOffset? askedAt = question is null ? null : folder.QuestionWrittenAt();
+		return new DashboardJob(
+			job, cost.Value, files, answers, approval.Value?.Risks ?? [], indicators, askedAt is null ? null : question,
+			askedAt);
+	}
+
+	private static bool Finished(Job job)
+	{
+		return job.Stage is JobStage.Merged or JobStage.Rejected or JobStage.Delivered;
 	}
 
 	// Asked about the job itself, not the Stage its card shows. A job.json or worktree the check can't read, as when a
 	// folder is deleted while the check walks it, costs only the chip, so the board still loads.
 	private static bool Stalled(Job job, StallCheck? stalls)
 	{
-		if (stalls is null || job.Stage is JobStage.Merged or JobStage.Rejected or JobStage.Delivered)
+		if (stalls is null || Finished(job))
 		{
 			return false;
 		}
