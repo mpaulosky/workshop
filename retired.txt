@@ -2,3 +2,4 @@
 # longer names them. Lines starting with # and blank lines are skipped.
 
 factory/ADOPTING.md
+.claude/agents/workshop-job.md
