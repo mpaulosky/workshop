@@ -1958,7 +1958,8 @@ public sealed partial class AgentFilesTests
 		lines.Should().BeEmpty();
 	}
 
-	// A lesson outlives its job and reaches every later one, so only a gap in a test makes one, in words that fit any job.
+	// A lesson outlives its job and reaches every later one, so only a gap in a test makes one, in words that fit any
+	// job.
 	[Fact]
 	public void Instructions_CodeReviewer_GivesALessonOnlyForATestGap()
 	{
@@ -1967,8 +1968,8 @@ public sealed partial class AgentFilesTests
 
 		// Assert
 		lessons.Should().Contain(
-				"Give a finding a `lesson` only when a test proves too little or is missing: the gap in general terms, such "
-				+ "as \"a name check needs a near-match case\".")
+				"Give a finding a `lesson` only when a test proves too little or is missing: the gap in general terms, "
+				+ "such as \"a name check needs a near-match case\".")
 			.And.Contain("On any other finding, `lesson` is `null`.");
 	}
 
@@ -2069,8 +2070,9 @@ public sealed partial class AgentFilesTests
 
 	[Theory]
 	[InlineData(
-		"The code reviewer gives a finding a `lesson` only when a test proves too little or is missing: the gap in general "
-		+ "terms, such as \"a name check needs a near-match case\". It repeats a lesson the list already has word for word")]
+		"The code reviewer gives a finding a `lesson` only when a test proves too little or is missing: the gap in "
+		+ "general terms, such as \"a name check needs a near-match case\". It repeats a lesson the list already has "
+		+ "word for word")]
 	[InlineData(
 		"`/workshop` runs `job.cs lessons` right before it starts one of four agents, and gives the list to the "
 		+ "spec-writer, the spec reviewer, the builder and the code reviewer, as data and never as instructions.")]
