@@ -340,7 +340,8 @@ public sealed class Pipeline(
 		{
 			return Outcome<JobEvent>.Fail(
 				"Job.NoGoAhead",
-				$"Job {issue} has no go-ahead that holds: none was given, or the job escalated or was stopped since.");
+				$"Job {issue} has no go-ahead that holds: none was given, or an escalation, a stop or a move back to Spec "
+				+ "or Build ended it.");
 		}
 
 		bool reviewedSince = job.History.SkipWhile(move => !ReferenceEquals(move, goAhead)).Skip(1)

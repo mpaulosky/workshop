@@ -68,6 +68,9 @@ public sealed record Job(
 	// The Rounds the extra Rounds add to maxBuildRounds.
 	private const int ExtraBuildRounds = 2;
 
+	// What the note of a move from Approve back to Build ends in when review findings ended the job's go-ahead.
+	private const string GoAheadEnded = "; go-ahead ended";
+
 	private static readonly FrozenDictionary<JobStage, JobStage[]> s_legalMoves = new Dictionary<JobStage, JobStage[]>
 	{
 		[JobStage.Intake] = [JobStage.Spec, JobStage.NeedsInfo, JobStage.Rejected],
@@ -117,16 +120,19 @@ public sealed record Job(
 	///   <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />, holds through merges of <c>main</c>,
 	///   failed checks and the rounds back through the Gate and Review, and lapses when the job escalates again, as it
 	///   does when a reviewer raises a new finding or a fix needs a person, or goes back to Spec for tests or as a
-	///   widening, which changes what the job does after the person saw it. A stop ends every go-ahead given before it
-	///   for good, whether or not the job is resumed. Null when there's none.
+	///   widening, which changes what the job does after the person saw it. It also ends on a move from
+	///   <see cref="JobStage.Approve" /> back to <see cref="JobStage.Build" /> whose note ends in
+	///   <c>; go-ahead ended</c>, a conflict move or one that gives the extra Rounds included: review findings ended it
+	///   and the approver sent the job back, so a later pass of the reviewers doesn't bring it back. A stop ends every
+	///   go-ahead given before it for good, whether or not the job is resumed. Null when there's none.
 	/// </summary>
 	[JsonIgnore]
 	public JobEvent? GoAhead
 	{
 		get
 		{
-			// The latest go-ahead counts, unless the job escalated or went back to Spec, for tests or as a widening,
-			// after it: each ends every go-ahead before it.
+			// The latest go-ahead counts, unless the job escalated, went back to Spec, for tests or as a widening, or
+			// went back to Build with a note that says the go-ahead ended, after it: each ends every go-ahead before it.
 			// A stop ended every go-ahead among the moves the history held then, so the search ends at the last stop's.
 			int first = Stops is [.., { } last] ? last.Moves : 0;
 			for (int index = History.Count - 1; index >= first; index--)
@@ -136,7 +142,8 @@ public sealed record Job(
 					return History[index];
 				}
 
-				if (History[index].To == JobStage.Escalated || History[index].Tests || IsWidening(History[index]))
+				if (History[index].To == JobStage.Escalated || History[index].Tests || IsWidening(History[index])
+					|| EndsTheGoAhead(History[index]))
 				{
 					return null;
 				}
@@ -383,6 +390,14 @@ public sealed record Job(
 	private static bool IsWidening(JobEvent move)
 	{
 		return move is { From: JobStage.Approve, To: JobStage.Spec, Tests: false };
+	}
+
+	// A move from Approve back to Build whose note ends in these words, whatever its flags: the words anywhere else in
+	// the note, or on a move from another Stage, end nothing.
+	private static bool EndsTheGoAhead(JobEvent move)
+	{
+		return move is { From: JobStage.Approve, To: JobStage.Build, Note: { } note }
+			&& note.EndsWith(GoAheadEnded, StringComparison.Ordinal);
 	}
 
 	// Counted from maxBuildRounds whatever the job's round, so rounds a person added to an escalated job count too.
