@@ -612,6 +612,86 @@ public sealed class AgentAnswerTests
 			"There's no role called 'builder': intake, spec-review, approver, code, security, ux, ui.");
 	}
 
+	[Theory]
+	[InlineData("warning", "", 160)]
+	[InlineData("warning", "  ", 160)]
+	[InlineData("advisory", "", 20)]
+	public void Read_FindingWithAValidLesson_GivesItTrimmed(string severity, string ends, int length)
+	{
+		// Arrange
+		string lesson = new('x', length);
+		string json = SecondFinding(
+			severity, $"\"specForbidsFix\": false, \"needsSpec\": false, \"lesson\": \"{ends}{lesson}{ends}\"");
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", 3);
+
+		// Assert
+		read.Value!.Lessons.Should().Equal(lesson);
+	}
+
+	// Each lesson is JSON as the answer writes it: 161 characters, and then what no line of plain text holds, U+E0041
+	// (a tag character) as its two halves among it.
+	[Theory]
+	[InlineData(
+		"\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+		+ "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"")]
+	[InlineData("""  "Assert the\nexact value"  """)]
+	[InlineData("""  "Assert the exact value\n"  """)]
+	[InlineData("""  "Assert the\texact value"  """)]
+	[InlineData("""  "Assert the\u2028exact value"  """)]
+	[InlineData("""  "Assert the\u2029exact value"  """)]
+	[InlineData("""  "Assert the\u202eexact value"  """)]
+	[InlineData("""  "Assert the\u200bexact value"  """)]
+	[InlineData("""  "Assert the\udb40\udc41exact value"  """)]
+	[InlineData("""  "Assert <the exact value"  """)]
+	[InlineData("""  "Assert the> exact value"  """)]
+	[InlineData("""  "   "  """)]
+	[InlineData("7")]
+	[InlineData("""["Assert the exact value"]""")]
+	[InlineData("""{ "text": "Assert the exact value" }""")]
+	[InlineData("true")]
+	[InlineData("null")]
+	[InlineData("""  "\ud800"  """)]
+	public void Read_FindingWithAnInvalidLesson_LeavesOnlyItOut(string lesson)
+	{
+		// Arrange
+		string json = $$"""
+			{ "issue": 42, "reviewer": "code", "verdict": "pass",
+			  "findings": [
+			    { "severity": "advisory", "problem": "x", "lesson": {{lesson}} },
+			    { "severity": "advisory", "problem": "y", "lesson": "Cover the empty list" } ] }
+			""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", 3);
+
+		// Assert
+		read.ErrorCode.Should().BeNull();
+		read.Value!.Lessons.Should().Equal("Cover the empty list");
+		read.Value.Json.Should().Be(json);
+	}
+
+	[Theory]
+	[InlineData("security")]
+	[InlineData("ux")]
+	[InlineData("ui")]
+	public void Read_AnotherReviewersLesson_IsIgnored(string reviewer)
+	{
+		// Arrange
+		string json = $$"""
+			{ "issue": 42, "reviewer": "{{reviewer}}", "verdict": "pass",
+			  "findings": [ { "severity": "advisory", "problem": "x", "lesson": "Assert the exact value" } ] }
+			""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, reviewer, 3);
+
+		// Assert
+		read.ErrorCode.Should().BeNull();
+		read.Value!.Lessons.Should().BeEmpty();
+	}
+
 	// A review whose first finding is valid and whose second has the severity and the fields a case gives.
 	private static string SecondFinding(string severity, string fields)
 	{

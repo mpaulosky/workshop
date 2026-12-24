@@ -62,6 +62,8 @@ public sealed class JobCli(
 		       job pr <issue> --title <title> --body-file <file>
 		       job answer <issue> <role>    (the answer on stdin; role: intake, spec-review, approver, code,
 		                                    security, ux, ui)
+		       job lessons
+		       job lessons --remove <text>
 		       job research <issue>    (the questions on stdin)
 		       job ask <issue>    (the question on stdin)
 		       job turn take <issue>
@@ -165,10 +167,12 @@ public sealed class JobCli(
 			["merge", string issue, "--head", string head] when TryParseIssue(issue, out int number) && Job.IsCommit(head) =>
 				PrintMerge(await pipeline.MergeAsync(number, head, cancellationToken).ConfigureAwait(false)),
 			["answer", string issue, string role] when TryParseIssue(issue, out int number) =>
+				await AnswerAsync(number, role, cancellationToken).ConfigureAwait(false),
+			["lessons"] => Print(pipeline.ListLessons(), LessonLines),
+			["lessons", "--remove", string text] =>
 				Print(
-					pipeline.SaveAnswer(
-						number, role, await (input ?? Console.In).ReadToEndAsync(cancellationToken).ConfigureAwait(false)),
-					file => $"SAVED {file}"),
+					await pipeline.RemoveLessonAsync(text, cancellationToken).ConfigureAwait(false),
+					removed => $"REMOVED {removed}"),
 			["research", string issue] when TryParseIssue(issue, out int number) =>
 				Print(
 					pipeline.SaveResearch(
@@ -225,6 +229,15 @@ public sealed class JobCli(
 			_ => null);
 	}
 
+	private async Task<int> AnswerAsync(int issue, string role, CancellationToken cancellationToken)
+	{
+		string answer = await (input ?? Console.In).ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+		Outcome<string> saved =
+			await pipeline.SaveAnswerAsync(issue, role, answer, cancellationToken).ConfigureAwait(false);
+		PrintLessonsWarning();
+		return Print(saved, file => $"SAVED {file}");
+	}
+
 	private async Task<int> OpenPullRequestAsync(
 		int issue, string title, string bodyFile, CancellationToken cancellationToken)
 	{
@@ -255,6 +268,12 @@ public sealed class JobCli(
 			return string.Create(
 				CultureInfo.InvariantCulture, $"{job.Issue}\t{stage}\t{job.Round}\t{job.Track}\t{job.Title}");
 		}));
+	}
+
+	private static string? LessonLines(IReadOnlyList<TestLesson> lessons)
+	{
+		return Lines(lessons.Select(lesson =>
+			string.Create(CultureInfo.InvariantCulture, $"{lesson.Jobs.Count}\t{lesson.Text}"))) ?? "No test lessons.";
 	}
 
 	private static string? QueueLines(IReadOnlyList<QueueEntry> queue)
@@ -366,6 +385,16 @@ public sealed class JobCli(
 	private void PrintCommentWarning()
 	{
 		if (pipeline.CommentWarning is string warning)
+		{
+			error.WriteLine(warning);
+		}
+	}
+
+	// A review whose test lessons couldn't be saved is saved all the same, so that's a warning, and the exit code
+	// doesn't change.
+	private void PrintLessonsWarning()
+	{
+		if (pipeline.LessonsWarning is string warning)
 		{
 			error.WriteLine(warning);
 		}

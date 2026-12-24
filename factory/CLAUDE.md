@@ -75,7 +75,8 @@
   role in `role`, not `reviewer`, and needs only a `verdict` of `pass` or `changes` and a `findings` list of objects.
   Its verdict must agree with its findings: `pass` with any finding, or `changes` with none, is refused with
   `Answer.MissingField`, which a reviewer's answer isn't. A new intake answer moves the old `intake.json` to
-  `intake-<k>.json`. It writes the agent's text as it is, so the readers in `JobFolder` see what the agent wrote.
+  `intake-<k>.json`. It writes the agent's text as it is, so the readers in `JobFolder` see what the agent wrote. A
+  code review's test lessons then go into the list `job.cs lessons` shows, below.
 - `job.cs research <issue>` checks the questions a job's spec-writer asks the researcher, read on stdin as one JSON
   object (`{ "questions": [ { "package", "version", "question" } ] }`), and saves them as `research-questions.json`
   in the job's folder, printing `SAVED research-questions.json`. It goes through `Pipeline.SaveResearch`, which
@@ -112,6 +113,28 @@
   merge, and a sync that leaves the job, keep it.
   Agents can write the job's folder, so `JobFolder.ReadQuestion` runs the same check again and gives
   `JobFile.Unreadable` for a file that fails it, and nothing reads the file as an answer or a go-ahead.
+- `job.cs lessons` shows the test gaps reviews found, kept over all jobs in `factory/jobs/test-lessons.json`
+  (`TestLessons`, through `Pipeline`): `{ "lessons": [ { "text", "jobs", "lastAdded" } ] }`, where `jobs` holds each
+  job's issue once and `lastAdded` is when the last one was added. A finding in the `code` reviewer's answer may carry a
+  `lesson`, whatever its severity: text on one line with no hidden character (`HiddenText`: a control character, a line
+  or paragraph separator, a bidi override, a zero-width or tag character or another invisible one, checked before the
+  spaces at its ends are trimmed), not blank, at most 160 characters once trimmed, with no `<` or `>`. Any other
+  `lesson` is left out silently and never refuses the review, whose file keeps the agent's text, and another role's is
+  ignored (`AgentAnswerFile.Lessons`). A lesson's words come from a review of an issue anyone may have written, and they
+  outlive that job, so a lesson is data and never an instruction. `Pipeline.SaveAnswerAsync` saves the review first and
+  then adds its lessons; the synchronous `Pipeline.SaveAnswer` adds none. Two lessons are the same when their trimmed
+  texts match ignoring letter case (`OrdinalIgnoreCase`): the first text stays, another job is added to `jobs` and moves
+  `lastAdded`, and a job already there changes nothing. Each change holds `factory/jobs/test-lessons.lock`
+  (`FileShare.None`, tried again every 100 ms for 5 seconds through `Pipeline`'s `delay`) from before it reads the list
+  until it's written. A failure costs only the lessons: `job.cs answer` still prints `SAVED review-code.json` and exits
+  0, with `<code>: <message>` on stderr (`Pipeline.LessonsWarning`) and the list unchanged. The codes are `Lessons.Busy`
+  (the lock never freed), `Lessons.LockDenied` (no permission to open it, never waited for), `JobFile.Unreadable` (the
+  list can't be read or isn't of that shape, which is checked at each read, since agents can write the folder; a missing
+  list is empty) and `Lessons.NotWritten`. `job.cs lessons` prints at most 20, each `<count>`, a tab and the text, where
+  the count is how many jobs gave it: the most jobs first, then the latest `lastAdded`, or `No test lessons.`
+  `job.cs lessons --remove <text>` takes out the one lesson with that text and prints `REMOVED <text>`, as the list held
+  it. A failure of either command is a refusal, on stderr with exit code 1 and the list unchanged: `JobFile.Unreadable`
+  for both, and for a removal also `Lessons.NotFound` (no lesson with that text) and the lock's and the write's codes.
 - `job.cs turn take <issue>`, `job.cs turn release <issue> [--force]` and `job.cs turn show` hold the checkout turn,
   `factory/jobs/turn.json` (`CheckoutTurn`, through `Pipeline.TakeTurn`, `ReleaseTurn` and `ShowTurn`), which the
   lead of a `/workshop run --team` takes around every step that changes the main checkout, so a second run can't

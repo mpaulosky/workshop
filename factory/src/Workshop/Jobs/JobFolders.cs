@@ -44,6 +44,16 @@ public sealed class JobFolders(string repositoryRoot)
 	public string TurnPath => Path.Combine(Root, "turn.json");
 
 	/// <summary>
+	///   Gets the path of the list of test lessons, which every job adds to: <c>test-lessons.json</c>.
+	/// </summary>
+	public string TestLessonsPath => Path.Combine(Root, "test-lessons.json");
+
+	/// <summary>
+	///   Gets the path of the lock each change of the test lessons holds, <c>test-lessons.lock</c>.
+	/// </summary>
+	public string TestLessonsLockPath => Path.Combine(Root, "test-lessons.lock");
+
+	/// <summary>
 	///   Gets the path of the board <c>dashboard.cs</c> writes.
 	/// </summary>
 	public string DashboardPath => Path.Combine(Root, "dashboard.html");

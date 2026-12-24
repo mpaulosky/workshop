@@ -93,7 +93,8 @@ public sealed record SyncResult(IReadOnlyList<EndedJob> Ended, string? ErrorCode
 /// <param name="costs">Writes a job's <c>cost.json</c> once it's merged; with none, nothing is priced.</param>
 /// <param name="branches">Reads the branch a job's worktree is on; with none, no pull request is opened.</param>
 /// <param name="delay">
-///   Waits before a retry of a call GitHub answered 5xx, and before another try for a job's lock that's busy;
+///   Waits before a retry of a call GitHub answered 5xx, and before another try for a job's lock, or the test lessons'
+///   lock, that's busy;
 ///   <see cref="Task.Delay(TimeSpan, CancellationToken)" /> when none is given.
 /// </param>
 /// <param name="origin">
@@ -137,6 +138,12 @@ public sealed class Pipeline(
 	///   "blocked by" links to the issue replacing it, which leaves the issue open.
 	/// </summary>
 	public string? CommentWarning { get; private set; }
+
+	/// <summary>
+	///   Gets why the last <see cref="SaveAnswerAsync" /> saved its review but not the review's test lessons, as
+	///   <c>&lt;code&gt;: &lt;message&gt;</c>, or <see langword="null" /> when it saved them or had none to save.
+	/// </summary>
+	public string? LessonsWarning { get; private set; }
 
 	/// <summary>
 	///   Starts a job for an issue at Intake and adds the in-progress label to the issue, leaving its other labels: a
@@ -226,7 +233,8 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
-	///   Saves an agent's answer to its job's files, once <see cref="AgentAnswer.Read" /> finds it whole.
+	///   Saves an agent's answer to its job's files, once <see cref="AgentAnswer.Read" /> finds it whole. It leaves a
+	///   code review's test lessons out of the list: <see cref="SaveAnswerAsync" /> adds them.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="role"><c>intake</c>, <c>approver</c>, or a reviewer's name.</param>
@@ -234,21 +242,56 @@ public sealed class Pipeline(
 	/// <returns>The saved file's name, or the read job's or the answer's failure, with nothing written.</returns>
 	public Outcome<string> SaveAnswer(int issue, string role, string answer)
 	{
-		JobFolder folder = folders.For(issue);
-		Outcome<Job> job = folder.ReadJob();
-		if (job.Value is null)
+		return SavedName(WriteAnswer(issue, role, answer));
+	}
+
+	/// <summary>
+	///   Saves an agent's answer as <see cref="SaveAnswer" /> does, and then adds a code review's test lessons to the
+	///   list every job shares. Whatever goes wrong with the lessons, the review stays saved, with
+	///   <see cref="LessonsWarning" /> set.
+	/// </summary>
+	/// <param name="issue">The job's issue.</param>
+	/// <param name="role"><c>intake</c>, <c>approver</c>, or a reviewer's name.</param>
+	/// <param name="answer">The agent's whole answer.</param>
+	/// <param name="cancellationToken">Cancels the wait for the list's lock.</param>
+	/// <returns>The saved file's name, or the read job's or the answer's failure, with nothing written.</returns>
+	public async Task<Outcome<string>> SaveAnswerAsync(
+		int issue, string role, string answer, CancellationToken cancellationToken)
+	{
+		LessonsWarning = null;
+		Outcome<AgentAnswerFile> written = WriteAnswer(issue, role, answer);
+		if (written.Value is AgentAnswerFile { Lessons.Count: > 0 } file)
 		{
-			return Outcome<string>.Fail(job.ErrorCode!, job.Message!); // A failed outcome always has both.
+			Outcome<IReadOnlyList<TestLesson>> added =
+				await Lessons().AddAsync(issue, file.Lessons, cancellationToken).ConfigureAwait(false);
+			LessonsWarning = added.ErrorCode is string code ? $"{code}: {added.Message}" : null;
 		}
 
-		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, issue, role, job.Value.Round);
-		if (read.Value is not AgentAnswerFile file)
-		{
-			return Outcome<string>.Fail(read.ErrorCode!, read.Message!);
-		}
+		return SavedName(written);
+	}
 
-		folder.WriteAnswer(file);
-		return Outcome<string>.Ok(file.FileName);
+	/// <summary>
+	///   Reads the test lessons to show: at most 20, those from the most jobs first, then the most recently added.
+	/// </summary>
+	/// <returns>The lessons, none when there's no list yet, or <c>JobFile.Unreadable</c>.</returns>
+	public Outcome<IReadOnlyList<TestLesson>> ListLessons()
+	{
+		return Lessons().ReadTop();
+	}
+
+	/// <summary>
+	///   Takes one test lesson out of the list.
+	/// </summary>
+	/// <param name="text">The lesson's text; letter case and spaces at the ends don't matter.</param>
+	/// <param name="cancellationToken">Cancels the wait for the list's lock.</param>
+	/// <returns>
+	///   The lesson's text as the list held it, or <c>Lessons.NotFound</c>, <c>Lessons.Busy</c>,
+	///   <c>Lessons.LockDenied</c>, <c>JobFile.Unreadable</c> or <c>Lessons.NotWritten</c>, with the list unchanged.
+	/// </returns>
+	public Task<Outcome<string>> RemoveLessonAsync(string text, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(text);
+		return Lessons().RemoveAsync(text, cancellationToken);
 	}
 
 	/// <summary>
@@ -1611,6 +1654,36 @@ public sealed class Pipeline(
 		{
 			return 0;
 		}
+	}
+
+	private Outcome<AgentAnswerFile> WriteAnswer(int issue, string role, string answer)
+	{
+		JobFolder folder = folders.For(issue);
+		Outcome<Job> job = folder.ReadJob();
+		if (job.Value is null)
+		{
+			return Outcome<AgentAnswerFile>.Fail(job.ErrorCode!, job.Message!); // A failed outcome always has both.
+		}
+
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(answer, issue, role, job.Value.Round);
+		if (read.Value is AgentAnswerFile file)
+		{
+			folder.WriteAnswer(file);
+		}
+
+		return read;
+	}
+
+	private static Outcome<string> SavedName(Outcome<AgentAnswerFile> written)
+	{
+		return written.Value is AgentAnswerFile file
+			? Outcome<string>.Ok(file.FileName)
+			: Outcome<string>.Fail(written.ErrorCode!, written.Message!); // A failed outcome always has both.
+	}
+
+	private TestLessons Lessons()
+	{
+		return new TestLessons(folders, time, delay ?? Task.Delay);
 	}
 
 	private void Save(Job job)
