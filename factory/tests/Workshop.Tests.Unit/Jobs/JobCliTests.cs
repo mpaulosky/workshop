@@ -123,6 +123,21 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_BadArguments_UsageListsTheWideningAndTheExtraRounds()
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync(["move", "42", "build", "--widen"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_error.ToString().Should().Contain("job move <issue> spec --widen [--note <text>]")
+			.And.Contain("job move <issue> build --extra-rounds [--note <text>]")
+			.And.Contain("job move <issue> spec --widen --extra-rounds [--note <text>]");
+	}
+
+	[Fact]
 	public async Task RunAsync_New_SavesTheJobAndPrintsNothing()
 	{
 		// Arrange

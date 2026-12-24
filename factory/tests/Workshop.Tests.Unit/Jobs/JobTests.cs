@@ -1004,6 +1004,10 @@ public class JobTests
 		outcome.ErrorCode.Should().Be(expectedError);
 		(outcome.Value?.Stage).Should().Be(expectedStage);
 		(outcome.Value?.Round).Should().Be(expectedRound);
+
+		// A plain widening neither gives the extra Rounds nor forgets the ones the job has
+		int? expectedExtraRounds = expectedError is null && extraRoundsGiven ? 0 : null;
+		(outcome.Value?.ExtraRounds).Should().Be(expectedExtraRounds);
 	}
 
 	[Fact]
@@ -1011,12 +1015,13 @@ public class JobTests
 	{
 		// Arrange
 		JobEvent sentBack = new(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		JobEvent sentBackByTheApprover = new(JobStage.Approve, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
 		JobEvent widening = new(JobStage.Approve, JobStage.Spec, FixedTime.Noon, "approver: a case");
 		Job neverWidened = Job.Start(42, "Add User search") with
 		{
 			Stage = JobStage.Approve,
 			Round = 2,
-			History = [sentBack, sentBack, sentBack],
+			History = [sentBack, sentBack, sentBackByTheApprover],
 		};
 		Job widenedOnce = Job.Start(42, "Add User search") with
 		{
@@ -1046,6 +1051,7 @@ public class JobTests
 	[InlineData(JobStage.Intake, JobStage.Spec, 1, true, false, false, false)]
 	[InlineData(JobStage.Approve, JobStage.Build, 1, true, false, false, false)]
 	[InlineData(JobStage.Approve, JobStage.Escalated, 1, true, false, false, false)]
+	[InlineData(JobStage.Approve, JobStage.Build, 3, true, true, false, false)]
 	[InlineData(JobStage.Gate, JobStage.Build, 1, false, true, false, false)]
 	[InlineData(JobStage.Escalated, JobStage.Build, 1, false, true, false, false)]
 	[InlineData(JobStage.Spec, JobStage.Build, 1, false, true, false, false)]
@@ -1090,6 +1096,52 @@ public class JobTests
 		// Assert
 		widened.ErrorCode.Should().Be("Job.IllegalMove");
 		withExtraRounds.ErrorCode.Should().Be("Job.IllegalMove");
+	}
+
+	// Each move is legal without the go-ahead, so only the mix refuses it.
+	[Theory]
+	[InlineData(JobStage.Approve, JobStage.Spec, 2, true, false)]
+	[InlineData(JobStage.Approve, JobStage.Build, 3, false, true)]
+	[InlineData(JobStage.Review, JobStage.Build, 3, false, true)]
+	[InlineData(JobStage.Approve, JobStage.Spec, 3, true, true)]
+	public void MoveTo_WideningOrExtraRoundsThatIsLegalAlone_IsRefusedWithAGoAhead(
+		JobStage from, JobStage to, int round, bool widen, bool extraRounds)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = round };
+
+		// Act
+		Outcome<Job> alone = job.MoveTo(to, MaxRounds, FixedTime.Noon, "why", widen: widen, extraRounds: extraRounds);
+		Outcome<Job> mixed = job.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", goAhead: GoAheadHead, widen: widen, extraRounds: extraRounds);
+
+		// Assert
+		alone.ErrorCode.Should().BeNull();
+		mixed.ErrorCode.Should().Be("Job.IllegalMove");
+		mixed.Value.Should().BeNull();
+	}
+
+	// A stopped job may still escalate, but not with either flag: the plain move is the one that's left.
+	[Theory]
+	[InlineData(JobStage.Approve, true, false)]
+	[InlineData(JobStage.Approve, false, true)]
+	[InlineData(JobStage.Review, false, true)]
+	public void MoveTo_EscalatedWithAWideningOrExtraRoundsWhileStopped_IsRefused(
+		JobStage from, bool widen, bool extraRounds)
+	{
+		// Arrange
+		Job running = Job.Start(42, "Add User search") with { Stage = from, Round = 3 };
+		Job stopped = running.Stop(FixedTime.Noon, "hold on").Value!;
+
+		// Act
+		Outcome<Job> plain = stopped.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "why");
+		Outcome<Job> flagged = stopped.MoveTo(
+			JobStage.Escalated, MaxRounds, FixedTime.Noon, "why", widen: widen, extraRounds: extraRounds);
+
+		// Assert
+		plain.ErrorCode.Should().BeNull();
+		flagged.ErrorCode.Should().Be("Job.Stopped");
+		flagged.Value.Should().BeNull();
 	}
 
 	[Theory]
@@ -1162,10 +1214,28 @@ public class JobTests
 		atApprove.GoAhead.Should().BeNull();
 	}
 
+	// The words end a go-ahead only on a move to Build: a merge's note that ends in them leaves it as it was.
+	[Fact]
+	public void GoAhead_AfterAMoveFromApproveToMergedWhoseNoteSaysItEnded_StillHolds()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		JobEvent given = job.History[^1];
+
+		// Act
+		job = job.MoveTo(JobStage.Merged, MaxRounds, FixedTime.Noon, "merged; go-ahead ended").Value!;
+
+		// Assert
+		job.History[^1].Should().BeEquivalentTo(new { From = JobStage.Approve, To = JobStage.Merged });
+		job.GoAhead.Should().Be(given);
+	}
+
 	// Only a move from Approve to Build whose note ends in the words ends a go-ahead this way.
 	[Theory]
 	[InlineData(JobStage.Approve, "merge gate failed: Gate.ChecksFailed")]
 	[InlineData(JobStage.Approve, "approver: changes; go-ahead ended by nobody")]
+	[InlineData(JobStage.Approve, "approver: changes; Go-Ahead Ended")]
 	[InlineData(JobStage.Gate, "gate failed; go-ahead ended")]
 	public void GoAhead_AfterAMoveBackToBuildThatDoesntSayItEnded_StillHolds(JobStage from, string note)
 	{
