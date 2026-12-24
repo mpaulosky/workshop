@@ -630,7 +630,8 @@ public sealed class AgentAnswerTests
 		read.Value!.Lessons.Should().Equal(lesson);
 	}
 
-	// Each lesson is JSON as the answer writes it: 161 characters, and then what no line of plain text holds.
+	// Each lesson is JSON as the answer writes it: 161 characters, and then what no line of plain text holds, U+E0041
+	// (a tag character) as its two halves among it.
 	[Theory]
 	[InlineData(
 		"\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
@@ -640,6 +641,9 @@ public sealed class AgentAnswerTests
 	[InlineData("""  "Assert the\texact value"  """)]
 	[InlineData("""  "Assert the\u2028exact value"  """)]
 	[InlineData("""  "Assert the\u2029exact value"  """)]
+	[InlineData("""  "Assert the\u202eexact value"  """)]
+	[InlineData("""  "Assert the\u200bexact value"  """)]
+	[InlineData("""  "Assert the\udb40\udc41exact value"  """)]
 	[InlineData("""  "Assert <the exact value"  """)]
 	[InlineData("""  "Assert the> exact value"  """)]
 	[InlineData("""  "   "  """)]

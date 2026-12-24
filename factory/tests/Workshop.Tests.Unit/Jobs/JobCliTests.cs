@@ -1479,8 +1479,8 @@ public sealed class JobCliTests : IDisposable
 			.Should().Equal(saved);
 	}
 
-	// Lesson 01 is first and Lesson 21 last: each seven share a count, later dates go with lower counts, and the file
-	// holds them in another order, Lesson 21 at its start.
+	// Each seven places share a count, and later dates and higher job numbers go with lower counts. The names follow
+	// neither the places nor the counts, and the file starts with the lesson left out, Lesson 01.
 	[Fact]
 	public async Task RunAsync_Lessons_PrintsTheTopTwentyByJobsThenMostRecent()
 	{
@@ -1488,9 +1488,10 @@ public sealed class JobCliTests : IDisposable
 		IEnumerable<string> entries = Enumerable.Range(1, 21).OrderBy(place => place * 8 % 21).Select(place =>
 		{
 			int group = (place - 1) / 7;
-			string jobs = string.Join(", ", Enumerable.Range(1, 3 - group));
+			int name = (place * 5 % 21) + 1;
+			string jobs = string.Join(", ", Enumerable.Range(1, 3 - group).Select(job => (40 * group) + name + job));
 			DateTimeOffset lastAdded = FixedTime.Noon.AddDays(group).AddHours(-place);
-			return $$"""{ "text": "Lesson {{place:00}}", "jobs": [{{jobs}}], "lastAdded": "{{lastAdded:O}}" }""";
+			return $$"""{ "text": "Lesson {{name:00}}", "jobs": [{{jobs}}], "lastAdded": "{{lastAdded:O}}" }""";
 		});
 		await WriteLessonsAsync($$"""{ "lessons": [ {{string.Join(", ", entries)}} ] }""");
 
@@ -1501,9 +1502,9 @@ public sealed class JobCliTests : IDisposable
 		exitCode.Should().Be(0);
 		_error.ToString().Should().BeEmpty();
 		_output.ToString().Split(Environment.NewLine).Should().Equal(
-			"3\tLesson 01", "3\tLesson 02", "3\tLesson 03", "3\tLesson 04", "3\tLesson 05", "3\tLesson 06", "3\tLesson 07",
-			"2\tLesson 08", "2\tLesson 09", "2\tLesson 10", "2\tLesson 11", "2\tLesson 12", "2\tLesson 13", "2\tLesson 14",
-			"1\tLesson 15", "1\tLesson 16", "1\tLesson 17", "1\tLesson 18", "1\tLesson 19", "1\tLesson 20", "");
+			"3\tLesson 06", "3\tLesson 11", "3\tLesson 16", "3\tLesson 21", "3\tLesson 05", "3\tLesson 10", "3\tLesson 15",
+			"2\tLesson 20", "2\tLesson 04", "2\tLesson 09", "2\tLesson 14", "2\tLesson 19", "2\tLesson 03", "2\tLesson 08",
+			"1\tLesson 13", "1\tLesson 18", "1\tLesson 02", "1\tLesson 07", "1\tLesson 12", "1\tLesson 17", "");
 	}
 
 	[Theory]

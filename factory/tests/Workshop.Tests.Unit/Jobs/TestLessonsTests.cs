@@ -123,6 +123,15 @@ public sealed class TestLessonsTests : IDisposable
 	[InlineData(
 		"a line break in the text",
 		"""{"lessons":[{"text":"Name the state\nin the test","jobs":[41],"lastAdded":"2026-12-01T08:00:00+00:00"}]}""")]
+	[InlineData(
+		"a bidi override in the text",
+		"""{"lessons":[{"text":"Name the\u202e state","jobs":[41],"lastAdded":"2026-12-01T08:00:00+00:00"}]}""")]
+	[InlineData(
+		"a zero-width space in the text",
+		"""{"lessons":[{"text":"Name the\u200b state","jobs":[41],"lastAdded":"2026-12-01T08:00:00+00:00"}]}""")]
+	[InlineData(
+		"a tag character in the text",
+		"""{"lessons":[{"text":"Name the\udb40\udc41 state","jobs":[41],"lastAdded":"2026-12-01T08:00:00+00:00"}]}""")]
 	public async Task SaveAnswerAsync_ListThatCantBeRead_SavesTheReviewAndKeepsTheFile(string fault, string list)
 	{
 		// Arrange
