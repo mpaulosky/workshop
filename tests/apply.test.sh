@@ -20,6 +20,8 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 passes=0
 
+# Names the part that starts, so the log of a run stopped inside one says which.
+part() { printf '== %s\n' "$1"; }
 pass() { passes=$((passes + 1)); }
 fail() {
 	failures=$((failures + 1))
@@ -134,6 +136,7 @@ refused() {
 }
 
 # --- Refusals -------------------------------------------------------------------------------------------------------
+part "Refusals"
 
 target="$(fixture refusals)"
 git -C "$target" switch -q main
@@ -150,6 +153,7 @@ refused "refuses no solution" "no .slnx" apply "$target"
 refused "reapply refuses an unapplied repository" "apply.sh" "$source_dir/reapply.sh" "$target"
 
 # --- Dry run --------------------------------------------------------------------------------------------------------
+part "Dry run"
 
 target="$(fixture dry)"
 out="$(apply --dry-run "$target")"
@@ -159,6 +163,7 @@ contains "dry run shows the test folders" '"tests/","testutils/"' "$out"
 equals "dry run changes nothing" "" "$(git -C "$target" status --porcelain)"
 
 # --- Apply ----------------------------------------------------------------------------------------------------------
+part "Apply"
 
 target="$(fixture applied)"
 out="$(apply "$target")"
@@ -278,6 +283,7 @@ contains "test data isn't run" "solution	Demo.slnx" "$plan"
 check "test data isn't a test project" bash -c "! grep -q TestData <<<'$plan'"
 
 # --- Apply again: owned files come back, seeds stay the repository's own, retired files go ------------------------
+part "Apply again: owned files come back, seeds stay the repository's own, retired files go"
 
 git -C "$target" add -A && git -C "$target" commit -q -m apply
 jq '.concurrency = 1' "$config" >"$work/c.json" && mv "$work/c.json" "$config"
@@ -316,6 +322,7 @@ git -C "$target" add -A && git -C "$target" commit -q -m "ci: ours"
 check "restores a template it gave before" cmp -s "$source_dir/templates/.github/workflows/ci.yml" "$target/.github/workflows/ci.yml"
 
 # --- Prices: the Workshop's file reaches a repository that has its own config, which stays as it was -----------------
+part "Prices: the Workshop's file reaches a repository that has its own config, which stays as it was"
 
 target="$(fixture own-prices)"
 config="$target/factory/config.json"
@@ -336,6 +343,7 @@ check "a reapply replaces an older copy of the prices" \
 check "leaves a config with an older prices section as it was: the reapply" cmp -s "$work/config-before" "$config"
 
 # --- The tool manifest: ReportGenerator added where it's missing, the repository's other tools kept ----------------
+part "The tool manifest: ReportGenerator added where it's missing, the repository's other tools kept"
 
 target="$(fixture own-tools)"
 printf '{\n  "version": 1,\n  "isRoot": true,\n  "tools": {\n    "csharpier": { "version": "1.0.0", "commands": [ "csharpier" ] }\n  }\n}\n' \
@@ -363,6 +371,7 @@ apply "$target" >/dev/null 2>&1 || fail "applies over two manifests"
 equals "adds no second ReportGenerator when the other manifest has it" "$before" "$(cat "$target/dotnet-tools.json")"
 
 # --- Templates: a repository's own copy is replaced only once its needs are in the config --------------------------
+part "Templates: a repository's own copy is replaced only once its needs are in the config"
 
 target="$(fixture own-ci)"
 mkdir -p "$target/.github/workflows"
@@ -400,6 +409,7 @@ contains "the setup step runs only with setup commands" "steps.ci.outputs.setup 
 	"$(sed -n "${setup_step:-1},${pull_step:-1}p" "$template_ci")"
 
 # --- --version: that tag's apply.sh, from a worktree removed afterwards; the clone's checkout never moves -----------
+part "--version: that tag's apply.sh, from a worktree removed afterwards; the clone's checkout never moves"
 
 # A clone of this repository whose HEAD is tagged, holding this apply.sh as an uncommitted change: the tag's own
 # apply.sh is what applies.
@@ -421,6 +431,7 @@ refused "--version refuses an unknown tag" "no tag v0.0.404" "$pinned_source/app
 refused "--version needs a tag" "--version needs" "$pinned_source/apply.sh" "$target" --version
 
 # --- Workshop update: a repository behind the latest Release opens its own issue and reapply pull request ----------
+part "Workshop update: a repository behind the latest Release opens its own issue and reapply pull request"
 
 # The Workshop at a Release: a clone of this checkout's commit, tagged, which the script clones in place of GitHub's.
 git clone -q "$source_dir" "$work/upstream"
@@ -671,6 +682,7 @@ update_reset
 unset WORKSHOP_URL
 
 # --- Reapply: an open reapply pull request in the target stops a second one -----------------------------------------
+part "Reapply: an open reapply pull request in the target stops a second one"
 
 # Two sessions reapplying one repository at once open two pull requests that change the same files. The update's fake
 # gh answers pr list from $work/upd-prs; the first fake gh fails it, as a gh that can't reach GitHub does.
@@ -699,6 +711,7 @@ check "reapply carries on when it couldn't check" cmp -s "$source_dir/factory/ch
 rm -f "$work"/upd-*
 
 # --- Labels: the missing ones are created on the origin's repository, the rest left as they are --------------------
+part "Labels: the missing ones are created on the origin's repository, the rest left as they are"
 
 target="$(fixture labelled)"
 git -C "$target" remote add origin https://github.com/acme/Demo.git
@@ -771,6 +784,7 @@ equals "no GitHub origin: names no repository" "" "$(jq -r '.repository // empty
 contains "no GitHub origin: says to set the repository" "Set repository in factory/config.json" "$out"
 
 # --- release-docs-only.sh: a release blog pull request runs only the lints --------------------------------------------
+part "release-docs-only.sh: a release blog pull request runs only the lints"
 
 docs_only() { printf '%s\n' "$@" | bash "$source_dir/factory/release-docs-only.sh" && echo 0 || echo $?; }
 
@@ -783,6 +797,7 @@ equals "docs only: a file in a folder under the blog" "1" "$(docs_only docs/blog
 equals "docs only: no files" "1" "$(docs_only)"
 
 # --- install-chromium.sh: Playwright's own driver installs Chromium, with no PowerShell ------------------------------
+part "install-chromium.sh: Playwright's own driver installs Chromium, with no PowerShell"
 
 # A browser test project's build output as Playwright for .NET lays it out: the CLI, and a Node binary per OS and
 # architecture. Each fake node logs its folder and its arguments, so a case can see which one ran and how.
@@ -831,6 +846,7 @@ check "checks.sh installs Chromium with install-chromium.sh" grep -q 'factory/in
 check "checks.sh needs no PowerShell" bash -c "! grep -qE '\\bpwsh\\b|playwright\\.ps1' '$source_dir/factory/checks.sh'"
 
 # --- checks.sh reruns a failed test once ---------------------------------------------------------------------------
+part "checks.sh reruns a failed test once"
 
 # A fake dotnet for these runs only: the solution lists one test project, which MSBuild says is a test project (or
 # can't read, while $work/msbuild-fails exists), and the steps before the tests pass. ReportGenerator logs its
@@ -947,6 +963,7 @@ contains "names the project MSBuild can't read" "MSBuild couldn't say whether te
 rm "$work/msbuild-fails" "$work/tests-pass"
 
 # --- tests/reapplied.sh: what makes CI build the targets --------------------------------------------------------------
+part "tests/reapplied.sh: what makes CI build the targets"
 
 reapplied() { printf '%s\n' "$@" | "$source_dir/tests/reapplied.sh" >/dev/null && echo yes || echo no; }
 equals "an engine file is reapplied" yes "$(reapplied docs/README.md factory/src/Workshop/Jobs/Job.cs)"
@@ -961,6 +978,7 @@ equals "a file that only starts like an owned one isn't" no "$(reapplied factory
 equals "no change isn't reapplied" no "$(reapplied)"
 
 # --- tests/target.sh: a target the reapply refuses -----------------------------------------------------------------
+part "tests/target.sh: a target the reapply refuses"
 
 target="$(fixture target-refused)"
 out="$(apply "$target")" || fail "applies to the target fixture:"$'\n'"$out"
@@ -979,6 +997,7 @@ fi
 equals "target.sh removes the clone's origin" "" "$(git -C "$target" remote)"
 
 # --- tests/target.sh: what it leaves behind ----------------------------------------------------------------------------
+part "tests/target.sh: what it leaves behind"
 
 # The clone comes from a local copy of the fixture, through git's insteadOf, so the run needs no network.
 git clone -q --bare "$target" "$work/remotes/acme/Demo.git"
@@ -1022,6 +1041,7 @@ refused "target.sh refuses a repository that isn't owner/repo" "usage:" \
 	"$source_dir/tests/target.sh" "acme/Demo; rm -rf ~"
 
 # --- The main-checkout hook: a command that would change a main checkout is refused, a worktree's is not ------------
+part "The main-checkout hook: a command that would change a main checkout is refused, a worktree's is not"
 
 hook="$source_dir/.claude/hooks/main-checkout.py"
 # The hook's exit code for a Bash command run from a folder: 2 refuses it, 0 lets it run.
@@ -1098,6 +1118,7 @@ contains "says to work in a worktree" "git worktree add <dir> -b <branch> origin
 equals "/workshop's every pull carries WORKSHOP_PULL=1" "" \
 	"$(grep -n 'git pull' "$source_dir/.claude/skills/workshop/SKILL.md" | grep -v 'WORKSHOP_PULL=1 git pull' || true)"
 # --- The team-message hook: SendMessage reaches only a team's members, so no session continues an agent ---------
+part "The team-message hook: SendMessage reaches only a team's members, so no session continues an agent"
 equals "the Workshop's settings no longer deny SendMessage" 0 \
 	"$(jq '[.permissions.deny[] | select(. == "SendMessage")] | length' "$source_dir/.claude/settings.json")"
 team_hook="$source_dir/.claude/hooks/team-message.py"
@@ -1420,6 +1441,7 @@ apply "$target" >/dev/null 2>&1 || true
 equals "never writes through a link planted beside the settings" outside "$(cat "$work/outside")"
 
 # --- The temporary-space hook: a warning when the temporary folder is nearly full, never a block or a deletion ------
+part "The temporary-space hook: a warning when the temporary folder is nearly full, never a block or a deletion"
 space_hook="$source_dir/.claude/hooks/temp-space.py"
 space_tmp="$work/space-tmp"
 mkdir -p "$space_tmp/big-clone" "$space_tmp/small"
@@ -1464,6 +1486,7 @@ equals "the Workshop's settings check the space at session start" "$space_comman
 equals "a reapply copies the hook" yes "$(grep -qx '.claude/hooks/temp-space.py' "$source_dir/owned.txt" && echo yes || echo no)"
 
 # --- The Stop hook sends Claude back to run the checks ----------------------------------------------------------
+part "The Stop hook sends Claude back to run the checks"
 
 stop_hook="$source_dir/.claude/hooks/on-stop.py"
 stop_work="$work/stop"
@@ -1702,6 +1725,7 @@ equals "a reapply copies the hook and the verify skill" 2 \
 	"$(grep -cxE '\.claude/hooks/on-stop\.py|\.claude/skills/verify/' "$source_dir/owned.txt")"
 
 # --- Launch profiles: every factory/bin script runs without one --------------------------------------------------
+part "Launch profiles: every factory/bin script runs without one"
 
 # Every run of a factory/bin script, written anywhere the Workshop ships or an agent reads, passes --no-launch-profile
 # (tests/launch_profile_runs.pl says what counts as one). Blog posts record what was true, and this file holds the runs
@@ -1763,6 +1787,7 @@ rm -rf "$profiles"
 # --- Full: a buildable repository passes its own checks.sh --------------------------------------------------------
 
 if [[ "$full" == true ]]; then
+	part "Full: a buildable repository passes its own checks.sh"
 	dir="$work/full"
 	mkdir -p "$dir/src/App"
 	(
