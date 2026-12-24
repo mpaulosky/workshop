@@ -1183,6 +1183,153 @@ public sealed partial class AgentFilesTests
 		section.Should().Contain(first).And.Contain(second);
 	}
 
+	// A criterion often states several rules, and one change breaks only one of them, so the others could break with
+	// every test passing. The spec-writer names a change for each, and still one test for the criterion.
+	[Fact]
+	public void Instructions_SpecWriter_NamesAFailsIfChangeForEachRule()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string rules = SpecWriterRules(path);
+
+		// Assert
+		rules.Should().Contain(
+				"`Fails if:` names one change for each rule the criterion states, not one for the whole criterion.")
+			.And.Contain("The criterion still names exactly one test, which can be a `[Theory]`.");
+	}
+
+	// The spec-writer copies the layout, so its line has to ask for the same as the rule.
+	[Fact]
+	public void Instructions_SpecWritersLayout_ShowsAFailsIfChangeForEachRule()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string layout = SkillText.Between(text, "## The spec", "## Research questions");
+
+		// Assert
+		layout.Should().Contain(
+				"Fails if: <for each rule the criterion states, a change to the code that breaks it, and that this test must "
+				+ "fail for>")
+			.And.NotContain(
+				"Fails if: <a change to the code that breaks this behavior, and that this test must fail for>");
+	}
+
+	// The rules a criterion leaves unproven are mostly the same few, so the spec-writer looks for each on every visit,
+	// not only on a send-back.
+	[Theory]
+	[InlineData("- a name or path that nearly matches: a prefix, a suffix, or another letter case")]
+	[InlineData("- which one is taken, or in what order, when there are several")]
+	[InlineData("- each guard by itself, when several guards refuse the same thing")]
+	[InlineData("- what a refusal, a failed call or a switch that's off must not read, write or report")]
+	[InlineData("- a limit that must stay the same when a new option raises another")]
+	[InlineData("- each document or place, when the criterion names more than one")]
+	public void Instructions_SpecWriter_ChecksEachCriterionAgainstTheUsualGaps(string gap)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string gaps = SkillText.Between(
+			SpecWriterRules(path),
+			"Before you answer, check each criterion against these usual gaps, and name a change for each one that applies:",
+			"The list adds no behavior the issue doesn't ask for");
+
+		// Assert
+		gaps.Should().Contain(gap);
+	}
+
+	// Without this, the list of gaps would read as a reason to widen the job. It follows the list's last gap, since the
+	// sections on send-backs have similar words.
+	[Fact]
+	public void Instructions_SpecWritersUsualGaps_AddNoBehaviorTheIssueDoesntAskFor()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string rules = SpecWriterRules(path);
+		int list = rules.IndexOf(
+			"Before you answer, check each criterion against these usual gaps", StringComparison.Ordinal);
+		list.Should().BeGreaterThanOrEqualTo(0, "the rules should have the list of usual gaps");
+
+		// Assert
+		rules[list..].Should().Contain(
+			"when the criterion names more than one - The list adds no behavior the issue doesn't ask for: it only finds "
+			+ "unproven rules in what the spec already states.");
+	}
+
+	// "## Rules" is the last section, so its text runs to the end of the file. A section added after it would let a
+	// sentence moved out of the rules pass as one of them, so there may be none.
+	private static string SpecWriterRules(string path)
+	{
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		int start = text.IndexOf("## Rules", StringComparison.Ordinal);
+		start.Should().BeGreaterThanOrEqualTo(0, "the spec-writer should have ## Rules");
+		string rules = text[start..];
+		rules.Should().NotContain(" ## ", "## Rules should be the spec-writer's last section");
+		return rules;
+	}
+
+	// The spec review is the last look before Build, so a rule without a change is found there and not after a Round.
+	[Fact]
+	public void Instructions_SpecReviewer_ReportsARuleNoFailsIfChangeBreaks()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-reviewer-spec.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string reported = SkillText.Between(text, "## What to report", "Hold back everything else:");
+
+		// Assert
+		reported.Should().Contain(
+			"- **A rule no change breaks**: a rule a criterion states that no `Fails if:` change breaks. Name the criterion "
+			+ "and the rule, in one finding for each criterion.");
+	}
+
+	// Unproven rules reported one review at a time cost the job a Round each.
+	[Fact]
+	public void Instructions_CodeReviewer_ReportsEveryUnprovenRuleInItsFirstReview()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-reviewer-code.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string proven = SkillText.Between(text, "1. **Each criterion is proven.**", "2. **Tests follow the code**");
+
+		// Assert
+		proven.Should().Contain(
+			"In your first review, check every rule of every criterion, and report all the unproven ones together, listed "
+			+ "in `instances`.");
+	}
+
+	[Theory]
+	[InlineData(
+		"4. **Spec** (Opus).", "5. **Build** (Opus).",
+		"For each it names the test that proves it, and, for each rule the criterion states, one change to the code that "
+		+ "test must fail for (`Fails if:`).")]
+	[InlineData(
+		"## Test-first", "### Tests follow the code, never the reverse",
+		"Each test must fail for every `Fails if:` change of its criterion, one for each rule the criterion states")]
+	public void Docs_FailsIf_SayThereIsOneChangeForEachRule(string start, string end, string rule)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string section = SkillText.Between(text, start, end);
+
+		// Assert
+		section.Should().Contain(rule);
+	}
+
 	// Agents can write intake.json, so on a send-back the spec-writer trusts only the list the orchestrator hands it.
 	[Fact]
 	public void Instructions_SpecWriterOnASendBackForTests_TakesProtectedFilesOnlyFromTheOrchestratorsList()

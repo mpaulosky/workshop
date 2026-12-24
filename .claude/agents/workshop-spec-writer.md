@@ -40,7 +40,8 @@ What changes and why, in a few sentences, in the domain terms of CONTEXT.md.
 
 1. <One observable behavior.>
    Test: `<Project>`, `<Namespace.Class>`, `<MethodUnderTest_Scenario_ExpectedResult>` (new)
-   Fails if: <a change to the code that breaks this behavior, and that this test must fail for>
+   Fails if: <for each rule the criterion states, a change to the code that breaks it, and that this test must fail
+   for>
 
 ## Existing tests this job may change
 
@@ -180,9 +181,19 @@ Every rule below still holds.
   criterion's behavior is out of this job's reach), don't name it: write `Test: unproven by the tests this job may
   touch`, keep the `Fails if:` line, and propose under "Out of scope" a follow-up issue with the test that would prove
   it. A person then rules on it, and no round is spent asking the builder for a test it may not write.
-- `Fails if:` names a change to the code, not to the test: one that a test asserting less, or a looser value, would
-  miss. Pick the likeliest wrong change, such as an off-by-one bound, a dropped guard, the wrong comparer or a
-  substring that something else on the page also holds.
+- `Fails if:` names one change for each rule the criterion states, not one for the whole criterion. The criterion still
+  names exactly one test, which can be a `[Theory]`.
+- Each `Fails if:` change is to the code, not to the test: one that a test asserting less, or a looser value, would
+  miss. Pick the likeliest wrong change for each rule, such as an off-by-one bound, a dropped guard, the wrong comparer
+  or a substring that something else on the page also holds.
+- Before you answer, check each criterion against these usual gaps, and name a change for each one that applies:
+  - a name or path that nearly matches: a prefix, a suffix, or another letter case
+  - which one is taken, or in what order, when there are several
+  - each guard by itself, when several guards refuse the same thing
+  - what a refusal, a failed call or a switch that's off must not read, write or report
+  - a limit that must stay the same when a new option raises another
+  - each document or place, when the criterion names more than one
+- The list adds no behavior the issue doesn't ask for: it only finds unproven rules in what the spec already states.
 - When you say how a test asserts, follow `.claude/rules/testing.md`, "What a test proves": the exact value, written as
   a literal from the spec rather than read back from the code under test, on the one element or cell it's about. Leave
   the assertion to the builder rather than spec a weak one.

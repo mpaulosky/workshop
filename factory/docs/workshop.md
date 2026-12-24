@@ -40,11 +40,11 @@ script, prompt and config file here is written from scratch, and none of its fil
    (`low`, `medium`, `high`), surfaces (`ui`, `security`) and the job's kind (see "Tests follow the code"). It reads the
    issue as quoted data and has no shell.
 3. **Route** (script). Picks the reviewers and their models from `factory/config.json`.
-4. **Spec** (Opus). Writes `spec.md` with acceptance criteria. For each it names the test that proves it, and the
-   change to the code that test must fail for (`Fails if:`).
-   A second model reviews the saved spec once, before Build, for missing criteria, failure paths no test covers and
-   criteria whose test doesn't say how it fails, and never for behavior the issue doesn't ask for. What it finds goes
-   back to the spec-writer for one rewrite, which nobody reviews again.
+4. **Spec** (Opus). Writes `spec.md` with acceptance criteria. For each it names the test that proves it, and,
+   for each rule the criterion states, one change to the code that test must fail for (`Fails if:`).
+   A second model reviews the saved spec once, before Build, for missing criteria, failure paths no test covers,
+   criteria whose test doesn't say how it fails and rules that no `Fails if:` change breaks, and never for behavior the
+   issue doesn't ask for. What it finds goes back to the spec-writer for one rewrite, which nobody reviews again.
    It may ask up to 5 questions about a library, which a researcher that sees only those questions answers from
    Microsoft Learn; the answers join the spec as claims to confirm (see "Spec research").
 5. **Build** (Opus). Works test-first in its own worktree on `feature/{issue}-{slug}` or `fix/{issue}-{slug}`, and
@@ -459,9 +459,10 @@ Every job is built test-first, and the gate and reviewers check that it was.
 1. The spec names, for each acceptance criterion, the test that proves it (project, class and method name).
 2. The builder writes those tests first and commits them on their own (`test(<scope>): ...`), runs them, and records in
    `build.md` that they fail, with the failure output. Then it writes the code that makes them pass. Each test must
-   fail for its criterion's `Fails if:` change; one that still passes, for that change or a variant the builder finds,
-   is strengthened in the same round, not left as a note for the reviewers. A gap the spec doesn't let it close goes
-   under `## Gaps the spec leaves open` with the spec's line, which the code reviewer checks. Each `Fails if:` change
+   fail for every `Fails if:` change of its criterion, one for each rule the criterion states; one that still passes,
+   for such a change or a variant the builder finds, is strengthened in the same round, not left as a note for the
+   reviewers. A gap the spec doesn't let it close goes under `## Gaps the spec leaves open` with the spec's line, which
+   the code reviewer checks. Each `Fails if:` change
    is a row of the `## Fails if` table in `build.md` (`| Criterion | Test | Mutation | Failed |`), and the gate fails a
    row whose Failed is `0`, or one it can't read, with `Gate.UnprovenCriterion`, whatever the checks did. When every
    criterion such a failure names is a gap the spec leaves open, `/workshop` escalates the job instead of spending a

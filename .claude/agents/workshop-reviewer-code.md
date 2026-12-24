@@ -40,7 +40,8 @@ the other.
    about, a call count where the outcome is what matters. Where the spec gives the criterion a `Fails if:` line, start
    with that change: if the test would still pass with it made, the criterion isn't proven. When a criterion's cases
    shrank under a To-confirm fallback, the path the dropped case ran, such as the bug's, must still be tested by
-   another case; if not, the criterion isn't proven.
+   another case; if not, the criterion isn't proven. In your first review, check every rule of every criterion, and
+   report all the unproven ones together, listed in `instances`.
 2. **Tests follow the code** (factory/docs/workshop.md, "Tests follow the code"). No existing test was weakened, skipped,
    deleted or special-cased unless the job's kind and the spec's list allow it. No code branches only for a test. When
    the spec raises an analyzer rule's severity or turns a rule on, a change to an unlisted file is allowed when it's
