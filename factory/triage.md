@@ -40,6 +40,9 @@ Followed by `/triage` and by the Workshop when it files an issue.
   person reads a protected diff before the push and a `humanPaths` change doesn't stop at Approve: the reviewers,
   always with the security reviewer, and the approver judge it. The issue still has to name each protected file, as
   the rule above the marker says, and where that rule says a person reads the diff, read it as those reviews.
+- **Queued by triage:** while the repository variable `TRIAGE_QUEUES` is `true`, `.github/workflows/triage.yml` adds
+  `workshop` to a new issue it finds clean, after its blockers and its milestone. It's the only exception to the rule
+  above the marker: in every other case a person decides to add it.
 
 ## Commands
 

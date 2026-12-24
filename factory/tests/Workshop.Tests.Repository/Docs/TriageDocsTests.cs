@@ -116,6 +116,45 @@ public sealed class TriageDocsTests
 		own.Should().NotContain("**Duplicates:**");
 	}
 
+	// The one case where a person doesn't decide: this repository's own, so it goes below the marker.
+	[Fact]
+	public void Rules_ThisRepository_LetTriageQueueACleanIssueBelowTheMarker()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "triage.md");
+
+		// Act
+		string own = SkillText.Between(Normalized(path), Marker, "## Commands");
+
+		// Assert
+		own.Should().Contain(
+			"- **Queued by triage:** while the repository variable `TRIAGE_QUEUES` is `true`, "
+			+ "`.github/workflows/triage.yml` adds `workshop` to a new issue it finds clean, after its blockers and its "
+			+ "milestone. It's the only exception to the rule above the marker: in every other case a person decides to "
+			+ "add it.");
+	}
+
+	// The exception stays out of the rules every repository shares, which the seed gives to each new one.
+	[Fact]
+	public void Rules_SharedRulesAboveTheMarker_AreTheSeedsWithOnlyAPersonAddingWorkshop()
+	{
+		// Arrange
+		string root = RepositoryRoot.Find();
+
+		// Act
+		string shared = SkillText.Between(Normalized(Path.Combine(root, "factory", "triage.md")), "## Rules", Marker);
+		string seeded = SkillText.Between(
+			Normalized(Path.Combine(root, "seed", "factory", "triage.md")),
+			"## Rules",
+			Marker);
+
+		// Assert
+		shared.Should().Be(seeded);
+		shared.Should().Contain(
+			"- **`workshop`** leads to code being built and merged, so only a person decides to add it.");
+		shared.Should().NotContain("TRIAGE_QUEUES");
+	}
+
 	// The file's text with each run of whitespace as one space, so a pinned phrase holds however it's wrapped.
 	private static string Normalized(string path) => Regex.Replace(File.ReadAllText(path), @"\s+", " ");
 }

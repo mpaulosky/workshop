@@ -9,7 +9,9 @@ name: Triage
 # Claude only reads the checkout. It reads open-issues.md there too, which a step writes first: the other open issues
 # whose authors have admin or write permission too, and the files each names, so it can propose a blocker where two
 # change the same file. This workflow's own steps post its answer as one comment, and add needs-triage when that's the
-# decision. Nothing here can queue an issue, set a blocker or a milestone, or change the issue's text: a person
+# decision. While the repository variable TRIAGE_QUEUES is true, they also queue an issue the answer and their own
+# checks find clean: its missing "blocked by" links, its milestone, and the workshop label last. Claude itself can
+# queue nothing, and nothing here changes the issue's text. With the variable unset or anything else, a person
 # applies the proposal, with /triage <n> or by hand.
 #
 # This repository's own for now: apply.sh doesn't copy it.
@@ -65,6 +67,7 @@ jobs:
     timeout-minutes: 10
     environment: triage
     # issues: the proposal's comment and the needs-triage label, and it also reads the open issues and their blockers.
+    # While TRIAGE_QUEUES is true, a clean issue's "blocked by" links, milestone and workshop label too.
     # The listing of the repository's collaborators, which says whose issues to list, needs no further grant: a
     # token with these two reads it.
     # contents: the checkout Claude reads.
@@ -260,7 +263,7 @@ jobs:
             --tools "Read,Glob,Grep"
             --allowedTools "Read(./**)"
             --disallowedTools "Read(./.git/**)"
-            --json-schema '{"type":"object","properties":{"decision":{"type":"string","enum":["workshop","manual-run","needs-triage"]},"comment":{"type":"string"}},"required":["decision","comment"],"additionalProperties":false}'
+            --json-schema '{"type":"object","properties":{"decision":{"type":"string","enum":["workshop","manual-run","needs-triage"]},"comment":{"type":"string"},"mustFix":{"type":"boolean"},"likelyDuplicate":{"type":"boolean"},"waitsFor":{"type":"array","items":{"type":"integer"}}},"required":["decision","comment","mustFix","likelyDuplicate","waitsFor"],"additionalProperties":false}'
           prompt: |
             Propose how to triage the new issue below, in this repository. Follow `factory/triage.md` and
             `docs/agents/triage-labels.md`: read both from the checkout first, and whatever else in it the issue
@@ -282,10 +285,10 @@ jobs:
             proposal checked no other open issue for shared files or duplicates.
 
             Never add the `workshop` or `manual-run` label, never set a blocker or a milestone, and never edit the
-            issue: a person applies the proposal. You only propose, and the workflow posts your proposal as one
-            comment.
+            issue: the workflow's own steps check your answer and make any change. You only propose, and the
+            workflow posts your proposal as one comment.
 
-            Answer with two fields:
+            Answer with five fields:
 
             - `decision`, one of:
               - `workshop`: the issue says what to change and how to tell it's done, so it can go to the queue.
@@ -296,7 +299,14 @@ jobs:
               queue (the files it targets and what changes in each, every protected path as an exact file marked
               protected, how to tell it's done), how to split it when it holds more than one change, and which open
               issues it's blocked by, in order. Leave out a part that doesn't apply. End by saying that this is a
-              proposal: a person applies it with `/triage ${{ github.event.issue.number }}` or by hand.
+              proposal, which a person applies with `/triage ${{ github.event.issue.number }}` or by hand unless a
+              note below it says the workflow queued the issue.
+            - `mustFix`: `true` when anything in the issue must be fixed, or the issue split, before it goes to the
+              queue, and `false` otherwise.
+            - `likelyDuplicate`: `true` when an open issue in `open-issues.md` looks like a duplicate of the new one,
+              and `false` otherwise.
+            - `waitsFor`: the numbers of the open issues it must wait for, each from `open-issues.md`, and an empty
+              list when there are none.
 
             <issue>
             Number: ${{ github.event.issue.number }}
@@ -304,6 +314,376 @@ jobs:
 
             ${{ github.event.issue.body }}
             </issue>
+
+      # While the repository variable TRIAGE_QUEUES is exactly true, this step queues an issue Claude found clean.
+      # Claude's answer is only a claim, so the step checks all of it and reads everything else again from GitHub
+      # and the checkout: the decision is workshop, nothing must be fixed and no duplicate is likely; the list of
+      # open issues was read; the issue is still open, with the title and body the event gave Claude and none of
+      # the exclusive labels factory/config.json names; and each issue it waits for is in that list, open, not
+      # on hold, not in the Later milestone, and doesn't already wait for this one, directly or through other open
+      # issues. Then it writes, in the order that never shows the queue an issue without its place: each missing
+      # "blocked by" link, by the blocker's id, read back; the milestone, unless the issue has one, read back; and
+      # the workshop label last. The milestone is the latest version among the open milestones of the issues it
+      # waits for, or else the lowest open version, and none when no open milestone names a version.
+      # A malformed answer, or a comment that holds the API key or the token, fails the step before any call, so
+      # the later steps don't run and nothing is posted. After that it always passes: a condition that doesn't
+      # hold, or a call that fails, ends it with a one-line note in a file, which the next step appends to the
+      # comment, and without the label. Nothing it set before a failure is taken back: the note names it. The note
+      # is built from the step's own words, issue numbers, a version's digits and a label factory/config.json
+      # names: no text gh printed, and none of any issue's, goes into it.
+      - name: Queue a clean issue
+        id: queue
+        if: steps.key.outputs.set == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REPOSITORY: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          PROPOSAL: ${{ steps.triage.outputs.structured_output }}
+          TRIAGE_QUEUES: ${{ vars.TRIAGE_QUEUES }}
+        run: |
+          # The switch, before anything is read: any value but the text true leaves triage a proposal.
+          if [[ "$TRIAGE_QUEUES" != true ]]; then
+            exit 0
+          fi
+          # The whole answer, one JSON object: a field that is missing or of another type is never read as false
+          # or as no blockers.
+          if ! jq -es '
+            length == 1 and (.[0]
+              | type == "object"
+              and (.decision | type == "string" and IN("workshop", "manual-run", "needs-triage"))
+              and (.comment | type == "string" and test("\\S"))
+              and (.mustFix | type == "boolean")
+              and (.likelyDuplicate | type == "boolean")
+              and (.waitsFor | type == "array" and all(.[]; type == "number" and . == floor)))
+          ' <<<"$PROPOSAL" >/dev/null; then
+            echo "::error::Claude's answer isn't a decision, a comment, mustFix, likelyDuplicate and waitsFor."
+            exit 1
+          fi
+          # The issues it waits for, each once, in ascending order. Only a positive number's digits go on: they
+          # end up in a path.
+          waits=()
+          while IFS= read -r number; do
+            if [[ -z "$number" ]]; then
+              continue
+            fi
+            if [[ ! "$number" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Claude's answer names an issue to wait for that isn't a number."
+              exit 1
+            fi
+            waits+=("$number")
+          done <<<"$(jq -r '.waitsFor | map(floor) | unique | .[]' <<<"$PROPOSAL")"
+          # The comment step looks for a secret too, but only once this step has written.
+          jq -r '.comment' <<<"$PROPOSAL" >"$RUNNER_TEMP/queue-comment.md"
+          if grep -qF -- "$ANTHROPIC_API_KEY" "$RUNNER_TEMP/queue-comment.md" ||
+            grep -qF -- "$GH_TOKEN" "$RUNNER_TEMP/queue-comment.md"; then
+            echo "::error::The proposal holds a secret; nothing was queued or posted."
+            exit 1
+          fi
+
+          # From here on the step passes, whatever happens: each refusal leaves its note and exits 0.
+          api="repos/$REPOSITORY"
+          issue="$RUNNER_TEMP/queue-issue.json"
+          linked=()
+          milestoned=""
+          numbers() {
+            local text="" number
+            for number in "$@"; do
+              text+="${text:+, }#$number"
+            done
+            printf '%s' "$text"
+          }
+          # Never called in a command substitution, where its exit would only end the substitution.
+          refuse() {
+            local text="**Not queued:** $1." before=""
+            if ((${#linked[@]} > 0)); then
+              before="blocked by $(numbers "${linked[@]}")"
+            fi
+            if [[ -n "$milestoned" ]]; then
+              before+="${before:+, }milestone $milestoned"
+            fi
+            if [[ -n "$before" ]]; then
+              text+=" Set before that: $before."
+            fi
+            printf '%s\n' "$text" >"$RUNNER_TEMP/queue-note.md"
+            echo "::notice::The issue wasn't queued: $1."
+            exit 0
+          }
+          # The issues #$1 is blocked by, every page: a line each, its id, its number, its state and its
+          # repository. A link can name another repository's issue, so only the id says which issue it is.
+          links() {
+            gh api --paginate "$api/issues/$1/dependencies/blocked_by?per_page=100" --jq '
+              if type == "array" then .[] else error("not a list") end
+              | if (.id | type) == "number" and (.number | type) == "number" and (.state | type) == "string"
+                  and (.repository_url | type) == "string"
+                then . else error("not an issue") end
+              | "\(.id) \(.number) \(.state) \(.repository_url)"
+            '
+          }
+          # Whether open-issues.md is a list that was read: its heading, then either the one line for no issue, or
+          # issues with their indented lines. The note that the issues couldn't be read is neither.
+          listed() {
+            local line at=0 issues=0 none=false
+            if [[ ! -f open-issues.md ]]; then
+              return 1
+            fi
+            while IFS= read -r line || [[ -n "$line" ]]; do
+              at=$((at + 1))
+              if ((at == 1)); then
+                if [[ "$line" != "# Open issues" ]]; then return 1; fi
+              elif ((at == 2)); then
+                if [[ -n "$line" ]]; then return 1; fi
+              elif [[ "$line" =~ ^-\ #[0-9]+\  ]]; then
+                issues=$((issues + 1))
+              elif [[ "$line" == "No other issue is open." ]]; then
+                none=true
+              elif [[ "$line" != "  - "* ]]; then
+                return 1
+              fi
+            done <open-issues.md
+            if [[ "$none" == true ]]; then
+              ((issues == 0 && at == 3))
+            else
+              ((issues > 0))
+            fi
+          }
+
+          decision="$(jq -r '.decision' <<<"$PROPOSAL")"
+          if [[ "$decision" != workshop ]]; then
+            refuse "the decision is \`$decision\`"
+          fi
+          if [[ "$(jq -r '.mustFix' <<<"$PROPOSAL")" != false ]]; then
+            refuse "something in the issue must be fixed first"
+          fi
+          if [[ "$(jq -r '.likelyDuplicate' <<<"$PROPOSAL")" != false ]]; then
+            refuse "it may duplicate another open issue"
+          fi
+          if ! listed; then
+            refuse "the other open issues couldn't be read"
+          fi
+          # The exclusive labels are this checkout's own. A config without the list wasn't read: it doesn't
+          # count as one that names no label.
+          if ! jq -e '.labels.exclusive | type == "array" and all(.[]; type == "string")' factory/config.json \
+            >/dev/null; then
+            refuse "the exclusive labels couldn't be read"
+          fi
+
+          # The issue as it is now. Its body can be larger than an argument may be, so it stays in files: gh
+          # writes it to one, and jq compares it with the event's inside one run.
+          if ! gh api "$api/issues/$ISSUE" >"$issue"; then
+            refuse "the issue couldn't be read again"
+          fi
+          # Its id, its state, whether it has a milestone, and the first exclusive label it carries, or none: a
+          # line each. An issue moved away answers from its new repository, which isn't the issue to queue here.
+          if ! fields="$(jq -r --slurpfile config factory/config.json --arg repository "$REPOSITORY" '
+            if (.id | type) == "number" and (.repository_url | type) == "string"
+              and (.repository_url | endswith("/repos/" + $repository))
+              and (.state | IN("open", "closed")) and (.title | type) == "string" and (.labels | type) == "array"
+            then . else error("not an issue") end
+            | (.labels | map(if type == "object" then .name else . end)) as $has
+            | .id,
+              .state,
+              (.milestone != null),
+              ([$config[0].labels.exclusive[] | select(IN($has[]))] | first // "")
+          ' "$issue")"; then
+            refuse "the issue couldn't be read again"
+          fi
+          {
+            IFS= read -r own
+            IFS= read -r state
+            IFS= read -r placed
+            IFS= read -r label
+          } <<<"$fields" || true
+          if [[ "$state" != open ]]; then
+            refuse "the issue is no longer open"
+          fi
+          # Exactly the text Claude read, a trailing line break included. Only a body of null equals an empty one.
+          if ! jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
+            $event[0].issue as $read
+            | ($read.title | type) == "string"
+            and .title == $read.title
+            and (.body // "") == ($read.body // "")
+          ' "$issue" >/dev/null; then
+            refuse "its title or body changed after triage read it"
+          fi
+          if [[ -n "$label" ]]; then
+            refuse "it has the label \`$label\`"
+          fi
+
+          # Each issue it waits for, through all of its checks before the next one's.
+          declare -A ids=()
+          milestones=" "
+          for blocker in "${waits[@]}"; do
+            # With the space after the number: the line of #10 isn't one for #1. The list never holds the new
+            # issue, so one that waits for itself ends here too.
+            if ! grep -q "^- #$blocker " open-issues.md; then
+              refuse "#$blocker isn't in the list of open issues triage read"
+            fi
+            # A call that fails leaves no id, which the check below refuses as it does an id that isn't digits.
+            fields="$(gh api "$api/issues/$blocker" --jq '
+              if (.id | type) == "number" and (.state | type) == "string" and (.labels | type) == "array"
+              then . else error("not an issue") end
+              | [
+                  (.id | tostring),
+                  .state,
+                  (.labels | any(.name == "on-hold") | tostring),
+                  (.milestone.title == "Later" | tostring),
+                  (.repository_url | tostring),
+                  (.milestone.number // "" | tostring)
+                ]
+              | join(" ")
+            ')" || fields=""
+            read -r id state held later url milestone <<<"$fields" || true
+            # The id goes into a field gh would read from a file if it started with @. One that answers from
+            # another repository was moved there, and isn't the issue the list named.
+            if [[ ! "$id" =~ ^[0-9]+$ || ! "$milestone" =~ ^[0-9]*$ || "$url" != */repos/"$REPOSITORY" ]]; then
+              refuse "#$blocker couldn't be read"
+            fi
+            if [[ "$state" != open ]]; then
+              refuse "#$blocker is no longer open"
+            fi
+            if [[ "$held" != false ]]; then
+              refuse "#$blocker has the label \`on-hold\`"
+            fi
+            if [[ "$later" != false ]]; then
+              refuse "#$blocker is in the \`Later\` milestone"
+            fi
+            # What it waits for, and what those wait for: open issues only, each asked once, so a loop among
+            # them ends.
+            ids[$blocker]="$id"
+            seen=" $blocker "
+            ahead=("$blocker")
+            while ((${#ahead[@]} > 0)); do
+              at="${ahead[0]}"
+              ahead=("${ahead[@]:1}")
+              if ! found="$(links "$at")"; then
+                refuse "what #$blocker waits for couldn't be read"
+              fi
+              while read -r id number state url; do
+                if [[ -z "$id" || "$state" != open ]]; then
+                  continue
+                fi
+                if [[ "$id" == "$own" ]]; then
+                  refuse "#$blocker already waits for this issue"
+                fi
+                # Another repository's issue: its number names a different issue here, so what it waits for
+                # can't be asked by that number.
+                if [[ "$url" != */repos/"$REPOSITORY" ]]; then
+                  refuse "what #$blocker waits for couldn't be read"
+                fi
+                if [[ "$seen" != *" $number "* ]]; then
+                  seen+="$number "
+                  ahead+=("$number")
+                fi
+              done <<<"$found"
+            done
+            milestones+="$milestone "
+          done
+
+          # The links, only the missing ones, in ascending order, and then read back: a call that succeeded
+          # isn't taken for a link that is there. A link is there by its issue's id, never by its number.
+          if ! found="$(links "$ISSUE")"; then
+            refuse "its links couldn't be read"
+          fi
+          for blocker in "${waits[@]}"; do
+            if grep -q "^${ids[$blocker]} " <<<"$found"; then
+              continue
+            fi
+            if ! gh api --method POST "$api/issues/$ISSUE/dependencies/blocked_by" -F "issue_id=${ids[$blocker]}" \
+              >/dev/null; then
+              refuse "the link to #$blocker couldn't be added"
+            fi
+            linked+=("$blocker")
+          done
+          if ((${#linked[@]} > 0)); then
+            if ! found="$(links "$ISSUE")"; then
+              refuse "its links couldn't be read back"
+            fi
+            added=("${linked[@]}")
+            linked=()
+            lost=""
+            for blocker in "${added[@]}"; do
+              if grep -q "^${ids[$blocker]} " <<<"$found"; then
+                linked+=("$blocker")
+              elif [[ -z "$lost" ]]; then
+                lost="$blocker"
+              fi
+            done
+            if [[ -n "$lost" ]]; then
+              refuse "the link to #$lost didn't read back"
+            fi
+          fi
+
+          # The milestone, unless the issue has one. A version is the X.Y.Z a title names, by the pattern
+          # release.yml reads a milestone's title with, compared part by part as numbers.
+          if [[ "$placed" != false ]]; then
+            milestone_note="kept as it was"
+          else
+            if ! open="$(gh api --paginate "$api/milestones?state=open&per_page=100" --jq '
+              if type == "array" then .[] else error("not a list") end
+              | if (.number | type) == "number" and (.title | type) == "string" then . else error("no title") end
+              | "\(.number) \(.title | gsub("\\s+"; " "))"
+            ')"; then
+              refuse "the open milestones couldn't be read"
+            fi
+            version='(^|[^0-9.])v?([0-9]+\.[0-9]+\.[0-9]+)([^0-9.]|$)'
+            # Whether the version $1 $2 $3 is later than $4 $5 $6.
+            later() {
+              if ((10#$1 != 10#$4)); then
+                ((10#$1 > 10#$4))
+              elif ((10#$2 != 10#$5)); then
+                ((10#$2 > 10#$5))
+              else
+                ((10#$3 > 10#$6))
+              fi
+            }
+            # The latest among the blockers' own, and the lowest of all: number, then the version's three parts.
+            latest=()
+            lowest=()
+            while read -r number title; do
+              if [[ ! "$number" =~ ^[0-9]+$ || ! "$title" =~ $version ]]; then
+                continue
+              fi
+              IFS=. read -r major minor patch <<<"${BASH_REMATCH[2]}" || true
+              if ((${#lowest[@]} == 0)) || later "${lowest[@]:1}" "$major" "$minor" "$patch"; then
+                lowest=("$number" "$major" "$minor" "$patch")
+              fi
+              if [[ "$milestones" == *" $number "* ]]; then
+                if ((${#latest[@]} == 0)) || later "$major" "$minor" "$patch" "${latest[@]:1}"; then
+                  latest=("$number" "$major" "$minor" "$patch")
+                fi
+              fi
+            done <<<"$open"
+            chosen=("${latest[@]}")
+            if ((${#chosen[@]} == 0)); then
+              chosen=("${lowest[@]}")
+            fi
+            if ((${#chosen[@]} == 0)); then
+              milestone_note="none, since no version milestone is open"
+            else
+              named="v$((10#${chosen[1]})).$((10#${chosen[2]})).$((10#${chosen[3]}))"
+              if ! gh api --method PATCH "$api/issues/$ISSUE" -F "milestone=${chosen[0]}" >/dev/null; then
+                refuse "the milestone $named couldn't be set"
+              fi
+              if ! back="$(gh api "$api/issues/$ISSUE" --jq '.milestone.number')" ||
+                [[ "$back" != "${chosen[0]}" ]]; then
+                refuse "the milestone $named didn't read back"
+              fi
+              milestoned="$named"
+              milestone_note="$named"
+            fi
+          fi
+
+          # The label, last and only here: its name is this literal, never a part of Claude's answer.
+          if ! gh api --method POST "$api/issues/$ISSUE/labels" -f 'labels[]=workshop' >/dev/null; then
+            refuse "\`workshop\` couldn't be added"
+          fi
+          blockers=none
+          if ((${#waits[@]} > 0)); then
+            blockers="$(numbers "${waits[@]}")"
+          fi
+          printf '%s\n' "**Queued:** added \`workshop\`. Blocked by: $blockers. Milestone: $milestone_note." \
+            >"$RUNNER_TEMP/queue-note.md"
 
       - name: Comment the proposal
         id: comment
@@ -328,6 +708,13 @@ jobs:
           if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/proposal.md"; then
             echo "::error::Claude's answer has no comment."
             exit 1
+          fi
+          # What the queue step did, or why it didn't, after one blank line: still one comment, and the note is
+          # in the file before the look for a secret.
+          if [[ -f "$RUNNER_TEMP/queue-note.md" ]]; then
+            proposal="$(<"$RUNNER_TEMP/proposal.md")"
+            printf '%s\n\n' "$proposal" >"$RUNNER_TEMP/proposal.md"
+            cat "$RUNNER_TEMP/queue-note.md" >>"$RUNNER_TEMP/proposal.md"
           fi
           if grep -qF -- "$ANTHROPIC_API_KEY" "$RUNNER_TEMP/proposal.md" ||
             grep -qF -- "$GH_TOKEN" "$RUNNER_TEMP/proposal.md"; then

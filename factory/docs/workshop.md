@@ -13,7 +13,9 @@ script, prompt and config file here is written from scratch, and none of its fil
 ## The pipeline
 
 1. **Queue.** Open GitHub issues labelled `workshop`. Only people with triage or write access can add a label, so the
-   label is the trust boundary. Starting a job swaps it for `workshop:in-progress` (a job `job.cs new` starts, such as
+   label is the trust boundary. In the Workshop's own repository the triage workflow can add it too, while
+   `TRIAGE_QUEUES` is `true`, and only to an issue by an author with write access that its own steps find clean ("The
+   triage proposal"). Starting a job swaps it for `workshop:in-progress` (a job `job.cs new` starts, such as
    a manual one, only adds it), which `workshop:needs-info` or
    `workshop:needs-human` replaces while the job waits on someone; a merged, rejected or delivered job drops it. Job
    state lives in `factory/jobs/`, not in the labels, so if that folder is lost, add `workshop` again to requeue an
@@ -782,7 +784,8 @@ Claude (Sonnet, at most 30 turns) only reads the checkout: its tools are `Read`,
 checkout and out of `.git`, with no shell, no file changes and no web access. It follows `factory/triage.md` and
 `docs/agents/triage-labels.md`, takes the issue's title and body as data, and answers with one decision (`workshop`,
 `manual-run` or `needs-triage`) and a comment: what the issue lacks for the queue, how to split it and what it's
-blocked by.
+blocked by. Its answer also says whether anything in the issue must be fixed first (`mustFix`), whether an open issue
+looks like a duplicate of it (`likelyDuplicate`) and which open issues it must wait for (`waitsFor`).
 
 Of the other open issues it reads only what a step writes into the checkout before it runs, with the job's token:
 `open-issues.md`, which lists the number, title, labels and open blockers of every other open issue whose author has
@@ -802,12 +805,35 @@ The workflow's own steps do the writing, with a token that has `issues: write` a
 
 - They post Claude's comment once, and not at all when the decision isn't one of the three or the comment holds the API
   key or the token.
-- They add `needs-triage` when that's the decision. It's the only label the workflow can add.
-- They never add `workshop` or `manual-run`, set a blocker or a milestone, remove a label or change the issue's title
-  or body.
+- They add `needs-triage` when that's the decision.
+- They never add `manual-run`, remove a label or change the issue's title or body. Claude itself writes nothing.
 
-So `workshop` stays a person's decision: they apply the proposal with `/triage <n>` or by hand. The workflow isn't
-copied to other repositories yet (it's not in `owned.txt`).
+While the repository variable `TRIAGE_QUEUES` is `true`, the workflow queues a clean issue by itself. A step between
+Claude's and the comment's takes the answer as a claim: it checks every field of it, and reads the rest again from
+GitHub and the checkout. An issue is clean when all of these hold:
+
+- The decision is `workshop`, nothing must be fixed first, and no duplicate is likely.
+- `open-issues.md` holds the list of the other open issues, not the note that they couldn't be read.
+- The issue, read again, is open, has the title and body the event gave Claude, and has none of the labels in
+  `labels.exclusive` in `factory/config.json`.
+- Each issue it waits for is in that list, is open, isn't labelled `on-hold` or in the `Later` milestone, and doesn't
+  already wait for the new issue, directly or through other open issues.
+
+For a clean issue the step writes in this order, so the queue never sees the issue without its place:
+
+1. Each "blocked by" link the issue lacks, by the blocker's id, and then it reads the links back.
+2. The milestone, unless the issue has one, and then it reads the issue back: the latest version among the open
+   milestones of the issues it waits for, or else the lowest open version. With no open milestone that names a
+   version, none is set, and `job.cs next` leaves the issue in the queue (`queue.requireMilestone`).
+3. The `workshop` label, last.
+
+The comment then ends with a note of what was set. When the issue isn't clean, or a call fails or what it wrote
+doesn't read back, the step stops there, `workshop` stays off, and the note gives the reason and any link or milestone
+it set before, which it doesn't take back. An answer that lacks a field or has one of the wrong type, or a comment
+that holds the API key or the token, fails the run before anything is written, the comment included.
+
+With the variable unset or any other value, `workshop` stays a person's decision: they apply the proposal with
+`/triage <n>` or by hand. The workflow isn't copied to other repositories yet (it's not in `owned.txt`).
 
 ## GitHub environments
 
