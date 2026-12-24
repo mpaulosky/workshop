@@ -1338,6 +1338,12 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("it is in Later", "it is in the `Later` milestone")]
 	[InlineData("it has manual-run and is in Later", "it has the label `manual-run`")]
 	[InlineData("it is in Later and waits for a blocker no issue has", "it is in the `Later` milestone")]
+	[InlineData("the issue's milestone has no title", "the issue couldn't be read again")]
+	[InlineData("the issue's milestone has a title that isn't text", "the issue couldn't be read again")]
+	[InlineData("the issue's milestone isn't an object", "the issue couldn't be read again")]
+	[InlineData("a blocker whose milestone has no title", "#10 couldn't be read")]
+	[InlineData("a blocker whose milestone has a title that isn't text", "#10 couldn't be read")]
+	[InlineData("a blocker whose milestone isn't an object", "#10 couldn't be read")]
 	public async Task Workflow_QueueStepWhenTheIssueIsNotClean_QueuesNothingAndSaysWhy(string scene, string reason)
 	{
 		// Arrange
@@ -1495,6 +1501,38 @@ public sealed partial class TriageWorkflowTests
 				.With(50, issue => issue with { Labels = ["manual-run"], Milestone = "Later" }),
 			"it is in Later and waits for a blocker no issue has" => new World { Answer = Answer("[99]") }
 				.With(50, issue => issue with { Milestone = "Later" }),
+			// The read succeeds with a milestone in it whose title can't be told, so neither can whether it's Later:
+			// #50 and #10 are clean otherwise. #50 has no milestone of its own, so each sets the whole of it.
+			"the issue's milestone has no title" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 50'\ngarbled='.milestone = {\"number\": 3}'",
+			},
+			"the issue's milestone has a title that isn't text" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 50'\ngarbled='.milestone = {\"number\": 3, \"title\": 5}'",
+			},
+			"the issue's milestone isn't an object" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 50'\ngarbled='.milestone = \"Later\"'",
+			},
+			"a blocker whose milestone has no title" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='.milestone = {\"number\": 3}'",
+			},
+			"a blocker whose milestone has a title that isn't text" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='.milestone = {\"number\": 3, \"title\": 5}'",
+			},
+			"a blocker whose milestone isn't an object" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='.milestone = \"Later\"'",
+			},
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
 
