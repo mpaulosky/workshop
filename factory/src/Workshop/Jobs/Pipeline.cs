@@ -1021,7 +1021,7 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Squash-merges an approved job's one open pull request, pinned to the commit given, the one its reviewers saw,
-	///   and only once the Gate passed at that commit, the pull request and its branch are at it and every check run on
+	///   and only once a <c>--merge</c> run of the Gate passed at that commit, the pull request and its branch are at it and every check run on
 	///   it finished green, then moves the job to Merged and clears its label. Only a pull request whose head is in
 	///   this repository counts as the job's: a fork's on a branch named for the job is neither merged nor counted. Once
 	///   the job is saved, it says so in a comment on the issue, naming the pull request; a comment GitHub refuses leaves
@@ -1032,8 +1032,9 @@ public sealed class Pipeline(
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>
 	///   The merge, or why it didn't happen, with the job left at Approve: <c>Job.IllegalMove</c>,
-	///   <c>Merge.GateNotPassed</c> (no <c>gate.json</c> that passed) and <c>Merge.HeadMoved</c> (one that passed at
-	///   another commit), both before GitHub is called; <c>Merge.HeadMoved</c> again for a pull request at another
+	///   <c>Merge.GateNotPassed</c> (no <c>gate.json</c> that passed, or one a run without <c>--merge</c> passed,
+	///   whatever its head) and <c>Merge.HeadMoved</c> (one a <c>--merge</c> run passed at another commit), both
+	///   before GitHub is called; <c>Merge.HeadMoved</c> again for a pull request at another
 	///   commit, before its checks are read or a draft is marked ready; <c>Job.MovedMeanwhile</c> for a job another
 	///   command moved while the checks were read; <c>Merge.NoPullRequest</c>, <c>Merge.AmbiguousPullRequest</c>,
 	///   <c>Merge.HeadNotCurrent</c>,
@@ -1066,14 +1067,16 @@ public sealed class Pipeline(
 			return Outcome<MergeResult>.Fail("Job.IllegalMove", $"Job {issue} is at {job.Stage}; only an approved job merges.");
 		}
 
-		// The Gate's word is on one commit: without its pass at the commit given, GitHub isn't asked anything.
-		if (folders.For(issue).ReadGate().Value is not { Passed: true } gate)
+		// The Gate's word is on one commit: without its pass at the commit given, GitHub isn't asked anything. Only
+		// the merge gate runs the slow tier, so a pass of a run without --merge counts as none, whatever its head.
+		if (folders.For(issue).ReadGate().Value is not { Passed: true, Merge: true } gate)
 		{
 			return Outcome<MergeResult>.Fail(
 				"Merge.GateNotPassed",
 				string.Create(
 					CultureInfo.InvariantCulture,
-					$"Job {issue} has no gate.json that passed, so {head} isn't merged: run the merge gate at it first."));
+					$"Job {issue} has no gate.json that a --merge run passed, so {head} isn't merged: run the merge gate ")
+				+ "at it first.");
 		}
 
 		if (gate.Head != head)

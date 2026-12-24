@@ -121,10 +121,12 @@ public sealed record Job(
 	///   failed checks and the rounds back through the Gate and Review, and lapses when the job escalates again, as it
 	///   does when a reviewer raises a new finding or a fix needs a person, or goes back to Spec for tests or as a
 	///   widening, which changes what the job does after the person saw it. It also ends on a move from
-	///   <see cref="JobStage.Approve" /> back to <see cref="JobStage.Build" /> whose note ends in
-	///   <c>; go-ahead ended</c>, a conflict move or one that gives the extra Rounds included: review findings ended it
-	///   and the approver sent the job back, so a later pass of the reviewers doesn't bring it back. A stop ends every
-	///   go-ahead given before it for good, whether or not the job is resumed. Null when there's none.
+	///   <see cref="JobStage.Approve" /> back to <see cref="JobStage.Build" /> with
+	///   <see cref="JobEvent.GoAheadEnded" />, whatever its note, a conflict move or one that gives the extra Rounds
+	///   included: review findings ended it and the approver sent the job back, so a later pass of the reviewers
+	///   doesn't bring it back. Such a move saved before that field, whose note ends in <c>; go-ahead ended</c>, still
+	///   ends it. A stop ends every go-ahead given before it for good, whether or not the job is resumed. Null when
+	///   there's none.
 	/// </summary>
 	[JsonIgnore]
 	public JobEvent? GoAhead
@@ -132,7 +134,8 @@ public sealed record Job(
 		get
 		{
 			// The latest go-ahead counts, unless the job escalated, went back to Spec, for tests or as a widening, or
-			// went back to Build with a note that says the go-ahead ended, after it: each ends every go-ahead before it.
+			// went back from Approve to Build on a move with GoAheadEnded, or on an older one whose note ends in
+			// "; go-ahead ended", after it: each ends every go-ahead before it.
 			// A stop ended every go-ahead among the moves the history held then, so the search ends at the last stop's.
 			int first = Stops is [.., { } last] ? last.Moves : 0;
 			for (int index = History.Count - 1; index >= first; index--)
