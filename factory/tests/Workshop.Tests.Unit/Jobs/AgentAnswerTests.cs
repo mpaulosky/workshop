@@ -385,6 +385,125 @@ public sealed class AgentAnswerTests
 		read.Message.Should().Contain("needsSpec");
 	}
 
+	// The approver rules on every leftover. A leftover still open on an escalation keeps its build or spec ruling, so
+	// only an approval may hold neither.
+	[Theory]
+	[InlineData("changes", "[]")]
+	[InlineData(
+		"changes",
+		"""
+		[ { "leftover": "src/A.cs: a fix", "ruling": "build", "reason": "The spec allows it." },
+		  { "leftover": "src/B.cs: a case", "ruling": "spec", "widens": true, "reason": "The spec forbids it." },
+		  { "leftover": "src/C.cs: a test", "ruling": "spec", "widens": false, "reason": "The issue asks for it." },
+		  { "leftover": "src/D.cs: a rename", "ruling": "follow-up", "reason": "Separate work." },
+		  { "leftover": "src/E.cs: a guess", "ruling": "drop", "widens": false, "reason": "It's wrong." } ]
+		""")]
+	[InlineData(
+		"escalate",
+		"""
+		[ { "leftover": "src/A.cs: a fix", "ruling": "build", "reason": "No Round is left." },
+		  { "leftover": "src/B.cs: a choice", "ruling": "spec", "widens": true, "reason": "Pick one behavior." } ]
+		""")]
+	[InlineData(
+		"approve",
+		"""
+		[ { "leftover": "src/D.cs: a rename", "ruling": "follow-up", "reason": "Separate work." },
+		  { "leftover": "src/E.cs: a guess", "ruling": "drop", "reason": "It's wrong." } ]
+		""")]
+	public void Read_ApprovalWithUsableRulings_SavesIt(string decision, string rulings)
+	{
+		// Arrange
+		string json = $$"""{ "issue": 42, "decision": "{{decision}}", "rulings": {{rulings}} }""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "approver", 3);
+
+		// Assert
+		read.ErrorCode.Should().BeNull();
+		read.Value.Should().Be(new AgentAnswerFile("approval.json", json));
+	}
+
+	// Each bad ruling stands second, after a good one, so a check that stops at the first ruling lets it through.
+	[Theory]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "later", "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "Build", "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "build" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "build", "reason": " " }""")]
+	[InlineData("changes", """{ "leftover": " ", "ruling": "build", "reason": "y" }""")]
+	[InlineData("changes", """{ "ruling": "build", "reason": "y" }""")]
+	[InlineData("changes", "\"build\"")]
+	[InlineData("changes", "null")]
+	[InlineData("approve", """{ "leftover": "x", "ruling": "build", "reason": "y" }""")]
+	[InlineData("approve", """{ "leftover": "x", "ruling": "spec", "widens": false, "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "spec", "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "spec", "widens": "true", "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "spec", "widens": null, "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "build", "widens": true, "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "drop", "widens": "false", "reason": "y" }""")]
+	public void Read_ApprovalWithAMalformedRuling_RefusesNamingItsPlace(string decision, string second)
+	{
+		// Arrange
+		string json = $$"""
+			{ "issue": 42, "decision": "{{decision}}",
+			  "rulings": [ { "leftover": "src/D.cs: a rename", "ruling": "follow-up", "reason": "Separate work." },
+			    {{second}} ] }
+			""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "approver", 3);
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.MalformedRuling");
+		read.Message.Should().StartWith("Ruling 2 ");
+		read.Value.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData("null")]
+	[InlineData("{}")]
+	[InlineData("\"none\"")]
+	public void Read_ApprovalWhoseRulingsArentAList_Refuses(string rulings)
+	{
+		// Arrange
+		string json = $$"""{ "issue": 42, "decision": "approve", "rulings": {{rulings}} }""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "approver", 3);
+
+		// Assert
+		read.ErrorCode.Should().Be("Answer.MalformedRuling");
+		read.Message.Should().Be("Its rulings must be a list.");
+	}
+
+	[Fact]
+	public void Read_ApprovalWithRulings_ReadsThemBackThroughApprovalFile()
+	{
+		// Arrange
+		const string withRulings = """
+			{ "issue": 42, "decision": "changes", "mustFix": ["src/A.cs: a fix"], "needsSpec": true,
+			  "rulings": [
+			    { "leftover": "src/A.cs: a fix", "ruling": "build", "reason": "The spec allows it." },
+			    { "leftover": "src/B.cs: a case", "ruling": "spec", "widens": true, "reason": "The spec forbids it." },
+			    { "leftover": "src/C.cs: a test", "ruling": "spec", "widens": false, "reason": "The issue asks for it." } ] }
+			""";
+		const string without = """{ "issue": 42, "decision": "approve" }""";
+
+		// Act
+		ApprovalFile? read = JsonSerializer.Deserialize(
+			AgentAnswer.Read(withRulings, 42, "approver", 3).Value!.Json, WorkshopJson.Default.ApprovalFile);
+		ApprovalFile? readWithout = JsonSerializer.Deserialize(
+			AgentAnswer.Read(without, 42, "approver", 3).Value!.Json, WorkshopJson.Default.ApprovalFile);
+
+		// Assert
+		read!.Rulings.Should().Equal(
+			new RulingFile("src/A.cs: a fix", "build", null, "The spec allows it."),
+			new RulingFile("src/B.cs: a case", "spec", true, "The spec forbids it."),
+			new RulingFile("src/C.cs: a test", "spec", false, "The issue asks for it."));
+		readWithout!.Decision.Should().Be("approve");
+		readWithout.Rulings.Should().BeNull();
+	}
+
 	[Fact]
 	public void Read_ApprovalWithAnotherDecision_Refuses()
 	{

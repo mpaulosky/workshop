@@ -310,6 +310,105 @@ public sealed class PipelineTests : IDisposable
 		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
+	// A widening is no second intake either: what the approver's mustFix names never makes a file trusted.
+	[Theory]
+	[InlineData("""{ "kind": "change", "protectedFiles": [".github/workflows/ci.yml", "global.json"] }""")]
+	[InlineData("not json")]
+	public async Task MoveAsync_Widening_CarriesTheEarlierCheckedProtectedFilesForward(string intake)
+	{
+		// Arrange
+		JobEvent spec = new(
+			JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted", ProtectedFiles: [".github/workflows/ci.yml"]);
+		Save(new Job(42, "Pin the CI image", JobStage.Approve, 2, [spec]));
+		await File.WriteAllTextAsync(
+			Path.Combine(_jobs.For(42).Path, "intake.json"), intake, TestContext.Current.CancellationToken);
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", "admin")));
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Spec, "approver: a case", TestContext.Current.CancellationToken, widen: true);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull();
+		moved.Value!.History[^1].ProtectedFiles.Should().Equal(".github/workflows/ci.yml");
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Should().BeEquivalentTo(new { Stage = JobStage.Spec, Round = 2 });
+		saved.History[^1].Should().BeEquivalentTo(new JobEvent(
+			JobStage.Approve, JobStage.Spec, FixedTime.Noon, "approver: a case",
+			ProtectedFiles: [".github/workflows/ci.yml"]));
+		saved.TrustedProtectedFiles([".github/workflows/ci.yml", "global.json"]).Should().Equal(".github/workflows/ci.yml");
+		await _issues.DidNotReceiveWithAnyArgs().ReadAuthorAsync(default, TestContext.Current.CancellationToken);
+	}
+
+	// The extra Rounds go on counting Rounds, so each Round that ends still files its answers under its own number.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task MoveAsync_ExtraRounds_KeepEachEarlierRoundsAnswersUnderItsRound(bool onAWidening)
+	{
+		// Arrange
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		Save(new Job(42, "Add User search", JobStage.Approve, 3, []));
+		string folder = Path.Combine(_folder.Path, "factory", "jobs", "42");
+		await File.WriteAllTextAsync(Path.Combine(folder, "review-code.json"), "review of Round 3", cancellationToken);
+		await File.WriteAllTextAsync(Path.Combine(folder, "approval.json"), "approval of Round 3", cancellationToken);
+
+		// Act
+		if (onAWidening)
+		{
+			await _pipeline.MoveAsync(
+				42, JobStage.Spec, "approver: a case", cancellationToken, widen: true, extraRounds: true);
+			await _pipeline.MoveAsync(42, JobStage.Build, "spec ready", cancellationToken);
+		}
+		else
+		{
+			await _pipeline.MoveAsync(42, JobStage.Build, "approver: a fix", cancellationToken, extraRounds: true);
+		}
+
+		Job fourth = _jobs.For(42).ReadJob().Value!;
+		Save(fourth with { Stage = JobStage.Approve });
+		await File.WriteAllTextAsync(Path.Combine(folder, "review-code.json"), "review of Round 4", cancellationToken);
+		await File.WriteAllTextAsync(Path.Combine(folder, "approval.json"), "approval of Round 4", cancellationToken);
+		Outcome<Job> fifth = await _pipeline.MoveAsync(42, JobStage.Build, "approver: a fix", cancellationToken);
+
+		// Assert
+		fourth.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 4 });
+		fifth.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 5 });
+		Dictionary<string, string> filed = Directory
+			.EnumerateFiles(Path.Combine(folder, "rounds"), "*.json", SearchOption.AllDirectories)
+			.ToDictionary(
+				file => Path.GetRelativePath(folder, file).Replace('\\', '/'), File.ReadAllText, StringComparer.Ordinal);
+		filed.Should().BeEquivalentTo(new Dictionary<string, string>
+		{
+			["rounds/3/review-code.json"] = "review of Round 3",
+			["rounds/3/approval.json"] = "approval of Round 3",
+			["rounds/4/review-code.json"] = "review of Round 4",
+			["rounds/4/approval.json"] = "approval of Round 4",
+		});
+	}
+
+	[Theory]
+	[InlineData(
+		3, JobStage.Build, false, true, "Workshop: Approve → Build (extra Rounds), Round 4: `x`.")]
+	[InlineData(
+		3, JobStage.Spec, true, true, "Workshop: Approve → Spec (widening, extra Rounds), Round 3: `x`.")]
+	[InlineData(
+		2, JobStage.Spec, true, false, "Workshop: Approve → Spec (widening, Round kept), Round 2: `x`.")]
+	public async Task MoveAsync_WideningOrExtraRounds_SaysSoInTheComment(
+		int round, JobStage to, bool widen, bool extraRounds, string expected)
+	{
+		// Arrange
+		Save(Job.Start(42, "Add User search") with { Stage = JobStage.Approve, Round = round });
+
+		// Act
+		await _pipeline.MoveAsync(
+			42, to, "x", TestContext.Current.CancellationToken, widen: widen, extraRounds: extraRounds);
+
+		// Assert
+		await _issues.Received(1).CommentAsync(42, expected, Arg.Any<CancellationToken>());
+		await _issues.ReceivedWithAnyArgs(1).CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
 	[Fact]
 	public async Task MoveAsync_IllegalMoveToBuild_FilesNothing()
 	{
