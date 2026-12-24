@@ -885,7 +885,8 @@ Management API token files) escalates at Approve, without running the approver, 
 `gate.json` doesn't have `noPersonReview`: the Gate
 lists those files in `gate.json`, so the rule is the same for every job. The one exception is a job at Approve for
 rulings, where the approver answers first: review findings sent it there before a person is asked, and the files the
-Gate listed are then no reason for the approver to escalate on a `changes` answer. A held job's go-ahead on its push is also the
+Gate listed are then no reason for the approver to escalate on a `changes` answer. A held job's go-ahead on its push
+is also the
 person's decision on them, so right after its release the approver runs, told so, and its approval sends the job on to
 the merge. Where `personReviewsProtected` is `false`, the Gate writes `noPersonReview` and the approver runs instead:
 a listed file's path alone is no reason for it to escalate, and what the change does to sign-in, authorization,

@@ -847,7 +847,8 @@ approver, and go on as step 3 does after its move.
    `reason`, a script's or git's message, a file's name) is replaced in both by `approve: a person decides`, and the
    person sees it in the question. For any other job the comment carries the reason, followed by `approval.json`'s
    `risks`, when it has any, as a list under "Open risks", and by its `rulings`, when it has any, each with its
-   reason, as a list under "Rulings". Write each of the `risks`, and each ruling's `leftover` and `reason`, as a code span, on one line,
+   reason, as a list under "Rulings". Write each of the `risks`, and each ruling's `leftover` and `reason`, as a code
+   span, on one line,
    with every line break in it written as a space, fenced as step 6.8 says, its space beside a leading or trailing
    backtick included: the text grew from an issue and a diff others wrote, and an `@name` or a `#12` in it would ping
    or link.
