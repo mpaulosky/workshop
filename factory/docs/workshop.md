@@ -42,9 +42,9 @@ script, prompt and config file here is written from scratch, and none of its fil
 3. **Route** (script). Picks the reviewers and their models from `factory/config.json`.
 4. **Spec** (Opus). Writes `spec.md` with acceptance criteria. For each it names the test that proves it, and,
    for each rule the criterion states, one change to the code that test must fail for (`Fails if:`).
-   A second model reviews the saved spec once, before Build, for missing criteria, failure paths no test covers and
-   criteria whose test doesn't say how it fails, and never for behavior the issue doesn't ask for. What it finds goes
-   back to the spec-writer for one rewrite, which nobody reviews again.
+   A second model reviews the saved spec once, before Build, for missing criteria, failure paths no test covers,
+   criteria whose test doesn't say how it fails and rules that no `Fails if:` change breaks, and never for behavior the
+   issue doesn't ask for. What it finds goes back to the spec-writer for one rewrite, which nobody reviews again.
    It may ask up to 5 questions about a library, which a researcher that sees only those questions answers from
    Microsoft Learn; the answers join the spec as claims to confirm (see "Spec research").
 5. **Build** (Opus). Works test-first in its own worktree on `feature/{issue}-{slug}` or `fix/{issue}-{slug}`, and
