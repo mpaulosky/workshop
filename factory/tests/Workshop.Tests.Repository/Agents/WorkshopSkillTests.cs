@@ -4287,7 +4287,7 @@ public sealed class WorkshopSkillTests
 		string endings = MessageEndings();
 
 		// Act
-		string rules = endings[endings.IndexOf(AfterTheBullets, StringComparison.Ordinal)..];
+		string rules = RulesAfterTheBullets(endings);
 
 		// Assert
 		rules.Should().Contain("Never write `Nothing needed from you` while a question is open or a manual job waits for "
@@ -4301,7 +4301,7 @@ public sealed class WorkshopSkillTests
 		string endings = MessageEndings();
 
 		// Act
-		string rules = endings[endings.IndexOf(AfterTheBullets, StringComparison.Ordinal)..];
+		string rules = RulesAfterTheBullets(endings);
 
 		// Assert
 		rules.Should().Contain("These endings hold in `/workshop run`, in [/workshop run --team](#workshop-run---team) "
@@ -4318,7 +4318,7 @@ public sealed class WorkshopSkillTests
 		string endings = MessageEndings();
 
 		// Act
-		string rules = endings[endings.IndexOf(AfterTheBullets, StringComparison.Ordinal)..];
+		string rules = RulesAfterTheBullets(endings);
 
 		// Assert
 		rules.Should().Contain("The line on the jobs being worked and a manual job's line go in the terminal only: never "
@@ -5271,6 +5271,14 @@ public sealed class WorkshopSkillTests
 		string ask = SkillText.Between(ReadSkill(), "## Ask the person", "## File a follow-up");
 		return SkillText.Between(ask, "While the run has an active job, end every message",
 			"Each time you ask the person about a job, also save");
+	}
+
+	// The rules that hold for every ending: the endings from the first words after the bullets on.
+	private static string RulesAfterTheBullets(string endings)
+	{
+		int from = endings.IndexOf(AfterTheBullets, StringComparison.Ordinal);
+		from.Should().BeGreaterThanOrEqualTo(0, $"the endings should have {AfterTheBullets} after the bullets");
+		return endings[from..];
 	}
 
 	private static string ReadSkill()
