@@ -4505,13 +4505,15 @@ public sealed class GateTests : IDisposable
 		Action save = how switch
 		{
 			"stopped, resumed and moved to Build" => () => StopAndMove(how),
-			"given a go-ahead" => () =>
-			{
-				GoAhead(Head, "patch-1");
-				Patch("patch-1");
-			},
+			"given a go-ahead" => GiveAGoAhead,
 			_ => () => MoveMeanwhile(how),
 		};
+		void GiveAGoAhead()
+		{
+			GoAhead(Head, "patch-1");
+			Patch("patch-1");
+		}
+
 		if (when == "during the fetch")
 		{
 			DuringTheFetch(save);

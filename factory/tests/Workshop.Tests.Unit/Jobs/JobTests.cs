@@ -1704,7 +1704,12 @@ public class JobTests
 			new(JobStage.Approve, JobStage.Build, FixedTime.Noon, "approver: changes"),
 			new(JobStage.Build, JobStage.Gate, FixedTime.Noon, null),
 		];
-		Job first = Job.Start(42, "Pin the CI image") with { Stage = JobStage.Gate, Round = 2, History = [toSpec, .. later] };
+		Job first = Job.Start(42, "Pin the CI image") with
+		{
+			Stage = JobStage.Gate,
+			Round = 2,
+			History = [toSpec, .. later],
+		};
 		Job now = first with { History = [other, .. later] };
 		Job unchanged = first with { History = [toSpec with { ProtectedFiles = [.. toSpec.ProtectedFiles!] }, .. later] };
 
