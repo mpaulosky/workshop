@@ -171,9 +171,9 @@ or `false` on every `spec` ruling; on any other it's `false`. A `build` or `spec
 
 Fill `mustFix` (each one a sentence naming the file) for `changes`. `needsSpec` is `true` only on `changes` with a
 `spec` ruling, and `false` otherwise. For `escalate`, `reason` says what the person has to decide, and `risks` lists
-each open finding that lets someone get or keep access, or leaves a criterion unproven: one sentence each, naming the file, the worst first. Don't call reviewers' answers a pass when such a finding
-is open, and don't leave one only in `followUps`. `risks` stays empty for `approve` and `changes`, and for an escalation
-with none.
+each open finding that lets someone get or keep access, or leaves a criterion unproven: one sentence each, naming the
+file, the worst first. Don't call reviewers' answers a pass when such a finding is open, and don't leave one only in
+`followUps`. `risks` stays empty for `approve` and `changes`, and for an escalation with none.
 
 `followUps` repeats the leftovers ruled `follow-up`, each as one sentence naming the file, and nothing else: the
 orchestrator files them from `rulings`, and the retro counts this field.
