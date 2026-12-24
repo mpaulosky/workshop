@@ -508,7 +508,49 @@ public sealed partial class TriageWorkflowTests
 
 		// Assert
 		ClaudeArgument(step, "--model").Should().Be("claude-sonnet-5-6");
-		ClaudeArgument(step, "--max-turns").Should().Be("20");
+		ClaudeArgument(step, "--max-turns").Should().Be("30");
+	}
+
+	[Fact]
+	public void Workflow_ClaudeArguments_AreOnlyTheExpectedOnesBesideTheTurnLimit()
+	{
+		// Arrange
+		string workflow = Workflow();
+
+		// Act
+		string step = Step(Job(workflow, "triage"), "triage");
+		string[] arguments = [.. Lines(Block(step, "claude_args"))
+			.Skip(1)
+			.Select(line => line.Trim())
+			.Where(line => line.Length > 0 && !line.StartsWith("--max-turns ", StringComparison.Ordinal))];
+
+		// Assert
+		arguments.Should().Equal(
+			"--model claude-sonnet-5-6",
+			"--permission-mode dontAsk",
+			"--setting-sources user",
+			"--strict-mcp-config",
+			"--tools \"Read,Glob,Grep\"",
+			"--allowedTools \"Read(./**)\"",
+			"--disallowedTools \"Read(./.git/**)\"",
+			"--json-schema '{\"type\":\"object\",\"properties\":{"
+			+ "\"decision\":{\"type\":\"string\",\"enum\":[\"workshop\",\"manual-run\",\"needs-triage\"]},"
+			+ "\"comment\":{\"type\":\"string\"}},"
+			+ "\"required\":[\"decision\",\"comment\"],\"additionalProperties\":false}'");
+	}
+
+	[Fact]
+	public void Workflow_TriageJob_StopsAfterTenMinutes()
+	{
+		// Arrange
+		string workflow = Workflow();
+
+		// Act
+		string[] limits = [.. WithoutComments(Job(workflow, "triage"))
+			.Where(line => line.Contains("timeout-minutes", StringComparison.Ordinal))];
+
+		// Assert
+		limits.Should().Equal("    timeout-minutes: 10");
 	}
 
 	[Fact]
@@ -1042,6 +1084,7 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("factory/docs/workshop.md", "comments a triage proposal")]
 	[InlineData("factory/docs/workshop.md", "`workshop` stays a person's decision")]
 	[InlineData("factory/docs/workshop.md", "| `triage` | `ANTHROPIC_API_KEY` |")]
+	[InlineData("factory/docs/workshop.md", "Claude (Sonnet, at most 30 turns) only reads the checkout")]
 	[InlineData("ADOPTING.md", "`ANTHROPIC_API_KEY` in the `triage` environment")]
 	[InlineData("ADOPTING.md", "Without it, `triage.yml` skips triage and passes")]
 	[InlineData(
