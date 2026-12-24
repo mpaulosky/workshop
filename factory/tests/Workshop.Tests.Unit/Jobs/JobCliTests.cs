@@ -606,7 +606,8 @@ public sealed class JobCliTests : IDisposable
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(
 				[new PullRequest(7, "feature/42-add-search", MergeHead, false, InThisRepository: true)]));
-		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(MergeHead));
+		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok(MergeHead));
 		_pulls.ListCheckRunsAsync(MergeHead, Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
 		_pulls.SquashMergeAsync(7, MergeHead, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
@@ -645,7 +646,8 @@ public sealed class JobCliTests : IDisposable
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(
 				[new PullRequest(7, "feature/42-add-search", MergeHead, false, InThisRepository: true)]));
-		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(MergeHead));
+		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok(MergeHead));
 		_pulls.ListCheckRunsAsync(MergeHead, Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
 		_pulls.SquashMergeAsync(7, MergeHead, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));

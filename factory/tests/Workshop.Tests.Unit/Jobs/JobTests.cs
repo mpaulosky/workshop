@@ -1662,7 +1662,8 @@ public class JobTests
 		approved = approved
 			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
 		Job plain = approved.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "approver: changes").Value!;
-		Job ended = approved.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "approver: changes", endGoAhead: true).Value!;
+		Job ended = approved
+			.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "approver: changes", endGoAhead: true).Value!;
 
 		// Act
 		string plainJson = JsonSerializer.Serialize(plain, WorkshopJson.Default.Job);
