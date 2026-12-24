@@ -432,6 +432,8 @@ public sealed class AgentAnswerTests
 	[InlineData("changes", """{ "leftover": "x", "ruling": "build", "reason": " " }""")]
 	[InlineData("changes", """{ "leftover": " ", "ruling": "build", "reason": "y" }""")]
 	[InlineData("changes", """{ "ruling": "build", "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": 7, "ruling": "build", "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "build", "reason": 7 }""")]
 	[InlineData("changes", "\"build\"")]
 	[InlineData("changes", "null")]
 	[InlineData("approve", """{ "leftover": "x", "ruling": "build", "reason": "y" }""")]
@@ -474,6 +476,23 @@ public sealed class AgentAnswerTests
 		// Assert
 		read.ErrorCode.Should().Be("Answer.MalformedRuling");
 		read.Message.Should().Be("Its rulings must be a list.");
+	}
+
+	// Only the approver's answer gained rulings: no other role's is refused for a field of that name.
+	[Fact]
+	public void Read_ReviewWithAStrayRulings_SavesItUnchecked()
+	{
+		// Arrange
+		const string json = """
+			{ "issue": 42, "reviewer": "code", "verdict": "pass", "findings": [], "rulings": "none" }
+			""";
+
+		// Act
+		Outcome<AgentAnswerFile> read = AgentAnswer.Read(json, 42, "code", 3);
+
+		// Assert
+		read.ErrorCode.Should().BeNull();
+		read.Value!.FileName.Should().Be("review-code.json");
 	}
 
 	[Fact]
