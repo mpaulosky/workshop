@@ -124,9 +124,15 @@
   prints `RELEASED <holder>`. `show` prints `HELD <issue> <since>` or `FREE`. A file it can't read is
   `Turn.Unreadable` until a forced release. A reader waits up to a second for a file the taker hasn't written yet.
   `Print` takes a missing value as a refusal, which an `int` never is, so `JobCli` prints a release by its code.
-- `job.cs merge <issue>` merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
+- `job.cs merge <issue>` needs the commit to merge, and prints the usage without one:
+  `job.cs merge <issue> --head <commit>` merges only the commit the reviewers saw, a full id of 40 or 64 lowercase hex
+  digits: a `gate.json` that didn't pass, or can't be read, refuses it with `Merge.GateNotPassed`, and one that passed
+  at another commit, or a pull request that shows another, with `Merge.HeadMoved`. Both are asked before the branch's
+  head or a check is read, and before a draft is marked ready. It
+  merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
-  ready first, and squash-merges pinned to that head. Only a pull request whose head repository is this repository
+  ready first, and squash-merges pinned to that head, the commit it was given. Only a pull request whose head
+  repository is this repository
   counts as the job's (`PullRequest.InThisRepository`, through `Pipeline`'s one rule, which `sync` and the move to
   Rejected share): a fork's, or a deleted fork's, on a branch named for the job never does, so it's never merged and
   never makes the job's own ambiguous, and a job with only such a one is refused with `Merge.NoPullRequest`. A
@@ -166,7 +172,13 @@
   operating system frees it when its holder ends. A stop the second read
   holds and the command's first read didn't, resumed since or not, refuses a move forward, a merge right before the
   squash-merge, a release, and a `--push` that only a go-ahead let through, saying to run the command again; a move
-  to Escalated or Rejected, and what GitHub already did, are still saved. A refused move puts the Stage's label back,
+  to Escalated or Rejected, and what GitHub already did, are still saved. That second read also
+  compares the Stage and the history it holds with the ones the command first read: every move but one to Escalated
+  or Rejected, and a merge right before the squash-merge, refuse a job another command moved meanwhile with
+  `Job.MovedMeanwhile`, and a push that rests on a go-ahead, and a release, with `Gate.JobMoved`. Two reads differ
+  when the Stage does, or any move of the history (`Job.MovedSince`); a stop or a resume alone is no move. `sync` and
+  `pr` save without that comparison, and a job moved during the call that squash-merges is still saved as Merged. A
+  refused move puts the Stage's label back,
   with a line in `Pipeline.CommentWarning` when GitHub refuses that, and so does one whose save can't be made
   (`Job.Busy`, `JobFile.Unreadable`). A merge whose save can't be made after the squash-merge fails naming the merged
   pull request and `job.cs sync`, a sync stops and leaves the job for its next run, and `pr` keeps no number. The
@@ -184,10 +196,11 @@
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
   or refuses with `Job.NoGoAhead`. It holds until the job escalates again or goes back to Spec, for tests or to be
   widened (`Job.GoAhead`), and the board's card shows "merge when green" meanwhile. Review findings can end it too,
-  before the approver sends the job back: a move from Approve to Build whose note ends in `; go-ahead ended`, a
-  conflict move or one with `--extra-rounds` included, ends the go-ahead in `job.json`, since `Job.GoAhead` reads the
-  note. `job.cs go-ahead` then refuses it with `Job.NoGoAhead`, the Gate no longer pushes on it, and a job stopped
-  earlier no longer merges on it; the words anywhere else in a note, or on a move from another Stage, end nothing,
+  before the approver sends the job back: a move from Approve to Build with `--end-go-ahead`, a
+  conflict move or one with `--extra-rounds` included, ends the go-ahead in `job.json` (`JobEvent.GoAheadEnded`), and
+  an older note ending in `; go-ahead ended` still does. `job.cs go-ahead` then refuses it with `Job.NoGoAhead`, the
+  Gate no longer pushes on it, and a job stopped earlier no longer merges on it; the option on any other move is
+  `Job.IllegalMove`, the words anywhere else in a note, or on a move from another Stage, end nothing,
   and only a go-ahead given after that move holds. Only the move from Escalated to Approve
   takes one, and only with a full commit as its head. A review since the go-ahead that doesn't pass, or can't be read,
   ends it with `Job.GoAheadLapsed`. On a Workshop job whose `gate.json` lists `protectedChanged`, the move also records
@@ -414,7 +427,11 @@
   during the run still pushes, and a file intake didn't name still fails with `Gate.ProtectedPath`. Every passing run
   of a Workshop job then writes `noPersonReview` to `gate.json` (`GateReport.NoPersonReview`), pushed or not and
   whatever it changed; a manual job's run never does, and the field is left out when it's `false`. `/workshop` and
-  the approver skip a stop made only for a path on that field alone. `gate.cs <issue> --release`
+  the approver skip a stop made only for a path on that field alone.
+  `gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at another one is
+  refused with `Gate.HeadMoved` before the checks run, and one that left it while they ran keeps its pass and pushes
+  nothing, with the same code. The commit is a full id, as for the merge, `--merge --push` without one prints the
+  usage, and `--push` alone and `--release` take none. `gate.cs <issue> --release`
   (`Gate.ReleaseAsync`) pushes a held job a person gave the go-ahead, without the checks: only a Workshop job whose
   go-ahead recorded a protected patch (`Gate.NoGoAhead`), whose `gate.json` passed at that head (`Gate.NotPassed`),
   and whose worktree is clean at it (`Gate.HeadMoved`); it prints `PUSHED <issue> at <head>`. The Gate pushes
