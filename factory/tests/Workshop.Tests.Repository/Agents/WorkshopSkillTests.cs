@@ -2357,6 +2357,7 @@ public sealed class WorkshopSkillTests
 		string conflict = SkillText.Between(
 			skill, "A conflict in either merge:", "After the merge and before the merge gate");
 		string mergeGate = SkillText.Between(skill, "2. `gate.cs <n> --merge --push`", "`PASS` then `HELD`:");
+		string merge = SkillText.Between(skill, "3. `job.cs merge <n>`. While it refuses", "4. `MERGED`:");
 		string manual = SkillText.Between(
 			skill, "The job parks at Build until", "- Never run `--widen` or `--extra-rounds` for a manual job");
 
@@ -2365,12 +2366,15 @@ public sealed class WorkshopSkillTests
 		changes.Should().Contain(
 			"On a job whose go-ahead ended (step 1), every move from Approve to Build gives its note followed by "
 			+ "`; go-ahead ended`, such as `approver: changes; go-ahead ended`: the two moves above, a manual job's plain "
-			+ "move, step 4.1's conflict and step 4.2's failed merge gate alike.",
+			+ "move, step 7.4.1's conflict, step 7.4.2's failed merge gate and step 7.4.3's failed check alike.",
 			"the step that makes the move says so itself, so the commands as written don't leave the go-ahead set");
 		conflict.Should().Contain(
 			"On a job whose go-ahead ended, the note ends as step 7.2 says: `conflicts with main; go-ahead ended`.");
 		mergeGate.Should().Contain(
 			"On a job whose go-ahead ended, the note ends as step 7.2 says, with `; go-ahead ended` after the codes.");
+		merge.Should().Contain(
+			"`Merge.ChecksFailed` sends the job to the builder with the failed checks' logs. On a job whose go-ahead "
+			+ "ended, the note of that move ends as step 7.2 says, with `; go-ahead ended`.");
 		manual.Should().Contain(
 			"On a job whose go-ahead ended, the note of its move from Approve to Build ends as step 7.2 says, with "
 			+ "`; go-ahead ended`.");
@@ -4578,6 +4582,11 @@ public sealed class WorkshopSkillTests
 				"For any other job the comment carries the reason, followed by `approval.json`'s `risks`, when it has "
 				+ "any, as a list under \"Open risks\", and by its `rulings`, when it has any, each with its reason, as a "
 				+ "list under \"Rulings\".");
+		escalate.Should().Contain(
+			"A held and unpushed job (step 7.1) may have no pull request, or one at an old head: mark none ready, put "
+			+ "the comment where step 6.8 puts it, on the issue, and write into the go-ahead `gate.json`'s `head`, or "
+			+ "the head of the latest run that passed when step 7.1 goes by that run.",
+			"the step can't mark, comment on or take a head from a pull request such a job doesn't have");
 		skill.Should().Contain(
 			"`escalate`: `job.cs move <n> escalated --note '<reason>'`, mark the pull request ready and comment the "
 			+ "reason on it.");
