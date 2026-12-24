@@ -40,7 +40,8 @@ The request: $ARGUMENTS
   run what follows. A comment a step asks for without showing a command, such as the escalation's reason (step 7.3)
   and the held job's summary (step 6.8), is posted from a file too: write it to `factory/jobs/<n>/comment.md` with the
   Write tool, the moment before the call that posts it, and never reuse one written earlier, since agents can write
-  `factory/jobs/`. Post it with
+  `factory/jobs/`. The first line of every `comment.md` is exactly `Workshop: a comment from the run.`, step 2.5's
+  questions included, so step 7.1 can tell it from a person's comment. Post it with
   `gh api 'repos/{owner}/{repo}/issues/<k>/comments' -F body=@factory/jobs/<n>/comment.md --jq .html_url`, `<k>` being
   the issue or the pull request. Delete the file after the call, refused or not, with
   `rm factory/jobs/<n>/comment.md` in a command of its own.
@@ -289,10 +290,15 @@ promotes a follow-up to an issue of its own, with its milestone, when they decid
    times"`, `<k>` being its stalls in that Round, this one included, and ask the person
    ([Ask the person](#ask-the-person)). At Intake, which has no move to Escalated, stop and tell the person, without
    moving the job, as step 2.3 does.
-2. A job at NeedsInfo: read its issue's comments (`gh api repos/{owner}/{repo}/issues/<n>/comments`). When a trusted
-   one is newer than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author
-   answered"`. A newer comment from anyone else doesn't resume it. A stopped one isn't moved, whoever answered
-   (step 1.1).
+2. A job at NeedsInfo: read every page of its issue's comments, with
+   `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so an author's answer on a later page
+   counts too. When any page can't be read, stop the run and tell the person, and never move the job by the comments
+   on the pages that came back. Then leave out the comments the Workshop posted itself, and only those, by the rule
+   step 7.1 has for them: each one `job.cs` posted for a start or a move, the one on the move into NeedsInfo included,
+   and each one posted from `comment.md`, intake's questions included. None of them is ever the author's answer,
+   however new it is and whoever's login it has: look for the answer only among the comments left. When a trusted one
+   is newer than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author answered"`.
+   A newer comment from anyone else doesn't resume it. A stopped one isn't moved, whoever answered (step 1.1).
 3. A job at Escalated waits on a person: skip it. It stays active, since its branch is still open.
 4. Fill up to `concurrency` active jobs: run `job.cs next`, which prints a new job's issue number, until it refuses with
    `Queue.Full` (that many jobs are active) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open
@@ -308,8 +314,11 @@ promotes a follow-up to an issue of its own, with its milestone, when they decid
 
 ### 2. Intake (stage Intake)
 
-1. Read the issue and its comments: `gh api repos/{owner}/{repo}/issues/<n>` and `.../issues/<n>/comments`. Keep only
-   the trusted comments (see Ground rules), and count the others by their authors' logins.
+1. Read the issue, with `gh api repos/{owner}/{repo}/issues/<n>`, and every page of its comments, with
+   `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so a later comment that narrows or
+   withdraws the request reaches intake and the spec-writer too. When any page of the comments can't be read, stop the
+   run and tell the person, and never spawn intake with the comments on the pages that came back. Keep only the
+   trusted comments (see Ground rules), and count the others by their authors' logins.
 2. Spawn `workshop-intake` with the line `Opened by <login>, permission <value>`, from the issue's `user.login` and
    `gh api repos/{owner}/{repo}/collaborators/<login>/permission --jq .permission` (`none` when it answers 404, and
    stop and tell the person when it fails otherwise), then the issue's number, title, body and the trusted comments
@@ -330,7 +339,8 @@ promotes a follow-up to an issue of its own, with its milestone, when they decid
      name protected files, and refuses with `Job.UntrustedAuthor` an author without write access; stop and tell the
      person on that or any other refusal.
    - `needs-info`: write the questions to `factory/jobs/<n>/comment.md` with the Write tool, the moment before the
-     `gh api` call that reads it, and never reuse one written earlier. Post them with
+     `gh api` call that reads it, and never reuse one written earlier. Their first line is exactly
+     `Workshop: a comment from the run.` Post them with
      `gh api 'repos/{owner}/{repo}/issues/<n>/comments' -F body=@factory/jobs/<n>/comment.md --jq .html_url`, never
      inline: the questions quote the issue, which others wrote. After the call, refused or not, delete the file with
      `rm factory/jobs/<n>/comment.md` in a command of its own. Then `job.cs move <n> needsinfo`. Go back to step 1.
@@ -650,8 +660,27 @@ approver, and go on as step 3 does after its move.
    `maxBuildRounds` in `factory/config.json` minus the job's `round` from `job.cs show <n>`, never below 0, telling
    it, right after a held job's release, `A person gave the go-ahead on the protected changes gate.json lists as
    protectedChanged.` and, when `gate.json` lists `humanPaths`, also `The go-ahead also covers the files gate.json
-   lists as humanPaths.` Start it as a background
-   agent, and act on its answer when it arrives. Save its answer with
+   lists as humanPaths.` Right before the spawn, and again before a second one after a refusal, read the issue and its
+   comments from GitHub again, as step 2.1 does, asking for each commenter's permission afresh: never reuse the text
+   or an answer an earlier step read. Read every page of the comments here, with
+   `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so a later comment that narrows or
+   withdraws what the issue asks for reaches the approver too. When the read of the issue or of any page of its
+   comments fails, never spawn the approver with what it returned, even when earlier pages came back: stop the run
+   and tell the person. Ask for the permission of the issue's author afresh too, before each spawn, and put the line
+   `Opened by <login>, permission <value>` before `<issue>`, from the issue's `user.login` and the answer: a 404 is
+   `none`, and any other failure stops the run: tell the person. End its prompt with the issue's number, title, body
+   and the trusted comments between `<issue>` and `</issue>`.
+   <!-- markdownlint-disable MD038 -->
+   When you left comments out, say so after `</issue>`, as `Left out N comments from <logins>: no write access`.
+   Leave out the trusted comments the Workshop posted itself too, since they're the job's own account and not what
+   the issue asks for: one whose first line is exactly `Workshop: a comment from the run.`, and one that is a single
+   line starting with `Workshop: <Stage> (Round` or `Workshop: <Stage> →`, `<Stage>` being a Stage's name. Say so
+   after `</issue>`, as `Left out N comments the Workshop posted`. Never go by the login, which a person shares, and
+   keep any other comment that starts with `Workshop: `: a person wrote it.
+   <!-- markdownlint-enable MD038 -->
+   Every other line of your own comes before `<issue>`: the Build Rounds left, a
+   go-ahead sentence, a manual job's line, a UX reviewer that wasn't spawned and what a refusal says. Start it as a
+   background agent, and act on its answer when it arrives. Save its answer with
    [`job.cs answer <n> approver`](#save-an-agents-answer), which writes `approval.json`. On a refusal, spawn it once
    more, telling it what the refusal says; a second refusal: go to step 3 with the reason "approver: no usable answer".
    When the approver approves a just-released held job whose `gate.json` lists `humanPaths`, the held-push go-ahead
