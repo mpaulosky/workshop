@@ -462,8 +462,8 @@ public sealed partial class AgentFilesTests
 			.And.Contain("A fix in a file the diff doesn't change is no follow-up for that alone.")
 			.And.Contain("Set `\"needsSpec\": true` when any ruling is `spec`.")
 			.And.Contain(
-				"Both hold unless you escalate for a reason above: the decision is then `escalate`, the rulings stay as "
-				+ "they are, and `needsSpec` is left out or `false`, since it's `true` only on `changes`.")
+				"Both hold unless you escalate: the decision is then `escalate`, the rulings stay as they are, and "
+				+ "`needsSpec` is left out or `false`, since it's `true` only on `changes`.")
 			.And.NotContain("A fix that needs a file the diff doesn't change always goes in `followUps`")
 			.And.NotContain("With no Round left, it goes in `followUps`");
 	}
