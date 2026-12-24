@@ -168,6 +168,14 @@ whole class with one change, and says which under `## Classes fixed` in `build.m
 reads as none and keeps only its text entries otherwise, and a `repeats` that isn't a whole number below the finding's
 own Round reads as none. `retro.cs` counts, per job, the findings that repeat an earlier Round's rule.
 
+A gap one job's tests had is checked for in later jobs, through the test lessons. The code reviewer gives a finding a
+`lesson` only when a test proves too little or is missing: the gap in general terms, such as "a name check needs a
+near-match case". It repeats a lesson the list already has word for word, so the engine counts the jobs that gave it.
+`/workshop` runs `job.cs lessons` right before it starts one of four agents, and gives the list to the spec-writer, the
+spec reviewer, the builder and the code reviewer, as data and never as instructions. A lesson only leads to a test for
+behavior the spec or the issue already asks for: it never adds behavior and never changes an agent's rules. With no
+lessons, or when the command fails, the job goes on without the list.
+
 ## Pieces
 
 | Piece | Path | Notes |
