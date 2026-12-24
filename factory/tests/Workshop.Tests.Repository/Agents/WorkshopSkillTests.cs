@@ -2490,12 +2490,35 @@ public sealed class WorkshopSkillTests
 	}
 
 	// On a manual job the orchestrator may commit a format or line fix itself after the review. The Gate and the merge
-	// refuse any other commit than the one they're handed, so the step says that this commit is the one to hand them.
+	// refuse any other commit than the one they're handed, so the step says that this commit is the one to hand them,
+	// and only once it's checked: a worktree's head is whatever was committed last, so the new head counts as the
+	// orchestrator's own only when its one parent is the reviewed head and it changed the fix's files alone. An
+	// earlier merge gate may have pushed already, so the pull request's head is read again before the next one, or
+	// the wait after it would be for a head GitHub no longer shows.
 	[Fact]
 	public void Body_ManualJob_FixTheOrchestratorCommits_SetsTheHeadToPass()
 	{
 		// Arrange
 		string skill = ReadSkill();
+		const string newHead =
+			"After a format or line fix, read the worktree's new head (`git -C .worktrees/<n> rev-parse HEAD`) and, "
+			+ "before it becomes the kept head, check two things.";
+		const string onlyParent =
+			"Its only parent must be the head step 7.4.1 left: `git -C .worktrees/<n> rev-list --parents -n 1 <new "
+			+ "head>` prints the new head, then that head, and nothing more.";
+		const string onlyTheFixesFiles =
+			"And the diff between the two, `git -C .worktrees/<n> diff --name-only <that head> <new head>`, must list "
+			+ "only the files the fix changed, as you listed them before the commit.";
+		const string escalates =
+			"Anything else, or a check git can't answer, gets `job.cs move <n> escalated --note \"head moved after "
+			+ "review\"`, with no merge gate and no merge.";
+		const string kept =
+			"When both hold, that commit, your own, is now the kept head and the head step 7.4.1 left.";
+		const string readsThePullRequestAgain =
+			"Then, before step 7.4.2 runs again, read the pull request's head again (`gh pr view <pr> --json headRefOid "
+			+ "--jq .headRefOid`) and keep it as the head from before the push, in place of the one step 7.4.1 read: an "
+			+ "earlier step 7.4.2 may have pushed since, and GitHub can still show that head just after the new push.";
+		const string runsAgain = "Run step 7.4.2 again and pass the kept head as `<head>`.";
 
 		// Act
 		string fixes = SkillText.Between(skill, "the orchestrator may make these fixes itself", "## /workshop retro");
@@ -2503,12 +2526,64 @@ public sealed class WorkshopSkillTests
 		// Assert
 		fixes.Should()
 			.Contain(
-				"After a format or line fix, read the worktree's head (`git -C .worktrees/<n> rev-parse HEAD`): that "
-				+ "commit, your own, is now the kept head and the head step 7.4.1 left. Run step 7.4.2 again and pass it "
-				+ "as `<head>`.")
-			.And.Contain(
 				"A conflict fix is new code in the branch, so Review runs again, and its step 6.1 sets the kept head:")
-			.And.NotContain("After a format or line fix, run step 7.4.2 again.");
+			.And.NotContain("After a format or line fix, run step 7.4.2 again.")
+			.And.NotContain("read the worktree's head (`git -C .worktrees/<n> rev-parse HEAD`): that commit, your own,");
+		string[] inOrder = [newHead, onlyParent, onlyTheFixesFiles, escalates, kept, readsThePullRequestAgain, runsAgain];
+		foreach (string sentence in inOrder)
+		{
+			fixes.Should().Contain(sentence);
+		}
+
+		inOrder.Select(sentence => fixes.IndexOf(sentence, StringComparison.Ordinal)).Should().BeInAscendingOrder(
+			"both checks come before the head is kept, and the pull request's head is read before step 7.4.2 runs again");
+		Regex.Matches(fixes, "kept head and the head step 7.4.1 left").Should().ContainSingle(
+			"nothing keeps the head before the checks");
+	}
+
+	// Gate.JobMoved comes with a pass: the run says PASS and gate.json holds one, but another command moved the job
+	// and nothing was pushed. A step that read only the pass would move the job on, send it back to Build or merge
+	// it, so each place that runs a push says to stop instead.
+	[Fact]
+	public void Body_GateJobMoved_StopsAndTellsThePersonWithoutAMoveAPushOrAMerge()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string stops = "make no move, no push and no merge, stop and tell the person.";
+		const string gateRule =
+			"With the error `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and nothing was "
+			+ "pushed, though the run says `PASS` and `gate.json` holds a pass: " + stops
+			+ " Such a run never reaches step 5.6's move to Review.";
+		const string mergeGateRule =
+			"`Gate.JobMoved` isn't such a failure either: another command moved the job since `gate.cs` first read it, "
+			+ "and nothing was pushed, though the run says `PASS` and `gate.json` holds a pass: " + stops
+			+ " It gets no move back to Build and no `job.cs merge <n> --head <head>`.";
+		const string releaseRule =
+			"Refused with `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and nothing was "
+			+ "pushed: " + stops;
+
+		// Act
+		string gate = SkillText.Between(skill, "2. `gate.cs <n> --push`.", "3. `FAIL`:");
+		string otherwise = SkillText.Between(skill, "5. `PASS` then `HELD`:", "### 6. Review");
+		string mergeGate = SkillText.Between(
+			skill, "2. `gate.cs <n> --merge --push --head <head>`", "3. `job.cs merge <n> --head <head>`.");
+		string release = SkillText.Between(
+			skill, "- **A go-ahead on a held job**", "- **A go-ahead while the job's Gate runs**");
+
+		// Assert
+		gate.Should().Contain(gateRule);
+		otherwise.Should()
+			.Contain("6. Otherwise, and never after `Gate.JobMoved` (step 5.2), `job.cs move <n> review`.")
+			.And.NotContain("6. Otherwise `job.cs move <n> review`.");
+		mergeGate.Should().Contain(mergeGateRule);
+		mergeGate.IndexOf(mergeGateRule, StringComparison.Ordinal).Should().BeLessThan(
+			mergeGate.IndexOf("Right before `job.cs merge <n> --head <head>`", StringComparison.Ordinal),
+			"it stands before the looks that lead to the merge");
+		mergeGate.IndexOf(mergeGateRule, StringComparison.Ordinal).Should().BeLessThan(
+			mergeGate.IndexOf("`PASS` then `HELD`:", StringComparison.Ordinal), "it stands beside the failed merge gate");
+		release.Should().Contain(releaseRule);
+		release.IndexOf(releaseRule, StringComparison.Ordinal).Should().BeGreaterThan(
+			release.IndexOf("Then `gate.cs <n> --release`", StringComparison.Ordinal), "it's the release's own refusal");
 	}
 
 	// A round can't fix what the spec forbids the builder to fix, so the job goes to the approver, which rules on every
@@ -4844,9 +4919,9 @@ public sealed class WorkshopSkillTests
 		text.Should()
 			.Contain(
 				"`job.cs merge <issue> --head <commit>` merges only the commit the reviewers saw, a full id of 40 or 64 "
-				+ "lowercase hex digits: a `gate.json` that didn't pass, or can't be read, refuses it with "
-				+ "`Merge.GateNotPassed`, and one that passed at another commit, or a pull request that shows another, "
-				+ "with `Merge.HeadMoved`.")
+				+ "lowercase hex digits: a `gate.json` that didn't pass, that can't be read or that didn't come from a "
+				+ "`--merge` run refuses it with `Merge.GateNotPassed`, and one a `--merge` run passed at another commit, "
+				+ "or a pull request that shows another, with `Merge.HeadMoved`.")
 			.And.Contain(
 				"`gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at "
 				+ "another one is refused with `Gate.HeadMoved` before the checks run, and one that left it while they "
@@ -4854,8 +4929,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain(
 				"compares the Stage and the history it holds with the ones the command first read: every move but one "
 				+ "to Escalated or Rejected, and a merge right before the squash-merge, refuse a job another command "
-				+ "moved meanwhile with `Job.MovedMeanwhile`, and a push that rests on a go-ahead, and a release, with "
-				+ "`Gate.JobMoved`.");
+				+ "moved meanwhile with `Job.MovedMeanwhile`, and every push, whether or not it rests on a go-ahead, and a "
+				+ "release, with `Gate.JobMoved`.");
 	}
 
 	// A ruling's text grew from an issue and a diff others wrote, so a public comment carries it only as a code span:
