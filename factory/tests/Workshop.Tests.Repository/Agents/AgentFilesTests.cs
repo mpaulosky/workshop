@@ -1211,6 +1211,26 @@ public sealed partial class AgentFilesTests
 		next.Should().Be("## On a widening", "the refusal stays in its own section, with the widening's rules after it");
 	}
 
+	// The orchestrator no longer files the missing tests after a refusal: it asks a person with the `BLOCKED:` line, and
+	// the spec-writer's own text says what happens to its answer.
+	[Fact]
+	public void Instructions_SpecWriterOnASendBackForTests_SaysABlockedAnswerGoesToAPerson()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", "workshop-spec-writer.md");
+
+		// Act
+		string raw = File.ReadAllText(path).ReplaceLineEndings("\n");
+		int from = raw.IndexOf("## On a send-back for tests", StringComparison.Ordinal);
+		int to = raw.IndexOf("\n## ", from + 1, StringComparison.Ordinal);
+		string sendBack = Regex.Replace(raw[from..to], @"\s+", " ");
+
+		// Assert
+		sendBack.Should()
+			.Contain("After a `BLOCKED:` answer, the orchestrator asks a person with that line.")
+			.And.NotContain("files the missing tests as an issue for a person");
+	}
+
 	// A fix that needs a criterion or test the spec doesn't name is marked, so the orchestrator sends the job back to
 	// Spec and the spec-writer adds it, instead of the builder adding behavior the spec never describes.
 	[Theory]
