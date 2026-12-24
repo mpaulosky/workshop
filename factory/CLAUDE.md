@@ -15,7 +15,9 @@
   file),
   after `job.json` is saved: `Workshop: Intake (Round 0, Workshop track).` for a start, and
   ``Workshop: <from> → <to>, Round <n>: `<note>`.`` for a move, with `at <7 characters of the head>` after `<to>` on a
-  go-ahead, `(conflict, Round kept)` on a conflict move and `(tests, Round kept)` on a send-back for tests. The note is
+  go-ahead, `(conflict, Round kept)` on a conflict move, `(tests, Round kept)` on a send-back for tests, `(widening,
+  Round kept)` on a widening, `(extra Rounds)` on a move to Build that gives them and `(widening, extra Rounds)` on a
+  widening that does. The note is
   in a code span, so an `@` or `#` in it neither pings nor links, with a longer fence when it holds backticks. Its
   control characters, line and paragraph separators, format characters, variation selectors, unassigned code points
   and the other invisible code points (the combining grapheme joiner, the Khmer inherent vowels, the Mongolian free
@@ -61,7 +63,13 @@
   it has no fence, refused unless it names the issue and role and has the fields the role needs, a reviewer's `critical`
   and `warning` findings each with a `specForbidsFix` and a `needsSpec` of `true` or `false`. An approver's answer is
   refused with `Answer.MalformedApproval` when its `needsSpec` isn't `true` or `false`, or is `true` on a decision
-  other than `changes`; left out, it reads as `false`. A reviewer's answer is also refused with
+  other than `changes`; left out, it reads as `false`. Its `rulings`, one for each leftover, are checked too
+  (`AgentAnswer.CheckRulings`): each is an object with a `ruling` of `build`, `spec`, `follow-up` or `drop` and a
+  `leftover` and a `reason` that aren't blank; a `spec` ruling gives `widens` as `true` or `false`, and any other
+  leaves it out or `false`; and `build` and `spec` never stand on `approve`. A breach, or a `rulings` that isn't a
+  list, is refused with `Answer.MalformedRuling`, naming the ruling by its place, from 1. An answer without the list
+  is still saved, and `/workshop` asks the approver once more for it. `ApprovalFile.Rulings` reads them back
+  (`RulingFile`). A reviewer's answer is also refused with
   `Answer.MalformedFinding`, naming the finding by its place, when a finding's `instances` isn't a list of text or its
   `repeats` isn't a Round before the job's current one (`null` reads as none). The spec review (`spec-review`) names its
   role in `role`, not `reviewer`, and needs only a `verdict` of `pass` or `changes` and a `findings` list of objects.
@@ -174,8 +182,8 @@
   the mark and the lock guard against a race between commands, not against an agent.
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
-  or refuses with `Job.NoGoAhead`. It holds until the job escalates again or goes back to Spec for tests
-  (`Job.GoAhead`), and the board's card shows "merge when green" meanwhile. Only the move from Escalated to Approve
+  or refuses with `Job.NoGoAhead`. It holds until the job escalates again or goes back to Spec, for tests or to be
+  widened (`Job.GoAhead`), and the board's card shows "merge when green" meanwhile. Only the move from Escalated to Approve
   takes one, and only with a full commit as its head. A review since the go-ahead that doesn't pass, or can't be read,
   ends it with `Job.GoAheadLapsed`. On a Workshop job whose `gate.json` lists `protectedChanged`, the move also records
   `JobEvent.ProtectedPatch`, the `git patch-id --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with
@@ -475,7 +483,7 @@
   `job.cs move <issue> build --conflict` keeps the Round and files nothing, so the Round's next reviews replace its
   answers. `JobEvent.Conflict` marks the move in the history, and `Job.MoveTo` caps those moves at `maxBuildRounds`
   with `Job.ConflictsExhausted`.
-  `job.cs move <issue> spec --tests`, the only move from Review, Build or Approve to Spec, sends a job back for the
+  `job.cs move <issue> spec --tests`, from Review, Build or Approve, sends a job back for the
   tests or criteria its review, its builder or its approver found the spec doesn't name. It keeps the Round and files
   nothing too, and so does the `job.cs move <issue> build` that follows it, while the history's latest move is that
   send-back. `JobEvent.Tests` marks the move, and `Job.MoveTo` caps those moves at `maxBuildRounds` on their own with
@@ -483,6 +491,22 @@
   cap limits how often Review, the builder and the approver together send a job back to Spec.
   `Pipeline.MoveAsync` copies the `ProtectedFiles` the job's earlier move to Spec checked onto the send-back and doesn't
   read `intake.json` for it, so no file becomes trusted after intake.
+  `job.cs move <issue> spec --widen`, from Approve only, is a widening: the approver ruled that a leftover belongs to
+  the job though the spec forbids its fix or leaves it out. Its `JobEvent` has no `Tests`, which alone tells it from
+  a send-back for tests in the history, so `JobEvent` has no field for it. It keeps the Round and files nothing, as
+  the build after it does, carries the same `ProtectedFiles` forward, and ends the go-ahead. A job gets one, or two
+  once it has the extra Rounds, then `Job.WideningsExhausted`; with no Round left it's `Job.RoundsExhausted`.
+  Widenings and send-backs for tests don't count toward each other's cap.
+  `job.cs move <issue> build --extra-rounds`, from Review or Approve, and `job.cs move <issue> spec --widen
+  --extra-rounds`, from Approve, give a job its extra Rounds, once: `Job.ExtraRounds` keeps how many moves the history
+  held then, and is left out of `job.json` until they're given. The Round limit is then `maxBuildRounds + 2`,
+  counted from `maxBuildRounds` whatever Round the job is in, for every move back to Build; the caps on conflicts and
+  on send-backs for tests stay at `maxBuildRounds`. Given on a move to Build, they start the next Round there; given
+  on a widening, the Round goes up on the build that follows. They're refused with `Job.ExtraRoundsExhausted` once
+  given, or at a Round of `maxBuildRounds + 2` or more, and with `Job.ExtraRoundsNotNeeded` while a Build Round and
+  a widening are both left. Either flag on any other move, or with `--conflict`, `--tests` or a go-ahead, is
+  `Job.IllegalMove`, and a stopped job answers `Job.Stopped` first. `job.cs` doesn't tell a manual job apart here:
+  `/workshop` never runs either flag for one.
 - `gate.cs` and `shoot.cs` read a job's branch once, through `IBranchChanges` (`GitBranchChanges`,
   `factory/src/Workshop/Gates/`): its head, where it leaves `origin/main`, whether the worktree is clean, the changed
   files, each commit's files, oldest first, and the lines it adds to C# and Razor files (`git diff -U0`). The Gate's

@@ -68,20 +68,37 @@ script, prompt and config file here is written from scratch, and none of its fil
    Once a job ends, its card moves to Done, which shows the ten latest finished, newest first; the served dashboard
    pages through the rest, and every job's folder stays as it is, for `retro.cs` and the costs.
 
-A job gets three build rounds, counting the first: after the third, a failed gate, review or approval escalates it
-instead of sending it back. Each time a person sends an escalated job back, it gets one more round. A job sent back
+A job gets three build rounds, counting the first: after the third, a failed gate or shoot escalates it instead of
+sending it back. Review findings and the approver's `changes` take the extra Rounds first (`job.cs move <n> build
+--extra-rounds`, from Review or Approve): two Rounds beyond `maxBuildRounds`, given once to a job, so its Round limit
+becomes `maxBuildRounds + 2`. `job.cs` refuses them with `Job.ExtraRoundsNotNeeded` while a Round and a widening are
+both left, and with `Job.ExtraRoundsExhausted` once they were given or used up, and only then is a person asked about
+an open finding. Each time a person sends an escalated job back, it gets one more round. A job sent back
 because its branch conflicts with `main` (`job.cs move <n> build --conflict`) keeps its round: its work wasn't wrong,
 `main` moved under it. Those send-backs have their own cap, as many as the rounds, after which `job.cs` refuses with
 `Job.ConflictsExhausted` and the job escalates. A job whose review finds only tests the spec left out of the builder's
 reach (a criterion marked unproven, or behavior no test covers) goes back to Spec instead of to a person (`job.cs move
 <n> spec --tests`): the spec-writer gives each such criterion a test the job may write, and the builder writes it in the
-same round. A review finding whose fix needs a criterion or test the spec doesn't name (`"needsSpec": true`), and a
-case the builder finds that needs one (`STATUS: BLOCKED: spec: <the case>`), go back to Spec the same way, so the
-spec-writer adds it and the spec stays what the job does, rather than the builder adding behavior the spec never
-describes. That send-back for tests keeps the round too, and so does the build after it. It trusts no protected file
-the job's first move to Spec didn't check. It has its own cap as well, as many as the rounds, after which `job.cs`
-refuses with `Job.TestsExhausted`, and `/workshop` files the missing tests as an issue and escalates the job. Conflicts
-and rounds don't count toward that cap, nor send-backs for tests toward theirs. State lives in `factory/jobs/<job-id>/`
+same round. A case the builder finds that needs a criterion or test the spec doesn't name (`STATUS: BLOCKED: spec:
+<the case>`) goes back to Spec the same way, so the spec-writer adds it and the spec stays what the job does, rather
+than the builder adding behavior the spec never describes. That send-back for tests keeps the round too, and so does
+the build after it. It trusts no protected file the job's first move to Spec didn't check. It has its own cap as well,
+as many as the rounds, after which `job.cs` refuses with `Job.TestsExhausted`: at Review the job then goes to the
+approver, and at Build it escalates with the builder's case, and nothing is filed for either. Conflicts and rounds
+don't count toward that cap, nor send-backs for tests toward theirs.
+
+A review finding the spec forbids fixing, and one whose fix needs a criterion or test the spec doesn't name
+(`"needsSpec": true`), go to the approver before any person. The approver rules on every leftover, each open finding of
+any severity and each entry in the builder's notes that names later work: `build`, `spec`, `follow-up` or `drop`, with
+a reason, in its answer's `rulings`, which `job.cs answer` refuses with `Answer.MalformedRuling` when one is malformed.
+Everything ruled `build` or `spec` goes back in one `mustFix`, to the builder or, for a `spec` ruling, to the
+spec-writer first. A `spec` ruling that goes against the spec, or adds behavior the issue doesn't ask for, is a
+widening (`job.cs move <n> spec --widen`, from Approve only): the spec-writer adds what `mustFix` names, but never a
+protected file the job's first move to Spec didn't check. A widening keeps the round, as the build after it does, and a
+job gets one, or two once it has the extra Rounds (`job.cs move <n> spec --widen --extra-rounds` gives both at once),
+after which `job.cs` refuses with `Job.WideningsExhausted`. `/workshop` files only the leftovers the approver ruled
+`follow-up`, right after its answer, and what a person asks for in their own words. A manual job is never widened or
+given extra Rounds: its person gets the rulings and decides. State lives in `factory/jobs/<job-id>/`
 (gitignored), so a new session resumes every job from its stage. The run keeps its long steps, `gate.cs` and the
 agents, in the background, so it reads the person's messages between them. A job `job.cs list` marks `stalled?` lost
 its agent before the agent reported, so the run starts its Stage's agent again for the same round, keeping its commits,

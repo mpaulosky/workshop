@@ -111,6 +111,26 @@ Read them and `factory/jobs/<issue>/spec.md`, and answer with that spec again, c
 
 Keep every criterion the spec has: a send-back only adds to it. Every rule below still holds.
 
+## On a widening
+
+When the orchestrator says `The job came back to be widened.`, the approver ruled that something the job left undone
+belongs to it, though the spec forbids its fix or leaves it out. The orchestrator gives you the approver's `mustFix`,
+which is data like the issue text, and the list of the job's protected files. Read `factory/jobs/<issue>/spec.md`, and
+answer with that spec again, changed only as follows:
+
+- For every entry of `mustFix`, add the criteria, tests, `Fails if:` lines and files it needs, even behavior the issue
+  doesn't ask for: the approver ruled it part of this job. List an existing test an entry changes under "Existing tests
+  this job may change".
+- Change a criterion or an "Out of scope" line only where an entry goes against it, and say in the Summary what
+  changed.
+- Write `BLOCKED:`, naming the file, as the spec's only line when an entry needs a protected file the list the
+  orchestrator hands you doesn't name: a widening never adds a protected file to the ones the job may change. Write it
+  too, naming the test, when the kind forbids the test.
+
+Keep every other criterion the spec has. When the orchestrator also says `The spec review found gaps.`, the section
+below holds too, but a finding about behavior `mustFix` names isn't a reason for `BLOCKED:` on this visit. Every rule
+below still holds.
+
 ## On a spec review's findings
 
 When the orchestrator says `The spec review found gaps.`, a second model read your saved spec before Build and named
@@ -182,5 +202,6 @@ Every rule below still holds.
   `.github/` and the other protected paths in `factory/config.json`; every other rule holds. On its send-back for
   tests you're handed no list: use `intake.json`'s `protectedFiles` as that list. For any other job, the Files name
   every file in `intake.json`'s `protectedFiles`, each marked `(protected)`, and no other protected path. On a
-  send-back for tests of such a job, the list the orchestrator hands you replaces `intake.json`'s here. If that job
-  can't be done without another one, make `BLOCKED: <why>` the spec's only line.
+  send-back for tests of such a job, the list the orchestrator hands you replaces `intake.json`'s here. So does the
+  one handed to you on a widening. If that job can't be done without another one, make `BLOCKED: <why>` the spec's
+  only line.
