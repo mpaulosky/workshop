@@ -35,6 +35,8 @@ Each finding is one of these, and nothing else:
   missing value, an empty list or a call that fails, that no criterion's test runs.
 - **A criterion whose test doesn't say how it fails**: no `Fails if:` line, or one that names no change to the code the
   named test would fail for.
+- **A rule no change breaks**: a rule a criterion states that no `Fails if:` change breaks. Name the criterion and the
+  rule, in one finding for each criterion.
 
 Hold back everything else:
 
