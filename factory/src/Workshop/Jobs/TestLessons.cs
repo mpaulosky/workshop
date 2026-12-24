@@ -50,14 +50,15 @@ internal sealed class TestLessons(
 	private static readonly TimeSpan s_lockWait = TimeSpan.FromMilliseconds(100);
 
 	/// <summary>
-	///   Reads a lesson: one line of at most 160 characters, not blank, with no <c>&lt;</c> or <c>&gt;</c>.
+	///   Reads a lesson: one line of at most 160 characters, not blank, with no hidden character
+	///   (<see cref="HiddenText" />), <c>&lt;</c> or <c>&gt;</c>.
 	/// </summary>
 	/// <param name="text">The text as written.</param>
 	/// <returns>The lesson without the spaces at its ends, or <see langword="null" /> when it isn't valid.</returns>
 	internal static string? Clean(string? text)
 	{
 		// Before trimming, which would take a line break at an end away.
-		if (text is null || text.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029' or '<' or '>'))
+		if (text is null || HiddenText.IsIn(text) || text.Any(c => c is '<' or '>'))
 		{
 			return null;
 		}

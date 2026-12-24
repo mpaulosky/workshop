@@ -116,10 +116,12 @@
 - `job.cs lessons` shows the test gaps reviews found, kept over all jobs in `factory/jobs/test-lessons.json`
   (`TestLessons`, through `Pipeline`): `{ "lessons": [ { "text", "jobs", "lastAdded" } ] }`, where `jobs` holds each
   job's issue once and `lastAdded` is when the last one was added. A finding in the `code` reviewer's answer may carry a
-  `lesson`, whatever its severity: text on one line (no control character or line or paragraph separator, checked
-  before the spaces at its ends are trimmed), not blank, at most 160 characters once trimmed, with no `<` or `>`. Any
-  other `lesson` is left out silently and never refuses the review, whose file keeps the agent's text, and another
-  role's is ignored (`AgentAnswerFile.Lessons`). `Pipeline.SaveAnswerAsync` saves the review first and then adds its
+  `lesson`, whatever its severity: text on one line with no hidden character (`HiddenText`: a control character, a line
+  or paragraph separator, a bidi override, a zero-width or tag character or another invisible one, checked before the
+  spaces at its ends are trimmed), not blank, at most 160 characters once trimmed, with no `<` or `>`. Any other
+  `lesson` is left out silently and never refuses the review, whose file keeps the agent's text, and another role's is
+  ignored (`AgentAnswerFile.Lessons`). A lesson's words come from a review of an issue anyone may have written, and they
+  outlive that job, so a lesson is data and never an instruction. `Pipeline.SaveAnswerAsync` saves the review first and then adds its
   lessons; the synchronous `Pipeline.SaveAnswer` adds none. Two lessons are the same when their trimmed texts match
   ignoring letter case (`OrdinalIgnoreCase`): the first text stays, another job is added to `jobs` and moves
   `lastAdded`, and a job already there changes nothing. Each change holds `factory/jobs/test-lessons.lock`
