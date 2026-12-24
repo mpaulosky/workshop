@@ -131,7 +131,7 @@ public sealed partial class Gate(
 	///   person stopped the job, dropped or ended since included, or stopped and resumed it under a push that rests on
 	///   a go-ahead; <c>JobFile.Unreadable</c> when <c>job.json</c> can't be read right before the push; and
 	///   <c>Job.NotFound</c> when it was there at the first read and is gone by then; <c>Gate.HeadMoved</c> when the
-	///   worktree left the commit given while the checks ran; and <c>Gate.JobMoved</c> when another command moved the
+	///   worktree left the commit given while the checks ran, or its head couldn't be read after them; and <c>Gate.JobMoved</c> when another command moved the
 	///   job since this one first read it, while the checks ran or later, whether or not the push rests on a go-ahead.
 	///   A job both stopped and moved under a push that rested on a go-ahead is <c>Gate.Stopped</c>, never held.
 	/// </returns>
@@ -212,7 +212,7 @@ public sealed partial class Gate(
 
 		if (movedTo is not null)
 		{
-			return Outcome<GateRun>.Ok(StoppedSince(movedTo, pushing.Stops)
+			return Outcome<GateRun>.Ok(StoppedSince(movedTo, pushing.Stops, pushing.OnGoAhead)
 				? run with { ErrorCode = "Gate.Stopped", Message = StoppedMessage(movedTo) }
 				: run with { ErrorCode = "Gate.JobMoved", Message = MovedMessage(issue) });
 		}
@@ -245,9 +245,13 @@ public sealed partial class Gate(
 			: $"The worktree's head couldn't be read after the checks, so {head} isn't pushed: {read.Error.Trim()}";
 	}
 
-	private static bool StoppedSince(Job now, int stops)
+	// The Gate's one stop rule, for the look after the checks and the read right before the push. A stop never
+	// resumed counts for every push, whatever the job's Stage, since a person can drop a stopped job while the Gate
+	// runs. One saved since the command's first read, which held that many stops, counts though it was resumed only
+	// for a push that rests on a go-ahead, which the stop ended.
+	private static bool StoppedSince(Job now, int stops, bool onGoAhead)
 	{
-		return now.HasUnresumedStop || (now.Stops?.Count ?? 0) > stops;
+		return now.HasUnresumedStop || (onGoAhead && (now.Stops?.Count ?? 0) > stops);
 	}
 
 	private static string MovedMessage(int issue)
@@ -1085,12 +1089,11 @@ public sealed partial class Gate(
 			cancellationToken).ConfigureAwait(false);
 	}
 
-	// Why the job may not be pushed now, read from job.json as it is at this moment, a stop first and then, for every
-	// push, a move another command saved since the first read (Gate.JobMoved): its last stop was never resumed,
-	// whatever its Stage, since a person can drop a stopped job while the Gate runs; it was stopped since
-	// the command first read it and the push rests on a go-ahead, which the stop ended though the job was resumed; or
-	// the file is there and can't be read, or was there at the command's first read and is gone now, so a stop can't
-	// be ruled out (JobFile.Unreadable, Job.NotFound). Only a job that never had a job.json has no stop to hold.
+	// Why the job may not be pushed now, read from job.json as it is at this moment: a stop first, as StoppedSince
+	// rules, told whether the push rests on a go-ahead, and then, for every push, a move another command saved since
+	// the first read (Gate.JobMoved). A file that is there and can't be read, or was there at the command's first
+	// read and is gone now, refuses the push too, since a stop can't be ruled out (JobFile.Unreadable, Job.NotFound).
+	// Only a job that never had a job.json has no stop to hold.
 	private static (string Code, string Message)? ReadStop(PushedJob job, int issue)
 	{
 		Outcome<Job> read = job.Folder.ReadJob();
@@ -1104,7 +1107,7 @@ public sealed partial class Gate(
 			return job.WasThere ? ("Job.NotFound", GoneMessage(issue)) : null;
 		}
 
-		if (now.HasUnresumedStop || (job.OnGoAhead && (now.Stops?.Count ?? 0) > job.Stops))
+		if (StoppedSince(now, job.Stops, job.OnGoAhead))
 		{
 			return ("Gate.Stopped", StoppedMessage(now));
 		}

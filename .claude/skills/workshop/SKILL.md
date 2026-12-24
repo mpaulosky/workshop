@@ -606,7 +606,15 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 1. Save the diff. For every job, in every kind of run, run `git -C .worktrees/<n> rev-parse HEAD` first: that is the
    head the reviewers saw. Save the diff to that id, never to the name `HEAD`, which a commit made between the two
    commands would move:
-   `git -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > factory/jobs/<n>/review.diff`.
+   `<git> -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > factory/jobs/<n>/review.diff`.
+   `<git>` stands for a read that must not trust the worktree's `.git`, where a job's commands can plant a replace
+   ref, a grafts file, a shallow file or a commit-graph: it ignores all four and fetches nothing, with the options
+   and variables step 7.4.1's merge check uses. It is exactly:
+
+   ```bash
+   GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1 git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file "" -c advice.graftFileDeprecated=false
+   ```
+
    A held job is reviewed on this local diff alone, since what it holds isn't on GitHub, even when a pull request is
    open.
    Keep that head in your conversation, never in a file, which an agent can write, and replace it each time this
@@ -964,8 +972,8 @@ step 3 does after its move.
       `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`. A failure:
       `job.cs move <n> build --note "merge gate failed: <codes>"`, as in step 5.3, and go to step 4. On a job whose
       go-ahead ended, the move takes `--end-go-ahead` before its `--note`, as step 7.2 says.
-      `Gate.HeadMoved`, in its error or in `gate.json`, isn't such a failure: the worktree wasn't at `<head>` before
-      the checks, or left it while they ran, and nothing was pushed. It gets
+      `Gate.HeadMoved`, in the run's error only and never in `gate.json`, isn't such a failure: the worktree wasn't
+      at `<head>` before the checks, or left it while they ran, and nothing was pushed. It gets
       `job.cs move <n> escalated --note "head moved after review"`, never a move back to Build.
       `Gate.JobMoved` isn't such a failure either: another command moved the job since `gate.cs` first read it, and
       nothing was pushed, though the run says `PASS` and `gate.json` holds a pass: make no move, no push and no merge,
@@ -1267,9 +1275,10 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   person to discard. The job parks.
   After a format or line fix, read the worktree's new head (`git -C .worktrees/<n> rev-parse HEAD`) and, before it
   becomes the kept head, check two things. Its only parent must be the head step 7.4.1 left:
-  `git -C .worktrees/<n> rev-list --parents -n 1 <new head>` prints the new head, then that head, and nothing more.
-  And the diff between the two, `git -C .worktrees/<n> diff --name-only <that head> <new head>`, must list only the
-  files the fix changed, as you listed them before the commit. Anything else, or a check git can't answer, gets
+  `<git> -C .worktrees/<n> rev-list --parents -n 1 <new head>` prints the new head, then that head, and nothing
+  more. And the diff between the two, `<git> -C .worktrees/<n> diff --name-only <that head> <new head>`, must list
+  only the files the fix changed, as you listed them before the commit. Both run with `<git>`, as step 6.1 states it,
+  so nothing a job's commands planted in the worktree's `.git` answers for the commit. Anything else, or a check git can't answer, gets
   `job.cs move <n> escalated --note "head moved after review"`, with no merge gate and no merge. When both hold, that
   commit, your own, is now the kept head and the head step 7.4.1 left. Then, before step 7.4.2 runs again, read the
   pull request's head again (`gh pr view <pr> --json headRefOid --jq .headRefOid`) and keep it as the head from

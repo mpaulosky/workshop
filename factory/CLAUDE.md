@@ -126,11 +126,13 @@
   `Print` takes a missing value as a refusal, which an `int` never is, so `JobCli` prints a release by its code.
 - `job.cs merge <issue>` needs the commit to merge, and prints the usage without one:
   `job.cs merge <issue> --head <commit>` merges only the commit the reviewers saw, a full id of 40 or 64 lowercase hex
-  digits: a `gate.json` that didn't pass, that can't be read or that didn't come from a `--merge` run refuses it with
-  `Merge.GateNotPassed`, and one a `--merge` run passed at another commit, or a pull request that shows another, with
-  `Merge.HeadMoved`. `MergeAsync` asks `GateReport.Merge` before the head, so a pass of the plain Gate is
-  `Merge.GateNotPassed` whatever its head: only the merge gate runs the slow tier. Both are asked before the branch's
-  head or a check is read, and before a draft is marked ready. It
+  digits: a `gate.json` that didn't pass, that can't be read, that didn't come from a `--merge` run or that is held
+  for a person's review refuses it with `Merge.GateNotPassed`, and one a `--merge` run passed, and didn't hold, at
+  another commit, or a pull request that shows another, with `Merge.HeadMoved`. `MergeAsync` asks `GateReport.Merge`
+  and `GateReport.Held` before the head, so a pass of the plain Gate, and a held one, is `Merge.GateNotPassed`
+  whatever its head: only the merge gate runs the slow tier, and a held run pushed nothing. `gate.cs <issue>
+  --release` leaves `held` in `gate.json`, so a released job merges only once the merge gate has run again. All of
+  it is asked before the branch's head or a check is read, and before a draft is marked ready. It
   merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
   ready first, and squash-merges pinned to that head, the commit it was given. Only a pull request whose head
@@ -439,7 +441,8 @@
   the approver skip a stop made only for a path on that field alone.
   `gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at another one is
   refused with `Gate.HeadMoved` before the checks run, and one that left it while they ran keeps its pass and pushes
-  nothing, with the same code. The commit is a full id, as for the merge, `--merge --push` without one prints the
+  nothing, with the same code. So does one whose head git can't give after the checks, whatever it printed. The
+  commit is a full id, as for the merge, `--merge --push` without one prints the
   usage, and `--push` alone and `--release` take none. `gate.cs <issue> --release`
   (`Gate.ReleaseAsync`) pushes a held job a person gave the go-ahead, without the checks: only a Workshop job whose
   go-ahead recorded a protected patch (`Gate.NoGoAhead`), whose `gate.json` passed at that head (`Gate.NotPassed`),

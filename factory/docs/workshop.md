@@ -131,11 +131,14 @@ A push only stopped and resumed, on no go-ahead and not moved, still goes throug
 Only the commit the reviewers saw is pushed by the Merge Gate and merged, and the engine holds both commands to it.
 `gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at another one is
 refused with `Gate.HeadMoved` before the checks run, and one that left it while they ran keeps its pass and pushes
-nothing, with the same code. `job.cs merge <issue> --head <commit>` merges only the commit the reviewers saw, a full id
-of 40 or 64 lowercase hex digits: a `gate.json` that didn't pass, that can't be read or that didn't come from a
-`--merge` run refuses it with `Merge.GateNotPassed`, and one a `--merge` run passed at another commit, or a pull
-request that shows another, with `Merge.HeadMoved`. The merge needs the Merge Gate's pass, since only that run adds
-the slow tier. Every save of a job is made under `job.lock` in
+nothing, with the same code. So does one whose head git can't give after the checks. `job.cs merge <issue> --head
+<commit>` merges only the commit the reviewers saw, a full id
+of 40 or 64 lowercase hex digits: a `gate.json` that didn't pass, that can't be read, that didn't come from a
+`--merge` run or that is held for a person's review refuses it with `Merge.GateNotPassed`, and one a `--merge` run
+passed, and didn't hold, at another commit, or a pull request that shows another, with `Merge.HeadMoved`. The merge
+needs the Merge Gate's pass, since only that run adds the slow tier, and one that isn't held: a held run pushed
+nothing, and a release leaves `held` in `gate.json`, so a released job merges only once the Merge Gate has run
+again. Every save of a job is made under `job.lock` in
 its folder, so a stop is never overwritten. Earlier go-aheads end for good with the stop, so a merge needs a new one,
 given after it (`Job.NoGoAhead` until then). The mark holds across sessions, and only `resume` clears it: `job.cs resume
 <issue> --note <text>`, once the person says what they want, leaves the job at its Stage to go on from there. A drop
