@@ -4207,7 +4207,8 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		section.Should().ContainAll(present.Split('|'));
-		section.Should().NotContainAny(gone.Split('|', StringSplitOptions.RemoveEmptyEntries));
+		gone.Split('|', StringSplitOptions.RemoveEmptyEntries)
+			.Should().AllSatisfy(claim => section.Should().NotContain(claim));
 	}
 
 	// The ground rule on a stop that wasn't saved, up to the next ground rule.
