@@ -828,7 +828,7 @@ approver, and go on as step 3 does after its move.
    go to step 4 the same way.
    On a job whose go-ahead ended (step 1), every move from Approve to Build gives its note followed by
    `; go-ahead ended`, such as `approver: changes; go-ahead ended`: the two moves above, a manual job's plain move,
-   step 4.1's conflict and step 4.2's failed merge gate alike.
+   step 7.4.1's conflict, step 7.4.2's failed merge gate and step 7.4.3's failed check alike.
    With `spec` rulings, none with `"widens": true`, or with `"needsSpec": true` and no `spec` ruling:
    `job.cs move <n> spec --tests --note 'approver: <what mustFix needs>'`, since the fix needs a test or criterion the
    spec doesn't name, and go to [Spec](#3-spec-stage-spec) with `mustFix`; the send-back keeps the Round. On
@@ -861,6 +861,9 @@ approver, and go on as step 3 does after its move.
    `gh api -X POST repos/{owner}/{repo}/pulls/<pr>/ccr/ready_for_review` instead (`job.cs merge` does the same).
    Then stop and ask the person ([Ask the person](#ask-the-person)), with the pull request's head written into the
    go-ahead.
+   A held and unpushed job (step 7.1) may have no pull request, or one at an old head: mark none ready, put the
+   comment where step 6.8 puts it, on the issue, and write into the go-ahead `gate.json`'s `head`, or the head of the
+   latest run that passed when step 7.1 goes by that run.
 4. `approve`: For a job whose `gate.json` has `"noPersonReview": true`, in a run without `--team` too, only the head
    the reviewers saw is brought up to date, pushed by the merge gate and merged. Keep the head each step 7.4.1 leaves
    in your conversation too. Any other head than the looks below allow, in the worktree, in `gate.json` or on the
@@ -962,7 +965,8 @@ approver, and go on as step 3 does after its move.
       sleep 60; timeout 1800 gh pr checks <pr> --watch --interval 60
       ```
 
-      `Merge.ChecksFailed` sends the job to the builder with the failed checks' logs. `main` takes only up-to-date
+      `Merge.ChecksFailed` sends the job to the builder with the failed checks' logs. On a job whose go-ahead
+      ended, the note of that move ends as step 7.2 says, with `; go-ahead ended`. `main` takes only up-to-date
       branches, so when another merge moved it meanwhile, GitHub refuses the merge as out of date (`GitHub.Failed`
       naming the base branch): go back to step 7.4.1 and bring the branch up again, at most 3 times for the job. A
       fourth such refusal: `job.cs move <n> escalated --note "main keeps moving"` and stop. Any other refusal: stop and
