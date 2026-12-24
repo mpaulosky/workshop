@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text.Json.Nodes;
+
 using Workshop.Config;
 using Workshop.Costs;
 using Workshop.Gates;
@@ -35,6 +37,10 @@ public sealed class JobCliTests : IDisposable
 
 	// Half a character, which JSON can escape and no text can hold.
 	private const string LoneSurrogate = "\"\\ud800\"";
+
+	// On one line, so a command that writes the list again changes its bytes.
+	private const string OneLesson =
+		"""{"lessons":[{"text":"Assert the exact value","jobs":[41],"lastAdded":"2026-12-01T08:00:00+00:00"}]}""";
 
 	private const string OutOfRange = "Question.SuggestedOutOfRange: suggested must be a number from 0 to 1.";
 
@@ -76,6 +82,8 @@ public sealed class JobCliTests : IDisposable
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(Outcome<IReadOnlyList<MergedPull>>.Ok([]));
 		_cli = new JobCli(new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon)), _output, _error);
 	}
+
+	private string LessonsPath => Path.Combine(_folder.Path, "factory", "jobs", "test-lessons.json");
 
 	public void Dispose()
 	{
@@ -1469,6 +1477,242 @@ public sealed class JobCliTests : IDisposable
 			.Should().Contain(["job stop <issue> --note <text>", "job resume <issue> --note <text>"]);
 		(await File.ReadAllBytesAsync(Path.Combine(_jobs.For(42).Path, "job.json"), TestContext.Current.CancellationToken))
 			.Should().Equal(saved);
+	}
+
+	// Lesson 01 is first and Lesson 21 last: each seven share a count, later dates go with lower counts, and the file
+	// holds them in another order, Lesson 21 at its start.
+	[Fact]
+	public async Task RunAsync_Lessons_PrintsTheTopTwentyByJobsThenMostRecent()
+	{
+		// Arrange
+		IEnumerable<string> entries = Enumerable.Range(1, 21).OrderBy(place => place * 8 % 21).Select(place =>
+		{
+			int group = (place - 1) / 7;
+			string jobs = string.Join(", ", Enumerable.Range(1, 3 - group));
+			DateTimeOffset lastAdded = FixedTime.Noon.AddDays(group).AddHours(-place);
+			return $$"""{ "text": "Lesson {{place:00}}", "jobs": [{{jobs}}], "lastAdded": "{{lastAdded:O}}" }""";
+		});
+		await WriteLessonsAsync($$"""{ "lessons": [ {{string.Join(", ", entries)}} ] }""");
+
+		// Act
+		int exitCode = await _cli.RunAsync(["lessons"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_error.ToString().Should().BeEmpty();
+		_output.ToString().Split(Environment.NewLine).Should().Equal(
+			"3\tLesson 01", "3\tLesson 02", "3\tLesson 03", "3\tLesson 04", "3\tLesson 05", "3\tLesson 06", "3\tLesson 07",
+			"2\tLesson 08", "2\tLesson 09", "2\tLesson 10", "2\tLesson 11", "2\tLesson 12", "2\tLesson 13", "2\tLesson 14",
+			"1\tLesson 15", "1\tLesson 16", "1\tLesson 17", "1\tLesson 18", "1\tLesson 19", "1\tLesson 20", "");
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("""{"lessons":[]}""")]
+	public async Task RunAsync_LessonsWithNone_SaysThereAreNone(string? list)
+	{
+		// Arrange
+		if (list is not null)
+		{
+			await WriteLessonsAsync(list);
+		}
+
+		// Act
+		int exitCode = await _cli.RunAsync(["lessons"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"No test lessons.{Environment.NewLine}");
+		_error.ToString().Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("lessons")]
+	[InlineData("lessons", "--remove", "Assert the exact value")]
+	public async Task RunAsync_LessonsWithAMalformedList_IsRefusedAndKeepsTheFile(params string[] args)
+	{
+		// Arrange: the lesson named is there, and only the other entry is at fault
+		string list = """
+			{"lessons":[{"text":"Assert the exact value","jobs":[41],"lastAdded":"2026-12-01T08:00:00+00:00"},null]}
+			""";
+		await WriteLessonsAsync(list);
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_output.ToString().Should().BeEmpty();
+		_error.ToString().Trim().Should().Match("JobFile.Unreadable: ?*");
+		(await ReadLessonsAsync()).Should().Be(list);
+	}
+
+	[Theory]
+	[InlineData("Assert the exact value")]
+	[InlineData("assert the EXACT value")]
+	[InlineData("  Assert the exact value  ")]
+	public async Task RunAsync_LessonsRemove_RemovesOnlyTheLessonNamed(string text)
+	{
+		// Arrange
+		await WriteLessonsAsync(
+			"""
+			{ "lessons": [
+			  { "text": "Assert the exact value of each field", "jobs": [40, 41], "lastAdded": "2026-12-02T08:00:00+00:00" },
+			  { "text": "Assert the exact value", "jobs": [41], "lastAdded": "2026-12-01T08:00:00+00:00" } ] }
+			""");
+
+		// Act
+		int exitCode = await _cli.RunAsync(["lessons", "--remove", text], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		_output.ToString().Should().Be($"REMOVED Assert the exact value{Environment.NewLine}");
+		_error.ToString().Should().BeEmpty();
+		Compact(await ReadLessonsAsync()).Should().Be(Compact(
+			"""
+			{ "lessons": [
+			  { "text": "Assert the exact value of each field", "jobs": [40, 41], "lastAdded": "2026-12-02T08:00:00+00:00" }
+			] }
+			"""));
+	}
+
+	[Theory]
+	[InlineData(OneLesson)]
+	[InlineData(null)]
+	public async Task RunAsync_LessonsRemoveWithNoSuchLesson_IsRefused(string? list)
+	{
+		// Arrange
+		if (list is not null)
+		{
+			await WriteLessonsAsync(list);
+		}
+
+		// Act
+		int exitCode = await _cli.RunAsync(
+			["lessons", "--remove", "Cover the empty list"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_output.ToString().Should().BeEmpty();
+		_error.ToString().Trim().Should().Match("Lessons.NotFound: ?*");
+		(File.Exists(LessonsPath) ? await ReadLessonsAsync() : null).Should().Be(list);
+	}
+
+	[Fact]
+	public async Task RunAsync_LessonsRemoveDuringASave_KeepsTheSavedLesson()
+	{
+		// Arrange: the removal finds the lock held, and while it waits job 43's whole save goes through
+		_jobs.For(43).WriteJob(new Job(43, "Title", JobStage.Review, 1, []));
+		await WriteLessonsAsync(OneLesson);
+		string review = """
+			{ "issue": 43, "reviewer": "code", "verdict": "pass",
+			  "findings": [ { "severity": "advisory", "problem": "x", "lesson": "Cover the empty list" } ] }
+			""";
+		using FileStream held = HoldLessonsLock();
+		int waits = 0;
+		JobCli cli = LessonsCli(async () =>
+		{
+			if (++waits == 1)
+			{
+				await held.DisposeAsync();
+				await new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon))
+					.SaveAnswerAsync(43, "code", review, TestContext.Current.CancellationToken);
+			}
+		});
+
+		// Act
+		int exitCode = await cli.RunAsync(
+			["lessons", "--remove", "Assert the exact value"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		_output.ToString().Should().Be($"REMOVED Assert the exact value{Environment.NewLine}");
+		Compact(await ReadLessonsAsync()).Should().Be(Compact(
+			"""
+			{ "lessons": [
+			  { "text": "Cover the empty list", "jobs": [43], "lastAdded": "2026-12-06T12:00:00+00:00" } ] }
+			"""));
+	}
+
+	[Theory]
+	[InlineData("lessons", "x")]
+	[InlineData("lessons", "--remove")]
+	[InlineData("lessons", "--remove", "a", "b")]
+	public async Task RunAsync_LessonsBadArguments_PrintsUsageNamingBothAndExitsTwo(params string[] args)
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_output.ToString().Should().BeEmpty();
+		_error.ToString().Split('\n').Select(line => line.Trim())
+			.Should().Contain(["job lessons", "job lessons --remove <text>"]);
+	}
+
+	[Theory]
+	[InlineData("the lock stays held", "Lessons.Busy")]
+	[InlineData("the list can't be written", "Lessons.NotWritten")]
+	public async Task RunAsync_LessonsRemoveThatCantLockOrWrite_IsRefusedAndKeepsTheFile(string fault, string code)
+	{
+		// Arrange
+		await WriteLessonsAsync(OneLesson);
+		bool locked = fault == "the lock stays held";
+		using FileStream? held = locked ? HoldLessonsLock() : null;
+		if (!locked)
+		{
+			Directory.CreateDirectory($"{LessonsPath}.tmp");
+		}
+
+		// More waits than the lock is given, so a wait without a limit fails instead of hanging.
+		int waits = 0;
+		JobCli cli = LessonsCli(() => ++waits > 1000
+			? throw new InvalidOperationException("The wait for the lock has no limit.")
+			: Task.CompletedTask);
+
+		// Act
+		int exitCode = await cli.RunAsync(
+			["lessons", "--remove", "Assert the exact value"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_output.ToString().Should().BeEmpty();
+		_error.ToString().Trim().Should().Match($"{code}: ?*");
+		(await ReadLessonsAsync()).Should().Be(OneLesson);
+	}
+
+	// The commands over a pipeline that calls onWait each time it waits for the lock.
+	private JobCli LessonsCli(Func<Task> onWait)
+	{
+		return new JobCli(
+			new Pipeline(
+				_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon), delay: (_, _) => onWait()),
+			_output, _error);
+	}
+
+	private async Task WriteLessonsAsync(string text)
+	{
+		Directory.CreateDirectory(_jobs.Root);
+		await File.WriteAllTextAsync(LessonsPath, text, TestContext.Current.CancellationToken);
+	}
+
+	private Task<string> ReadLessonsAsync()
+	{
+		return File.ReadAllTextAsync(LessonsPath, TestContext.Current.CancellationToken);
+	}
+
+	private FileStream HoldLessonsLock()
+	{
+		return new FileStream(
+			Path.Combine(_jobs.Root, "test-lessons.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+	}
+
+	// The JSON without the spaces between its values, so only what it says is compared.
+	private static string Compact(string json)
+	{
+		return JsonNode.Parse(json)!.ToJsonString();
 	}
 
 	// Saves a job that moved to Build at the given time, its job.json last written long ago.

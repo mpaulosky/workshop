@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text.Json.Nodes;
+
 using Workshop.Config;
 using Workshop.Issues;
 using Workshop.Jobs;
@@ -16,6 +18,11 @@ namespace Workshop.Tests.Unit.Jobs;
 public sealed class JobCliAnswerTests : IDisposable
 {
 	private const string Review = """{ "issue": 42, "reviewer": "code", "verdict": "pass", "findings": [] }""";
+
+	private const string ReviewWithALesson = """
+		{ "issue": 42, "reviewer": "code", "verdict": "pass",
+		  "findings": [ { "severity": "advisory", "problem": "x", "lesson": "Assert the exact value" } ] }
+		""";
 
 	private const string Intake = """{ "issue": 42, "decision": "needs-info", "reason": "r", "questions": ["q"] }""";
 
@@ -37,6 +44,8 @@ public sealed class JobCliAnswerTests : IDisposable
 		_pipeline = new Pipeline(
 			_jobs, s_config, Substitute.For<IIssueTracker>(), Substitute.For<IPullRequests>(), new FixedTime(FixedTime.Noon));
 	}
+
+	private string LessonsPath => Path.Combine(_folder.Path, "factory", "jobs", "test-lessons.json");
 
 	public void Dispose()
 	{
@@ -197,6 +206,79 @@ public sealed class JobCliAnswerTests : IDisposable
 			_output.ToString().Should().BeEmpty();
 			File.Exists(saved).Should().BeFalse();
 		}
+	}
+
+	[Fact]
+	public async Task RunAsync_CodeReviewWithALesson_AddsItWithItsJob()
+	{
+		// Arrange
+		StartJob();
+
+		// Act
+		int exitCode = await Cli($"```json\n{ReviewWithALesson}\n```")
+			.RunAsync(["answer", "42", "code"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"SAVED review-code.json{Environment.NewLine}");
+		_error.ToString().Should().BeEmpty();
+		(await ReadAsync("review-code.json")).Should().Be(ReviewWithALesson);
+		JsonNode.Parse(await File.ReadAllTextAsync(LessonsPath, TestContext.Current.CancellationToken))!.ToJsonString()
+			.Should().Be(JsonNode.Parse(
+				"""
+				{ "lessons": [
+				  { "text": "Assert the exact value", "jobs": [42], "lastAdded": "2026-12-06T12:00:00+00:00" } ] }
+				""")!.ToJsonString());
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData(
+		"""{"lessons":[{"text":"Name the state in the test","jobs":[41],"lastAdded":"2026-12-01T08:00:00+00:00"}]}""")]
+	[InlineData("not json")]
+	public async Task RunAsync_CodeReviewWithoutALesson_LeavesTheListAsItWas(string? list)
+	{
+		// Arrange
+		StartJob();
+		if (list is not null)
+		{
+			await File.WriteAllTextAsync(LessonsPath, list, TestContext.Current.CancellationToken);
+		}
+
+		string answer = """
+			{ "issue": 42, "reviewer": "code", "verdict": "pass", "findings": [ { "severity": "advisory", "problem": "x" } ] }
+			""";
+
+		// Act
+		int exitCode = await Cli(answer).RunAsync(["answer", "42", "code"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"SAVED review-code.json{Environment.NewLine}");
+		_error.ToString().Should().BeEmpty();
+		(await ReadAsync("review-code.json")).Should().Be(answer);
+		string? after = File.Exists(LessonsPath)
+			? await File.ReadAllTextAsync(LessonsPath, TestContext.Current.CancellationToken)
+			: null;
+		after.Should().Be(list);
+	}
+
+	[Fact]
+	public async Task RunAsync_LessonsCantBeSaved_WarnsAndExitsZero()
+	{
+		// Arrange
+		StartJob();
+		await File.WriteAllTextAsync(LessonsPath, "not json", TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await Cli(ReviewWithALesson)
+			.RunAsync(["answer", "42", "code"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"SAVED review-code.json{Environment.NewLine}");
+		_error.ToString().TrimEnd().Split('\n').Should().ContainSingle().Which.Should().StartWith("JobFile.Unreadable: ");
+		(await ReadAsync("review-code.json")).Should().Be(ReviewWithALesson);
 	}
 
 	private JobCli Cli(string input)
