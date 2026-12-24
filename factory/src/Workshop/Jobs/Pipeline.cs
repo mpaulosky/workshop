@@ -1036,7 +1036,8 @@ public sealed class Pipeline(
 	///   The merge, or why it didn't happen, with the job left at Approve: <c>Job.IllegalMove</c>,
 	///   <c>Merge.GateNotPassed</c> (no <c>gate.json</c> that passed, one a run without <c>--merge</c> passed, or one
 	///   held for a person's review, whatever its head) and <c>Merge.HeadMoved</c> (one a <c>--merge</c> run passed,
-	///   and didn't hold, at another commit), both before GitHub is called; <c>Merge.HeadMoved</c> again for a pull request at another
+	///   and didn't hold, at another commit), both before GitHub is called; <c>Merge.HeadMoved</c> again for a pull
+	///   request at another
 	///   commit, before its checks are read or a draft is marked ready; <c>Job.MovedMeanwhile</c> for a job another
 	///   command moved while the checks were read; <c>Merge.NoPullRequest</c>, <c>Merge.AmbiguousPullRequest</c>,
 	///   <c>Merge.HeadNotCurrent</c>,

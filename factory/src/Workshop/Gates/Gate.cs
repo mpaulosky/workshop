@@ -131,7 +131,8 @@ public sealed partial class Gate(
 	///   person stopped the job, dropped or ended since included, or stopped and resumed it under a push that rests on
 	///   a go-ahead; <c>JobFile.Unreadable</c> when <c>job.json</c> can't be read right before the push; and
 	///   <c>Job.NotFound</c> when it was there at the first read and is gone by then; <c>Gate.HeadMoved</c> when the
-	///   worktree left the commit given while the checks ran, or its head couldn't be read after them; and <c>Gate.JobMoved</c> when another command moved the
+	///   worktree left the commit given while the checks ran, or its head couldn't be read after them; and
+	///   <c>Gate.JobMoved</c> when another command moved the
 	///   job since this one first read it, while the checks ran or later, whether or not the push rests on a go-ahead.
 	///   A job both stopped and moved under a push that rested on a go-ahead is <c>Gate.Stopped</c>, never held.
 	/// </returns>
