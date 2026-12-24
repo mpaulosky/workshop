@@ -569,12 +569,18 @@ public sealed class Pipeline(
 	/// <param name="extraRounds">
 	///   Gives the job its extra Rounds, on a move to Build from Review or Approve or on a widening.
 	/// </param>
+	/// <param name="endGoAhead">
+	///   Ends the go-ahead given before the move, on a move from Approve back to Build (<see cref="Job.MoveTo" />).
+	/// </param>
 	/// <returns>
 	///   The moved job, or why it didn't move, with the job left as it was: <c>Job.NoteRequired</c>,
 	///   <c>Job.ReplacedByInvalid</c>, <c>Job.ReplacedBySelf</c>, <c>Job.ReplacedByNotOpen</c> for a replacement that
 	///   isn't an open issue, and GitHub's own error for one it can't read, among them. <c>Job.Stopped</c> refuses
 	///   every move of a stopped job but one to Escalated or Rejected, and one a stop was saved under while it waited
-	///   on GitHub, resumed since or not. <c>Job.Busy</c> (a <c>job.lock</c> that never frees),
+	///   on GitHub, resumed since or not. <c>Job.MovedMeanwhile</c> refuses every move but one to Escalated or
+	///   Rejected when another command moved the job meanwhile, with no stop: its Stage or its history differs from
+	///   the first read's, and the issue then keeps the label of the Stage the job is at now. <c>Job.Busy</c> (a
+	///   <c>job.lock</c> that never frees),
 	///   <c>Job.LockDenied</c> (one that can't be opened for lack of permission) and <c>JobFile.Unreadable</c> (a
 	///   <c>job.json</c> that can't be read again) refuse a move whose save can't be made. Each of the four, once the
 	///   issue's label has changed, puts the Stage's own label back, with a line in <see cref="CommentWarning" /> when
@@ -590,7 +596,8 @@ public sealed class Pipeline(
 		bool tests = false,
 		int? replacedBy = null,
 		bool widen = false,
-		bool extraRounds = false)
+		bool extraRounds = false,
+		bool endGoAhead = false)
 	{
 		CommentWarning = null;
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
@@ -600,7 +607,8 @@ public sealed class Pipeline(
 		}
 
 		Outcome<Job> moved = job.MoveTo(
-			stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict, goAhead, tests, widen, extraRounds);
+			stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict, goAhead, tests, widen, extraRounds,
+			endGoAhead);
 		if (moved.Value is not Job next)
 		{
 			return moved;
@@ -710,11 +718,13 @@ public sealed class Pipeline(
 		}
 
 		// The job is read again under its lock, since a stop may have been saved during the calls above: it refuses
-		// every move but one to Escalated or Rejected, and is kept in the file either way.
+		// every move but one to Escalated or Rejected, and is kept in the file either way. So does a move another
+		// command saved meanwhile, with no stop: this move was checked against a job that is no longer the one saved.
 		// Each move back to Build ends a round: keep that round's answers before the next round's overwrite them, but
 		// only once the move is sure to be saved. A conflict keeps the round, so its answers stay, and the round's next
 		// reviews replace them.
 		Job checkedMove = next;
+		JobStage stageNow = job.Stage;
 		Outcome<Job> saved = await SaveUnderLockAsync(
 			issue,
 			current =>
@@ -722,6 +732,12 @@ public sealed class Pipeline(
 				if (checkedMove.Stage is not (JobStage.Escalated or JobStage.Rejected) && StoppedSince(job, current))
 				{
 					return StoppedMeanwhile<Job>(issue);
+				}
+
+				if (checkedMove.Stage is not (JobStage.Escalated or JobStage.Rejected) && current.MovedSince(job))
+				{
+					stageNow = current.Stage;
+					return MovedMeanwhile<Job>(issue, current.Stage);
 				}
 
 				if (checkedMove.Stage == JobStage.Build && checkedMove.Round > job.Round && job.Round > 0)
@@ -734,8 +750,9 @@ public sealed class Pipeline(
 			cancellationToken).ConfigureAwait(false);
 		if (saved.Value is null)
 		{
-			// The label already changed for a move that isn't saved, so the Stage's own goes back on. The question stays.
-			Outcome<bool> putBack = await SyncLabelAsync(next.Stage, job.Stage, issue, cancellationToken)
+			// The label already changed for a move that isn't saved, so the Stage's own goes back on: the Stage job.json
+			// holds now, when another command moved the job meanwhile. The question stays.
+			Outcome<bool> putBack = await SyncLabelAsync(next.Stage, stageNow, issue, cancellationToken)
 				.ConfigureAwait(false);
 			if (putBack.ErrorCode is not null)
 			{
@@ -1003,17 +1020,27 @@ public sealed class Pipeline(
 	}
 
 	/// <summary>
-	///   Squash-merges an approved job's one open pull request, pinned to its branch's head and only once every check run
-	///   on it finished green, then moves the job to Merged and clears its label. Only a pull request whose head is in
-	///   this repository counts as the job's: a fork's on a branch named for the job is neither merged nor counted. Once
+	///   Squash-merges an approved job's one open pull request, pinned to the commit given, the one its reviewers saw,
+	///   and only once a <c>--merge</c> run of the Gate passed at that commit and didn't hold it for a person's review,
+	///   the pull request and its branch are at
+	///   it and every check run on it finished green, then moves the job to Merged and clears its label. Only a pull
+	///   request whose head is in this repository counts as the job's: a fork's on a branch named for the job is
+	///   neither merged nor counted. Once
 	///   the job is saved, it says so in a comment on the issue, naming the pull request; a comment GitHub refuses leaves
 	///   the job merged, with <see cref="CommentWarning" /> set.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
+	/// <param name="head">The full commit to merge.</param>
 	/// <param name="cancellationToken">Cancels a call to GitHub.</param>
 	/// <returns>
 	///   The merge, or why it didn't happen, with the job left at Approve: <c>Job.IllegalMove</c>,
-	///   <c>Merge.NoPullRequest</c>, <c>Merge.AmbiguousPullRequest</c>, <c>Merge.HeadNotCurrent</c>,
+	///   <c>Merge.GateNotPassed</c> (no <c>gate.json</c> that passed, one a run without <c>--merge</c> passed, or one
+	///   held for a person's review, whatever its head) and <c>Merge.HeadMoved</c> (one a <c>--merge</c> run passed,
+	///   and didn't hold, at another commit), both before GitHub is called; <c>Merge.HeadMoved</c> again for a pull
+	///   request at another
+	///   commit, before its checks are read or a draft is marked ready; <c>Job.MovedMeanwhile</c> for a job another
+	///   command moved while the checks were read; <c>Merge.NoPullRequest</c>, <c>Merge.AmbiguousPullRequest</c>,
+	///   <c>Merge.HeadNotCurrent</c>,
 	///   <c>Merge.NoChecks</c>, <c>Merge.ChecksPending</c>, <c>Merge.ChecksFailed</c> or GitHub's failure;
 	///   <c>Job.Stopped</c> for a job its person stopped, before the merge or while it read the checks, resumed since or
 	///   not; <c>Job.NoGoAhead</c> for one stopped earlier with no go-ahead since; and <c>JobFile.Unreadable</c> for a
@@ -1021,7 +1048,7 @@ public sealed class Pipeline(
 	///   squash-merge fails with <c>Job.Busy</c>, <c>Job.LockDenied</c> or <c>JobFile.Unreadable</c> and leaves the
 	///   pull request merged: the message names it, and <c>job.cs sync</c> ends the job.
 	/// </returns>
-	public async Task<Outcome<MergeResult>> MergeAsync(int issue, CancellationToken cancellationToken)
+	public async Task<Outcome<MergeResult>> MergeAsync(int issue, string head, CancellationToken cancellationToken)
 	{
 		CommentWarning = null;
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
@@ -1043,7 +1070,29 @@ public sealed class Pipeline(
 			return Outcome<MergeResult>.Fail("Job.IllegalMove", $"Job {issue} is at {job.Stage}; only an approved job merges.");
 		}
 
-		Outcome<PullRequest> found = await FindMergeablePullAsync(issue, cancellationToken).ConfigureAwait(false);
+		// The Gate's word is on one commit: without its pass at the commit given, GitHub isn't asked anything. Only
+		// the merge gate runs the slow tier, so a pass of a run without --merge counts as none, whatever its head. So
+		// does a held one: it pushed nothing, and its protected changes still wait for a person.
+		if (folders.For(issue).ReadGate().Value is not { Passed: true, Merge: true, Held: false } gate)
+		{
+			return Outcome<MergeResult>.Fail(
+				"Merge.GateNotPassed",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"Job {issue} has no gate.json that a --merge run passed and didn't hold for a person's review, so ")
+				+ $"{head} isn't merged: run the merge gate at it first, after a person's go-ahead when it's held.");
+		}
+
+		if (gate.Head != head)
+		{
+			return Outcome<MergeResult>.Fail(
+				"Merge.HeadMoved",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"Job {issue}'s gate.json passed at {gate.Head}, not at {head}, the commit to merge."));
+		}
+
+		Outcome<PullRequest> found = await FindMergeablePullAsync(issue, head, cancellationToken).ConfigureAwait(false);
 		if (found.Value is not PullRequest pull)
 		{
 			return Fail<MergeResult>(found.ErrorCode, found.Message);
@@ -1071,7 +1120,14 @@ public sealed class Pipeline(
 			return StoppedMeanwhile<MergeResult>(issue);
 		}
 
-		Outcome<bool> merged = await pulls.SquashMergeAsync(pull.Number, pull.HeadSha, cancellationToken).ConfigureAwait(false);
+		// Nor is a job another command moved meanwhile, with no stop, the one this merge was asked for.
+		if (latest.MovedSince(job))
+		{
+			return MovedMeanwhile<MergeResult>(issue, latest.Stage);
+		}
+
+		// Pinned to the commit given, never to a head read again: GitHub refuses the merge when the branch left it.
+		Outcome<bool> merged = await pulls.SquashMergeAsync(pull.Number, head, cancellationToken).ConfigureAwait(false);
 		if (merged.ErrorCode is not null)
 		{
 			return Fail<MergeResult>(merged.ErrorCode, merged.Message);
@@ -1357,9 +1413,11 @@ public sealed class Pipeline(
 		return first is null ? second : second is null ? first : first + Environment.NewLine + second;
 	}
 
-	// The job's one open pull request, once it shows its branch's head and every check run on that head finished green.
-	// A fork's pull request on a branch named for the job isn't the job's, so it's passed over before any is counted.
-	private async Task<Outcome<PullRequest>> FindMergeablePullAsync(int issue, CancellationToken cancellationToken)
+	// The job's one open pull request, once it is at the commit to merge, shows its branch's head and every check run
+	// on that head finished green. A fork's pull request on a branch named for the job isn't the job's, so it's passed
+	// over before any is counted.
+	private async Task<Outcome<PullRequest>> FindMergeablePullAsync(
+		int issue, string head, CancellationToken cancellationToken)
 	{
 		Outcome<IReadOnlyList<PullRequest>> listed = await pulls.ListOpenAsync(cancellationToken).ConfigureAwait(false);
 		if (listed.Value is not IReadOnlyList<PullRequest> open)
@@ -1376,11 +1434,19 @@ public sealed class Pipeline(
 					"Merge.AmbiguousPullRequest", $"{mine.Count} open pull requests are on branches of job {issue}.");
 		}
 
-		// Just after a push GitHub can still show the pull request's old head, whose checks are green.
-		Outcome<string> head = await pulls.GetBranchHeadAsync(pull.Branch, cancellationToken).ConfigureAwait(false);
-		if (head.Value is not string branchHead)
+		// Before the branch or a check is read, and before a draft is marked ready: only the commit given merges.
+		if (pull.HeadSha != head)
 		{
-			return Fail<PullRequest>(head.ErrorCode, head.Message);
+			return Outcome<PullRequest>.Fail(
+				"Merge.HeadMoved",
+				$"PR {pull.Number} is at {pull.HeadSha}, not at {head}, the commit to merge.");
+		}
+
+		// Just after a push GitHub can still show the pull request's old head, whose checks are green.
+		Outcome<string> read = await pulls.GetBranchHeadAsync(pull.Branch, cancellationToken).ConfigureAwait(false);
+		if (read.Value is not string branchHead)
+		{
+			return Fail<PullRequest>(read.ErrorCode, read.Message);
 		}
 
 		if (branchHead != pull.HeadSha)
@@ -1644,6 +1710,21 @@ public sealed class Pipeline(
 			string.Create(
 				CultureInfo.InvariantCulture,
 				$"Job {issue} was stopped while the command ran, so nothing was saved: run it again once the job goes on."));
+	}
+
+	private static Outcome<T> MovedMeanwhile<T>(int issue, JobStage now)
+	{
+		return Outcome<T>.Fail(
+			"Job.MovedMeanwhile",
+			MovedMessage(issue, now));
+	}
+
+	private static string MovedMessage(int issue, JobStage now)
+	{
+		return string.Create(
+				CultureInfo.InvariantCulture,
+				$"Job {issue} was moved by another command while this one ran, and is at {now} now, so nothing was ")
+			+ "saved: look at the job, and run the command again if it still applies.";
 	}
 
 	// Posted only once the job is saved, so the issue never shows a start or move that didn't happen. A comment GitHub

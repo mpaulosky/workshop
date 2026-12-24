@@ -9,6 +9,8 @@
 
 using System.Globalization;
 
+using Workshop.Jobs;
+
 
 namespace Workshop.Gates;
 
@@ -25,7 +27,8 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 	private const int Failed = 1;
 	private const int BadArguments = 2;
 	private const string Usage = """
-		usage: gate <issue> [--merge] [--push]
+		usage: gate <issue> [--merge | --push]
+		       gate <issue> --merge --push --head <commit>
 		       gate <issue> --release
 		       gate --baseline
 		       gate --long-lines <tree>
@@ -35,7 +38,8 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 	///   Runs the gate.
 	/// </summary>
 	/// <param name="args">
-	///   The issue number, then <c>--merge</c> to run the slow tier and <c>--push</c> to push on a pass, or
+	///   The issue number, then <c>--merge</c> to run the slow tier or <c>--push</c> to push on a pass, or both with
+	///   <c>--head</c> and the full commit the reviewers saw, the only one the merge gate judges and pushes, or
 	///   <c>--release</c> to push a held job a person gave the go-ahead; or <c>--baseline</c>; or <c>--long-lines</c> and
 	///   a tree, whose added lines alone are judged against the line width.
 	/// </param>
@@ -59,13 +63,14 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 			return await ReleaseAsync(held, cancellationToken).ConfigureAwait(false);
 		}
 
-		(string? text, bool merge, bool push) = args switch
+		(string? text, bool merge, bool push, string? head) = args switch
 		{
-			[string only] => (only, false, false),
-			[string first, "--push"] => (first, false, true),
-			[string first, "--merge"] => (first, true, false),
-			[string first, "--merge", "--push"] => (first, true, true),
-			_ => ((string?)null, false, false),
+			[string only] => (only, false, false, null),
+			[string first, "--push"] => (first, false, true, null),
+			[string first, "--merge"] => (first, true, false, null),
+			[string first, "--merge", "--push", "--head", string commit] when Job.IsCommit(commit) =>
+				(first, true, true, commit),
+			_ => ((string?)null, false, false, (string?)null),
 		};
 		if (ParseIssue(text) is not int issue)
 		{
@@ -73,7 +78,8 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 			return BadArguments;
 		}
 
-		Outcome<GateRun> outcome = await gate.GateJobAsync(issue, merge, push, cancellationToken).ConfigureAwait(false);
+		Outcome<GateRun> outcome = await gate
+			.GateJobAsync(issue, merge, push, cancellationToken, head).ConfigureAwait(false);
 		if (outcome.Value is not GateRun run)
 		{
 			return await RefuseAsync(outcome.ErrorCode ?? "Gate.Unknown", outcome.Message ?? string.Empty, cancellationToken)

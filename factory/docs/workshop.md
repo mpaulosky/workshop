@@ -120,7 +120,25 @@ running when the stop was saved reads `job.json` again before it saves, right be
 `git push`. That read refuses a move forward, a merge, a release and a push that rests on a go-ahead, resumed since or
 not, telling the person to run it again, and any push while the stop was never resumed. What the command did before that
 read stays: a move's labels changed, which it puts back, and a merge's pull request marked ready. A move to Escalated or
-Rejected, `job.cs sync` and `job.cs pr` are still saved, the stop kept. Every save of a job is made under `job.lock` in
+Rejected, `job.cs sync` and `job.cs pr` are still saved, the stop kept. That read also compares the Stage and the
+history it holds with the ones the command first read: every move but one to Escalated or Rejected, and a merge right
+before the squash-merge, refuse a job another command moved meanwhile with `Job.MovedMeanwhile`, and every push,
+whether or not it rests on a go-ahead, and a release, with `Gate.JobMoved`. So a job a person sent back or dropped
+while a command ran is neither merged nor pushed, whether a person reviews its protected changes or not, and a manual
+job's push is compared the same way. The Gate compares with the read it made before the checks ran. The stop is asked
+first: a job both stopped and moved is refused as stopped, and a push that rested on a go-ahead is then never held.
+A push only stopped and resumed, on no go-ahead and not moved, still goes through.
+Only the commit the reviewers saw is pushed by the Merge Gate and merged, and the engine holds both commands to it.
+`gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at another one is
+refused with `Gate.HeadMoved` before the checks run, and one that left it while they ran keeps its pass and pushes
+nothing, with the same code. So does one whose head git can't give after the checks. `job.cs merge <issue> --head
+<commit>` merges only the commit the reviewers saw, a full id
+of 40 or 64 lowercase hex digits: a `gate.json` that didn't pass, that can't be read, that didn't come from a
+`--merge` run or that is held for a person's review refuses it with `Merge.GateNotPassed`, and one a `--merge` run
+passed, and didn't hold, at another commit, or a pull request that shows another, with `Merge.HeadMoved`. The merge
+needs the Merge Gate's pass, since only that run adds the slow tier, and one that isn't held: a held run pushed
+nothing, and a release leaves `held` in `gate.json`, so a released job merges only once the Merge Gate has run
+again. Every save of a job is made under `job.lock` in
 its folder, so a stop is never overwritten. Earlier go-aheads end for good with the stop, so a merge needs a new one,
 given after it (`Job.NoGoAhead` until then). The mark holds across sessions, and only `resume` clears it: `job.cs resume
 <issue> --note <text>`, once the person says what they want, leaves the job at its Stage to go on from there. A drop
@@ -560,8 +578,9 @@ decides its merge. With `true`:
    changes only other lines of those files doesn't end it, lines added above the job's changes included. A change to
    the job's own protected changes does, and so does a change by `main` to them or to a line within 10 lines of them
    (`Job.GoAheadLapsed`). Review findings end it too, once the approver sends the job back: a move from Approve to
-   Build whose note ends in `; go-ahead ended` ends the go-ahead in `job.json`, so `job.cs go-ahead` refuses it with
-   `Job.NoGoAhead` and the Gate no longer pushes on it, however the next Round's reviews go. `gate.cs <n> --release`
+   Build with `--end-go-ahead` ends the go-ahead in `job.json`, and an older note ending in `; go-ahead ended` still
+   does, so `job.cs go-ahead` refuses it with `Job.NoGoAhead` and the Gate no longer pushes on it, however the next
+   Round's reviews go. `gate.cs <n> --release`
    then pushes the approved head as it is, once it matches the go-ahead and a passing `gate.json`, without rerunning
    the checks. The draft pull request (unless one is open from an earlier Round), the approver, the Merge Gate and the
    merge go on as for any job, and a later Gate run on the job pushes without holding while the go-ahead covers its

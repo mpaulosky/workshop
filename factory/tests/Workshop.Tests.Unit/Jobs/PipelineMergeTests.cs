@@ -11,6 +11,7 @@ using System.Text;
 
 using Workshop.Config;
 using Workshop.Costs;
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -90,7 +91,7 @@ public sealed class PipelineMergeTests : IDisposable
 		Green();
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.Value!.Warning.Should().BeNull();
@@ -117,7 +118,7 @@ public sealed class PipelineMergeTests : IDisposable
 		}
 
 		// Act
-		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.Value!.FreeSlots.Should().Be(expected);
@@ -136,7 +137,7 @@ public sealed class PipelineMergeTests : IDisposable
 		await File.WriteAllTextAsync(Path.Combine(other, "job.json"), "{ not json", TestContext.Current.CancellationToken);
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().BeNull();
@@ -154,7 +155,7 @@ public sealed class PipelineMergeTests : IDisposable
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.Value!.Job.Stage.Should().Be(JobStage.Merged);
@@ -176,7 +177,7 @@ public sealed class PipelineMergeTests : IDisposable
 			});
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.Value!.Warning.Should().BeNull();
@@ -193,7 +194,7 @@ public sealed class PipelineMergeTests : IDisposable
 			.Returns(Outcome<JobCost>.Fail("Cost.Unreadable", "transcript locked"));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.Value!.Job.Stage.Should().Be(JobStage.Merged);
@@ -213,7 +214,7 @@ public sealed class PipelineMergeTests : IDisposable
 			.Returns(Outcome<JobCost>.Fail("Cost.Unreadable", "transcript locked"));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.Value!.Warning.Should().Be(
@@ -228,7 +229,7 @@ public sealed class PipelineMergeTests : IDisposable
 		Save(new Job(42, "Add User search", JobStage.Review, 1, []));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("Job.IllegalMove");
@@ -245,7 +246,7 @@ public sealed class PipelineMergeTests : IDisposable
 			new PullRequest(8, "feature/1-mentions-42", "fed654", false, InThisRepository: true));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("Merge.NoPullRequest");
@@ -260,7 +261,7 @@ public sealed class PipelineMergeTests : IDisposable
 			.Returns(Outcome<IReadOnlyList<PullRequest>>.Fail("GitHub.Failed", "HTTP 401"));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("GitHub.Failed");
@@ -277,7 +278,7 @@ public sealed class PipelineMergeTests : IDisposable
 			new PullRequest(8, "fix/42-add-search", "def456", false, InThisRepository: true));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("Merge.AmbiguousPullRequest");
@@ -297,7 +298,7 @@ public sealed class PipelineMergeTests : IDisposable
 		Checks(new CheckRun("Checks", "completed", "success"));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().BeNull();
@@ -316,7 +317,7 @@ public sealed class PipelineMergeTests : IDisposable
 		Checks(new CheckRun("Checks", "completed", "success"));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("Merge.NoPullRequest");
@@ -337,7 +338,7 @@ public sealed class PipelineMergeTests : IDisposable
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok(runs));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be(errorCode);
@@ -358,7 +359,7 @@ public sealed class PipelineMergeTests : IDisposable
 		Checks(new CheckRun("Checks", "completed", "success"), new CheckRun("Lint", "completed", "skipped"));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.Value!.PullRequest.Should().Be(
@@ -384,7 +385,7 @@ public sealed class PipelineMergeTests : IDisposable
 			new CheckRun("Lint", "completed", "success", 12, Ci, 1));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().BeNull();
@@ -401,7 +402,7 @@ public sealed class PipelineMergeTests : IDisposable
 			new CheckRun("Checks", "completed", "success", 10, Ci), new CheckRun("Checks", "completed", "failure", 20, Ci));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("Merge.ChecksFailed");
@@ -464,7 +465,7 @@ public sealed class PipelineMergeTests : IDisposable
 		Checks(runs);
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("Merge.ChecksFailed");
@@ -482,7 +483,7 @@ public sealed class PipelineMergeTests : IDisposable
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "Head branch was modified (HTTP 409)"));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("GitHub.Failed");
@@ -506,7 +507,7 @@ public sealed class PipelineMergeTests : IDisposable
 				: Outcome<string>.Ok(branchHead));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be(errorCode);
@@ -523,7 +524,7 @@ public sealed class PipelineMergeTests : IDisposable
 		Green();
 
 		// Act
-		await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		await _issues.Received(1).CommentAsync(
@@ -547,7 +548,7 @@ public sealed class PipelineMergeTests : IDisposable
 			});
 
 		// Act
-		await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		saved.Should().Be("Merged");
@@ -563,7 +564,7 @@ public sealed class PipelineMergeTests : IDisposable
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().BeNull();
@@ -595,7 +596,7 @@ public sealed class PipelineMergeTests : IDisposable
 		}
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be(errorCode);
@@ -610,11 +611,11 @@ public sealed class PipelineMergeTests : IDisposable
 		Green();
 		_issues.CommentAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
-		await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 		string? afterTheMerge = _pipeline.CommentWarning;
 
 		// Act
-		Outcome<MergeResult> refused = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> refused = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		afterTheMerge.Should().Be("Job 42 is at Merged, but its issue wasn't commented: GitHub.Failed: HTTP 502");
@@ -657,7 +658,7 @@ public sealed class PipelineMergeTests : IDisposable
 		_pulls.ClearReceivedCalls();
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("Job.Stopped");
@@ -682,7 +683,7 @@ public sealed class PipelineMergeTests : IDisposable
 		_pulls.ClearReceivedCalls();
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("Job.NoGoAhead");
@@ -697,6 +698,7 @@ public sealed class PipelineMergeTests : IDisposable
 		// Arrange: the job holds a go-ahead when the merge starts
 		Job escalated = new(42, "Add User search", JobStage.Escalated, 1, []);
 		Save(escalated.MoveTo(JobStage.Approve, 3, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!);
+		Gated(Head, passed: true);
 		Green();
 		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>()).Returns(async _ =>
 		{
@@ -706,7 +708,7 @@ public sealed class PipelineMergeTests : IDisposable
 		bool heldAGoAhead = _jobs.For(42).ReadJob().Value!.GoAhead is not null;
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		heldAGoAhead.Should().BeTrue();
@@ -748,7 +750,7 @@ public sealed class PipelineMergeTests : IDisposable
 		});
 
 		// Act
-		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 		byte[] after = await File.ReadAllBytesAsync(jobPath, TestContext.Current.CancellationToken);
 		if (held is not null)
 		{
@@ -788,7 +790,7 @@ public sealed class PipelineMergeTests : IDisposable
 		});
 
 		// Act
-		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken);
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
 
 		// Assert
 		merged.ErrorCode.Should().Be("JobFile.Unreadable");
@@ -797,6 +799,150 @@ public sealed class PipelineMergeTests : IDisposable
 		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
 		(await File.ReadAllBytesAsync(jobPath, TestContext.Current.CancellationToken))
 			.Should().Equal(Encoding.UTF8.GetBytes("not a job"));
+	}
+
+	// The reviewers saw one commit: a pull request that shows another, its branch with it, is never the one to merge.
+	[Fact]
+	public async Task MergeAsync_PullRequestAtAnotherHead_IsRefusedWithHeadMoved()
+	{
+		// Arrange: gate.json passed at the given commit, and the draft pull request and its branch are at a later one
+		AtApprove();
+		Open(new PullRequest(7, "feature/42-add-search", "def456", true, InThisRepository: true));
+		_pulls.GetBranchHeadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok("def456"));
+		_pulls.ListCheckRunsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.HeadMoved");
+		merged.Message.Should().Contain("def456").And.Contain(Head);
+		merged.Value.Should().BeNull();
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+		await _pulls.DidNotReceiveWithAnyArgs().MarkReadyAsync(default, TestContext.Current.CancellationToken);
+		await _pulls.DidNotReceiveWithAnyArgs().GetBranchHeadAsync(default!, TestContext.Current.CancellationToken);
+		await _pulls.DidNotReceiveWithAnyArgs().ListCheckRunsAsync(default!, TestContext.Current.CancellationToken);
+		await _pulls.DidNotReceiveWithAnyArgs().SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData("no gate.json", "Merge.GateNotPassed")]
+	[InlineData("a gate.json that isn't JSON", "Merge.GateNotPassed")]
+	[InlineData("a gate.json at the given commit that didn't pass", "Merge.GateNotPassed")]
+	[InlineData("a gate.json that passed at another head", "Merge.HeadMoved")]
+	public async Task MergeAsync_GateNotPassedAtTheGivenCommit_IsRefusedWithoutCallingGitHub(string gate, string code)
+	{
+		// Arrange: the pull request is at the given commit and its checks are green
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		Green();
+		switch (gate)
+		{
+			case "a gate.json that isn't JSON":
+				await File.WriteAllTextAsync(
+					Path.Combine(_jobs.For(42).Path, "gate.json"), "not a report", TestContext.Current.CancellationToken);
+				break;
+			case "a gate.json at the given commit that didn't pass":
+				Gated(Head, passed: false);
+				break;
+			case "a gate.json that passed at another head":
+				Gated("def456", passed: true);
+				break;
+			default:
+				break;
+		}
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be(code);
+		merged.Message.Should().Contain(Head);
+		if (code == "Merge.HeadMoved")
+		{
+			merged.Message.Should().Contain("def456");
+		}
+
+		merged.Value.Should().BeNull();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+		_issues.ReceivedCalls().Should().BeEmpty();
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+	}
+
+	// Only the merge gate runs the slow tier, so a pass of the plain Gate says nothing about what a merge needs.
+	[Theory]
+	[InlineData(Head)]
+	[InlineData("def456")]
+	public async Task MergeAsync_GatePassedWithoutTheMergeTier_IsRefusedWithoutCallingGitHub(string gateHead)
+	{
+		// Arrange: the pull request is at the given commit and its checks are green
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		Green();
+		Gated(gateHead, passed: true, merge: false);
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.GateNotPassed");
+		merged.Message.Should().Contain(Head);
+		merged.Value.Should().BeNull();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+		_issues.ReceivedCalls().Should().BeEmpty();
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+	}
+
+	// A held run pushed nothing: its protected changes still wait for a person, so its pass is no word on a commit
+	// GitHub has, whatever head it names.
+	[Theory]
+	[InlineData(Head)]
+	[InlineData("def456")]
+	public async Task MergeAsync_GateHeldForAPersonsReview_IsRefusedWithoutCallingGitHub(string gateHead)
+	{
+		// Arrange: the pull request is at the given commit and its checks are green
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		Green();
+		Gated(gateHead, passed: true, held: true);
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.GateNotPassed");
+		merged.Message.Should().Be(
+			"Job 42 has no gate.json that a --merge run passed and didn't hold for a person's review, so " + Head
+			+ " isn't merged: run the merge gate at it first, after a person's go-ahead when it's held.");
+		merged.Value.Should().BeNull();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+		_issues.ReceivedCalls().Should().BeEmpty();
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+	}
+
+	// The merge is pinned to the commit the caller named, so a push that lands while it works can't ride along.
+	[Fact]
+	public async Task MergeAsync_HeadMovesAfterTheLook_PinsTheMergeToTheGivenCommit()
+	{
+		// Arrange: from the second read on, the pull request and its branch show another head
+		AtApprove();
+		Green();
+		_pulls.ListCheckRunsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
+		_pulls.ListOpenAsync(Arg.Any<CancellationToken>()).Returns(
+			Outcome<IReadOnlyList<PullRequest>>.Ok(
+				[new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true)]),
+			Outcome<IReadOnlyList<PullRequest>>.Ok(
+				[new PullRequest(7, "feature/42-add-search", "def456", false, InThisRepository: true)]));
+		_pulls.GetBranchHeadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<string>.Ok(Head), Outcome<string>.Ok("def456"));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().BeNull();
+		merged.Value!.Job.Stage.Should().Be(JobStage.Merged);
+		await _pulls.Received(1).SquashMergeAsync(7, Head, Arg.Any<CancellationToken>());
+		await _pulls.ReceivedWithAnyArgs(1).SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
 	// Stops job 42 through a second Pipeline, as another job.cs run would, and resumes it when asked.
@@ -844,6 +990,15 @@ public sealed class PipelineMergeTests : IDisposable
 	private void AtApprove()
 	{
 		Save(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		Gated(Head, passed: true);
+	}
+
+	// Job 42's gate.json as the merge gate left it, or as a run without --merge did: at that head, passed or not, and
+	// held for a person's review or not.
+	private void Gated(string head, bool passed, bool merge = true, bool held = false)
+	{
+		_jobs.For(42).WriteGate(
+			new GateReport(42, head, passed, FixedTime.Noon, [], [], Held: held, Merge: merge), "log", null);
 	}
 
 	private void Green()

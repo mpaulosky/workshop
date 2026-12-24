@@ -23,6 +23,9 @@ public sealed class PipelineTests : IDisposable
 {
 	private const string GoAheadHead = "0123456789abcdef0123456789abcdef01234567";
 
+	// The head every pull request here is at, which a merge is given and its gate.json passed at.
+	private const string MergeHead = "abc123";
+
 	// GitHub's main as the origin check answers it, a later one, and the one gate.json recorded: each another commit.
 	private const string OriginMain1 = "1111111111111111111111111111111111111111";
 	private const string OriginMain2 = "2222222222222222222222222222222222222222";
@@ -2155,6 +2158,7 @@ public sealed class PipelineTests : IDisposable
 		{
 			OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false, InThisRepository: true));
 			Checks("success");
+			GatePassed();
 		}
 		else
 		{
@@ -2165,7 +2169,7 @@ public sealed class PipelineTests : IDisposable
 
 		// Act
 		string? errorCode = command == "merge"
-			? (await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken)).ErrorCode
+			? (await _pipeline.MergeAsync(42, MergeHead, TestContext.Current.CancellationToken)).ErrorCode
 			: (await _pipeline.SyncAsync(TestContext.Current.CancellationToken)).ErrorCode;
 
 		// Assert
@@ -2186,12 +2190,17 @@ public sealed class PipelineTests : IDisposable
 		byte[] asked = Ask(42);
 		OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false, InThisRepository: true));
 		Checks("failure");
+		if (merge)
+		{
+			GatePassed();
+		}
+
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
 			Outcome<IReadOnlyList<MergedPull>>.Ok([new MergedPull(6, "feature/42-first-half", FixedTime.Noon)]));
 
 		// Act
 		string? errorCode = merge
-			? (await _pipeline.MergeAsync(42, TestContext.Current.CancellationToken)).ErrorCode
+			? (await _pipeline.MergeAsync(42, MergeHead, TestContext.Current.CancellationToken)).ErrorCode
 			: (await _pipeline.SyncAsync(TestContext.Current.CancellationToken)).ErrorCode;
 
 		// Assert
@@ -2406,9 +2415,10 @@ public sealed class PipelineTests : IDisposable
 				Waiting(JobStage.Approve);
 				OpenPulls(new PullRequest(7, "feature/42-add-search", "abc123", false, InThisRepository: true));
 				Checks("success");
+				GatePassed();
 				_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 					.Returns(_ => StoppedMeanwhileAsync(Outcome<bool>.Ok(true)));
-				run = async () => (await pipeline.MergeAsync(42, TestContext.Current.CancellationToken)).ErrorCode;
+				run = async () => (await pipeline.MergeAsync(42, MergeHead, TestContext.Current.CancellationToken)).ErrorCode;
 				break;
 			default:
 				Waiting(JobStage.Gate);
@@ -2470,6 +2480,240 @@ public sealed class PipelineTests : IDisposable
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Review, Round = 2, IsStopped = true });
 		File.Exists(Path.Combine(folder, "review-code.json")).Should().BeTrue();
 		Directory.Exists(Path.Combine(folder, "rounds")).Should().BeFalse();
+	}
+
+	// A stop isn't the only thing another command can save meanwhile: a job escalated, dropped or moved is no longer
+	// the one this merge was asked for.
+	[Theory]
+	[InlineData("escalated", JobStage.Escalated)]
+	[InlineData("dropped", JobStage.Rejected)]
+	[InlineData("moved to Build", JobStage.Build)]
+	[InlineData("moved away and back", JobStage.Approve)]
+	public async Task MergeAsync_JobMovedWhileItReadsTheChecks_MergesNothing(string how, JobStage now)
+	{
+		// Arrange: another job.cs run saves the job, with no stop, while the merge reads the check runs
+		Waiting(JobStage.Approve);
+		OpenPulls(new PullRequest(7, "feature/42-add-search", MergeHead, false, InThisRepository: true));
+		Checks("success");
+		GatePassed();
+		byte[] savedMeanwhile = [];
+		_pulls.ListCheckRunsAsync(MergeHead, Arg.Any<CancellationToken>()).Returns(_ =>
+		{
+			savedMeanwhile = MovedMeanwhile(how);
+			return Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]);
+		});
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, MergeHead, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Job.MovedMeanwhile");
+		merged.Value.Should().BeNull();
+		savedMeanwhile.Should().NotBeEmpty();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(now);
+		saved.Stops.Should().BeNull();
+		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(savedMeanwhile);
+		await _pulls.DidNotReceiveWithAnyArgs().SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
+	public async Task MoveAsync_ToApproveWhileTheJobIsDropped_KeepsTheDrop()
+	{
+		// Arrange: the person drops the escalated job during the label calls of the go-ahead's move
+		Save(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		_issues.RemoveLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>()).Returns(_ =>
+		{
+			MovedMeanwhile("dropped");
+			return Outcome<bool>.Ok(true);
+		});
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Approve, "merge it when green", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.MovedMeanwhile");
+		moved.Value.Should().BeNull();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(JobStage.Rejected);
+		saved.History.Should().ContainSingle().Which.Should().BeEquivalentTo(
+			new { From = JobStage.Escalated, To = JobStage.Rejected, Note = "replaced by #50" });
+		saved.GoAhead.Should().BeNull();
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(JobStage.Review, JobStage.Approve, "escalated", JobStage.Escalated)]
+	[InlineData(JobStage.Review, JobStage.Build, "dropped", JobStage.Rejected)]
+	[InlineData(JobStage.Build, JobStage.Gate, "moved away and back", JobStage.Build)]
+	public async Task MoveAsync_JobMovedWhileItWaitsForTheLock_IsRefusedAndFilesNothing(
+		JobStage from, JobStage to, string how, JobStage now)
+	{
+		// Arrange: another job.cs holds the lock, saves its own move of the job, with no stop, and lets go
+		Save(new Job(42, "Add User search", from, 2, []));
+		string folder = _jobs.For(42).Path;
+		await File.WriteAllTextAsync(Path.Combine(folder, "review-code.json"), """{ "verdict": "changes" }""",
+			TestContext.Current.CancellationToken);
+		await using FileStream held = HoldLock();
+		byte[] savedMeanwhile = [];
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: async (_, _) =>
+			{
+				savedMeanwhile = MovedMeanwhile(how);
+				await held.DisposeAsync();
+			});
+
+		// Act
+		Outcome<Job> moved = await pipeline.MoveAsync(42, to, "on it goes", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("Job.MovedMeanwhile");
+		moved.Value.Should().BeNull();
+		savedMeanwhile.Should().NotBeEmpty();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Should().BeEquivalentTo(new { Stage = now, Round = 2, IsStopped = false });
+		saved.Stops.Should().BeNull();
+		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(savedMeanwhile);
+		File.Exists(Path.Combine(folder, "review-code.json")).Should().BeTrue();
+		Directory.Exists(Path.Combine(folder, "rounds")).Should().BeFalse();
+		await _issues.DidNotReceiveWithAnyArgs().CommentAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	// Two reads of an unchanged job.json give two lists of protected files, which are equal only by their content.
+	[Theory]
+	[InlineData("merge")]
+	[InlineData("move")]
+	public async Task MergeOrMoveAsync_UnchangedJobWithListedProtectedFiles_IsSaved(string command)
+	{
+		// Arrange
+		JobEvent toSpec = new(
+			JobStage.Intake, JobStage.Spec, FixedTime.Noon.AddHours(-1), "accepted",
+			ProtectedFiles: [".github/workflows/ci.yml", "global.json"]);
+		Save(new Job(42, "Pin the CI image", command == "merge" ? JobStage.Approve : JobStage.Review, 1, [toSpec]));
+		OpenPulls(new PullRequest(7, "feature/42-pin-the-ci-image", MergeHead, false, InThisRepository: true));
+		Checks("success");
+		GatePassed();
+
+		// Act
+		string? errorCode = command == "merge"
+			? (await _pipeline.MergeAsync(42, MergeHead, TestContext.Current.CancellationToken)).ErrorCode
+			: (await _pipeline.MoveAsync(42, JobStage.Approve, "reviews passed", TestContext.Current.CancellationToken))
+			.ErrorCode;
+
+		// Assert
+		errorCode.Should().BeNull();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(command == "merge" ? JobStage.Merged : JobStage.Approve);
+		saved.History.Should().HaveCount(2);
+		saved.History[0].ProtectedFiles.Should().Equal(".github/workflows/ci.yml", "global.json");
+	}
+
+	[Theory]
+	[InlineData("dropped")]
+	[InlineData("moved to Build")]
+	public async Task MoveAsync_RefusedForAMoveMeanwhile_LeavesTheIssueTheLabelOfItsStageNow(string how)
+	{
+		// Arrange: another job.cs run moves the escalated job during the label calls of the go-ahead's move
+		Save(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		_issues.RemoveLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>()).Returns(_ =>
+		{
+			MovedMeanwhile(how);
+			return Outcome<bool>.Ok(true);
+		});
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(
+			42, JobStage.Approve, "merge it when green", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+
+		// Assert: the move put workshop:in-progress on before its save was refused
+		moved.ErrorCode.Should().Be("Job.MovedMeanwhile");
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(how == "dropped" ? JobStage.Rejected : JobStage.Build);
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>());
+		await _issues.Received(1).AddLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		await _issues.Received(how == "dropped" ? 1 : 0)
+			.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		await _issues.DidNotReceive().AddLabelAsync(42, "workshop:needs-human", Arg.Any<CancellationToken>());
+		_pipeline.CommentWarning.Should().BeNull();
+	}
+
+	// A move to Escalated or Rejected is a person's or the orchestrator's last word on a job, so it's saved whatever
+	// another command made of the job meanwhile, as it is over a stop.
+	[Theory]
+	[InlineData(JobStage.Review, JobStage.Escalated, "moved to Approve")]
+	[InlineData(JobStage.Escalated, JobStage.Rejected, "moved to Build")]
+	public async Task MoveAsync_ToEscalatedOrRejectedOverAJobMovedMeanwhile_IsSaved(
+		JobStage from, JobStage to, string how)
+	{
+		// Arrange: another job.cs holds the lock, saves its own move of the job, with no stop, and lets go
+		Save(new Job(42, "Add User search", from, 2, []));
+		await using FileStream held = HoldLock();
+		byte[] savedMeanwhile = [];
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: async (_, _) =>
+			{
+				savedMeanwhile = MovedMeanwhile(how);
+				await held.DisposeAsync();
+			});
+
+		// Act
+		Outcome<Job> moved = await pipeline.MoveAsync(42, to, "the last word", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull(moved.Message);
+		savedMeanwhile.Should().NotBeEmpty();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(to);
+		saved.Stops.Should().BeNull();
+		saved.History[^1].Should().BeEquivalentTo(new { From = from, To = to, Note = "the last word" });
+	}
+
+	// The stop is the person's own word, so it's the answer though the job was moved too.
+	[Theory]
+	[InlineData("merge", "stopped and dropped")]
+	[InlineData("merge", "stopped, resumed and moved to Build")]
+	[InlineData("move", "stopped and dropped")]
+	[InlineData("move", "stopped, resumed and moved to Build")]
+	public async Task MergeOrMoveAsync_JobStoppedAndMovedMeanwhile_IsRefusedAsStopped(string command, string how)
+	{
+		// Arrange: other job.cs runs stop the job and then move it, while the merge reads the check runs or the move
+		// waits for the lock
+		Waiting(command == "merge" ? JobStage.Approve : JobStage.Review);
+		OpenPulls(new PullRequest(7, "feature/42-add-search", MergeHead, false, InThisRepository: true));
+		Checks("success");
+		GatePassed();
+		byte[] savedMeanwhile = [];
+		_pulls.ListCheckRunsAsync(MergeHead, Arg.Any<CancellationToken>()).Returns(_ =>
+		{
+			savedMeanwhile = StoppedAndMovedMeanwhile(how);
+			return Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]);
+		});
+		await using FileStream held = HoldLock();
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: async (_, _) =>
+			{
+				savedMeanwhile = StoppedAndMovedMeanwhile(how);
+				await held.DisposeAsync();
+			});
+
+		// Act
+		string? errorCode = command == "merge"
+			? (await pipeline.MergeAsync(42, MergeHead, TestContext.Current.CancellationToken)).ErrorCode
+			: (await pipeline.MoveAsync(42, JobStage.Approve, "reviews passed", TestContext.Current.CancellationToken))
+			.ErrorCode;
+
+		// Assert
+		errorCode.Should().Be("Job.Stopped");
+		savedMeanwhile.Should().NotBeEmpty();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(how == "stopped and dropped" ? JobStage.Rejected : JobStage.Build);
+		saved.Stops.Should().ContainSingle();
+		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(savedMeanwhile);
+		await _pulls.DidNotReceiveWithAnyArgs().SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -3047,6 +3291,48 @@ public sealed class PipelineTests : IDisposable
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", conclusion)]));
 		_pulls.SquashMergeAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<bool>.Ok(true));
+	}
+
+	// Job 42's gate.json as the merge gate left it: passed at the head its pull request is at.
+	private void GatePassed()
+	{
+		_jobs.For(42).WriteGate(new GateReport(42, MergeHead, true, FixedTime.Noon, [], [], Merge: true), "log", null);
+	}
+
+	// Saves what another job.cs run made of job 42 meanwhile, with no stop: it escalated it, dropped it, sent it to
+	// Build, or moved it away and back to the Stage it was at, so only its history differs. Gives job.json's bytes.
+	private byte[] MovedMeanwhile(string how)
+	{
+		Job job = _jobs.For(42).ReadJob().Value!;
+		DateTimeOffset at = FixedTime.Noon.AddMinutes(1);
+		Job Move(Job from, JobStage to, string note, string? goAhead = null, bool tests = false)
+		{
+			Outcome<Job> moved = from.MoveTo(to, 3, at, note, goAhead: goAhead, tests: tests);
+			moved.ErrorCode.Should().BeNull(moved.Message);
+			return moved.Value!;
+		}
+
+		Job escalated = job.Stage == JobStage.Escalated ? job : Move(job, JobStage.Escalated, "needs a person");
+		Save(how switch
+		{
+			"escalated" => escalated,
+			"dropped" => Move(escalated, JobStage.Rejected, "replaced by #50"),
+			"moved to Build" => Move(job, JobStage.Build, "back to the builder"),
+			"moved to Approve" => Move(job, JobStage.Approve, "reviews passed"),
+			_ when job.Stage == JobStage.Build => Move(
+				Move(job, JobStage.Spec, "a case the spec doesn't name", tests: true), JobStage.Build, "spec fixed"),
+			_ => Move(escalated, job.Stage, "go on", goAhead: GoAheadHead),
+		});
+		return File.ReadAllBytes(JobPath(42));
+	}
+
+	// Saves what other job.cs runs made of job 42 meanwhile: a stop, and then a drop with the stop never resumed, or
+	// a resume and a move back to Build. Gives job.json's bytes.
+	private byte[] StoppedAndMovedMeanwhile(string how)
+	{
+		Job stopped = _jobs.For(42).ReadJob().Value!.Stop(FixedTime.Noon, "hold on").Value!;
+		Save(how == "stopped and dropped" ? stopped : stopped.Resume(FixedTime.Noon, "go on").Value!);
+		return MovedMeanwhile(how == "stopped and dropped" ? "dropped" : "moved to Build");
 	}
 
 	private string QuestionPath(int issue)

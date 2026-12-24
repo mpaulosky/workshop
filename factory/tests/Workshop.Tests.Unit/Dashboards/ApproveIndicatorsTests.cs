@@ -226,6 +226,24 @@ public sealed class ApproveIndicatorsTests
 	}
 
 	[Fact]
+	public void For_GoAheadTheMoveBackEnded_AwaitsApprovalAgain()
+	{
+		// Arrange: the approver sent the job back with the option, and it's at Approve again with no approval yet
+		Job job = GoAhead();
+		DateTimeOffset at = job.History[^1].At;
+		job = job.MoveTo(JobStage.Build, 3, at.AddMinutes(5), "approver: changes", endGoAhead: true).Value!
+			.MoveTo(JobStage.Gate, 3, at.AddMinutes(10), null).Value!
+			.MoveTo(JobStage.Review, 3, at.AddMinutes(15), null).Value!
+			.MoveTo(JobStage.Approve, 3, at.AddMinutes(20), null).Value!;
+
+		// Act
+		IReadOnlyList<JobIndicator> indicators = ApproveIndicators.For(job, null, null, ApproveSignals.Unknown);
+
+		// Assert
+		indicators.Should().Equal(new JobIndicator("approval", "awaiting approval", IndicatorTone.Waiting));
+	}
+
+	[Fact]
 	public void For_MergedAfterTheApprover_ShowsEveryStepDone()
 	{
 		// Arrange

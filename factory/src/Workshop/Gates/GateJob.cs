@@ -24,5 +24,10 @@ namespace Workshop.Gates;
 ///   The protected files intake listed (<c>protectedFiles</c>), the only ones a Workshop job may change; none when left
 ///   out.
 /// </param>
+/// <param name="Head">
+///   The full commit the run was told to judge, the one the job's reviewers saw: a worktree at any other is refused
+///   before the checks. Left out, the worktree's own head is judged.
+/// </param>
 internal sealed record GateJob(
-	JobKind? Kind, bool Ui, bool Merge, bool Manual = false, IReadOnlyList<string>? ProtectedFiles = null);
+	JobKind? Kind, bool Ui, bool Merge, bool Manual = false, IReadOnlyList<string>? ProtectedFiles = null,
+	string? Head = null);

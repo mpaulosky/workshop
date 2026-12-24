@@ -174,7 +174,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string merge = SkillText.Between(skill, "3. `job.cs merge <n>`.", "4. `MERGED`:");
+		string merge = SkillText.Between(skill, "3. `job.cs merge <n> --head <head>`.", "4. `MERGED`:");
 
 		// Assert
 		merge.Should().Contain("go back to step 7.4.1").And.Contain("at most 3 times")
@@ -184,7 +184,7 @@ public sealed class WorkshopSkillTests
 	// A conflict with main isn't the builder's mistake, so it mustn't use up a Round; job.cs caps it on its own.
 	[Theory]
 	[InlineData("1. Bring in `main`", "2. `gate.cs <n> --push`.")]
-	[InlineData("1. Bring the branch up to date", "2. `gate.cs <n> --merge --push`")]
+	[InlineData("1. Bring the branch up to date", "2. `gate.cs <n> --merge --push --head <head>`")]
 	public void Body_ConflictWithMain_SendsTheJobBackKeepingItsRoundAndEscalatesWhenConflictsRunOut(string start, string end)
 	{
 		// Arrange
@@ -1269,21 +1269,21 @@ public sealed class WorkshopSkillTests
 		"In both exceptions, a job that was stopped earlier (`job.json` has `stops`) goes to step 3 all the same, with "
 		+ "the reason \"needs a new go-ahead since the stop\"";
 
-	// Nothing else in job.json says that step 7.1 ended a go-ahead where no person reviews, so the note of the move back
-	// to Build carries it, whatever sends the job back: `Job.GoAhead` reads that note, and the go-ahead stays ended in
-	// the next Round.
+	// Nothing else in job.json says that step 7.1 ended a go-ahead where no person reviews, so the move back to Build
+	// carries it as `--end-go-ahead`, whatever sends the job back: `Job.GoAhead` reads it, and the go-ahead stays ended
+	// in the next Round.
 	[Fact]
 	public void Body_Approve_GoAheadEndedWithNoPersonReview_IsRecordedInTheMoveBackToBuild()
 	{
 		// Arrange
 		string skill = ReadSkill();
 		const string recorded =
-			"A go-ahead that ended under either exception is recorded in `job.json`: end the note of the job's next move "
-			+ "from Approve to Build with `; go-ahead ended` (such as `approver: changes; go-ahead ended`), whatever "
-			+ "sends the job back: the approver's `changes`, a conflict with `main`, a failed merge gate or a failed "
-			+ "check.";
+			"A go-ahead that ended under either exception is recorded in `job.json`: make the job's next move from "
+			+ "Approve to Build with `--end-go-ahead` (such as `job.cs move <n> build --end-go-ahead --note \"approver: "
+			+ "changes\"`), whatever sends the job back: the approver's `changes`, a conflict with `main`, a failed "
+			+ "merge gate or a failed check.";
 		const string noEnding =
-			"A move to Escalated and a send-back for tests need no such ending, since each already ends the go-ahead in "
+			"A move to Escalated and a send-back for tests need no such option, since each already ends the go-ahead in "
 			+ "`job.json`.";
 
 		// Act
@@ -1302,8 +1302,9 @@ public sealed class WorkshopSkillTests
 			.And.Contain("`job.cs move <n> build --note \"merge gate failed: <codes>\"`");
 	}
 
-	// A go-ahead the move back's note says ended stays ended, also once the files are put back as the person saw them:
-	// `Job.GoAhead` reads the note, so job.cs go-ahead refuses it, and the skill says the same, so the approver answers.
+	// A go-ahead the move back ended stays ended, also once the files are put back as the person saw them: `Job.GoAhead`
+	// reads the move's `--end-go-ahead`, so job.cs go-ahead refuses it, and the skill says the same, so the approver
+	// answers.
 	[Fact]
 	public void Body_GoAheadThatHolds_OneTheMoveBackSaysEndedStaysEnded()
 	{
@@ -1312,11 +1313,11 @@ public sealed class WorkshopSkillTests
 		const string link = "([A go-ahead that holds](#a-go-ahead-that-holds))";
 		const string rule =
 			"A go-ahead has ended too, whatever `job.cs go-ahead <n>` prints, once `job.json`'s history has a move from "
-			+ "Approve to Build, later than the go-ahead's own move, whose note ends in `; go-ahead ended`, which step "
-			+ "7.1 writes. It stays ended when the changed files are later put back as the person saw them, and only a "
-			+ "new go-ahead from the person holds after it.";
+			+ "Approve to Build, later than the go-ahead's own move, made with `--end-go-ahead`, which step 7.1 asks "
+			+ "for. It stays ended when the changed files are later put back as the person saw them, and only a new "
+			+ "go-ahead from the person holds after it.";
 		const string step71 =
-			"A go-ahead that a move back to Build ended (a note ending in `; go-ahead ended`, as [A go-ahead that "
+			"A go-ahead that a move back to Build ended (one made with `--end-go-ahead`, as [A go-ahead that "
 			+ "holds](#a-go-ahead-that-holds) says) stays ended, whatever `job.cs go-ahead <n>` prints: the job goes on "
 			+ "below as one with no go-ahead, never straight to step 4, so the approver answers.";
 
@@ -1336,20 +1337,22 @@ public sealed class WorkshopSkillTests
 		review.Should().Contain("When the job's go-ahead holds " + link);
 	}
 
-	// With no person's review nothing else ties the merge to what the reviewers read, so the orchestrator keeps their
-	// head itself, where no agent can rewrite it, in a run without --team too. It reads the head once and makes the diff
-	// from that id, so the diff and the kept head can't name two commits.
+	// Nothing else ties the merge to what the reviewers read, so the orchestrator keeps their head itself, where no agent
+	// can rewrite it, for every job and in every kind of run. It reads the head once and makes the diff from that id, so
+	// the diff and the kept head can't name two commits. A job's commands can write the worktree's `.git`, so the
+	// diff the reviewers read is made past a replace ref, a grafts file, a shallow file or a commit-graph planted
+	// there, with a command the skill states once, so its other reads can't drift from it.
 	[Fact]
-	public void Body_Review_NoPersonReview_KeepsTheHeadTheReviewersSawInTheConversation()
+	public void Body_Review_EveryJob_KeepsTheHeadTheReviewersSawInTheConversation()
 	{
 		// Arrange
 		string skill = ReadSkill();
 		const string readHead =
-			"When `gate.json` has `\"noPersonReview\": true`, in a run without `--team` too, run "
-			+ "`git -C .worktrees/<n> rev-parse HEAD` first, as you save it: that is the head the reviewers saw.";
+			"1. Save the diff. For every job, in every kind of run, run `git -C .worktrees/<n> rev-parse HEAD` first: "
+			+ "that is the head the reviewers saw.";
 		const string diffToThatId =
-			"Save such a job's diff to that id, never to the name `HEAD`, which a commit made between the two commands "
-			+ "would move: `git -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > "
+			"Save the diff to that id, never to the name `HEAD`, which a commit made between the two commands would "
+			+ "move: `<git> -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > "
 			+ "factory/jobs/<n>/review.diff`.";
 
 		// Act
@@ -1360,36 +1363,52 @@ public sealed class WorkshopSkillTests
 			.Contain(readHead)
 			.And.Contain(diffToThatId)
 			.And.Contain(
+				"`<git>` stands for a read that must not trust the worktree's `.git`, where a job's commands can plant a "
+				+ "replace ref, a grafts file, a shallow file or a commit-graph: it ignores all four and fetches nothing, "
+				+ "with the options and variables step 7.4.1's merge check uses. It is exactly: ```bash "
+				+ UntrustingGit + " ```")
+			.And.Contain(
 				"Keep that head in your conversation, never in a file, which an agent can write, and replace it each time "
 				+ "this step saves `review.diff`.")
 			.And.Contain(
 				"A go-ahead the person gives in this session makes the `<head>` it's recorded at the kept head, until "
-				+ "this step next saves `review.diff`; never read such a head back from `job.json`.")
-			.And.Contain("For a job whose `gate.json` doesn't have the field, a run without `--team` keeps no head.");
+				+ "this step next saves `review.diff`; never read such a head back from `job.json`.");
+		save.Should().NotContain("noPersonReview", "the head is kept whatever `gate.json` says")
+			.And.NotContain("keeps no head").And.NotContain("without `--team`");
 		save.Should().NotMatchRegex(@"rev-parse HEAD`?\s*>", "the head is never written to a file");
 		save.IndexOf(readHead, StringComparison.Ordinal).Should().BeLessThan(
 			save.IndexOf(diffToThatId, StringComparison.Ordinal),
 			"the head is read before the diff is saved, so a commit made in between is neither kept nor reviewed");
-		Regex.Matches(save, Regex.Escape("origin/main...HEAD")).Should()
-			.ContainSingle("only a job without the field has its diff made from the name `HEAD`, which can move");
+		save.Should().NotContain("origin/main...HEAD", "no job's diff is made from the name `HEAD`, which can move");
+		Regex.Matches(save, Regex.Escape("> factory/jobs/<n>/review.diff")).Should()
+			.ContainSingle("the step saves the diff one way, for every job");
+		Regex.Matches(skill, Regex.Escape(UntrustingGit)).Should()
+			.ContainSingle("the skill states what `<git>` stands for once, and every other place points to it");
+		Regex.Matches(skill, "`<git>` stands for").Should().ContainSingle("it's stated in step 6.1 alone");
 	}
+
+	// What `<git>` stands for in the skill: git with the options and variables that keep a read from trusting what
+	// a job's commands can plant in the worktree's `.git`, as step 7.4.1's merge check runs it.
+	private const string UntrustingGit =
+		"GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1 git --no-replace-objects --no-lazy-fetch "
+		+ "-c core.commitGraph=false --shallow-file \"\" -c advice.graftFileDeprecated=false";
 
 	// A commit made after the review, in the worktree or straight on GitHub, must never be pushed by the merge gate or
 	// merged, so the head is compared before each command that would carry it on.
 	[Fact]
-	public void Body_Merge_NoPersonReview_PushesAndMergesOnlyTheHeadTheReviewersSaw()
+	public void Body_Merge_EveryJob_PushesAndMergesOnlyTheHeadTheReviewersSaw()
 	{
 		// Arrange
 		string skill = ReadSkill();
 		const string onlyThatHead =
-			"For a job whose `gate.json` has `\"noPersonReview\": true`, in a run without `--team` too, only the head "
-			+ "the reviewers saw is brought up to date, pushed by the merge gate and merged.";
+			"For every job, in every kind of run, only the head the reviewers saw is brought up to date, pushed by the "
+			+ "merge gate and merged.";
 		const string escalation =
 			"Any other head than the looks below allow, in the worktree, in `gate.json` or on the pull request, gets "
 			+ "`job.cs move <n> escalated --note \"head moved after review\"`, never a push or a merge.";
 		const string beforeTheMerge =
-			"For such a job, first read the worktree's head (`git -C .worktrees/<n> rev-parse HEAD`): it must be the kept "
-			+ "head or, when step 7.4.3 sent the job back here, the head the earlier step 7.4.1 left.";
+			"First read the worktree's head (`git -C .worktrees/<n> rev-parse HEAD`): it must be the kept head or, when "
+			+ "step 7.4.3 sent the job back here, the head the earlier step 7.4.1 left.";
 		const string mergeOfMain = "`git -C .worktrees/<n> merge --no-edit <main>`";
 		const string afterTheMerge =
 			"Read the worktree's head again and keep it as `<after>`, the head this step leaves. It must be `<before>`, "
@@ -1398,13 +1417,14 @@ public sealed class WorkshopSkillTests
 		const string oldHead =
 			"Then read the pull request's head, `gh pr view <pr> --json headRefOid --jq .headRefOid`, and keep it in your "
 			+ "conversation as the head from before the push.";
-		const string mergeGate = "2. `gate.cs <n> --merge --push`";
+		const string mergeGate = "2. `gate.cs <n> --merge --push --head <head>`";
 		const string beforeJobMerge =
-			"the worktree's head must still be the head step 7.4.1 left, and so must `gate.json`'s `head`.";
+			"Right before `job.cs merge <n> --head <head>`, the worktree's head must still be the head step 7.4.1 left, "
+			+ "and so must `gate.json`'s `head`.";
 		const string onGitHub =
 			"So must the pull request's head on GitHub, `gh pr view <pr> --json headRefOid --jq .headRefOid`, since a "
 			+ "commit can reach the branch there without the worktree.";
-		const string goesOn = "- The head step 7.4.1 left: go on to `job.cs merge <n>` at once";
+		const string goesOn = "- The head step 7.4.1 left: go on to `job.cs merge <n> --head <head>` at once";
 		const string oldHeadWaits =
 			"- Otherwise the head from before the push, which then differs from the head step 7.4.1 left: just after a "
 			+ "push GitHub can still show it, so wait in the background (`sleep 60`) and look again, never running "
@@ -1414,10 +1434,10 @@ public sealed class WorkshopSkillTests
 			"- Otherwise, any other head: `job.cs move <n> escalated --note \"head moved after review\"`, never a merge.";
 		const string noAnswer =
 			"When `gh` can't give the head, don't run `job.cs merge` either: stop and tell the person.";
-		const string jobMerge = "3. `job.cs merge <n>`.";
+		const string jobMerge = "3. `job.cs merge <n> --head <head>`.";
 		const string reruns =
-			"For a job whose `gate.json` has `\"noPersonReview\": true`, repeat step 7.4.2's looks after each wait, "
-			+ "before every rerun of `job.cs merge <n>`. The worktree's head and `gate.json`'s `head` must each still be "
+			"Repeat step 7.4.2's looks after each wait, before every rerun of `job.cs merge <n> --head <head>`. The "
+			+ "worktree's head and `gate.json`'s `head` must each still be "
 			+ "the head step 7.4.1 left. Ask about the pull request's head in the same order: the head step 7.4.1 left "
 			+ "goes on to the rerun; otherwise the head from before the push, which differs from it, waits for the next "
 			+ "look, never a rerun, until this step's 30 minutes end; otherwise, and once they end, the job gets "
@@ -1451,6 +1471,78 @@ public sealed class WorkshopSkillTests
 			merge.IndexOf("4. `MERGED`:", StringComparison.Ordinal),
 		];
 		order.Should().BeInAscendingOrder("each look stands before the command it guards");
+		order.Should().NotContain(-1);
+		merge.Should().NotContain("noPersonReview", "no look is left to the jobs no person reviews");
+	}
+
+	// The engine refuses a gate or a merge at another commit than the one it's handed, so every command that runs the
+	// merge gate or the merge hands it the head step 7.4.1 left, a manual job's rerun after a failed check included.
+	[Fact]
+	public void Body_Merge_EveryJob_PassesTheHeadStep741LeftToTheGateAndTheMerge()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string approve = SkillText.Between(skill, "4. `approve`:", "### 8. Next");
+		string manual = SkillText.Between(skill, "the orchestrator may make these fixes itself", "## /workshop retro");
+
+		// Assert
+		approve.Should()
+			.Contain(
+				"2. `gate.cs <n> --merge --push --head <head>`, `<head>` being the head step 7.4.1 left, which adds the "
+				+ "slow tier (AppHost and E2E tests).")
+			.And.Contain("3. `job.cs merge <n> --head <head>`. `<head>` is again the head step 7.4.1 left.");
+		manual.Should().Contain(
+			"- a failed check: rerun it once (`gh run rerun <run> --failed`), then `job.cs merge <n> --head <head>` "
+			+ "again, with the head step 7.4.1 left; a second failure parks the job;");
+		Regex.Matches(skill, @"gate\.cs <n> --merge --push(?! --head <head>)").Should()
+			.BeEmpty("the merge gate is never run without the head");
+		Regex.Matches(skill, @"job\.cs merge <n>(?! --head <head>)").Should()
+			.BeEmpty("the merge is never run without the head");
+		Regex.Matches(skill, Regex.Escape("`job.cs merge <n> --head <head>`")).Should()
+			.HaveCountGreaterThanOrEqualTo(5, "steps 7.4.2 and 7.4.3 and the manual job's rerun each name it");
+	}
+
+	// `job.cs merge` refuses with Merge.HeadMoved when the pull request or gate.json isn't at the head it was handed.
+	// Just after a push GitHub can still show the old head, so only that one waits: any other head is a commit nobody
+	// reviewed, and the Gate's own Gate.HeadMoved is never a failed merge gate that a builder could fix.
+	[Fact]
+	public void Body_Merge_HeadMoved_WaitsOnlyForTheHeadFromBeforeThePush()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string note = "`job.cs move <n> escalated --note \"head moved after review\"`";
+		const string gateRefusal =
+			"`Gate.HeadMoved`, in the run's error only and never in `gate.json`, isn't such a failure: the worktree "
+			+ "wasn't at `<head>` before the checks, or left it while they ran, and nothing was pushed. It gets " + note
+			+ ", never a move back to Build.";
+		const string waitsOn =
+			"While it refuses with `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait in the "
+			+ "background for the pull request's checks";
+		const string mergeRefusal =
+			"`Merge.HeadMoved` says the pull request or `gate.json` isn't at `<head>`, so take the looks below before "
+			+ "any rerun: wait and run the merge again only while the pull request shows the head from before the "
+			+ "push, which differs from `<head>`, within this step's 30 minutes. Any other head there, a `gate.json` at "
+			+ "another head, and the end of those 30 minutes get " + note + ".";
+
+		// Act
+		string gate = SkillText.Between(
+			skill, "2. `gate.cs <n> --merge --push --head <head>`", "3. `job.cs merge <n> --head <head>`.");
+		string merge = SkillText.Between(skill, "3. `job.cs merge <n> --head <head>`.", "4. `MERGED`:");
+		string waits = SkillText.Between(merge, "While it refuses with", "from the first try:");
+		string anyOther = SkillText.Between(merge, "Any other refusal:", "Repeat step 7.4.2's looks");
+
+		// Assert
+		gate.Should().Contain(gateRefusal);
+		gate.IndexOf(gateRefusal, StringComparison.Ordinal).Should().BeLessThan(
+			gate.IndexOf("`PASS` then `HELD`:", StringComparison.Ordinal), "it stands beside the failed merge gate");
+		merge.Should().Contain(waitsOn).And.Contain(mergeRefusal);
+		waits.Should().NotContain("Merge.HeadMoved", "a moved head is never simply waited on");
+		anyOther.Trim().Should().Be(
+			"Any other refusal: stop and tell the person.", "`Merge.HeadMoved` isn't left to the others");
+		merge.IndexOf(mergeRefusal, StringComparison.Ordinal).Should().BeLessThan(
+			merge.IndexOf("Any other refusal:", StringComparison.Ordinal), "it has its own rule before the others");
 	}
 
 	// When step 7.4.1's merge brings nothing in, the pull request already shows the head that step left, so its head
@@ -1462,10 +1554,10 @@ public sealed class WorkshopSkillTests
 		// Arrange
 		string skill = ReadSkill();
 		const string goesOn =
-			"- The head step 7.4.1 left: go on to `job.cs merge <n>` at once, whatever the pull request showed before "
-			+ "the push. A merge that brought nothing in is the case where this holds before any push shows: the pull "
-			+ "request had that head already, so its head from before the push is the same one, and neither the wait "
-			+ "nor its escalation applies.";
+			"- The head step 7.4.1 left: go on to `job.cs merge <n> --head <head>` at once, whatever the pull request "
+			+ "showed before the push. A merge that brought nothing in is the case where this holds before any push "
+			+ "shows: the pull request had that head already, so its head from before the push is the same one, and "
+			+ "neither the wait nor its escalation applies.";
 		const string waits =
 			"- Otherwise the head from before the push, which then differs from the head step 7.4.1 left:";
 		const string escalates = "- Otherwise, any other head:";
@@ -1475,8 +1567,9 @@ public sealed class WorkshopSkillTests
 		const string rerunEscalates = "otherwise, and once they end, the job gets";
 
 		// Act
-		string gate = SkillText.Between(skill, "2. `gate.cs <n> --merge --push`", "3. `job.cs merge <n>`.");
-		string merge = SkillText.Between(skill, "3. `job.cs merge <n>`.", "4. `MERGED`:");
+		string gate = SkillText.Between(
+			skill, "2. `gate.cs <n> --merge --push --head <head>`", "3. `job.cs merge <n> --head <head>`.");
+		string merge = SkillText.Between(skill, "3. `job.cs merge <n> --head <head>`.", "4. `MERGED`:");
 
 		// Assert
 		gate.Should().Contain("Ask about the head it shows in this order:").And.Contain(goesOn).And.Contain(waits)
@@ -1510,7 +1603,7 @@ public sealed class WorkshopSkillTests
 	// changes a protected file. So the head's tree is compared with the one git computes, from ids read once, in a
 	// repository no command of a job can write.
 	[Fact]
-	public void Body_Merge_NoPersonReview_ChecksTheMergeCommitBeforeTheMergeGate()
+	public void Body_Merge_EveryJob_ChecksTheMergeCommitBeforeTheMergeGate()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -1518,20 +1611,20 @@ public sealed class WorkshopSkillTests
 		const string fetch = "`git fetch origin main`";
 		const string pull = "`WORKSHOP_PULL=1 git pull --ff-only`";
 		const string baseline = "refresh the baseline as in step 0.";
-		const string otherJobs = "Any other job: `git -C .worktrees/<n> merge --no-edit origin/main`.";
+		const string mergesAnId = "Then merge `main` by its id, in three steps:";
 		const string readMain =
 			"- Read `<main>`, `git rev-parse origin/main`, now: after the fetch, the pull and the baseline refresh, and "
 			+ "before the merge. Keep that full commit id in your conversation and never read it again for this merge.";
 		const string whatItMeans =
-			"It is what \"the fetched `origin/main`\" means for such a job in the looks of step 7.4 and in the `--team` "
-			+ "section's rule on the reviewed head. A step 7.4.1 that step 7.4.3 sent the job back to reads a new one.";
+			"It is what \"the fetched `origin/main`\" means in the looks of step 7.4 and in the `--team` section's rule "
+			+ "on the reviewed head. A step 7.4.1 that step 7.4.3 sent the job back to reads a new one.";
 		const string mergeById =
 			"- `git -C .worktrees/<n> merge --no-edit <main>`, never the name `origin/main`, so an `origin/main` that "
 			+ "moves after the read changes neither the merge nor the check below.";
-		const string conflict = "A conflict in either merge: `git -C .worktrees/<n> merge --abort`";
+		const string conflict = "A conflict in the merge: `git -C .worktrees/<n> merge --abort`";
 		const string check =
-			"After the merge and before the merge gate, check for such a job that the head is what git makes of the two "
-			+ "sides, whether or not the merge brought anything in.";
+			"After the merge and before the merge gate, check that the head is what git makes of the two sides, whether "
+			+ "or not the merge brought anything in.";
 		const string ids =
 			"Read the worktree's head again and keep it as `<after>`, the head this step leaves. It must be `<before>`, "
 			+ "when the merge brought nothing in, or have `<before>` as its first parent and `<main>` as its second, and "
@@ -1552,11 +1645,12 @@ public sealed class WorkshopSkillTests
 			+ "`job.cs move <n> escalated --note \"head moved after review\"`, never a push or a merge.";
 
 		// Act
-		string step = SkillText.Between(skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push`");
+		string step = SkillText.Between(
+			skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push --head <head>`");
 		string checkScript = MergeCheckScript();
 
 		// Assert
-		step.Should().Contain(before).And.Contain(otherJobs).And.Contain(readMain).And.Contain(whatItMeans)
+		step.Should().Contain(before).And.Contain(mergesAnId).And.Contain(readMain).And.Contain(whatItMeans)
 			.And.Contain(mergeById).And.Contain(conflict).And.Contain(check).And.Contain(ids).And.Contain(run)
 			.And.Contain(script).And.Contain(folder).And.Contain(answer);
 		int[] order =
@@ -1579,7 +1673,9 @@ public sealed class WorkshopSkillTests
 		order.Should().BeInAscendingOrder("the session reads each id, merges and checks in the order the step says");
 		order.Should().NotContain(-1);
 		Regex.Matches(step, Regex.Escape("merge --no-edit <main>")).Should()
-			.ContainSingle("the one merge of such a job names the id the script gets as `main=<main>`");
+			.ContainSingle("the one merge names the id the script gets as `main=<main>`");
+		step.Should().NotContain("merge --no-edit origin/main", "no job merges the name, which can move")
+			.And.NotContain("Any other job").And.NotContain("noPersonReview").And.NotContain("such a job");
 		checkScript.Should().Contain("mktemp -d ~/.cache/").And.Contain("trap 'rm -rf \"$check\"' EXIT")
 			.And.NotContain("TMPDIR").And.NotContain("/tmp").And.NotContain("origin/main");
 	}
@@ -1642,9 +1738,9 @@ public sealed class WorkshopSkillTests
 	}
 
 	// A process a job left running can move the local origin/main and put it back before the merge gate checks it, so
-	// the id such a job merges is one GitHub says its own main already has.
+	// the id a job merges is one GitHub says its own main already has.
 	[Fact]
-	public void Body_Merge_NoPersonReview_MergesOnlyAMainGitHubHas()
+	public void Body_Merge_EveryJob_MergesOnlyAMainGitHubHas()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -1665,7 +1761,8 @@ public sealed class WorkshopSkillTests
 		const string mergeById = "- `git -C .worktrees/<n> merge --no-edit <main>`";
 
 		// Act
-		string step = SkillText.Between(skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push`");
+		string step = SkillText.Between(
+			skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push --head <head>`");
 
 		// Assert
 		step.Should().Contain(readMain).And.Contain(ask).And.Contain(why).And.Contain(onlyZero).And.Contain(stops)
@@ -1696,7 +1793,8 @@ public sealed class WorkshopSkillTests
 	private static string MergeCheckScript()
 	{
 		string skill = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude/skills/workshop/SKILL.md"));
-		string step = SkillText.Between(skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push`");
+		string step = SkillText.Between(
+			skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push --head <head>`");
 		MatchCollection blocks = Regex.Matches(
 			step, @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline);
 		blocks.Should().ContainSingle("step 7.4.1 has the check as one fenced bash script");
@@ -1941,39 +2039,38 @@ public sealed class WorkshopSkillTests
 	}
 
 	// A new session can't know which head the reviewers read, and the worktree's present one may be a later commit,
-	// so a job with no person's review and no kept head goes to its person instead of merging.
+	// so any job with no kept head goes to its person instead of merging.
 	[Fact]
-	public void Body_Approve_NoPersonReviewAndNoReviewedHead_EscalatesInsteadOfMerging()
+	public void Body_Approve_NoReviewedHead_EscalatesEveryJobInsteadOfMerging()
 	{
 		// Arrange
 		string skill = ReadSkill();
 		const string note = "`job.cs move <n> escalated --note \"no reviewed head in this run\"`";
 		const string atTheStart =
-			"When this session holds no kept head for such a job, as after a restart, never take the worktree's present "
-			+ "head for it: " + note + ", before step 7.1 spawns the approver, and go on as step 3 does after its move.";
-		const string beforeJobMerge =
-			"Right before `job.cs merge <n>`, read `gate.json` again: a job whose `gate.json` was missing or failed at a "
-			+ "restart has `\"noPersonReview\": true` only after this gate. With that field and no kept head for the "
-			+ "job: " + note + ", and go on as step 7.3 does after its move.";
+			"When this session holds no kept head for a job, as after a restart, never take the worktree's present head "
+			+ "for it: " + note + ", before step 7.1 spawns the approver, and go on as step 3 does after its move.";
 
 		// Act
 		string approve = SkillText.Between(skill, "### 7. Approve and merge (stage Approve)", "### 8. Next");
 
 		// Assert
-		approve.Should().Contain(atTheStart).And.Contain(beforeJobMerge)
+		approve.Should().Contain(atTheStart)
 			.And.Contain(
-				"A job whose `gate.json` has `\"noPersonReview\": true` merges only at the head its reviewers saw, which "
-				+ "step 6.1 kept in this conversation.");
-		Regex.Matches(approve, Regex.Escape(note)).Should().HaveCount(2, "the start of step 7 and before the merge");
+				"Every job merges only at the head its reviewers saw, which step 6.1 kept in this conversation.");
+		Regex.Matches(approve, Regex.Escape(note)).Should()
+			.ContainSingle("every job is asked at the start of step 7, so no later step asks again");
 		int[] order =
 		[
 			approve.IndexOf(atTheStart, StringComparison.Ordinal),
+			approve.IndexOf("1. **The rulings rule.**", StringComparison.Ordinal),
 			approve.IndexOf("Otherwise spawn `workshop-approver`", StringComparison.Ordinal),
-			approve.IndexOf("2. `gate.cs <n> --merge --push`", StringComparison.Ordinal),
-			approve.IndexOf(beforeJobMerge, StringComparison.Ordinal),
-			approve.IndexOf("3. `job.cs merge <n>`.", StringComparison.Ordinal),
+			approve.IndexOf("2. `gate.cs <n> --merge --push --head <head>`", StringComparison.Ordinal),
+			approve.IndexOf("3. `job.cs merge <n> --head <head>`.", StringComparison.Ordinal),
 		];
-		order.Should().BeInAscendingOrder("the first look comes before the approver, the second before the merge");
+		order.Should().BeInAscendingOrder("the look comes before the approver, the merge gate and the merge");
+		order.Should().NotContain(-1);
+		SkillText.Between(approve, "### 7. Approve and merge (stage Approve)", "1. **The rulings rule.**")
+			.Should().NotContain("noPersonReview", "the rule names every job");
 	}
 
 	// The approver escalates a humanPaths change under its own bullet unless the orchestrator says the go-ahead covers
@@ -2340,6 +2437,177 @@ public sealed class WorkshopSkillTests
 			+ "`factory/jobs/<n>/rounds/<round>/review-*.json`, so it can set `repeats`");
 	}
 
+	private const string RulingsRuleTakesTheOption =
+		"For a job that had a go-ahead, make its move to Build with `--end-go-ahead`, with `--extra-rounds` too.";
+
+	private const string OptionOnEveryMoveBack =
+		"On a job whose go-ahead ended (step 1), every move from Approve to Build takes `--end-go-ahead` before its "
+		+ "`--note`, as in `job.cs move <n> build --end-go-ahead --note \"approver: changes\"` and `job.cs move <n> "
+		+ "build --extra-rounds --end-go-ahead --note \"approver: changes\"`: the two moves above, a manual job's plain "
+		+ "move, step 7.4.1's conflict, step 7.4.2's failed merge gate and step 7.4.3's failed check alike.";
+
+	private const string ConflictTakesTheOption =
+		"On a job whose go-ahead ended, the move takes the option step 7.2 names: `job.cs move <n> build --conflict "
+		+ "--end-go-ahead --note \"conflicts with main\"`.";
+
+	private const string MergeGateTakesTheOption =
+		"On a job whose go-ahead ended, the move takes `--end-go-ahead` before its `--note`, as step 7.2 says.";
+
+	private const string FailedCheckTakesTheOption =
+		"`Merge.ChecksFailed` sends the job to the builder with the failed checks' logs. On a job whose go-ahead "
+		+ "ended, that move takes `--end-go-ahead`, as step 7.2 says.";
+
+	private const string ManualMoveTakesTheOption =
+		"On a job whose go-ahead ended, its move from Approve to Build takes `--end-go-ahead`, as step 7.2 says.";
+
+	private const string GroundRuleNamesTheOption =
+		"A move from Approve to Build that ends a go-ahead takes `--end-go-ahead` beside its note, which stays as the "
+		+ "step gives it.";
+
+	// The engine reads the end of a go-ahead from the move itself, so every step that moves such a job from Approve to
+	// Build names the option, and none asks for the words at the end of a note any more: a step that kept them would
+	// leave the go-ahead standing under a new note.
+	[Fact]
+	public void Body_MoveBackThatEndsTheGoAhead_TakesTheOptionInPlaceOfTheNote()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string exceptions =
+			"A go-ahead that ended under either exception is recorded in `job.json`: make the job's next move from "
+			+ "Approve to Build with `--end-go-ahead`";
+
+		// Act
+		string rule = SkillText.Between(skill, "**The rulings rule.**", "When the job was stopped earlier");
+		string approve = SkillText.Between(skill, "### 7. Approve and merge (stage Approve)", "2. `changes`:");
+		string changes = SkillText.Between(skill, "2. `changes`: the job goes back by", "3. `escalate`:");
+		string conflict = SkillText.Between(
+			skill, "A conflict in the merge:", "After the merge and before the merge gate");
+		string mergeGate = SkillText.Between(
+			skill, "2. `gate.cs <n> --merge --push --head <head>`", "`PASS` then `HELD`:");
+		string merge = SkillText.Between(skill, "3. `job.cs merge <n> --head <head>`.", "4. `MERGED`:");
+		string manual = SkillText.Between(
+			skill, "The job parks at Build until", "- Never run `--widen` or `--extra-rounds` for a manual job");
+		string notes = SkillText.Between(skill, "- **A held and unpushed job's notes.**", " - Every title and body");
+		string holds = SkillText.Between(skill, "### A go-ahead that holds", "- It holds through the rounds back");
+
+		// Assert
+		rule.Should().Contain(RulingsRuleTakesTheOption);
+		approve.Should().Contain(exceptions);
+		changes.Should().Contain(OptionOnEveryMoveBack);
+		conflict.Should().Contain(ConflictTakesTheOption);
+		mergeGate.Should().Contain(MergeGateTakesTheOption);
+		merge.Should().Contain(FailedCheckTakesTheOption);
+		manual.Should().Contain(ManualMoveTakesTheOption);
+		notes.Should().Contain(GroundRuleNamesTheOption);
+		skill.Replace(holds, string.Empty, StringComparison.Ordinal).Should().NotContain(
+			"; go-ahead ended", "only the section on what still ends an older job's go-ahead names the words");
+		Regex.Matches(holds, Regex.Escape("; go-ahead ended")).Should()
+			.ContainSingle("the section names the older note once, as one that still ends a go-ahead");
+	}
+
+	// On a manual job the orchestrator may commit a format or line fix itself after the review. The Gate and the merge
+	// refuse any other commit than the one they're handed, so the step says that this commit is the one to hand them,
+	// and only once it's checked: a worktree's head is whatever was committed last, so the new head counts as the
+	// orchestrator's own only when its one parent is the reviewed head and it changed the fix's files alone. An
+	// earlier merge gate may have pushed already, so the pull request's head is read again before the next one, or
+	// the wait after it would be for a head GitHub no longer shows. Both checks decide which commit counts as
+	// reviewed, so they read past what a job's commands can plant in the worktree's `.git`, as step 6.1 states it.
+	[Fact]
+	public void Body_ManualJob_FixTheOrchestratorCommits_SetsTheHeadToPass()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string newHead =
+			"After a format or line fix, read the worktree's new head (`git -C .worktrees/<n> rev-parse HEAD`) and, "
+			+ "before it becomes the kept head, check two things.";
+		const string onlyParent =
+			"Its only parent must be the head step 7.4.1 left: `<git> -C .worktrees/<n> rev-list --parents -n 1 <new "
+			+ "head>` prints the new head, then that head, and nothing more.";
+		const string onlyTheFixesFiles =
+			"And the diff between the two, `<git> -C .worktrees/<n> diff --name-only <that head> <new head>`, must list "
+			+ "only the files the fix changed, as you listed them before the commit.";
+		const string escalates =
+			"Anything else, or a check git can't answer, gets `job.cs move <n> escalated --note \"head moved after "
+			+ "review\"`, with no merge gate and no merge.";
+		const string kept =
+			"When both hold, that commit, your own, is now the kept head and the head step 7.4.1 left.";
+		const string readsThePullRequestAgain =
+			"Then, before step 7.4.2 runs again, read the pull request's head again (`gh pr view <pr> --json headRefOid "
+			+ "--jq .headRefOid`) and keep it as the head from before the push, in place of the one step 7.4.1 read: an "
+			+ "earlier step 7.4.2 may have pushed since, and GitHub can still show that head just after the new push.";
+		const string runsAgain = "Run step 7.4.2 again and pass the kept head as `<head>`.";
+
+		// Act
+		string fixes = SkillText.Between(skill, "the orchestrator may make these fixes itself", "## /workshop retro");
+
+		// Assert
+		fixes.Should()
+			.Contain(
+				"A conflict fix is new code in the branch, so Review runs again, and its step 6.1 sets the kept head:")
+			.And.NotContain("After a format or line fix, run step 7.4.2 again.")
+			.And.NotContain("read the worktree's head (`git -C .worktrees/<n> rev-parse HEAD`): that commit, your own,");
+		string[] inOrder = [newHead, onlyParent, onlyTheFixesFiles, escalates, kept, readsThePullRequestAgain, runsAgain];
+		foreach (string sentence in inOrder)
+		{
+			fixes.Should().Contain(sentence);
+		}
+
+		inOrder.Select(sentence => fixes.IndexOf(sentence, StringComparison.Ordinal)).Should().BeInAscendingOrder(
+			"both checks come before the head is kept, and the pull request's head is read before step 7.4.2 runs again");
+		Regex.Matches(fixes, "kept head and the head step 7.4.1 left").Should().ContainSingle(
+			"nothing keeps the head before the checks");
+		fixes.Should().Contain(
+			"Both run with `<git>`, as step 6.1 states it, so nothing a job's commands planted in the worktree's `.git` "
+			+ "answers for the commit.");
+		SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again").Should().Contain(
+			"It is exactly: ```bash " + UntrustingGit + " ```", "step 6.1 states what `<git>` stands for, in full");
+	}
+
+	// Gate.JobMoved comes with a pass: the run says PASS and gate.json holds one, but another command moved the job
+	// and nothing was pushed. A step that read only the pass would move the job on, send it back to Build or merge
+	// it, so each place that runs a push says to stop instead.
+	[Fact]
+	public void Body_GateJobMoved_StopsAndTellsThePersonWithoutAMoveAPushOrAMerge()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string stops = "make no move, no push and no merge, stop and tell the person.";
+		const string gateRule =
+			"With the error `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and nothing was "
+			+ "pushed, though the run says `PASS` and `gate.json` holds a pass: " + stops
+			+ " Such a run never reaches step 5.6's move to Review.";
+		const string mergeGateRule =
+			"`Gate.JobMoved` isn't such a failure either: another command moved the job since `gate.cs` first read it, "
+			+ "and nothing was pushed, though the run says `PASS` and `gate.json` holds a pass: " + stops
+			+ " It gets no move back to Build and no `job.cs merge <n> --head <head>`.";
+		const string releaseRule =
+			"Refused with `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and nothing was "
+			+ "pushed: " + stops;
+
+		// Act
+		string gate = SkillText.Between(skill, "2. `gate.cs <n> --push`.", "3. `FAIL`:");
+		string otherwise = SkillText.Between(skill, "5. `PASS` then `HELD`:", "### 6. Review");
+		string mergeGate = SkillText.Between(
+			skill, "2. `gate.cs <n> --merge --push --head <head>`", "3. `job.cs merge <n> --head <head>`.");
+		string release = SkillText.Between(
+			skill, "- **A go-ahead on a held job**", "- **A go-ahead while the job's Gate runs**");
+
+		// Assert
+		gate.Should().Contain(gateRule);
+		otherwise.Should()
+			.Contain("6. Otherwise, and never after `Gate.JobMoved` (step 5.2), `job.cs move <n> review`.")
+			.And.NotContain("6. Otherwise `job.cs move <n> review`.");
+		mergeGate.Should().Contain(mergeGateRule);
+		mergeGate.IndexOf(mergeGateRule, StringComparison.Ordinal).Should().BeLessThan(
+			mergeGate.IndexOf("Right before `job.cs merge <n> --head <head>`", StringComparison.Ordinal),
+			"it stands before the looks that lead to the merge");
+		mergeGate.IndexOf(mergeGateRule, StringComparison.Ordinal).Should().BeLessThan(
+			mergeGate.IndexOf("`PASS` then `HELD`:", StringComparison.Ordinal), "it stands beside the failed merge gate");
+		release.Should().Contain(releaseRule);
+		release.IndexOf(releaseRule, StringComparison.Ordinal).Should().BeGreaterThan(
+			release.IndexOf("Then `gate.cs <n> --release`", StringComparison.Ordinal), "it's the release's own refusal");
+	}
+
 	// A round can't fix what the spec forbids the builder to fix, so the job goes to the approver, which rules on every
 	// finding before any person is asked: a held job, one with humanPaths, one whose gate.json lists protectedChanged
 	// with no hold and one whose go-ahead held, each its own way.
@@ -2355,29 +2623,22 @@ public sealed class WorkshopSkillTests
 		string rule = SkillText.Between(skill, "**The rulings rule.**", "When the job was stopped earlier");
 		string changes = SkillText.Between(skill, "2. `changes`: the job goes back by", "3. `escalate`:");
 		string conflict = SkillText.Between(
-			skill, "A conflict in either merge:", "After the merge and before the merge gate");
-		string mergeGate = SkillText.Between(skill, "2. `gate.cs <n> --merge --push`", "`PASS` then `HELD`:");
-		string merge = SkillText.Between(skill, "3. `job.cs merge <n>`. While it refuses", "4. `MERGED`:");
+			skill, "A conflict in the merge:", "After the merge and before the merge gate");
+		string mergeGate = SkillText.Between(skill, "2. `gate.cs <n> --merge --push --head <head>`", "`PASS` then `HELD`:");
+		string merge = SkillText.Between(skill, "3. `job.cs merge <n> --head <head>`.", "4. `MERGED`:");
 		string manual = SkillText.Between(
 			skill, "The job parks at Build until", "- Never run `--widen` or `--extra-rounds` for a manual job");
 
 		// Assert
 		const string Move = "`job.cs move <n> approve --note \"review findings the spec forbids fixing\"`";
 		changes.Should().Contain(
-			"On a job whose go-ahead ended (step 1), every move from Approve to Build gives its note followed by "
-			+ "`; go-ahead ended`, such as `approver: changes; go-ahead ended`: the two moves above, a manual job's plain "
-			+ "move, step 7.4.1's conflict, step 7.4.2's failed merge gate and step 7.4.3's failed check alike.",
+			OptionOnEveryMoveBack,
 			"the step that makes the move says so itself, so the commands as written don't leave the go-ahead set");
 		conflict.Should().Contain(
-			"On a job whose go-ahead ended, the note ends as step 7.2 says: `conflicts with main; go-ahead ended`.");
-		mergeGate.Should().Contain(
-			"On a job whose go-ahead ended, the note ends as step 7.2 says, with `; go-ahead ended` after the codes.");
-		merge.Should().Contain(
-			"`Merge.ChecksFailed` sends the job to the builder with the failed checks' logs. On a job whose go-ahead "
-			+ "ended, the note of that move ends as step 7.2 says, with `; go-ahead ended`.");
-		manual.Should().Contain(
-			"On a job whose go-ahead ended, the note of its move from Approve to Build ends as step 7.2 says, with "
-			+ "`; go-ahead ended`.");
+			ConflictTakesTheOption);
+		mergeGate.Should().Contain(MergeGateTakesTheOption);
+		merge.Should().Contain(FailedCheckTakesTheOption);
+		manual.Should().Contain(ManualMoveTakesTheOption);
 		review.Should()
 			.Contain(
 				"any `critical` or `warning` finding has `\"specForbidsFix\": true`, and the rule for missing tests above "
@@ -2430,10 +2691,10 @@ public sealed class WorkshopSkillTests
 				+ "findings.")
 			.And.NotContain("review findings the spec forbids fixing");
 		rule.Should()
-			.Contain("end the note of its move to Build with `; go-ahead ended`", "a later pass doesn't bring it back")
-			.And.Contain("with `--extra-rounds` too", "the move that gives the extra Rounds carries the ending as well")
+			.Contain("make its move to Build with `--end-go-ahead`", "a later pass doesn't bring it back")
+			.And.Contain("with `--extra-rounds` too", "the move that gives the extra Rounds carries the option as well")
 			.And.Contain(
-				"That note ends the go-ahead in `job.json` (`Job.GoAhead`), so a later pass of the reviewers brings it "
+				"That option ends the go-ahead in `job.json` (`Job.GoAhead`), so a later pass of the reviewers brings it "
 				+ "back neither for a push nor for a merge.")
 			.And.Contain(
 				"A job whose go-ahead the findings ended goes to step 3 with the reason \"go-ahead lapsed: review "
@@ -2466,14 +2727,13 @@ public sealed class WorkshopSkillTests
 			+ "stopped earlier and resumed without a new go-ahead, a go-ahead that lapsed or that the findings ended, or "
 			+ "`humanPaths` with no go-ahead.");
 		skill.Should().Contain(
-			"For a job that had a go-ahead, end the note of its move to Build with `; go-ahead ended`, with "
-			+ "`--extra-rounds` too.");
+			RulingsRuleTakesTheOption);
 		skill.Should().Contain(
 			"A held job escalates as step 6.8 says, with the rulings beside the findings.");
 		skill.Should().Contain(
-			"`Job.GoAhead` reads that note: a move from Approve to Build whose note ends in `; go-ahead ended` ends the "
-			+ "go-ahead in `job.json`, so `job.cs go-ahead <n>` refuses it with `Job.NoGoAhead` and the Gate no longer "
-			+ "pushes on it.");
+			"`Job.GoAhead` reads that move: a move from Approve to Build with `--end-go-ahead` ends the go-ahead in "
+			+ "`job.json`, and an older note ending in `; go-ahead ended` still does, so `job.cs go-ahead <n>` refuses "
+			+ "it with `Job.NoGoAhead` and the Gate no longer pushes on it.");
 		skill.Should().Contain(
 			"- It holds through the rounds back through Build, the Gate and Review, as long as Review adds no `critical` "
 			+ "or `warning` finding (step 6.7 sends the job to the approver or escalates it instead, and either ends it), "
@@ -2778,7 +3038,8 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string mergeGate = SkillText.Between(skill, "2. `gate.cs <n> --merge --push`", "3. `job.cs merge <n>`");
+		string mergeGate = SkillText.Between(
+			skill, "2. `gate.cs <n> --merge --push --head <head>`", "3. `job.cs merge <n> --head <head>`");
 
 		// Assert
 		mergeGate.Should().Contain("`PASS` then `HELD`").And.Contain("don't run `job.cs merge`")
@@ -3187,7 +3448,9 @@ public sealed class WorkshopSkillTests
 	[InlineData(
 		".claude/skills/workshop/SKILL.md", "### A go-ahead that holds", "**Changes asked for on an escalated job**")]
 	[InlineData(".claude/skills/workshop/SKILL.md", "**A go-ahead on a held job**", "### A go-ahead that holds")]
-	[InlineData(".claude/skills/workshop/SKILL.md", "2. `gate.cs <n> --merge --push`", "3. `job.cs merge <n>`")]
+	[InlineData(
+		".claude/skills/workshop/SKILL.md", "2. `gate.cs <n> --merge --push --head <head>`",
+		"3. `job.cs merge <n> --head <head>`")]
 	public void Body_GoAheadOnProtectedChanges_SaysMainLapsesItOnlyWithin10LinesOfTheJobsHunks(
 		string file, string start, string end)
 	{
@@ -3607,8 +3870,8 @@ public sealed class WorkshopSkillTests
 		"3. `FAIL`:",
 		"Run it with `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`.")]
 	[InlineData(
-		"2. `gate.cs <n> --merge --push`",
-		"3. `job.cs merge <n>`.",
+		"2. `gate.cs <n> --merge --push --head <head>`",
+		"3. `job.cs merge <n> --head <head>`.",
 		"Run it with `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`.")]
 	[InlineData(
 		"3. Keep the test baseline current",
@@ -4638,8 +4901,9 @@ public sealed class WorkshopSkillTests
 			"Open the draft pull request as in step 5.4 when the branch has none, and go on from step 7.1.");
 	}
 
-	// The move back's note ends the go-ahead in the engine, so each text that tells a person or the orchestrator when a
-	// go-ahead holds says so: the skill, the scripts' notes and the design.
+	// The move back's `--end-go-ahead` ends the go-ahead in the engine, and so does an older job's note, so each text
+	// that tells a person or the orchestrator when a go-ahead holds says both: the skill, the scripts' notes and the
+	// design.
 	[Theory]
 	[InlineData(".claude/skills/workshop/SKILL.md", "### A go-ahead that holds", "- It holds through the rounds back")]
 	[InlineData(
@@ -4655,10 +4919,41 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		section.Should()
-			.Contain("a move from Approve to Build whose note ends in `; go-ahead ended`")
+			.Contain("a move from Approve to Build with `--end-go-ahead`")
 			.And.Contain("ends the go-ahead in `job.json`")
+			.And.Contain("an older note ending in `; go-ahead ended` still does")
 			.And.Contain("refuses it with `Job.NoGoAhead`")
 			.And.Contain("the Gate no longer pushes on it");
+		section.Should().NotContain("whose note ends in `; go-ahead ended`", "the option ends it, not only the note");
+	}
+
+	// The scripts' notes and the design each say what the merge and the merge gate take and refuse, so a person reading
+	// either knows why a command was refused and that a job moved meanwhile is never merged or pushed.
+	[Theory]
+	[InlineData("factory/CLAUDE.md")]
+	[InlineData("factory/docs/workshop.md")]
+	public void Docs_MergeOfTheReviewedCommit_DescribeTheHeadAndTheCodes(string file)
+	{
+		// Arrange, Act
+		string text = ReadCollapsed(file);
+
+		// Assert
+		text.Should()
+			.Contain(
+				"`job.cs merge <issue> --head <commit>` merges only the commit the reviewers saw, a full id of 40 or 64 "
+				+ "lowercase hex digits: a `gate.json` that didn't pass, that can't be read, that didn't come from a "
+				+ "`--merge` run or that is held for a person's review refuses it with `Merge.GateNotPassed`, and one a "
+				+ "`--merge` run passed, and didn't hold, at another commit, or a pull request that shows another, with "
+				+ "`Merge.HeadMoved`.")
+			.And.Contain(
+				"`gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at "
+				+ "another one is refused with `Gate.HeadMoved` before the checks run, and one that left it while they "
+				+ "ran keeps its pass and pushes nothing, with the same code.")
+			.And.Contain(
+				"compares the Stage and the history it holds with the ones the command first read: every move but one "
+				+ "to Escalated or Rejected, and a merge right before the squash-merge, refuse a job another command "
+				+ "moved meanwhile with `Job.MovedMeanwhile`, and every push, whether or not it rests on a go-ahead, and a "
+				+ "release, with `Gate.JobMoved`.");
 	}
 
 	// A ruling's text grew from an issue and a diff others wrote, so a public comment carries it only as a code span:
@@ -4938,18 +5233,20 @@ public sealed class WorkshopSkillTests
 		"factory/CLAUDE.md", "- `job.cs move <issue> approve --go-ahead <head>` records", "Only the move from Escalated",
 		"It holds until the job escalates again or goes back to Spec, for tests or to be widened (`Job.GoAhead`), and "
 		+ "the board's card shows \"merge when green\" meanwhile.|Review findings can end it too, before the approver "
-		+ "sends the job back: a move from Approve to Build whose note ends in `; go-ahead ended`, a conflict move or "
-		+ "one with `--extra-rounds` included, ends the go-ahead in `job.json`, since `Job.GoAhead` reads the "
-		+ "note.|`job.cs go-ahead` then refuses it with `Job.NoGoAhead`, the Gate no longer pushes on it, and a job "
-		+ "stopped earlier no longer merges on it; the words anywhere else in a note, or on a move from another Stage, "
-		+ "end nothing, and only a go-ahead given after that move holds.",
+		+ "sends the job back: a move from Approve to Build with `--end-go-ahead`, a conflict move or one with "
+		+ "`--extra-rounds` included, ends the go-ahead in `job.json` (`JobEvent.GoAheadEnded`), and an older note "
+		+ "ending in `; go-ahead ended` still does.|`job.cs go-ahead` then refuses it with `Job.NoGoAhead`, the Gate no "
+		+ "longer pushes on it, and a job stopped earlier no longer merges on it; the option on any other move is "
+		+ "`Job.IllegalMove`, the words anywhere else in a note, or on a move from another Stage, end nothing, and "
+		+ "only a go-ahead given after that move holds.",
 		"")]
 	[InlineData(
 		"factory/docs/workshop.md", "5. **The go-ahead.**",
 		"A held job stays at Escalated",
-		"Review findings end it too, once the approver sends the job back: a move from Approve to Build whose note "
-		+ "ends in `; go-ahead ended` ends the go-ahead in `job.json`, so `job.cs go-ahead` refuses it with "
-		+ "`Job.NoGoAhead` and the Gate no longer pushes on it, however the next Round's reviews go.",
+		"Review findings end it too, once the approver sends the job back: a move from Approve to Build with "
+		+ "`--end-go-ahead` ends the go-ahead in `job.json`, and an older note ending in `; go-ahead ended` still "
+		+ "does, so `job.cs go-ahead` refuses it with `Job.NoGoAhead` and the Gate no longer pushes on it, however "
+		+ "the next Round's reviews go.",
 		"")]
 	[InlineData(
 		"factory/docs/workshop.md", "A held job stays at Escalated",
@@ -5034,7 +5331,7 @@ public sealed class WorkshopSkillTests
 			.And.Contain(
 				"A note a step already gives as fixed words, with at most a count, the Gate's codes or the name of the "
 				+ "person who gave a go-ahead, stays as it is, the three that send a job to Approve for rulings among them.")
-			.And.Contain("An ending `; go-ahead ended` still goes at the end of a note that needs it.");
+			.And.Contain(GroundRuleNamesTheOption);
 		rule.Should().Contain(
 			"It's the fixed note below for the move, in place of the note the step gives for any other job:");
 		skill.Should().Contain(

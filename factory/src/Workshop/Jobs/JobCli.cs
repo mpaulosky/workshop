@@ -44,6 +44,9 @@ public sealed class JobCli(
 		       job move <issue> spec --widen [--note <text>]
 		       job move <issue> build --extra-rounds [--note <text>]
 		       job move <issue> spec --widen --extra-rounds [--note <text>]
+		       job move <issue> build --end-go-ahead [--note <text>]
+		       job move <issue> build --conflict --end-go-ahead [--note <text>]
+		       job move <issue> build --extra-rounds --end-go-ahead [--note <text>]
 		       job move <issue> delivered --note <text>
 		       job move <issue> rejected --note <text> [--replaced-by <issue>]
 		       job move <issue> approve --go-ahead <head> [--note <text>]
@@ -54,7 +57,7 @@ public sealed class JobCli(
 		       job list
 		       job queue
 		       job next
-		       job merge <issue>
+		       job merge <issue> --head <commit>
 		       job sync
 		       job pr <issue> --title <title> --body-file <file>
 		       job answer <issue> <role>    (the answer on stdin; role: intake, spec-review, approver, code,
@@ -111,6 +114,26 @@ public sealed class JobCli(
 				when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, "spec", note, cancellationToken, widen: true, extraRounds: true)
 					.ConfigureAwait(false),
+			["move", string issue, "build", "--end-go-ahead"] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", null, cancellationToken, endGoAhead: true).ConfigureAwait(false),
+			["move", string issue, "build", "--end-go-ahead", "--note", string note]
+				when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", note, cancellationToken, endGoAhead: true).ConfigureAwait(false),
+			["move", string issue, "build", "--conflict", "--end-go-ahead"] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", null, cancellationToken, conflict: true, endGoAhead: true)
+					.ConfigureAwait(false),
+			["move", string issue, "build", "--conflict", "--end-go-ahead", "--note", string note]
+				when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", note, cancellationToken, conflict: true, endGoAhead: true)
+					.ConfigureAwait(false),
+			["move", string issue, "build", "--extra-rounds", "--end-go-ahead"]
+				when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", null, cancellationToken, extraRounds: true, endGoAhead: true)
+					.ConfigureAwait(false),
+			["move", string issue, "build", "--extra-rounds", "--end-go-ahead", "--note", string note]
+				when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", note, cancellationToken, extraRounds: true, endGoAhead: true)
+					.ConfigureAwait(false),
 			["move", string issue, "approve", "--go-ahead", string head] when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, "approve", null, cancellationToken, goAhead: head).ConfigureAwait(false),
 			["move", string issue, "approve", "--go-ahead", string head, "--note", string note]
@@ -139,8 +162,8 @@ public sealed class JobCli(
 			["next"] => PrintJob(
 				await pipeline.NextAsync(cancellationToken).ConfigureAwait(false),
 				job => job.Issue.ToString(CultureInfo.InvariantCulture)),
-			["merge", string issue] when TryParseIssue(issue, out int number) =>
-				PrintMerge(await pipeline.MergeAsync(number, cancellationToken).ConfigureAwait(false)),
+			["merge", string issue, "--head", string head] when TryParseIssue(issue, out int number) && Job.IsCommit(head) =>
+				PrintMerge(await pipeline.MergeAsync(number, head, cancellationToken).ConfigureAwait(false)),
 			["answer", string issue, string role] when TryParseIssue(issue, out int number) =>
 				Print(
 					pipeline.SaveAnswer(
@@ -186,7 +209,8 @@ public sealed class JobCli(
 		bool tests = false,
 		int? replacedBy = null,
 		bool widen = false,
-		bool extraRounds = false)
+		bool extraRounds = false,
+		bool endGoAhead = false)
 	{
 		// Enum.TryParse also accepts numbers, which would let "3" name a stage.
 		if (!Enum.TryParse(stageName, ignoreCase: true, out JobStage stage) || char.IsDigit(stageName[0]))
@@ -196,7 +220,7 @@ public sealed class JobCli(
 
 		return PrintJob(
 			await pipeline.MoveAsync(
-				issue, stage, note, cancellationToken, conflict, goAhead, tests, replacedBy, widen, extraRounds)
+				issue, stage, note, cancellationToken, conflict, goAhead, tests, replacedBy, widen, extraRounds, endGoAhead)
 				.ConfigureAwait(false),
 			_ => null);
 	}

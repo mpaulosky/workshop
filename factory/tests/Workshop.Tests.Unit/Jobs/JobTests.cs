@@ -1540,6 +1540,208 @@ public class JobTests
 		readBack!.ExtraRounds.Should().Be(7);
 	}
 
+	// The option ends the go-ahead in job.json itself, so nothing rests on the words of a note.
+	[Theory]
+	[InlineData("plain", 1)]
+	[InlineData("conflict", 1)]
+	[InlineData("extra rounds", MaxRounds)]
+	public void GoAhead_AfterAMoveBackToBuildThatEndsIt_HoldsOnlyOnceGivenAgain(string form, int round)
+	{
+		// Arrange
+		const string newHead = "fedcba9876543210fedcba9876543210fedcba98";
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = round };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		JobEvent given = job.History[^1];
+
+		// Act
+		Job atBuild = job.MoveTo(
+			JobStage.Build, MaxRounds, FixedTime.Noon, "approver: changes", conflict: form == "conflict",
+			extraRounds: form == "extra rounds", endGoAhead: true).Value!;
+		Job atGate = atBuild.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon, null).Value!;
+		Job atReview = atGate.MoveTo(JobStage.Review, MaxRounds, FixedTime.Noon, null).Value!;
+		Job atApprove = atReview.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, null).Value!;
+		Job givenAgain = atApprove.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "needs a new go-ahead").Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "go ahead again", goAhead: newHead).Value!;
+
+		// Assert
+		job.GoAhead.Should().Be(given);
+		atBuild.History[^1].Should().BeEquivalentTo(
+			new { From = JobStage.Approve, To = JobStage.Build, Note = "approver: changes", Conflict = form == "conflict" });
+		atBuild.GoAhead.Should().BeNull();
+		atGate.GoAhead.Should().BeNull();
+		atReview.GoAhead.Should().BeNull();
+		atApprove.GoAhead.Should().BeNull();
+		givenAgain.GoAhead.Should().BeEquivalentTo(new { GoAhead = newHead, Note = "go ahead again" });
+	}
+
+	[Theory]
+	[InlineData("Review to Build", "Job.IllegalMove")]
+	[InlineData("Gate to Build", "Job.IllegalMove")]
+	[InlineData("Approve to Merged", "Job.IllegalMove")]
+	[InlineData("Approve to Spec with tests", "Job.IllegalMove")]
+	[InlineData("Escalated to Approve with a go-ahead", "Job.IllegalMove")]
+	[InlineData("Approve to Build on a stopped job", "Job.Stopped")]
+	public void MoveTo_EndingTheGoAheadOnAnotherMove_IsRefused(string move, string code)
+	{
+		// Arrange: each move is legal without the option, the stopped job's apart
+		Job job = move switch
+		{
+			"Review to Build" => At(JobStage.Review),
+			"Gate to Build" => At(JobStage.Gate),
+			"Escalated to Approve with a go-ahead" => At(JobStage.Escalated),
+			"Approve to Build on a stopped job" => At(JobStage.Approve).Stop(FixedTime.Noon, "hold on").Value!,
+			_ => At(JobStage.Approve),
+		};
+		JobStage to = move switch
+		{
+			"Approve to Merged" => JobStage.Merged,
+			"Approve to Spec with tests" => JobStage.Spec,
+			"Escalated to Approve with a go-ahead" => JobStage.Approve,
+			_ => JobStage.Build,
+		};
+		string? goAhead = move == "Escalated to Approve with a go-ahead" ? GoAheadHead : null;
+		bool tests = move == "Approve to Spec with tests";
+
+		// Act
+		Outcome<Job> without = job.MoveTo(to, MaxRounds, FixedTime.Noon, "why", goAhead: goAhead, tests: tests);
+		Outcome<Job> outcome = job.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", goAhead: goAhead, tests: tests, endGoAhead: true);
+
+		// Assert
+		without.ErrorCode.Should().Be(code == "Job.Stopped" ? "Job.Stopped" : null);
+		outcome.ErrorCode.Should().Be(code);
+		outcome.Value.Should().BeNull();
+	}
+
+	// A job.json saved before the option has no field for it: its move back still ends the go-ahead by its note.
+	[Theory]
+	[InlineData("approver: changes; go-ahead ended", false)]
+	[InlineData("approver: changes", true)]
+	public void GoAhead_ReadFromAJobJsonWrittenBeforeTheOption_FollowsTheNote(string note, bool holds)
+	{
+		// Arrange
+		string json = $$"""
+			{
+			  "issue": 42,
+			  "title": "Rotate the release token",
+			  "stage": "Build",
+			  "round": 2,
+			  "history": [
+			    {
+			      "from": "Escalated",
+			      "to": "Approve",
+			      "at": "2026-01-05T12:00:00+00:00",
+			      "note": "merge it when green",
+			      "goAhead": "{{GoAheadHead}}"
+			    },
+			    {
+			      "from": "Approve",
+			      "to": "Build",
+			      "at": "2026-01-05T13:00:00+00:00",
+			      "note": "{{note}}"
+			    }
+			  ]
+			}
+			""";
+
+		// Act
+		Job? job = JsonSerializer.Deserialize(json, WorkshopJson.Default.Job);
+
+		// Assert
+		job!.History.Should().HaveCount(2);
+		job.History[^1].Should().BeEquivalentTo(new { From = JobStage.Approve, To = JobStage.Build, Note = note });
+		job.GoAhead?.GoAhead.Should().Be(holds ? GoAheadHead : null);
+		(job.GoAhead is not null).Should().Be(holds);
+	}
+
+	[Fact]
+	public void Serialize_MoveThatEndsTheGoAhead_AloneWritesTheField()
+	{
+		// Arrange
+		Job approved = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		approved = approved
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		Job plain = approved.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "approver: changes").Value!;
+		Job ended = approved
+			.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "approver: changes", endGoAhead: true).Value!;
+
+		// Act
+		string plainJson = JsonSerializer.Serialize(plain, WorkshopJson.Default.Job);
+		string endedJson = JsonSerializer.Serialize(ended, WorkshopJson.Default.Job);
+		Job? plainBack = JsonSerializer.Deserialize(plainJson, WorkshopJson.Default.Job);
+		Job? endedBack = JsonSerializer.Deserialize(endedJson, WorkshopJson.Default.Job);
+
+		// Assert
+		plainJson.Should().NotContain("goAheadEnded");
+		endedJson.Should().Contain("\"goAheadEnded\": true");
+		endedJson.Split("goAheadEnded").Should().HaveCount(2, "only the move that ends the go-ahead carries the field");
+		plainBack!.GoAhead.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
+		endedBack!.GoAhead.Should().BeNull();
+		endedBack.History[^1].GoAheadEnded.Should().BeTrue();
+	}
+
+	// A job moved away and back is at the same Stage with as many moves: only what the moves say tells.
+	[Theory]
+	[InlineData("another note")]
+	[InlineData("another time")]
+	[InlineData("another go-ahead's head")]
+	[InlineData("another protected file")]
+	public void MovedSince_HistoriesOfEqualLengthThatDifferInOneMove_IsTrue(string difference)
+	{
+		// Arrange: two reads at the same Stage whose first move, of three, differs
+		JobEvent toSpec = new(
+			JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: GoAheadHead,
+			ProtectedFiles: [".github/workflows/ci.yml", "global.json"]);
+		JobEvent other = difference switch
+		{
+			"another note" => toSpec with { Note = "merge it once green" },
+			"another time" => toSpec with { At = FixedTime.Noon.AddSeconds(1) },
+			"another go-ahead's head" => toSpec with { GoAhead = "fedcba9876543210fedcba9876543210fedcba98" },
+			_ => toSpec with { ProtectedFiles = [".github/workflows/ci.yml", "nuget.config"] },
+		};
+		JobEvent[] later =
+		[
+			new(JobStage.Approve, JobStage.Build, FixedTime.Noon, "approver: changes"),
+			new(JobStage.Build, JobStage.Gate, FixedTime.Noon, null),
+		];
+		Job first = Job.Start(42, "Pin the CI image") with
+		{
+			Stage = JobStage.Gate,
+			Round = 2,
+			History = [toSpec, .. later],
+		};
+		Job now = first with { History = [other, .. later] };
+		Job unchanged = first with { History = [toSpec with { ProtectedFiles = [.. toSpec.ProtectedFiles!] }, .. later] };
+
+		// Act
+		bool moved = now.MovedSince(first);
+
+		// Assert
+		now.Stage.Should().Be(first.Stage);
+		now.History.Should().HaveSameCount(first.History);
+		moved.Should().BeTrue();
+		first.MovedSince(now).Should().BeTrue();
+		unchanged.MovedSince(first).Should().BeFalse();
+	}
+
+	[Fact]
+	public void MoveTo_EndingTheGoAheadWhileEscalatingAStoppedJob_IsRefusedAsStopped()
+	{
+		// Arrange
+		Job stopped = At(JobStage.Approve).Stop(FixedTime.Noon, "hold on").Value!;
+
+		// Act
+		Outcome<Job> without = stopped.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "needs a person");
+		Outcome<Job> outcome = stopped.MoveTo(
+			JobStage.Escalated, MaxRounds, FixedTime.Noon, "needs a person", endGoAhead: true);
+
+		// Assert
+		without.ErrorCode.Should().BeNull();
+		without.Value.Should().BeEquivalentTo(new { Stage = JobStage.Escalated, IsStopped = true });
+		outcome.ErrorCode.Should().Be("Job.Stopped");
+		outcome.Value.Should().BeNull();
+	}
+
 	private static Job At(JobStage stage, JobTrack track = JobTrack.Workshop)
 	{
 		return Job.Start(42, "Add User search", track) with { Stage = stage, Round = 1 };
