@@ -48,6 +48,19 @@ public sealed class WorkshopSkillTests
 				+ "Approve to Spec without `\"tests\": true`, never below 0")
 			.And.Contain("`Extra Rounds: available.` until it has `extraRounds`, and `Extra Rounds: used.` after")
 			.And.Contain("All three stand before `<issue>`.");
+		skill.Should().Contain(
+			"Otherwise spawn `workshop-approver` with the issue number and `Build Rounds left: <k>.`, `<k>` being "
+			+ "`maxBuildRounds` in `factory/config.json` minus the job's `round` from `job.cs show <n>`, plus 2 once "
+			+ "`job.cs show <n>` has `extraRounds`, and only that result raised to 0 when it's below: with "
+			+ "`maxBuildRounds` 3 and the extra Rounds given, Round 4 has 1 left and Round 5 has 0.");
+		skill.Should().Contain(
+			"Tell it, right after a held job's release, `A person gave the go-ahead on the protected changes gate.json "
+			+ "lists as protectedChanged.` and, when `gate.json` lists `humanPaths`, also `The go-ahead also covers the "
+			+ "files gate.json lists as humanPaths.`");
+		skill.Should().Contain(
+			"Beside the Build Rounds left, give it two more lines of your own: `Widenings left: <w>.`, `<w>` being 1, or "
+			+ "2 once it has `extraRounds`, minus the history's moves from Approve to Spec without `\"tests\": true`, "
+			+ "never below 0; and `Extra Rounds: available.` until it has `extraRounds`, and `Extra Rounds: used.` after.");
 	}
 
 	// The approver's rulings say where its changes go: to the builder, to the spec-writer for tests, or to a widening.
@@ -88,6 +101,25 @@ public sealed class WorkshopSkillTests
 				"A move with `--extra-rounds` that is refused with `Job.ExtraRoundsExhausted` goes to step 3 with the "
 				+ "reason \"approver: changes after the extra Rounds\", which asks the person.")
 			.And.NotContain("On `Job.TestsExhausted` there, move it to Build");
+		changes.Should().Contain(
+			"A manual job takes none of this: its section says what it does on `changes`.");
+		skill.Should().Contain(
+			"With no `spec` ruling and `needsSpec` not `true`: `job.cs move <n> build --note \"approver: changes\"` and "
+			+ "go to step 4 with `mustFix`.");
+		skill.Should().Contain(
+			"On `Job.RoundsExhausted`, `job.cs move <n> build --extra-rounds --note \"approver: changes\"`, and go to "
+			+ "step 4 the same way.");
+		skill.Should().Contain(
+			"With `spec` rulings, none with `\"widens\": true`, or with `\"needsSpec\": true` and no `spec` ruling: "
+			+ "`job.cs move <n> spec --tests --note 'approver: <what mustFix needs>'`, since the fix needs a test or "
+			+ "criterion the spec doesn't name, and go to [Spec](#3-spec-stage-spec) with `mustFix`; the send-back keeps "
+			+ "the Round.");
+		skill.Should().Contain(
+			"With any ruling that has `\"widens\": true`: `job.cs move <n> spec --widen --note 'approver: <what mustFix "
+			+ "needs>'`, and go to [Spec](#3-spec-stage-spec) with `mustFix`; a widening keeps the Round too.");
+		skill.Should().Contain(
+			"On `Job.RoundsExhausted` or `Job.WideningsExhausted`, `job.cs move <n> spec --widen --extra-rounds --note "
+			+ "'approver: <what mustFix needs>'`, and go to Spec the same way.");
 	}
 
 	// An escalated job waits on a person, who reviews a pull request only once it's out of draft.
@@ -2402,6 +2434,47 @@ public sealed class WorkshopSkillTests
 			.And.Contain(
 				"A job whose go-ahead the findings ended goes to step 3 with the reason \"go-ahead lapsed: review "
 				+ "findings\", the findings and their rulings.");
+		rule.Should().Contain(
+			"Every other job takes the rules below as they stand.");
+		skill.Should().Contain(
+			"When the job's go-ahead holds ([A go-ahead that holds](#a-go-ahead-that-holds)) and any answer has a "
+			+ "`critical` or `warning` finding, disputed by the builder or not, the person hasn't seen those findings, and "
+			+ "they end the go-ahead.");
+		skill.Should().Contain(
+			"When any of them has `\"specForbidsFix\": true` or `\"needsSpec\": true`, a missing test included, the job "
+			+ "goes to the approver first, so its findings are ruled on before the person is asked: take the rule below "
+			+ "for a finding the spec forbids fixing or, with no such finding, the one for a fix that needs the spec, with "
+			+ "that rule's move and note.");
+		skill.Should().Contain(
+			"When every listed reviewer's answer is saved, any `critical` or `warning` finding has `\"specForbidsFix\": "
+			+ "true`, and the rule for missing tests above doesn't apply, the spec doesn't let the builder fix it, and "
+			+ "another round would only raise it again, so the approver rules on every finding before any person is asked: "
+			+ "`job.cs move <n> approve --note \"review findings the spec forbids fixing\"`, and go to step 7.");
+		skill.Should().Contain(
+			"This rule holds on a held job, whose step 8 waits until the approver has answered (step 7.1's rulings "
+			+ "rule), and even when `build.md` has a `## Findings not applied` section.");
+		skill.Should().Contain(
+			"A job is at Approve for rulings when its latest move to Approve (`job.cs show <n>`) came from Review with "
+			+ "the note `review findings the spec forbids fixing`, `tests: still unproven after <k> send-backs` or `review "
+			+ "findings that need the spec` (step 6.7).");
+		skill.Should().Contain(
+			"For such a job the approver answers first, even when a rule below would keep it from being started: a job "
+			+ "stopped earlier and resumed without a new go-ahead, a go-ahead that lapsed or that the findings ended, or "
+			+ "`humanPaths` with no go-ahead.");
+		skill.Should().Contain(
+			"For a job that had a go-ahead, end the note of its move to Build with `; go-ahead ended`, with "
+			+ "`--extra-rounds` too.");
+		skill.Should().Contain(
+			"A held job escalates as step 6.8 says, with the rulings beside the findings.");
+		skill.Should().Contain(
+			"`Job.GoAhead` reads that note: a move from Approve to Build whose note ends in `; go-ahead ended` ends the "
+			+ "go-ahead in `job.json`, so `job.cs go-ahead <n>` refuses it with `Job.NoGoAhead` and the Gate no longer "
+			+ "pushes on it.");
+		skill.Should().Contain(
+			"- It holds through the rounds back through Build, the Gate and Review, as long as Review adds no `critical` "
+			+ "or `warning` finding (step 6.7 sends the job to the approver or escalates it instead, and either ends it), "
+			+ "the builder answers with no `BLOCKED: spec:` (step 4.2 escalates the job instead, which ends it), and the "
+			+ "files rule below doesn't end it.");
 	}
 
 	// A finding whose fix needs a criterion or test the spec doesn't name goes to the approver first, which rules it
@@ -2443,6 +2516,15 @@ public sealed class WorkshopSkillTests
 			review.IndexOf("`job.cs move <n> build --note \"review findings\"`", StringComparison.Ordinal),
 			"a fix that needs the spec doesn't go to the builder first");
 		rule.Should().Contain("`review findings that need the spec`");
+		needsSpec.Should().Contain(
+			"Spec has no move to Approve, and a `BLOCKED:` from the spec-writer would reach a person with the finding "
+			+ "unruled, so the approver rules on it first.");
+		skill.Should().Contain(
+			"When every listed reviewer's answer is saved, any `critical` or `warning` finding has `\"needsSpec\": "
+			+ "true`, and none has `\"specForbidsFix\": true`, a fix needs a criterion or test the spec doesn't name.");
+		skill.Should().Contain(
+			"Unless it's a manual job, whose person changes its spec: `job.cs move <n> approve --note \"review findings "
+			+ "that need the spec\"`, and go to step 7.");
 	}
 
 	// The builder's stop for a case the spec doesn't name sends the job back to Spec in the same Round.
@@ -2491,6 +2573,16 @@ public sealed class WorkshopSkillTests
 			review.IndexOf(
 				"`job.cs move <n> approve --note \"review findings the spec forbids fixing\"`", StringComparison.Ordinal),
 			"a job that can get its tests goes back for them before the approver is asked");
+		review.Should().Contain(
+			"Like the rules below, this one holds on a held job and when `build.md` has a `## Findings not applied` "
+			+ "section.");
+		review.Should().Contain(
+			"A single finding of another sort that the spec forbids fixing, a bug say, leaves the job to the rules "
+			+ "below, so the approver rules on it.");
+		skill.Should().Contain(
+			"Unless it's a manual job, whose person writes them: `job.cs move <n> spec --tests --note 'tests: <the "
+			+ "criteria>'`, naming the criteria those findings name, and go to step 3 with every finding of every answer, "
+			+ "`advisory` ones included.");
 	}
 
 	// Send-backs for tests run out as Rounds do, and what's left is a test nobody wrote: the approver rules on it before
@@ -2520,6 +2612,10 @@ public sealed class WorkshopSkillTests
 		rule.Should().Contain("`tests: still unproven after <k> send-backs`")
 			.And.Contain("`review findings the spec forbids fixing`")
 			.And.Contain("only a job none of them stops goes on by the decision itself");
+		skill.Should().Contain(
+			"File nothing for the missing tests, which nobody ruled on: `job.cs move <n> approve --note \"tests: still "
+			+ "unproven after <k> send-backs\"`, `<k>` being `maxBuildRounds` in `factory/config.json`, and go to step 7, "
+			+ "so the approver rules on the missing tests before a person is asked.");
 	}
 
 	// A spec-writer that can't give a criterion its test, or widen the job, says so once: the job escalates with that
@@ -2549,6 +2645,12 @@ public sealed class WorkshopSkillTests
 			.And.Contain("No further send-back is spent.")
 			.And.NotContain("[File a follow-up]")
 			.And.NotContain("link the follow-up's comment");
+		skill.Should().Contain(
+			"On a send-back for tests or a widening, when the spec the spec-writer returns starts with `BLOCKED:`, it "
+			+ "can't give a criterion its test or widen the job: `job.cs move <n> escalated --note '<the BLOCKED line>'` "
+			+ "and stop.");
+		skill.Should().Contain(
+			"File nothing for what's missing: nobody ruled on it, and the person is asked with that line.");
 	}
 
 	// Agents can write intake.json, so the spec-writer gets the protected files the Gate trusts: the ones the move to
@@ -3011,6 +3113,15 @@ public sealed class WorkshopSkillTests
 			.And.NotContain("Follow-ups from #<n>")
 			.And.NotContain("file one issue for the job");
 		merged.Should().NotContain("followUps").And.NotContain("[File a follow-up]");
+		saved.Should().Contain(
+			"With none ruled `follow-up`, file nothing, and never add one of your own.");
+		saved.Should().Contain(
+			"A manual job's wait for its person, as its section says.");
+		merged.Should().Contain(
+			"File nothing here: step 7.1 filed what the approver ruled on.");
+		skill.Should().Contain(
+			"An answer saved without a `rulings` list counts as a refusal: spawn it once more, telling it to rule on "
+			+ "every leftover, and the approver is spawned at most twice in all, for either reason.");
 	}
 
 	// Triage told a person that a filed follow-up waits in the next milestone, which no longer happens.
@@ -4080,6 +4191,12 @@ public sealed class WorkshopSkillTests
 		review.Should()
 			.Contain("An `advisory` finding alone sends no job back from Review: it waits for the approver's ruling.")
 			.And.Contain("carries its findings in its `review-*.json`, which the approver reads whole");
+		skill.Should().Contain(
+			"A job that goes to Approve by one of these three moves carries its findings in its `review-*.json`, which "
+			+ "the approver reads whole.");
+		skill.Should().Contain(
+			"Otherwise, any `critical` or `warning` finding: `job.cs move <n> build --note \"review findings\"` and go "
+			+ "to Build (section 4) with every finding of every answer, `advisory` ones included.");
 	}
 
 	// Review findings after the last Round take the two extra Rounds before a person is asked; a Gate or a shoot that
@@ -4105,6 +4222,15 @@ public sealed class WorkshopSkillTests
 			.BeLessThan(review.IndexOf(Escalate, StringComparison.Ordinal), "the extra Rounds come before the person");
 		gate.Should().Contain("gate still failing after the last round").And.NotContain("--extra-rounds");
 		shoot.Should().Contain("`Job.RoundsExhausted`").And.Contain("escalated").And.NotContain("--extra-rounds");
+		shoot.Should().Contain(
+			"It prints `SHOT` or `NONE`; a refusal means the app doesn't start or a page fails: `job.cs move <n> build "
+			+ "--note \"shoot failed\"` and go to Build (section 4) with its message.");
+		skill.Should().Contain(
+			"On `Job.RoundsExhausted`, `job.cs move <n> escalated --note \"shoot failed after the last round\"` and "
+			+ "stop: a failed shoot never takes the extra Rounds.");
+		skill.Should().Contain(
+			"On `Job.RoundsExhausted`, `job.cs move <n> build --extra-rounds --note \"review findings\"`, which gives "
+			+ "the job its two extra Rounds, once, and go to Build the same way.");
 	}
 
 	// A send-back from Approve to Spec carries the approver's whole list, to the spec-writer and then to the builder,
@@ -4148,6 +4274,23 @@ public sealed class WorkshopSkillTests
 			"a restarted builder still gets the list");
 		builder.Should().Contain(
 			"After an ordinary widening, which keeps the Round, remove the Round's answers as after a send-back for tests");
+		builder.Should().Contain(
+			"A widening made with the extra Rounds starts a new Round, which files them.");
+		skill.Should().Contain(
+			"On a widening (the job's last move in `job.cs show <n>` went from Approve to Spec without `\"tests\": "
+			+ "true`), tell it so, word for word: `The job came back to be widened.`");
+		skill.Should().Contain(
+			"After a send-back from Approve to Spec, a widening or a `spec --tests` one alike, add the whole `mustFix` "
+			+ "too, as text in the builder's prompt and not as a file's path.");
+		skill.Should().Contain(
+			"When your conversation doesn't hold it, as when a later session starts a stalled builder again, read the "
+			+ "list from `factory/jobs/<n>/approval.json` when the Round was kept, and from "
+			+ "`factory/jobs/<n>/rounds/<round>/approval.json`, `<round>` being the Round that ended, when the build "
+			+ "started a new one.");
+		skill.Should().Contain(
+			"After an ordinary widening, which keeps the Round, remove the Round's answers as after a send-back for "
+			+ "tests, and tell the builder the job came back widened, that it keeps working on its branch, and that "
+			+ "`spec.md` now covers every entry of `mustFix`.");
 	}
 
 	// The orchestrator filed follow-ups nobody had ruled on; now a job's follow-up is the approver's ruling or a
@@ -4169,6 +4312,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain("The suggestions a person picks in a retro are filed the same way.")
 			.And.NotContain("one filed alongside a go-ahead")
 			.And.NotContain("the missing tests an escalation links");
+		section.Should().Contain(
+			"A follow-up is work left for later.");
 	}
 
 	// The builder's case that no send-back is left for goes to a person as it is: nobody ruled on a follow-up for it.
@@ -4186,6 +4331,8 @@ public sealed class WorkshopSkillTests
 		step.Should()
 			.Contain("On `Job.TestsExhausted`, `job.cs move <n> escalated --note 'spec: <the case>'` and stop")
 			.And.NotContain("follow-up");
+		step.Should().Contain(
+			"File nothing for the case: nobody ruled on it.");
 	}
 
 	// The person decides on what the approver ruled, so the question shows each ruling with its reason, and the
@@ -4207,6 +4354,20 @@ public sealed class WorkshopSkillTests
 			.And.NotContain("a go-ahead with a follow-up for review findings the spec forbids fixing")
 			.And.NotContain("file a follow-up for what can wait")
 			.And.NotContain("the follow-up filed for its missing tests");
+		ask.Should().Contain(
+			"Suggest the one the evidence supports: a go-ahead when the gate passed and only a person's call is left "
+			+ "(`humanPaths`, protected changes, a manual job the approver approved), changes when a finding needs code, a "
+			+ "drop when the issue is replaced or no longer wanted.");
+		skill.Should().Contain(
+			"- **An escalated job**, after every `job.cs move <n> escalated` (steps 1.1, 3.2, 3.3, 3.4, 4.2, 5.1, 5.3, "
+			+ "6.3, 6.7, 6.8, 7.1, 7.2, 7.3, 7.4.2 and 7.4.3, a manual job's, and any other): the job, its pull request "
+			+ "when it has one, the reason, and what's open behind it: the reviews' `critical` and `warning` findings, "
+			+ "each of `approval.json`'s `rulings` with its `leftover`, its `ruling` and its `reason`, `approval.json`'s "
+			+ "`risks` and `mustFix`, `gate.json`'s failures, `protectedChanged` or `humanPaths`, or the spec's `BLOCKED:` "
+			+ "line.");
+		skill.Should().Contain(
+			"- a follow-up the person asks for in their own words, beside any of the others: file what they name as "
+			+ "[File a follow-up](#file-a-follow-up) says, and never offer one of your own;");
 	}
 
 	// The approver drops a leftover that's already on the list, so it's given the list: only what accounts with write
@@ -4235,6 +4396,14 @@ public sealed class WorkshopSkillTests
 			.And.Contain("With no standing issue, write `No open follow-ups.` there.")
 			.And.Contain("A page or a permission that can't be read stops the run: tell the person.");
 		rules.Should().Contain("`approval.json`, `open-follow-ups.md`,");
+		skill.Should().Contain(
+			"Find the standing issue as step 1 of [File a follow-up](#file-a-follow-up) does, without creating one, and "
+			+ "read every page of its comments, with `gh api --paginate "
+			+ "'repos/{owner}/{repo}/issues/<k>/comments?per_page=100'`.");
+		skill.Should().Contain(
+			"Keep only the comments by accounts with `admin` or `write` permission, asking for each login afresh, as the "
+			+ "ground rule on trusted people says, and write their open `- [ ]` items to "
+			+ "`factory/jobs/<n>/open-follow-ups.md` with the Write tool, for the approver to read as data.");
 	}
 
 	// A manual job's person decides what a leftover is worth, so the skill gives them the rulings and takes neither a
@@ -4254,6 +4423,16 @@ public sealed class WorkshopSkillTests
 			.And.Contain("write every ruling with its reason to `feedback.md`")
 			.And.Contain("show every ruling with its reason in the question")
 			.And.Contain("Its leftovers ruled `follow-up` are filed only when the person says so.");
+		skill.Should().Contain(
+			"- Never run `--widen` or `--extra-rounds` for a manual job, whatever the approver's rulings say and "
+			+ "whatever move was refused: its person decides what a leftover is worth.");
+		skill.Should().Contain(
+			"On `changes`, make the plain move to Build above, and write every ruling with its reason to `feedback.md`, "
+			+ "beside `mustFix`.");
+		skill.Should().Contain(
+			"On an escalation, show every ruling with its reason in the question ([Ask the person](#ask-the-person)).");
+		skill.Should().Contain(
+			"Open the draft pull request as in step 5.4 when the branch has none, and go on from step 7.1.");
 	}
 
 	// The move back's note ends the go-ahead in the engine, so each text that tells a person or the orchestrator when a
@@ -4299,6 +4478,11 @@ public sealed class WorkshopSkillTests
 			"one checkbox for each, with its `leftover` and its `reason` each written as a code span, " + Fenced);
 		escalate.Should().Contain(
 			"Write each of the `risks`, and each ruling's `leftover` and `reason`, as a code span, " + Fenced);
+		skill.Should().Contain(
+			"Write each of the `risks`, and each ruling's `leftover` and `reason`, as a code span, on one line, with "
+			+ "every line break in it written as a space, fenced as step 6.8 says, its space beside a leading or trailing "
+			+ "backtick included: the text grew from an issue and a diff others wrote, and an `@name` or a `#12` in it "
+			+ "would ping or link.");
 	}
 
 	// The standing issue is public and a held job's change isn't yet, so its ruled follow-ups wait for the push. Held
@@ -4347,6 +4531,23 @@ public sealed class WorkshopSkillTests
 			+ "says.");
 		goAhead.IndexOf("Right after that `PUSHED`", StringComparison.Ordinal).Should().BeGreaterThan(
 			goAhead.IndexOf("`gate.cs <n> --release`", StringComparison.Ordinal), "the filing follows the release");
+		SkillText.Between(skill, "- **An escalated job**", "- **A dirty or diverged main checkout**").Should().Contain(
+			"On a held and unpushed job, show the follow-ups that wait too, earlier answers' included (step 7.1).");
+		goAhead.Should().Contain(
+			"Then `gate.cs <n> --release`, which pushes that head as it is, without rerunning the checks, and prints "
+			+ "`PUSHED`.");
+		skill.Should().Contain(
+			"When the job comes here from step 7.1 with the approver's answer, leave its rulings out of this comment, "
+			+ "since the change isn't public yet: the person sees them in the question.");
+		skill.Should().Contain(
+			"`gate.cs --release` leaves `held` in `gate.json`, so `held` alone doesn't tell: the change is pushed once "
+			+ "`gate.cs` printed `PUSHED` for that head in this conversation and, when the conversation doesn't hold that "
+			+ "line, only when the job's pull request shows that head (`gh pr view <pr> --json headRefOid --jq "
+			+ ".headRefOid`).");
+		skill.Should().Contain(
+			"Keep the waiting ones in your conversation and in the record below, show them in the person's question with "
+			+ "the other rulings, and file them, each once, right after `gate.cs` prints `PUSHED` for the job, from "
+			+ "`--release` or from a later Gate run.");
 	}
 
 	// Step 7.3's comment is public too, so for a held job whose change isn't pushed it says only why the job waits:
@@ -4377,6 +4578,9 @@ public sealed class WorkshopSkillTests
 				"For any other job the comment carries the reason, followed by `approval.json`'s `risks`, when it has "
 				+ "any, as a list under \"Open risks\", and by its `rulings`, when it has any, each with its reason, as a "
 				+ "list under \"Rulings\".");
+		skill.Should().Contain(
+			"`escalate`: `job.cs move <n> escalated --note '<reason>'`, mark the pull request ready and comment the "
+			+ "reason on it.");
 	}
 
 	// A widening, a send-back for tests and a conflict keep the Round, so the next answer replaces approval.json with
@@ -4416,6 +4620,18 @@ public sealed class WorkshopSkillTests
 			.And.Contain("Once they're filed, or the person drops the job, delete the record")
 			.And.NotContain(
 				"rounds/<round>/approval.json", "the record, not an archived answer, is what a later session reads");
+		skill.Should().Contain(
+			"Write there only the files this skill names: `intake.json` (and `intake-<k>.json`), `spec.md`, "
+			+ "`spec-review.json`, `review.diff`, `review-<reviewer>.json`, `approval.json`, `open-follow-ups.md`, "
+			+ "`held-follow-ups.md`, `feedback.md`, the `answer-<role>.txt` that [Save an agent's "
+			+ "answer](#save-an-agents-answer) reads and deletes, the `answer-question.txt` that [Ask the "
+			+ "person](#ask-the-person) reads and deletes, and the `comment.md` a comment is posted from and deleted after.");
+		skill.Should().Contain(
+			"The waiting follow-ups have a record that outlives the answer: a widening, a `spec --tests` send-back and a "
+			+ "conflict keep the Round, and the next answer then replaces `approval.json` with no copy kept.");
+		skill.Should().Contain(
+			"Once they're filed, or the person drops the job, delete the record with `rm "
+			+ "factory/jobs/<n>/held-follow-ups.md` in a command of its own.");
 	}
 
 	// The design and the scripts' notes are what a person reads to learn what a job may still do before it asks them:
@@ -4425,19 +4641,130 @@ public sealed class WorkshopSkillTests
 		"factory/docs/workshop.md", "A job gets three build rounds", "State lives in",
 		"`job.cs move <n> spec --widen`|`Job.WideningsExhausted`|`Job.ExtraRoundsNotNeeded`|`Job.ExtraRoundsExhausted`"
 		+ "|two Rounds beyond `maxBuildRounds`|`Answer.MalformedRuling`|`build`, `spec`, `follow-up` or `drop`"
-		+ "|job gets one, or two once it has the extra Rounds",
+		+ "|job gets one, or two once it has the extra Rounds"
+		+ "|A job gets three build rounds, counting the first: after the third, a failed gate or shoot escalates it "
+		+ "instead of sending it back."
+		+ "|Review findings and the approver's `changes` take the extra Rounds first (`job.cs move <n> build "
+		+ "--extra-rounds`, from Review or Approve): two Rounds beyond `maxBuildRounds`, given once to a job, so its "
+		+ "Round limit becomes `maxBuildRounds + 2`."
+		+ "|`job.cs` refuses them with `Job.ExtraRoundsNotNeeded` while a Round and a widening are both left, and with "
+		+ "`Job.ExtraRoundsExhausted` once they were given or used up, and only then is a person asked about an open "
+		+ "finding."
+		+ "|The approver rules on every leftover, each open finding of any severity and each entry in the builder's "
+		+ "notes that names later work: `build`, `spec`, `follow-up` or `drop`, with a reason, in its answer's "
+		+ "`rulings`, which `job.cs answer` refuses with `Answer.MalformedRuling` when one is malformed."
+		+ "|A `spec` ruling that goes against the spec, or adds behavior the issue doesn't ask for, is a widening "
+		+ "(`job.cs move <n> spec --widen`, from Approve only): the spec-writer adds what `mustFix` names, but never a "
+		+ "protected file the job's first move to Spec didn't check."
+		+ "|A widening keeps the round, as the build after it does, and a job gets one, or two once it has the extra "
+		+ "Rounds (`job.cs move <n> spec --widen --extra-rounds` gives both at once), after which `job.cs` refuses with "
+		+ "`Job.WideningsExhausted`."
+		+ "|A case the builder finds that needs a criterion or test the spec doesn't name (`STATUS: BLOCKED: spec: <the "
+		+ "case>`) goes back to Spec the same way, so the spec-writer adds it and the spec stays what the job does, "
+		+ "rather than the builder adding behavior the spec never describes."
+		+ "|It has its own cap as well, as many as the rounds, after which `job.cs` refuses with `Job.TestsExhausted`: "
+		+ "at Review the job then goes to the approver, and at Build it escalates with the builder's case, and nothing "
+		+ "is filed for either."
+		+ "|A review finding the spec forbids fixing, and one whose fix needs a criterion or test the spec doesn't name "
+		+ "(`\"needsSpec\": true`), go to the approver before any person."
+		+ "|Everything ruled `build` or `spec` goes back in one `mustFix`, to the builder or, for a `spec` ruling, to "
+		+ "the spec-writer first."
+		+ "|`/workshop` files only the leftovers the approver ruled `follow-up`, right after its answer, and what a "
+		+ "person asks for in their own words."
+		+ "|A manual job is never widened or given extra Rounds: its person gets the rulings and decides.",
 		"after the third, a failed gate, review or approval escalates it|files the missing tests as an issue"
 		+ "|(`\"needsSpec\": true`), and a case the builder finds")]
 	[InlineData(
 		"factory/CLAUDE.md", "- `job.cs answer <issue> <role>`", "- `job.cs research <issue>`",
-		"`Answer.MalformedRuling`|`build`, `spec`, `follow-up` or `drop`|naming the ruling by its place",
+		"`Answer.MalformedRuling`|`build`, `spec`, `follow-up` or `drop`|naming the ruling by its place"
+		+ "|Its `rulings`, one for each leftover, are checked too (`AgentAnswer.CheckRulings`): each is an object with a "
+		+ "`ruling` of `build`, `spec`, `follow-up` or `drop` and a `leftover` and a `reason` that aren't blank; a "
+		+ "`spec` ruling gives `widens` as `true` or `false`, and any other leaves it out or `false`; and `build` and "
+		+ "`spec` never stand on `approve`."
+		+ "|A breach, or a `rulings` that isn't a list, is refused with `Answer.MalformedRuling`, naming the ruling by "
+		+ "its place, from 1."
+		+ "|An answer without the list is still saved, and `/workshop` asks the approver once more for it."
+		+ "|`ApprovalFile.Rulings` reads them back (`RulingFile`).",
 		"")]
 	[InlineData(
 		"factory/CLAUDE.md", "- `job.cs move <issue> build` from a later Round", "- `gate.cs` and `shoot.cs` read",
 		"`job.cs move <issue> spec --widen`|`job.cs move <issue> build --extra-rounds`|`Job.WideningsExhausted`"
 		+ "|`Job.ExtraRoundsNotNeeded`|`Job.ExtraRoundsExhausted`|`maxBuildRounds + 2`"
-		+ "|A job gets one, or two once it has the extra Rounds, then `Job.WideningsExhausted`",
+		+ "|A job gets one, or two once it has the extra Rounds, then `Job.WideningsExhausted`"
+		+ "|`job.cs move <issue> spec --widen`, from Approve only, is a widening: the approver ruled that a leftover "
+		+ "belongs to the job though the spec forbids its fix or leaves it out."
+		+ "|A job gets one, or two once it has the extra Rounds, then `Job.WideningsExhausted`; with no Round left it's "
+		+ "`Job.RoundsExhausted`."
+		+ "|`job.cs move <issue> build --extra-rounds`, from Review or Approve, and `job.cs move <issue> spec --widen "
+		+ "--extra-rounds`, from Approve, give a job its extra Rounds, once: `Job.ExtraRounds` keeps how many moves the "
+		+ "history held then, and is left out of `job.json` until they're given."
+		+ "|They're refused with `Job.ExtraRoundsExhausted` once given, or at a Round of `maxBuildRounds + 2` or more, "
+		+ "and with `Job.ExtraRoundsNotNeeded` while a Build Round and a widening are both left."
+		+ "|`job.cs move <issue> spec --tests`, from Review, Build or Approve, sends a job back for the tests or "
+		+ "criteria its review, its builder or its approver found the spec doesn't name."
+		+ "|Its `JobEvent` has no `Tests`, which alone tells it from a send-back for tests in the history, so `JobEvent` "
+		+ "has no field for it."
+		+ "|It keeps the Round and files nothing, as the build after it does, carries the same `ProtectedFiles` forward, "
+		+ "and ends the go-ahead."
+		+ "|Widenings and send-backs for tests don't count toward each other's cap."
+		+ "|The Round limit is then `maxBuildRounds + 2`, counted from `maxBuildRounds` whatever Round the job is in, "
+		+ "for every move back to Build; the caps on conflicts and on send-backs for tests stay at `maxBuildRounds`."
+		+ "|Given on a move to Build, they start the next Round there; given on a widening, the Round goes up on the "
+		+ "build that follows."
+		+ "|Either flag on any other move, or with `--conflict`, `--tests` or a go-ahead, is `Job.IllegalMove`, and a "
+		+ "stopped job answers `Job.Stopped` first."
+		+ "|`job.cs` doesn't tell a manual job apart here: `/workshop` never runs either flag for one.",
 		"the only move from Review, Build or Approve to Spec")]
+	[InlineData(
+		"factory/CLAUDE.md", "- `job.cs new`, `next`, `move`, `merge` and `sync` also call GitHub",
+		"- `job.cs move <issue> rejected` requires",
+		"`job.cs new`, `next`, `move`, `merge` and `sync` also call GitHub to comment the start or move on the job's "
+		+ "issue in one line (`IIssueTracker.CommentAsync`, the body as one `gh api -f` argument, which never reads a "
+		+ "leading `@` as a file), after `job.json` is saved: `Workshop: Intake (Round 0, Workshop track).` for a start, "
+		+ "and ``Workshop: <from> → <to>, Round <n>: `<note>`.`` for a move, with `at <7 characters of the head>` after "
+		+ "`<to>` on a go-ahead, `(conflict, Round kept)` on a conflict move, `(tests, Round kept)` on a send-back for "
+		+ "tests, `(widening, Round kept)` on a widening, `(extra Rounds)` on a move to Build that gives them and "
+		+ "`(widening, extra Rounds)` on a widening that does.",
+		"")]
+	[InlineData(
+		"factory/CLAUDE.md", "- `job.cs move <issue> approve --go-ahead <head>` records", "Only the move from Escalated",
+		"It holds until the job escalates again or goes back to Spec, for tests or to be widened (`Job.GoAhead`), and "
+		+ "the board's card shows \"merge when green\" meanwhile.|Review findings can end it too, before the approver "
+		+ "sends the job back: a move from Approve to Build whose note ends in `; go-ahead ended`, a conflict move or "
+		+ "one with `--extra-rounds` included, ends the go-ahead in `job.json`, since `Job.GoAhead` reads the "
+		+ "note.|`job.cs go-ahead` then refuses it with `Job.NoGoAhead`, the Gate no longer pushes on it, and a job "
+		+ "stopped earlier no longer merges on it; the words anywhere else in a note, or on a move from another Stage, "
+		+ "end nothing, and only a go-ahead given after that move holds.",
+		"")]
+	[InlineData(
+		"factory/docs/workshop.md", "5. **The go-ahead.**",
+		"A held job stays at Escalated",
+		"Review findings end it too, once the approver sends the job back: a move from Approve to Build whose note "
+		+ "ends in `; go-ahead ended` ends the go-ahead in `job.json`, so `job.cs go-ahead` refuses it with "
+		+ "`Job.NoGoAhead` and the Gate no longer pushes on it, however the next Round's reviews go.",
+		"")]
+	[InlineData(
+		"factory/docs/workshop.md", "A held job stays at Escalated",
+		"## The manual track",
+		"A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` escalate at Approve only when "
+		+ "no go-ahead holds and `gate.json` doesn't have `noPersonReview`, since the go-ahead on a held push is also "
+		+ "the person's decision on them and, with `noPersonReview`, the approver judges them (the one exception is a "
+		+ "job at Approve for rulings, where the approver answers first), and the owned files stay out of every job's "
+		+ "reach.",
+		"")]
+	[InlineData(
+		"factory/docs/workshop.md", "## Escalate to a human",
+		"## Before the first run",
+		"The one exception is a job at Approve for rulings, where the approver answers first: review findings sent it "
+		+ "there before a person is asked, and the files the Gate listed are then no reason for the approver to escalate "
+		+ "on a `changes` answer.",
+		"")]
+	[InlineData(
+		"factory/CLAUDE.md", "It lists the changed files that match `humanPaths`",
+		"The ones that match `uiPaths`",
+		"The one exception is a job at Approve for rulings, where the approver answers first, told so by `/workshop`'s "
+		+ "own line.",
+		"")]
 	public void Docs_WideningAndExtraRounds_DescribeTheCapsTheCodesAndTheRulings(
 		string file, string start, string end, string present, string gone)
 	{
@@ -4500,6 +4827,11 @@ public sealed class WorkshopSkillTests
 				"A note a step already gives as fixed words, with at most a count, the Gate's codes or the name of the "
 				+ "person who gave a go-ahead, stays as it is, the three that send a job to Approve for rulings among them.")
 			.And.Contain("An ending `; go-ahead ended` still goes at the end of a note that needs it.");
+		rule.Should().Contain(
+			"It's the fixed note below for the move, in place of the note the step gives for any other job:");
+		skill.Should().Contain(
+			"The details go only into the agents' prompts and the person's question (steps 3.1 and 4.1, and [Ask the "
+			+ "person](#ask-the-person)).");
 	}
 
 	// A Gate run that fails writes a gate.json without `held`, and a refused one may leave none, while the held change
@@ -4524,6 +4856,9 @@ public sealed class WorkshopSkillTests
 				"When that run was held and its head isn't pushed, the job is still held and unpushed, at that run's head.")
 			.And.Contain("A copy that can't be read counts as held.")
 			.And.Contain("A job with no run that passed isn't held.");
+		definition.Should().Contain(
+			"A Gate run that fails doesn't make a held job public: it leaves a `gate.json` without `held`, and a refused "
+			+ "one may leave none, while the earlier change is still unpushed.");
 	}
 
 	// Each step whose note carries others' text says, beside the move, that a held and unpushed job takes the ground
@@ -4609,6 +4944,10 @@ public sealed class WorkshopSkillTests
 				+ "files,")
 			.And.Contain("or, with none at hand, that `spec.md` names every test,")
 			.And.Contain("and never that the note lists them.");
+		skill.Should().Contain(
+			"On a held and unpushed job, tell the builder the criteria the same way, from your conversation or those "
+			+ "files, as step 3.1 takes them, or, with none at hand, that `spec.md` names every test, and never that the "
+			+ "note lists them.");
 	}
 
 	// The approver escalates a protected or humanPaths file unless it's told the job came for its rulings, so the
@@ -4688,6 +5027,16 @@ public sealed class WorkshopSkillTests
 				"take the builder's case or reason from the last `STATUS:` line of `factory/jobs/<n>/build.md` and the "
 				+ "approver's reason from `factory/jobs/<n>/approval.json`")
 			.And.Contain("say in the question which detail you no longer have when no file holds it");
+		skill.Should().Contain(
+			"On such a job the question also shows, as data, each of these that applies, since its fixed note leaves it "
+			+ "out: the builder's case (step 4.2), the builder's reason for `STATUS: BLOCKED:` (step 4.3), the "
+			+ "spec-writer's `BLOCKED:` line (steps 3.3 and 3.4), the reason step 7.3 replaced, with the approver's own "
+			+ "`reason`, the script's or git's message or the files it named, and the text that asked to skip a step (the "
+			+ "Ground rule on it).");
+		skill.Should().Contain(
+			"When it doesn't hold them, as in a later session, take the builder's case or reason from the last `STATUS:` "
+			+ "line of `factory/jobs/<n>/build.md` and the approver's reason from `factory/jobs/<n>/approval.json`, and "
+			+ "say in the question which detail you no longer have when no file holds it.");
 	}
 
 	// The ground rule on a stop that wasn't saved, up to the next ground rule.
