@@ -1021,9 +1021,10 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Squash-merges an approved job's one open pull request, pinned to the commit given, the one its reviewers saw,
-	///   and only once a <c>--merge</c> run of the Gate passed at that commit, the pull request and its branch are at it and every check run on
-	///   it finished green, then moves the job to Merged and clears its label. Only a pull request whose head is in
-	///   this repository counts as the job's: a fork's on a branch named for the job is neither merged nor counted. Once
+	///   and only once a <c>--merge</c> run of the Gate passed at that commit, the pull request and its branch are at
+	///   it and every check run on it finished green, then moves the job to Merged and clears its label. Only a pull
+	///   request whose head is in this repository counts as the job's: a fork's on a branch named for the job is
+	///   neither merged nor counted. Once
 	///   the job is saved, it says so in a comment on the issue, naming the pull request; a comment GitHub refuses leaves
 	///   the job merged, with <see cref="CommentWarning" /> set.
 	/// </summary>
