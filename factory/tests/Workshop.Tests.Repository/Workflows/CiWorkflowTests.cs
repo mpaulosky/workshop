@@ -38,6 +38,9 @@ public sealed partial class CiWorkflowTests
 
 	private const string NoSummary = "  Finished:    One.Tests\n";
 
+	// What the program writes after its summary's line, with no line end of its own.
+	private const string Resets = Escape + "[0m" + Escape + "[0m";
+
 	private const string LongRunning = "    [One.Tests] [Long Running Test] 'One.Tests.Probe', Elapsed: 00:02:00";
 
 	private const string FastProject = "tests/Fast.Tests/Fast.Tests.csproj";
@@ -360,8 +363,19 @@ public sealed partial class CiWorkflowTests
 	[InlineData(WholeList, 0, Passes, 0, NoTestRanPlain, 0, false)]
 	[InlineData(WholeList, 0, Passes, 0, NoTestRanWithReset, 0, false)]
 	[InlineData(WholeList, 0, Passes, 0, NoSummary, 0, false)]
-	// A test's own output isn't the summary: only the last count is.
+	// The summary is found whatever follows it that isn't text, and whatever a test printed before it.
+	[InlineData(WholeList, 0, Passes + Resets, 0, Passes + Resets, 0, true)]
+	[InlineData(WholeList, 0, Passes + "\n" + Resets + "\r\n", 0, Passes, 0, true)]
+	[InlineData(WholeList, 0, "\0\n" + Passes, 0, Passes, 0, true)]
+	// A test's own output isn't the summary: not a count before the summary, nor one with no summary after it, though it
+	// reads like one or is the last line of a program that stopped there.
 	[InlineData(WholeList, 0, Passes, 0, "Total: 5\n" + NoTestRan, 0, false)]
+	[InlineData(WholeList, 0, Passes, 0, "Total: 5\n" + NoSummary, 0, false)]
+	[InlineData(WholeList, 0, Passes, 0, Passes + NoSummary, 0, false)]
+	[InlineData(WholeList, 0, Passes, 0, "Total: 5\n", 0, false)]
+	[InlineData(WholeList, 0, Passes, 0, "   Rows  Total: 5\n", 0, false)]
+	[InlineData(WholeList, 0, Passes, 0, "Read all rows  Total: 5, Errors: 0\n", 0, false)]
+	[InlineData(WholeList, 0, Passes, 0, "", 0, false)]
 	[InlineData(WholeList, 1, Passes, 0, Passes, 0, false)]
 	[InlineData(NoProjectList, 0, Passes, 0, Passes, 0, false)]
 	public async Task Workflow_TestStep_PassesOnlyWhenEveryProjectRanTestsAndNoneFailed(
