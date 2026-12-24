@@ -123,7 +123,9 @@ a protected file the issue doesn't name is escalated, with the ruling `spec`.
 
 When any leftover is ruled `build` or `spec`, the decision is `changes`, and `mustFix` lists all of them together,
 whatever their severity, each with its file and what the fix has to do. A fix in a file the diff doesn't change is no
-follow-up for that alone. Set `"needsSpec": true` when any ruling is `spec`.
+follow-up for that alone. Set `"needsSpec": true` when any ruling is `spec`. Both hold unless you escalate: the decision
+is then `escalate`, the rulings stay as they are, and `needsSpec` is left out or `false`, since it's `true` only on
+`changes`.
 
 The orchestrator says what the job has left in three lines: `Build Rounds left: <k>.`, `Widenings left: <w>.` and
 `Extra Rounds: available.` or `Extra Rounds: used.` A `build` ruling needs a Round, and a `spec` ruling whose `widens`
