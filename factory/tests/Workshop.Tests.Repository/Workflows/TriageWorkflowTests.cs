@@ -1335,6 +1335,9 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("a blocker on hold and in Later", "#10 has the label `on-hold`")]
 	[InlineData("a blocker in Later whose links can't be read", "#10 is in the `Later` milestone")]
 	[InlineData("a blocker that waits for it and its links can't be read", "#10 already waits for this issue")]
+	[InlineData("it is in Later", "it is in the `Later` milestone")]
+	[InlineData("it has manual-run and is in Later", "it has the label `manual-run`")]
+	[InlineData("it is in Later and waits for a blocker no issue has", "it is in the `Later` milestone")]
 	public async Task Workflow_QueueStepWhenTheIssueIsNotClean_QueuesNothingAndSaysWhy(string scene, string reason)
 	{
 		// Arrange
@@ -1485,6 +1488,13 @@ public sealed partial class TriageWorkflowTests
 				Settings = "fail='links 50'",
 			}
 				.With(10, issue => issue with { BlockedBy = [50] }),
+			// The new issue itself is in Later, which a person put aside: #10, which it waits for, is clean.
+			"it is in Later" => new World { Answer = Answer("[10]") }
+				.With(50, issue => issue with { Milestone = "Later" }),
+			"it has manual-run and is in Later" => new World()
+				.With(50, issue => issue with { Labels = ["manual-run"], Milestone = "Later" }),
+			"it is in Later and waits for a blocker no issue has" => new World { Answer = Answer("[99]") }
+				.With(50, issue => issue with { Milestone = "Later" }),
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
 
@@ -1495,6 +1505,11 @@ public sealed partial class TriageWorkflowTests
 		run.Failed.Should().BeNull(run.Output);
 		Written(run).Should().Be(Writes(Commented), run.Output);
 		run.Comment.Should().Be($"{Proposal}\n\n**Not queued:** {reason}.\n", run.Output);
+		if (scene == "it is in Later")
+		{
+			// The one read that gives its state and labels gives its milestone too, and nothing of #10 is read.
+			run.QueueCalls.Should().Equal(["gh api repos/o/r/issues/50"], run.Output);
+		}
 	}
 
 	[Theory]
@@ -1549,6 +1564,10 @@ public sealed partial class TriageWorkflowTests
 		"the label is refused",
 		new[] { LinkToTen, LinkToEleven, MilestoneFour, LabelWorkshop, Commented },
 		"`workshop` couldn't be added. Set before that: blocked by #10, #11, milestone v0.3.10.")]
+	[InlineData(
+		"the label is refused with a link and a milestone already there",
+		new[] { LinkToEleven, LabelWorkshop, Commented },
+		"`workshop` couldn't be added. Set before that: blocked by #11.")]
 	public async Task Workflow_QueueStepWhenAWriteFailsOrDoesNotReadBack_LeavesWorkshopOffAndSaysWhy(
 		string scene,
 		string[] writes,
@@ -1574,6 +1593,9 @@ public sealed partial class TriageWorkflowTests
 			"the milestone doesn't read back" => clean with { Settings = "ignore=milestone" },
 			"the milestone can't be read back" => clean with { Settings = "fail='read 50@written'" },
 			"the label is refused" => clean with { Settings = "fail=label" },
+			// The link to #10 and the milestone v0.3.9 were there before this run, so the note names neither as set.
+			"the label is refused with a link and a milestone already there" => (clean with { Settings = "fail=label" })
+				.With(50, issue => issue with { BlockedBy = [10], Milestone = "v0.3.9" }),
 			// #11 came after the link that was lost, and is still named as set.
 			"the first link doesn't read back" => clean with { Settings = "ignore='link 10'" },
 			// The read-back holds #7011, which isn't #11, whose id is 7011.
@@ -1649,6 +1671,7 @@ public sealed partial class TriageWorkflowTests
 		run.Failed.Should().Be("queue", run.Output);
 		Written(run).Should().BeEmpty(run.Output);
 		run.Comment.Should().BeNull(run.Output);
+		run.QueueCalls.Should().BeEmpty(run.Output);
 	}
 
 	[Theory]
@@ -1666,6 +1689,7 @@ public sealed partial class TriageWorkflowTests
 		run.Failed.Should().Be("queue", run.Output);
 		Written(run).Should().BeEmpty(run.Output);
 		run.Comment.Should().BeNull(run.Output);
+		run.QueueCalls.Should().BeEmpty(run.Output);
 	}
 
 	[Theory]
@@ -1707,6 +1731,9 @@ public sealed partial class TriageWorkflowTests
 		"v0.3.9")]
 	[InlineData("no version open", new string[0], "none, since no version milestone is open")]
 	[InlineData("a milestone already set", new string[0], "kept as it was")]
+	[InlineData("a milestone titled later", new string[0], "kept as it was")]
+	[InlineData("a milestone titled Later on", new string[0], "kept as it was")]
+	[InlineData("a milestone titled Not Later", new string[0], "kept as it was")]
 	public async Task Workflow_QueueStep_SetsTheMilestoneTheRuleChoosesOrKeepsTheOneSet(
 		string scene,
 		string[] writes,
@@ -1807,6 +1834,13 @@ public sealed partial class TriageWorkflowTests
 			"no version open" => Unplaced(new() { Milestones = [new Stone(1, "Later"), new Stone(5, "Backlog")] }),
 			// The rule would give v0.3.9.
 			"a milestone already set" => new World().With(50, issue => issue with { Milestone = "v0.3.10" }),
+			// Only the title Later, whole and in that case, is the milestone a person puts an issue aside in.
+			"a milestone titled later" => new World { Milestones = [.. World.OpenAndClosed, new Stone(5, "later")] }
+				.With(50, issue => issue with { Milestone = "later" }),
+			"a milestone titled Later on" => new World { Milestones = [.. World.OpenAndClosed, new Stone(5, "Later on")] }
+				.With(50, issue => issue with { Milestone = "Later on" }),
+			"a milestone titled Not Later" => new World { Milestones = [.. World.OpenAndClosed, new Stone(5, "Not Later")] }
+				.With(50, issue => issue with { Milestone = "Not Later" }),
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
 		string blockers = writes.Contains(LinkToEleven) ? "#10, #11" : writes.Contains(LinkToTen) ? "#10" : "none";
@@ -1863,6 +1897,7 @@ public sealed partial class TriageWorkflowTests
 		run.Comment.Should().Be(
 			answer == "ends with line breaks" ? Proposal + "\n\n\n\n" : Proposal + "\n",
 			run.Output);
+		run.QueueCalls.Should().BeEmpty(run.Output);
 	}
 
 	// The note is part of the comment before the comment step looks for a secret, so one in the note is found too. The
@@ -1976,6 +2011,28 @@ public sealed partial class TriageWorkflowTests
 			.And.NotContain("They never add `workshop`");
 		text[item..next].Should().Contain(
 			"In the Workshop's own repository the triage workflow can add it too, while `TRIAGE_QUEUES` is `true`");
+		text[from..to].Should().Contain(
+			"The issue, read again, is open, isn't in the `Later` milestone, has the title and body the event gave "
+			+ "Claude, and has none of the labels in `labels.exclusive` in `factory/config.json`.");
+	}
+
+	[Fact]
+	public void Workflow_QueueStepComment_SaysTheIssueItselfIsNotInLater()
+	{
+		// Arrange
+		string[] lines = Lines(Workflow());
+		int step = Array.IndexOf(lines, "      - name: Queue a clean issue");
+		step.Should().BeGreaterThan(0, "the workflow should have the step");
+
+		// Act
+		string comment = Normalized(string.Join(' ', Enumerable.Reverse(lines[..step])
+			.TakeWhile(line => line.TrimStart().StartsWith('#', StringComparison.Ordinal))
+			.Reverse()
+			.Select(line => line.TrimStart().TrimStart('#'))));
+
+		// Assert
+		comment.Should().Contain(
+			"the issue is still open, not in the Later milestone, with the title and body the event gave Claude");
 	}
 
 	private static string Workflow()
@@ -2331,7 +2388,8 @@ public sealed partial class TriageWorkflowTests
 	// .../labels with one labels[]. It takes `gh issue comment 50 --repo o/r --body-file <file>`, keeping the file's
 	// text as `comment.md`, and `gh issue edit 50 --repo o/r --add-label <label>`. It appends every write attempted,
 	// taken or refused, to `writes`, one line each, before it judges it, and refuses any call it doesn't know, and any
-	// call after the 150th, so a walk that never ends does.
+	// call after the 150th, so a walk that never ends does. Before any of that it appends the call itself to `every`,
+	// as `gh` and its arguments on one line: a read, a write and a call it then refuses alike.
 	// Three settings make a call go wrong, each a list of calls separated by commas: `read <n>`, `links <n>` and
 	// `milestones` for the reads, `link <blocker's number>`, `milestone` and `label` for the writes. A call in `fail`
 	// fails with a 500; a write in `ignore` succeeds and changes nothing; and `cut=milestones` fails the milestones
@@ -2341,6 +2399,8 @@ public sealed partial class TriageWorkflowTests
 	// is then one page.
 	private const string QueueGh = """
 		state="$(dirname "$0")/state"
+		every="gh $*"
+		echo "${every//$'\n'/ }" >>"$state/every"
 		unknown() {
 			echo "gh stand-in: refused '$1'" >&2
 			exit 1
@@ -2618,13 +2678,16 @@ public sealed partial class TriageWorkflowTests
 	private sealed record Stone(int Number, string Title, string State = "open");
 
 	// Failed is the id of the step that exited non-zero, after which none ran, or null. Writes is every write the
-	// stand-in recorded, in order, and Comment the text of the comment it was handed, or null.
+	// stand-in recorded, in order, and Comment the text of the comment it was handed, or null. QueueCalls is every call
+	// to gh the queue step made, reads included, in order: the calls of the open-issues, comment and label steps
+	// aren't in it.
 	private sealed record QueueRun(
 		string? Failed,
 		string Output,
 		IReadOnlyList<string> Writes,
 		string? Comment,
-		string? OpenIssues);
+		string? OpenIssues,
+		IReadOnlyList<string> QueueCalls);
 
 	// Claude's answer with all five fields: clean unless an argument says otherwise.
 	private static string Answer(
@@ -2714,7 +2777,8 @@ public sealed partial class TriageWorkflowTests
 	// queue, comment, and label when the comment step wrote decision=needs-triage, which is that step's `if`. It stops
 	// at the first that exits non-zero. Each step gets the variables its own env block names and no other, with the
 	// runner's (GITHUB_OUTPUT, RUNNER_TEMP, GITHUB_EVENT_PATH), so a step that doesn't ask for the switch doesn't get
-	// it. Bodies are written to files here too, never passed.
+	// it. Bodies are written to files here too, never passed. The calls the stand-in recorded while the queue step ran
+	// are handed back apart from the other steps'.
 	private static async Task<QueueRun> RunQueueAsync(World world)
 	{
 		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -2804,6 +2868,8 @@ public sealed partial class TriageWorkflowTests
 			StringBuilder output = new();
 			string? failed = null;
 			bool needsTriage = false;
+			string every = Path.Combine(state, "every");
+			string[] queueCalls = [];
 			foreach (string id in (string[])["open-issues", "queue", "comment", "label"])
 			{
 				if (id == "label" && !needsTriage)
@@ -2855,6 +2921,7 @@ public sealed partial class TriageWorkflowTests
 				start.Environment["GITHUB_EVENT_PATH"] = eventPath;
 				start.Environment["RUNNER_TEMP"] = temp;
 
+				int before = File.Exists(every) ? (await File.ReadAllLinesAsync(every, cancellationToken)).Length : 0;
 				using Process process = Process.Start(start) ?? throw new InvalidOperationException("bash didn't start.");
 				Task<string> stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
 				Task<string> stderr = process.StandardError.ReadToEndAsync(cancellationToken);
@@ -2872,6 +2939,12 @@ public sealed partial class TriageWorkflowTests
 				}
 
 				output.Append(CultureInfo.InvariantCulture, $"[{id}] exit {process.ExitCode}\n{await stdout}{await stderr}");
+				if (id == "queue")
+				{
+					string[] calls = File.Exists(every) ? await File.ReadAllLinesAsync(every, cancellationToken) : [];
+					queueCalls = calls[before..];
+				}
+
 				if (process.ExitCode != 0)
 				{
 					failed = id;
@@ -2899,7 +2972,8 @@ public sealed partial class TriageWorkflowTests
 				output.ToString(),
 				File.Exists(written) ? await File.ReadAllLinesAsync(written, cancellationToken) : [],
 				File.Exists(comment) ? await File.ReadAllTextAsync(comment, cancellationToken) : null,
-				File.Exists(list) ? await File.ReadAllTextAsync(list, cancellationToken) : null);
+				File.Exists(list) ? await File.ReadAllTextAsync(list, cancellationToken) : null,
+				queueCalls);
 		}
 		finally
 		{
