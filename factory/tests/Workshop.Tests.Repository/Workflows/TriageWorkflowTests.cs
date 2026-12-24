@@ -1191,6 +1191,16 @@ public sealed partial class TriageWorkflowTests
 		"v0.3.9")]
 	[InlineData("a null body", new[] { MilestoneThree, LabelWorkshop, Commented }, "none", "v0.3.9")]
 	[InlineData("a large body", new[] { MilestoneThree, LabelWorkshop, Commented }, "none", "v0.3.9")]
+	[InlineData(
+		"another repository's #10 is linked",
+		new[] { LinkToTen, MilestoneThree, LabelWorkshop, Commented },
+		"#10",
+		"v0.3.9")]
+	[InlineData(
+		"blockers of one and two digits",
+		new[] { LinkToNine, LinkToTen, MilestoneThree, LabelWorkshop, Commented },
+		"#9, #10",
+		"v0.3.9")]
 	public async Task Workflow_QueueStepWithACleanIssue_WritesOnlyTheMissingLinks(
 		string scene,
 		string[] writes,
@@ -1217,6 +1227,11 @@ public sealed partial class TriageWorkflowTests
 			// Linux starts no command with one argument of 131,072 bytes or more.
 			"a large body" => new World { EventBody = new('a', 140_000) }
 				.With(50, issue => issue with { Body = new('a', 140_000) }),
+			// The link #50 has is to no/r#10, which isn't the #10 it waits for: a link is its issue's id, not its number.
+			"another repository's #10 is linked" => new World { Answer = Answer("[10]") }
+				.With(50, issue => issue with { BlockedByOthers = [10] }),
+			// As text, 10 comes before 9.
+			"blockers of one and two digits" => new() { Answer = Answer("[10, 9]") },
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
 
@@ -1245,6 +1260,7 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("the config has no exclusive labels", "the exclusive labels couldn't be read")]
 	[InlineData("the issue can't be read", "the issue couldn't be read again")]
 	[InlineData("the issue reads as no issue", "the issue couldn't be read again")]
+	[InlineData("the issue reads as another repository's", "the issue couldn't be read again")]
 	[InlineData("the issue is closed", "the issue is no longer open")]
 	[InlineData("its title changed", "its title or body changed after triage read it")]
 	[InlineData("its body changed", "its title or body changed after triage read it")]
@@ -1259,6 +1275,7 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("a blocker by a reader", "#12 isn't in the list of open issues triage read")]
 	[InlineData("a blocker that can't be read", "#10 couldn't be read")]
 	[InlineData("a blocker whose id is no whole number", "#10 couldn't be read")]
+	[InlineData("a blocker that reads as another repository's", "#10 couldn't be read")]
 	[InlineData("a blocker closed since", "#11 is no longer open")]
 	[InlineData("a blocker on hold", "#11 has the label `on-hold`")]
 	[InlineData("a blocker in Later", "#10 is in the `Later` milestone")]
@@ -1266,6 +1283,7 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("a blocker that waits for it through another", "#10 already waits for this issue")]
 	[InlineData("a blocker whose link to it is on the second page", "#10 already waits for this issue")]
 	[InlineData("a blocker whose links can't be read", "what #10 waits for couldn't be read")]
+	[InlineData("a blocker that waits for another repository's #50", "what #10 waits for couldn't be read")]
 	public async Task Workflow_QueueStepWhenTheIssueIsNotClean_QueuesNothingAndSaysWhy(string scene, string reason)
 	{
 		// Arrange
@@ -1280,6 +1298,11 @@ public sealed partial class TriageWorkflowTests
 			"the issue can't be read" => new() { Settings = "fail='read 50'" },
 			// gh succeeds, and what it answers has none of an issue's fields.
 			"the issue reads as no issue" => new() { Settings = "garble='read 50'\ngarbled='{}'" },
+			// What a moved issue's old path answers: the issue where it is now.
+			"the issue reads as another repository's" => new()
+			{
+				Settings = $"garble='read 50'\ngarbled='.repository_url = \"{OtherRepository}\"'",
+			},
 			"the issue is closed" => new World().With(50, issue => issue with { State = "closed" }),
 			"its title changed" => new() { EventTitle = "The issue as triage read it" },
 			"its body changed" => new() { EventBody = "It changes `b.cs`." },
@@ -1301,6 +1324,11 @@ public sealed partial class TriageWorkflowTests
 				Answer = Answer("[10]"),
 				Settings = "garble='read 10'\ngarbled='.id = 1.5'",
 			},
+			"a blocker that reads as another repository's" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = $"garble='read 10'\ngarbled='.repository_url = \"{OtherRepository}\"'",
+			},
 			"a blocker closed since" => new World { Answer = Answer("[10, 11]") }
 				.With(11, issue => issue with { State = "closed" }),
 			"a blocker on hold" => new World { Answer = Answer("[10, 11]") }
@@ -1316,6 +1344,9 @@ public sealed partial class TriageWorkflowTests
 			"a blocker whose link to it is on the second page" => new World { Answer = Answer("[10]") }
 				.With(10, issue => issue with { BlockedBy = [8, 9, 50] }),
 			"a blocker whose links can't be read" => new() { Answer = Answer("[10]"), Settings = "fail='links 10'" },
+			// no/r#50 isn't the new issue, and what it waits for is another repository's to answer.
+			"a blocker that waits for another repository's #50" => new World { Answer = Answer("[10]") }
+				.With(10, issue => issue with { BlockedByOthers = [50] }),
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
 
@@ -1341,6 +1372,10 @@ public sealed partial class TriageWorkflowTests
 		"its links couldn't be read back. Set before that: blocked by #10, #11.")]
 	[InlineData(
 		"a link doesn't read back",
+		new[] { LinkToTen, LinkToEleven, Commented },
+		"the link to #11 didn't read back. Set before that: blocked by #10.")]
+	[InlineData(
+		"a link doesn't read back beside another repository's #11",
 		new[] { LinkToTen, LinkToEleven, Commented },
 		"the link to #11 didn't read back. Set before that: blocked by #10.")]
 	[InlineData(
@@ -1377,6 +1412,9 @@ public sealed partial class TriageWorkflowTests
 			"the second link is refused" => clean with { Settings = "fail='link 11'" },
 			"the links can't be read back" => clean with { Settings = "fail='links 50@written'" },
 			"a link doesn't read back" => clean with { Settings = "ignore='link 11'" },
+			// The read-back holds a #11, no/r's, and not the one that was posted.
+			"a link doesn't read back beside another repository's #11" => (clean with { Settings = "ignore='link 11'" })
+				.With(50, issue => issue with { BlockedByOthers = [11] }),
 			// The first page holds v0.3.9, which a step that passed over the failure would set.
 			"the milestones stop after a page" => (clean with { Settings = "cut=milestones" })
 				.With(10, issue => issue with { Milestone = null })
@@ -1468,7 +1506,17 @@ public sealed partial class TriageWorkflowTests
 	[Theory]
 	[InlineData("two blockers and v0.3.2 open", new[] { LinkToTen, LinkToEleven, MilestoneFour }, "v0.3.10")]
 	[InlineData("blockers without a milestone", new[] { LinkToTen, LinkToEleven, MilestoneThree }, "v0.3.9")]
+	[InlineData(
+		"blockers apart in the minor",
+		new[] { LinkToTen, LinkToEleven, "PATCH repos/o/r/issues/50 -F milestone=8" },
+		"v0.10.1")]
+	[InlineData(
+		"blockers apart in the major",
+		new[] { LinkToTen, LinkToEleven, "PATCH repos/o/r/issues/50 -F milestone=9" },
+		"v1.0.0")]
 	[InlineData("no blockers", new[] { MilestoneThree }, "v0.3.9")]
+	[InlineData("the lowest apart in the minor", new[] { MilestoneThree }, "v0.3.9")]
+	[InlineData("the lowest apart in the major", new[] { MilestoneThree }, "v0.3.9")]
 	[InlineData("a blocker in a closed milestone", new[] { LinkToTen, MilestoneThree }, "v0.3.9")]
 	[InlineData("a blocker in a milestone with no version", new[] { LinkToTen, MilestoneThree }, "v0.3.9")]
 	[InlineData("the lowest version on the second page", new[] { MilestoneThree }, "v0.3.9")]
@@ -1483,12 +1531,34 @@ public sealed partial class TriageWorkflowTests
 		// Arrange
 		World world = scene switch
 		{
-			// As text, v0.3.9 comes after v0.3.10 and v0.3.2 before neither.
+			// As text, v0.3.9 comes after v0.3.10 and v0.3.2 before neither. The later of the blockers' two is listed
+			// first, so the last one listed isn't it.
 			"two blockers and v0.3.2 open" => new()
 			{
 				Answer = Answer("[10, 11]"),
-				Milestones = [.. World.OpenAndClosed, new Stone(6, "v0.3.2")],
+				Milestones =
+				[
+					new Stone(1, "Later"),
+					new Stone(4, "v0.3.10"),
+					new Stone(3, "v0.3.9"),
+					new Stone(2, "v0.3.1", "closed"),
+					new Stone(6, "v0.3.2"),
+				],
 			},
+			// #11 is in v0.3.10, whose patch is the higher one: only the minor makes v0.10.1 the later.
+			"blockers apart in the minor" => new World
+			{
+				Answer = Answer("[10, 11]"),
+				Milestones = [new Stone(1, "Later"), new Stone(8, "v0.10.1"), new Stone(4, "v0.3.10"), new Stone(3, "v0.3.9")],
+			}
+				.With(10, issue => issue with { Milestone = "v0.10.1" }),
+			// Only the major makes v1.0.0 the later: its minor and its patch are the lower ones.
+			"blockers apart in the major" => new World
+			{
+				Answer = Answer("[10, 11]"),
+				Milestones = [new Stone(1, "Later"), new Stone(9, "v1.0.0"), new Stone(4, "v0.3.10"), new Stone(3, "v0.3.9")],
+			}
+				.With(10, issue => issue with { Milestone = "v1.0.0" }),
 			"blockers without a milestone" => new World
 			{
 				Answer = Answer("[10, 11]"),
@@ -1497,6 +1567,16 @@ public sealed partial class TriageWorkflowTests
 				.With(10, issue => issue with { Milestone = null })
 				.With(11, issue => issue with { Milestone = null }),
 			"no blockers" => new(),
+			// v0.4.1 has the lowest patch and v1.0.0 the lowest minor and patch, and the lowest version is neither the
+			// first nor the last one listed.
+			"the lowest apart in the minor" => new()
+			{
+				Milestones = [new Stone(8, "v0.4.1"), new Stone(3, "v0.3.9"), new Stone(4, "v0.3.10")],
+			},
+			"the lowest apart in the major" => new()
+			{
+				Milestones = [new Stone(9, "v1.0.0"), new Stone(3, "v0.3.9"), new Stone(4, "v0.3.10")],
+			},
 			"a blocker in a closed milestone" => new World { Answer = Answer("[10]") }
 				.With(10, issue => issue with { Milestone = "v0.3.1" }),
 			"a blocker in a milestone with no version" => new World
@@ -1978,8 +2058,14 @@ public sealed partial class TriageWorkflowTests
 	// The body of the new issue, #50, as the event gave it to Claude and as GitHub answers it.
 	private const string NewBody = "It changes `a.md`.";
 
+	// The other repository whose issues a link can name, as an issue's repository_url gives it. Its name ends as o/r's
+	// does, so only the whole of `/repos/o/r` tells the two apart.
+	private const string OtherRepository = "https://api.github.com/repos/no/r";
+
 	// The writes QueueGh records, as it records them. An issue's id is 7000 more than its number, and the milestones
 	// v0.3.9 and v0.3.10 are numbers 3 and 4.
+	private const string LinkToNine = "POST repos/o/r/issues/50/dependencies/blocked_by -F issue_id=7009";
+
 	private const string LinkToTen = "POST repos/o/r/issues/50/dependencies/blocked_by -F issue_id=7010";
 
 	private const string LinkToEleven = "POST repos/o/r/issues/50/dependencies/blocked_by -F issue_id=7011";
@@ -2001,8 +2087,10 @@ public sealed partial class TriageWorkflowTests
 	// A stand-in gh for the queue step and the steps around it, which keeps what it's told: a write changes what a
 	// later read answers. It goes before ListingGh in one script, and leaves the collaborators and `issue list` calls
 	// to it. Its state is the folder `state` beside it: `issues/<n>.json`, an issue as GitHub's REST API answers it,
-	// with an id that isn't its number; `links/<n>`, the numbers of the issues #n is blocked by, one a line; and
-	// `milestones.json`. Bodies stay in those files: no argument and no variable ever holds one.
+	// with an id that isn't its number; `other/<n>.json`, an issue of the repository no/r, which can share a number
+	// with one of o/r's and never its id; `links/<n>`, the issues #n is blocked by, one a line, `<number>` for one of
+	// o/r's and `other/<number>` for one of no/r's; and `milestones.json`. Bodies stay in those files: no argument and
+	// no variable ever holds one.
 	// It answers a read of one issue, of an issue's blocked_by links and of the open milestones, the last two a page
 	// of two at a time: every page with --paginate, and only the first without. Like gh, it runs the --jq filter on
 	// each page and fails when the filter does. It takes three writes: a link, POST .../dependencies/blocked_by with
@@ -2156,7 +2244,11 @@ public sealed partial class TriageWorkflowTests
 				if named "${fail:-}" "links $one"; then failed; fi
 				files=()
 				while IFS= read -r number; do
-					if [[ -n "$number" ]]; then files+=("$state/issues/$number.json"); fi
+					if [[ "$number" == other/* ]]; then
+						files+=("$state/$number.json")
+					elif [[ -n "$number" ]]; then
+						files+=("$state/issues/$number.json")
+					fi
 				done <"$state/links/$one"
 				if ((${#files[@]} > 0)); then
 					jq -s . "${files[@]}" >"$state/answer.json"
@@ -2250,11 +2342,15 @@ public sealed partial class TriageWorkflowTests
 			new(1) { Listed = false },
 		];
 
+		// The open issues of no/r that a link can name: each shares its number with one of the above.
+		public IReadOnlyList<Rest> Others { get; init; } = [new(10), new(11), new(50)];
+
 		public World With(int number, Func<Rest, Rest> change) =>
 			this with { Issues = [.. Issues.Select(issue => issue.Number == number ? change(issue) : issue)] };
 	}
 
-	// An issue as GitHub holds it: its milestone by title, and the numbers of the issues it's blocked by.
+	// An issue as GitHub holds it: its milestone by title, and the numbers of the issues it's blocked by, the ones of
+	// its own repository and the ones of no/r.
 	private sealed record Rest(int Number, string Login = "owner")
 	{
 		public string State { get; init; } = "open";
@@ -2268,6 +2364,8 @@ public sealed partial class TriageWorkflowTests
 		public IReadOnlyList<string> Labels { get; init; } = [];
 
 		public IReadOnlyList<int> BlockedBy { get; init; } = [];
+
+		public IReadOnlyList<int> BlockedByOthers { get; init; } = [];
 
 		public bool Listed { get; init; } = true;
 	}
@@ -2315,15 +2413,16 @@ public sealed partial class TriageWorkflowTests
 			.Where(line => line.Trim().Length > 0)
 			.Select(line => line.Trim().Split(':')[0])];
 
-	private static JsonObject RestJson(Rest issue, World world)
+	private static JsonObject RestJson(Rest issue, World world, bool other = false)
 	{
 		Stone? stone = issue.Milestone is null
 			? null
 			: world.Milestones.Single(milestone => milestone.Title == issue.Milestone);
 		return new JsonObject
 		{
-			["id"] = 7000 + issue.Number,
+			["id"] = (other ? 9000 : 7000) + issue.Number,
 			["number"] = issue.Number,
+			["repository_url"] = other ? OtherRepository : "https://api.github.com/repos/o/r",
 			["state"] = issue.State,
 			["title"] = issue.Title,
 			["body"] = issue.Body,
@@ -2382,6 +2481,7 @@ public sealed partial class TriageWorkflowTests
 			Directory.CreateDirectory(Path.Combine(checkout, "factory"));
 			Directory.CreateDirectory(Path.Combine(state, "issues"));
 			Directory.CreateDirectory(Path.Combine(state, "links"));
+			Directory.CreateDirectory(Path.Combine(state, "other"));
 			Directory.CreateDirectory(temp);
 			await File.WriteAllTextAsync(Path.Combine(checkout, "a.md"), "# File\n", cancellationToken);
 			if (world.Config is not null)
@@ -2400,7 +2500,18 @@ public sealed partial class TriageWorkflowTests
 					cancellationToken);
 				await File.WriteAllLinesAsync(
 					Path.Combine(state, "links", $"{issue.Number}"),
-					issue.BlockedBy.Select(number => $"{number}"),
+					[
+						.. issue.BlockedByOthers.Select(number => $"other/{number}"),
+						.. issue.BlockedBy.Select(number => $"{number}"),
+					],
+					cancellationToken);
+			}
+
+			foreach (Rest issue in world.Others)
+			{
+				await File.WriteAllTextAsync(
+					Path.Combine(state, "other", $"{issue.Number}.json"),
+					RestJson(issue, world, other: true).ToJsonString(),
 					cancellationToken);
 			}
 
