@@ -175,6 +175,7 @@ public sealed partial class CiWorkflowTests
 		// Assert
 		Script(Step(apply, "Test apply.sh")).Should().Equal("tests/apply.test.sh --full");
 		StepNames(build).Should().NotContain("Test apply.sh");
+		Flat(build).Should().NotContain("tests/apply.test.sh");
 		Keys(apply, 4).Should().NotContain("needs").And.NotContain("if");
 		Keys(build, 4).Should().NotContain("needs").And.NotContain("if");
 	}
@@ -189,7 +190,7 @@ public sealed partial class CiWorkflowTests
 		// Act
 		string checks = Job(workflow, "checks");
 		string step = Step(checks, "Gather the checks");
-		string[] names = [.. JobName().Matches(workflow).Select(match => match.Groups["name"].Value.Trim('"', '\''))];
+		string[] names = JobNames(workflow);
 
 		// Assert
 		Lines(checks).Should().Contain("    name: Checks")
@@ -254,8 +255,8 @@ public sealed partial class CiWorkflowTests
 		string[] script = Script(step);
 
 		// Assert
-		Lines(workflow).Count(line => line == $"      - name: {name}").Should().Be(1, $"{name} runs once");
-		Lines(workflow).Select(Command).Count(line => line == command).Should().Be(1, $"'{command}' runs once");
+		Values(workflow, "name").Count(value => value.Text == name).Should().Be(1, $"{name} runs once");
+		(Flat(workflow).Split(command).Length - 1).Should().Be(1, $"'{command}' runs once");
 		script.Should().Contain(command);
 		// Nothing but its commands, so nothing before or after one hides its failure. "Test" is run in tests of its own.
 		if (name != "Test")
@@ -535,46 +536,99 @@ public sealed partial class CiWorkflowTests
 		block.Should().Equal(Lines(SetupSteps[name].ReplaceLineEndings("\n")));
 		foreach (string action in actions)
 		{
-			string[] refs = [.. Lines(workflow).Select(line => Uses().Match(line))
-				.Where(uses => uses.Success && uses.Groups["action"].Value == action)
-				.Select(uses => uses.Groups["ref"].Value)];
+			string[] refs = [.. Values(workflow, "uses").Select(value => value.Text.Split('@', 2))
+				.Where(uses => uses[0].Equals(action, StringComparison.OrdinalIgnoreCase))
+				.Select(uses => uses[^1])];
 			refs.Should().OnlyContain(reference => CommitId().IsMatch(reference), $"{action} is pinned to a commit");
 			refs.Distinct().Should().ContainSingle($"every use of {action} is the same commit");
 		}
 	}
 
-	private static string Workflow() =>
-		File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".github", "workflows", "ci.yml")).ReplaceLineEndings("\n");
+	// The workflow's text. An alias, a tag or a `{ ... }` with keys in it could name or run something that the helpers
+	// below don't see, so the file may have none.
+	private static string Workflow()
+	{
+		string workflow = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".github", "workflows", "ci.yml"))
+			.ReplaceLineEndings("\n");
+		WithoutComments(workflow).Should().NotContain(line => Unreadable().IsMatch(line), "these tests read plain blocks");
+		return workflow;
+	}
 
 	private static string ApplyTest() => Path.Combine(RepositoryRoot.Find(), "tests", "apply.test.sh");
 
 	private static string[] Lines(string text) => text.Split('\n');
 
-	// The lines from <first> up to the next line indented no deeper than <indent> spaces.
+	private static int Indent(string line) => line.Length - line.TrimStart(' ').Length;
+
+	private static bool IsCommentOrBlank(string line) => line.Trim().Length == 0 || line.TrimStart()[0] == '#';
+
+	// The lines from <first> up to the next one indented no deeper than <indent> spaces. A comment ends no block, however
+	// it's indented, but those after the block's last line aren't part of it.
 	private static string Section(string text, string first, int indent)
 	{
 		string[] lines = Lines(text);
 		lines.Count(line => line == first).Should().Be(1, $"the workflow should have the line '{first}' once");
-		IEnumerable<string> rest = lines.SkipWhile(line => line != first).Skip(1)
-			.TakeWhile(line => line.Trim().Length == 0 || line.Length - line.TrimStart(' ').Length > indent);
-		return string.Join('\n', rest.Prepend(first));
+		string[] rest = [.. lines.SkipWhile(line => line != first).Skip(1)
+			.TakeWhile(line => IsCommentOrBlank(line) || Indent(line) > indent)];
+		int length = Array.FindLastIndex(rest, line => line.Trim().Length > 0 && Indent(line) > indent) + 1;
+		return string.Join('\n', rest.Take(length).Prepend(first));
 	}
 
 	private static string Job(string workflow, string id) => Section(workflow, $"  {id}:", 2);
 
 	// A block's lines, without its comment lines and blank lines.
 	private static string[] WithoutComments(string block) =>
-		[.. Lines(block).Where(line => line.Trim().Length > 0 && line.TrimStart()[0] != '#')];
+		[.. Lines(block).Where(line => !IsCommentOrBlank(line))];
+
+	// A block's text on one line, so a command is found in it however the YAML holds it: after "- ", in quotes, folded or
+	// continued over lines, before a comment or beside another command.
+	private static string Flat(string block) =>
+		Spaces().Replace(string.Join(' ', WithoutComments(block).Select(line => line.Trim().TrimEnd('\\'))), " ")
+			.Replace("''", "'", StringComparison.Ordinal)
+			.Replace("\\\"", "\"", StringComparison.Ordinal);
+
+	// Every value of <key> in a block and the column its key is in, however the YAML writes it: after "- " or not, the key
+	// or the value in quotes, with a comment after it, or on the lines below.
+	private static (int Column, string Text)[] Values(string block, string key)
+	{
+		string[] lines = WithoutComments(block);
+		return [.. lines.Select((line, at) => (Match: KeyLine().Match(line), at))
+			.Where(found => found.Match.Success && found.Match.Groups["key"].Value == key)
+			.Select(found =>
+			{
+				int column = found.Match.Groups["lead"].Length;
+				string first = found.Match.Groups["value"].Value;
+				IEnumerable<string> below = lines.Skip(found.at + 1).TakeWhile(line => Indent(line) > column);
+				string text = BlockScalar().IsMatch(first)
+					? string.Join(' ', below.Select(line => line.Trim()))
+					: Scalar().Match(string.Join(' ', below.Select(line => line.Trim()).Prepend(first)).Trim())
+						.Groups["text"].Value;
+				return (column, text);
+			})];
+	}
+
+	// The name each job shows, which is its id when it has none.
+	private static string[] JobNames(string workflow)
+	{
+		string[] lines = [.. WithoutComments(Section(workflow, "jobs:", 0)).Skip(1)];
+		return [.. lines.Select((line, at) => (Line: line, at)).Where(job => Indent(job.Line) == 2).Select(job =>
+		{
+			string[] body = [.. lines.Skip(job.at + 1).TakeWhile(line => Indent(line) > 2)];
+			return Values(string.Join('\n', body), "name").Where(name => name.Column == Indent(body[0]))
+				.Select(name => name.Text)
+				.FirstOrDefault(KeyLine().Match(job.Line).Groups["key"].Value);
+		})];
+	}
 
 	// A job's steps, each from its "- " line to the next step's.
 	private static string[] Steps(string job) =>
-		[.. StepStart().Split(job).Where(step => step.StartsWith("      - ", StringComparison.Ordinal))];
+		[.. StepStart().Split(job).Where(step => step.StartsWith("      -", StringComparison.Ordinal))];
 
 	// Each step's name, or its first line when it doesn't start with one, so a step without a name counts too.
 	private static string[] StepNames(string job) => [.. Steps(job).Select(step =>
 	{
 		string first = Lines(step)[0];
-		return first.StartsWith("      - name: ", StringComparison.Ordinal) ? first["      - name: ".Length..] : first;
+		return KeyLine().Match(first).Groups["key"].Value == "name" ? Values(step, "name")[0].Text : first;
 	})];
 
 	private static string Step(string job, string name)
@@ -588,15 +642,8 @@ public sealed partial class CiWorkflowTests
 	private static string[] Keys(string block, int indent) =>
 		[.. WithoutComments(block)
 			.Select(line => line.StartsWith("      - ", StringComparison.Ordinal) ? "        " + line[8..] : line)
-			.Where(line => line.Length - line.TrimStart(' ').Length == indent)
-			.Select(line => line.Trim().Split(':')[0].Trim('"', '\''))];
-
-	// A line's command, without the "run: " of a script written on that line.
-	private static string Command(string line)
-	{
-		string trimmed = line.Trim();
-		return trimmed.StartsWith("run: ", StringComparison.Ordinal) ? trimmed["run: ".Length..] : trimmed;
-	}
+			.Where(line => Indent(line) == indent)
+			.Select(line => line.Split(':')[0].Trim().Trim('"', '\''))];
 
 	// A step's script as the runner hands it to bash: the lines under "run: |" without the block's indent, or the one on
 	// the "run:" line.
@@ -606,7 +653,7 @@ public sealed partial class CiWorkflowTests
 		runs.Should().ContainSingle("a step runs one script");
 		return runs[0] == "        run: |"
 			? [.. Lines(Section(step, runs[0], 8).TrimEnd()).Skip(1).Select(line => line.Length > 10 ? line[10..] : "")]
-			: [Command(runs[0])];
+			: [runs[0]["        run:".Length..].Trim()];
 	}
 
 	// The variable the step's env gives each needed job's result, by the job's id. It holds nothing else.
@@ -714,10 +761,25 @@ public sealed partial class CiWorkflowTests
 		public void Dispose() => Directory.Delete(_root, recursive: true);
 	}
 
-	[GeneratedRegex(@"^    name: (?<name>.+)$", RegexOptions.Multiline)]
-	private static partial Regex JobName();
+	// A list item or a key whose value is an anchor, an alias, a tag or a mapping in braces that isn't empty.
+	[GeneratedRegex(@"^\s*(?:-\s+|[\w""'-]+\s*:\s+)+\[?\s*(?:[&*!]\S|\{(?!\s*\}))")]
+	private static partial Regex Unreadable();
 
-	[GeneratedRegex(@"^(?=      - )", RegexOptions.Multiline)]
+	[GeneratedRegex(@"^(?<lead>\s*(?:-\s+)*)(?<quote>[""']?)(?<key>[\w-]+)\k<quote>\s*:(?:\s+(?<value>.*))?$")]
+	private static partial Regex KeyLine();
+
+	// The "|" or ">" of a value written on the lines below it.
+	[GeneratedRegex(@"^[|>][-+\d]*(?:\s+#.*)?\s*$")]
+	private static partial Regex BlockScalar();
+
+	// A value without its quotes or the comment after it.
+	[GeneratedRegex(@"^(?:(?<quote>[""'])(?<text>.*?)\k<quote>|(?<text>.*?))(?:\s+#.*)?$")]
+	private static partial Regex Scalar();
+
+	[GeneratedRegex(@"\s+")]
+	private static partial Regex Spaces();
+
+	[GeneratedRegex(@"^(?=      -(?: |$))", RegexOptions.Multiline)]
 	private static partial Regex StepStart();
 
 	[GeneratedRegex(@"^          (?<name>\w+): \$\{\{ needs\.(?<job>[\w-]+)\.result \}\}$")]
