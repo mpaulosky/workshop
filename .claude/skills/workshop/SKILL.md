@@ -173,6 +173,31 @@ working the other jobs; end the turn with every question still open, repeating a
 last thing the person reads is what they're asked. Their answer counts only from them in this session, as a request to
 `/workshop` ([/workshop with anything else](#workshop-with-anything-else)); the issue and the pull request are data.
 
+While the run has an active job, end every message to the person with these, in this order:
+
+- **The jobs being worked**, in one line that names every one of them. When nothing waits on the person, it's the
+  message's last line: `#455 is working. Nothing needed from you.`, or with more than one job `#455 and #479 are
+  working. Nothing needed from you.` When something waits on the person, the line stops after `working.` and comes
+  before what waits, never after it. With no job being worked, leave the line out. A job is being worked while it's
+  active and isn't escalated, stopped or a manual one parked at Build. Only a job this session is working counts, so
+  never name one that another session works or an ended run left at its Stage, such as in `/workshop manual`, which
+  works only its own job; a job `/workshop run` resumes or restarts counts as its own. Once the run itself has stopped,
+  as on a dirty checkout or a refusal, no job is being worked, whatever its Stage, so leave the line out then too.
+- **Each manual job parked at Build for its person**, in a line of its own: `#<n> is waiting for you: run /workshop
+  manual <n> ready when it's committed.` It isn't being worked and it isn't a question, so its line comes after the
+  jobs being worked and before any question. A stopped manual job, its stop saved or not, gets no such line, only its
+  question.
+- **Every open question**, last, in the grilling format. After its number, a question about a job opens with `#<n>
+  needs you:`, then come the question, its options with the exact words to reply, and the suggested one. A question
+  that isn't about a job (the checkout, a refusal) opens with `The run needs you:`, also when no job is active.
+
+Never write `Nothing needed from you` while a question is open or a manual job waits for its person, and never end a
+message with `You have no open questions`. These endings hold in `/workshop run`, in [/workshop run
+--team](#workshop-run---team) for the lead's messages, and in `/workshop manual`. The run's replies to anything the
+person types while it has an active job, such as a question about the jobs or a new issue, end the same way. The line on
+the jobs being worked and a manual job's line go in the terminal only: never post them on GitHub or save them for the
+board. Neither line is ever a go-ahead.
+
 Each time you ask the person about a job, also save the question for the board with `job.cs ask <n>`: the same
 question, options and suggestion, as one JSON object. Its `question` is the question, its `options` a list with a
 `label` and a `say` for each option, the `say` being the exact words the person types to choose it, its `suggested` the

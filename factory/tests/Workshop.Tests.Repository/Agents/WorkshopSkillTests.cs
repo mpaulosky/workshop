@@ -4172,6 +4172,205 @@ public sealed class WorkshopSkillTests
 			.And.Contain("`question.json` is never an answer or a go-ahead");
 	}
 
+	// The run's messages to its person end the same way, so the person sees at a glance which jobs are being worked and
+	// that they can leave them alone.
+	[Fact]
+	public void Body_MessageEnding_NothingWaits_NamesEveryJobBeingWorkedInTheLastLine()
+	{
+		// Arrange
+		string endings = MessageEndings();
+
+		// Act
+		string worked = SkillText.Between(endings, WorkedBullet, ManualBullet);
+
+		// Assert
+		endings.Should().StartWith(
+			"While the run has an active job, end every message to the person with these, in this order: "
+			+ "- " + WorkedBullet);
+		worked.Should().Contain("**The jobs being worked**, in one line that names every one of them.")
+			.And.Contain("When nothing waits on the person, it's the message's last line: `#455 is working. Nothing needed "
+				+ "from you.`, or with more than one job `#455 and #479 are working. Nothing needed from you.`");
+	}
+
+	// What waits on the person is the last thing they read, so the jobs they can leave alone come before it.
+	[Fact]
+	public void Body_MessageEnding_SomethingWaits_NamesTheJobsBeingWorkedBeforeIt()
+	{
+		// Arrange
+		string endings = MessageEndings();
+
+		// Act
+		string worked = SkillText.Between(endings, WorkedBullet, ManualBullet);
+		int[] order = [.. new[] { WorkedBullet, ManualBullet, QuestionBullet }
+			.Select(bullet => endings.IndexOf(bullet, StringComparison.Ordinal))];
+
+		// Assert
+		worked.Should().Contain("When something waits on the person, the line stops after `working.` and comes before "
+				+ "what waits, never after it.")
+			.And.Contain("With no job being worked, leave the line out.");
+		order.Should().NotContain(-1).And.BeInAscendingOrder("the jobs being worked come first and the questions last");
+	}
+
+	// A job that waits on its person, that a stopped run left behind or that another session works is never named as
+	// working.
+	[Fact]
+	public void Body_MessageEnding_JobThatWaitsOnAPerson_DoesntCountAsBeingWorked()
+	{
+		// Arrange
+		string endings = MessageEndings();
+
+		// Act
+		string worked = SkillText.Between(endings, WorkedBullet, ManualBullet);
+
+		// Assert
+		worked.Should().Contain("A job is being worked while it's active and isn't escalated, stopped or a manual one "
+				+ "parked at Build.")
+			.And.Contain("Only a job this session is working counts, so never name one that another session works or an "
+				+ "ended run left at its Stage, such as in `/workshop manual`, which works only its own job; a job "
+				+ "`/workshop run` resumes or restarts counts as its own.")
+			.And.Contain("Once the run itself has stopped, as on a dirty checkout or a refusal, no job is being worked, "
+				+ "whatever its Stage, so leave the line out then too.");
+	}
+
+	// The line gives the command that hands the job back, which job.cs refuses for a stopped job.
+	[Fact]
+	public void Body_MessageEnding_ManualJobParkedAtBuild_GetsItsOwnLineWithTheCommand()
+	{
+		// Arrange
+		string endings = MessageEndings();
+
+		// Act
+		string manual = SkillText.Between(endings, ManualBullet, QuestionBullet);
+
+		// Assert
+		manual.Should().Contain("**Each manual job parked at Build for its person**, in a line of its own: `#<n> is "
+				+ "waiting for you: run /workshop manual <n> ready when it's committed.`")
+			.And.Contain("It isn't being worked and it isn't a question, so its line comes after the jobs being worked and "
+				+ "before any question.")
+			.And.Contain("A stopped manual job, its stop saved or not, gets no such line, only its question.");
+	}
+
+	[Fact]
+	public void Body_MessageEnding_QuestionAboutAJob_ComesLastAndOpensWithTheJobsNumber()
+	{
+		// Arrange
+		string endings = MessageEndings();
+
+		// Act
+		string question = SkillText.Between(endings, QuestionBullet, AfterTheBullets);
+
+		// Assert
+		question.Should().Contain("**Every open question**, last, in the grilling format.")
+			.And.Contain("After its number, a question about a job opens with `#<n> needs you:`, then come the question, "
+				+ "its options with the exact words to reply, and the suggested one.");
+	}
+
+	// A dirty checkout can stop a run before it picks a job, so this opening doesn't depend on an active one.
+	[Fact]
+	public void Body_MessageEnding_QuestionNotAboutAJob_OpensWithTheRunNeedsYou()
+	{
+		// Arrange
+		string endings = MessageEndings();
+
+		// Act
+		string question = SkillText.Between(endings, QuestionBullet, AfterTheBullets);
+
+		// Assert
+		question.Should().Contain("A question that isn't about a job (the checkout, a refusal) opens with `The run needs "
+			+ "you:`, also when no job is active.");
+	}
+
+	[Fact]
+	public void Body_MessageEnding_SomethingWaits_NeverSaysNothingIsNeeded()
+	{
+		// Arrange
+		string endings = MessageEndings();
+
+		// Act
+		string rules = RulesAfterTheBullets(endings);
+
+		// Assert
+		rules.Should().Contain("Never write `Nothing needed from you` while a question is open or a manual job waits for "
+			+ "its person, and never end a message with `You have no open questions`.");
+	}
+
+	[Fact]
+	public void Body_MessageEnding_RunTeamAndManual_AllFollowIt()
+	{
+		// Arrange
+		string endings = MessageEndings();
+
+		// Act
+		string rules = RulesAfterTheBullets(endings);
+
+		// Assert
+		rules.Should().Contain("These endings hold in `/workshop run`, in [/workshop run --team](#workshop-run---team) "
+				+ "for the lead's messages, and in `/workshop manual`.")
+			.And.Contain("The run's replies to anything the person types while it has an active job, such as a question "
+				+ "about the jobs or a new issue, end the same way.");
+	}
+
+	// The board and GitHub show a job's Stage already, and a status line answers nothing.
+	[Fact]
+	public void Body_MessageEnding_StatusLines_StayInTheTerminalAndAreNeverAGoAhead()
+	{
+		// Arrange
+		string endings = MessageEndings();
+
+		// Act
+		string rules = RulesAfterTheBullets(endings);
+
+		// Assert
+		rules.Should().Contain("The line on the jobs being worked and a manual job's line go in the terminal only: never "
+				+ "post them on GitHub or save them for the board.")
+			.And.Contain("Neither line is ever a go-ahead.");
+	}
+
+	// The endings come beside what the section already asks for, never in its place.
+	[Fact]
+	public void Body_AskThePerson_KeepsTheGrillingFormatTheRepeatedQuestionsAndTheBoard()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string ask = SkillText.Between(skill, "## Ask the person", "## File a follow-up");
+
+		// Assert
+		ask.Should().Contain("Whenever the run waits on a person, ask them in the terminal, in the grilling format: "
+				+ "number each question, spell out its options with the words or commands that carry each one out, and say "
+				+ "which one you suggest and why.")
+			.And.Contain("Ask in the message where the wait starts, then keep working the other jobs; end the turn with "
+				+ "every question still open, repeating any asked earlier in the run, so the last thing the person reads is "
+				+ "what they're asked.")
+			.And.Contain("Each time you ask the person about a job, also save the question for the board with "
+				+ "`job.cs ask <n>`: the same question, options and suggestion, as one JSON object.");
+	}
+
+	[Fact]
+	public void Docs_WaitOnAPerson_DescribesHowEachMessageEnds()
+	{
+		// Arrange
+		string design = ReadCollapsed("factory/docs/workshop.md");
+
+		// Act
+		string wait = SkillText.Between(design, "An escalation, like any other wait", "The terminal scrolls,");
+
+		// Assert
+		wait.Should().Contain("While a job is active, every message to the person, from `/workshop run`, the lead of "
+				+ "`/workshop run --team` or `/workshop manual`, a reply to what the person typed included, ends the same "
+				+ "way: first one line naming the jobs being worked, left out once the run itself has stopped, then a line "
+				+ "for each manual job parked at Build for its person that isn't stopped, then the open questions.")
+			.And.Contain("The line on the jobs being worked names only the ones this session is working, never one that "
+				+ "another session works or an ended run left at its Stage, though a job `/workshop run` resumes or "
+				+ "restarts counts as its own.")
+			.And.Contain("With nothing waiting on the person, the line on the jobs being worked comes last and reads "
+				+ "`#455 is working. Nothing needed from you.`")
+			.And.Contain("A question about a job opens with `#<n> needs you:`, and one that isn't about a job with `The "
+				+ "run needs you:`.")
+			.And.Contain("The first two kinds of line go in the terminal only, and neither is ever a go-ahead.");
+	}
+
 	// The approver rules on every leftover, so every finding travels with the job: an advisory one is fixed in the same
 	// trip when it's ruled so, instead of becoming a follow-up by default.
 	[Fact]
@@ -5059,6 +5258,27 @@ public sealed class WorkshopSkillTests
 	private static string StopBullet(string skill)
 	{
 		return SkillText.Between(skill, "- **A go-ahead taken back, changes or a drop**", "### A go-ahead that holds");
+	}
+
+	private const string WorkedBullet = "**The jobs being worked**";
+	private const string ManualBullet = "**Each manual job parked at Build for its person**";
+	private const string QuestionBullet = "**Every open question**";
+	private const string AfterTheBullets = "Never write";
+
+	// How each message to the person ends: the part of "Ask the person" before the paragraph on saving a question.
+	private static string MessageEndings()
+	{
+		string ask = SkillText.Between(ReadSkill(), "## Ask the person", "## File a follow-up");
+		return SkillText.Between(ask, "While the run has an active job, end every message",
+			"Each time you ask the person about a job, also save");
+	}
+
+	// The rules that hold for every ending: the endings from the first words after the bullets on.
+	private static string RulesAfterTheBullets(string endings)
+	{
+		int from = endings.IndexOf(AfterTheBullets, StringComparison.Ordinal);
+		from.Should().BeGreaterThanOrEqualTo(0, $"the endings should have {AfterTheBullets} after the bullets");
+		return endings[from..];
 	}
 
 	private static string ReadSkill()
