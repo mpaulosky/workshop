@@ -4211,7 +4211,8 @@ public sealed class WorkshopSkillTests
 		order.Should().NotContain(-1).And.BeInAscendingOrder("the jobs being worked come first and the questions last");
 	}
 
-	// A job that waits on its person, or that a stopped run left behind, is never named as working.
+	// A job that waits on its person, that a stopped run left behind or that another session works is never named as
+	// working.
 	[Fact]
 	public void Body_MessageEnding_JobThatWaitsOnAPerson_DoesntCountAsBeingWorked()
 	{
@@ -4224,6 +4225,9 @@ public sealed class WorkshopSkillTests
 		// Assert
 		worked.Should().Contain("A job is being worked while it's active and isn't escalated, stopped or a manual one "
 				+ "parked at Build.")
+			.And.Contain("Only a job this session is working counts, so never name one that another session works or an "
+				+ "ended run left at its Stage, such as in `/workshop manual`, which works only its own job; a job "
+				+ "`/workshop run` resumes or restarts counts as its own.")
 			.And.Contain("Once the run itself has stopped, as on a dirty checkout or a refusal, no job is being worked, "
 				+ "whatever its Stage, so leave the line out then too.");
 	}
@@ -4357,6 +4361,9 @@ public sealed class WorkshopSkillTests
 				+ "`/workshop run --team` or `/workshop manual`, a reply to what the person typed included, ends the same "
 				+ "way: first one line naming the jobs being worked, left out once the run itself has stopped, then a line "
 				+ "for each manual job parked at Build for its person that isn't stopped, then the open questions.")
+			.And.Contain("The line on the jobs being worked names only the ones this session is working, never one that "
+				+ "another session works or an ended run left at its Stage, though a job `/workshop run` resumes or "
+				+ "restarts counts as its own.")
 			.And.Contain("With nothing waiting on the person, the line on the jobs being worked comes last and reads "
 				+ "`#455 is working. Nothing needed from you.`")
 			.And.Contain("A question about a job opens with `#<n> needs you:`, and one that isn't about a job with `The "
