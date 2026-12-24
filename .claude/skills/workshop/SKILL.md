@@ -179,8 +179,10 @@ While the run has an active job, end every message to the person with these, in 
   message's last line: `#455 is working. Nothing needed from you.`, or with more than one job `#455 and #479 are
   working. Nothing needed from you.` When something waits on the person, the line stops after `working.` and comes
   before what waits, never after it. With no job being worked, leave the line out. A job is being worked while it's
-  active and isn't escalated, stopped or a manual one parked at Build. Once the run itself has stopped, as on a dirty
-  checkout or a refusal, no job is being worked, whatever its Stage, so leave the line out then too.
+  active and isn't escalated, stopped or a manual one parked at Build. Only a job this session is working counts, so
+  never name one that another session works or an ended run left at its Stage, such as in `/workshop manual`, which
+  works only its own job; a job `/workshop run` resumes or restarts counts as its own. Once the run itself has stopped,
+  as on a dirty checkout or a refusal, no job is being worked, whatever its Stage, so leave the line out then too.
 - **Each manual job parked at Build for its person**, in a line of its own: `#<n> is waiting for you: run /workshop
   manual <n> ready when it's committed.` It isn't being worked and it isn't a question, so its line comes after the
   jobs being worked and before any question. A stopped manual job, its stop saved or not, gets no such line, only its

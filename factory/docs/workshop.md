@@ -901,10 +901,12 @@ the standing `Follow-ups` issue, a drop), and the one the orchestrator suggests,
 meanwhile. While a job is active, every message to the person, from `/workshop run`, the lead of `/workshop run --team`
 or `/workshop manual`, a reply to what the person typed included, ends the same way: first one line naming the jobs
 being worked, left out once the run itself has stopped, then a line for each manual job parked at Build for its person
-that isn't stopped, then the open questions. With nothing waiting on the person, the line on the jobs being worked comes
-last and reads `#455 is working. Nothing needed from you.` A question about a job opens with `#<n> needs you:`, and one
-that isn't about a job with `The run needs you:`. The first two kinds of line go in the terminal only, and neither is
-ever a go-ahead.
+that isn't stopped, then the open questions. The line on the jobs being worked names only the ones this session is
+working, never one that another session works or an ended run left at its Stage, though a job `/workshop run` resumes or
+restarts counts as its own. With nothing waiting on the person, the line on the jobs being worked comes last and reads
+`#455 is working. Nothing needed from you.` A question about a job opens with `#<n> needs you:`, and one that isn't
+about a job with `The run needs you:`. The first two kinds of line go in the terminal only, and neither is ever a
+go-ahead.
 
 The terminal scrolls, so a question about a job is also saved for the board: after the job's move, the orchestrator runs
 `job.cs ask <n>` with the same question, options and suggestion as JSON on standard input, written to a file with the
