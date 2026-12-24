@@ -1212,6 +1212,13 @@ public sealed partial class TriageWorkflowTests
 		new[] { MilestoneThree, LabelWorkshop, Commented },
 		"none",
 		"v0.3.9")]
+	[InlineData("its label is given as text", new[] { MilestoneThree, LabelWorkshop, Commented }, "none", "v0.3.9")]
+	[InlineData(
+		"a blocker's label is given as text",
+		new[] { LinkToTen, MilestoneThree, LabelWorkshop, Commented },
+		"#10",
+		"v0.3.9")]
+	[InlineData("it has no label", new[] { MilestoneThree, LabelWorkshop, Commented }, "none", "v0.3.9")]
 	public async Task Workflow_QueueStepWithACleanIssue_WritesOnlyTheMissingLinks(
 		string scene,
 		string[] writes,
@@ -1254,6 +1261,14 @@ public sealed partial class TriageWorkflowTests
 			"a body that reads back null" => new World { EventBody = "" }.With(50, issue => issue with { Body = null }),
 			// One blank line before the note, however many line breaks end Claude's comment.
 			"a comment that ends with line breaks" => new() { Answer = Answer(comment: Proposal + "\n\n\n") },
+			// A label's name can be told from a text as from an object, and neither `bug` nor `workshop` refuses.
+			"its label is given as text" => new() { Settings = "garble='read 50'\ngarbled='.labels = [\"bug\"]'" },
+			"a blocker's label is given as text" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='.labels = [\"workshop\"]'",
+			},
+			"it has no label" => new World().With(50, issue => issue with { Labels = [] }),
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
 
@@ -1344,6 +1359,16 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("a blocker whose milestone has no title", "#10 couldn't be read")]
 	[InlineData("a blocker whose milestone has a title that isn't text", "#10 couldn't be read")]
 	[InlineData("a blocker whose milestone isn't an object", "#10 couldn't be read")]
+	[InlineData("the issue reads without a milestone", "the issue couldn't be read again")]
+	[InlineData("a blocker that reads without a milestone", "#10 couldn't be read")]
+	[InlineData("the issue has a label without a name", "the issue couldn't be read again")]
+	[InlineData("the issue has a label whose name isn't text", "the issue couldn't be read again")]
+	[InlineData("the issue has a label that is null", "the issue couldn't be read again")]
+	[InlineData("a blocker with a label without a name", "#10 couldn't be read")]
+	[InlineData("a blocker with a label whose name isn't text", "#10 couldn't be read")]
+	[InlineData("a blocker with a label that is null", "#10 couldn't be read")]
+	[InlineData("it has manual-run given as text", "it has the label `manual-run`")]
+	[InlineData("a blocker on hold by a label given as text", "#10 has the label `on-hold`")]
 	public async Task Workflow_QueueStepWhenTheIssueIsNotClean_QueuesNothingAndSaysWhy(string scene, string reason)
 	{
 		// Arrange
@@ -1532,6 +1557,59 @@ public sealed partial class TriageWorkflowTests
 			{
 				Answer = Answer("[10]"),
 				Settings = "garble='read 10'\ngarbled='.milestone = \"Later\"'",
+			},
+			// The read succeeds without the field at all, which isn't the null an issue in no milestone answers.
+			"the issue reads without a milestone" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 50'\ngarbled='del(.milestone)'",
+			},
+			"a blocker that reads without a milestone" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='del(.milestone)'",
+			},
+			// One more entry beside the issue's own label, `bug` on #50 and `workshop` on #10, whose name can't be told:
+			// after the good one or before it, so neither the first entry nor the last is enough to look at.
+			"the issue has a label without a name" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 50'\ngarbled='.labels += [{\"color\": \"red\"}]'",
+			},
+			"the issue has a label whose name isn't text" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 50'\ngarbled='.labels = [{\"name\": 5}] + .labels'",
+			},
+			"the issue has a label that is null" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 50'\ngarbled='.labels += [null]'",
+			},
+			"a blocker with a label without a name" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='.labels += [{\"color\": \"red\"}]'",
+			},
+			"a blocker with a label whose name isn't text" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='.labels = [{\"name\": 5}] + .labels'",
+			},
+			"a blocker with a label that is null" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='.labels += [null]'",
+			},
+			// A label given as text counts by its name, as one given as an object does.
+			"it has manual-run given as text" => new()
+			{
+				Settings = "garble='read 50'\ngarbled='.labels = [\"bug\", \"manual-run\"]'",
+			},
+			"a blocker on hold by a label given as text" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='.labels = [\"workshop\", \"on-hold\"]'",
 			},
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
