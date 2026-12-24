@@ -293,9 +293,12 @@ promotes a follow-up to an issue of its own, with its milestone, when they decid
 2. A job at NeedsInfo: read every page of its issue's comments, with
    `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so an author's answer on a later page
    counts too. When any page can't be read, stop the run and tell the person, and never move the job by the comments
-   on the pages that came back. When a trusted one is newer than the job's move into NeedsInfo (`job.cs show <n>`),
-   `job.cs move <n> intake --note "author answered"`. A newer comment from anyone else doesn't resume it. A stopped
-   one isn't moved, whoever answered (step 1.1).
+   on the pages that came back. Then leave out the comments the Workshop posted itself, and only those, by the rule
+   step 7.1 has for them: each one `job.cs` posted for a start or a move, the one on the move into NeedsInfo included,
+   and each one posted from `comment.md`, intake's questions included. None of them is ever the author's answer,
+   however new it is and whoever's login it has: look for the answer only among the comments left. When a trusted one
+   is newer than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author answered"`.
+   A newer comment from anyone else doesn't resume it. A stopped one isn't moved, whoever answered (step 1.1).
 3. A job at Escalated waits on a person: skip it. It stays active, since its branch is still open.
 4. Fill up to `concurrency` active jobs: run `job.cs next`, which prints a new job's issue number, until it refuses with
    `Queue.Full` (that many jobs are active) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open
