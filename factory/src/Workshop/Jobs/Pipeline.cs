@@ -579,7 +579,8 @@ public sealed class Pipeline(
 	///   every move of a stopped job but one to Escalated or Rejected, and one a stop was saved under while it waited
 	///   on GitHub, resumed since or not. <c>Job.MovedMeanwhile</c> refuses every move but one to Escalated or
 	///   Rejected when another command moved the job meanwhile, with no stop: its Stage or its history differs from
-	///   the first read's, and the issue then keeps the label of the Stage the job is at now. <c>Job.Busy</c> (a <c>job.lock</c> that never frees),
+	///   the first read's, and the issue then keeps the label of the Stage the job is at now. <c>Job.Busy</c> (a
+	///   <c>job.lock</c> that never frees),
 	///   <c>Job.LockDenied</c> (one that can't be opened for lack of permission) and <c>JobFile.Unreadable</c> (a
 	///   <c>job.json</c> that can't be read again) refuse a move whose save can't be made. Each of the four, once the
 	///   issue's label has changed, puts the Stage's own label back, with a line in <see cref="CommentWarning" /> when
@@ -1034,7 +1035,8 @@ public sealed class Pipeline(
 	///   <c>Merge.GateNotPassed</c> (no <c>gate.json</c> that passed) and <c>Merge.HeadMoved</c> (one that passed at
 	///   another commit), both before GitHub is called; <c>Merge.HeadMoved</c> again for a pull request at another
 	///   commit, before its checks are read or a draft is marked ready; <c>Job.MovedMeanwhile</c> for a job another
-	///   command moved while the checks were read; <c>Merge.NoPullRequest</c>, <c>Merge.AmbiguousPullRequest</c>, <c>Merge.HeadNotCurrent</c>,
+	///   command moved while the checks were read; <c>Merge.NoPullRequest</c>, <c>Merge.AmbiguousPullRequest</c>,
+	///   <c>Merge.HeadNotCurrent</c>,
 	///   <c>Merge.NoChecks</c>, <c>Merge.ChecksPending</c>, <c>Merge.ChecksFailed</c> or GitHub's failure;
 	///   <c>Job.Stopped</c> for a job its person stopped, before the merge or while it read the checks, resumed since or
 	///   not; <c>Job.NoGoAhead</c> for one stopped earlier with no go-ahead since; and <c>JobFile.Unreadable</c> for a

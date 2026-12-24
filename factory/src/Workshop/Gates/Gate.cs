@@ -302,7 +302,8 @@ public sealed partial class Gate(
 	///   when <c>job.json</c> can't be read right before the push, and <c>Job.NotFound</c> when it's gone by then;
 	///   <c>Gate.NoGoAhead</c> when no go-ahead on protected changes holds;
 	///   <c>Gate.NotPassed</c> when <c>gate.json</c> didn't pass that head; <c>Gate.HeadMoved</c> when the worktree
-	///   isn't clean at it; <c>Gate.JobMoved</c> when another command moved the job since the release read it; <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
+	///   isn't clean at it; <c>Gate.JobMoved</c> when another command moved the job since the release read it;
+	///   <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
 	///   (<c>feature/&lt;issue&gt;-*</c> or <c>fix/&lt;issue&gt;-*</c>); <c>Gate.OriginUnverified</c> when no
 	///   repository is trusted for the push; <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
 	/// </returns>
