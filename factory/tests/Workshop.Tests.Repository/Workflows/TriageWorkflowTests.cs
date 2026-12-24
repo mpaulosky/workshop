@@ -1201,6 +1201,11 @@ public sealed partial class TriageWorkflowTests
 		new[] { LinkToNine, LinkToTen, MilestoneThree, LabelWorkshop, Commented },
 		"#9, #10",
 		"v0.3.9")]
+	[InlineData(
+		"an issue numbered as #10's id is linked",
+		new[] { LinkToTen, MilestoneThree, LabelWorkshop, Commented },
+		"#10",
+		"v0.3.9")]
 	[InlineData("a body that reads back null", new[] { MilestoneThree, LabelWorkshop, Commented }, "none", "v0.3.9")]
 	[InlineData(
 		"a comment that ends with line breaks",
@@ -1238,6 +1243,13 @@ public sealed partial class TriageWorkflowTests
 				.With(50, issue => issue with { BlockedByOthers = [10] }),
 			// As text, 10 comes before 9.
 			"blockers of one and two digits" => new() { Answer = Answer("[10, 9]") },
+			// #7010 isn't #10, whose id is 7010: a link's line starts with its id, and its number comes second.
+			"an issue numbered as #10's id is linked" => new World
+			{
+				Answer = Answer("[10]"),
+				Issues = [.. new World().Issues, new Rest(7010) { Listed = false }],
+			}
+				.With(50, issue => issue with { BlockedBy = [7010] }),
 			// The other way round from "a null body": the event holds an empty body, and GitHub answers none.
 			"a body that reads back null" => new World { EventBody = "" }.With(50, issue => issue with { Body = null }),
 			// One blank line before the note, however many line breaks end Claude's comment.
@@ -1524,6 +1536,10 @@ public sealed partial class TriageWorkflowTests
 		"the first link doesn't read back",
 		new[] { LinkToTen, LinkToEleven, Commented },
 		"the link to #10 didn't read back. Set before that: blocked by #11.")]
+	[InlineData(
+		"a link doesn't read back beside an issue numbered as its id",
+		new[] { LinkToTen, LinkToEleven, Commented },
+		"the link to #11 didn't read back. Set before that: blocked by #10.")]
 	[InlineData("its links read as no list", new[] { Commented }, "its links couldn't be read.")]
 	[InlineData(
 		"the milestones read as no list",
@@ -1560,6 +1576,13 @@ public sealed partial class TriageWorkflowTests
 			"the label is refused" => clean with { Settings = "fail=label" },
 			// #11 came after the link that was lost, and is still named as set.
 			"the first link doesn't read back" => clean with { Settings = "ignore='link 10'" },
+			// The read-back holds #7011, which isn't #11, whose id is 7011.
+			"a link doesn't read back beside an issue numbered as its id" => (clean with
+			{
+				Settings = "ignore='link 11'",
+				Issues = [.. clean.Issues, new Rest(7011) { Listed = false }],
+			})
+				.With(50, issue => issue with { BlockedBy = [7011] }),
 			// gh succeeds, and what it answers is no list.
 			"its links read as no list" => clean with { Settings = "garble='links 50'\ngarbled='{}'" },
 			"the milestones read as no list" => clean with { Settings = "garble=milestones\ngarbled='{}'" },
