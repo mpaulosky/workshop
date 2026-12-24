@@ -2100,6 +2100,87 @@ public sealed class WorkshopSkillTests
 			+ "approver with what it returned, even when earlier pages came back: stop the run and tell the person.");
 	}
 
+	// One page holds only the oldest comments, so an author's answer to intake's questions can stand on a later one.
+	// The test looks only in step 1.2, so the paging of step 7.1 or 2.1 can't make it pass.
+	[Fact]
+	public void Body_JobAtNeedsInfo_ReadsEveryPageOfTheComments()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "2. A job at NeedsInfo", "3. A job at Escalated");
+
+		// Assert
+		step.Should().StartWith(
+			"2. A job at NeedsInfo: read every page of its issue's comments, with `gh api --paginate "
+			+ "'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so an author's answer on a later page counts "
+			+ "too.");
+		step.Should().NotContain(
+			"`gh api repos/{owner}/{repo}/issues/<n>/comments`", "that command reads only the first page");
+	}
+
+	// The pages that came back can lack the newest comment, so a page that can't be read stops the run before the
+	// job is judged by them.
+	[Fact]
+	public void Body_JobAtNeedsInfo_AReadThatFails_StopsTheRun()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string stop =
+			"so an author's answer on a later page counts too. When any page can't be read, stop the run and tell the "
+			+ "person, and never move the job by the comments on the pages that came back.";
+		const string judging = "When a trusted one is newer than the job's move into NeedsInfo";
+
+		// Act
+		string step = SkillText.Between(skill, "2. A job at NeedsInfo", "3. A job at Escalated");
+		int[] order = [step.IndexOf(stop, StringComparison.Ordinal), step.IndexOf(judging, StringComparison.Ordinal)];
+
+		// Assert
+		order.Should().OnlyContain(at => at >= 0, "step 1.2 holds the stop and the rule that moves the job");
+		order.Should().BeInAscendingOrder("the stop stands before the rule that moves the job");
+	}
+
+	// Intake and the spec-writer judge the request by its comments, and a later page can hold the one that narrows or
+	// withdraws it. The test looks only in step 2.1, so the paging of step 7.1 or 1.2 can't make it pass.
+	[Fact]
+	public void Body_Intake_ReadsEveryPageOfTheComments()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "### 2. Intake", "2. Spawn `workshop-intake`");
+
+		// Assert
+		step.Should().Contain(
+			"1. Read the issue, with `gh api repos/{owner}/{repo}/issues/<n>`, and every page of its comments, with "
+			+ "`gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so a later comment that "
+			+ "narrows or withdraws the request reaches intake and the spec-writer too.");
+		step.Should().NotContain("`.../issues/<n>/comments`", "that command reads only the first page");
+	}
+
+	// Step 2.2 stops for a permission it can't read, which says nothing of a page of comments: without a stop of its
+	// own, intake would judge the issue on part of them.
+	[Fact]
+	public void Body_Intake_AReadThatFails_StopsTheRun()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string stop =
+			"reaches intake and the spec-writer too. When any page of the comments can't be read, stop the run and tell "
+			+ "the person, and never spawn intake with the comments on the pages that came back.";
+		const string keeping = "Keep only the trusted comments (see Ground rules)";
+
+		// Act
+		string step = SkillText.Between(skill, "### 2. Intake", "2. Spawn `workshop-intake`");
+		int[] order = [step.IndexOf(stop, StringComparison.Ordinal), step.IndexOf(keeping, StringComparison.Ordinal)];
+
+		// Assert
+		order.Should().OnlyContain(at => at >= 0, "step 2.1 holds the stop and the rule that keeps the trusted comments");
+		order.Should().BeInAscendingOrder("the stop stands before the rule that keeps the trusted comments");
+	}
+
 	// The person's go-ahead on a held push now also merges the humanPaths changes, so the question has to say so.
 	[Fact]
 	public void Body_Review_HeldQuestionSaysTheGoAheadAlsoCoversHumanPaths()
