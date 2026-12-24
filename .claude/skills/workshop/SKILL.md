@@ -1278,7 +1278,8 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   `<git> -C .worktrees/<n> rev-list --parents -n 1 <new head>` prints the new head, then that head, and nothing
   more. And the diff between the two, `<git> -C .worktrees/<n> diff --name-only <that head> <new head>`, must list
   only the files the fix changed, as you listed them before the commit. Both run with `<git>`, as step 6.1 states it,
-  so nothing a job's commands planted in the worktree's `.git` answers for the commit. Anything else, or a check git can't answer, gets
+  so nothing a job's commands planted in the worktree's `.git` answers for the commit. Anything else, or a check git
+  can't answer, gets
   `job.cs move <n> escalated --note "head moved after review"`, with no merge gate and no merge. When both hold, that
   commit, your own, is now the kept head and the head step 7.4.1 left. Then, before step 7.4.2 runs again, read the
   pull request's head again (`gh pr view <pr> --json headRefOid --jq .headRefOid`) and keep it as the head from
