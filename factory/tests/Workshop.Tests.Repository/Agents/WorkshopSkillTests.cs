@@ -1523,7 +1523,8 @@ public sealed class WorkshopSkillTests
 			gate.IndexOf("`PASS` then `HELD`:", StringComparison.Ordinal), "it stands beside the failed merge gate");
 		merge.Should().Contain(waitsOn).And.Contain(mergeRefusal);
 		waits.Should().NotContain("Merge.HeadMoved", "a moved head is never simply waited on");
-		anyOther.Trim().Should().Be("stop and tell the person.", "`Merge.HeadMoved` isn't left to the others");
+		anyOther.Trim().Should().Be(
+			"Any other refusal: stop and tell the person.", "`Merge.HeadMoved` isn't left to the others");
 		merge.IndexOf(mergeRefusal, StringComparison.Ordinal).Should().BeLessThan(
 			merge.IndexOf("Any other refusal:", StringComparison.Ordinal), "it has its own rule before the others");
 	}
