@@ -557,7 +557,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    and tell the person, as something changed the checkout's `.git`. Refused with `Gate.OriginUnverified`, GitHub
    couldn't be asked, `factory/config.json` names no `repository`, or `WORKSHOP_TRUSTED_REPOSITORIES` doesn't list
    it: stop and tell the person, quoting the message. Never set that variable yourself: trusting a repository is the
-   person's call.
+   person's call. With the error `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and
+   nothing was pushed, though the run says `PASS` and `gate.json` holds a pass: make no move, no push and no merge,
+   stop and tell the person. Such a run never reaches step 5.6's move to Review.
 3. `FAIL`: when the failures include `Gate.UnreadableSpec`, the job's `spec.md` is missing or lists no criterion the
    gate can read, which only a person may fix, since the builder works from the spec and mustn't rewrite it:
    `job.cs move <n> escalated --note "gate failed: Gate.UnreadableSpec"` and stop. When the failures' only code is
@@ -597,7 +599,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 5. `PASS` then `HELD`: the branch changed the protected files intake's `protectedFiles` names (`gate.json`'s
    `protectedChanged`), and nothing was pushed, so open no pull request (one opened in an earlier Round keeps its old
    head): a person reads the change first (step 6.8). `job.cs move <n> review`.
-6. Otherwise `job.cs move <n> review`.
+6. Otherwise, and never after `Gate.JobMoved` (step 5.2), `job.cs move <n> review`.
 
 ### 6. Review (stage Review)
 
@@ -965,6 +967,9 @@ step 3 does after its move.
       `Gate.HeadMoved`, in its error or in `gate.json`, isn't such a failure: the worktree wasn't at `<head>` before
       the checks, or left it while they ran, and nothing was pushed. It gets
       `job.cs move <n> escalated --note "head moved after review"`, never a move back to Build.
+      `Gate.JobMoved` isn't such a failure either: another command moved the job since `gate.cs` first read it, and
+      nothing was pushed, though the run says `PASS` and `gate.json` holds a pass: make no move, no push and no merge,
+      stop and tell the person. It gets no move back to Build and no `job.cs merge <n> --head <head>`.
       `PASS` then `HELD`: the job's protected changes, or a line within 10 lines of them, differ from what the
       go-ahead saw (a merge of `main` that changes only lines further away doesn't hold the push), and nothing was
       pushed, so don't run `job.cs merge`: save `review.diff` as in step 6.1 and escalate as in step 6.8, with this
@@ -1260,9 +1265,17 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   not committed. Abort a merge (`git -C .worktrees/<n> merge --abort`); leave any other fix uncommitted, since the
   settings deny the commands that discard work, and name its changed files in `feedback.md` and the report for the
   person to discard. The job parks.
-  After a format or line fix, read the worktree's head (`git -C .worktrees/<n> rev-parse HEAD`): that commit, your
-  own, is now the kept head and the head step 7.4.1 left. Run step 7.4.2 again and pass it as `<head>`. A conflict fix
-  is new code in the branch, so Review runs again, and its step 6.1 sets the kept head:
+  After a format or line fix, read the worktree's new head (`git -C .worktrees/<n> rev-parse HEAD`) and, before it
+  becomes the kept head, check two things. Its only parent must be the head step 7.4.1 left:
+  `git -C .worktrees/<n> rev-list --parents -n 1 <new head>` prints the new head, then that head, and nothing more.
+  And the diff between the two, `git -C .worktrees/<n> diff --name-only <that head> <new head>`, must list only the
+  files the fix changed, as you listed them before the commit. Anything else, or a check git can't answer, gets
+  `job.cs move <n> escalated --note "head moved after review"`, with no merge gate and no merge. When both hold, that
+  commit, your own, is now the kept head and the head step 7.4.1 left. Then, before step 7.4.2 runs again, read the
+  pull request's head again (`gh pr view <pr> --json headRefOid --jq .headRefOid`) and keep it as the head from
+  before the push, in place of the one step 7.4.1 read: an earlier step 7.4.2 may have pushed since, and GitHub can
+  still show that head just after the new push. Run step 7.4.2 again and pass the kept head as `<head>`. A conflict
+  fix is new code in the branch, so Review runs again, and its step 6.1 sets the kept head:
   `job.cs move <n> build --conflict --note "conflict fixed: both sides kept"`, commit the merge, `job.cs move <n> gate`,
   and run the job from step 5. Anything else, or a fix that doesn't make the failure go away, parks the
   job as above, and its go-ahead still holds when the person hands it back with `/workshop manual <n> ready`.
@@ -1348,8 +1361,10 @@ under `factory/jobs/`, which git ignores.
   (`git -C .worktrees/<n> rev-parse HEAD`); when it isn't, say so and stop. Save their words to `feedback.md`, then
   `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, which also records the protected
   changes they saw. Then `gate.cs <n> --release`, which pushes that head as it is, without rerunning the checks, and
-  prints `PUSHED`. Right after that `PUSHED`, file the follow-ups that waited, as step 7.1's rule on a held and
-  unpushed job says. Open the draft pull request as in step 5.4 when the branch has none, and go on from step 7.1. The
+  prints `PUSHED`. Refused with `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and
+  nothing was pushed: make no move, no push and no merge, stop and tell the person. Right after that `PUSHED`, file
+  the follow-ups that waited, as step 7.1's rule on a held and unpushed job says. Open the draft pull request as in
+  step 5.4 when the branch has none, and go on from step 7.1. The
   go-ahead holds while those changes stay as the person saw them: `job.cs go-ahead <n>` lapses on any other change to
   them or to a line within 10 lines of them, and when GitHub's `main` can't be verified, and a later `gate.cs --push`
   holds the push again.

@@ -122,16 +122,20 @@ not, telling the person to run it again, and any push while the stop was never r
 read stays: a move's labels changed, which it puts back, and a merge's pull request marked ready. A move to Escalated or
 Rejected, `job.cs sync` and `job.cs pr` are still saved, the stop kept. That read also compares the Stage and the
 history it holds with the ones the command first read: every move but one to Escalated or Rejected, and a merge right
-before the squash-merge, refuse a job another command moved meanwhile with `Job.MovedMeanwhile`, and a push that rests
-on a go-ahead, and a release, with `Gate.JobMoved`. So a job a person sent back or dropped while a command ran is
-neither merged nor pushed on the word it had before.
+before the squash-merge, refuse a job another command moved meanwhile with `Job.MovedMeanwhile`, and every push,
+whether or not it rests on a go-ahead, and a release, with `Gate.JobMoved`. So a job a person sent back or dropped
+while a command ran is neither merged nor pushed, whether a person reviews its protected changes or not, and a manual
+job's push is compared the same way. The Gate compares with the read it made before the checks ran. The stop is asked
+first: a job both stopped and moved is refused as stopped, and a push that rested on a go-ahead is then never held.
+A push only stopped and resumed, on no go-ahead and not moved, still goes through.
 Only the commit the reviewers saw is pushed by the Merge Gate and merged, and the engine holds both commands to it.
 `gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at another one is
 refused with `Gate.HeadMoved` before the checks run, and one that left it while they ran keeps its pass and pushes
 nothing, with the same code. `job.cs merge <issue> --head <commit>` merges only the commit the reviewers saw, a full id
-of 40 or 64 lowercase hex digits: a `gate.json` that didn't pass, or can't be read, refuses it with
-`Merge.GateNotPassed`, and one that passed at another commit, or a pull request that shows another, with
-`Merge.HeadMoved`. Every save of a job is made under `job.lock` in
+of 40 or 64 lowercase hex digits: a `gate.json` that didn't pass, that can't be read or that didn't come from a
+`--merge` run refuses it with `Merge.GateNotPassed`, and one a `--merge` run passed at another commit, or a pull
+request that shows another, with `Merge.HeadMoved`. The merge needs the Merge Gate's pass, since only that run adds
+the slow tier. Every save of a job is made under `job.lock` in
 its folder, so a stop is never overwritten. Earlier go-aheads end for good with the stop, so a merge needs a new one,
 given after it (`Job.NoGoAhead` until then). The mark holds across sessions, and only `resume` clears it: `job.cs resume
 <issue> --note <text>`, once the person says what they want, leaves the job at its Stage to go on from there. A drop

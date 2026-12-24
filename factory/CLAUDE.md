@@ -126,8 +126,10 @@
   `Print` takes a missing value as a refusal, which an `int` never is, so `JobCli` prints a release by its code.
 - `job.cs merge <issue>` needs the commit to merge, and prints the usage without one:
   `job.cs merge <issue> --head <commit>` merges only the commit the reviewers saw, a full id of 40 or 64 lowercase hex
-  digits: a `gate.json` that didn't pass, or can't be read, refuses it with `Merge.GateNotPassed`, and one that passed
-  at another commit, or a pull request that shows another, with `Merge.HeadMoved`. Both are asked before the branch's
+  digits: a `gate.json` that didn't pass, that can't be read or that didn't come from a `--merge` run refuses it with
+  `Merge.GateNotPassed`, and one a `--merge` run passed at another commit, or a pull request that shows another, with
+  `Merge.HeadMoved`. `MergeAsync` asks `GateReport.Merge` before the head, so a pass of the plain Gate is
+  `Merge.GateNotPassed` whatever its head: only the merge gate runs the slow tier. Both are asked before the branch's
   head or a check is read, and before a draft is marked ready. It
   merges only an approved job's one open PR (branch `feature/<issue>-*` or `fix/<issue>-*`), only
   once the pull request shows its branch's head and the newest run of each check on it finished green, marks a draft
@@ -175,8 +177,15 @@
   to Escalated or Rejected, and what GitHub already did, are still saved. That second read also
   compares the Stage and the history it holds with the ones the command first read: every move but one to Escalated
   or Rejected, and a merge right before the squash-merge, refuse a job another command moved meanwhile with
-  `Job.MovedMeanwhile`, and a push that rests on a go-ahead, and a release, with `Gate.JobMoved`. Two reads differ
-  when the Stage does, or any move of the history (`Job.MovedSince`); a stop or a resume alone is no move. `sync` and
+  `Job.MovedMeanwhile`, and every push, whether or not it rests on a go-ahead, and a release, with `Gate.JobMoved`.
+  So a manual job's push, one with no protected changes and one where `personReviewsProtected` is `false` are
+  compared too. Two reads differ
+  when the Stage does, or any move of the history (`Job.MovedSince`); a stop or a resume alone is no move. A stop is
+  asked first, in `Pipeline` and in the Gate: a job both stopped and moved is `Job.Stopped` or `Gate.Stopped`. The
+  Gate compares with the read it made before the checks. A held run attempts no push, so `HELD` is decided first: a
+  push whose first read held a go-ahead on protected changes, and whose job was moved while the checks ran, is
+  `Gate.JobMoved`, or `Gate.Stopped` when it was stopped too, with no `held`; one whose first read held none is
+  `HELD` as for a job nobody moved. A first read that gave no job leaves nothing to compare. `sync` and
   `pr` save without that comparison, and a job moved during the call that squash-merges is still saved as Merged. A
   refused move puts the Stage's label back,
   with a line in `Pipeline.CommentWarning` when GitHub refuses that, and so does one whose save can't be made
@@ -187,7 +196,7 @@
   pushes nothing (`JobFile.Unreadable`), and neither does one that was there, readable or not, when the command
   first read it and is gone by then (`Job.NotFound`), since a stop can't be ruled out; only a job that never had one
   pushes as before. A push that rests on no go-ahead still goes through when the job was stopped and resumed during
-  the run. A push and a release ask the last stop itself, not `Job.IsStopped`: one that was never resumed
+  the run, and not moved. A push and a release ask the last stop itself, not `Job.IsStopped`: one that was never resumed
   (`Job.HasUnresumedStop`) refuses both with `Gate.Stopped` even once the job is dropped or ended, as when a person
   drops a stopped job while `gate.cs` runs, and the message then names no `job.cs resume`, which refuses a finished
   job. Agents can write `factory/jobs/`, so
