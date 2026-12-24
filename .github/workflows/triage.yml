@@ -477,13 +477,17 @@ jobs:
           # Its id, its state, whether it has a milestone, whether that one is titled exactly Later, and the
           # first exclusive label it carries, or none: a line each. An issue moved away answers from its new
           # repository, which isn't the issue to queue here.
-          # A milestone is none or has a title that is text: of any other, nobody
-          # can tell whether it is Later, so the issue wasn't read.
+          # The milestone field is there, and is none or has a title that is text: of any other, or of an
+          # answer without the field, nobody can tell whether it is Later, so the issue wasn't read. Nor was it
+          # when a label is neither text nor has a name that is text: nobody can tell whether that one is
+          # exclusive.
           if ! fields="$(jq -r --slurpfile config factory/config.json --arg repository "$REPOSITORY" '
             if (.id | type) == "number" and (.repository_url | type) == "string"
               and (.repository_url | endswith("/repos/" + $repository))
               and (.state | IN("open", "closed")) and (.title | type) == "string" and (.labels | type) == "array"
+              and has("milestone")
               and (.milestone | . == null or (type == "object" and (.title | type) == "string"))
+              and (.labels | all(.[]; type == "string" or (type == "object" and (.name | type) == "string")))
             then . else error("not an issue") end
             | (.labels | map(if type == "object" then .name else . end)) as $has
             | .id,
@@ -531,15 +535,19 @@ jobs:
               refuse "#$blocker isn't in the list of open issues triage read"
             fi
             # A call that fails leaves no id, which the check below refuses as it does an id that isn't digits.
-            # So does a milestone that is neither none nor one whose title is text.
+            # So does an answer without the milestone field, a milestone that is neither none nor one whose title
+            # is text, and a label that is neither text nor has a name that is text. A label counts by its name,
+            # given as text or as an object.
             fields="$(gh api "$api/issues/$blocker" --jq '
               if (.id | type) == "number" and (.state | type) == "string" and (.labels | type) == "array"
+                and has("milestone")
                 and (.milestone | . == null or (type == "object" and (.title | type) == "string"))
+                and (.labels | all(.[]; type == "string" or (type == "object" and (.name | type) == "string")))
               then . else error("not an issue") end
               | [
                   (.id | tostring),
                   .state,
-                  (.labels | any(.name == "on-hold") | tostring),
+                  (.labels | any(.[]; (if type == "object" then .name else . end) == "on-hold") | tostring),
                   (.milestone.title == "Later" | tostring),
                   (.repository_url | tostring),
                   (.milestone.number // "" | tostring)
