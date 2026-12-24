@@ -2141,6 +2141,28 @@ public sealed class WorkshopSkillTests
 		order.Should().BeInAscendingOrder("the stop stands before the rule that moves the job");
 	}
 
+	// `job.cs move <n> needsinfo` comments the move from the person's account right after it saves it, so that comment
+	// is trusted and newer than the move. The test looks only in step 1.2, so the rule of step 7.1 can't make it pass,
+	// and pins the rule and the words that move the job as one text, so nothing moves the job before it.
+	[Fact]
+	public void Body_JobAtNeedsInfo_NeverCountsTheWorkshopsOwnCommentAsTheAnswer()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "2. A job at NeedsInfo", "3. A job at Escalated");
+
+		// Assert
+		step.Should().Contain(
+			"and never move the job by the comments on the pages that came back. Then leave out the comments the "
+			+ "Workshop posted itself, and only those, by the rule step 7.1 has for them: each one `job.cs` posted for "
+			+ "a start or a move, the one on the move into NeedsInfo included, and each one posted from `comment.md`, "
+			+ "intake's questions included. None of them is ever the author's answer, however new it is and whoever's "
+			+ "login it has: look for the answer only among the comments left. When a trusted one is newer than the "
+			+ "job's move into NeedsInfo");
+	}
+
 	// Intake and the spec-writer judge the request by its comments, and a later page can hold the one that narrows or
 	// withdraws it. The test looks only in step 2.1, so the paging of step 7.1 or 1.2 can't make it pass.
 	[Fact]
