@@ -183,7 +183,12 @@
 - `job.cs move <issue> approve --go-ahead <head>` records a person's go-ahead on an escalated job, with the branch's
   head they saw (`JobEvent.GoAhead`), and `job.cs go-ahead <issue>` prints `HOLDS <head> <when> <note>` while it holds
   or refuses with `Job.NoGoAhead`. It holds until the job escalates again or goes back to Spec, for tests or to be
-  widened (`Job.GoAhead`), and the board's card shows "merge when green" meanwhile. Only the move from Escalated to Approve
+  widened (`Job.GoAhead`), and the board's card shows "merge when green" meanwhile. Review findings can end it too,
+  before the approver sends the job back: a move from Approve to Build whose note ends in `; go-ahead ended`, a
+  conflict move or one with `--extra-rounds` included, ends the go-ahead in `job.json`, since `Job.GoAhead` reads the
+  note. `job.cs go-ahead` then refuses it with `Job.NoGoAhead`, the Gate no longer pushes on it, and a job stopped
+  earlier no longer merges on it; the words anywhere else in a note, or on a move from another Stage, end nothing,
+  and only a go-ahead given after that move holds. Only the move from Escalated to Approve
   takes one, and only with a full commit as its head. A review since the go-ahead that doesn't pass, or can't be read,
   ends it with `Job.GoAheadLapsed`. On a Workshop job whose `gate.json` lists `protectedChanged`, the move also records
   `JobEvent.ProtectedPatch`, the `git patch-id --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with

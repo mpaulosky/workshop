@@ -559,7 +559,9 @@ decides its merge. With `true`:
    it. The go-ahead holds only while the branch's protected changes still have that id. So a merge of `main` that
    changes only other lines of those files doesn't end it, lines added above the job's changes included. A change to
    the job's own protected changes does, and so does a change by `main` to them or to a line within 10 lines of them
-   (`Job.GoAheadLapsed`). `gate.cs <n> --release`
+   (`Job.GoAheadLapsed`). Review findings end it too, once the approver sends the job back: a move from Approve to
+   Build whose note ends in `; go-ahead ended` ends the go-ahead in `job.json`, so `job.cs go-ahead` refuses it with
+   `Job.NoGoAhead` and the Gate no longer pushes on it, however the next Round's reviews go. `gate.cs <n> --release`
    then pushes the approved head as it is, once it matches the go-ahead and a passing `gate.json`, without rerunning
    the checks. The draft pull request (unless one is open from an earlier Round), the approver, the Merge Gate and the
    merge go on as for any job, and a later Gate run on the job pushes without holding while the go-ahead covers its

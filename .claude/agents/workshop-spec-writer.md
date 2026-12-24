@@ -106,8 +106,8 @@ Read them and `factory/jobs/<issue>/spec.md`, and answer with that spec again, c
   saying the issue doesn't ask for it, as the spec's only line.
 - Otherwise write `BLOCKED:`, naming the file and the test, as the spec's only line: when the file is protected and
   that list doesn't name it, when the kind forbids the test, or when the repository has no way to test the
-  behavior. Never leave a named criterion `unproven`, and never answer with part of the tests: the orchestrator then
-  files the missing tests as an issue for a person.
+  behavior. Never leave a named criterion `unproven`, and never answer with part of the tests. After a `BLOCKED:`
+  answer, the orchestrator asks a person with that line.
 
 Keep every criterion the spec has: a send-back only adds to it. Every rule below still holds.
 
