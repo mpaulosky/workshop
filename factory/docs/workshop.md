@@ -898,7 +898,13 @@ An escalation, like any other wait on a person (a dirty or diverged main checkou
 ends with questions in the terminal, not only a comment on the pull request: numbered, each with its options spelled out
 as the words or commands that carry them out (a go-ahead at the head the person saw, changes for Build, a follow-up on
 the standing `Follow-ups` issue, a drop), and the one the orchestrator suggests, with why. The other jobs carry on
-meanwhile.
+meanwhile. While a job is active, every message to the person, from `/workshop run`, the lead of `/workshop run --team`
+or `/workshop manual`, a reply to what the person typed included, ends the same way: first one line naming the jobs
+being worked, left out once the run itself has stopped, then a line for each manual job parked at Build for its person
+that isn't stopped, then the open questions. With nothing waiting on the person, the line on the jobs being worked comes
+last and reads `#455 is working. Nothing needed from you.` A question about a job opens with `#<n> needs you:`, and one
+that isn't about a job with `The run needs you:`. The first two kinds of line go in the terminal only, and neither is
+ever a go-ahead.
 
 The terminal scrolls, so a question about a job is also saved for the board: after the job's move, the orchestrator runs
 `job.cs ask <n>` with the same question, options and suggestion as JSON on standard input, written to a file with the
