@@ -417,6 +417,29 @@ public sealed class JobFoldersTests : IDisposable
 			("ux", null, "JobFile.Unreadable"));
 	}
 
+	// A lesson is read only when an answer is saved, so one that isn't text never makes the saved review unreadable.
+	[Theory]
+	[InlineData("7")]
+	[InlineData("""["Assert the exact value"]""")]
+	[InlineData("""{ "text": "Assert the exact value" }""")]
+	public void ReadReviews_LessonThatIsntText_ReadsTheVerdict(string lesson)
+	{
+		// Arrange
+		WriteFile(
+			"review-code.json",
+			$$"""
+			{ "issue": 42, "reviewer": "code", "verdict": "changes",
+			  "findings": [ { "severity": "advisory", "problem": "x", "lesson": {{lesson}} } ] }
+			""");
+
+		// Act
+		IReadOnlyList<ReviewAnswer> reviews = Folders.For(42).ReadReviews();
+
+		// Assert
+		reviews.Select(review => (review.Reviewer, review.Review.Value?.Verdict, review.Review.ErrorCode))
+			.Should().Equal(("code", "changes", null));
+	}
+
 	// A send-back for tests and a --conflict move keep the Round, so its answers stay in the folder: one from before
 	// the latest move to Review judged an earlier diff.
 	[Theory]

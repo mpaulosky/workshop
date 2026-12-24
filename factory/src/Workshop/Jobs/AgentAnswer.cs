@@ -18,7 +18,13 @@ namespace Workshop.Jobs;
 /// </summary>
 /// <param name="FileName">The file it's saved as, such as <c>review-code.json</c>.</param>
 /// <param name="Json">The JSON object, as the agent wrote it.</param>
-public sealed record AgentAnswerFile(string FileName, string Json);
+public sealed record AgentAnswerFile(string FileName, string Json)
+{
+	/// <summary>
+	///   Gets the code reviewer's valid test lessons, in its findings' order; none for every other role.
+	/// </summary>
+	public IReadOnlyList<string> Lessons { get; init; } = [];
+}
 
 /// <summary>
 ///   Takes the JSON out of an agent's answer and checks it has what its role must give, so an answer reaches the job's
@@ -83,6 +89,7 @@ public static partial class AgentAnswer
 			return Fail(json.ErrorCode!, json.Message!); // A failed outcome always has both.
 		}
 
+		IReadOnlyList<string> lessons;
 		try
 		{
 			// A key given twice could have one reader take one value and another the other.
@@ -138,6 +145,8 @@ public static partial class AgentAnswer
 			{
 				return Fail(MalformedRuling, ruling);
 			}
+
+			lessons = role == "code" ? Lessons(root) : [];
 		}
 		catch (JsonException exception)
 		{
@@ -151,7 +160,7 @@ public static partial class AgentAnswer
 			"approver" => "approval.json",
 			_ => $"review-{role}.json",
 		};
-		return Outcome<AgentAnswerFile>.Ok(new AgentAnswerFile(file, text));
+		return Outcome<AgentAnswerFile>.Ok(new AgentAnswerFile(file, text) { Lessons = lessons });
 	}
 
 	private static Outcome<string> TakeJson(string answer)
@@ -293,6 +302,26 @@ public static partial class AgentAnswer
 		}
 
 		return null;
+	}
+
+	// A lesson is a note for later jobs, so one that isn't valid is left out and never refuses the review. CheckReview
+	// has already found findings to be an array of objects.
+	private static IReadOnlyList<string> Lessons(JsonElement root)
+	{
+		return [.. root.GetProperty("findings").EnumerateArray().Select(Lesson).OfType<string>()];
+	}
+
+	private static string? Lesson(JsonElement finding)
+	{
+		try
+		{
+			return TestLessons.Clean(Text(finding, "lesson"));
+		}
+		catch (InvalidOperationException)
+		{
+			// Half a character, such as "\ud800", is valid JSON that no text can hold.
+			return null;
+		}
 	}
 
 	private static JsonElement? Given(JsonElement element, string name)
