@@ -30,11 +30,14 @@ public static partial class AgentAnswer
 	private const string MissingField = "Answer.MissingField";
 	private const string MalformedFinding = "Answer.MalformedFinding";
 	private const string MalformedApproval = "Answer.MalformedApproval";
+	private const string MalformedRuling = "Answer.MalformedRuling";
 
 	// The agent that reads the spec before Build, named apart from the reviewers of the diff: it names itself in role.
 	private const string SpecReview = "spec-review";
 
 	private static readonly string[] s_reviewers = ["code", "security", "ux", "ui"];
+
+	private static readonly string[] s_rulings = ["build", "spec", "follow-up", "drop"];
 
 	private static readonly JsonDocumentOptions s_noDuplicates = new() { AllowDuplicateProperties = false };
 
@@ -56,7 +59,11 @@ public static partial class AgentAnswer
 	///   verdict contradicts its findings: <c>pass</c> with any, or <c>changes</c> with none) or
 	///   <c>Answer.MalformedFinding</c>, naming the finding whose <c>instances</c> isn't a list of text or whose
 	///   <c>repeats</c> isn't an earlier Round, or <c>Answer.MalformedApproval</c>, for an approval whose
-	///   <c>needsSpec</c> isn't <c>true</c> or <c>false</c>, or is <c>true</c> on a decision other than <c>changes</c>.
+	///   <c>needsSpec</c> isn't <c>true</c> or <c>false</c>, or is <c>true</c> on a decision other than <c>changes</c>,
+	///   or <c>Answer.MalformedRuling</c>, naming by its place the ruling of an approval's <c>rulings</c> that isn't
+	///   <c>build</c>, <c>spec</c>, <c>follow-up</c> or <c>drop</c> with a <c>leftover</c> and a <c>reason</c>, that
+	///   is <c>spec</c> without a <c>widens</c> of <c>true</c> or <c>false</c>, or that is <c>build</c> or
+	///   <c>spec</c> on an <c>approve</c> decision. An approval without the list is still saved.
 	/// </returns>
 	public static Outcome<AgentAnswerFile> Read(string answer, int issue, string role, int round)
 	{
@@ -124,6 +131,12 @@ public static partial class AgentAnswer
 			if (approval is not null)
 			{
 				return Fail(MalformedApproval, approval);
+			}
+
+			string? ruling = role == "approver" ? CheckRulings(root) : null;
+			if (ruling is not null)
+			{
+				return Fail(MalformedRuling, ruling);
 			}
 		}
 		catch (JsonException exception)
@@ -320,6 +333,72 @@ public static partial class AgentAnswer
 		return needsSpec.ValueKind == JsonValueKind.True && Text(root, "decision") != "changes"
 			? "Its needsSpec can be true only on a changes decision."
 			: null;
+	}
+
+	// The approver rules on each leftover, and the orchestrator acts on the rulings: every build and spec one goes back
+	// in mustFix, and each follow-up one is filed. So each says which it is and why, and an approval, which sends
+	// nothing back, holds neither build nor spec. An answer without the list is saved, and asked for again.
+	private static string? CheckRulings(JsonElement root)
+	{
+		if (!root.TryGetProperty("rulings", out JsonElement rulings))
+		{
+			return null;
+		}
+
+		if (rulings.ValueKind != JsonValueKind.Array)
+		{
+			return "Its rulings must be a list.";
+		}
+
+		bool approves = Text(root, "decision") == "approve";
+		int place = 0;
+		foreach (JsonElement ruling in rulings.EnumerateArray())
+		{
+			place++;
+			string? wrong = CheckRuling(ruling, approves);
+			if (wrong is not null)
+			{
+				return $"Ruling {place} {wrong}";
+			}
+		}
+
+		return null;
+	}
+
+	// What's wrong with one ruling, to follow its place, or null.
+	private static string? CheckRuling(JsonElement ruling, bool approves)
+	{
+		if (ruling.ValueKind != JsonValueKind.Object)
+		{
+			return "isn't an object.";
+		}
+
+		if (Text(ruling, "ruling") is not string name || !s_rulings.Contains(name, StringComparer.Ordinal))
+		{
+			return $"must have a ruling of {string.Join(", ", s_rulings)}.";
+		}
+
+		if (string.IsNullOrWhiteSpace(Text(ruling, "leftover")) || string.IsNullOrWhiteSpace(Text(ruling, "reason")))
+		{
+			return "must have a leftover and a reason that aren't blank.";
+		}
+
+		if (approves && name is "build" or "spec")
+		{
+			return $"is {name} on an approve decision: a leftover that still needs a fix is changes or escalate.";
+		}
+
+		JsonValueKind? widens = ruling.TryGetProperty("widens", out JsonElement given) ? given.ValueKind : null;
+		if (name == "spec")
+		{
+			return widens is JsonValueKind.True or JsonValueKind.False
+				? null
+				: "is spec without a widens of true or false.";
+		}
+
+		return widens is null or JsonValueKind.False
+			? null
+			: "has a widens that isn't false, which only a spec ruling may have.";
 	}
 
 	private static string? CheckDecision(JsonElement root, params string[] decisions)

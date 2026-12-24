@@ -50,6 +50,10 @@ public sealed record JobStop(
 ///   Each time a person stopped the job, oldest first, kept beside the Stage. Null, and left out of the file, for a job
 ///   never stopped.
 /// </param>
+/// <param name="ExtraRounds">
+///   How many moves the history held when the job was given its extra Rounds: two beyond <c>maxBuildRounds</c>, and one
+///   more widening. They're given once. Null, and left out of the file, until then.
+/// </param>
 public sealed record Job(
 	int Issue,
 	string Title,
@@ -58,8 +62,12 @@ public sealed record Job(
 	IReadOnlyList<JobEvent> History,
 	JobTrack Track = JobTrack.Workshop,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PullRequest = null,
-	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<JobStop>? Stops = null)
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<JobStop>? Stops = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ExtraRounds = null)
 {
+	// The Rounds the extra Rounds add to maxBuildRounds.
+	private const int ExtraBuildRounds = 2;
+
 	private static readonly FrozenDictionary<JobStage, JobStage[]> s_legalMoves = new Dictionary<JobStage, JobStage[]>
 	{
 		[JobStage.Intake] = [JobStage.Spec, JobStage.NeedsInfo, JobStage.Rejected],
@@ -108,17 +116,17 @@ public sealed record Job(
 	///   Gets the person's go-ahead to merge the job when it's green, while it holds: it's given on a move from
 	///   <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />, holds through merges of <c>main</c>,
 	///   failed checks and the rounds back through the Gate and Review, and lapses when the job escalates again, as it
-	///   does when a reviewer raises a new finding or a fix needs a person, or goes back to Spec for tests, which
-	///   changes what the job does after the person saw it. A stop ends every go-ahead given before it for good,
-	///   whether or not the job is resumed. Null when there's none.
+	///   does when a reviewer raises a new finding or a fix needs a person, or goes back to Spec for tests or as a
+	///   widening, which changes what the job does after the person saw it. A stop ends every go-ahead given before it
+	///   for good, whether or not the job is resumed. Null when there's none.
 	/// </summary>
 	[JsonIgnore]
 	public JobEvent? GoAhead
 	{
 		get
 		{
-			// The latest go-ahead counts, unless the job escalated or went back to Spec for tests after it: either ends
-			// every go-ahead before it.
+			// The latest go-ahead counts, unless the job escalated or went back to Spec, for tests or as a widening,
+			// after it: each ends every go-ahead before it.
 			// A stop ended every go-ahead among the moves the history held then, so the search ends at the last stop's.
 			int first = Stops is [.., { } last] ? last.Moves : 0;
 			for (int index = History.Count - 1; index >= first; index--)
@@ -128,7 +136,7 @@ public sealed record Job(
 					return History[index];
 				}
 
-				if (History[index].To == JobStage.Escalated || History[index].Tests)
+				if (History[index].To == JobStage.Escalated || History[index].Tests || IsWidening(History[index]))
 				{
 					return null;
 				}
@@ -229,7 +237,8 @@ public sealed record Job(
 	/// <summary>
 	///   Moves the job to <paramref name="to" /> when that's a legal move, starting a new build round on each move to
 	///   <see cref="JobStage.Build" />, except one for a conflict with <c>main</c> and the one from
-	///   <see cref="JobStage.Spec" /> right after a send-back for tests. Only a manual job at Build or Escalated moves
+	///   <see cref="JobStage.Spec" /> right after a send-back for tests or a widening that wasn't given the extra
+	///   Rounds. Only a manual job at Build or Escalated moves
 	///   to <see cref="JobStage.Delivered" />, and only with a note saying what delivered its change. A person drops an
 	///   escalated job by moving it to <see cref="JobStage.Rejected" />, also only with a note saying why. A stopped job
 	///   moves only to <see cref="JobStage.Escalated" />, where it stays stopped, or to <see cref="JobStage.Rejected" />,
@@ -237,8 +246,8 @@ public sealed record Job(
 	/// </summary>
 	/// <param name="to">The stage to move to.</param>
 	/// <param name="maxBuildRounds">
-	///   The rounds a job gets before a person is asked, and as many send-backs for a conflict with <c>main</c>, and as
-	///   many again for tests.
+	///   The rounds a job gets before a person is asked, or two more once it was given its extra Rounds, and as many
+	///   send-backs for a conflict with <c>main</c>, and as many again for tests, whether or not it was.
 	/// </param>
 	/// <param name="at">When the move happens.</param>
 	/// <param name="note">Why, for the history.</param>
@@ -252,12 +261,22 @@ public sealed record Job(
 	/// </param>
 	/// <param name="tests">
 	///   Review, the builder or the approver found behavior the spec left untested: a move back to Spec from Review,
-	///   Build or Approve, the only ways there, that keeps the round, so the spec-writer adds the criteria and tests
-	///   before the builder goes on.
+	///   Build or Approve that keeps the round, so the spec-writer adds the criteria and tests before the builder goes
+	///   on.
+	/// </param>
+	/// <param name="widen">
+	///   The approver ruled that a leftover's fix goes against the spec or adds behavior the issue doesn't ask for: a
+	///   move back to Spec from Approve that keeps the round and isn't marked <see cref="JobEvent.Tests" />, so the
+	///   history tells a widening from a send-back for tests. A job gets one, or two once it was given its extra Rounds.
+	/// </param>
+	/// <param name="extraRounds">
+	///   Gives the job its extra Rounds, once, when a build round or a widening is missing: on a move to Build from
+	///   Review or Approve, which starts the next round, or on a widening, where the build that follows starts it.
 	/// </param>
 	/// <returns>
 	///   The moved job, or <c>Job.IllegalMove</c>, <c>Job.RoundsExhausted</c>, <c>Job.ConflictsExhausted</c>,
-	///   <c>Job.TestsExhausted</c>, <c>Job.NoteRequired</c>, <c>Job.HeadRequired</c>, <c>Job.Stopped</c> or
+	///   <c>Job.TestsExhausted</c>, <c>Job.WideningsExhausted</c>, <c>Job.ExtraRoundsExhausted</c>,
+	///   <c>Job.ExtraRoundsNotNeeded</c>, <c>Job.NoteRequired</c>, <c>Job.HeadRequired</c>, <c>Job.Stopped</c> or
 	///   <c>Job.NoGoAhead</c>.
 	/// </returns>
 	public Outcome<Job> MoveTo(
@@ -267,12 +286,23 @@ public sealed record Job(
 		string? note,
 		bool conflict = false,
 		string? goAhead = null,
-		bool tests = false)
+		bool tests = false,
+		bool widen = false,
+		bool extraRounds = false)
 	{
-		// Before every other rule, so no flag (a go-ahead, tests, a conflict) and no move to Delivered gets past a stop.
+		// Before every other rule, so no flag (a go-ahead, tests, a conflict, a widening, the extra Rounds) and no move
+		// to Delivered gets past a stop.
 		if (IsStopped)
 		{
-			return MoveWhileStopped(to, at, note, plain: goAhead is null && !conflict && !tests);
+			bool plain = goAhead is null && !conflict && !tests && !widen && !extraRounds;
+			return MoveWhileStopped(to, at, note, plain);
+		}
+
+		// Before any other move is weighed, so neither flag is dropped on a move that's legal without it.
+		if (widen || extraRounds)
+		{
+			bool mixed = conflict || tests || goAhead is not null;
+			return MoveForLeftovers(to, maxBuildRounds, at, note, widen, extraRounds, mixed);
 		}
 
 		if (goAhead is not null && (Stage != JobStage.Escalated || to != JobStage.Approve || conflict))
@@ -330,20 +360,89 @@ public sealed record Job(
 		// A gate, reviewer or approver sending the job back is an automatic round, and those are capped; a person
 		// returning an escalated job to the builder (or the first build after the spec) isn't.
 		bool automaticReturn = to == JobStage.Build && Stage is JobStage.Gate or JobStage.Review or JobStage.Approve;
-		if (automaticReturn && Round >= maxBuildRounds)
+		if (automaticReturn && Round >= RoundLimit(maxBuildRounds))
 		{
 			return Outcome<Job>.Fail(
 				"Job.RoundsExhausted",
-				$"Job {Issue} has had its {maxBuildRounds} build rounds; escalate it to a person.");
+				$"Job {Issue} has had its {RoundLimit(maxBuildRounds)} build rounds; escalate it to a person.");
 		}
 
 		// The build after a send-back for tests goes on with the round Review sent back: only its tests were missing.
-		bool sentBackForTests = Stage == JobStage.Spec && History is [.., { Tests: true }];
+		// So does the build after a widening, but one given the extra Rounds, whose build starts the first of them.
+		bool sentBack = Stage == JobStage.Spec && History is [.., { } last]
+			&& (last.Tests || (IsWidening(last) && ExtraRounds != History.Count - 1));
 		return Outcome<Job>.Ok(this with
 		{
 			Stage = to,
-			Round = to == JobStage.Build && !sentBackForTests ? Round + 1 : Round,
+			Round = to == JobStage.Build && !sentBack ? Round + 1 : Round,
 			History = [.. History, new JobEvent(Stage, to, at, note, GoAhead: goAhead)],
+		});
+	}
+
+	// A move from Approve to Spec is marked Tests unless it's a widening, so the history alone counts the widenings.
+	private static bool IsWidening(JobEvent move)
+	{
+		return move is { From: JobStage.Approve, To: JobStage.Spec, Tests: false };
+	}
+
+	// Counted from maxBuildRounds whatever the job's round, so rounds a person added to an escalated job count too.
+	private int RoundLimit(int maxBuildRounds)
+	{
+		return ExtraRounds is null ? maxBuildRounds : maxBuildRounds + ExtraBuildRounds;
+	}
+
+	// The approver's leftovers send a job back beyond a plain round: a widening to Spec, and the extra Rounds, given
+	// once on a move to Build or on a widening. Each refusal comes in a fixed order, the move's own first.
+	private Outcome<Job> MoveForLeftovers(
+		JobStage to, int maxBuildRounds, DateTimeOffset at, string? note, bool widen, bool extraRounds, bool mixed)
+	{
+		bool widening = widen && Stage == JobStage.Approve && to == JobStage.Spec;
+		bool build = !widen && extraRounds && Stage is JobStage.Review or JobStage.Approve && to == JobStage.Build;
+		if (mixed || !(widening || build))
+		{
+			return Outcome<Job>.Fail(
+				"Job.IllegalMove",
+				$"Job {Issue} can't move from {Stage} to {to} as a widening or with the extra Rounds: only Approve widens a "
+				+ "job, to Spec, and only that move and one from Review or Approve to Build take the extra Rounds.");
+		}
+
+		int widenings = History.Count(IsWidening);
+		if (extraRounds && (ExtraRounds is not null || Round >= maxBuildRounds + ExtraBuildRounds))
+		{
+			return Outcome<Job>.Fail(
+				"Job.ExtraRoundsExhausted",
+				$"Job {Issue} has had its extra Rounds; escalate it to a person.");
+		}
+
+		if (extraRounds && Round < maxBuildRounds && widenings < 1)
+		{
+			return Outcome<Job>.Fail(
+				"Job.ExtraRoundsNotNeeded",
+				$"Job {Issue} still has a build round and a widening left, so it needs no extra Rounds yet.");
+		}
+
+		if (!extraRounds && Round >= RoundLimit(maxBuildRounds))
+		{
+			return Outcome<Job>.Fail(
+				"Job.RoundsExhausted",
+				$"Job {Issue} has had its {RoundLimit(maxBuildRounds)} build rounds, so it has none left to build a "
+				+ "widening in.");
+		}
+
+		if (!extraRounds && widenings >= (ExtraRounds is null ? 1 : 2))
+		{
+			return Outcome<Job>.Fail(
+				"Job.WideningsExhausted",
+				$"Job {Issue} has used every widening it may have ({widenings}); escalate it to a person.");
+		}
+
+		// A widening keeps the round; given the extra Rounds, the build that follows starts the next one.
+		return Outcome<Job>.Ok(this with
+		{
+			Stage = to,
+			Round = to == JobStage.Build ? Round + 1 : Round,
+			History = [.. History, new JobEvent(Stage, to, at, note)],
+			ExtraRounds = extraRounds ? History.Count : ExtraRounds,
 		});
 	}
 
