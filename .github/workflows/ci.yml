@@ -68,7 +68,9 @@ jobs:
       # list that fails fails the step.
       # It runs each project's own program, not `dotnet test`, which never shows xunit's long-running report: that names
       # a test still running after 120 seconds, so the log of a step stopped at its limit says which one hung. The
-      # program exits 0 when it ran no test, so the step also fails unless the last count, its summary's, is above 0.
+      # program exits 0 when it ran no test, so the step also fails unless its summary counts one. That is the
+      # last line with text on it (color codes follow it), in the summary's own form, so a count that a test printed
+      # doesn't pass for it.
       - name: Test
         timeout-minutes: 10
         run: |
@@ -82,8 +84,8 @@ jobs:
           output="$RUNNER_TEMP/test-output.txt"
           for project in "${projects[@]}"; do
             dotnet run --no-launch-profile --project "$project" --no-build -- -longRunning 120 | tee "$output"
-            total="$(grep -o 'Total: [0-9]*' "$output" | tail -n 1 || true)"
-            if [[ "$total" != "Total: "[1-9]* ]]; then
+            summary="$(sed -E 's/\x1b\[[0-9;]*m//g; /^\s*$/d' "$output" | tail -n 1)"
+            if [[ ! "$summary" =~ ^' '+[^' ']+'  Total: '[1-9][0-9]*', Errors: ' ]]; then
               echo "no test ran in $project" >&2
               exit 1
             fi
