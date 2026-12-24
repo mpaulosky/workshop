@@ -854,8 +854,8 @@ GitHub and the checkout. An issue is clean when all of these hold:
 
 - The decision is `workshop`, nothing must be fixed first, and no duplicate is likely.
 - `open-issues.md` holds the list of the other open issues, not the note that they couldn't be read.
-- The issue, read again, is open, has the title and body the event gave Claude, and has none of the labels in
-  `labels.exclusive` in `factory/config.json`.
+- The issue, read again, is open, isn't in the `Later` milestone, has the title and body the event gave Claude, and
+  has none of the labels in `labels.exclusive` in `factory/config.json`.
 - Each issue it waits for is in that list, is open, isn't labelled `on-hold` or in the `Later` milestone, and doesn't
   already wait for the new issue, directly or through other open issues.
 

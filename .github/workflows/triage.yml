@@ -318,13 +318,14 @@ jobs:
       # While the repository variable TRIAGE_QUEUES is exactly true, this step queues an issue Claude found clean.
       # Claude's answer is only a claim, so the step checks all of it and reads everything else again from GitHub
       # and the checkout: the decision is workshop, nothing must be fixed and no duplicate is likely; the list of
-      # open issues was read; the issue is still open, with the title and body the event gave Claude and none of
-      # the exclusive labels factory/config.json names; and each issue it waits for is in that list, open, not
-      # on hold, not in the Later milestone, and doesn't already wait for this one, directly or through other open
-      # issues. Then it writes, in the order that never shows the queue an issue without its place: each missing
-      # "blocked by" link, by the blocker's id, read back; the milestone, unless the issue has one, read back; and
-      # the workshop label last. The milestone is the latest version among the open milestones of the issues it
-      # waits for, or else the lowest open version, and none when no open milestone names a version.
+      # open issues was read; the issue is still open, not in the Later milestone, with the title and body the
+      # event gave Claude and none of the exclusive labels factory/config.json names; and each issue it waits for
+      # is in that list, open, not on hold, not in the Later milestone, and doesn't already wait for this one,
+      # directly or through other open issues. Then it writes, in the order that never shows the queue an issue
+      # without its place: each missing "blocked by" link, by the blocker's id, read back; the milestone, unless
+      # the issue has one, read back; and the workshop label last. The milestone is the latest version among the
+      # open milestones of the issues it waits for, or else the lowest open version, and none when no open
+      # milestone names a version.
       # A malformed answer, or a comment that holds the API key or the token, fails the step before any call, so
       # the later steps don't run and nothing is posted. After that it always passes: a condition that doesn't
       # hold, or a call that fails, ends it with a one-line note in a file, which the next step appends to the
@@ -473,8 +474,9 @@ jobs:
           if ! gh api "$api/issues/$ISSUE" >"$issue"; then
             refuse "the issue couldn't be read again"
           fi
-          # Its id, its state, whether it has a milestone, and the first exclusive label it carries, or none: a
-          # line each. An issue moved away answers from its new repository, which isn't the issue to queue here.
+          # Its id, its state, whether it has a milestone, whether that one is titled exactly Later, and the
+          # first exclusive label it carries, or none: a line each. An issue moved away answers from its new
+          # repository, which isn't the issue to queue here.
           if ! fields="$(jq -r --slurpfile config factory/config.json --arg repository "$REPOSITORY" '
             if (.id | type) == "number" and (.repository_url | type) == "string"
               and (.repository_url | endswith("/repos/" + $repository))
@@ -484,6 +486,7 @@ jobs:
             | .id,
               .state,
               (.milestone != null),
+              (.milestone.title == "Later"),
               ([$config[0].labels.exclusive[] | select(IN($has[]))] | first // "")
           ' "$issue")"; then
             refuse "the issue couldn't be read again"
@@ -492,6 +495,7 @@ jobs:
             IFS= read -r own
             IFS= read -r state
             IFS= read -r placed
+            IFS= read -r aside
             IFS= read -r label
           } <<<"$fields" || true
           if [[ "$state" != open ]]; then
@@ -508,6 +512,10 @@ jobs:
           fi
           if [[ -n "$label" ]]; then
             refuse "it has the label \`$label\`"
+          fi
+          # A person put an issue in Later aside. Anything but the false jq printed refuses it.
+          if [[ "$aside" != false ]]; then
+            refuse "it is in the \`Later\` milestone"
           fi
 
           # Each issue it waits for, through all of its checks before the next one's.
