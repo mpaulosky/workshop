@@ -477,10 +477,13 @@ jobs:
           # Its id, its state, whether it has a milestone, whether that one is titled exactly Later, and the
           # first exclusive label it carries, or none: a line each. An issue moved away answers from its new
           # repository, which isn't the issue to queue here.
+          # A milestone is none or has a title that is text: of any other, nobody
+          # can tell whether it is Later, so the issue wasn't read.
           if ! fields="$(jq -r --slurpfile config factory/config.json --arg repository "$REPOSITORY" '
             if (.id | type) == "number" and (.repository_url | type) == "string"
               and (.repository_url | endswith("/repos/" + $repository))
               and (.state | IN("open", "closed")) and (.title | type) == "string" and (.labels | type) == "array"
+              and (.milestone | . == null or (type == "object" and (.title | type) == "string"))
             then . else error("not an issue") end
             | (.labels | map(if type == "object" then .name else . end)) as $has
             | .id,
@@ -528,8 +531,10 @@ jobs:
               refuse "#$blocker isn't in the list of open issues triage read"
             fi
             # A call that fails leaves no id, which the check below refuses as it does an id that isn't digits.
+            # So does a milestone that is neither none nor one whose title is text.
             fields="$(gh api "$api/issues/$blocker" --jq '
               if (.id | type) == "number" and (.state | type) == "string" and (.labels | type) == "array"
+                and (.milestone | . == null or (type == "object" and (.title | type) == "string"))
               then . else error("not an issue") end
               | [
                   (.id | tostring),
