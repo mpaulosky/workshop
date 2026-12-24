@@ -115,9 +115,14 @@ public sealed partial class Gate(
 	///   the run's error is <c>Gate.NotJobBranch</c>.
 	/// </param>
 	/// <param name="cancellationToken">Stops the run.</param>
+	/// <param name="head">
+	///   The full commit to judge and push, the one the job's reviewers saw, or none for the worktree's own head. The
+	///   worktree's head is compared with it before the checks and again after them.
+	/// </param>
 	/// <returns>
 	///   How it went, or <c>Gate.NoWorktree</c>, <c>JobFile.Unreadable</c> (its <c>intake.json</c>),
-	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job; <c>Gate.OriginMismatch</c>
+	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job; <c>Gate.HeadMoved</c> when
+	///   the worktree isn't at the commit given, before any check runs; <c>Gate.OriginMismatch</c>
 	///   or <c>Gate.OriginUnverified</c> when the local <c>origin/main</c> isn't GitHub's <c>main</c> or couldn't be
 	///   checked against it; <c>Gate.BuildFileAbove</c> when a build in the worktree would read a file above it that no
 	///   diff shows, before the checks or after them. A run that passed and pushed nothing carries why as its own
@@ -125,9 +130,12 @@ public sealed partial class Gate(
 	///   judged commit can't be fetched for it; <c>Gate.PushFailed</c> when git refuses it; <c>Gate.Stopped</c> when a
 	///   person stopped the job, dropped or ended since included, or stopped and resumed it under a push that rests on
 	///   a go-ahead; <c>JobFile.Unreadable</c> when <c>job.json</c> can't be read right before the push; and
-	///   <c>Job.NotFound</c> when it was there at the first read and is gone by then.
+	///   <c>Job.NotFound</c> when it was there at the first read and is gone by then; <c>Gate.HeadMoved</c> when the
+	///   worktree left the commit given while the checks ran; and <c>Gate.JobMoved</c> when the push rests on a
+	///   go-ahead and another command moved the job since this one first read it, while the checks ran or later.
 	/// </returns>
-	public async Task<Outcome<GateRun>> GateJobAsync(int issue, bool merge, bool push, CancellationToken cancellationToken)
+	public async Task<Outcome<GateRun>> GateJobAsync(
+		int issue, bool merge, bool push, CancellationToken cancellationToken, string? head = null)
 	{
 		JobFolder folder = folders.For(issue);
 		ChecksRun? lastChecks = LastPassingChecks(folder, merge);
@@ -154,7 +162,7 @@ public sealed partial class Gate(
 		bool manual = read?.Track == JobTrack.Manual;
 		IReadOnlyList<string> protectedFiles = read?.TrustedProtectedFiles(intake.Value?.ProtectedFiles ?? []) ?? [];
 		GateJob job = new(
-			intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles);
+			intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles, head);
 		string? intakeId = folder.IntakeFingerprint();
 		Outcome<GateResult> judged = await JudgeAsync(
 				folder.Worktree, baseline, job, lastChecks, folder.ReadBuildNotes(), folder.ReadSpec(), cancellationToken)
@@ -168,7 +176,12 @@ public sealed partial class Gate(
 		// workflows with the repository's secrets. A go-ahead whose protected changes still match lets the push go on.
 		// A repository whose config says no person reviews them holds nothing.
 		bool needsPersonReview = personReviewsProtected && !manual && result.ProtectedChanged.Count > 0;
-		bool held = push && result.Passed && needsPersonReview
+		// The go-ahead such a push rests on is the one the first read held, before the checks: a job another command
+		// moved while they ran is no longer the job its person gave it on, so nothing is pushed and nothing is held,
+		// whatever its go-ahead says now. A stop saved meanwhile keeps its own answer.
+		bool moved = push && result.Passed && needsPersonReview && read is { GoAhead.ProtectedPatch: not null }
+			&& folder.ReadJob().Value is Job now && !StoppedSince(now, read.Stops?.Count ?? 0) && now.MovedSince(read);
+		bool held = push && result.Passed && needsPersonReview && !moved
 			&& !await GoAheadCoversAsync(folder, result.Main, result.Head, protectedFiles, cancellationToken)
 				.ConfigureAwait(false);
 		// It's said of every passing Workshop job there, pushed or not and whatever it changed, so /workshop and the
@@ -186,10 +199,56 @@ public sealed partial class Gate(
 		// A push of protected changes a person reviews, when it isn't held, got through on the person's go-ahead.
 		PushedJob pushing = new(
 			folder, read?.Stops?.Count ?? 0, OnGoAhead: needsPersonReview,
-			WasThere: first.ErrorCode != "Job.NotFound");
-		return held
-			? Outcome<GateRun>.Ok(run)
-			: await PushIfAskedAsync(pushing, run, push, cancellationToken).ConfigureAwait(false);
+			WasThere: first.ErrorCode != "Job.NotFound", read);
+		if (held)
+		{
+			return Outcome<GateRun>.Ok(run);
+		}
+
+		if (moved)
+		{
+			return Outcome<GateRun>.Ok(run with { ErrorCode = "Gate.JobMoved", Message = MovedMessage(issue) });
+		}
+
+		// The checks ran for minutes on a worktree a job's commands can write: only the commit given is pushed, and
+		// only while the worktree is still at it.
+		if (push && result.Passed && head is not null
+			&& await HeadLeftAsync(folder.Worktree, head, cancellationToken).ConfigureAwait(false) is string why)
+		{
+			return Outcome<GateRun>.Ok(run with { ErrorCode = "Gate.HeadMoved", Message = why });
+		}
+
+		return await PushIfAskedAsync(pushing, run, push, cancellationToken).ConfigureAwait(false);
+	}
+
+	// Why the worktree is no longer at the commit the run was given, or null while it is. A head git can't name is no
+	// proof it stayed, so it counts as moved.
+	private async Task<string?> HeadLeftAsync(string worktree, string head, CancellationToken cancellationToken)
+	{
+		CommandResult read = await WorktreeGit
+			.ReadAsync(git, worktree, ["rev-parse", "--verify", "HEAD^{commit}"], cancellationToken).ConfigureAwait(false);
+		string now = read.Output.Trim();
+		if (read.ExitCode == 0 && now == head)
+		{
+			return null;
+		}
+
+		return read.ExitCode == 0
+			? $"The worktree left {head}, the commit to judge, while the checks ran: it's at {now}, so nothing is pushed."
+			: $"The worktree's head couldn't be read after the checks, so {head} isn't pushed: {read.Error.Trim()}";
+	}
+
+	private static bool StoppedSince(Job now, int stops)
+	{
+		return now.HasUnresumedStop || (now.Stops?.Count ?? 0) > stops;
+	}
+
+	private static string MovedMessage(int issue)
+	{
+		return string.Create(
+			CultureInfo.InvariantCulture,
+			$"Job #{issue} was moved by another command since this one read it, and the push rests on its go-ahead, so ")
+			+ "nothing is pushed: look at the job, and run the command again if it still applies.";
 	}
 
 	private async Task<Outcome<GateRun>> PushIfAskedAsync(
@@ -222,8 +281,9 @@ public sealed partial class Gate(
 
 	// The job a push is for: its folder, how many stops its job.json held when the command first read it, whether the
 	// push rests on a person's go-ahead, which a stop made since ends even when the job was resumed, and whether
-	// job.json was there at that first read, readable or not: one that's gone by the push may have held a stop.
-	private sealed record PushedJob(JobFolder Folder, int Stops, bool OnGoAhead, bool WasThere);
+	// job.json was there at that first read, readable or not: one that's gone by the push may have held a stop. The
+	// job as that first read held it tells whether another command moved it since, which ends a go-ahead's push too.
+	private sealed record PushedJob(JobFolder Folder, int Stops, bool OnGoAhead, bool WasThere, Job? First);
 
 	// A passing run of the checks at a head against a GitHub main, and its log.
 	private sealed record ChecksRun(string Head, string Main, DateTimeOffset At, string Log);
@@ -242,7 +302,7 @@ public sealed partial class Gate(
 	///   when <c>job.json</c> can't be read right before the push, and <c>Job.NotFound</c> when it's gone by then;
 	///   <c>Gate.NoGoAhead</c> when no go-ahead on protected changes holds;
 	///   <c>Gate.NotPassed</c> when <c>gate.json</c> didn't pass that head; <c>Gate.HeadMoved</c> when the worktree
-	///   isn't clean at it; <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
+	///   isn't clean at it; <c>Gate.JobMoved</c> when another command moved the job since the release read it; <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
 	///   (<c>feature/&lt;issue&gt;-*</c> or <c>fix/&lt;issue&gt;-*</c>); <c>Gate.OriginUnverified</c> when no
 	///   repository is trusted for the push; <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
 	/// </returns>
@@ -292,7 +352,7 @@ public sealed partial class Gate(
 		}
 
 		GateRun run = new(issue, head, [], 0, Pushed: false, ErrorCode: null, Message: null);
-		PushedJob pushing = new(folder, job.Stops?.Count ?? 0, OnGoAhead: true, WasThere: true);
+		PushedJob pushing = new(folder, job.Stops?.Count ?? 0, OnGoAhead: true, WasThere: true, job);
 		Outcome<bool> pushed = await PushAsync(pushing, issue, head, cancellationToken).ConfigureAwait(false);
 		return pushed.ErrorCode is null
 			? Outcome<GateRun>.Ok(run with { Pushed = true })
@@ -379,6 +439,14 @@ public sealed partial class Gate(
 		{
 			return Outcome<GateResult>.Fail(
 				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.");
+		}
+
+		// Before any check runs: a run told which commit to judge judges no other.
+		if (job.Head is string given && branch.Head != given)
+		{
+			return Outcome<GateResult>.Fail(
+				"Gate.HeadMoved",
+				$"The worktree is at {branch.Head}, not at {given}, the commit to judge, so no check ran.");
 		}
 
 		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, main.RootBlobs, cancellationToken)
@@ -1008,7 +1076,9 @@ public sealed partial class Gate(
 			cancellationToken).ConfigureAwait(false);
 	}
 
-	// Why the job may not be pushed now, read from job.json as it is at this moment: its last stop was never resumed,
+	// Why the job may not be pushed now, read from job.json as it is at this moment, a stop first and then, for a push
+	// that rests on a go-ahead, a move another command saved since the first read (Gate.JobMoved): its last stop was
+	// never resumed,
 	// whatever its Stage, since a person can drop a stopped job while the Gate runs; it was stopped since
 	// the command first read it and the push rests on a go-ahead, which the stop ended though the job was resumed; or
 	// the file is there and can't be read, or was there at the command's first read and is gone now, so a stop can't
@@ -1026,8 +1096,13 @@ public sealed partial class Gate(
 			return job.WasThere ? ("Job.NotFound", GoneMessage(issue)) : null;
 		}
 
-		return now.HasUnresumedStop || (job.OnGoAhead && (now.Stops?.Count ?? 0) > job.Stops)
-			? ("Gate.Stopped", StoppedMessage(now))
+		if (now.HasUnresumedStop || (job.OnGoAhead && (now.Stops?.Count ?? 0) > job.Stops))
+		{
+			return ("Gate.Stopped", StoppedMessage(now));
+		}
+
+		return job.OnGoAhead && job.First is Job first && now.MovedSince(first)
+			? ("Gate.JobMoved", MovedMessage(issue))
 			: null;
 	}
 

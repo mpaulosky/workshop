@@ -24,8 +24,9 @@ namespace Workshop.Jobs;
 /// </param>
 /// <param name="GoAhead">
 ///   The branch's head when a person gave their go-ahead to merge an escalated job when it's green, on the move from
-///   <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />. It holds until the job escalates again
-///   (<see cref="Job.GoAhead" />). Left out of the file when there's none.
+///   <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />. It holds until the job escalates again,
+///   goes back to Spec, or goes back to Build on a move that ends it (<see cref="Job.GoAhead" />). Left out of the
+///   file when there's none.
 /// </param>
 /// <param name="ProtectedPatch">
 ///   On a go-ahead for a Workshop job whose Gate listed <c>protectedChanged</c>, the <c>git patch-id --verbatim</c> of
@@ -45,6 +46,10 @@ namespace Workshop.Jobs;
 ///   Review found untested. It keeps the round, and so does the build that follows it. Left out of the file when
 ///   false.
 /// </param>
+/// <param name="GoAheadEnded">
+///   A move back to <see cref="JobStage.Build" /> from <see cref="JobStage.Approve" /> that ends the go-ahead given
+///   before it, whatever its note says: only one given after it holds. Left out of the file when false.
+/// </param>
 public sealed record JobEvent(
 	JobStage From,
 	JobStage To,
@@ -55,4 +60,5 @@ public sealed record JobEvent(
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? ProtectedPatch = null,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 	IReadOnlyList<string>? ProtectedFiles = null,
-	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Tests = false);
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Tests = false,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool GoAheadEnded = false);

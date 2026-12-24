@@ -69,7 +69,7 @@ public sealed record Job(
 	private const int ExtraBuildRounds = 2;
 
 	// What the note of a move from Approve back to Build ends in when review findings ended the job's go-ahead.
-	private const string GoAheadEnded = "; go-ahead ended";
+	private const string GoAheadEndedNote = "; go-ahead ended";
 
 	private static readonly FrozenDictionary<JobStage, JobStage[]> s_legalMoves = new Dictionary<JobStage, JobStage[]>
 	{
@@ -281,6 +281,11 @@ public sealed record Job(
 	///   Gives the job its extra Rounds, once, when a build round or a widening is missing: on a move to Build from
 	///   Review or Approve, which starts the next round, or on a widening, where the build that follows starts it.
 	/// </param>
+	/// <param name="endGoAhead">
+	///   The move ends the go-ahead given before it (<see cref="JobEvent.GoAheadEnded" />): only on a move from
+	///   <see cref="JobStage.Approve" /> back to <see cref="JobStage.Build" />, plain, for a conflict or with the extra
+	///   Rounds.
+	/// </param>
 	/// <returns>
 	///   The moved job, or <c>Job.IllegalMove</c>, <c>Job.RoundsExhausted</c>, <c>Job.ConflictsExhausted</c>,
 	///   <c>Job.TestsExhausted</c>, <c>Job.WideningsExhausted</c>, <c>Job.ExtraRoundsExhausted</c>,
@@ -296,21 +301,31 @@ public sealed record Job(
 		string? goAhead = null,
 		bool tests = false,
 		bool widen = false,
-		bool extraRounds = false)
+		bool extraRounds = false,
+		bool endGoAhead = false)
 	{
 		// Before every other rule, so no flag (a go-ahead, tests, a conflict, a widening, the extra Rounds) and no move
 		// to Delivered gets past a stop.
 		if (IsStopped)
 		{
-			bool plain = goAhead is null && !conflict && !tests && !widen && !extraRounds;
+			bool plain = goAhead is null && !conflict && !tests && !widen && !extraRounds && !endGoAhead;
 			return MoveWhileStopped(to, at, note, plain);
+		}
+
+		// Before any other move is weighed, so the option is never dropped on a move that's legal without it.
+		if (endGoAhead && (Stage != JobStage.Approve || to != JobStage.Build || tests || widen || goAhead is not null))
+		{
+			return Outcome<Job>.Fail(
+				"Job.IllegalMove",
+				$"Job {Issue} can't end its go-ahead moving from {Stage} to {to}: only a move from Approve back to Build "
+				+ "does, plain, for a conflict or with the extra Rounds.");
 		}
 
 		// Before any other move is weighed, so neither flag is dropped on a move that's legal without it.
 		if (widen || extraRounds)
 		{
 			bool mixed = conflict || tests || goAhead is not null;
-			return MoveForLeftovers(to, maxBuildRounds, at, note, widen, extraRounds, mixed);
+			return MoveForLeftovers(to, maxBuildRounds, at, note, widen, extraRounds, mixed, endGoAhead);
 		}
 
 		if (goAhead is not null && (Stage != JobStage.Escalated || to != JobStage.Approve || conflict))
@@ -346,7 +361,7 @@ public sealed record Job(
 
 		if (conflict)
 		{
-			return MoveBackForAConflict(to, maxBuildRounds, at, note);
+			return MoveBackForAConflict(to, maxBuildRounds, at, note, endGoAhead);
 		}
 
 		// The stop ended the approver's word with the go-aheads: only the person's own, given since, merges the job.
@@ -383,7 +398,7 @@ public sealed record Job(
 		{
 			Stage = to,
 			Round = to == JobStage.Build && !sentBack ? Round + 1 : Round,
-			History = [.. History, new JobEvent(Stage, to, at, note, GoAhead: goAhead)],
+			History = [.. History, new JobEvent(Stage, to, at, note, GoAhead: goAhead, GoAheadEnded: endGoAhead)],
 		});
 	}
 
@@ -393,12 +408,18 @@ public sealed record Job(
 		return move is { From: JobStage.Approve, To: JobStage.Spec, Tests: false };
 	}
 
-	// A move from Approve back to Build whose note ends in these words, whatever its flags: the words anywhere else in
-	// the note, or on a move from another Stage, end nothing.
+	// A move from Approve back to Build that says so, whatever its other flags, or, in a job.json saved before a move
+	// could say so, one whose note ends in these words: the words anywhere else in the note, or on a move from
+	// another Stage, end nothing.
 	private static bool EndsTheGoAhead(JobEvent move)
 	{
+		if (move is { From: JobStage.Approve, To: JobStage.Build, GoAheadEnded: true })
+		{
+			return true;
+		}
+
 		return move is { From: JobStage.Approve, To: JobStage.Build, Note: { } note }
-			&& note.EndsWith(GoAheadEnded, StringComparison.Ordinal);
+			&& note.EndsWith(GoAheadEndedNote, StringComparison.Ordinal);
 	}
 
 	// Counted from maxBuildRounds whatever the job's round, so rounds a person added to an escalated job count too.
@@ -410,7 +431,8 @@ public sealed record Job(
 	// The approver's leftovers send a job back beyond a plain round: a widening to Spec, and the extra Rounds, given
 	// once on a move to Build or on a widening. Each refusal comes in a fixed order, the move's own first.
 	private Outcome<Job> MoveForLeftovers(
-		JobStage to, int maxBuildRounds, DateTimeOffset at, string? note, bool widen, bool extraRounds, bool mixed)
+		JobStage to, int maxBuildRounds, DateTimeOffset at, string? note, bool widen, bool extraRounds, bool mixed,
+		bool endGoAhead)
 	{
 		bool widening = widen && Stage == JobStage.Approve && to == JobStage.Spec;
 		bool build = !widen && extraRounds && Stage is JobStage.Review or JobStage.Approve && to == JobStage.Build;
@@ -457,7 +479,7 @@ public sealed record Job(
 		{
 			Stage = to,
 			Round = to == JobStage.Build ? Round + 1 : Round,
-			History = [.. History, new JobEvent(Stage, to, at, note)],
+			History = [.. History, new JobEvent(Stage, to, at, note, GoAheadEnded: endGoAhead)],
 			ExtraRounds = extraRounds ? History.Count : ExtraRounds,
 		});
 	}
@@ -484,10 +506,36 @@ public sealed record Job(
 		return Outcome<Job>.Ok(this with { Stage = to, History = [.. History, new JobEvent(Stage, to, at, note)] });
 	}
 
-	// A full commit name, SHA-1 or SHA-256, in git's lowercase hex: never a ref or a short name that can move.
-	private static bool IsCommit(string head)
+	/// <summary>
+	///   Whether this is a full commit name, SHA-1 or SHA-256, in git's lowercase hex: never a ref or a short name that
+	///   can move.
+	/// </summary>
+	/// <param name="head">The name.</param>
+	/// <returns>True for 40 or 64 lowercase hex digits.</returns>
+	public static bool IsCommit(string head)
 	{
+		ArgumentNullException.ThrowIfNull(head);
 		return head.Length is 40 or 64 && head.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
+	}
+
+	/// <summary>
+	///   Whether another command moved the job since an earlier read of it: its Stage differs or its history does,
+	///   compared move by move and by content, since two reads of one file hold two lists of protected files. A stop
+	///   is no move, so it isn't asked here.
+	/// </summary>
+	/// <param name="earlier">The job as the command first read it.</param>
+	/// <returns>True when the Stage or any move differs.</returns>
+	public bool MovedSince(Job earlier)
+	{
+		ArgumentNullException.ThrowIfNull(earlier);
+		return Stage != earlier.Stage || History.Count != earlier.History.Count
+			|| History.Zip(earlier.History).Any(pair => !SameMove(pair.First, pair.Second));
+	}
+
+	private static bool SameMove(JobEvent one, JobEvent other)
+	{
+		return one with { ProtectedFiles = null } == other with { ProtectedFiles = null }
+			&& (one.ProtectedFiles ?? []).SequenceEqual(other.ProtectedFiles ?? [], StringComparer.Ordinal);
 	}
 
 	// A manual job's change can reach main without its own pull request, as a reapply of the Workshop brings an engine
@@ -516,7 +564,8 @@ public sealed record Job(
 		});
 	}
 
-	private Outcome<Job> MoveBackForAConflict(JobStage to, int maxBuildRounds, DateTimeOffset at, string? note)
+	private Outcome<Job> MoveBackForAConflict(
+		JobStage to, int maxBuildRounds, DateTimeOffset at, string? note, bool endGoAhead)
 	{
 		if (to != JobStage.Build || Stage is not (JobStage.Gate or JobStage.Approve))
 		{
@@ -536,7 +585,7 @@ public sealed record Job(
 		return Outcome<Job>.Ok(this with
 		{
 			Stage = to,
-			History = [.. History, new JobEvent(Stage, to, at, note, Conflict: true)],
+			History = [.. History, new JobEvent(Stage, to, at, note, Conflict: true, GoAheadEnded: endGoAhead)],
 		});
 	}
 
