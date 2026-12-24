@@ -25,7 +25,8 @@ public sealed class TestLessonsTests : IDisposable
 	private const string SavedList =
 		"""{"lessons":[{"text":"Name the state in the test","jobs":[41],"lastAdded":"2026-12-01T08:00:00+00:00"}]}""";
 
-	private const string ReadableAnyway = "Unix file modes keep a file from being opened, unless the user opens any file.";
+	private const string ReadableAnyway =
+		"Unix file modes keep a file from being opened, unless the user opens any file.";
 
 	// More tries than any wait for the lock makes, so a wait without a limit fails instead of hanging.
 	private const int TooManyWaits = 1000;
