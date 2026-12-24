@@ -587,8 +587,8 @@ public sealed partial class CiWorkflowTests
 			.Replace("''", "'", StringComparison.Ordinal)
 			.Replace("\\\"", "\"", StringComparison.Ordinal);
 
-	// Every value of <key> in a block and the column its key is in, however the YAML writes it: after "- " or not, the key
-	// or the value in quotes, with a comment after it, or on the lines below.
+	// Every value of <key> in a block and the column its key is in, however the YAML writes it: after "- " or not, the
+	// key or the value in quotes, with a comment after it, or on the lines below.
 	private static (int Column, string Text)[] Values(string block, string key)
 	{
 		string[] lines = WithoutComments(block);
