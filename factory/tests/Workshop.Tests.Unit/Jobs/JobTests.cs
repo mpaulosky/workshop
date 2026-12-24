@@ -958,8 +958,605 @@ public class JobTests
 		resumedAgain.GoAhead.Should().BeNull();
 	}
 
+	// The approver ruled a leftover needs the spec changed: the Job goes back to Spec without the Tests mark, and neither
+	// that move nor the build after it starts a Round.
+	[Fact]
+	public void MoveTo_SpecFromApproveAsAWidening_KeepsTheRoundThroughTheNextBuild()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = JobStage.Approve, Round = 2 };
+
+		// Act
+		Outcome<Job> widened = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true);
+		Outcome<Job> built = widened.Value!.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "spec ready");
+
+		// Assert
+		widened.Value.Should().BeEquivalentTo(new
+		{
+			Stage = JobStage.Spec,
+			Round = 2,
+			History = new[] { new JobEvent(JobStage.Approve, JobStage.Spec, FixedTime.Noon, "approver: a case") },
+		});
+		widened.Value!.History[^1].Tests.Should().BeFalse();
+		widened.Value.ExtraRounds.Should().BeNull();
+		built.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 2 });
+	}
+
+	[Theory]
+	[InlineData(2, 0, false, null)]
+	[InlineData(2, 1, false, "Job.WideningsExhausted")]
+	[InlineData(3, 0, false, "Job.RoundsExhausted")]
+	[InlineData(3, 1, false, "Job.RoundsExhausted")]
+	[InlineData(4, 0, false, "Job.RoundsExhausted")]
+	[InlineData(4, 1, true, null)]
+	[InlineData(4, 2, true, "Job.WideningsExhausted")]
+	[InlineData(5, 1, true, "Job.RoundsExhausted")]
+	[InlineData(6, 1, true, "Job.RoundsExhausted")]
+	public void MoveTo_Widening_IsRefusedOnceTheCapOrTheRoundsAreUsedUp(
+		int round, int widenings, bool extraRoundsGiven, string? expectedError)
+	{
+		// Arrange
+		Job job = WithLeftovers(JobStage.Approve, round, widenings, extraRoundsGiven);
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true);
+
+		// Assert
+		JobStage? expectedStage = expectedError is null ? JobStage.Spec : null;
+		int? expectedRound = expectedError is null ? round : null;
+		outcome.ErrorCode.Should().Be(expectedError);
+		(outcome.Value?.Stage).Should().Be(expectedStage);
+		(outcome.Value?.Round).Should().Be(expectedRound);
+
+		// A plain widening neither gives the extra Rounds nor forgets the ones the job has
+		int? expectedExtraRounds = expectedError is null && extraRoundsGiven ? 0 : null;
+		(outcome.Value?.ExtraRounds).Should().Be(expectedExtraRounds);
+	}
+
+	[Fact]
+	public void MoveTo_WideningsAndSendBacksForTests_DontCountTowardEachOthersCap()
+	{
+		// Arrange
+		JobEvent sentBack = new(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		JobEvent sentBackByTheApprover = new(JobStage.Approve, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		JobEvent widening = new(JobStage.Approve, JobStage.Spec, FixedTime.Noon, "approver: a case");
+		Job neverWidened = Job.Start(42, "Add User search") with
+		{
+			Stage = JobStage.Approve,
+			Round = 2,
+			History = [sentBack, sentBack, sentBackByTheApprover],
+		};
+		Job widenedOnce = Job.Start(42, "Add User search") with
+		{
+			Stage = JobStage.Review,
+			Round = 2,
+			History = [sentBack, sentBack, widening],
+		};
+
+		// Act
+		Outcome<Job> firstWidening = neverWidened.MoveTo(
+			JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true);
+		Outcome<Job> thirdSendBack = widenedOnce.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "tests: 2", tests: true);
+
+		// Assert
+		firstWidening.ErrorCode.Should().BeNull();
+		firstWidening.Value!.Stage.Should().Be(JobStage.Spec);
+		thirdSendBack.ErrorCode.Should().BeNull();
+		thirdSendBack.Value!.Stage.Should().Be(JobStage.Spec);
+	}
+
+	// Each row's move is legal, or refused for another reason, without its flags: Round 1 for a move no flag is listed
+	// for, and for a mix the Round its flag needs.
+	[Theory]
+	[InlineData(JobStage.Review, JobStage.Spec, 1, true, false, false, false)]
+	[InlineData(JobStage.Build, JobStage.Spec, 1, true, false, false, false)]
+	[InlineData(JobStage.Gate, JobStage.Spec, 1, true, false, false, false)]
+	[InlineData(JobStage.Intake, JobStage.Spec, 1, true, false, false, false)]
+	[InlineData(JobStage.Approve, JobStage.Build, 1, true, false, false, false)]
+	[InlineData(JobStage.Approve, JobStage.Escalated, 1, true, false, false, false)]
+	[InlineData(JobStage.Approve, JobStage.Build, 3, true, true, false, false)]
+	[InlineData(JobStage.Gate, JobStage.Build, 1, false, true, false, false)]
+	[InlineData(JobStage.Escalated, JobStage.Build, 1, false, true, false, false)]
+	[InlineData(JobStage.Spec, JobStage.Build, 1, false, true, false, false)]
+	[InlineData(JobStage.Gate, JobStage.Build, 3, false, true, false, false)]
+	[InlineData(JobStage.Review, JobStage.Spec, 3, true, true, false, false)]
+	[InlineData(JobStage.Approve, JobStage.Spec, 3, false, true, false, false)]
+	[InlineData(JobStage.Approve, JobStage.Spec, 2, true, false, true, false)]
+	[InlineData(JobStage.Approve, JobStage.Spec, 2, true, false, false, true)]
+	[InlineData(JobStage.Review, JobStage.Build, 3, false, true, true, false)]
+	[InlineData(JobStage.Review, JobStage.Build, 3, false, true, false, true)]
+	[InlineData(JobStage.Approve, JobStage.Build, 3, false, true, true, false)]
+	[InlineData(JobStage.Approve, JobStage.Build, 3, false, true, false, true)]
+	[InlineData(JobStage.Approve, JobStage.Spec, 3, true, true, true, false)]
+	[InlineData(JobStage.Approve, JobStage.Spec, 3, true, true, false, true)]
+	public void MoveTo_WideningOrExtraRoundsOnAnotherMove_IsRefused(
+		JobStage from, JobStage to, int round, bool widen, bool extraRounds, bool tests, bool conflict)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = round };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", conflict: conflict, tests: tests, widen: widen, extraRounds: extraRounds);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.IllegalMove");
+		outcome.Value.Should().BeNull();
+	}
+
+	[Fact]
+	public void MoveTo_WideningOrExtraRoundsWithAGoAhead_IsRefused()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = JobStage.Escalated, Round = 3 };
+
+		// Act
+		Outcome<Job> widened = job.MoveTo(
+			JobStage.Approve, MaxRounds, FixedTime.Noon, "why", goAhead: GoAheadHead, widen: true);
+		Outcome<Job> withExtraRounds = job.MoveTo(
+			JobStage.Approve, MaxRounds, FixedTime.Noon, "why", goAhead: GoAheadHead, extraRounds: true);
+
+		// Assert
+		widened.ErrorCode.Should().Be("Job.IllegalMove");
+		withExtraRounds.ErrorCode.Should().Be("Job.IllegalMove");
+	}
+
+	// Each move is legal without the go-ahead, so only the mix refuses it.
+	[Theory]
+	[InlineData(JobStage.Approve, JobStage.Spec, 2, true, false)]
+	[InlineData(JobStage.Approve, JobStage.Build, 3, false, true)]
+	[InlineData(JobStage.Review, JobStage.Build, 3, false, true)]
+	[InlineData(JobStage.Approve, JobStage.Spec, 3, true, true)]
+	public void MoveTo_WideningOrExtraRoundsThatIsLegalAlone_IsRefusedWithAGoAhead(
+		JobStage from, JobStage to, int round, bool widen, bool extraRounds)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = round };
+
+		// Act
+		Outcome<Job> alone = job.MoveTo(to, MaxRounds, FixedTime.Noon, "why", widen: widen, extraRounds: extraRounds);
+		Outcome<Job> mixed = job.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", goAhead: GoAheadHead, widen: widen, extraRounds: extraRounds);
+
+		// Assert
+		alone.ErrorCode.Should().BeNull();
+		mixed.ErrorCode.Should().Be("Job.IllegalMove");
+		mixed.Value.Should().BeNull();
+	}
+
+	// A stopped job may still escalate, but not with either flag: the plain move is the one that's left.
+	[Theory]
+	[InlineData(JobStage.Approve, true, false)]
+	[InlineData(JobStage.Approve, false, true)]
+	[InlineData(JobStage.Review, false, true)]
+	public void MoveTo_EscalatedWithAWideningOrExtraRoundsWhileStopped_IsRefused(
+		JobStage from, bool widen, bool extraRounds)
+	{
+		// Arrange
+		Job running = Job.Start(42, "Add User search") with { Stage = from, Round = 3 };
+		Job stopped = running.Stop(FixedTime.Noon, "hold on").Value!;
+
+		// Act
+		Outcome<Job> plain = stopped.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "why");
+		Outcome<Job> flagged = stopped.MoveTo(
+			JobStage.Escalated, MaxRounds, FixedTime.Noon, "why", widen: widen, extraRounds: extraRounds);
+
+		// Assert
+		plain.ErrorCode.Should().BeNull();
+		flagged.ErrorCode.Should().Be("Job.Stopped");
+		flagged.Value.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Approve, JobStage.Spec, 2, true, false)]
+	[InlineData(JobStage.Approve, JobStage.Build, 3, false, true)]
+	[InlineData(JobStage.Review, JobStage.Build, 3, false, true)]
+	[InlineData(JobStage.Approve, JobStage.Spec, 3, true, true)]
+	public void MoveTo_WideningOrExtraRoundsWhileStopped_IsRefused(
+		JobStage from, JobStage to, int round, bool widen, bool extraRounds)
+	{
+		// Arrange
+		Job running = Job.Start(42, "Add User search") with { Stage = from, Round = round };
+		Job stopped = running.Stop(FixedTime.Noon, "hold on").Value!;
+
+		// Act
+		Outcome<Job> whileRunning = running.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", widen: widen, extraRounds: extraRounds);
+		Outcome<Job> whileStopped = stopped.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", widen: widen, extraRounds: extraRounds);
+
+		// Assert: the same move is legal for the job that isn't stopped, so only the stop refuses it
+		whileRunning.ErrorCode.Should().BeNull();
+		whileStopped.ErrorCode.Should().Be("Job.Stopped");
+		whileStopped.Value.Should().BeNull();
+	}
+
+	// A widening rewrites what the job does, which the person never saw, so it ends the go-ahead as a send-back for
+	// tests does.
+	[Fact]
+	public void GoAhead_AfterAWidening_HasLapsed()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+
+		// Act
+		job = job.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true).Value!;
+
+		// Assert
+		job.GoAhead.Should().BeNull();
+	}
+
+	// Review findings ended the go-ahead and the approver sent the job back: the move's note says so, and the engine
+	// stops counting the go-ahead, so the next Round's passing reviews bring it back neither for a push nor a merge.
+	[Theory]
+	[InlineData("plain", 1, "approver: changes; go-ahead ended")]
+	[InlineData("conflict", 1, "conflicts with main; go-ahead ended")]
+	[InlineData("extra rounds", MaxRounds, "approver: changes; go-ahead ended")]
+	public void GoAhead_AfterAMoveBackToBuildThatSaysItEnded_HasLapsedThroughTheNextRounds(
+		string form, int round, string note)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = round };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		JobEvent given = job.History[^1];
+
+		// Act
+		Job atBuild = job.MoveTo(
+			JobStage.Build, MaxRounds, FixedTime.Noon, note, conflict: form == "conflict",
+			extraRounds: form == "extra rounds").Value!;
+		Job atGate = atBuild.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon, null).Value!;
+		Job atReview = atGate.MoveTo(JobStage.Review, MaxRounds, FixedTime.Noon, null).Value!;
+		Job atApprove = atReview.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, null).Value!;
+
+		// Assert
+		job.GoAhead.Should().Be(given);
+		atBuild.GoAhead.Should().BeNull();
+		atGate.GoAhead.Should().BeNull();
+		atReview.GoAhead.Should().BeNull();
+		atApprove.GoAhead.Should().BeNull();
+	}
+
+	// The words end a go-ahead only on a move to Build: a merge's note that ends in them leaves it as it was.
+	[Fact]
+	public void GoAhead_AfterAMoveFromApproveToMergedWhoseNoteSaysItEnded_StillHolds()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		JobEvent given = job.History[^1];
+
+		// Act
+		job = job.MoveTo(JobStage.Merged, MaxRounds, FixedTime.Noon, "merged; go-ahead ended").Value!;
+
+		// Assert
+		job.History[^1].Should().BeEquivalentTo(new { From = JobStage.Approve, To = JobStage.Merged });
+		job.GoAhead.Should().Be(given);
+	}
+
+	// Only a move from Approve to Build whose note ends in the words ends a go-ahead this way.
+	[Theory]
+	[InlineData(JobStage.Approve, "merge gate failed: Gate.ChecksFailed")]
+	[InlineData(JobStage.Approve, "approver: changes; go-ahead ended by nobody")]
+	[InlineData(JobStage.Approve, "approver: changes; Go-Ahead Ended")]
+	[InlineData(JobStage.Gate, "gate failed; go-ahead ended")]
+	public void GoAhead_AfterAMoveBackToBuildThatDoesntSayItEnded_StillHolds(JobStage from, string note)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		JobEvent given = job.History[^1];
+		if (from == JobStage.Gate)
+		{
+			job = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "merge gate failed").Value!
+				.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon, null).Value!;
+		}
+
+		// Act
+		job = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, note).Value!;
+
+		// Assert
+		job.History[^1].Should().BeEquivalentTo(new { From = from, To = JobStage.Build, Note = note });
+		job.GoAhead.Should().Be(given);
+	}
+
+	[Fact]
+	public void GoAhead_GivenAgainAfterAMoveBackSaidItEnded_IsTheNewOne()
+	{
+		// Arrange
+		const string newHead = "fedcba9876543210fedcba9876543210fedcba98";
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!
+			.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "approver: changes; go-ahead ended").Value!
+			.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Review, MaxRounds, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "needs a new go-ahead").Value!;
+
+		// Act
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "go ahead again", goAhead: newHead).Value!;
+
+		// Assert
+		job.GoAhead.Should().BeEquivalentTo(new { GoAhead = newHead, Note = "go ahead again" });
+	}
+
+	// A job stopped earlier merges only on a go-ahead given since, and one the move back ended is none.
+	[Fact]
+	public void MoveTo_MergedAfterAStopAndAGoAheadTheMoveBackEnded_IsRefused()
+	{
+		// Arrange: stopped, resumed and given a new go-ahead, which merges the job while it holds
+		Job resumed = At(JobStage.Approve).Stop(FixedTime.Noon, "hold on").Value!
+			.Resume(FixedTime.Noon.AddHours(1), "go on").Value!;
+		Job givenAgain = resumed
+			.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon.AddHours(2), "needs a new go-ahead").Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(3), "go ahead again", goAhead: GoAheadHead).Value!;
+		Job backAtApprove = givenAgain
+			.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon.AddHours(4), "approver: changes; go-ahead ended").Value!
+			.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon.AddHours(5), null).Value!
+			.MoveTo(JobStage.Review, MaxRounds, FixedTime.Noon.AddHours(6), null).Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(7), null).Value!;
+
+		// Act
+		Outcome<Job> whileItHolds = givenAgain.MoveTo(JobStage.Merged, MaxRounds, FixedTime.Noon.AddHours(4), null);
+		Outcome<Job> onceEnded = backAtApprove.MoveTo(JobStage.Merged, MaxRounds, FixedTime.Noon.AddHours(8), null);
+
+		// Assert
+		whileItHolds.ErrorCode.Should().BeNull();
+		onceEnded.ErrorCode.Should().Be("Job.NoGoAhead");
+		onceEnded.Value.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData(JobStage.Review)]
+	[InlineData(JobStage.Approve)]
+	public void MoveTo_BuildWithExtraRounds_StartsTheNextRoundAndRecordsThem(JobStage from)
+	{
+		// Arrange
+		JobEvent accepted = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted");
+		JobEvent ready = new(JobStage.Spec, JobStage.Build, FixedTime.Noon, "spec ready");
+		Job job = Job.Start(42, "Add User search") with { Stage = from, Round = 3, History = [accepted, ready] };
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(
+			JobStage.Build, MaxRounds, FixedTime.Noon, "review findings", extraRounds: true);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 4, ExtraRounds = 2 });
+		outcome.Value!.History[^1].Should().Be(new JobEvent(from, JobStage.Build, FixedTime.Noon, "review findings"));
+	}
+
+	// An ordinary widening's build keeps the Round; one given the extra Rounds starts the next, so the Round that ended
+	// keeps its answers.
+	[Fact]
+	public void MoveTo_WideningWithExtraRounds_StartsTheNextRoundAtTheBuild()
+	{
+		// Arrange
+		JobEvent accepted = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted");
+		Job job = Job.Start(42, "Add User search") with { Stage = JobStage.Approve, Round = 3, History = [accepted] };
+
+		// Act
+		Outcome<Job> widened = job.MoveTo(
+			JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true, extraRounds: true);
+		Outcome<Job> built = widened.Value!.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "spec ready");
+
+		// Assert
+		widened.Value.Should().BeEquivalentTo(new { Stage = JobStage.Spec, Round = 3, ExtraRounds = 1 });
+		widened.Value!.History[^1].Should().Be(
+			new JobEvent(JobStage.Approve, JobStage.Spec, FixedTime.Noon, "approver: a case"));
+		built.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 4, ExtraRounds = 1 });
+	}
+
+	[Theory]
+	[InlineData(JobStage.Gate)]
+	[InlineData(JobStage.Review)]
+	[InlineData(JobStage.Approve)]
+	public void MoveTo_BuildAfterExtraRounds_AllowsTwoRoundsBeyondTheMaximum(JobStage from)
+	{
+		// Arrange
+		Job fourth = WithLeftovers(from, round: 4, widenings: 0, extraRoundsGiven: true);
+		Job fifth = WithLeftovers(from, round: 5, widenings: 0, extraRoundsGiven: true);
+
+		// Act
+		Outcome<Job> allowed = fourth.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "review findings");
+		Outcome<Job> refused = fifth.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "review findings");
+
+		// Assert
+		allowed.ErrorCode.Should().BeNull();
+		allowed.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 5 });
+		refused.ErrorCode.Should().Be("Job.RoundsExhausted");
+		refused.Value.Should().BeNull();
+	}
+
+	// Each row is tried on a move to Build and on a widening, which take the extra Rounds by the same rules.
+	[Theory]
+	[InlineData(3, 0, false, null)]
+	[InlineData(2, 1, false, null)]
+	[InlineData(2, 0, false, "Job.ExtraRoundsNotNeeded")]
+	[InlineData(4, 0, true, "Job.ExtraRoundsExhausted")]
+	[InlineData(5, 1, true, "Job.ExtraRoundsExhausted")]
+	[InlineData(5, 0, false, "Job.ExtraRoundsExhausted")]
+	[InlineData(6, 0, false, "Job.ExtraRoundsExhausted")]
+	[InlineData(4, 0, false, null)]
+	[InlineData(2, 0, true, "Job.ExtraRoundsExhausted")]
+	public void MoveTo_ExtraRounds_AreGivenOnceAndOnlyWhenARoundOrAWideningIsMissing(
+		int round, int widenings, bool alreadyGiven, string? expectedError)
+	{
+		// Arrange
+		Job job = WithLeftovers(JobStage.Approve, round, widenings, alreadyGiven);
+
+		// Act
+		Outcome<Job> toBuild = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "approver: a fix", extraRounds: true);
+		Outcome<Job> toSpec = job.MoveTo(
+			JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true, extraRounds: true);
+
+		// Assert
+		int? expectedGiven = expectedError is null ? job.History.Count : null;
+		toBuild.ErrorCode.Should().Be(expectedError);
+		(toBuild.Value?.ExtraRounds).Should().Be(expectedGiven);
+		toSpec.ErrorCode.Should().Be(expectedError);
+		(toSpec.Value?.ExtraRounds).Should().Be(expectedGiven);
+	}
+
+	// The extra Rounds raise only the Round limit: a conflict and a send-back for tests stay capped at maxBuildRounds,
+	// so the fourth of either is refused at Round 4 of 5 as it is without them.
+	[Theory]
+	[InlineData(true, 2, null)]
+	[InlineData(true, 3, "Job.ConflictsExhausted")]
+	[InlineData(false, 2, null)]
+	[InlineData(false, 3, "Job.TestsExhausted")]
+	public void MoveTo_ConflictOrSendBackForTestsAfterExtraRounds_StaysCappedAtTheMaximum(
+		bool conflict, int earlier, string? expectedError)
+	{
+		// Arrange
+		JobEvent accepted = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted");
+		JobEvent earlierMove = conflict
+			? new JobEvent(JobStage.Gate, JobStage.Build, FixedTime.Noon, "conflicts with main", Conflict: true)
+			: new JobEvent(JobStage.Review, JobStage.Spec, FixedTime.Noon, "tests: 1", Tests: true);
+		Job job = Job.Start(42, "Add User search") with
+		{
+			Stage = JobStage.Approve,
+			Round = 4,
+			History = [accepted, .. Enumerable.Repeat(earlierMove, earlier)],
+			ExtraRounds = 0,
+		};
+		JobStage to = conflict ? JobStage.Build : JobStage.Spec;
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", conflict: conflict, tests: !conflict);
+
+		// Assert
+		JobStage? expectedStage = expectedError is null ? to : null;
+		int? expectedRound = expectedError is null ? 4 : null;
+		outcome.ErrorCode.Should().Be(expectedError);
+		(outcome.Value?.Stage).Should().Be(expectedStage);
+		(outcome.Value?.Round).Should().Be(expectedRound);
+	}
+
+	// An unlisted move, or a mix, is refused as that before anything else: each row's job has also used up its extra
+	// Rounds, its Rounds or its widenings, which a listed move would be refused for.
+	[Theory]
+	[InlineData(JobStage.Gate, JobStage.Build, 4, 0, true, false, true, false, false)]
+	[InlineData(JobStage.Approve, JobStage.Build, 4, 0, true, false, true, false, true)]
+	[InlineData(JobStage.Review, JobStage.Spec, 3, 0, false, true, false, false, false)]
+	[InlineData(JobStage.Review, JobStage.Spec, 2, 1, false, true, false, false, false)]
+	[InlineData(JobStage.Approve, JobStage.Spec, 2, 1, false, true, false, true, false)]
+	public void MoveTo_WideningOrExtraRoundsOnAnotherMoveOfAJobWithNothingLeft_IsRefusedAsAnIllegalMove(
+		JobStage from, JobStage to, int round, int widenings, bool extraRoundsGiven, bool widen, bool extraRounds,
+		bool tests, bool conflict)
+	{
+		// Arrange
+		Job job = WithLeftovers(from, round, widenings, extraRoundsGiven);
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(
+			to, MaxRounds, FixedTime.Noon, "why", conflict: conflict, tests: tests, widen: widen, extraRounds: extraRounds);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.IllegalMove");
+		outcome.Value.Should().BeNull();
+	}
+
+	// The Round limit is counted from maxBuildRounds whatever Round the job is in, so a Round a person added by sending
+	// an escalated job back counts toward it: a job past the limit goes back to Build no more than one at it.
+	[Theory]
+	[InlineData(JobStage.Gate, 4, false)]
+	[InlineData(JobStage.Approve, 4, false)]
+	[InlineData(JobStage.Gate, 6, true)]
+	[InlineData(JobStage.Review, 6, true)]
+	public void MoveTo_BuildFromARoundBeyondTheLimit_IsRefused(JobStage from, int round, bool extraRoundsGiven)
+	{
+		// Arrange
+		Job job = WithLeftovers(from, round, widenings: 0, extraRoundsGiven);
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "review findings");
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.RoundsExhausted");
+		outcome.Value.Should().BeNull();
+	}
+
+	// A widening made with the extra Rounds is one of the two the job then has.
+	[Fact]
+	public void MoveTo_WideningAfterOneMadeWithExtraRounds_CountsThatOneTowardTheLimit()
+	{
+		// Arrange
+		Job job = WithLeftovers(JobStage.Approve, round: 3, widenings: 0, extraRoundsGiven: false);
+		Job widened = job.MoveTo(
+			JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true, extraRounds: true).Value!;
+		Job backAtApprove = widened with { Stage = JobStage.Approve, Round = 4 };
+
+		// Act
+		Outcome<Job> second = backAtApprove.MoveTo(
+			JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true);
+		Outcome<Job> third = (second.Value! with { Stage = JobStage.Approve }).MoveTo(
+			JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true);
+
+		// Assert
+		widened.ExtraRounds.Should().Be(1);
+		second.ErrorCode.Should().BeNull();
+		third.ErrorCode.Should().Be("Job.WideningsExhausted");
+		third.Value.Should().BeNull();
+	}
+
+	// Review takes the extra Rounds by the rule Approve does: not while a Round and a widening are both left.
+	[Fact]
+	public void MoveTo_BuildWithExtraRoundsFromReviewWhileARoundAndAWideningAreLeft_IsRefused()
+	{
+		// Arrange
+		Job job = WithLeftovers(JobStage.Review, round: 2, widenings: 0, extraRoundsGiven: false);
+
+		// Act
+		Outcome<Job> outcome = job.MoveTo(
+			JobStage.Build, MaxRounds, FixedTime.Noon, "review findings", extraRounds: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.ExtraRoundsNotNeeded");
+		outcome.Value.Should().BeNull();
+	}
+
+	[Fact]
+	public void Serialize_ExtraRounds_AreWrittenOnlyOnceGivenAndReadAsNoneWithoutTheKey()
+	{
+		// Arrange
+		Job without = new(42, "Add search", JobStage.Gate, 1, []);
+		Job with = without with { ExtraRounds = 7 };
+		const string before = """
+			{ "issue": 42, "title": "Add search", "stage": "Gate", "round": 1, "history": [] }
+			""";
+
+		// Act
+		string withJson = JsonSerializer.Serialize(with, WorkshopJson.Default.Job);
+		string withoutJson = JsonSerializer.Serialize(without, WorkshopJson.Default.Job);
+		Job? read = JsonSerializer.Deserialize(before, WorkshopJson.Default.Job);
+		Job? readBack = JsonSerializer.Deserialize(withJson, WorkshopJson.Default.Job);
+
+		// Assert
+		withJson.Should().Contain("\"extraRounds\": 7");
+		withoutJson.Should().NotContain("extraRounds");
+		read!.ExtraRounds.Should().BeNull();
+		readBack!.ExtraRounds.Should().Be(7);
+	}
+
 	private static Job At(JobStage stage, JobTrack track = JobTrack.Workshop)
 	{
 		return Job.Start(42, "Add User search", track) with { Stage = stage, Round = 1 };
+	}
+
+	// A job whose history holds its first move to Spec and then as many widenings, with the extra Rounds given, when
+	// they were, at the first move.
+	private static Job WithLeftovers(JobStage stage, int round, int widenings, bool extraRoundsGiven)
+	{
+		JobEvent accepted = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted");
+		JobEvent widening = new(JobStage.Approve, JobStage.Spec, FixedTime.Noon, "approver: a case");
+		return Job.Start(42, "Add User search") with
+		{
+			Stage = stage,
+			Round = round,
+			History = [accepted, .. Enumerable.Repeat(widening, widenings)],
+			ExtraRounds = extraRoundsGiven ? 0 : null,
+		};
 	}
 }

@@ -340,7 +340,8 @@ public sealed class Pipeline(
 		{
 			return Outcome<JobEvent>.Fail(
 				"Job.NoGoAhead",
-				$"Job {issue} has no go-ahead that holds: none was given, or the job escalated or was stopped since.");
+				$"Job {issue} has no go-ahead that holds: none was given, or it ended when the job escalated, was "
+				+ "stopped or moved back to Spec or Build.");
 		}
 
 		bool reviewedSince = job.History.SkipWhile(move => !ReferenceEquals(move, goAhead)).Skip(1)
@@ -561,6 +562,13 @@ public sealed class Pipeline(
 	///   The issue that replaces this one, on a move to Rejected; any other move ignores it. It can't be the job's own,
 	///   and it must be an open issue: not a closed one, and not a pull request.
 	/// </param>
+	/// <param name="widen">
+	///   A widening, from Approve to Spec, for a leftover the approver ruled needs the spec changed. It keeps the round
+	///   and, as a send-back for tests does, trusts only the protected files the job's earlier move to Spec checked.
+	/// </param>
+	/// <param name="extraRounds">
+	///   Gives the job its extra Rounds, on a move to Build from Review or Approve or on a widening.
+	/// </param>
 	/// <returns>
 	///   The moved job, or why it didn't move, with the job left as it was: <c>Job.NoteRequired</c>,
 	///   <c>Job.ReplacedByInvalid</c>, <c>Job.ReplacedBySelf</c>, <c>Job.ReplacedByNotOpen</c> for a replacement that
@@ -580,7 +588,9 @@ public sealed class Pipeline(
 		bool conflict = false,
 		string? goAhead = null,
 		bool tests = false,
-		int? replacedBy = null)
+		int? replacedBy = null,
+		bool widen = false,
+		bool extraRounds = false)
 	{
 		CommentWarning = null;
 		Outcome<Job> loaded = folders.For(issue).ReadJob();
@@ -590,7 +600,7 @@ public sealed class Pipeline(
 		}
 
 		Outcome<Job> moved = job.MoveTo(
-			stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict, goAhead, tests);
+			stage, config.MaxBuildRounds, time.GetUtcNow(), note, conflict, goAhead, tests, widen, extraRounds);
 		if (moved.Value is not Job next)
 		{
 			return moved;
@@ -645,10 +655,11 @@ public sealed class Pipeline(
 
 		// The Gate lets a Workshop job change the protected files intake listed, so only an author who could push them
 		// may have them listed; an organisation's read-only members can't. The move records the list it checked, and
-		// the Gate trusts no other. A send-back for tests is no second intake, so it checks nothing and carries forward
-		// the list the job's earlier move to Spec checked: intake.json, which may have changed since, isn't read.
+		// the Gate trusts no other. A send-back for tests, or a widening, is no second intake, so it checks nothing and
+		// carries forward the list the job's earlier move to Spec checked: intake.json, which may have changed since,
+		// isn't read.
 		JobFolder folder = folders.For(issue);
-		if (tests && next.Stage == JobStage.Spec && next.Track == JobTrack.Workshop)
+		if ((tests || widen) && next.Stage == JobStage.Spec && next.Track == JobTrack.Workshop)
 		{
 			if (job.History.LastOrDefault(move => move.To == JobStage.Spec)?.ProtectedFiles is { Count: > 0 } files)
 			{
@@ -737,7 +748,7 @@ public sealed class Pipeline(
 		next = saved.Value;
 		moved = saved;
 		folder.DeleteQuestion();
-		string comment = MoveComment(job, next, note, conflict, goAhead, tests)
+		string comment = MoveComment(job, next, note, conflict, goAhead, tests, widen, extraRounds)
 			+ (replacement is int replacedWith
 				? string.Create(CultureInfo.InvariantCulture, $" Replaced by #{replacedWith}.")
 				: null);
@@ -1660,12 +1671,16 @@ public sealed class Pipeline(
 	}
 
 	// One line, and nothing from the job's files: the move, the round, the go-ahead's short head and the note.
-	private static string MoveComment(Job from, Job to, string? note, bool conflict, string? goAhead, bool tests)
+	private static string MoveComment(
+		Job from, Job to, string? note, bool conflict, string? goAhead, bool tests, bool widen, bool extraRounds)
 	{
 		string how = goAhead is not null
 			? $" at {goAhead[..ShortHeadLength]}"
 			: conflict ? " (conflict, Round kept)"
-			: tests ? " (tests, Round kept)" : string.Empty;
+			: tests ? " (tests, Round kept)"
+			: widen && extraRounds ? " (widening, extra Rounds)"
+			: widen ? " (widening, Round kept)"
+			: extraRounds ? " (extra Rounds)" : string.Empty;
 		string line = OneLine(note);
 		string why = line.Length == 0 ? string.Empty : ": " + CodeSpan(line);
 		return string.Create(

@@ -41,6 +41,9 @@ public sealed class JobCli(
 		       job move <issue> <stage> [--note <text>]
 		       job move <issue> build --conflict [--note <text>]
 		       job move <issue> spec --tests [--note <text>]
+		       job move <issue> spec --widen [--note <text>]
+		       job move <issue> build --extra-rounds [--note <text>]
+		       job move <issue> spec --widen --extra-rounds [--note <text>]
 		       job move <issue> delivered --note <text>
 		       job move <issue> rejected --note <text> [--replaced-by <issue>]
 		       job move <issue> approve --go-ahead <head> [--note <text>]
@@ -92,6 +95,22 @@ public sealed class JobCli(
 				await MoveAsync(number, "spec", null, cancellationToken, tests: true).ConfigureAwait(false),
 			["move", string issue, "spec", "--tests", "--note", string note] when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, "spec", note, cancellationToken, tests: true).ConfigureAwait(false),
+			["move", string issue, "spec", "--widen"] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "spec", null, cancellationToken, widen: true).ConfigureAwait(false),
+			["move", string issue, "spec", "--widen", "--note", string note] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "spec", note, cancellationToken, widen: true).ConfigureAwait(false),
+			["move", string issue, "build", "--extra-rounds"] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", null, cancellationToken, extraRounds: true).ConfigureAwait(false),
+			["move", string issue, "build", "--extra-rounds", "--note", string note]
+				when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "build", note, cancellationToken, extraRounds: true).ConfigureAwait(false),
+			["move", string issue, "spec", "--widen", "--extra-rounds"] when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "spec", null, cancellationToken, widen: true, extraRounds: true)
+					.ConfigureAwait(false),
+			["move", string issue, "spec", "--widen", "--extra-rounds", "--note", string note]
+				when TryParseIssue(issue, out int number) =>
+				await MoveAsync(number, "spec", note, cancellationToken, widen: true, extraRounds: true)
+					.ConfigureAwait(false),
 			["move", string issue, "approve", "--go-ahead", string head] when TryParseIssue(issue, out int number) =>
 				await MoveAsync(number, "approve", null, cancellationToken, goAhead: head).ConfigureAwait(false),
 			["move", string issue, "approve", "--go-ahead", string head, "--note", string note]
@@ -165,7 +184,9 @@ public sealed class JobCli(
 		bool conflict = false,
 		string? goAhead = null,
 		bool tests = false,
-		int? replacedBy = null)
+		int? replacedBy = null,
+		bool widen = false,
+		bool extraRounds = false)
 	{
 		// Enum.TryParse also accepts numbers, which would let "3" name a stage.
 		if (!Enum.TryParse(stageName, ignoreCase: true, out JobStage stage) || char.IsDigit(stageName[0]))
@@ -174,7 +195,8 @@ public sealed class JobCli(
 		}
 
 		return PrintJob(
-			await pipeline.MoveAsync(issue, stage, note, cancellationToken, conflict, goAhead, tests, replacedBy)
+			await pipeline.MoveAsync(
+				issue, stage, note, cancellationToken, conflict, goAhead, tests, replacedBy, widen, extraRounds)
 				.ConfigureAwait(false),
 			_ => null);
 	}

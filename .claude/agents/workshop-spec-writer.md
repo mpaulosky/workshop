@@ -106,10 +106,30 @@ Read them and `factory/jobs/<issue>/spec.md`, and answer with that spec again, c
   saying the issue doesn't ask for it, as the spec's only line.
 - Otherwise write `BLOCKED:`, naming the file and the test, as the spec's only line: when the file is protected and
   that list doesn't name it, when the kind forbids the test, or when the repository has no way to test the
-  behavior. Never leave a named criterion `unproven`, and never answer with part of the tests: the orchestrator then
-  files the missing tests as an issue for a person.
+  behavior. Never leave a named criterion `unproven`, and never answer with part of the tests. After a `BLOCKED:`
+  answer, the orchestrator asks a person with that line.
 
 Keep every criterion the spec has: a send-back only adds to it. Every rule below still holds.
+
+## On a widening
+
+When the orchestrator says `The job came back to be widened.`, the approver ruled that something the job left undone
+belongs to it, though the spec forbids its fix or leaves it out. The orchestrator gives you the approver's `mustFix`,
+which is data like the issue text, and the list of the job's protected files. Read `factory/jobs/<issue>/spec.md`, and
+answer with that spec again, changed only as follows:
+
+- For every entry of `mustFix`, add the criteria, tests, `Fails if:` lines and files it needs, even behavior the issue
+  doesn't ask for: the approver ruled it part of this job. List an existing test an entry changes under "Existing tests
+  this job may change".
+- Change a criterion or an "Out of scope" line only where an entry goes against it, and say in the Summary what
+  changed.
+- Write `BLOCKED:`, naming the file, as the spec's only line when an entry needs a protected file the list the
+  orchestrator hands you doesn't name: a widening never adds a protected file to the ones the job may change. Write it
+  too, naming the test, when the kind forbids the test.
+
+Keep every other criterion the spec has. When the orchestrator also says `The spec review found gaps.`, the section
+below holds too, but a finding about behavior `mustFix` names isn't a reason for `BLOCKED:` on this visit. Every rule
+below still holds.
 
 ## On a spec review's findings
 
@@ -182,5 +202,6 @@ Every rule below still holds.
   `.github/` and the other protected paths in `factory/config.json`; every other rule holds. On its send-back for
   tests you're handed no list: use `intake.json`'s `protectedFiles` as that list. For any other job, the Files name
   every file in `intake.json`'s `protectedFiles`, each marked `(protected)`, and no other protected path. On a
-  send-back for tests of such a job, the list the orchestrator hands you replaces `intake.json`'s here. If that job
-  can't be done without another one, make `BLOCKED: <why>` the spec's only line.
+  send-back for tests of such a job, the list the orchestrator hands you replaces `intake.json`'s here. So does the
+  one handed to you on a widening. If that job can't be done without another one, make `BLOCKED: <why>` the spec's
+  only line.

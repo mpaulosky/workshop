@@ -106,6 +106,10 @@ public sealed class JobCliTests : IDisposable
 	[InlineData("move", "42", "rejected", "--note", "x", "--replaced-by", "0")]
 	[InlineData("move", "42", "spec", "--note", "x", "--replaced-by", "43")]
 	[InlineData("move", "42", "rejected", "--replaced-by", "43", "--note", "x")]
+	[InlineData("move", "42", "build", "--widen")]
+	[InlineData("move", "42", "spec", "--extra-rounds")]
+	[InlineData("move", "42", "spec", "--note", "x", "--widen")]
+	[InlineData("move", "42", "spec", "--extra-rounds", "--widen")]
 	public async Task RunAsync_BadArguments_PrintsUsageAndExitsTwo(params string[] args)
 	{
 		// Arrange
@@ -116,6 +120,21 @@ public sealed class JobCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(2);
 		_error.ToString().Should().Contain("usage: job");
+	}
+
+	[Fact]
+	public async Task RunAsync_BadArguments_UsageListsTheWideningAndTheExtraRounds()
+	{
+		// Arrange
+
+		// Act
+		int exitCode = await _cli.RunAsync(["move", "42", "build", "--widen"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_error.ToString().Should().Contain("job move <issue> spec --widen [--note <text>]")
+			.And.Contain("job move <issue> build --extra-rounds [--note <text>]")
+			.And.Contain("job move <issue> spec --widen --extra-rounds [--note <text>]");
 	}
 
 	[Fact]
@@ -254,6 +273,61 @@ public sealed class JobCliTests : IDisposable
 			Round = 2,
 			History = new[] { new JobEvent(JobStage.Review, JobStage.Spec, FixedTime.Noon, note, Tests: true) },
 		});
+	}
+
+	[Theory]
+	[InlineData(2, JobStage.Spec, 2, false, null, "move", "42", "spec", "--widen")]
+	[InlineData(2, JobStage.Spec, 2, false, "a case", "move", "42", "spec", "--widen", "--note", "a case")]
+	[InlineData(3, JobStage.Build, 4, true, null, "move", "42", "build", "--extra-rounds")]
+	[InlineData(3, JobStage.Build, 4, true, "a fix", "move", "42", "build", "--extra-rounds", "--note", "a fix")]
+	[InlineData(3, JobStage.Spec, 3, true, null, "move", "42", "spec", "--widen", "--extra-rounds")]
+	[InlineData(
+		3, JobStage.Spec, 3, true, "a case", "move", "42", "spec", "--widen", "--extra-rounds", "--note", "a case")]
+	public async Task RunAsync_MoveToWidenOrWithExtraRounds_SavesTheMove(
+		int round, JobStage expected, int expectedRound, bool extraRoundsGiven, string? note, params string[] args)
+	{
+		// Arrange
+		JobEvent accepted = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted");
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, round, [accepted]));
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Should().BeEquivalentTo(new { Stage = expected, Round = expectedRound });
+		saved.ExtraRounds.Should().Be(extraRoundsGiven ? 1 : null);
+		saved.History[^1].Should().Be(new JobEvent(JobStage.Approve, expected, FixedTime.Noon, note));
+	}
+
+	[Theory]
+	[InlineData(2, 1, false, "Job.WideningsExhausted", "move", "42", "spec", "--widen")]
+	[InlineData(3, 0, false, "Job.RoundsExhausted", "move", "42", "spec", "--widen", "--note", "a case")]
+	[InlineData(2, 0, false, "Job.ExtraRoundsNotNeeded", "move", "42", "build", "--extra-rounds")]
+	[InlineData(2, 0, false, "Job.ExtraRoundsNotNeeded", "move", "42", "spec", "--widen", "--extra-rounds")]
+	[InlineData(4, 0, true, "Job.ExtraRoundsExhausted", "move", "42", "build", "--extra-rounds", "--note", "a fix")]
+	[InlineData(4, 0, true, "Job.ExtraRoundsExhausted", "move", "42", "spec", "--widen", "--extra-rounds")]
+	public async Task RunAsync_WideningOrExtraRoundsRefused_PrintsTheCodeAndExitsOne(
+		int round, int widenings, bool extraRoundsGiven, string errorCode, params string[] args)
+	{
+		// Arrange
+		JobEvent accepted = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted");
+		JobEvent widening = new(JobStage.Approve, JobStage.Spec, FixedTime.Noon, "approver: a case");
+		Job job = new(42, "Add User search", JobStage.Approve, round, [accepted, .. Enumerable.Repeat(widening, widenings)])
+		{
+			ExtraRounds = extraRoundsGiven ? 0 : null,
+		};
+		_jobs.For(42).WriteJob(job);
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith(errorCode + ": ");
+		_output.ToString().Should().BeEmpty();
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(job);
 	}
 
 	[Theory]

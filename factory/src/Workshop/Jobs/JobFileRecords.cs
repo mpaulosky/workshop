@@ -68,5 +68,22 @@ internal sealed record FindingFile(
 /// <param name="Decision">The decision.</param>
 /// <param name="FollowUps">What the approver left for later, which only the retro reads.</param>
 /// <param name="Risks">Each open finding an escalation leaves the person, which the board and the retro show.</param>
+/// <param name="Rulings">
+///   The approver's ruling on each leftover. Null for an answer saved before approvals held them, or without the list.
+/// </param>
 internal sealed record ApprovalFile(
-	string? Decision, IReadOnlyList<string?>? FollowUps = null, IReadOnlyList<string?>? Risks = null);
+	string? Decision,
+	IReadOnlyList<string?>? FollowUps = null,
+	IReadOnlyList<string?>? Risks = null,
+	IReadOnlyList<RulingFile?>? Rulings = null);
+
+/// <summary>
+///   The approver's ruling on one leftover: an open finding, or an entry in the builder's notes that names later work.
+/// </summary>
+/// <param name="Leftover">The leftover, in the approver's words.</param>
+/// <param name="Ruling">build, spec, follow-up or drop.</param>
+/// <param name="Widens">
+///   On a spec ruling, whether it goes against the spec or adds behavior the issue doesn't ask for. Null when left out.
+/// </param>
+/// <param name="Reason">Why the approver ruled so.</param>
+internal sealed record RulingFile(string? Leftover, string? Ruling, bool? Widens, string? Reason);
