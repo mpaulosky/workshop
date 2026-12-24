@@ -4203,6 +4203,221 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
 	}
 
+	// The commit the reviewers saw is the only one a merge gate may judge and push.
+	[Theory]
+	[InlineData("before the checks")]
+	[InlineData("while the checks ran")]
+	public async Task GateJobAsync_WorktreeAtAnotherCommitThanTheGivenHead_PushesNothing(string moved)
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Add User search") with { Stage = JobStage.Approve, Round = 1 });
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		WorktreeHead(Head);
+		if (moved == "before the checks")
+		{
+			_changes = _changes with { Head = Verified };
+		}
+		else
+		{
+			_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(_ =>
+			{
+				WorktreeHead(Verified);
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.GateJobAsync(
+			Issue, merge: true, push: true, TestContext.Current.CancellationToken, Head);
+
+		// Assert
+		if (moved == "before the checks")
+		{
+			outcome.ErrorCode.Should().Be("Gate.HeadMoved");
+			outcome.Message.Should().Contain(Head).And.Contain(Verified);
+			outcome.Value.Should().BeNull();
+			_checks.ReceivedCalls().Should().BeEmpty();
+		}
+		else
+		{
+			outcome.ErrorCode.Should().BeNull();
+			outcome.Value.Should().BeEquivalentTo(
+				new { Head, Passed = true, Pushed = false, ErrorCode = "Gate.HeadMoved" });
+			outcome.Value!.Message.Should().Contain(Head).And.Contain(Verified);
+			Folder.ReadGate().Value.Should().BeEquivalentTo(new { Head, Passed = true });
+		}
+
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task GateJobAsync_WorktreeAtTheGivenHead_PushesThatCommit()
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Add User search") with { Stage = JobStage.Approve, Round = 1 });
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		WorktreeHead(Head);
+		using StringWriter output = new();
+		using StringWriter error = new();
+		GateCli cli = new(_sut, output, error);
+
+		// Act
+		int exitCode = await cli.RunAsync(
+			["42", "--merge", "--push", "--head", Head], TestContext.Current.CancellationToken);
+
+		// Assert
+		error.ToString().Should().BeEmpty();
+		exitCode.Should().Be(0);
+		output.ToString().Should().Be($"PASS 42 at {Head}{Environment.NewLine}PUSHED 42{Environment.NewLine}");
+		ThePush().Should().Be(PushFromTheFreshRepository($"{Head}^{{commit}}:refs/heads/feature/42-x"));
+		// The look after the checks, which only a run given a head makes.
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args =>
+				args.SequenceEqual(Protected(Worktree, "rev-parse", "--verify", "HEAD^{commit}"))),
+			Arg.Any<IReadOnlyDictionary<string, string>>(),
+			Arg.Any<CancellationToken>());
+	}
+
+	// A go-ahead is a person's word on the job as it was: once another command moved it, the push no longer rests
+	// on what they saw, stop or no stop.
+	[Theory]
+	[InlineData("gate", "during the fetch", "escalated")]
+	[InlineData("gate", "during the fetch", "dropped")]
+	[InlineData("gate", "during the fetch", "moved to Build")]
+	[InlineData("gate", "during the fetch", "moved away and back")]
+	[InlineData("release", "during the fetch", "escalated")]
+	[InlineData("release", "during the fetch", "dropped")]
+	[InlineData("release", "during the fetch", "moved to Build")]
+	[InlineData("release", "during the fetch", "moved away and back")]
+	[InlineData("gate", "while the checks ran", "dropped")]
+	[InlineData("gate", "while the checks ran", "moved to Build")]
+	public async Task Push_OnAGoAheadWhoseJobMovedMeanwhile_IsRefusedAndPushesNothing(
+		string command, string when, string how)
+	{
+		// Arrange: the push rests on a go-ahead, and another command saves the job, with no stop, after it was read
+		await ProtectedFilesAsync(".github/workflows/ci.yml");
+		GoAhead(Head, "patch-1");
+		Patch("patch-1");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		JobStage now = how switch
+		{
+			"escalated" => JobStage.Escalated,
+			"dropped" => JobStage.Rejected,
+			"moved to Build" => JobStage.Build,
+			_ => JobStage.Approve,
+		};
+		if (command == "release")
+		{
+			Gated(Head, passed: true);
+		}
+
+		if (when == "during the fetch")
+		{
+			DuringTheFetch(() => MoveMeanwhile(how));
+		}
+		else
+		{
+			_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(_ =>
+			{
+				MoveMeanwhile(how);
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+		}
+
+		// Act
+		Outcome<GateRun> outcome = command == "release"
+			? await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken)
+			: await GateAsync(push: true);
+
+		// Assert
+		if (command == "release")
+		{
+			outcome.ErrorCode.Should().Be("Gate.JobMoved");
+		}
+		else
+		{
+			outcome.ErrorCode.Should().BeNull();
+			outcome.Value.Should().BeEquivalentTo(
+				new { Passed = true, Pushed = false, Held = false, ErrorCode = "Gate.JobMoved" });
+			Folder.ReadGate().Value.Should().BeEquivalentTo(new { Passed = true, Held = false });
+		}
+
+		Job saved = Folder.ReadJob().Value!;
+		saved.Stage.Should().Be(now);
+		saved.Stops.Should().BeNull();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// Two reads of an unchanged job.json give two lists of protected files, which are equal only by their content.
+	[Theory]
+	[InlineData("gate")]
+	[InlineData("release")]
+	public async Task Push_OnAGoAheadOfAnUnchangedJobWithListedProtectedFiles_Pushes(string command)
+	{
+		// Arrange
+		await ProtectedFilesAsync(".github/workflows/ci.yml", "global.json");
+		GoAhead(Head, "patch-1");
+		Patch("patch-1");
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		if (command == "release")
+		{
+			Gated(Head, passed: true);
+		}
+
+		// Act
+		Outcome<GateRun> outcome = command == "release"
+			? await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken)
+			: await GateAsync(push: true);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value.Should().BeEquivalentTo(new { Head, Pushed = true, ErrorCode = (string?)null });
+		Folder.ReadJob().Value!.History[^2].ProtectedFiles.Should().Equal(".github/workflows/ci.yml", "global.json");
+		await _git.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	// What the worktree's own head is when the Gate looks at it again after the checks.
+	private void WorktreeHead(string head)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args.SequenceEqual(Protected(Worktree, "rev-parse", "--verify", "HEAD^{commit}"))),
+				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, head + "\n", string.Empty));
+	}
+
+	// Saves what another job.cs run made of the job at Approve meanwhile, with no stop: it escalated it, dropped it,
+	// sent it back to Build without ending the go-ahead, or escalated it and took the same go-ahead again, so the
+	// Stage is the same and only the history differs.
+	private void MoveMeanwhile(string how)
+	{
+		Job job = Folder.ReadJob().Value!;
+		DateTimeOffset at = FixedTime.Noon.AddMinutes(1);
+		Job escalated = job.MoveTo(JobStage.Escalated, 3, at, "needs a person").Value!;
+		Folder.WriteJob(how switch
+		{
+			"escalated" => escalated,
+			"dropped" => escalated.MoveTo(JobStage.Rejected, 3, at, "replaced by #50").Value!,
+			"moved to Build" => job.MoveTo(JobStage.Build, 3, at, "approver: changes").Value!,
+			_ => escalated with
+			{
+				Stage = JobStage.Approve,
+				History =
+				[
+					.. escalated.History,
+					new JobEvent(
+						JobStage.Escalated, JobStage.Approve, at, "go-ahead", GoAhead: Head, ProtectedPatch: "patch-1"),
+				],
+			},
+		});
+	}
+
 	[Fact]
 	public async Task ReleaseAsync_JobUnreadableBeforeThePush_IsRefusedAndPushesNothing()
 	{

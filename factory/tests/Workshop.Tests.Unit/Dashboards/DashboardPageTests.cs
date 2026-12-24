@@ -215,6 +215,26 @@ public sealed class DashboardPageTests
 	}
 
 	[Fact]
+	public void Render_JobWhoseGoAheadTheMoveBackEnded_DoesntSayItMergesWhenGreen()
+	{
+		// Arrange: the approver sent the job back to Build with the option, and its note says nothing of the go-ahead
+		Job escalated = Reached(Job.Start(42, "Rotate the release token", JobTrack.Manual), JobStage.Escalated);
+		Job held = escalated.MoveTo(JobStage.Approve, 3, s_start, "go ahead", goAhead: GoAheadHead).Value!;
+		Job ended = held.MoveTo(JobStage.Build, 3, s_start, "approver: changes", endGoAhead: true).Value!;
+
+		// Act
+		string whileItHolds = DashboardPage.Render(Repository, [Dashboard(held)], s_start, live: false);
+		string html = DashboardPage.Render(Repository, [Dashboard(ended)], s_start, live: false);
+
+		// Assert
+		ended.Stage.Should().Be(JobStage.Build);
+		whileItHolds.Should().Contain("merge when green");
+		html.Should().Contain("""<span class="track">manual</span>""");
+		html.Should().NotContain("merge when green");
+		html.Should().NotContain("class=\"go-ahead\"");
+	}
+
+	[Fact]
 	public void Render_Answers_ShowTheGateAndEachReviewersVerdict()
 	{
 		// Arrange

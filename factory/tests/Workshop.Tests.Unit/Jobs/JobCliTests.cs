@@ -9,6 +9,7 @@
 
 using Workshop.Config;
 using Workshop.Costs;
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -19,6 +20,12 @@ public sealed class JobCliTests : IDisposable
 	private const string GoAheadHead = "0123456789abcdef0123456789abcdef01234567";
 
 	private const string Head = "abc123";
+
+	// The full id of the commit a merge is given, which the job's pull request and its gate.json are at.
+	private const string MergeHead = "abc123abc123abc123abc123abc123abc123abc1";
+
+	// A full SHA-256 id, as a repository with that object format names its commits.
+	private const string Sha256Head = "abc123abc123abc123abc123abc123abc123abc123abc123abc123abc123abc1";
 
 	private const string Unparseable =
 		"Question.Unparseable: The question isn't a JSON object of the shape job.cs ask reads.";
@@ -595,13 +602,14 @@ public sealed class JobCliTests : IDisposable
 	{
 		// Arrange
 		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		GatePassed(MergeHead);
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(
-				[new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true)]));
-		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(Head));
-		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
+				[new PullRequest(7, "feature/42-add-search", MergeHead, false, InThisRepository: true)]));
+		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(MergeHead));
+		_pulls.ListCheckRunsAsync(MergeHead, Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
-		_pulls.SquashMergeAsync(7, Head, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+		_pulls.SquashMergeAsync(7, MergeHead, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		if (labelFails)
 		{
 			_issues.RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>())
@@ -609,25 +617,26 @@ public sealed class JobCliTests : IDisposable
 		}
 
 		// Act
-		int exitCode = await _cli.RunAsync(["merge", "42"], TestContext.Current.CancellationToken);
+		int exitCode = await _cli.RunAsync(["merge", "42", "--head", MergeHead], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(0);
 		_output.ToString().Should().Be(
-			$"MERGED 42 PR 7 at {Head}{Environment.NewLine}"
+			$"MERGED 42 PR 7 at {MergeHead}{Environment.NewLine}"
 			+ $"NEXT: 1 slot free; run job.cs next (step 1.4){Environment.NewLine}");
 		_error.ToString().Should().Be(labelFails ? warning + Environment.NewLine : string.Empty);
 	}
 
 	// A merge frees a slot, so the orchestrator is told to fill it before it works another job.
 	[Theory]
-	[InlineData(2, "MERGED 42 PR 7 at abc123", "NEXT: 2 slots free; run job.cs next (step 1.4)")]
-	[InlineData(3, "MERGED 42 PR 7 at abc123", "NEXT: 1 slot free; run job.cs next (step 1.4)")]
-	[InlineData(4, "MERGED 42 PR 7 at abc123")]
+	[InlineData(2, "MERGED 42 PR 7 at " + MergeHead, "NEXT: 2 slots free; run job.cs next (step 1.4)")]
+	[InlineData(3, "MERGED 42 PR 7 at " + MergeHead, "NEXT: 1 slot free; run job.cs next (step 1.4)")]
+	[InlineData(4, "MERGED 42 PR 7 at " + MergeHead)]
 	public async Task RunAsync_Merge_PrintsTheFreeSlotsAfterTheMerge(int others, params string[] lines)
 	{
 		// Arrange
 		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		GatePassed(MergeHead);
 		for (int other = 1; other <= others; other++)
 		{
 			_jobs.For(100 + other).WriteJob(new Job(100 + other, "Another job", JobStage.Build, 1, []));
@@ -635,15 +644,15 @@ public sealed class JobCliTests : IDisposable
 
 		_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(
-				[new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true)]));
-		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(Head));
-		_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
+				[new PullRequest(7, "feature/42-add-search", MergeHead, false, InThisRepository: true)]));
+		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(MergeHead));
+		_pulls.ListCheckRunsAsync(MergeHead, Arg.Any<CancellationToken>())
 			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
-		_pulls.SquashMergeAsync(7, Head, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+		_pulls.SquashMergeAsync(7, MergeHead, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		JobCli cli = CliWithConcurrency(4);
 
 		// Act
-		int exitCode = await cli.RunAsync(["merge", "42"], TestContext.Current.CancellationToken);
+		int exitCode = await cli.RunAsync(["merge", "42", "--head", MergeHead], TestContext.Current.CancellationToken);
 
 		// Assert
 		exitCode.Should().Be(0);
@@ -719,7 +728,8 @@ public sealed class JobCliTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData("merge", 0, "MERGED 42 PR 7 at abc123\nNEXT: 1 slot free; run job.cs next (step 1.4)", "Job 42", null)]
+	[InlineData(
+		"merge", 0, "MERGED 42 PR 7 at " + MergeHead + "\nNEXT: 1 slot free; run job.cs next (step 1.4)", "Job 42", null)]
 	[InlineData("sync", 0, "MERGED 7 PR 8\nNEXT: 1 slot free; run job.cs next (step 1.4)", "Job 7", null)]
 	[InlineData("sync part-way", 1, "MERGED 7 PR 8", "Job 7", "GitHub.Failed: HTTP 502")]
 	public async Task RunAsync_MergeOrSyncWhenTheCommentFails_PrintsTheWarningAndKeepsTheExitCode(
@@ -733,14 +743,15 @@ public sealed class JobCliTests : IDisposable
 		if (scenario == "merge")
 		{
 			_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, []));
+			GatePassed(MergeHead);
 			_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
 				.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(
-				[new PullRequest(7, "feature/42-add-search", Head, false, InThisRepository: true)]));
+				[new PullRequest(7, "feature/42-add-search", MergeHead, false, InThisRepository: true)]));
 			_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>())
-				.Returns(Outcome<string>.Ok(Head));
-			_pulls.ListCheckRunsAsync(Head, Arg.Any<CancellationToken>())
+				.Returns(Outcome<string>.Ok(MergeHead));
+			_pulls.ListCheckRunsAsync(MergeHead, Arg.Any<CancellationToken>())
 				.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
-			_pulls.SquashMergeAsync(7, Head, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+			_pulls.SquashMergeAsync(7, MergeHead, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
 		}
 		else
 		{
@@ -760,7 +771,7 @@ public sealed class JobCliTests : IDisposable
 		}
 
 		// Act
-		string[] args = scenario == "merge" ? ["merge", "42"] : ["sync"];
+		string[] args = scenario == "merge" ? ["merge", "42", "--head", MergeHead] : ["sync"];
 		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
 
 		// Assert
@@ -1186,6 +1197,149 @@ public sealed class JobCliTests : IDisposable
 		{
 			written.Should().Be(asked);
 		}
+	}
+
+	[Theory]
+	[InlineData("merge", "42")]
+	[InlineData("merge", "42", "--head")]
+	[InlineData("merge", "42", "--head", "abc123a")]
+	[InlineData("merge", "42", "--head", "abc123abc123abc123abc123abc123abc123abc")]
+	[InlineData("merge", "42", "--head", "abc123abc123abc123abc123abc123abc123abc1a")]
+	[InlineData("merge", "42", "--head", "abc123abc123abc123abc123abc123abc123abcg")]
+	[InlineData("merge", "42", "--head", "ABC123ABC123ABC123ABC123ABC123ABC123ABC1")]
+	[InlineData("merge", "--head", MergeHead, "42")]
+	public async Task RunAsync_MergeWithoutAFullCommitId_PrintsUsageAndChangesNothing(params string[] args)
+	{
+		// Arrange: a job at Approve that would merge at the full id
+		Mergeable(MergeHead);
+		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_error.ToString().Should().Contain("usage: job").And.Contain("job merge <issue> --head <commit>");
+		_output.ToString().Should().BeEmpty();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+		_issues.ReceivedCalls().Should().BeEmpty();
+		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(before);
+	}
+
+	[Fact]
+	public async Task RunAsync_MergeWithA64DigitCommitId_MergesThatCommit()
+	{
+		// Arrange
+		Mergeable(Sha256Head);
+
+		// Act
+		int exitCode = await _cli.RunAsync(["merge", "42", "--head", Sha256Head], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Split(Environment.NewLine)[0].Should().Be($"MERGED 42 PR 7 at {Sha256Head}");
+		_error.ToString().Should().NotContain("usage");
+		await _pulls.Received(1).SquashMergeAsync(7, Sha256Head, Arg.Any<CancellationToken>());
+		await _pulls.ReceivedWithAnyArgs(1).SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(1, "approver: changes", "move", "42", "build", "--end-go-ahead", "--note", "approver: changes")]
+	[InlineData(
+		1, "conflicts with main", "move", "42", "build", "--conflict", "--end-go-ahead", "--note", "conflicts with main")]
+	[InlineData(
+		3, "approver: changes", "move", "42", "build", "--extra-rounds", "--end-go-ahead", "--note", "approver: changes")]
+	public async Task RunAsync_GoAheadAfterAMoveThatEndedIt_IsRefusedUntilAPersonGivesANewOne(
+		int round, string note, params string[] args)
+	{
+		// Arrange
+		const string newHead = "fedcba9876543210fedcba9876543210fedcba98";
+		HeldAtApprove(round);
+
+		// Act
+		int moved = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+		Job atBuild = _jobs.For(42).ReadJob().Value!;
+		int ended = await _cli.RunAsync(["go-ahead", "42"], TestContext.Current.CancellationToken);
+		string refusal = _error.ToString();
+		string printedBefore = _output.ToString();
+		int escalated = await _cli.RunAsync(
+			["move", "42", "escalated", "--note", "needs a new go-ahead"], TestContext.Current.CancellationToken);
+		int givenAgain = await _cli.RunAsync(
+			["move", "42", "approve", "--go-ahead", newHead, "--note", "go ahead again"],
+			TestContext.Current.CancellationToken);
+		int holds = await _cli.RunAsync(["go-ahead", "42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Should().Be(0);
+		atBuild.Stage.Should().Be(JobStage.Build);
+		atBuild.History[^1].Note.Should().Be(note);
+		ended.Should().Be(1);
+		refusal.Should().StartWith("Job.NoGoAhead: ");
+		printedBefore.Should().NotContain("HOLDS");
+		escalated.Should().Be(0);
+		givenAgain.Should().Be(0);
+		holds.Should().Be(0);
+		_output.ToString().Should().Contain($"HOLDS {newHead} {FixedTime.Noon:O} go ahead again");
+	}
+
+	[Theory]
+	[InlineData("move", "42", "spec", "--end-go-ahead")]
+	[InlineData("move", "42", "approve", "--end-go-ahead")]
+	[InlineData("move", "42", "build", "--note", "approver: changes", "--end-go-ahead")]
+	[InlineData("move", "42", "build", "--end-go-ahead", "--conflict")]
+	public async Task RunAsync_EndGoAheadOnAnotherMoveOrInAnotherPlace_PrintsUsageAndChangesNothing(params string[] args)
+	{
+		// Arrange
+		HeldAtApprove(1);
+		byte[] before = await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_error.ToString().Should().Contain("usage: job")
+			.And.Contain("job move <issue> build --end-go-ahead [--note <text>]")
+			.And.Contain("job move <issue> build --conflict --end-go-ahead [--note <text>]")
+			.And.Contain("job move <issue> build --extra-rounds --end-go-ahead [--note <text>]");
+		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(before);
+		_issues.ReceivedCalls().Should().BeEmpty();
+	}
+
+	// A manual job at Approve on its person's go-ahead, in the Round given.
+	private void HeldAtApprove(int round)
+	{
+		JobEvent goAhead = new(
+			JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: GoAheadHead);
+		_jobs.For(42).WriteJob(
+			new Job(42, "Rotate the release token", JobStage.Approve, round, [goAhead], JobTrack.Manual));
+	}
+
+	// Job 42 at Approve as a merge at that head needs it: its gate.json passed there, and its one pull request and
+	// that branch are at it with a green check.
+	private void Mergeable(string head)
+	{
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		GatePassed(head);
+		_pulls.ListOpenAsync(Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<PullRequest>>.Ok(
+				[new PullRequest(7, "feature/42-add-search", head, false, InThisRepository: true)]));
+		_pulls.GetBranchHeadAsync("feature/42-add-search", Arg.Any<CancellationToken>()).Returns(Outcome<string>.Ok(head));
+		_pulls.ListCheckRunsAsync(head, Arg.Any<CancellationToken>())
+			.Returns(Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]));
+		_pulls.SquashMergeAsync(7, head, Arg.Any<CancellationToken>()).Returns(Outcome<bool>.Ok(true));
+		_pulls.ClearReceivedCalls();
+	}
+
+	// Job 42's gate.json as the merge gate left it: passed at that head.
+	private void GatePassed(string head)
+	{
+		_jobs.For(42).WriteGate(new GateReport(42, head, true, FixedTime.Noon, [], [], Merge: true), "log", null);
+	}
+
+	private string JobPath(int issue)
+	{
+		return Path.Combine(_jobs.For(issue).Path, "job.json");
 	}
 
 	// Each line as JobCli writes it, ending in a newline.

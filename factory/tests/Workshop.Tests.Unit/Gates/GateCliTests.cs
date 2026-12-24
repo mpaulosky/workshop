@@ -260,7 +260,7 @@ public sealed class GateCliTests : IDisposable
 
 	[Theory]
 	[InlineData("42", "--merge")]
-	[InlineData("42", "--merge", "--push")]
+	[InlineData("42", "--merge", "--push", "--head", Head)]
 	public async Task RunAsync_Merge_RunsTheChecksSlowTier(params string[] args)
 	{
 		// Arrange
@@ -361,6 +361,64 @@ public sealed class GateCliTests : IDisposable
 		// Assert
 		exitCode.Should().Be(2);
 		_error.ToString().Should().Contain("usage: gate");
+	}
+
+	[Theory]
+	[InlineData("42", "--merge", "--push")]
+	[InlineData("42", "--merge", "--push", "--head")]
+	[InlineData("42", "--merge", "--push", "--head", "c7695bf")]
+	[InlineData("42", "--merge", "--push", "--head", Head + "a")]
+	[InlineData("42", "--merge", "--push", "--head", "g7695bfe075a996eb6059c6d2713d42fcef2bf2e")]
+	[InlineData("42", "--merge", "--push", "--head", "C7695BFE075A996EB6059C6D2713D42FCEF2BF2E")]
+	[InlineData("42", "--head", Head)]
+	[InlineData("42", "--merge", "--head", Head)]
+	[InlineData("42", "--push", "--head", Head)]
+	[InlineData("42", "--release", "--head", Head)]
+	[InlineData("--baseline", "--head", Head)]
+	[InlineData("--long-lines", "/work/tree", "--head", Head)]
+	public async Task RunAsync_HeadMissingMalformedOrOnAnotherCommand_PrintsUsageAndChangesNothing(params string[] args)
+	{
+		// Arrange: a job whose worktree is at the head, with the report of an earlier run
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		new JobFolders(_root.Path).For(42).WriteGate(
+			new GateReport(42, Head, true, FixedTime.Noon.AddHours(-1), [], []), "an earlier log", null);
+		string reportPath = Path.Combine(JobFolder, "gate.json");
+		byte[] before = await File.ReadAllBytesAsync(reportPath, TestContext.Current.CancellationToken);
+		_git.ClearReceivedCalls();
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(2);
+		_error.ToString().Should().Contain("usage: gate").And.Contain("gate <issue> --merge --push --head <commit>");
+		_output.ToString().Should().BeEmpty();
+		_checks.ReceivedCalls().Should().BeEmpty();
+		_git.ReceivedCalls().Should().BeEmpty();
+		(await File.ReadAllBytesAsync(reportPath, TestContext.Current.CancellationToken)).Should().Equal(before);
+		File.Exists(BaselinePath).Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task RunAsync_MergePushWithA64DigitHead_IsJudgedAgainstTheWorktreesHead()
+	{
+		// Arrange: the worktree is at the 40-digit head, another commit than the full SHA-256 id given
+		const string given = "c7695bfe075a996eb6059c6d2713d42fcef2bf2ec7695bfe075a996eb6059c6d";
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		await _cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+		_checks.ClearReceivedCalls();
+		_output.GetStringBuilder().Clear();
+
+		// Act
+		int exitCode = await _cli.RunAsync(
+			["42", "--merge", "--push", "--head", given], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("Gate.HeadMoved: ").And.NotContain("usage");
+		_checks.ReceivedCalls().Should().BeEmpty();
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
 	}
 
 	[Theory]
