@@ -355,12 +355,13 @@ jobs:
               and (.comment | type == "string" and test("\\S"))
               and (.mustFix | type == "boolean")
               and (.likelyDuplicate | type == "boolean")
-              and (.waitsFor | type == "array" and all(.[]; type == "number" and . == floor and . >= 1)))
+              and (.waitsFor | type == "array" and all(.[]; type == "number" and . == floor)))
           ' <<<"$PROPOSAL" >/dev/null; then
             echo "::error::Claude's answer isn't a decision, a comment, mustFix, likelyDuplicate and waitsFor."
             exit 1
           fi
-          # The issues it waits for, each once, in ascending order. Only digits go on: they end up in a path.
+          # The issues it waits for, each once, in ascending order. Only a positive number's digits go on: they
+          # end up in a path.
           waits=()
           while IFS= read -r number; do
             if [[ -z "$number" ]]; then
@@ -469,12 +470,22 @@ jobs:
           if ! gh api "$api/issues/$ISSUE" >"$issue"; then
             refuse "the issue couldn't be read again"
           fi
-          if ! state="$(jq -r '
-            if (.state | type) == "string" and (.title | type) == "string" and (.labels | type) == "array"
-            then .state else error("not an issue") end
+          # Its state, whether it has a milestone, and the first exclusive label it carries, or none: a line each.
+          if ! fields="$(jq -r --slurpfile config factory/config.json '
+            if (.state | IN("open", "closed")) and (.title | type) == "string" and (.labels | type) == "array"
+            then . else error("not an issue") end
+            | (.labels | map(if type == "object" then .name else . end)) as $has
+            | .state,
+              (.milestone != null),
+              ([$config[0].labels.exclusive[] | select(IN($has[]))] | first // "")
           ' "$issue")"; then
             refuse "the issue couldn't be read again"
           fi
+          {
+            IFS= read -r state
+            IFS= read -r placed
+            IFS= read -r label
+          } <<<"$fields" || true
           if [[ "$state" != open ]]; then
             refuse "the issue is no longer open"
           fi
@@ -487,29 +498,21 @@ jobs:
           ' "$issue" >/dev/null; then
             refuse "its title or body changed after triage read it"
           fi
-          if ! label="$(jq -r --slurpfile config factory/config.json '
-            (.labels | map(if type == "object" then .name else . end)) as $has
-            | [$config[0].labels.exclusive[] | select(IN($has[]))]
-            | first // ""
-          ' "$issue")"; then
-            refuse "the issue couldn't be read again"
-          fi
           if [[ -n "$label" ]]; then
             refuse "it has the label \`$label\`"
-          fi
-          if ! placed="$(jq -r '.milestone != null' "$issue")"; then
-            refuse "the issue couldn't be read again"
           fi
 
           # Each issue it waits for, through all of its checks before the next one's.
           declare -A ids=()
           milestones=" "
           for blocker in "${waits[@]}"; do
-            # With the space after the number: the line of #10 isn't one for #1. The list leaves the new issue out.
-            if [[ "$blocker" == "$ISSUE" ]] || ! grep -q "^- #$blocker " open-issues.md; then
+            # With the space after the number: the line of #10 isn't one for #1. The list never holds the new
+            # issue, so one that waits for itself ends here too.
+            if ! grep -q "^- #$blocker " open-issues.md; then
               refuse "#$blocker isn't in the list of open issues triage read"
             fi
-            if ! fields="$(gh api "$api/issues/$blocker" --jq '
+            # A call that fails leaves no id, which the check below refuses as it does an id that isn't digits.
+            fields="$(gh api "$api/issues/$blocker" --jq '
               if (.id | type) == "number" and (.state | type) == "string" and (.labels | type) == "array"
               then . else error("not an issue") end
               | [
@@ -520,11 +523,9 @@ jobs:
                   (.milestone.number // "" | tostring)
                 ]
               | join(" ")
-            ')"; then
-              refuse "#$blocker couldn't be read"
-            fi
+            ')" || fields=""
             read -r id state held later milestone <<<"$fields" || true
-            # The id goes into a field gh would read from a file if it started with @: digits only.
+            # The id goes into a field gh would read from a file if it started with @.
             if [[ ! "$id" =~ ^[0-9]+$ || ! "$milestone" =~ ^[0-9]*$ ]]; then
               refuse "#$blocker couldn't be read"
             fi
