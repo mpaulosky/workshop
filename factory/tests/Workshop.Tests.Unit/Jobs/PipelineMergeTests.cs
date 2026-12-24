@@ -869,6 +869,29 @@ public sealed class PipelineMergeTests : IDisposable
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
 	}
 
+	// Only the merge gate runs the slow tier, so a pass of the plain Gate says nothing about what a merge needs.
+	[Theory]
+	[InlineData(Head)]
+	[InlineData("def456")]
+	public async Task MergeAsync_GatePassedWithoutTheMergeTier_IsRefusedWithoutCallingGitHub(string gateHead)
+	{
+		// Arrange: the pull request is at the given commit and its checks are green
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		Green();
+		Gated(gateHead, passed: true, merge: false);
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.GateNotPassed");
+		merged.Message.Should().Contain(Head);
+		merged.Value.Should().BeNull();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+		_issues.ReceivedCalls().Should().BeEmpty();
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+	}
+
 	// The merge is pinned to the commit the caller named, so a push that lands while it works can't ride along.
 	[Fact]
 	public async Task MergeAsync_HeadMovesAfterTheLook_PinsTheMergeToTheGivenCommit()
@@ -944,10 +967,10 @@ public sealed class PipelineMergeTests : IDisposable
 		Gated(Head, passed: true);
 	}
 
-	// Job 42's gate.json as the merge gate left it: at that head, passed or not.
-	private void Gated(string head, bool passed)
+	// Job 42's gate.json as the merge gate left it, or as a run without --merge did: at that head, passed or not.
+	private void Gated(string head, bool passed, bool merge = true)
 	{
-		_jobs.For(42).WriteGate(new GateReport(42, head, passed, FixedTime.Noon, [], [], Merge: true), "log", null);
+		_jobs.For(42).WriteGate(new GateReport(42, head, passed, FixedTime.Noon, [], [], Merge: merge), "log", null);
 	}
 
 	private void Green()

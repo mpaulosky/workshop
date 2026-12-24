@@ -2639,6 +2639,83 @@ public sealed class PipelineTests : IDisposable
 		_pipeline.CommentWarning.Should().BeNull();
 	}
 
+	// A move to Escalated or Rejected is a person's or the orchestrator's last word on a job, so it's saved whatever
+	// another command made of the job meanwhile, as it is over a stop.
+	[Theory]
+	[InlineData(JobStage.Review, JobStage.Escalated, "moved to Approve")]
+	[InlineData(JobStage.Escalated, JobStage.Rejected, "moved to Build")]
+	public async Task MoveAsync_ToEscalatedOrRejectedOverAJobMovedMeanwhile_IsSaved(
+		JobStage from, JobStage to, string how)
+	{
+		// Arrange: another job.cs holds the lock, saves its own move of the job, with no stop, and lets go
+		Save(new Job(42, "Add User search", from, 2, []));
+		await using FileStream held = HoldLock();
+		byte[] savedMeanwhile = [];
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: async (_, _) =>
+			{
+				savedMeanwhile = MovedMeanwhile(how);
+				await held.DisposeAsync();
+			});
+
+		// Act
+		Outcome<Job> moved = await pipeline.MoveAsync(42, to, "the last word", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull(moved.Message);
+		savedMeanwhile.Should().NotBeEmpty();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(to);
+		saved.Stops.Should().BeNull();
+		saved.History[^1].Should().BeEquivalentTo(new { From = from, To = to, Note = "the last word" });
+	}
+
+	// The stop is the person's own word, so it's the answer though the job was moved too.
+	[Theory]
+	[InlineData("merge", "stopped and dropped")]
+	[InlineData("merge", "stopped, resumed and moved to Build")]
+	[InlineData("move", "stopped and dropped")]
+	[InlineData("move", "stopped, resumed and moved to Build")]
+	public async Task MergeOrMoveAsync_JobStoppedAndMovedMeanwhile_IsRefusedAsStopped(string command, string how)
+	{
+		// Arrange: other job.cs runs stop the job and then move it, while the merge reads the check runs or the move
+		// waits for the lock
+		Waiting(command == "merge" ? JobStage.Approve : JobStage.Review);
+		OpenPulls(new PullRequest(7, "feature/42-add-search", MergeHead, false, InThisRepository: true));
+		Checks("success");
+		GatePassed();
+		byte[] savedMeanwhile = [];
+		_pulls.ListCheckRunsAsync(MergeHead, Arg.Any<CancellationToken>()).Returns(_ =>
+		{
+			savedMeanwhile = StoppedAndMovedMeanwhile(how);
+			return Outcome<IReadOnlyList<CheckRun>>.Ok([new CheckRun("Checks", "completed", "success")]);
+		});
+		await using FileStream held = HoldLock();
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: async (_, _) =>
+			{
+				savedMeanwhile = StoppedAndMovedMeanwhile(how);
+				await held.DisposeAsync();
+			});
+
+		// Act
+		string? errorCode = command == "merge"
+			? (await pipeline.MergeAsync(42, MergeHead, TestContext.Current.CancellationToken)).ErrorCode
+			: (await pipeline.MoveAsync(42, JobStage.Approve, "reviews passed", TestContext.Current.CancellationToken))
+			.ErrorCode;
+
+		// Assert
+		errorCode.Should().Be("Job.Stopped");
+		savedMeanwhile.Should().NotBeEmpty();
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(how == "stopped and dropped" ? JobStage.Rejected : JobStage.Build);
+		saved.Stops.Should().ContainSingle();
+		(await File.ReadAllBytesAsync(JobPath(42), TestContext.Current.CancellationToken)).Should().Equal(savedMeanwhile);
+		await _pulls.DidNotReceiveWithAnyArgs().SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
+	}
+
 	[Fact]
 	public async Task StopAsync_LockNeverFreed_IsRefusedAsBusy()
 	{
@@ -3241,11 +3318,21 @@ public sealed class PipelineTests : IDisposable
 			"escalated" => escalated,
 			"dropped" => Move(escalated, JobStage.Rejected, "replaced by #50"),
 			"moved to Build" => Move(job, JobStage.Build, "back to the builder"),
+			"moved to Approve" => Move(job, JobStage.Approve, "reviews passed"),
 			_ when job.Stage == JobStage.Build => Move(
 				Move(job, JobStage.Spec, "a case the spec doesn't name", tests: true), JobStage.Build, "spec fixed"),
 			_ => Move(escalated, job.Stage, "go on", goAhead: GoAheadHead),
 		});
 		return File.ReadAllBytes(JobPath(42));
+	}
+
+	// Saves what other job.cs runs made of job 42 meanwhile: a stop, and then a drop with the stop never resumed, or
+	// a resume and a move back to Build. Gives job.json's bytes.
+	private byte[] StoppedAndMovedMeanwhile(string how)
+	{
+		Job stopped = _jobs.For(42).ReadJob().Value!.Stop(FixedTime.Noon, "hold on").Value!;
+		Save(how == "stopped and dropped" ? stopped : stopped.Resume(FixedTime.Noon, "go on").Value!);
+		return MovedMeanwhile(how == "stopped and dropped" ? "dropped" : "moved to Build");
 	}
 
 	private string QuestionPath(int issue)

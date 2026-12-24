@@ -1680,6 +1680,63 @@ public class JobTests
 		endedBack.History[^1].GoAheadEnded.Should().BeTrue();
 	}
 
+	// A job moved away and back is at the same Stage with as many moves: only what the moves say tells.
+	[Theory]
+	[InlineData("another note")]
+	[InlineData("another time")]
+	[InlineData("another go-ahead's head")]
+	[InlineData("another protected file")]
+	public void MovedSince_HistoriesOfEqualLengthThatDifferInOneMove_IsTrue(string difference)
+	{
+		// Arrange: two reads at the same Stage whose first move, of three, differs
+		JobEvent toSpec = new(
+			JobStage.Escalated, JobStage.Approve, FixedTime.Noon, "merge it when green", GoAhead: GoAheadHead,
+			ProtectedFiles: [".github/workflows/ci.yml", "global.json"]);
+		JobEvent other = difference switch
+		{
+			"another note" => toSpec with { Note = "merge it once green" },
+			"another time" => toSpec with { At = FixedTime.Noon.AddSeconds(1) },
+			"another go-ahead's head" => toSpec with { GoAhead = "fedcba9876543210fedcba9876543210fedcba98" },
+			_ => toSpec with { ProtectedFiles = [".github/workflows/ci.yml", "nuget.config"] },
+		};
+		JobEvent[] later =
+		[
+			new(JobStage.Approve, JobStage.Build, FixedTime.Noon, "approver: changes"),
+			new(JobStage.Build, JobStage.Gate, FixedTime.Noon, null),
+		];
+		Job first = Job.Start(42, "Pin the CI image") with { Stage = JobStage.Gate, Round = 2, History = [toSpec, .. later] };
+		Job now = first with { History = [other, .. later] };
+		Job unchanged = first with { History = [toSpec with { ProtectedFiles = [.. toSpec.ProtectedFiles!] }, .. later] };
+
+		// Act
+		bool moved = now.MovedSince(first);
+
+		// Assert
+		now.Stage.Should().Be(first.Stage);
+		now.History.Should().HaveSameCount(first.History);
+		moved.Should().BeTrue();
+		first.MovedSince(now).Should().BeTrue();
+		unchanged.MovedSince(first).Should().BeFalse();
+	}
+
+	[Fact]
+	public void MoveTo_EndingTheGoAheadWhileEscalatingAStoppedJob_IsRefusedAsStopped()
+	{
+		// Arrange
+		Job stopped = At(JobStage.Approve).Stop(FixedTime.Noon, "hold on").Value!;
+
+		// Act
+		Outcome<Job> without = stopped.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "needs a person");
+		Outcome<Job> outcome = stopped.MoveTo(
+			JobStage.Escalated, MaxRounds, FixedTime.Noon, "needs a person", endGoAhead: true);
+
+		// Assert
+		without.ErrorCode.Should().BeNull();
+		without.Value.Should().BeEquivalentTo(new { Stage = JobStage.Escalated, IsStopped = true });
+		outcome.ErrorCode.Should().Be("Job.Stopped");
+		outcome.Value.Should().BeNull();
+	}
+
 	private static Job At(JobStage stage, JobTrack track = JobTrack.Workshop)
 	{
 		return Job.Start(42, "Add User search", track) with { Stage = stage, Round = 1 };
