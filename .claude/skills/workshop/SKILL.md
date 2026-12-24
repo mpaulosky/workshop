@@ -290,10 +290,12 @@ promotes a follow-up to an issue of its own, with its milestone, when they decid
    times"`, `<k>` being its stalls in that Round, this one included, and ask the person
    ([Ask the person](#ask-the-person)). At Intake, which has no move to Escalated, stop and tell the person, without
    moving the job, as step 2.3 does.
-2. A job at NeedsInfo: read its issue's comments (`gh api repos/{owner}/{repo}/issues/<n>/comments`). When a trusted
-   one is newer than the job's move into NeedsInfo (`job.cs show <n>`), `job.cs move <n> intake --note "author
-   answered"`. A newer comment from anyone else doesn't resume it. A stopped one isn't moved, whoever answered
-   (step 1.1).
+2. A job at NeedsInfo: read every page of its issue's comments, with
+   `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so an author's answer on a later page
+   counts too. When any page can't be read, stop the run and tell the person, and never move the job by the comments
+   on the pages that came back. When a trusted one is newer than the job's move into NeedsInfo (`job.cs show <n>`),
+   `job.cs move <n> intake --note "author answered"`. A newer comment from anyone else doesn't resume it. A stopped
+   one isn't moved, whoever answered (step 1.1).
 3. A job at Escalated waits on a person: skip it. It stays active, since its branch is still open.
 4. Fill up to `concurrency` active jobs: run `job.cs next`, which prints a new job's issue number, until it refuses with
    `Queue.Full` (that many jobs are active) or `Queue.Empty` (nothing is ready: `job.cs queue` marks the issues an open
@@ -309,8 +311,11 @@ promotes a follow-up to an issue of its own, with its milestone, when they decid
 
 ### 2. Intake (stage Intake)
 
-1. Read the issue and its comments: `gh api repos/{owner}/{repo}/issues/<n>` and `.../issues/<n>/comments`. Keep only
-   the trusted comments (see Ground rules), and count the others by their authors' logins.
+1. Read the issue, with `gh api repos/{owner}/{repo}/issues/<n>`, and every page of its comments, with
+   `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so a later comment that narrows or
+   withdraws the request reaches intake and the spec-writer too. When any page of the comments can't be read, stop the
+   run and tell the person, and never spawn intake with the comments on the pages that came back. Keep only the
+   trusted comments (see Ground rules), and count the others by their authors' logins.
 2. Spawn `workshop-intake` with the line `Opened by <login>, permission <value>`, from the issue's `user.login` and
    `gh api repos/{owner}/{repo}/collaborators/<login>/permission --jq .permission` (`none` when it answers 404, and
    stop and tell the person when it fails otherwise), then the issue's number, title, body and the trusted comments
