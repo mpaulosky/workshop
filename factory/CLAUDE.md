@@ -468,7 +468,8 @@
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
   failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver, and
   not when `gate.json` has `noPersonReview`, where the approver judges them: a held
-  push's go-ahead decides them too. The ones that match
+  push's go-ahead decides them too. The one exception is a job at Approve for rulings, where the approver answers
+  first, told so by `/workshop`'s own line. The ones that match
   `uiPaths` go into `gate.json` as `uiPaths`, also without failing.
   Code and tests are the folders in `gate.codeFolders` and `gate.testFolders` (`src/` and `tests/` without them), and
   the line limit is `gate.maxLineWidth`.

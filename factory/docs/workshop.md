@@ -570,7 +570,8 @@ decides its merge. With `true`:
 
 A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` escalate at Approve only when no
 go-ahead holds and `gate.json` doesn't have `noPersonReview`, since the go-ahead on a held push is also the person's
-decision on them and, with `noPersonReview`, the approver judges them, and the owned files stay out
+decision on them and, with `noPersonReview`, the approver judges them (the one exception is a job at Approve for
+rulings, where the approver answers first), and the owned files stay out
 of every job's reach. The Gate pushes outside the sandbox, and sandboxed commands can write the git config of the
 job's worktree and of its checkout: an SSH command, a credential helper, a remote's address, a hooks folder. So no
 push, held or not, runs there (`GitBranchPush`). It goes from a new bare repository of the Gate's own, in a
@@ -882,7 +883,9 @@ secrets. Once the repository is public they become available, and stay optional.
 A job whose branch changes a file matching `humanPaths` in `factory/config.json` (the sign-in, Admin access and
 Management API token files) escalates at Approve, without running the approver, only when no go-ahead holds and
 `gate.json` doesn't have `noPersonReview`: the Gate
-lists those files in `gate.json`, so the rule is the same for every job. A held job's go-ahead on its push is also the
+lists those files in `gate.json`, so the rule is the same for every job. The one exception is a job at Approve for
+rulings, where the approver answers first: review findings sent it there before a person is asked, and the files the
+Gate listed are then no reason for the approver to escalate on a `changes` answer. A held job's go-ahead on its push is also the
 person's decision on them, so right after its release the approver runs, told so, and its approval sends the job on to
 the merge. Where `personReviewsProtected` is `false`, the Gate writes `noPersonReview` and the approver runs instead:
 a listed file's path alone is no reason for it to escalate, and what the change does to sign-in, authorization,

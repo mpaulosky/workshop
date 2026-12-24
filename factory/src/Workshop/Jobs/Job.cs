@@ -263,8 +263,9 @@ public sealed record Job(
 	///   that keeps the round, since the builder's work wasn't wrong; <c>main</c> moved under it.
 	/// </param>
 	/// <param name="goAhead">
-	///   The branch's head when a person gave their go-ahead to merge the job when it's green, which holds until the job
-	///   escalates again: only on the move from <see cref="JobStage.Escalated" /> to <see cref="JobStage.Approve" />.
+	///   The branch's head when a person gave their go-ahead to merge the job when it's green, which holds for as long
+	///   as <see cref="GoAhead" /> says: only on the move from <see cref="JobStage.Escalated" /> to
+	///   <see cref="JobStage.Approve" />.
 	/// </param>
 	/// <param name="tests">
 	///   Review, the builder or the approver found behavior the spec left untested: a move back to Spec from Review,
