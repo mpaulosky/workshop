@@ -1201,6 +1201,12 @@ public sealed partial class TriageWorkflowTests
 		new[] { LinkToNine, LinkToTen, MilestoneThree, LabelWorkshop, Commented },
 		"#9, #10",
 		"v0.3.9")]
+	[InlineData("a body that reads back null", new[] { MilestoneThree, LabelWorkshop, Commented }, "none", "v0.3.9")]
+	[InlineData(
+		"a comment that ends with line breaks",
+		new[] { MilestoneThree, LabelWorkshop, Commented },
+		"none",
+		"v0.3.9")]
 	public async Task Workflow_QueueStepWithACleanIssue_WritesOnlyTheMissingLinks(
 		string scene,
 		string[] writes,
@@ -1232,6 +1238,10 @@ public sealed partial class TriageWorkflowTests
 				.With(50, issue => issue with { BlockedByOthers = [10] }),
 			// As text, 10 comes before 9.
 			"blockers of one and two digits" => new() { Answer = Answer("[10, 9]") },
+			// The other way round from "a null body": the event holds an empty body, and GitHub answers none.
+			"a body that reads back null" => new World { EventBody = "" }.With(50, issue => issue with { Body = null }),
+			// One blank line before the note, however many line breaks end Claude's comment.
+			"a comment that ends with line breaks" => new() { Answer = Answer(comment: Proposal + "\n\n\n") },
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
 
@@ -1284,6 +1294,35 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("a blocker whose link to it is on the second page", "#10 already waits for this issue")]
 	[InlineData("a blocker whose links can't be read", "what #10 waits for couldn't be read")]
 	[InlineData("a blocker that waits for another repository's #50", "what #10 waits for couldn't be read")]
+	[InlineData("the list is missing", "the other open issues couldn't be read")]
+	[InlineData("the list has another heading", "the other open issues couldn't be read")]
+	[InlineData("the list has no blank line", "the other open issues couldn't be read")]
+	[InlineData("the list holds a line of another shape", "the other open issues couldn't be read")]
+	[InlineData("the list holds an issue with no number", "the other open issues couldn't be read")]
+	[InlineData("the list holds nothing", "the other open issues couldn't be read")]
+	[InlineData("the list says none and holds an issue", "the other open issues couldn't be read")]
+	[InlineData("the list says none and more", "the other open issues couldn't be read")]
+	[InlineData("the config's exclusive labels are one text", "the exclusive labels couldn't be read")]
+	[InlineData("the config's exclusive labels aren't text", "the exclusive labels couldn't be read")]
+	[InlineData("the issue reads without an id", "the issue couldn't be read again")]
+	[InlineData("#1 in a listed title", "#1 isn't in the list of open issues triage read")]
+	[InlineData("a blocker that waits for it before one not in the list", "#10 already waits for this issue")]
+	[InlineData("a blocker that waits for it through #1", "#10 already waits for this issue")]
+	[InlineData("a blocker whose links read as no list", "what #10 waits for couldn't be read")]
+	[InlineData("a blocker whose link has no id", "what #10 waits for couldn't be read")]
+	[InlineData("a blocker whose link has no state", "what #10 waits for couldn't be read")]
+	[InlineData("manual-run and something to fix", "the decision is `manual-run`")]
+	[InlineData("something to fix and a likely duplicate", "something in the issue must be fixed first")]
+	[InlineData("a likely duplicate and the listing failed", "it may duplicate another open issue")]
+	[InlineData("the listing failed and the config isn't readable", "the other open issues couldn't be read")]
+	[InlineData("the config isn't readable and the issue can't be read", "the exclusive labels couldn't be read")]
+	[InlineData("the issue is closed and its title changed", "the issue is no longer open")]
+	[InlineData("its title changed and it has manual-run", "its title or body changed after triage read it")]
+	[InlineData("it has manual-run and a blocker no issue has", "it has the label `manual-run`")]
+	[InlineData("a blocker closed and on hold", "#10 is no longer open")]
+	[InlineData("a blocker on hold and in Later", "#10 has the label `on-hold`")]
+	[InlineData("a blocker in Later whose links can't be read", "#10 is in the `Later` milestone")]
+	[InlineData("a blocker that waits for it and its links can't be read", "#10 already waits for this issue")]
 	public async Task Workflow_QueueStepWhenTheIssueIsNotClean_QueuesNothingAndSaysWhy(string scene, string reason)
 	{
 		// Arrange
@@ -1347,6 +1386,93 @@ public sealed partial class TriageWorkflowTests
 			// no/r#50 isn't the new issue, and what it waits for is another repository's to answer.
 			"a blocker that waits for another repository's #50" => new World { Answer = Answer("[10]") }
 				.With(10, issue => issue with { BlockedByOthers = [50] }),
+			// What open-issues.md holds when the queue step runs, in the place of what the open-issues step wrote: a
+			// file that isn't there, or one of any shape but that step's, wasn't read. None of them holds the note.
+			"the list is missing" => new() { NoList = true },
+			"the list has another heading" => new() { List = "# Issues\n\n- #10 Change a file\n" },
+			"the list has no blank line" => new() { List = "# Open issues\nThe issues:\n- #10 Change a file\n" },
+			"the list holds a line of another shape" => new()
+			{
+				List = "# Open issues\n\n- #10 Change a file\nAnother line\n",
+			},
+			"the list holds an issue with no number" => new() { List = "# Open issues\n\n- #x Change a file\n" },
+			"the list holds nothing" => new() { List = "# Open issues\n\n" },
+			"the list says none and holds an issue" => new()
+			{
+				List = "# Open issues\n\nNo other issue is open.\n- #10 Change a file\n",
+			},
+			"the list says none and more" => new() { List = "# Open issues\n\nNo other issue is open.\n  - Labels: none\n" },
+			"the config's exclusive labels are one text" => new() { Config = """{"labels":{"exclusive":"manual-run"}}""" },
+			"the config's exclusive labels aren't text" => new() { Config = """{"labels":{"exclusive":[1]}}""" },
+			// Without its id, no issue a blocker waits for could be told from the new one.
+			"the issue reads without an id" => new() { Settings = "garble='read 50'\ngarbled='del(.id)'" },
+			// #10's line holds `- #1 `, but doesn't start with it.
+			"#1 in a listed title" => new World { Answer = Answer("[1]") }
+				.With(10, issue => issue with { Title = "Change a file after - #1 lands" }),
+			// #10 goes through its last check before #99 gets its first.
+			"a blocker that waits for it before one not in the list" => new World { Answer = Answer("[99, 10]") }
+				.With(10, issue => issue with { BlockedBy = [50] }),
+			// #1 is visited though #10 was: one issue's number is the start of the other's.
+			"a blocker that waits for it through #1" => new World { Answer = Answer("[10]") }
+				.With(10, issue => issue with { BlockedBy = [1] })
+				.With(1, issue => issue with { BlockedBy = [50] }),
+			// gh succeeds, and what it answers isn't a list of issues, or its one issue, #50, lacks a field.
+			"a blocker whose links read as no list" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='links 10'\ngarbled='{}'",
+			},
+			"a blocker whose link has no id" => new World
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='links 10'\ngarbled='map(del(.id))'",
+			}
+				.With(10, issue => issue with { BlockedBy = [50] }),
+			"a blocker whose link has no state" => new World
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='links 10'\ngarbled='map(del(.state))'",
+			}
+				.With(10, issue => issue with { BlockedBy = [50] }),
+			// Two conditions at once: the reason is the one the table lists first.
+			"manual-run and something to fix" => new() { Answer = Answer(decision: "manual-run", mustFix: "true") },
+			"something to fix and a likely duplicate" => new()
+			{
+				Answer = Answer(mustFix: "true", likelyDuplicate: "true"),
+			},
+			"a likely duplicate and the listing failed" => new()
+			{
+				Answer = Answer(likelyDuplicate: "true"),
+				Settings = "fails=owner",
+			},
+			"the listing failed and the config isn't readable" => new() { Settings = "fails=owner", Config = "{ not json" },
+			"the config isn't readable and the issue can't be read" => new()
+			{
+				Config = "{ not json",
+				Settings = "fail='read 50'",
+			},
+			"the issue is closed and its title changed" => new World { EventTitle = "The issue as triage read it" }
+				.With(50, issue => issue with { State = "closed" }),
+			"its title changed and it has manual-run" => new World { EventTitle = "The issue as triage read it" }
+				.With(50, issue => issue with { Labels = ["manual-run"] }),
+			"it has manual-run and a blocker no issue has" => new World { Answer = Answer("[99]") }
+				.With(50, issue => issue with { Labels = ["manual-run"] }),
+			"a blocker closed and on hold" => new World { Answer = Answer("[10]") }
+				.With(10, issue => issue with { State = "closed", Labels = ["on-hold"] }),
+			"a blocker on hold and in Later" => new World { Answer = Answer("[10]") }
+				.With(10, issue => issue with { Labels = ["on-hold"], Milestone = "Later" }),
+			"a blocker in Later whose links can't be read" => new World
+			{
+				Answer = Answer("[10]"),
+				Settings = "fail='links 10'",
+			}
+				.With(10, issue => issue with { Milestone = "Later" }),
+			"a blocker that waits for it and its links can't be read" => new World
+			{
+				Answer = Answer("[10]"),
+				Settings = "fail='links 50'",
+			}
+				.With(10, issue => issue with { BlockedBy = [50] }),
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
 
@@ -1395,6 +1521,15 @@ public sealed partial class TriageWorkflowTests
 		new[] { LinkToTen, LinkToEleven, MilestoneFour, Commented },
 		"the milestone v0.3.10 didn't read back. Set before that: blocked by #10, #11.")]
 	[InlineData(
+		"the first link doesn't read back",
+		new[] { LinkToTen, LinkToEleven, Commented },
+		"the link to #10 didn't read back. Set before that: blocked by #11.")]
+	[InlineData("its links read as no list", new[] { Commented }, "its links couldn't be read.")]
+	[InlineData(
+		"the milestones read as no list",
+		new[] { LinkToTen, LinkToEleven, Commented },
+		"the open milestones couldn't be read. Set before that: blocked by #10, #11.")]
+	[InlineData(
 		"the label is refused",
 		new[] { LinkToTen, LinkToEleven, MilestoneFour, LabelWorkshop, Commented },
 		"`workshop` couldn't be added. Set before that: blocked by #10, #11, milestone v0.3.10.")]
@@ -1423,6 +1558,11 @@ public sealed partial class TriageWorkflowTests
 			"the milestone doesn't read back" => clean with { Settings = "ignore=milestone" },
 			"the milestone can't be read back" => clean with { Settings = "fail='read 50@written'" },
 			"the label is refused" => clean with { Settings = "fail=label" },
+			// #11 came after the link that was lost, and is still named as set.
+			"the first link doesn't read back" => clean with { Settings = "ignore='link 10'" },
+			// gh succeeds, and what it answers is no list.
+			"its links read as no list" => clean with { Settings = "garble='links 50'\ngarbled='{}'" },
+			"the milestones read as no list" => clean with { Settings = "garble=milestones\ngarbled='{}'" },
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
 		};
 
@@ -1436,10 +1576,12 @@ public sealed partial class TriageWorkflowTests
 	}
 
 	// <field> with <value> in an answer that is clean otherwise, or without the field when <value> is null. With no
-	// field, <value> is the whole answer, `<answer>` in it standing for the clean one.
+	// field, <value> is the whole answer, `<answer>` in it standing for the clean one: text that isn't JSON, a list that
+	// holds the answer, and the answer twice, which is two objects where one is asked for.
 	[Theory]
 	[InlineData(null, "not json")]
 	[InlineData(null, "[<answer>]")]
+	[InlineData(null, "<answer> <answer>")]
 	[InlineData("decision", null)]
 	[InlineData("comment", null)]
 	[InlineData("mustFix", null)]
@@ -1521,6 +1663,25 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("a blocker in a milestone with no version", new[] { LinkToTen, MilestoneThree }, "v0.3.9")]
 	[InlineData("the lowest version on the second page", new[] { MilestoneThree }, "v0.3.9")]
 	[InlineData("a title around the version", new[] { "PATCH repos/o/r/issues/50 -F milestone=7" }, "v0.3.8")]
+	[InlineData(
+		"the lowest with a leading zero in the patch",
+		new[] { "PATCH repos/o/r/issues/50 -F milestone=7" },
+		"v0.3.9")]
+	[InlineData(
+		"the lowest with a leading zero in the minor",
+		new[] { "PATCH repos/o/r/issues/50 -F milestone=7" },
+		"v0.8.1")]
+	[InlineData(
+		"the lowest with a leading zero in the major",
+		new[] { "PATCH repos/o/r/issues/50 -F milestone=7" },
+		"v8.1.1")]
+	[InlineData("a title of four numbers", new[] { MilestoneThree }, "v0.3.9")]
+	[InlineData("a title without the v", new[] { "PATCH repos/o/r/issues/50 -F milestone=7" }, "v0.3.8")]
+	[InlineData("a title of two lines", new[] { "PATCH repos/o/r/issues/50 -F milestone=5" }, "v0.0.1")]
+	[InlineData(
+		"a blocker's milestone whose number holds another's",
+		new[] { LinkToTen, "PATCH repos/o/r/issues/50 -F milestone=13" },
+		"v0.3.9")]
 	[InlineData("no version open", new string[0], "none, since no version milestone is open")]
 	[InlineData("a milestone already set", new string[0], "kept as it was")]
 	public async Task Workflow_QueueStep_SetsTheMilestoneTheRuleChoosesOrKeepsTheOneSet(
@@ -1595,9 +1756,32 @@ public sealed partial class TriageWorkflowTests
 			{
 				Milestones = [.. World.OpenAndClosed, new Stone(7, "Release v0.3.8")],
 			},
-			"no version open" => new World { Milestones = [new Stone(1, "Later"), new Stone(5, "Backlog")] }
-				.With(10, issue => issue with { Milestone = null })
-				.With(11, issue => issue with { Milestone = null }),
+			// A part that starts with 0 is still a decimal number: 09 is 9, which no octal number is, and 010 is 10,
+			// not the 8 it is in octal. The higher version is listed first, and the note drops the zeros.
+			"the lowest with a leading zero in the patch" => Unplaced(new()
+			{
+				Milestones = [new Stone(4, "v0.3.010"), new Stone(7, "v0.3.09")],
+			}),
+			"the lowest with a leading zero in the minor" => Unplaced(new()
+			{
+				Milestones = [new Stone(4, "v0.09.0"), new Stone(7, "v0.08.1")],
+			}),
+			"the lowest with a leading zero in the major" => Unplaced(new()
+			{
+				Milestones = [new Stone(4, "v09.0.0"), new Stone(7, "v08.1.1")],
+			}),
+			// Neither 0.0.1 nor 0.1.2 is its version: a number and a dot stand before the one and after the other.
+			"a title of four numbers" => new() { Milestones = [.. World.OpenAndClosed, new Stone(7, "v0.0.1.2")] },
+			"a title without the v" => new() { Milestones = [.. World.OpenAndClosed, new Stone(7, "0.3.8")] },
+			// The title's second line isn't a milestone of its own, number 7 at v0.0.0.
+			"a title of two lines" => new() { Milestones = [.. World.OpenAndClosed, new Stone(5, "v0.0.1\n7 v0.0.0")] },
+			// #10's milestone is number 13, which isn't number 3 or number 1.
+			"a blocker's milestone whose number holds another's" => new()
+			{
+				Answer = Answer("[10]"),
+				Milestones = [new Stone(13, "v0.3.9"), new Stone(3, "v0.3.10"), new Stone(1, "Later")],
+			},
+			"no version open" => Unplaced(new() { Milestones = [new Stone(1, "Later"), new Stone(5, "Backlog")] }),
 			// The rule would give v0.3.9.
 			"a milestone already set" => new World().With(50, issue => issue with { Milestone = "v0.3.10" }),
 			_ => throw new ArgumentOutOfRangeException(nameof(scene), scene, "No such scene."),
@@ -1616,7 +1800,8 @@ public sealed partial class TriageWorkflowTests
 	}
 
 	// <answer> is `clean`, an answer that would be queued; `needs-triage`, the same with that decision; or `two fields`,
-	// an answer as Claude gave it before the queue step, with only its decision and comment.
+	// an answer as Claude gave it before the queue step, with only its decision and comment; or `ends with line breaks`,
+	// a clean one whose comment ends with three, which are posted as they are when no note follows.
 	[Theory]
 	[InlineData(null, "clean", new[] { Commented })]
 	[InlineData("", "clean", new[] { Commented })]
@@ -1626,6 +1811,7 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("true ", "clean", new[] { Commented })]
 	[InlineData("false", "needs-triage", new[] { Commented, LabelNeedsTriage })]
 	[InlineData(null, "two fields", new[] { Commented })]
+	[InlineData("false", "ends with line breaks", new[] { Commented })]
 	public async Task Workflow_QueueStepWithTheSwitchNotTrue_WritesOnlyTodaysCommentAndLabel(
 		string? value,
 		string answer,
@@ -1640,6 +1826,7 @@ public sealed partial class TriageWorkflowTests
 				"clean" => Answer("[10]"),
 				"needs-triage" => Answer("[10]", decision: "needs-triage"),
 				"two fields" => $$"""{"decision":"workshop","comment":"{{JsonEncodedText.Encode(Proposal)}}"}""",
+				"ends with line breaks" => Answer("[10]", comment: Proposal + "\n\n\n"),
 				_ => throw new ArgumentOutOfRangeException(nameof(answer), answer, "No such answer."),
 			},
 		};
@@ -1650,7 +1837,27 @@ public sealed partial class TriageWorkflowTests
 		// Assert
 		run.Failed.Should().BeNull(run.Output);
 		Written(run).Should().Be(Writes(writes), run.Output);
-		run.Comment.Should().Be(Proposal + "\n", run.Output);
+		run.Comment.Should().Be(
+			answer == "ends with line breaks" ? Proposal + "\n\n\n\n" : Proposal + "\n",
+			run.Output);
+	}
+
+	// The note is part of the comment before the comment step looks for a secret, so one in the note is found too. The
+	// only text in a note that isn't the step's own is a label of the checkout's config, here one named as the token.
+	[Fact]
+	public async Task Workflow_CommentStepWhenTheNoteHoldsASecret_FailsBeforeTheComment()
+	{
+		// Arrange
+		World world = new World { Config = $$$"""{"labels":{"exclusive":["{{{Token}}}"]}}""" }
+			.With(50, issue => issue with { Labels = [Token] });
+
+		// Act
+		QueueRun run = await RunQueueAsync(world);
+
+		// Assert
+		run.Failed.Should().Be("comment", run.Output);
+		Written(run).Should().BeEmpty(run.Output);
+		run.Comment.Should().BeNull(run.Output);
 	}
 
 	[Fact]
@@ -2060,7 +2267,8 @@ public sealed partial class TriageWorkflowTests
 	private const string NewBody = "It changes `a.md`.";
 
 	// The other repository whose issues a link can name, as an issue's repository_url gives it. Its name ends as o/r's
-	// does, so only the whole of `/repos/o/r` tells the two apart.
+	// does, so only the whole of `/repos/o/r` tells the two apart. An issue of it has the id of o/r's issue of the same
+	// number with a 0 after it, so only the whole of an id tells those two apart.
 	private const string OtherRepository = "https://api.github.com/repos/no/r";
 
 	// The writes QueueGh records, as it records them. An issue's id is 7000 more than its number, and the milestones
@@ -2105,8 +2313,9 @@ public sealed partial class TriageWorkflowTests
 	// `milestones` for the reads, `link <blocker's number>`, `milestone` and `label` for the writes. A call in `fail`
 	// fails with a 500; a write in `ignore` succeeds and changes nothing; and `cut=milestones` fails the milestones
 	// after their first page was printed. `@written` after a call's name limits it to the calls made once any write
-	// was attempted, which is how a read-back fails where the first read didn't. A read of an issue in `garble`
-	// succeeds, and answers the issue as the jq filter in `garbled` leaves it.
+	// was attempted, which is how a read-back fails where the first read didn't. A read in `garble` succeeds, and
+	// answers what the jq filter in `garbled` leaves of the issue, or of the whole list of links or milestones, which
+	// is then one page.
 	private const string QueueGh = """
 		state="$(dirname "$0")/state"
 		unknown() {
@@ -2210,9 +2419,14 @@ public sealed partial class TriageWorkflowTests
 				echo "gh: Validation Failed (HTTP 422)" >&2
 				exit 1
 			}
-			# The list in the file $1, two entries a page, each page through the filter.
+			# The list in the file $1, two entries a page, each page through the filter. A garbled one may be no list, so
+			# it goes through the filter whole.
 			pages() {
 				local total at=0
+				if named "${garble:-}" "$2"; then
+					jq "$garbled" "$1" | jq -r "$filter" || exit 1
+					exit 0
+				fi
 				total="$(jq length "$1")"
 				while true; do
 					jq ".[$at:$at + 2]" "$1" | jq -r "$filter" || exit 1
@@ -2328,6 +2542,12 @@ public sealed partial class TriageWorkflowTests
 
 		public string? Listing { get; init; }
 
+		// What open-issues.md holds when the queue step runs, in the place of what the open-issues step wrote: List,
+		// or no file at all with NoList.
+		public string? List { get; init; }
+
+		public bool NoList { get; init; }
+
 		public IReadOnlyList<Stone> Milestones { get; init; } = OpenAndClosed;
 
 		// #10 and #11 are the blockers the tests name, by two accounts with write access. #9 is open and #8 closed,
@@ -2393,6 +2613,11 @@ public sealed partial class TriageWorkflowTests
 		$"{{\"decision\":\"{decision}\",\"comment\":\"{JsonEncodedText.Encode(comment)}\",\"mustFix\":{mustFix},"
 		+ $"\"likelyDuplicate\":{likelyDuplicate},\"waitsFor\":{waitsFor}}}";
 
+	// A world whose two blockers are in no milestone, for the scenes that list milestones of their own.
+	private static World Unplaced(World world) => world
+		.With(10, issue => issue with { Milestone = null })
+		.With(11, issue => issue with { Milestone = null });
+
 	// Writes as one text, a line each, so a failed comparison shows both lists whole.
 	private static string Writes(params string[] writes) => string.Join('\n', writes);
 
@@ -2421,7 +2646,7 @@ public sealed partial class TriageWorkflowTests
 			: world.Milestones.Single(milestone => milestone.Title == issue.Milestone);
 		return new JsonObject
 		{
-			["id"] = (other ? 9000 : 7000) + issue.Number,
+			["id"] = other ? (7000 + issue.Number) * 10 : 7000 + issue.Number,
 			["number"] = issue.Number,
 			["repository_url"] = other ? OtherRepository : "https://api.github.com/repos/o/r",
 			["state"] = issue.State,
@@ -2552,6 +2777,7 @@ public sealed partial class TriageWorkflowTests
 				["TRIAGE_QUEUES"] = world.Switch,
 			};
 			string triage = Job(Workflow(), "triage");
+			string list = Path.Combine(checkout, "open-issues.md");
 			StringBuilder output = new();
 			string? failed = null;
 			bool needsTriage = false;
@@ -2629,6 +2855,15 @@ public sealed partial class TriageWorkflowTests
 					break;
 				}
 
+				if (id == "open-issues" && world.NoList)
+				{
+					File.Delete(list);
+				}
+				else if (id == "open-issues" && world.List is not null)
+				{
+					await File.WriteAllTextAsync(list, world.List, cancellationToken);
+				}
+
 				needsTriage = id == "comment"
 					&& File.Exists(outputs)
 					&& (await File.ReadAllLinesAsync(outputs, cancellationToken)).Contains("decision=needs-triage");
@@ -2636,7 +2871,6 @@ public sealed partial class TriageWorkflowTests
 
 			string written = Path.Combine(state, "writes");
 			string comment = Path.Combine(state, "comment.md");
-			string list = Path.Combine(checkout, "open-issues.md");
 			return new QueueRun(
 				failed,
 				output.ToString(),
