@@ -1244,6 +1244,7 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("the config isn't readable", "the exclusive labels couldn't be read")]
 	[InlineData("the config has no exclusive labels", "the exclusive labels couldn't be read")]
 	[InlineData("the issue can't be read", "the issue couldn't be read again")]
+	[InlineData("the issue reads as no issue", "the issue couldn't be read again")]
 	[InlineData("the issue is closed", "the issue is no longer open")]
 	[InlineData("its title changed", "its title or body changed after triage read it")]
 	[InlineData("its body changed", "its title or body changed after triage read it")]
@@ -1257,6 +1258,7 @@ public sealed partial class TriageWorkflowTests
 	[InlineData("it waits for itself", "#50 isn't in the list of open issues triage read")]
 	[InlineData("a blocker by a reader", "#12 isn't in the list of open issues triage read")]
 	[InlineData("a blocker that can't be read", "#10 couldn't be read")]
+	[InlineData("a blocker whose id is no whole number", "#10 couldn't be read")]
 	[InlineData("a blocker closed since", "#11 is no longer open")]
 	[InlineData("a blocker on hold", "#11 has the label `on-hold`")]
 	[InlineData("a blocker in Later", "#10 is in the `Later` milestone")]
@@ -1276,6 +1278,8 @@ public sealed partial class TriageWorkflowTests
 			"the config isn't readable" => new() { Config = "{ not json" },
 			"the config has no exclusive labels" => new() { Config = """{"labels":{"queue":"workshop"}}""" },
 			"the issue can't be read" => new() { Settings = "fail='read 50'" },
+			// gh succeeds, and what it answers has none of an issue's fields.
+			"the issue reads as no issue" => new() { Settings = "garble='read 50'\ngarbled='{}'" },
 			"the issue is closed" => new World().With(50, issue => issue with { State = "closed" }),
 			"its title changed" => new() { EventTitle = "The issue as triage read it" },
 			"its body changed" => new() { EventBody = "It changes `b.cs`." },
@@ -1291,6 +1295,12 @@ public sealed partial class TriageWorkflowTests
 			"it waits for itself" => new() { Answer = Answer("[10, 50]") },
 			"a blocker by a reader" => new() { Answer = Answer("[12]") },
 			"a blocker that can't be read" => new() { Answer = Answer("[10]"), Settings = "fail='read 10'" },
+			// The id goes into a field of the link's call, so only digits may.
+			"a blocker whose id is no whole number" => new()
+			{
+				Answer = Answer("[10]"),
+				Settings = "garble='read 10'\ngarbled='.id = 1.5'",
+			},
 			"a blocker closed since" => new World { Answer = Answer("[10, 11]") }
 				.With(11, issue => issue with { State = "closed" }),
 			"a blocker on hold" => new World { Answer = Answer("[10, 11]") }
@@ -2006,7 +2016,8 @@ public sealed partial class TriageWorkflowTests
 	// `milestones` for the reads, `link <blocker's number>`, `milestone` and `label` for the writes. A call in `fail`
 	// fails with a 500; a write in `ignore` succeeds and changes nothing; and `cut=milestones` fails the milestones
 	// after their first page was printed. `@written` after a call's name limits it to the calls made once any write
-	// was attempted, which is how a read-back fails where the first read didn't.
+	// was attempted, which is how a read-back fails where the first read didn't. A read of an issue in `garble`
+	// succeeds, and answers the issue as the jq filter in `garbled` leaves it.
 	private const string QueueGh = """
 		state="$(dirname "$0")/state"
 		unknown() {
@@ -2133,7 +2144,12 @@ public sealed partial class TriageWorkflowTests
 					echo "gh: Not Found (HTTP 404)" >&2
 					exit 1
 				fi
-				jq -r "$filter" "$state/issues/$one.json" || exit 1
+				answer="$state/issues/$one.json"
+				if named "${garble:-}" "read $one"; then
+					jq "$garbled" "$answer" >"$state/answer.json"
+					answer="$state/answer.json"
+				fi
+				jq -r "$filter" "$answer" || exit 1
 				exit 0
 			fi
 			if [[ "$method" == GET && -n "$one" && "$part" == /dependencies/blocked_by ]]; then
