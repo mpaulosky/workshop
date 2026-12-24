@@ -409,12 +409,15 @@ jobs:
             echo "::notice::The issue wasn't queued: $1."
             exit 0
           }
-          # The issues #$1 is blocked by, every page: a line each, its number and its state.
+          # The issues #$1 is blocked by, every page: a line each, its id, its number, its state and its
+          # repository. A link can name another repository's issue, so only the id says which issue it is.
           links() {
             gh api --paginate "$api/issues/$1/dependencies/blocked_by?per_page=100" --jq '
               if type == "array" then .[] else error("not a list") end
-              | if (.number | type) == "number" and (.state | type) == "string" then . else error("not an issue") end
-              | "\(.number) \(.state)"
+              | if (.id | type) == "number" and (.number | type) == "number" and (.state | type) == "string"
+                  and (.repository_url | type) == "string"
+                then . else error("not an issue") end
+              | "\(.id) \(.number) \(.state) \(.repository_url)"
             '
           }
           # Whether open-issues.md is a list that was read: its heading, then either the one line for no issue, or
@@ -470,18 +473,23 @@ jobs:
           if ! gh api "$api/issues/$ISSUE" >"$issue"; then
             refuse "the issue couldn't be read again"
           fi
-          # Its state, whether it has a milestone, and the first exclusive label it carries, or none: a line each.
-          if ! fields="$(jq -r --slurpfile config factory/config.json '
-            if (.state | IN("open", "closed")) and (.title | type) == "string" and (.labels | type) == "array"
+          # Its id, its state, whether it has a milestone, and the first exclusive label it carries, or none: a
+          # line each. An issue moved away answers from its new repository, which isn't the issue to queue here.
+          if ! fields="$(jq -r --slurpfile config factory/config.json --arg repository "$REPOSITORY" '
+            if (.id | type) == "number" and (.repository_url | type) == "string"
+              and (.repository_url | endswith("/repos/" + $repository))
+              and (.state | IN("open", "closed")) and (.title | type) == "string" and (.labels | type) == "array"
             then . else error("not an issue") end
             | (.labels | map(if type == "object" then .name else . end)) as $has
-            | .state,
+            | .id,
+              .state,
               (.milestone != null),
               ([$config[0].labels.exclusive[] | select(IN($has[]))] | first // "")
           ' "$issue")"; then
             refuse "the issue couldn't be read again"
           fi
           {
+            IFS= read -r own
             IFS= read -r state
             IFS= read -r placed
             IFS= read -r label
@@ -520,13 +528,15 @@ jobs:
                   .state,
                   (.labels | any(.name == "on-hold") | tostring),
                   (.milestone.title == "Later" | tostring),
+                  (.repository_url | tostring),
                   (.milestone.number // "" | tostring)
                 ]
               | join(" ")
             ')" || fields=""
-            read -r id state held later milestone <<<"$fields" || true
-            # The id goes into a field gh would read from a file if it started with @.
-            if [[ ! "$id" =~ ^[0-9]+$ || ! "$milestone" =~ ^[0-9]*$ ]]; then
+            read -r id state held later url milestone <<<"$fields" || true
+            # The id goes into a field gh would read from a file if it started with @. One that answers from
+            # another repository was moved there, and isn't the issue the list named.
+            if [[ ! "$id" =~ ^[0-9]+$ || ! "$milestone" =~ ^[0-9]*$ || "$url" != */repos/"$REPOSITORY" ]]; then
               refuse "#$blocker couldn't be read"
             fi
             if [[ "$state" != open ]]; then
@@ -540,6 +550,7 @@ jobs:
             fi
             # What it waits for, and what those wait for: open issues only, each asked once, so a loop among
             # them ends.
+            ids[$blocker]="$id"
             seen=" $blocker "
             ahead=("$blocker")
             while ((${#ahead[@]} > 0)); do
@@ -548,12 +559,17 @@ jobs:
               if ! found="$(links "$at")"; then
                 refuse "what #$blocker waits for couldn't be read"
               fi
-              while read -r number state; do
-                if [[ -z "$number" || "$state" != open ]]; then
+              while read -r id number state url; do
+                if [[ -z "$id" || "$state" != open ]]; then
                   continue
                 fi
-                if [[ "$number" == "$ISSUE" ]]; then
+                if [[ "$id" == "$own" ]]; then
                   refuse "#$blocker already waits for this issue"
+                fi
+                # Another repository's issue: its number names a different issue here, so what it waits for
+                # can't be asked by that number.
+                if [[ "$url" != */repos/"$REPOSITORY" ]]; then
+                  refuse "what #$blocker waits for couldn't be read"
                 fi
                 if [[ "$seen" != *" $number "* ]]; then
                   seen+="$number "
@@ -561,17 +577,16 @@ jobs:
                 fi
               done <<<"$found"
             done
-            ids[$blocker]="$id"
             milestones+="$milestone "
           done
 
           # The links, only the missing ones, in ascending order, and then read back: a call that succeeded
-          # isn't taken for a link that is there.
+          # isn't taken for a link that is there. A link is there by its issue's id, never by its number.
           if ! found="$(links "$ISSUE")"; then
             refuse "its links couldn't be read"
           fi
           for blocker in "${waits[@]}"; do
-            if grep -q "^$blocker " <<<"$found"; then
+            if grep -q "^${ids[$blocker]} " <<<"$found"; then
               continue
             fi
             if ! gh api --method POST "$api/issues/$ISSUE/dependencies/blocked_by" -F "issue_id=${ids[$blocker]}" \
@@ -588,7 +603,7 @@ jobs:
             linked=()
             lost=""
             for blocker in "${added[@]}"; do
-              if grep -q "^$blocker " <<<"$found"; then
+              if grep -q "^${ids[$blocker]} " <<<"$found"; then
                 linked+=("$blocker")
               elif [[ -z "$lost" ]]; then
                 lost="$blocker"
