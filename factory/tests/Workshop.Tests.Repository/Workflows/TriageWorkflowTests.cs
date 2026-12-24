@@ -1552,11 +1552,12 @@ public sealed partial class TriageWorkflowTests
 				Milestones = [new Stone(1, "Later"), new Stone(8, "v0.10.1"), new Stone(4, "v0.3.10"), new Stone(3, "v0.3.9")],
 			}
 				.With(10, issue => issue with { Milestone = "v0.10.1" }),
-			// Only the major makes v1.0.0 the later: its minor and its patch are the lower ones.
+			// Only the major makes v1.0.0 the later: its minor and its patch are the lower ones. Here the later of the
+			// blockers' two is listed last, so the first one listed isn't it either.
 			"blockers apart in the major" => new World
 			{
 				Answer = Answer("[10, 11]"),
-				Milestones = [new Stone(1, "Later"), new Stone(9, "v1.0.0"), new Stone(4, "v0.3.10"), new Stone(3, "v0.3.9")],
+				Milestones = [new Stone(1, "Later"), new Stone(4, "v0.3.10"), new Stone(9, "v1.0.0"), new Stone(3, "v0.3.9")],
 			}
 				.With(10, issue => issue with { Milestone = "v1.0.0" }),
 			"blockers without a milestone" => new World
