@@ -1339,7 +1339,9 @@ public sealed class WorkshopSkillTests
 
 	// Nothing else ties the merge to what the reviewers read, so the orchestrator keeps their head itself, where no agent
 	// can rewrite it, for every job and in every kind of run. It reads the head once and makes the diff from that id, so
-	// the diff and the kept head can't name two commits.
+	// the diff and the kept head can't name two commits. A job's commands can write the worktree's `.git`, so the
+	// diff the reviewers read is made past a replace ref, a grafts file, a shallow file or a commit-graph planted
+	// there, with a command the skill states once, so its other reads can't drift from it.
 	[Fact]
 	public void Body_Review_EveryJob_KeepsTheHeadTheReviewersSawInTheConversation()
 	{
@@ -1350,7 +1352,7 @@ public sealed class WorkshopSkillTests
 			+ "that is the head the reviewers saw.";
 		const string diffToThatId =
 			"Save the diff to that id, never to the name `HEAD`, which a commit made between the two commands would "
-			+ "move: `git -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > "
+			+ "move: `<git> -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > "
 			+ "factory/jobs/<n>/review.diff`.";
 
 		// Act
@@ -1360,6 +1362,11 @@ public sealed class WorkshopSkillTests
 		save.Should()
 			.Contain(readHead)
 			.And.Contain(diffToThatId)
+			.And.Contain(
+				"`<git>` stands for a read that must not trust the worktree's `.git`, where a job's commands can plant a "
+				+ "replace ref, a grafts file, a shallow file or a commit-graph: it ignores all four and fetches nothing, "
+				+ "with the options and variables step 7.4.1's merge check uses. It is exactly: ```bash "
+				+ UntrustingGit + " ```")
 			.And.Contain(
 				"Keep that head in your conversation, never in a file, which an agent can write, and replace it each time "
 				+ "this step saves `review.diff`.")
@@ -1375,7 +1382,16 @@ public sealed class WorkshopSkillTests
 		save.Should().NotContain("origin/main...HEAD", "no job's diff is made from the name `HEAD`, which can move");
 		Regex.Matches(save, Regex.Escape("> factory/jobs/<n>/review.diff")).Should()
 			.ContainSingle("the step saves the diff one way, for every job");
+		Regex.Matches(skill, Regex.Escape(UntrustingGit)).Should()
+			.ContainSingle("the skill states what `<git>` stands for once, and every other place points to it");
+		Regex.Matches(skill, "`<git>` stands for").Should().ContainSingle("it's stated in step 6.1 alone");
 	}
+
+	// What `<git>` stands for in the skill: git with the options and variables that keep a read from trusting what
+	// a job's commands can plant in the worktree's `.git`, as step 7.4.1's merge check runs it.
+	private const string UntrustingGit =
+		"GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1 git --no-replace-objects --no-lazy-fetch "
+		+ "-c core.commitGraph=false --shallow-file \"\" -c advice.graftFileDeprecated=false";
 
 	// A commit made after the review, in the worktree or straight on GitHub, must never be pushed by the merge gate or
 	// merged, so the head is compared before each command that would carry it on.
@@ -1498,9 +1514,9 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 		const string note = "`job.cs move <n> escalated --note \"head moved after review\"`";
 		const string gateRefusal =
-			"`Gate.HeadMoved`, in its error or in `gate.json`, isn't such a failure: the worktree wasn't at `<head>` "
-			+ "before the checks, or left it while they ran, and nothing was pushed. It gets " + note + ", never a move "
-			+ "back to Build.";
+			"`Gate.HeadMoved`, in the run's error only and never in `gate.json`, isn't such a failure: the worktree "
+			+ "wasn't at `<head>` before the checks, or left it while they ran, and nothing was pushed. It gets " + note
+			+ ", never a move back to Build.";
 		const string waitsOn =
 			"While it refuses with `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait in the "
 			+ "background for the pull request's checks";
@@ -2494,7 +2510,8 @@ public sealed class WorkshopSkillTests
 	// and only once it's checked: a worktree's head is whatever was committed last, so the new head counts as the
 	// orchestrator's own only when its one parent is the reviewed head and it changed the fix's files alone. An
 	// earlier merge gate may have pushed already, so the pull request's head is read again before the next one, or
-	// the wait after it would be for a head GitHub no longer shows.
+	// the wait after it would be for a head GitHub no longer shows. Both checks decide which commit counts as
+	// reviewed, so they read past what a job's commands can plant in the worktree's `.git`, as step 6.1 states it.
 	[Fact]
 	public void Body_ManualJob_FixTheOrchestratorCommits_SetsTheHeadToPass()
 	{
@@ -2504,10 +2521,10 @@ public sealed class WorkshopSkillTests
 			"After a format or line fix, read the worktree's new head (`git -C .worktrees/<n> rev-parse HEAD`) and, "
 			+ "before it becomes the kept head, check two things.";
 		const string onlyParent =
-			"Its only parent must be the head step 7.4.1 left: `git -C .worktrees/<n> rev-list --parents -n 1 <new "
+			"Its only parent must be the head step 7.4.1 left: `<git> -C .worktrees/<n> rev-list --parents -n 1 <new "
 			+ "head>` prints the new head, then that head, and nothing more.";
 		const string onlyTheFixesFiles =
-			"And the diff between the two, `git -C .worktrees/<n> diff --name-only <that head> <new head>`, must list "
+			"And the diff between the two, `<git> -C .worktrees/<n> diff --name-only <that head> <new head>`, must list "
 			+ "only the files the fix changed, as you listed them before the commit.";
 		const string escalates =
 			"Anything else, or a check git can't answer, gets `job.cs move <n> escalated --note \"head moved after "
@@ -2539,6 +2556,11 @@ public sealed class WorkshopSkillTests
 			"both checks come before the head is kept, and the pull request's head is read before step 7.4.2 runs again");
 		Regex.Matches(fixes, "kept head and the head step 7.4.1 left").Should().ContainSingle(
 			"nothing keeps the head before the checks");
+		fixes.Should().Contain(
+			"Both run with `<git>`, as step 6.1 states it, so nothing a job's commands planted in the worktree's `.git` "
+			+ "answers for the commit.");
+		SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again").Should().Contain(
+			"It is exactly: ```bash " + UntrustingGit + " ```", "step 6.1 states what `<git>` stands for, in full");
 	}
 
 	// Gate.JobMoved comes with a pass: the run says PASS and gate.json holds one, but another command moved the job
@@ -4919,9 +4941,10 @@ public sealed class WorkshopSkillTests
 		text.Should()
 			.Contain(
 				"`job.cs merge <issue> --head <commit>` merges only the commit the reviewers saw, a full id of 40 or 64 "
-				+ "lowercase hex digits: a `gate.json` that didn't pass, that can't be read or that didn't come from a "
-				+ "`--merge` run refuses it with `Merge.GateNotPassed`, and one a `--merge` run passed at another commit, "
-				+ "or a pull request that shows another, with `Merge.HeadMoved`.")
+				+ "lowercase hex digits: a `gate.json` that didn't pass, that can't be read, that didn't come from a "
+				+ "`--merge` run or that is held for a person's review refuses it with `Merge.GateNotPassed`, and one a "
+				+ "`--merge` run passed, and didn't hold, at another commit, or a pull request that shows another, with "
+				+ "`Merge.HeadMoved`.")
 			.And.Contain(
 				"`gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at "
 				+ "another one is refused with `Gate.HeadMoved` before the checks run, and one that left it while they "

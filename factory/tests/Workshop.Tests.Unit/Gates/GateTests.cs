@@ -4251,6 +4251,32 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
 	}
 
+	// A head git can't name is no proof the worktree stayed at the commit judged, whatever git printed, so nothing
+	// is pushed. The checks still passed at that commit, so the run keeps its pass.
+	[Theory]
+	[InlineData("no output")]
+	[InlineData("the given commit printed all the same")]
+	public async Task GateJobAsync_WorktreesHeadUnreadableAfterTheChecks_KeepsThePassAndPushesNothing(string printed)
+	{
+		// Arrange
+		Folder.WriteJob(Job.Start(Issue, "Add User search") with { Stage = JobStage.Approve, Round = 1 });
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		WorktreeHead(printed == "no output" ? string.Empty : Head, exitCode: 128);
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.GateJobAsync(
+			Issue, merge: true, push: true, TestContext.Current.CancellationToken, Head);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value.Should().BeEquivalentTo(
+			new { Head, Passed = true, Pushed = false, Held = false, ErrorCode = "Gate.HeadMoved" });
+		outcome.Value!.Message.Should().Contain(Head);
+		Folder.ReadGate().Value.Should().BeEquivalentTo(new { Head, Passed = true, Held = false });
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
 	[Fact]
 	public async Task GateJobAsync_WorktreeAtTheGivenHead_PushesThatCommit()
 	{
@@ -4615,15 +4641,17 @@ public sealed class GateTests : IDisposable
 		MoveMeanwhile("moved to Build");
 	}
 
-	// What the worktree's own head is when the Gate looks at it again after the checks.
-	private void WorktreeHead(string head)
+	// What the worktree's own head is when the Gate looks at it again after the checks, and git's exit code for that
+	// look.
+	private void WorktreeHead(string head, int exitCode = 0)
 	{
 		_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args =>
 					args.SequenceEqual(Protected(Worktree, "rev-parse", "--verify", "HEAD^{commit}"))),
 				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 				Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(0, head + "\n", string.Empty));
+			.Returns(new CommandResult(
+				exitCode, head + "\n", exitCode == 0 ? string.Empty : "fatal: Needed a single revision"));
 	}
 
 	// Saves what another job.cs run made of the job meanwhile, with no stop: it escalated it, dropped it, sent it

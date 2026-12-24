@@ -892,6 +892,32 @@ public sealed class PipelineMergeTests : IDisposable
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
 	}
 
+	// A held run pushed nothing: its protected changes still wait for a person, so its pass is no word on a commit
+	// GitHub has, whatever head it names.
+	[Theory]
+	[InlineData(Head)]
+	[InlineData("def456")]
+	public async Task MergeAsync_GateHeldForAPersonsReview_IsRefusedWithoutCallingGitHub(string gateHead)
+	{
+		// Arrange: the pull request is at the given commit and its checks are green
+		Save(new Job(42, "Add User search", JobStage.Approve, 1, []));
+		Green();
+		Gated(gateHead, passed: true, held: true);
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.GateNotPassed");
+		merged.Message.Should().Be(
+			"Job 42 has no gate.json that a --merge run passed and didn't hold for a person's review, so " + Head
+			+ " isn't merged: run the merge gate at it first, after a person's go-ahead when it's held.");
+		merged.Value.Should().BeNull();
+		_pulls.ReceivedCalls().Should().BeEmpty();
+		_issues.ReceivedCalls().Should().BeEmpty();
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+	}
+
 	// The merge is pinned to the commit the caller named, so a push that lands while it works can't ride along.
 	[Fact]
 	public async Task MergeAsync_HeadMovesAfterTheLook_PinsTheMergeToTheGivenCommit()
@@ -967,10 +993,12 @@ public sealed class PipelineMergeTests : IDisposable
 		Gated(Head, passed: true);
 	}
 
-	// Job 42's gate.json as the merge gate left it, or as a run without --merge did: at that head, passed or not.
-	private void Gated(string head, bool passed, bool merge = true)
+	// Job 42's gate.json as the merge gate left it, or as a run without --merge did: at that head, passed or not, and
+	// held for a person's review or not.
+	private void Gated(string head, bool passed, bool merge = true, bool held = false)
 	{
-		_jobs.For(42).WriteGate(new GateReport(42, head, passed, FixedTime.Noon, [], [], Merge: merge), "log", null);
+		_jobs.For(42).WriteGate(
+			new GateReport(42, head, passed, FixedTime.Noon, [], [], Held: held, Merge: merge), "log", null);
 	}
 
 	private void Green()
