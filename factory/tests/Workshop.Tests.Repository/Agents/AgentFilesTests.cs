@@ -1183,8 +1183,8 @@ public sealed partial class AgentFilesTests
 		section.Should().Contain(first).And.Contain(second);
 	}
 
-	// A criterion often states several rules, and one change breaks only one of them, so the others could break with every
-	// test passing. The spec-writer names a change for each, and still one test for the criterion.
+	// A criterion often states several rules, and one change breaks only one of them, so the others could break with
+	// every test passing. The spec-writer names a change for each, and still one test for the criterion.
 	[Fact]
 	public void Instructions_SpecWriter_NamesAFailsIfChangeForEachRule()
 	{
@@ -1219,8 +1219,8 @@ public sealed partial class AgentFilesTests
 				"Fails if: <a change to the code that breaks this behavior, and that this test must fail for>");
 	}
 
-	// The rules a criterion leaves unproven are mostly the same few, so the spec-writer looks for each on every visit, not
-	// only on a send-back.
+	// The rules a criterion leaves unproven are mostly the same few, so the spec-writer looks for each on every visit,
+	// not only on a send-back.
 	[Theory]
 	[InlineData("- a name or path that nearly matches: a prefix, a suffix, or another letter case")]
 	[InlineData("- which one is taken, or in what order, when there are several")]
@@ -1253,7 +1253,8 @@ public sealed partial class AgentFilesTests
 
 		// Act
 		string rules = SpecWriterRules(path);
-		int list = rules.IndexOf("Before you answer, check each criterion against these usual gaps", StringComparison.Ordinal);
+		int list = rules.IndexOf(
+			"Before you answer, check each criterion against these usual gaps", StringComparison.Ordinal);
 		list.Should().BeGreaterThanOrEqualTo(0, "the rules should have the list of usual gaps");
 
 		// Assert
