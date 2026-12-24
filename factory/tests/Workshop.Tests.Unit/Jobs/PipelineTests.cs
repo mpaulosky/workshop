@@ -1344,8 +1344,8 @@ public sealed class PipelineTests : IDisposable
 		// Assert
 		found.ErrorCode.Should().Be("Job.NoGoAhead");
 		found.Message.Should().Be(
-			"Job 42 has no go-ahead that holds: none was given, or an escalation, a stop or a move back to Spec or Build "
-			+ "ended it.");
+			"Job 42 has no go-ahead that holds: none was given, or it ended when the job escalated, was stopped or moved "
+			+ "back to Spec or Build.");
 	}
 
 	[Fact]
