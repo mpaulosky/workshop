@@ -17,7 +17,8 @@ namespace Workshop.Tests.Repository.Agents;
 // own initiative.
 public sealed class WorkshopSkillTests
 {
-	// The approver sends in-scope follow-ups back only while a Round is left, so it's told how many are.
+	// The approver answers `changes` or escalates by what the job has left, so it's told all of it: the Rounds, with the
+	// extra ones once they were given, the widenings and whether the extra Rounds are still to come.
 	[Fact]
 	public void Body_SpawningTheApprover_TellsItTheBuildRoundsLeft()
 	{
@@ -29,12 +30,19 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		spawn.Should().Contain("`Build Rounds left: <k>.`")
-			.And.Contain("`maxBuildRounds` in `factory/config.json` minus the job's `round`");
+			.And.Contain("`maxBuildRounds` in `factory/config.json` minus the job's `round`")
+			.And.Contain("Add 2 to `<k>` once `job.cs show <n>` has `extraRounds`, still never below 0.")
+			.And.Contain(
+				"`Widenings left: <w>.`, `<w>` being 1, or 2 once it has `extraRounds`, minus the history's moves from "
+				+ "Approve to Spec without `\"tests\": true`, never below 0")
+			.And.Contain("`Extra Rounds: available.` until it has `extraRounds`, and `Extra Rounds: used.` after")
+			.And.Contain("All three stand before `<issue>`.");
 	}
 
-	// An approver's changes whose fix needs a test the spec doesn't name go to the spec-writer first, as Review's do.
+	// The approver's rulings say where its changes go: to the builder, to the spec-writer for tests, or to a widening.
+	// Each move that runs out takes the next one, and the extra Rounds, before a person is asked.
 	[Fact]
-	public void Body_ApproversChangesNeedingTheSpec_GoBackToSpecForTests()
+	public void Body_ApproversChanges_GoBackByTheirRulingsAndTakeTheExtraRoundsBeforeAPerson()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -43,12 +51,26 @@ public sealed class WorkshopSkillTests
 		string changes = SkillText.Between(skill, "2. `changes`:", "3. `escalate`:");
 
 		// Assert
-		changes.Should().Contain("`\"needsSpec\": true`")
-			.And.Contain("`job.cs move <n> spec --tests --note 'approver: <what mustFix needs>'`")
+		changes.Should()
+			.Contain(
+				"With no `spec` ruling and `needsSpec` not `true`: `job.cs move <n> build --note \"approver: changes\"`")
+			.And.Contain(
+				"On `Job.RoundsExhausted`, `job.cs move <n> build --extra-rounds --note \"approver: changes\"`")
+			.And.Contain(
+				"With `spec` rulings, none with `\"widens\": true`, or with `\"needsSpec\": true` and no `spec` ruling: "
+				+ "`job.cs move <n> spec --tests --note 'approver: <what mustFix needs>'`")
 			.And.Contain("go to [Spec](#3-spec-stage-spec) with `mustFix`")
-			.And.Contain("On `Job.TestsExhausted` there, move it to Build");
-		SkillText.Between(skill, "### 3. Spec", "### 4. Build")
-			.Should().Contain("When it came from Approve, give it `factory/jobs/<n>/approval.json`'s `mustFix`");
+			.And.Contain("On `Job.TestsExhausted`, take the next move instead.")
+			.And.Contain(
+				"With any ruling that has `\"widens\": true`: `job.cs move <n> spec --widen --note 'approver: <what "
+				+ "mustFix needs>'`")
+			.And.Contain(
+				"On `Job.RoundsExhausted` or `Job.WideningsExhausted`, `job.cs move <n> spec --widen --extra-rounds --note "
+				+ "'approver: <what mustFix needs>'`")
+			.And.Contain(
+				"A move with `--extra-rounds` that is refused with `Job.ExtraRoundsExhausted` goes to step 3 with the "
+				+ "reason \"approver: changes after the extra Rounds\", which asks the person.")
+			.And.NotContain("On `Job.TestsExhausted` there, move it to Build");
 	}
 
 	// An escalated job waits on a person, who reviews a pull request only once it's out of draft.
@@ -1094,7 +1116,8 @@ public sealed class WorkshopSkillTests
 	}
 
 	// A job that touches a humanPaths file but was never held has no person's word on it, so it still stops for one
-	// before the approver runs, unless its gate.json says no person reviews: then the approver judges the file.
+	// before the approver runs, unless its gate.json says no person reviews: then the approver judges the file. A job
+	// at Approve for rulings is the other exception: the approver rules first, and the person is asked after.
 	[Fact]
 	public void Body_Approve_EscalatesHumanPathsOnlyWhenNoGoAheadHolds()
 	{
@@ -1149,7 +1172,8 @@ public sealed class WorkshopSkillTests
 	}
 
 	// job.cs go-ahead refuses a go-ahead whose protected changes moved on. Where no person reviews those changes,
-	// that one refusal sends the job to the approver; every other lapse, and every lapse elsewhere, still stops it.
+	// that one refusal sends the job to the approver; every other lapse, and every lapse elsewhere, still stops it
+	// before the approver, but for a job at Approve for rulings, whose approver rules first.
 	[Fact]
 	public void Body_Approve_ProtectedChangesLapsedWithNoPersonReview_SpawnsTheApproverInsteadOfEscalating()
 	{
@@ -2264,54 +2288,91 @@ public sealed class WorkshopSkillTests
 			+ "`factory/jobs/<n>/rounds/<round>/review-*.json`, so it can set `repeats`");
 	}
 
-	// A round can't fix what the spec forbids the builder to fix, so when that's every finding left, the job goes to a
-	// person at once instead of back to Build.
+	// A round can't fix what the spec forbids the builder to fix, so the job goes to the approver, which rules on every
+	// finding before any person is asked: a held job, one with humanPaths and one whose go-ahead held, each its own way.
 	[Fact]
-	public void Body_Review_EscalatesFindingsTheSpecForbidsFixingInsteadOfSendingTheJobBack()
+	public void Body_Review_SendsFindingsTheSpecForbidsFixingToTheApproverBeforeAPerson()
 	{
 		// Arrange
 		string skill = ReadSkill();
 
 		// Act
 		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+		string goAhead = SkillText.Between(review, "When the job's go-ahead holds", "Decide nothing in this step");
+		string rule = SkillText.Between(skill, "**The rulings rule.**", "When the job was stopped earlier");
 
 		// Assert
-		review.Should().Contain("every `critical` and `warning` finding in every answer has `\"specForbidsFix\": true`")
-			.And.Contain("When every listed reviewer's answer is saved, at least one answer has a `critical` or `warning`")
-			.And.Contain("This rule holds even when `build.md` has a `## Findings not applied` section.")
-			.And.Contain("When `gate.json` has `held`, go to step 8, which shows the person those findings")
-			.And.Contain("go to step 7.3 with the reason \"review findings the spec forbids fixing\"");
-		review.IndexOf("specForbidsFix", StringComparison.Ordinal).Should()
+		const string Move = "`job.cs move <n> approve --note \"review findings the spec forbids fixing\"`";
+		review.Should()
+			.Contain(
+				"any `critical` or `warning` finding has `\"specForbidsFix\": true`, and the rule for missing tests above "
+				+ "doesn't apply")
+			.And.Contain(Move)
+			.And.Contain("so the approver rules on every finding before any person is asked")
+			.And.Contain("This rule holds on a held job, whose step 8 waits until the approver has answered")
+			.And.Contain("and even when `build.md` has a `## Findings not applied` section.")
+			.And.NotContain("When `gate.json` has `held`, go to step 8, which shows the person those findings")
+			.And.NotContain("go to step 7.3 with the reason \"review findings the spec forbids fixing\"");
+		review.IndexOf(Move, StringComparison.Ordinal).Should()
 			.BeLessThan(review.IndexOf("`job.cs move <n> build --note \"review findings\"`", StringComparison.Ordinal),
 				"the check comes before the send-back");
+		rule.Should().Contain("`review findings the spec forbids fixing`")
+			.And.Contain("It answers on a job whose `gate.json` has `held` too.", "a held job is ruled on first")
+			.And.Contain("A held job escalates as step 6.8 says", "the approver's word never releases a held job");
+		rule.Should()
+			.Contain("or `humanPaths` with no go-ahead", "a job with humanPaths is ruled on first")
+			.And.Contain(
+				"the files `gate.json` lists wait for the person at the later push or merge",
+				"the person still decides on them")
+			.And.Contain(
+				"On any other decision the approver's word never releases, pushes or merges the job past a person")
+			.And.Contain("A job one of the rules below stops goes to step 3 with that rule's reason.");
+		goAhead.Should()
+			.Contain(
+				"When any of them has `\"specForbidsFix\": true` or `\"needsSpec\": true`, a missing test included, the job "
+				+ "goes to the approver first")
+			.And.Contain("before the person is asked")
+			.And.Contain(
+				"With other findings only, go to step 7.3 with the reason \"go-ahead lapsed: review findings\" and the "
+				+ "findings.")
+			.And.NotContain("review findings the spec forbids fixing");
+		rule.Should()
+			.Contain("end the note of its move to Build with `; go-ahead ended`", "a later pass doesn't bring it back")
+			.And.Contain(
+				"A job whose go-ahead the findings ended goes to step 3 with the reason \"go-ahead lapsed: review "
+				+ "findings\", the findings and their rulings.");
 	}
 
-	// A finding whose fix needs a criterion or test the spec doesn't name sends the job back to Spec, so the spec-writer
-	// adds it and the builder builds against the spec, rather than a Round of fixes the spec never describes.
+	// A finding whose fix needs a criterion or test the spec doesn't name goes to the approver first, which rules it
+	// `spec`: Spec has no move to Approve, so a spec-writer's refusal would reach a person with the finding unruled.
 	[Fact]
-	public void Body_Review_SendsAJobBackToSpecWhenAFixNeedsTheSpec()
+	public void Body_Review_SendsAFixThatNeedsTheSpecToTheApproverFirst()
 	{
 		// Arrange
 		string skill = ReadSkill();
 
 		// Act
 		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+		string rule = SkillText.Between(skill, "**The rulings rule.**", "When the job was stopped earlier");
 
 		// Assert
-		const string Move = "`job.cs move <n> spec --tests --note 'spec: <what the findings need>'`";
+		const string Move = "`job.cs move <n> approve --note \"review findings that need the spec\"`";
 		review.Should().Contain(Move)
 			.And.Contain("any `critical` or `warning` finding has `\"needsSpec\": true`")
-			.And.Contain("or a `critical` or `warning` finding without a `needsSpec` of `true` or `false`");
+			.And.Contain("or a `critical` or `warning` finding without a `needsSpec` of `true` or `false`")
+			.And.Contain("Unless it's a manual job, whose person changes its spec: " + Move)
+			.And.Contain(
+				"The approver rules it `spec`, with `widens` saying whether the issue asks for the behavior, and step 7.2 "
+				+ "sends the job on.")
+			.And.NotContain("`job.cs move <n> spec --tests --note 'spec: <what the findings need>'`");
 		int move = review.IndexOf(Move, StringComparison.Ordinal);
 		move.Should().BeGreaterThan(
 			review.IndexOf("`job.cs move <n> spec --tests --note 'tests: <the criteria>'`", StringComparison.Ordinal),
 			"the send-back for missing tests comes first");
 		move.Should().BeLessThan(
-			review.IndexOf("review findings the spec forbids fixing", StringComparison.Ordinal),
-			"a job the spec-writer can fix isn't escalated");
-		move.Should().BeLessThan(
 			review.IndexOf("`job.cs move <n> build --note \"review findings\"`", StringComparison.Ordinal),
 			"a fix that needs the spec doesn't go to the builder first");
+		rule.Should().Contain("`review findings that need the spec`");
 	}
 
 	// The builder's stop for a case the spec doesn't name sends the job back to Spec in the same Round.
@@ -2334,7 +2395,7 @@ public sealed class WorkshopSkillTests
 	}
 
 	// A missing test is the one thing the spec forbids that the spec-writer can mend, so only when every blocking
-	// finding is one does the job go back to Spec; a bug the spec forbids fixing still reaches a person.
+	// finding is one does the job go straight back to Spec; a bug the spec forbids fixing goes to the approver.
 	[Fact]
 	public void Body_Review_SendsAJobBackForTestsWhenEveryFindingTheSpecForbidsIsAMissingTest()
 	{
@@ -2355,16 +2416,17 @@ public sealed class WorkshopSkillTests
 			review.IndexOf("go-ahead lapsed: review findings", StringComparison.Ordinal), "the go-ahead rule comes first");
 		move.Should().BeLessThan(
 			review.IndexOf("review findings the spec forbids fixing", StringComparison.Ordinal),
-			"a job that can get its tests isn't escalated");
+			"a job that can get its tests needs no ruling");
 		move.Should().BeLessThan(
-			review.IndexOf("When `gate.json` has `held`, go to step 8", StringComparison.Ordinal),
-			"a held job that can get its tests goes back for them too");
+			review.IndexOf(
+				"`job.cs move <n> approve --note \"review findings the spec forbids fixing\"`", StringComparison.Ordinal),
+			"a job that can get its tests goes back for them before the approver is asked");
 	}
 
-	// Send-backs for tests run out as Rounds do, but what's left is a test nobody wrote, so it becomes an issue of its
-	// own before a person is asked.
+	// Send-backs for tests run out as Rounds do, and what's left is a test nobody wrote: the approver rules on it before
+	// a person is asked, and nothing is filed that nobody ruled on.
 	[Fact]
-	public void Body_Review_TestsExhausted_FilesAFollowUpIssueAndEscalates()
+	public void Body_Review_TestsExhausted_GoesToTheApproverInsteadOfFilingAFollowUp()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -2372,25 +2434,28 @@ public sealed class WorkshopSkillTests
 		// Act
 		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
 		string exhausted = SkillText.Between(
-			review, "On `Job.TestsExhausted`", "and every `critical` and `warning` finding in every answer has");
+			review, "On `Job.TestsExhausted`, the job has had its send-backs for tests",
+			"When every listed reviewer's answer is saved, any `critical` or `warning` finding has `\"needsSpec\": true`");
+		string rule = SkillText.Between(skill, "**The rulings rule.**", "When the job was stopped earlier");
 
 		// Assert
-		exhausted.Should().Contain("file a follow-up for the missing tests ([File a follow-up](#file-a-follow-up))")
-			.And.Contain("naming each criterion and the test file it proposes")
+		exhausted.Should()
+			.Contain("`job.cs move <n> approve --note \"tests: still unproven after <k> send-backs\"`")
 			.And.Contain("`<k>` being `maxBuildRounds`")
-			.And.Contain("link the follow-up's comment in the escalation's comment")
+			.And.Contain("File nothing")
+			.And.Contain("so the approver rules on the missing tests before a person is asked")
+			.And.NotContain("[File a follow-up]")
+			.And.NotContain("escalated")
 			.And.NotContain("review findings after the last round");
-		exhausted.IndexOf("[File a follow-up]", StringComparison.Ordinal).Should().BeInRange(
-			0,
-			exhausted.IndexOf(
-				"`job.cs move <n> escalated --note \"tests: still unproven after <k> send-backs\"`", StringComparison.Ordinal),
-			"the issue is filed before the job escalates");
+		rule.Should().Contain("`tests: still unproven after <k> send-backs`")
+			.And.Contain("`review findings the spec forbids fixing`")
+			.And.Contain("only a job none of them stops goes on by the decision itself");
 	}
 
-	// A spec-writer that can't give a criterion its test says so once: the job escalates with the missing tests filed,
-	// instead of going round again.
+	// A spec-writer that can't give a criterion its test, or widen the job, says so once: the job escalates with that
+	// line and the spec it was built from, and nothing is filed that nobody ruled on.
 	[Fact]
-	public void Body_Spec_BlockedOnASendBackForTests_FilesAFollowUpIssueAndEscalates()
+	public void Body_Spec_BlockedOnASendBack_EscalatesWithoutFilingAFollowUp()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -2398,19 +2463,22 @@ public sealed class WorkshopSkillTests
 		// Act
 		string spec = SkillText.Between(skill, "### 3. Spec", "### 4. Build");
 		string handOver = SkillText.Between(spec, "1. Spawn `workshop-spec-writer`", "2. Take the last block");
+		string save = SkillText.Between(spec, "2. Take the last block", "3. When `spec.md` starts with `BLOCKED:`");
 		string blocked = SkillText.Between(spec, "3. When `spec.md` starts with `BLOCKED:`", "4. Review the spec.");
 
 		// Assert
 		handOver.Should().Contain("On a send-back for tests")
 			.And.Contain("the criteria or the case that move's note names");
-		blocked.Should().Contain("On a send-back for tests")
-			.And.Contain("as step 6.7 does on `Job.TestsExhausted`")
-			.And.Contain("link the follow-up's comment in the escalation's comment")
-			.And.Contain("No further send-back is spent.");
-		blocked.IndexOf("[File a follow-up]", StringComparison.Ordinal).Should().BeInRange(
-			0,
-			blocked.IndexOf("`job.cs move <n> escalated --note '<the BLOCKED line>'`", StringComparison.Ordinal),
-			"the issue is filed before the job escalates");
+		save.Should()
+			.Contain(
+				"On a send-back for tests, don't save a block that starts with `BLOCKED:`: `spec.md` stays the spec the job "
+				+ "was built from, and step 3 takes the block's line. The same holds on a widening.");
+		blocked.Should().Contain("On a send-back for tests or a widening")
+			.And.Contain("`job.cs move <n> escalated --note '<the BLOCKED line>'` and stop")
+			.And.Contain("File nothing")
+			.And.Contain("No further send-back is spent.")
+			.And.NotContain("[File a follow-up]")
+			.And.NotContain("link the follow-up's comment");
 	}
 
 	// Agents can write intake.json, so the spec-writer gets the protected files the Gate trusts: the ones the move to
@@ -2685,7 +2753,8 @@ public sealed class WorkshopSkillTests
 		// Assert
 		review.Should().Contain(
 			"A rewrite that starts with `BLOCKED:` isn't saved: `spec.md` stays the spec that was reviewed. Escalate the "
-			+ "job with that line as step 3 says, filing step 3's follow-up first on a send-back for tests, and stop.");
+			+ "job with that line as step 3 says, and stop.");
+		review.Should().NotContain("follow-up");
 	}
 
 	[Fact]
@@ -2843,20 +2912,32 @@ public sealed class WorkshopSkillTests
 			.And.NotContain("--jq .html_url; \\");
 	}
 
-	// The approver's follow-ups were one issue per job; they're a comment on the standing issue now.
+	// Only the leftovers the approver ruled `follow-up` are filed, as one comment, and right after its answer is saved:
+	// a later Round's answer replaces this one. An answer without rulings is no answer to act on.
 	[Fact]
-	public void Body_ApproversFollowUps_AreACommentNotAnIssueOfTheirOwn()
+	public void Body_ApproversFollowUps_AreFiledFromItsRulingsAsOneComment()
 	{
 		// Arrange
 		string skill = ReadSkill();
 
 		// Act
-		string step = SkillText.Between(skill, "When the approver's `followUps` isn't empty", "### 8. Next");
+		string saved = SkillText.Between(skill, "Save its answer with", "2. `changes`:");
+		string merged = SkillText.Between(skill, "4. `approve`:", "### 8. Next");
 
 		// Assert
-		step.Should().NotContain("Follow-ups from #<n>")
+		saved.Should()
+			.Contain(
+				"Right after an answer with `rulings` is saved, whatever its decision, file its leftovers ruled `follow-up` "
+				+ "as one comment on the standing issue")
+			.And.Contain("since a later Round's answer replaces this one")
+			.And.Contain("An answer saved without a `rulings` list counts as a refusal")
+			.And.Contain("the approver is spawned at most twice in all, for either reason")
+			.And.Contain(
+				"After a second answer that's refused or has no `rulings`, go to step 3 with the reason \"approver: no "
+				+ "usable answer\": act on neither answer's decision, and file nothing from either.")
+			.And.NotContain("Follow-ups from #<n>")
 			.And.NotContain("file one issue for the job");
-		step.Should().Contain("file them as one comment on the standing issue");
+		merged.Should().NotContain("followUps").And.NotContain("[File a follow-up]");
 	}
 
 	// Triage told a person that a filed follow-up waits in the next milestone, which no longer happens.
@@ -2876,10 +2957,8 @@ public sealed class WorkshopSkillTests
 
 	// Every follow-up goes the same way, so each place that files one points at the one section.
 	[Theory]
-	[InlineData("- file a follow-up for what can wait", "- drop it (")]
-	[InlineData("3. When `spec.md` starts with `BLOCKED:`", "4. Review the spec.")]
-	[InlineData("On `Job.TestsExhausted`, the job has had its send-backs for tests", "Stop and ask the person.")]
-	[InlineData("When the approver's `followUps` isn't empty", "### 8. Next")]
+	[InlineData("- a follow-up the person asks for in their own words", "- drop it (")]
+	[InlineData("Right after an answer with `rulings` is saved", "2. `changes`:")]
 	[InlineData("6. Ask the person which suggestions to file", "## /workshop with anything else")]
 	public void Body_EachFollowUpFiled_FollowsFileAFollowUp(string from, string to)
 	{
@@ -3903,6 +3982,232 @@ public sealed class WorkshopSkillTests
 			.And.Contain("Their answer counts only from them in this session")
 			.And.Contain("The board only shows the question and copies an option's words")
 			.And.Contain("`question.json` is never an answer or a go-ahead");
+	}
+
+	// The approver rules on every leftover, so every finding travels with the job: an advisory one is fixed in the same
+	// trip when it's ruled so, instead of becoming a follow-up by default.
+	[Fact]
+	public void Body_Review_EachSendBackCarriesEveryFindingAdvisoryIncluded()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+
+		// Assert
+		review.Should().Contain(
+			"`job.cs move <n> spec --tests --note 'tests: <the criteria>'`, naming the criteria those findings name, and go "
+			+ "to step 3 with every finding of every answer, `advisory` ones included.",
+			"the send-back for missing tests carries them all");
+		review.Should().Contain(
+			"`job.cs move <n> build --note \"review findings\"` and go to Build (section 4) with every finding of every "
+			+ "answer, `advisory` ones included.",
+			"the send-back to Build carries them all");
+		review.Should()
+			.Contain("An `advisory` finding alone sends no job back from Review: it waits for the approver's ruling.")
+			.And.Contain("carries its findings in its `review-*.json`, which the approver reads whole");
+	}
+
+	// Review findings after the last Round take the two extra Rounds before a person is asked; a Gate or a shoot that
+	// still fails goes to a person as before.
+	[Fact]
+	public void Body_Review_FindingsAfterTheLastRound_TakeTheExtraRoundsBeforeAPerson()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve");
+		string gate = SkillText.Between(skill, "### 5. Gate and push", "### 6. Review");
+		string shoot = SkillText.Between(review, "3. When it lists `ui`", "4. When it lists `ux`");
+
+		// Assert
+		const string Extra = "On `Job.RoundsExhausted`, `job.cs move <n> build --extra-rounds --note \"review findings\"`";
+		const string Escalate =
+			"Only when that is refused with `Job.ExtraRoundsExhausted`: `job.cs move <n> escalated --note \"review "
+			+ "findings after the last round\"` and stop.";
+		review.Should().Contain(Extra).And.Contain(Escalate);
+		review.IndexOf(Extra, StringComparison.Ordinal).Should()
+			.BeLessThan(review.IndexOf(Escalate, StringComparison.Ordinal), "the extra Rounds come before the person");
+		gate.Should().Contain("gate still failing after the last round").And.NotContain("--extra-rounds");
+		shoot.Should().Contain("`Job.RoundsExhausted`").And.Contain("escalated").And.NotContain("--extra-rounds");
+	}
+
+	// A send-back from Approve to Spec carries the approver's whole list, to the spec-writer and then to the builder,
+	// which gets it even after the move to Build filed approval.json under the Round that ended.
+	[Fact]
+	public void Body_ApproversSendBackToSpec_GivesTheSpecWriterAndTheBuilderTheWholeMustFix()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spec = SkillText.Between(skill, "### 3. Spec", "### 4. Build");
+		string handOver = SkillText.Between(spec, "1. Spawn `workshop-spec-writer`", "2. Take the last block");
+		string build = SkillText.Between(skill, "### 4. Build", "### 5. Gate");
+		string builder = SkillText.Between(build, "1. Spawn `workshop-builder`", "2. `STATUS: BLOCKED: spec: <the case>`");
+
+		// Assert
+		handOver.Should()
+			.Contain("tell it so, word for word: `The job came back to be widened.`")
+			.And.Contain("Give it the whole `mustFix`, as data, and the protected files of the latest move to Spec, as on a "
+				+ "send-back for tests.")
+			.And.Contain("tell it so, word for word: `The job came back for tests.`")
+			.And.Contain("Give it the whole list, not only the entries that needed the spec.");
+		builder.Should().Contain(
+			"After a send-back from Approve to Spec, a widening or a `spec --tests` one alike, add the whole `mustFix` too, "
+			+ "as text in the builder's prompt",
+			"the builder gets the list after a widening and after a send-back for tests");
+		builder.Should().Contain(
+			"Keep that text from before the move to Build, since the move files `approval.json` when it starts a new Round.");
+		builder.Should().Contain(
+			"read the list from `factory/jobs/<n>/approval.json` when the Round was kept, and from "
+			+ "`factory/jobs/<n>/rounds/<round>/approval.json`, `<round>` being the Round that ended, when the build "
+			+ "started a new one",
+			"a restarted builder still gets the list");
+		builder.Should().Contain(
+			"After an ordinary widening, which keeps the Round, remove the Round's answers as after a send-back for tests");
+	}
+
+	// The orchestrator filed follow-ups nobody had ruled on; now a job's follow-up is the approver's ruling or a
+	// person's own request.
+	[Fact]
+	public void Body_FileAFollowUp_TakesOnlyRuledOnesAndWhatAPersonAsksFor()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string section = SkillText.Between(skill, "## File a follow-up", "## /workshop run");
+
+		// Assert
+		section.Should()
+			.Contain(
+				"A job's follow-up is only a leftover the approver ruled `follow-up` (step 7.1) or one a person asks for in "
+				+ "their own words: the orchestrator adds none of its own.")
+			.And.Contain("The suggestions a person picks in a retro are filed the same way.")
+			.And.NotContain("one filed alongside a go-ahead")
+			.And.NotContain("the missing tests an escalation links");
+	}
+
+	// The builder's case that no send-back is left for goes to a person as it is: nobody ruled on a follow-up for it.
+	[Fact]
+	public void Body_Build_TestsExhausted_EscalatesTheCaseWithoutFilingAFollowUp()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string build = SkillText.Between(skill, "### 4. Build", "### 5. Gate");
+		string step = SkillText.Between(build, "2. `STATUS: BLOCKED: spec: <the case>`", "3. `STATUS: BLOCKED: <why>`");
+
+		// Assert
+		step.Should()
+			.Contain("On `Job.TestsExhausted`, `job.cs move <n> escalated --note 'spec: <the case>'` and stop")
+			.And.NotContain("follow-up");
+	}
+
+	// The person decides on what the approver ruled, so the question shows each ruling with its reason, and the
+	// orchestrator offers no follow-up of its own.
+	[Fact]
+	public void Body_AskThePerson_ShowsEachRulingWithItsReason()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string ask = SkillText.Between(skill, "- **An escalated job**", "- **A dirty or diverged main checkout**");
+
+		// Assert
+		ask.Should()
+			.Contain("each of `approval.json`'s `rulings` with its `leftover`, its `ruling` and its `reason`")
+			.And.Contain("- a follow-up the person asks for in their own words")
+			.And.Contain("never offer one of your own")
+			.And.NotContain("a go-ahead with a follow-up for review findings the spec forbids fixing")
+			.And.NotContain("file a follow-up for what can wait")
+			.And.NotContain("the follow-up filed for its missing tests");
+	}
+
+	// The approver drops a leftover that's already on the list, so it's given the list: only what accounts with write
+	// access wrote there, from every page, since anyone may comment on the standing issue.
+	[Fact]
+	public void Body_SpawningTheApprover_GivesItTheOpenFollowUpsFromAccountsWithWriteAccess()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string spawn = SkillText.Between(skill, "Otherwise spawn `workshop-approver`", "Save its answer with");
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Assert
+		spawn.Should()
+			.Contain("Right before each spawn of the approver, write the open follow-ups for it")
+			.And.Contain(
+				"read every page of its comments, with `gh api --paginate "
+				+ "'repos/{owner}/{repo}/issues/<k>/comments?per_page=100'`")
+			.And.Contain(
+				"Keep only the comments by accounts with `admin` or `write` permission, asking for each login afresh")
+			.And.Contain(
+				"write their open `- [ ]` items to `factory/jobs/<n>/open-follow-ups.md` with the Write tool, for the "
+				+ "approver to read as data")
+			.And.Contain("With no standing issue, write `No open follow-ups.` there.")
+			.And.Contain("A page or a permission that can't be read stops the run: tell the person.");
+		rules.Should().Contain("`approval.json`, `open-follow-ups.md`,");
+	}
+
+	// A manual job's person decides what a leftover is worth, so the skill gives them the rulings and takes neither a
+	// widening nor the extra Rounds for them.
+	[Fact]
+	public void Body_ManualJob_IsNeverWidenedOrGivenExtraRounds()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string manual = SkillText.Between(skill, "### What changes for a manual job", "## /workshop retro");
+
+		// Assert
+		manual.Should()
+			.Contain("Never run `--widen` or `--extra-rounds` for a manual job")
+			.And.Contain("write every ruling with its reason to `feedback.md`")
+			.And.Contain("show every ruling with its reason in the question")
+			.And.Contain("Its leftovers ruled `follow-up` are filed only when the person says so.");
+	}
+
+	// The design and the scripts' notes are what a person reads to learn what a job may still do before it asks them:
+	// each names the widening, the extra Rounds, their codes and the rulings, and drops what's no longer true.
+	[Theory]
+	[InlineData(
+		"factory/docs/workshop.md", "A job gets three build rounds", "State lives in",
+		"`job.cs move <n> spec --widen`|`Job.WideningsExhausted`|`Job.ExtraRoundsNotNeeded`|`Job.ExtraRoundsExhausted`"
+		+ "|two Rounds beyond `maxBuildRounds`|`Answer.MalformedRuling`|`build`, `spec`, `follow-up` or `drop`",
+		"after the third, a failed gate, review or approval escalates it|files the missing tests as an issue"
+		+ "|(`\"needsSpec\": true`), and a case the builder finds")]
+	[InlineData(
+		"factory/CLAUDE.md", "- `job.cs answer <issue> <role>`", "- `job.cs research <issue>`",
+		"`Answer.MalformedRuling`|`build`, `spec`, `follow-up` or `drop`|naming the ruling by its place",
+		"")]
+	[InlineData(
+		"factory/CLAUDE.md", "- `job.cs move <issue> build` from a later Round", "- `gate.cs` and `shoot.cs` read",
+		"`job.cs move <issue> spec --widen`|`job.cs move <issue> build --extra-rounds`|`Job.WideningsExhausted`"
+		+ "|`Job.ExtraRoundsNotNeeded`|`Job.ExtraRoundsExhausted`|`maxBuildRounds + 2`",
+		"the only move from Review, Build or Approve to Spec")]
+	public void Docs_WideningAndExtraRounds_DescribeTheCapsTheCodesAndTheRulings(
+		string file, string start, string end, string present, string gone)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(present);
+		ArgumentNullException.ThrowIfNull(gone);
+		string text = ReadCollapsed(file);
+
+		// Act
+		string section = SkillText.Between(text, start, end);
+
+		// Assert
+		section.Should().ContainAll(present.Split('|'));
+		section.Should().NotContainAny(gone.Split('|', StringSplitOptions.RemoveEmptyEntries));
 	}
 
 	// The ground rule on a stop that wasn't saved, up to the next ground rule.
