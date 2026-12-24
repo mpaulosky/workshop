@@ -1322,6 +1322,32 @@ public sealed class PipelineTests : IDisposable
 		found.Value.Should().BeEquivalentTo(new { GoAhead = GoAheadHead });
 	}
 
+	// The move back to Build said the go-ahead ended, so the next Round's passing reviews don't bring it back.
+	[Fact]
+	public async Task FindGoAhead_EndedByTheMoveBackToBuild_IsRefusedThoughEveryReviewPasses()
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, 3, FixedTime.Noon, "go ahead", goAhead: GoAheadHead).Value!
+			.MoveTo(JobStage.Build, 3, FixedTime.Noon, "approver: changes; go-ahead ended").Value!
+			.MoveTo(JobStage.Gate, 3, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Review, 3, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Approve, 3, FixedTime.Noon, null).Value!;
+		Save(job);
+		SaveRoute(Reviewer.Code, Reviewer.Security);
+		await WriteReviewAsync("code", """{ "verdict": "pass" }""");
+		await WriteReviewAsync("security", """{ "verdict": "pass" }""");
+
+		// Act
+		Outcome<JobEvent> found = await _pipeline.FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		found.ErrorCode.Should().Be("Job.NoGoAhead");
+		found.Message.Should().Be(
+			"Job 42 has no go-ahead that holds: none was given, or an escalation, a stop or a move back to Spec or Build "
+			+ "ended it.");
+	}
+
 	[Fact]
 	public async Task FindGoAhead_JobWithNone_IsRefusedWithNoGoAhead()
 	{

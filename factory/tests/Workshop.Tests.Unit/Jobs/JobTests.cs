@@ -1132,6 +1132,107 @@ public class JobTests
 		job.GoAhead.Should().BeNull();
 	}
 
+	// Review findings ended the go-ahead and the approver sent the job back: the move's note says so, and the engine
+	// stops counting the go-ahead, so the next Round's passing reviews bring it back neither for a push nor a merge.
+	[Theory]
+	[InlineData("plain", 1, "approver: changes; go-ahead ended")]
+	[InlineData("conflict", 1, "conflicts with main; go-ahead ended")]
+	[InlineData("extra rounds", MaxRounds, "approver: changes; go-ahead ended")]
+	public void GoAhead_AfterAMoveBackToBuildThatSaysItEnded_HasLapsedThroughTheNextRounds(
+		string form, int round, string note)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = round };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		JobEvent given = job.History[^1];
+
+		// Act
+		Job atBuild = job.MoveTo(
+			JobStage.Build, MaxRounds, FixedTime.Noon, note, conflict: form == "conflict",
+			extraRounds: form == "extra rounds").Value!;
+		Job atGate = atBuild.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon, null).Value!;
+		Job atReview = atGate.MoveTo(JobStage.Review, MaxRounds, FixedTime.Noon, null).Value!;
+		Job atApprove = atReview.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, null).Value!;
+
+		// Assert
+		job.GoAhead.Should().Be(given);
+		atBuild.GoAhead.Should().BeNull();
+		atGate.GoAhead.Should().BeNull();
+		atReview.GoAhead.Should().BeNull();
+		atApprove.GoAhead.Should().BeNull();
+	}
+
+	// Only a move from Approve to Build whose note ends in the words ends a go-ahead this way.
+	[Theory]
+	[InlineData(JobStage.Approve, "merge gate failed: Gate.ChecksFailed")]
+	[InlineData(JobStage.Approve, "approver: changes; go-ahead ended by nobody")]
+	[InlineData(JobStage.Gate, "gate failed; go-ahead ended")]
+	public void GoAhead_AfterAMoveBackToBuildThatDoesntSayItEnded_StillHolds(JobStage from, string note)
+	{
+		// Arrange
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!;
+		JobEvent given = job.History[^1];
+		if (from == JobStage.Gate)
+		{
+			job = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "merge gate failed").Value!
+				.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon, null).Value!;
+		}
+
+		// Act
+		job = job.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, note).Value!;
+
+		// Assert
+		job.History[^1].Should().BeEquivalentTo(new { From = from, To = JobStage.Build, Note = note });
+		job.GoAhead.Should().Be(given);
+	}
+
+	[Fact]
+	public void GoAhead_GivenAgainAfterAMoveBackSaidItEnded_IsTheNewOne()
+	{
+		// Arrange
+		const string newHead = "fedcba9876543210fedcba9876543210fedcba98";
+		Job job = Job.Start(42, "Rotate the release token") with { Stage = JobStage.Escalated, Round = 1 };
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "merge it when green", goAhead: GoAheadHead).Value!
+			.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "approver: changes; go-ahead ended").Value!
+			.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Review, MaxRounds, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, null).Value!
+			.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon, "needs a new go-ahead").Value!;
+
+		// Act
+		job = job.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "go ahead again", goAhead: newHead).Value!;
+
+		// Assert
+		job.GoAhead.Should().BeEquivalentTo(new { GoAhead = newHead, Note = "go ahead again" });
+	}
+
+	// A job stopped earlier merges only on a go-ahead given since, and one the move back ended is none.
+	[Fact]
+	public void MoveTo_MergedAfterAStopAndAGoAheadTheMoveBackEnded_IsRefused()
+	{
+		// Arrange: stopped, resumed and given a new go-ahead, which merges the job while it holds
+		Job resumed = At(JobStage.Approve).Stop(FixedTime.Noon, "hold on").Value!
+			.Resume(FixedTime.Noon.AddHours(1), "go on").Value!;
+		Job givenAgain = resumed
+			.MoveTo(JobStage.Escalated, MaxRounds, FixedTime.Noon.AddHours(2), "needs a new go-ahead").Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(3), "go ahead again", goAhead: GoAheadHead).Value!;
+		Job backAtApprove = givenAgain
+			.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon.AddHours(4), "approver: changes; go-ahead ended").Value!
+			.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon.AddHours(5), null).Value!
+			.MoveTo(JobStage.Review, MaxRounds, FixedTime.Noon.AddHours(6), null).Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon.AddHours(7), null).Value!;
+
+		// Act
+		Outcome<Job> whileItHolds = givenAgain.MoveTo(JobStage.Merged, MaxRounds, FixedTime.Noon.AddHours(4), null);
+		Outcome<Job> onceEnded = backAtApprove.MoveTo(JobStage.Merged, MaxRounds, FixedTime.Noon.AddHours(8), null);
+
+		// Assert
+		whileItHolds.ErrorCode.Should().BeNull();
+		onceEnded.ErrorCode.Should().Be("Job.NoGoAhead");
+		onceEnded.Value.Should().BeNull();
+	}
+
 	[Theory]
 	[InlineData(JobStage.Review)]
 	[InlineData(JobStage.Approve)]
