@@ -572,6 +572,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 		// Assert: it ended at all, since a run left behind would hold the output open.
 		signalled.Should().Be(0, signalOutput + signalErrors);
 		exitCode.Should().NotBe(0, output + errors);
+		errors.Should().NotContain("kill:", "a group that isn't there is no error to show");
 		Directory.EnumerateFileSystemEntries(Temporary, "workshop-run.*").Should().BeEmpty();
 	}
 
@@ -736,6 +737,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 
 		// Assert: a call without an option is the watchdog's, which stops its own sleep.
 		exitCode.Should().Be(0, output + errors);
+		errors.Should().BeEmpty("the checks passed, with nothing to say");
 		string[] calls = await File.ReadAllLinesAsync(signalled, TestContext.Current.CancellationToken);
 		string[] sent = [.. calls.Where(call => call.StartsWith('-', StringComparison.Ordinal))];
 		sent.Should().HaveCount(signals).And.OnlyContain(call => Regex.IsMatch(call, "^-TERM [0-9]+$"));
