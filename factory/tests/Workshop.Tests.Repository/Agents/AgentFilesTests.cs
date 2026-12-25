@@ -1686,6 +1686,37 @@ public sealed partial class AgentFilesTests
 			.And.Contain("`/workshop manual <n>`");
 	}
 
+	// The reviewers judge only what the diff shows them, so the docs say why a job can't shape it: where it's made, from
+	// what, and against which main.
+	[Fact]
+	public void Docs_ReviewersDiff_SaysWhereItComesFrom()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string review = SkillText.Between(text, "8. **Review**", "9. **Approve**");
+
+		// Assert
+		review.Should().Contain("The diff they read, `review.diff`, comes from")
+			.And.Contain("a fresh bare repository made for that one diff and removed after it")
+			.And.Contain("filled from the worktree by full commit ids")
+			.And.Contain(
+				"against GitHub's own `main`, whose id is read from GitHub and never from the local `origin/main`")
+			.And.Contain("takes no name and no setting from the worktree")
+			.And.Contain("A held job's diff is made the same way.")
+			.And.Contain("The reviewers and the approver read a copy a job's commands can't write")
+			.And.Contain("the person who decides on a held job is shown that same copy")
+			.And.Contain("`review.diff` in the job's folder is the record")
+			.And.NotMatchRegex(
+				@"person[^.]*is shown (`review\.diff`|another copy)", "the person never reads the job's own file")
+			.And.NotContain("GitHub confirmed", "an older commit of `main` passes a check that only confirms one")
+			.And.NotContain("made in the worktree")
+			.And.NotContain("against the local `origin/main`")
+			.And.NotContain("against `origin/main`");
+	}
+
 	// The Gate runs main's checks.sh, which a test pins, but checks.sh runs the branch's test projects and linter
 	// settings, so the person's read of a held push is what guards those. Where personReviewsProtected is false nobody
 	// reads a held push, and the reviewers, the security reviewer among them, and the approver guard them instead.
