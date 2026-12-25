@@ -22,8 +22,8 @@ namespace Workshop.Tests.Unit.Ci;
 // Every run gets a TMPDIR of its own in the scratch folder. Each fake test run writes a line to the file temporary, its
 // TMPDIR and what that folder holds, and the first one writes to the file coverage which CodeCoverage.* files the
 // caller's folder holds. It then leaves a coverage file and a test's folder in its TMPDIR, as a real run does, and a
-// folder that can't be emptied when the file locks exists. A fourth hang, hang-makes-a-folder, answers TERM by waiting a
-// second and making a folder in its TMPDIR, and fail-3 prints a line to each of its outputs and exits 3.
+// folder that can't be emptied when the file locks exists. A fourth hang, hang-makes-a-folder, answers TERM by waiting
+// a second and making a folder in its TMPDIR, and fail-3 prints a line to each of its outputs and exits 3.
 [UnsupportedOSPlatform("windows")]
 public sealed class ChecksSlowTierTests : IDisposable
 {
@@ -551,8 +551,8 @@ public sealed class ChecksSlowTierTests : IDisposable
 		await ExecutableAsync("docker", "#!/usr/bin/env bash\nexit 0\n");
 	}
 
-	// One leftover of each name the sweep removes, last changed 2 hours and 5 minutes ago. Returns the file each one is or
-	// holds.
+	// One leftover of each name the sweep removes, last changed 2 hours and 5 minutes ago. Returns the file each one is
+	// or holds.
 	private async Task<string[]> OldLeftoversAsync()
 	{
 		string[] folders =
