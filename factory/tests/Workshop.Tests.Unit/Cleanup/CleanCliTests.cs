@@ -390,7 +390,8 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 			.ContainSingle().Which.Should().StartWith($"KEPT local {Branch}: ");
 		git.Calls.Should().NotContain(call => call.Line.Contains("|branch|-D|", StringComparison.Ordinal));
 		(string _, string? variables) = git.Calls
-			.Where(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal)).Should().ContainSingle().Subject;
+			.Where(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal))
+			.Should().ContainSingle().Subject;
 		Dictionary<string, string> settings = WorktreeGitTests.SettingsOf(variables);
 		settings.Should().Contain("status.showUntrackedFiles", "normal")
 			.And.Contain("core.excludesFile", string.Empty)

@@ -994,7 +994,9 @@ public sealed class WorktreeGitTests : IDisposable
 			// A plain status compares no marked file, so the command that does compare one shows the filter runs.
 			(await PlainStatusAsync(git, worktree)).Should().BeEmpty();
 			(await GitAsync(git, worktree, "hash-object", "--", ".gitignore")).Trim().Should()
-				.Be((await GitAsync(git, worktree, "rev-parse", "HEAD:.gitignore")).Trim(), "the filter prints HEAD's contents");
+				.Be(
+					(await GitAsync(git, worktree, "rev-parse", "HEAD:.gitignore")).Trim(),
+					"the filter prints HEAD's contents");
 		}
 		else if (filter)
 		{
@@ -1336,7 +1338,9 @@ public sealed class WorktreeGitTests : IDisposable
 					break;
 				case "in a folder of bin/ whose own name isn't UTF-8":
 					await NotUtf8Async(
-						root, "bin", "mkdir \"$0/$1/$(printf 'd\\377')\" && printf 'out\\n' > \"$0/$1/$(printf 'd\\377')/out.txt\"");
+						root,
+						"bin",
+						"mkdir \"$0/$1/$(printf 'd\\377')\" && printf 'out\\n' > \"$0/$1/$(printf 'd\\377')/out.txt\"");
 					break;
 				case "in sub/out/, beside a committed sub/kept.txt":
 					await NotUtf8Async(root, "sub/out", File);
@@ -1521,7 +1525,8 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("core.checkStat", "minimal", "default", " M one.txt\n")]
 	[InlineData("core.untrackedCache", "true", "false", "?? notes.txt\n")]
 	[InlineData("core.ignoreCase", "true", "false", "?? ONE.txt\n")]
-	[InlineData("core.ignoreCase, with a folder a committed .gitignore names in lower case", "true", "false", "?? BIN/\n")]
+	[InlineData(
+		"core.ignoreCase, with a folder a committed .gitignore names in lower case", "true", "false", "?? BIN/\n")]
 	[InlineData("core.symlinks", "false", "true", " T link\n")]
 	public async Task StatusAsync_SettingThatHidesAChange_ReportsTheChange(
 		string row, string hides, string safe, string expected)
