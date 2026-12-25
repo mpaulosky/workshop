@@ -38,6 +38,13 @@ public sealed class ProcessDocsTests
 		+ "it instead. Only the issue body names protected files: a comment can't add one, so a person with write access "
 		+ "edits the body or files a new issue.";
 
+	// Every term seed/CONTEXT.md defines, in its order: the glossary takes each over.
+	private static readonly string[] _seedTerms =
+	[
+		"Workshop", "Job", "Kind", "Risk", "Surface", "Pipeline", "Stage", "Round", "Escalated", "Checks", "Gate",
+		"Merge Gate", "Manual track", "Manual Gate",
+	];
+
 	private static readonly string[] _workflowFolders = [".github/workflows", "templates/.github/workflows"];
 
 	private static readonly string[][] _environments =
@@ -248,8 +255,8 @@ public sealed class ProcessDocsTests
 			+ "proposal\"). With the variable unset or any other value, only a person adds it.");
 	}
 
-	// Gate and Round are compared whole, since the glossary must give them as seed/CONTEXT.md does; another term's
-	// definition may go on after the text here.
+	// Gate and Round are compared whole in both files, since the glossary must give them as seed/CONTEXT.md does. The
+	// seed's other terms start with the seed's whole definition, read from the seed, and may go on after it.
 	[Theory]
 	[InlineData("Workshop", "The software factory in `factory/` that builds the app: how work moves from an issue to a "
 		+ "merged change, and the checks and agents that do it.", false)]
@@ -286,22 +293,26 @@ public sealed class ProcessDocsTests
 	{
 		// Arrange
 		string text = Raw("GLOSSARY.md");
-		string[] lines = text.Split('\n');
-		string heading = $"**{term}**:";
+		string seed = Raw("seed/CONTEXT.md");
 
 		// Act
-		int at = Array.IndexOf(lines, heading);
-		at.Should().BeGreaterThanOrEqualTo(0, $"the glossary should have {heading} on its own line");
-		string definition = OneSpaced(string.Join(
-			'\n',
-			lines[(at + 1)..].TakeWhile(line => !line.StartsWith("_Avoid_:", StringComparison.Ordinal))));
+		string definition = Definition(text, term);
+		IEnumerable<string> seedTerms = Regex.Matches(seed, @"^\*\*(.+)\*\*:", RegexOptions.Multiline)
+			.Select(match => match.Groups[1].Value);
 
 		// Assert
-		Regex.Count(text, Regex.Escape($"**{term}**"), RegexOptions.IgnoreCase).Should().Be(1);
 		definition.Should().StartWith(expected);
-		if (whole)
+		seedTerms.Should().Equal(_seedTerms);
+		if (_seedTerms.Contains(term))
 		{
-			definition.Should().Be(expected);
+			string seeded = Definition(seed, term);
+			seeded.Should().StartWith(expected);
+			definition.Should().StartWith(seeded);
+			if (whole)
+			{
+				seeded.Should().Be(expected);
+				definition.Should().Be(expected);
+			}
 		}
 
 		text.Should().NotContain("<!-- Seeded by");
@@ -457,6 +468,19 @@ public sealed class ProcessDocsTests
 	private static string Raw(string file) => File.ReadAllText(Path.Combine(RepositoryRoot.Find(), file));
 
 	private static string OneSpaced(string text) => Regex.Replace(text, @"\s+", " ").Trim();
+
+	// A term's definition, up to its _Avoid_ line. The term stands once in the text, on a line of its own.
+	private static string Definition(string text, string term)
+	{
+		string[] lines = text.Split('\n');
+		string heading = $"**{term}**:";
+		int at = Array.IndexOf(lines, heading);
+		at.Should().BeGreaterThanOrEqualTo(0, $"the text should have {heading} on its own line");
+		Regex.Count(text, Regex.Escape($"**{term}**"), RegexOptions.IgnoreCase).Should().Be(1);
+		return OneSpaced(string.Join(
+			'\n',
+			lines[(at + 1)..].TakeWhile(line => !line.StartsWith("_Avoid_:", StringComparison.Ordinal))));
+	}
 
 	// The rules every repository shares: a triage file's text up to the marker.
 	private static string Shared(string triage) => triage[..SkillText.Between(triage, "# ", Marker).Length];
