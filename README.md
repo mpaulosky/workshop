@@ -127,6 +127,10 @@ and almost every change here touches the Gate, the agents or the Checks, which `
 
 - An issue is labelled `workshop` with the open release milestone whether or not it names a protected path, and
   `/workshop run` here carries it to a merged pull request like any app's.
+- A person adds the label, with one exception: while the repository variable `TRIAGE_QUEUES` is `true`,
+  `.github/workflows/triage.yml` adds `workshop` by itself to a new issue whose author has write access and that it
+  finds clean, after its blockers and its milestone (`factory/docs/workshop.md`, "The triage proposal"). With the
+  variable unset or any other value, only a person adds it.
 - When the job changes a protected path, the Workshop builds it and, once the Gate passes, pushes it: this
   repository's `factory/config.json` sets `personReviewsProtected` to `false`, so no person reads the change before
   the push. The reviewers, always with the security reviewer, and the approver judge it, and CI and the `main` ruleset

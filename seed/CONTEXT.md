@@ -44,9 +44,12 @@ Where a Job is: one step of the Pipeline, or NeedsInfo, Rejected or Escalated.
 _Avoid_: Status, state, phase
 
 **Round**:
-One attempt at a Job, by the builder or, on the manual track, by a person; each move to Build starts the next one, except a move back
-for a conflict with `main`, which keeps the Round. A Job gets three Rounds, after which a failure escalates it instead
-of sending it back.
+One attempt at a Job, by the builder or, on the manual track, by a person. Each move to Build starts the next one,
+except after a conflict with `main`, a send-back for tests or a widening that gives no extra Rounds, which keep the
+Round. A Job gets three Rounds, and two extra ones, once, when review findings or the approver's changes need more: five
+in all. A Job on the manual track gets no extra ones. A failure with no Round left escalates the Job instead of sending
+it back, and a failed Gate never takes the extra Rounds. A person who sends an escalated Job back gives it one more
+Round.
 _Avoid_: Iteration, retry
 
 **Escalated**:

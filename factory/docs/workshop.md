@@ -940,6 +940,7 @@ covers the fast tier: the first test that signs in comes with the slow tier (ste
 | `review` | `CLAUDE_CODE_OAUTH_TOKEN` | A GitHub Claude Review workflow, if one is added | `refs/pull/*/merge` (and `main` under `pull_request_target`) | After going public, with that workflow in place |
 | `release` | `RELEASE_PR_PAT` (fine-grained), and the token for release posts | Release workflows and Update Branches | `main` (and tags `v*` if releases are tag-triggered) | After going public, with a release workflow in place |
 | `triage` | `ANTHROPIC_API_KEY` | `triage.yml`, for the proposal on each new issue | `main` | With `triage.yml` in place |
+| `security-audit` | `SECURITY_AUDIT_TOKEN` | No workflow in the Workshop's own repository | `main` | 2026-12-21, before any workflow reads it |
 
 `update-branches.yml` reads `RELEASE_PR_PAT` too. `main` takes only up-to-date branches, and every merge leaves the
 other open pull requests behind, so on each push to `main` it updates every open pull request that has auto-merge
@@ -949,6 +950,16 @@ PAT it only logs a notice, since a branch updated with `GITHUB_TOKEN` starts no 
 
 No environment has required reviewers or a wait timer: on a private repository GitHub offers only branch rules and
 secrets. Once the repository is public they become available, and stay optional.
+
+## What a finding leads to
+
+| Level | What it means | At Review | At Approve | What becomes a follow-up | When the Rounds run out |
+| --- | --- | --- | --- | --- | --- |
+| `critical` | The change is wrong as it stands: a bug in code that runs, a criterion with no real test, an exploitable hole, or a page or flow the spec asks for that doesn't work | The job goes to Build; to Spec when only tests are missing; or to Approve for a ruling when the spec forbids the fix, the fix needs the spec, or the builder disputed a finding | While it's open, the approver rules it `build` or `spec` and answers `changes`; it escalates instead when the fix needs a protected file the issue doesn't name, or a product choice the issue doesn't settle | Never | The job takes its two extra Rounds, once, and then escalates |
+| `warning` | A security weakness, such as one that needs another mistake to be exploited | The same as `critical` | The same as `critical` | Never | The same as `critical` |
+| `advisory` | Anything else worth fixing, such as naming, docs, spacing or hardening | Alone, it sends no job back: it waits for the approver's ruling. When another finding sends the job back, the builder gets it too | The approver rules it `build`, `spec`, `follow-up` or `drop`; `build` and `spec` send the job back. One that's really a gap counts as an open `warning` | Only when it's ruled `follow-up`: separate work, or a fix in a protected file the issue doesn't name | Ruled `build` or `spec`, the same as `critical`; otherwise the job goes on without it |
+
+A manual job never takes the extra Rounds: its person gets the rulings and decides.
 
 ## Escalate to a human
 

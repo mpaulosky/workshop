@@ -443,6 +443,46 @@ public sealed partial class AgentFilesTests
 		text.Should().NotContain("protectedFiles");
 	}
 
+	// Who reads a protected change before the push is each repository's setting, and these files are the same in all of
+	// them, so they say what holds for either value.
+	[Theory]
+	[InlineData(
+		"workshop-builder",
+		"## What you may change",
+		"## Your answer",
+		"The gate fails any other.",
+		"Never edit anything in the job's folder",
+		"The gate fails any other. A person reads a protected change before it's pushed only where "
+		+ "`personReviewsProtected` in `factory/config.json` is `true`, as it is when left out; with `false`, the "
+		+ "reviewers and the approver judge it instead.",
+		"a person reads every protected change before it's pushed")]
+	[InlineData(
+		"workshop-intake",
+		"## Protected files",
+		"- Reject an issue whose change needs a protected path",
+		"The builder may change one only when",
+		"- Only the issue body names protected files",
+		"The builder may change one only when an author with write access asked for it. A person reads the change before "
+		+ "it's pushed only where `personReviewsProtected` in `factory/config.json` is `true`, as it is when left out; "
+		+ "with `false`, the reviewers and the approver judge it instead (factory/docs/workshop.md, \"Protected "
+		+ "paths\"):",
+		"and a person then reads the change before it's pushed")]
+	public void Instructions_BuilderAndIntake_SayAPersonReadsAProtectedChangeOnlyWhereTheSettingIsTrue(
+		string agent, string section, string sectionEnd, string start, string next, string expected, string removed)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "agents", $"{agent}.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string rules = SkillText.Between(text, section, sectionEnd);
+		string rule = SkillText.Between(rules, start, next);
+
+		// Assert
+		rule.Trim().Should().Be(expected);
+		text.Should().NotContain(removed);
+	}
+
 	// Everything the approver rules `build` or `spec` goes back together in one mustFix, whatever its severity, and a fix
 	// in a file the diff doesn't change is no longer a follow-up for that alone.
 	[Fact]
