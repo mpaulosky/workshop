@@ -2033,6 +2033,7 @@ public sealed class WorkshopSkillTests
 			.Which.Should().Contain("sha256sum < \"$own/patch\"", "it reads the script's own copy")
 			.And.NotContain("$saved", "a program left running could swap the file in factory/jobs/ after the write")
 			.And.NotContain("review.diff");
+		OnlyTheFetchShouldNameTheWorktree(script);
 	}
 
 	// A diff that can't be made or saved must leave nothing to review: no hash, no file, not even an earlier one.
@@ -2080,6 +2081,22 @@ public sealed class WorkshopSkillTests
 		"mktemp -d", "init --bare", "fetch --no-tags", "--name-only", "tr -cd", "merge-base", "--full-index",
 		"sha256sum", "cat \"$own/patch\"",
 	];
+
+	// The script's own options override what a worktree's config says, so a diff read there can come out the same.
+	// What keeps a name or a setting of the worktree out is that only the fetch ever names it, as its source.
+	private static void OnlyTheFetchShouldNameTheWorktree(string script)
+	{
+		script.Split('\n').Where(line => line.Contains("$job", StringComparison.Ordinal)).Select(line => line.Trim())
+			.Should().Equal(
+				["fetch --no-tags --no-recurse-submodules --quiet -- \"$job\" \"$old\" \"$new\" || fail \"NO FETCH\""],
+				"the worktree is named only where the fetch reads from it");
+		script.Should().Contain("job=\"$PWD/.worktrees/<n>\"; saved=\"$PWD/factory/jobs/<n>/review.diff\"");
+		Regex.Matches(script, Regex.Escape("$PWD")).Should().HaveCount(2, "no command names the checkout either");
+		script.Should().Contain("--git-dir=\"$own/git\" -c core.hooksPath=/dev/null -C \"$own\")")
+			.And.Contain("diff=(\"${git[@]}\" diff ", "the diff runs with the options that name the fresh repository");
+		script.Split('\n').Where(line => line.Contains(" -C ", StringComparison.Ordinal)).Should()
+			.OnlyContain(line => line.Contains("-C \"$own\"", StringComparison.Ordinal), "git runs nowhere else");
+	}
 
 	// A command whose exit code is dropped is often hidden by the next one failing too, which no run can show: so
 	// each command's own line has to end in the failure it names.
@@ -2137,6 +2154,7 @@ public sealed class WorkshopSkillTests
 		result.Markers.Should().BeEmpty("the script runs no program the worktree's config names");
 		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
 		EveryCommandShouldNameItsFailure(script);
+		OnlyTheFetchShouldNameTheWorktree(script);
 	}
 
 	// The full diff of <main>...<head> in the scratch repository: the branch's change to text.txt and to the
