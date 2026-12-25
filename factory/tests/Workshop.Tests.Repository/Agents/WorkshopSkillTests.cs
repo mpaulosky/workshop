@@ -2446,7 +2446,8 @@ public sealed class WorkshopSkillTests
 		Regex.Matches(skill, Regex.Escape("**The trusted diff**")).Should().ContainSingle("it's stated in step 6.1 alone");
 		Regex.Matches(file, Regex.Escape("mktemp -d ~/.cache/")).Should().HaveCount(
 			2, "only the merge check and the trusted diff make a repository, so no read has a copy of its own");
-		Regex.Matches(file, @"\bdiff --no-ext-diff\b").Should().ContainSingle("one command makes every diff of two commits");
+		Regex.Matches(file, @"\bdiff --no-ext-diff\b").Should()
+			.ContainSingle("one command makes every diff of two commits");
 		Regex.Matches(file, "--name-only").Should().HaveCount(
 			2, "beside the trusted diff, only a manual fix's uncommitted files are listed by name");
 		script.Should().Contain("own=$(mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null)")
