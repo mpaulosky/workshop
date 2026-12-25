@@ -1,0 +1,502 @@
+// =============================================
+// Copyright (c) 2026. All rights reserved.
+// File Name :     ProcessDocsTests.cs
+// Company :       mpaulosky
+// Author :        mpaulosky
+// Solution Name : Workshop
+// Project Name :  Workshop.Tests.Repository
+// =============================================
+using System.Text.RegularExpressions;
+
+using Workshop.Tests.Repository.Agents;
+
+namespace Workshop.Tests.Repository.Docs;
+
+// The documents that say how the Workshop works, held to what it does. Texts are compared with each run of whitespace
+// as one space, and as a whole wherever an old sentence could stay beside the new one.
+public sealed class ProcessDocsTests
+{
+	private const string Marker = "<!-- Rules only this repository follows go below. -->";
+
+	private const string RoundDefinition =
+		"One attempt at a Job, by the builder or, on the manual track, by a person. Each move to Build starts the next "
+		+ "one, except after a conflict with `main`, a send-back for tests or a widening that gives no extra Rounds, "
+		+ "which keep the Round. A Job gets three Rounds, and two extra ones, once, when review findings or the "
+		+ "approver's changes need more: five in all. A Job on the manual track gets no extra ones. A failure with no "
+		+ "Round left escalates the Job instead of sending it back, and a failed Gate never takes the extra Rounds. A "
+		+ "person who sends an escalated Job back gives it one more Round.";
+
+	private const string GateDefinition =
+		"The Checks plus the Workshop's own rules for a Job (protected paths, test-first, coverage, test count and its "
+		+ "Kind), run on the Job's commits before anything is pushed.";
+
+	private const string SharedProtectedPathsRule =
+		"- **Protected paths:** an issue that names protected files is labelled `workshop` like any other, and isn't "
+		+ "split or sent to `manual-run`, as long as its author has write access to the repository. The builder changes "
+		+ "them. A person reads the diff before anything is pushed only where `personReviewsProtected` in "
+		+ "`factory/config.json` is `true`, as it is when left out; with `false`, the reviewers and the approver judge "
+		+ "it instead. Only the issue body names protected files: a comment can't add one, so a person with write access "
+		+ "edits the body or files a new issue.";
+
+	private static readonly string[] _workflowFolders = [".github/workflows", "templates/.github/workflows"];
+
+	private static readonly string[][] _environments =
+	[
+		["Environment", "Secrets", "Read by", "Deployment branches", "Added when"],
+		[
+			"`ci`", "Auth0 settings and E2E test users (`TEST_ENV`)", "The CI test jobs",
+			"`main` and `refs/pull/*/merge`", "After going public, with the CI workflow in place",
+		],
+		[
+			"`review`", "`CLAUDE_CODE_OAUTH_TOKEN`", "A GitHub Claude Review workflow, if one is added",
+			"`refs/pull/*/merge` (and `main` under `pull_request_target`)",
+			"After going public, with that workflow in place",
+		],
+		[
+			"`release`", "`RELEASE_PR_PAT` (fine-grained), and the token for release posts",
+			"Release workflows and Update Branches", "`main` (and tags `v*` if releases are tag-triggered)",
+			"After going public, with a release workflow in place",
+		],
+		[
+			"`triage`", "`ANTHROPIC_API_KEY`", "`triage.yml`, for the proposal on each new issue", "`main`",
+			"With `triage.yml` in place",
+		],
+		[
+			"`security-audit`", "`SECURITY_AUDIT_TOKEN`", "No workflow in the Workshop's own repository", "`main`",
+			"2026-12-21, before any workflow reads it",
+		],
+	];
+
+	private static readonly string[][] _findingLevels =
+	[
+		[
+			"Level", "What it means", "At Review", "At Approve", "What becomes a follow-up",
+			"When the Rounds run out",
+		],
+		[
+			"`critical`",
+			"The change is wrong as it stands: a bug in code that runs, a criterion with no real test, an exploitable "
+			+ "hole, or a page or flow the spec asks for that doesn't work",
+			"The job goes to Build; to Spec when only tests are missing; or to Approve for a ruling when the spec "
+			+ "forbids the fix, the fix needs the spec, or the builder disputed a finding",
+			"While it's open, the approver rules it `build` or `spec` and answers `changes`; it escalates instead when "
+			+ "the fix needs a protected file the issue doesn't name, or a product choice the issue doesn't settle",
+			"Never",
+			"The job takes its two extra Rounds, once, and then escalates",
+		],
+		[
+			"`warning`",
+			"A security weakness, such as one that needs another mistake to be exploited",
+			"The same as `critical`",
+			"The same as `critical`",
+			"Never",
+			"The same as `critical`",
+		],
+		[
+			"`advisory`",
+			"Anything else worth fixing, such as naming, docs, spacing or hardening",
+			"Alone, it sends no job back: it waits for the approver's ruling. When another finding sends the job back, "
+			+ "the builder gets it too",
+			"The approver rules it `build`, `spec`, `follow-up` or `drop`; `build` and `spec` send the job back. One "
+			+ "that's really a gap counts as an open `warning`",
+			"Only when it's ruled `follow-up`: separate work, or a fix in a protected file the issue doesn't name",
+			"Ruled `build` or `spec`, the same as `critical`; otherwise the job goes on without it",
+		],
+	];
+
+	// These two comments are the engine's, the same in every repository, so they hold for both values of the setting.
+	[Theory]
+	[InlineData(
+		"factory/src/Workshop/Gates/ProtectedPaths.cs",
+		"public static class ProtectedPaths",
+		"<summary> Matches changed paths against <c>protectedPaths</c> in <c>factory/config.json</c>: the paths a job "
+		+ "changes only when intake names the file, and then only after a person's review where "
+		+ "<c>personReviewsProtected</c> is <c>true</c>. </summary>")]
+	[InlineData(
+		"factory/src/Workshop/Dashboards/StageIndicators.cs",
+		"private static List<JobIndicator> Intake(JobFolder folder)",
+		"The protected files wait on a person, who reads every change to them before the push, only where "
+		+ "personReviewsProtected is true; elsewhere the reviewers and the approver judge them.")]
+	public void Comments_EngineOnProtectedFiles_SayAPersonReviewsOnlyWhereTheSettingIsTrue(
+		string file, string declaration, string expected)
+	{
+		// Arrange
+		string[] lines = [.. Raw(file).Split('\n').Select(line => line.Trim())];
+
+		// Act
+		int at = Array.IndexOf(lines, declaration);
+		at.Should().BeGreaterThan(0, $"{file} should declare {declaration}");
+		IEnumerable<string> comment = lines[..at]
+			.Reverse()
+			.TakeWhile(line => line.StartsWith("//", StringComparison.Ordinal))
+			.Reverse()
+			.Select(line => line.TrimStart('/'));
+
+		// Assert
+		OneSpaced(string.Join(' ', comment)).Should().Be(expected);
+	}
+
+	[Fact]
+	public void PullRequestTemplate_AutoMerge_IsArmedOnEveryPullRequest()
+	{
+		// Arrange
+		string template = OneSpaced(Raw(".github/pull_request_template.md"));
+
+		// Act
+		string danger = SkillText.Between(template, "## Merge Danger", "A revert doesn't undo");
+
+		// Assert
+		danger.Should().Contain(
+			"decides what passes. Auto-merge is armed all the same, as on every pull request here (CLAUDE.md). Leave the "
+			+ "section empty when there's none.");
+		Regex.Count(template, @"auto[-\s]?merge", RegexOptions.IgnoreCase).Should().Be(1);
+		OneSpaced(Raw("CLAUDE.md")).Should().Contain("Open every pull request here with auto-merge armed");
+	}
+
+	// The row says no workflow reads the token, so the workflows are read too: this repository's and the templates'.
+	[Fact]
+	public void EnvironmentsTable_SecurityAudit_NamesItsSecretItsBranchAndThatNoWorkflowReadsIt()
+	{
+		// Arrange
+		string docs = Raw("factory/docs/workshop.md");
+		string[] names = ["security-audit", "SECURITY_AUDIT_TOKEN"];
+
+		// Act
+		string[][][] tables = Tables(Section(docs, "## GitHub environments").Body);
+		string[][] workflows =
+		[
+			.. _workflowFolders.Select(folder =>
+				Directory.GetFiles(Path.Combine(RepositoryRoot.Find(), folder), "*", SearchOption.AllDirectories)),
+		];
+
+		// Assert
+		tables.Should().ContainSingle();
+		tables[0].Should().BeEquivalentTo(_environments, options => options.WithStrictOrdering());
+		workflows.Should().AllSatisfy(files => files.Should().NotBeEmpty());
+		foreach (string name in names)
+		{
+			Regex.Count(docs, Regex.Escape(name), RegexOptions.IgnoreCase).Should().Be(1, $"only the row names {name}");
+			workflows.SelectMany(files => files)
+				.Where(file => File.ReadAllText(file).Contains(name, StringComparison.OrdinalIgnoreCase))
+				.Should().BeEmpty($"the row says no workflow reads {name}");
+		}
+	}
+
+	[Fact]
+	public void FindingsTable_ThreeLevels_AgreeWithTheApproverOnWhatSendsAJobBack()
+	{
+		// Arrange
+		string docs = Raw("factory/docs/workshop.md");
+
+		// Act
+		(string body, string next) = Section(docs, "## What a finding leads to");
+		string[][][] tables = Tables(body);
+		string below = OneSpaced(body[(body.LastIndexOf("|\n", StringComparison.Ordinal) + 1)..]);
+		string approver = OneSpaced(Raw(".claude/agents/workshop-approver.md"));
+
+		// Assert
+		next.Should().Be("## Escalate to a human");
+		tables.Should().ContainSingle();
+		tables[0].Should().BeEquivalentTo(_findingLevels, options => options.WithStrictOrdering());
+		below.Should().Be("A manual job never takes the extra Rounds: its person gets the rulings and decides.");
+		approver.Should()
+			.Contain(
+				"An open `critical` or `warning` finding is never only filed or dropped: rule it `build` or `spec`.")
+			.And.Contain("When any leftover is ruled `build` or `spec`, the decision is `changes`");
+	}
+
+	[Fact]
+	public void SeedContext_Round_CountsTheExtraRounds()
+	{
+		// Arrange
+		string text = OneSpaced(Raw("seed/CONTEXT.md"));
+
+		// Act
+		string entry = SkillText.Between(text, "**Round**:", "**Escalated**:");
+
+		// Assert
+		entry.Trim().Should().Be($"**Round**: {RoundDefinition} _Avoid_: Iteration, retry");
+	}
+
+	[Fact]
+	public void Readme_Queueing_SaysWhenTriageAddsTheLabelAndWhatTurnsItOn()
+	{
+		// Arrange
+		string text = OneSpaced(Raw("README.md"));
+
+		// Act
+		string queueing = SkillText.Between(text, "## Changing the Workshop", "A person's change, on a branch:");
+
+		// Assert
+		queueing.Should().Contain(
+			"A person adds the label, with one exception: while the repository variable `TRIAGE_QUEUES` is `true`, "
+			+ "`.github/workflows/triage.yml` adds `workshop` by itself to a new issue whose author has write access and "
+			+ "that it finds clean, after its blockers and its milestone (`factory/docs/workshop.md`, \"The triage "
+			+ "proposal\"). With the variable unset or any other value, only a person adds it.");
+	}
+
+	// Gate and Round are compared whole, since the glossary must give them as seed/CONTEXT.md does; another term's
+	// definition may go on after the text here.
+	[Theory]
+	[InlineData("Workshop", "The software factory in `factory/` that builds the app: how work moves from an issue to a "
+		+ "merged change, and the checks and agents that do it.", false)]
+	[InlineData("Job", "The Workshop's work on one issue, from Intake until it's Merged or Rejected.", false)]
+	[InlineData("Kind", "What a Job sets out to do, which decides what it may change: a feature (new behavior), a change "
+		+ "(to shipped behavior), a fix (a bug in shipped code), a refactor (same behavior, cleaner code) or a test-fix "
+		+ "(a wrong test, with no app change).", false)]
+	[InlineData("Risk", "How much a Job could break if it's wrong: low for a contained change with no security or data "
+		+ "impact, medium for one with some reach, high for one that could break much or expose data.", false)]
+	[InlineData("Surface", "A part of the app a Job touches that needs its own review: ui (pages and components a person "
+		+ "sees) or security (sign-in, authorization, tokens and secrets).", false)]
+	[InlineData("Pipeline", "The Stages a Job moves through in order: Intake, Spec, Build, Gate, Review, Approve and "
+		+ "Merged.", false)]
+	[InlineData("Stage", "Where a Job is: one step of the Pipeline, or NeedsInfo, Rejected or Escalated.", false)]
+	[InlineData("Round", RoundDefinition, true)]
+	[InlineData("Escalated", "The Stage of a Job that waits on a person's go-ahead or feedback.", false)]
+	[InlineData("Checks", "The lints, build and tests every change must pass (`factory/checks.sh`), the same on this "
+		+ "machine and in CI: a fast tier on every push and a slow tier before a merge.", false)]
+	[InlineData("Gate", GateDefinition, true)]
+	[InlineData("Merge Gate", "The Gate with the Checks' slow tier, run just before a Job merges.", false)]
+	[InlineData("Manual track", "How a Job a person builds goes through the Pipeline, for work a person wants to write "
+		+ "by hand.", false)]
+	[InlineData("Manual Gate", "The Gate on a Job on the manual track: every rule but protected paths, whose changed "
+		+ "files it lists for the person who decides the merge instead of failing them.", false)]
+	[InlineData("Finding", "A problem a reviewer reports on a Job's change, graded `critical`, `warning` or "
+		+ "`advisory`.", false)]
+	[InlineData("Follow-up", "Work left for later: a leftover of a Job that the approver ruled `follow-up`, or what a "
+		+ "person asked for in their own words, kept as a comment on the standing `Follow-ups` issue.", false)]
+	[InlineData("Go-ahead", "A person's word, given at one head of a Job's branch, that the escalated Job may go on to "
+		+ "its push or its merge.", false)]
+	[InlineData("Protected path", "A path that `protectedPaths` in `factory/config.json` matches. A Job the Workshop "
+		+ "builds changes one only when its issue names the file and the issue's author has write access.", false)]
+	public void Glossary_WorkshopTerms_DefinesEachOnce(string term, string expected, bool whole)
+	{
+		// Arrange
+		string text = Raw("GLOSSARY.md");
+		string[] lines = text.Split('\n');
+		string heading = $"**{term}**:";
+
+		// Act
+		int at = Array.IndexOf(lines, heading);
+		at.Should().BeGreaterThanOrEqualTo(0, $"the glossary should have {heading} on its own line");
+		string definition = OneSpaced(string.Join(
+			'\n',
+			lines[(at + 1)..].TakeWhile(line => !line.StartsWith("_Avoid_:", StringComparison.Ordinal))));
+
+		// Assert
+		Regex.Count(text, Regex.Escape($"**{term}**"), RegexOptions.IgnoreCase).Should().Be(1);
+		definition.Should().StartWith(expected);
+		if (whole)
+		{
+			definition.Should().Be(expected);
+		}
+
+		text.Should().NotContain("<!-- Seeded by");
+	}
+
+	// The whole file, so no definition can be repeated in it and go out of date.
+	[Fact]
+	public void Context_Root_OnlyPointsToTheGlossary()
+	{
+		// Arrange
+		string root = RepositoryRoot.Find();
+
+		// Act
+		string[] blocks = Blocks(Raw("CONTEXT.md"));
+
+		// Assert
+		blocks.Should().Equal(
+			"# The Workshop",
+			"The Workshop's terms are in [GLOSSARY.md](GLOSSARY.md), and only there. This file points to it because the "
+			+ "Workshop's agents read a repository's words from its root `CONTEXT.md`.");
+		File.Exists(Path.Combine(root, "GLOSSARY.md")).Should().BeTrue();
+	}
+
+	[Fact]
+	public void DomainDocs_Glossary_SaysBothFilesExist()
+	{
+		// Arrange
+		string raw = Raw("docs/agents/domain.md");
+
+		// Act
+		string[] blocks = Blocks(raw);
+		int at = Array.FindIndex(
+			blocks,
+			block => block.StartsWith("The Workshop's own agents", StringComparison.Ordinal));
+
+		// Assert
+		at.Should().BeGreaterThanOrEqualTo(0, "the page should say what the Workshop's own agents read");
+		blocks[at].Should().Be(
+			"The Workshop's own agents (the spec-writer, builder and reviewers) read domain words from a root "
+			+ "`CONTEXT.md`, the name `seed/` gives the repositories the Workshop is applied to. Here the terms are in "
+			+ "`GLOSSARY.md`, and the root `CONTEXT.md` only points to it, so the Workshop's agents find them too.");
+		blocks[at + 1].Should().Be("## Before exploring, read these");
+		OneSpaced(raw).Should()
+			.NotContain("has neither file yet")
+			.And.NotContain("once it exists, give the root");
+	}
+
+	[Fact]
+	public void FactoryClaude_WorktreeGitNote_SaysNoSubmoduleSettingHidesAChange()
+	{
+		// Arrange
+		string text = Raw("factory/CLAUDE.md");
+
+		// Act
+		string note = Bullet(text, "- `WorktreeGit` (", "- The scripts in `factory/bin/` ");
+
+		// Assert
+		note.Should()
+			.Contain(
+				"Neither `submodule.<name>.ignore` nor `diff.ignoreSubmodules` hides a submodule's changes from that "
+				+ "status.")
+			.And.Contain("--ignore-submodules=dirty")
+			.And.Contain("git starts no status in a submodule: the status lists them");
+	}
+
+	// The skill tells the Workshop's own comments from a person's by how they start, so the note names both sides.
+	[Fact]
+	public void FactoryClaude_CommentsNote_SaysTheFormatAndTheSkillsRuleChangeTogether()
+	{
+		// Arrange
+		string text = Raw("factory/CLAUDE.md");
+
+		// Act
+		string note = Bullet(
+			text,
+			"- `job.cs new`, `next`, `move`, `merge` and `sync` also call GitHub to comment",
+			"- `job.cs move <issue> rejected` ");
+
+		// Assert
+		note.Should().EndWith(
+			" Steps 1.2 and 7.1 of `/workshop` recognize these comments by how they start, `Workshop: <Stage> (Round` or "
+			+ "`Workshop: <Stage> →`, so a change to the comments' format in `factory/src/Workshop/Jobs/Pipeline.cs` "
+			+ "changes that rule in `.claude/skills/workshop/SKILL.md` too.");
+	}
+
+	[Theory]
+	[InlineData(
+		"seed/CLAUDE.md",
+		"- A Workshop job changes a protected path",
+		"- A Workshop job changes a protected path (`protectedPaths` in `factory/config.json`) only when an author with "
+		+ "write access names the file in the issue body. A person reads the diff before anything is pushed only where "
+		+ "`personReviewsProtected` in `factory/config.json` is `true`, as it is when left out; with `false`, the "
+		+ "reviewers and the approver judge it instead (`factory/triage.md`). A reapply of the Workshop is worked "
+		+ "outside the pipeline (`factory/docs/workshop.md`).")]
+	[InlineData("seed/factory/triage.md", "- **Protected paths:**", SharedProtectedPathsRule)]
+	[InlineData("factory/triage.md", "- **Protected paths:**", SharedProtectedPathsRule)]
+	public void ProtectedPathsRule_SeedAndTriage_SaysAPersonReadsOnlyWhereTheSettingIsTrue(
+		string file, string start, string expected)
+	{
+		// Arrange
+		string text = Raw(file);
+		string rules = text.Contains(Marker, StringComparison.Ordinal) ? Shared(text) : text;
+
+		// Act
+		string rule = Bullet(rules, start);
+
+		// Assert
+		rule.Should().Be(expected);
+		OneSpaced(text).Should().NotContain("and a person reads the diff before anything is pushed");
+	}
+
+	[Theory]
+	[InlineData("seed/factory/triage.md")]
+	[InlineData("factory/triage.md")]
+	public void HumanPathsRule_TriageFiles_StopsAtApproveOnlyWhereTheSettingIsTrue(string file)
+	{
+		// Arrange
+		string text = Raw(file);
+
+		// Act
+		string rule = Bullet(Shared(text), "- **Human paths**");
+
+		// Assert
+		rule.Should().Be(
+			"- **Human paths** (`humanPaths` in `factory/config.json`): when the work changes one of these sign-in, "
+			+ "access or settings files, the issue body says so, since the job stops at Approve for a person where "
+			+ "`personReviewsProtected` is `true`; with `false`, the approver judges the change instead.");
+	}
+
+	[Fact]
+	public void TriageOwnNote_ProtectedPaths_AgreesWithTheSharedRules()
+	{
+		// Arrange
+		string text = Raw("factory/triage.md");
+
+		// Act
+		string own = text[Shared(text).Length..];
+		string note = Bullet(own, "- **Protected paths:**");
+
+		// Assert
+		note.Should().Be(
+			"- **Protected paths:** `personReviewsProtected` is `false` in this repository's `factory/config.json`, so "
+			+ "here no person reads a protected diff before the push and a `humanPaths` change doesn't stop at Approve: "
+			+ "the reviewers, always with the security reviewer, and the approver judge it. The issue still has to name "
+			+ "each protected file, as the rule above the marker says.");
+	}
+
+	private static string Raw(string file) => File.ReadAllText(Path.Combine(RepositoryRoot.Find(), file));
+
+	private static string OneSpaced(string text) => Regex.Replace(text, @"\s+", " ").Trim();
+
+	// The rules every repository shares: a triage file's text up to the marker.
+	private static string Shared(string triage) => triage[..SkillText.Between(triage, "# ", Marker).Length];
+
+	// A document's headings, top-level bullets and paragraphs, in order, each with its whitespace as one space.
+	private static string[] Blocks(string text) =>
+	[
+		.. Regex.Split(text, @"\n\s*\n|\n(?=- |#)")
+			.Select(OneSpaced)
+			.Where(block => block.Length > 0),
+	];
+
+	// The one top-level bullet that starts so, whole, and the block after it when the caller names one.
+	private static string Bullet(string text, string start, string? next = null)
+	{
+		string[] blocks = Blocks(text);
+		blocks.Where(block => block.StartsWith(start, StringComparison.Ordinal)).Should().ContainSingle();
+		int at = Array.FindIndex(blocks, block => block.StartsWith(start, StringComparison.Ordinal));
+		if (next is not null)
+		{
+			blocks[at + 1].Should().StartWith(next);
+		}
+
+		return blocks[at];
+	}
+
+	// A section's text under its heading, which stands once, and the next heading of its level.
+	private static (string Body, string Next) Section(string text, string heading)
+	{
+		string[] lines = text.Split('\n');
+		lines.Where(line => line == heading).Should().ContainSingle();
+		int from = Array.IndexOf(lines, heading) + 1;
+		int to = Array.FindIndex(lines, from, line => line.StartsWith("## ", StringComparison.Ordinal));
+		to.Should().BeGreaterThan(from, $"a section should follow {heading}");
+		return (string.Join('\n', lines[from..to]), lines[to]);
+	}
+
+	// Each Markdown table's rows of cells, the header first and the line of dashes left out.
+	private static string[][][] Tables(string text)
+	{
+		List<List<string[]>> tables = [];
+		bool inside = false;
+		foreach (string line in text.Split('\n').Select(line => line.Trim()))
+		{
+			bool row = line is ['|', ..];
+			if (row && !inside)
+			{
+				tables.Add([]);
+			}
+
+			if (row && !Regex.IsMatch(line, @"^[|\s:-]+$"))
+			{
+				tables[^1].Add([.. line.Trim('|').Split('|').Select(cell => cell.Trim())]);
+			}
+
+			inside = row;
+		}
+
+		return [.. tables.Select(table => table.ToArray())];
+	}
+}
