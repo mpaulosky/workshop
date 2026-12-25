@@ -1229,6 +1229,8 @@ lead_let "the flags inside one longer argument" \
 lead_let "--agent-names" "$(team_tree lead-names 1 claude --agent-names x)"
 lead_let "claude run by its full path under a teammate's Claude" \
 	"$(under_teammate lead-path 100 /home/u/.local/bin/claude)"
+# The walk stops at the nearest Claude: its parent, process 100, has no entry, and is never read.
+lead_let "nothing readable above its Claude" "$(team_tree lead-unread-above 100 claude)"
 # Only the program itself, by its whole name or path, is Claude: the walk goes on past any other process to the
 # teammate's Claude, though its name ends in claude, a folder above it is named claude, or claude is what it runs.
 walked_past() {
@@ -1239,10 +1241,23 @@ walked_past() {
 walked_past "a not-claude" "$(under_teammate refused-not-claude 100 /usr/local/bin/not-claude)"
 walked_past "a node under a claude folder" "$(under_teammate refused-claude-folder 100 /opt/claude/bin/node)"
 walked_past "timeout running claude" "$(under_teammate refused-timeout 100 timeout 5 claude)"
-# Where the walk can't read the launching Claude, the hook judges as it did before, and never refuses the lead.
+# The exit code for a SendMessage to a recipient on a fake tree, from an input that names no agent, run under a time
+# limit, which answers 124 for a walk that never ends.
+team_limited_code() {
+	local code=0
+	team_event "$1" | timeout 20 python3 -I -c "$team_harness" "$team_hook" "$2" 300 >/dev/null 2>&1 || code=$?
+	printf '%s' "$code"
+}
+# Where the walk can't tell whose Claude launched the hook, a message to a job is refused: a pane teammate whose input
+# names no agent would otherwise pass for the lead. Each row's tree is kept for the rows below, on the refusal's
+# reason and on a message to the lead.
+undecided_rows=()
+undecided_trees=()
 unread() {
 	local row="$1" tree="$2"
-	equals "keeps today's rules when it can't read the launching Claude: $row" 0 "$(team_code job-6 "" "$tree")"
+	undecided_rows+=("$row")
+	undecided_trees+=("$tree")
+	equals "refuses a message to a job when it can't identify the sender: $row" 2 "$(team_limited_code job-6 "$tree")"
 }
 unread "the tree's root doesn't exist" "$work/team-proc/none"
 unread_tree="$(team_tree unread-start 1 "${team_live[@]}")"
@@ -1265,13 +1280,47 @@ unread_tree="$(team_tree unread-ppid 1 "${team_live[@]}")"
 printf 'Name:\tsh\nState:\tS (sleeping)\nPid:\t300\n' >"$unread_tree/300/status"
 unread "the nearest process's status names no parent" "$unread_tree"
 unread "the top of the tree has no Claude process and no flag" "$(team_tree unread-top 1 /usr/bin/tmux new-session)"
-# Parents that lead back to the hook's shell: the walk ends at the first process it has already read, so it is run
-# under a time limit, which answers 124 for a walk that never ends.
-unread_tree="$(team_tree unread-cycle 300 /usr/bin/tmux new-session)"
-cycle_code=0
-team_event job-6 | timeout 20 python3 -I -c "$team_harness" "$team_hook" "$unread_tree" 300 >/dev/null 2>&1 ||
-	cycle_code=$?
-equals "keeps today's rules when it can't read the launching Claude: the parents form a cycle" 0 "$cycle_code"
+# Parents that lead back to the hook's shell: the walk ends at the first process it has already read, where a walk
+# that never ends would answer the time limit's 124.
+unread "the parents form a cycle" "$(team_tree unread-cycle 300 /usr/bin/tmux new-session)"
+# A failure further up counts as one at the start does: the hook's shell reads well, and its parent has no entry.
+unread_tree="$(team_tree unread-above 1 "${team_live[@]}")"
+rm -r "${unread_tree:?}/200"
+unread "the starting process reads well and the next one up has no entry" "$unread_tree"
+# What a refusal says of its sender on stderr, for an event on a fake tree: "unidentified" for a walk that couldn't
+# tell, "teammate" for a Claude the walk recognised, "named" for an agent the input names, "unjudged" for the general
+# reason of a hook that failed, then "refused" for the words every refusal ends with.
+team_reason() {
+	local said out=""
+	said="$(printf '%s' "$1" | timeout 20 python3 -I -c "$team_harness" "$team_hook" "$2" 300 2>&1 >/dev/null || true)"
+	if [[ "$said" == *"the sender couldn't be identified"* ]]; then out+="unidentified "; fi
+	if [[ "$said" == *"from a teammate"* ]]; then out+="teammate "; fi
+	if [[ "$said" == *'from "'* ]]; then out+="named "; fi
+	if [[ "$said" == *"couldn't judge the call"* ]]; then out+="unjudged "; fi
+	if [[ "$said" == *"start a fresh agent"* ]]; then out+="refused "; fi
+	printf '%s' "$out"
+}
+for index in "${!undecided_rows[@]}"; do
+	equals "says the sender couldn't be identified only when the walk is undecided: ${undecided_rows[index]}" \
+		"unidentified refused " "$(team_reason "$(team_event job-6)" "${undecided_trees[index]}")"
+done
+live_tree="$(team_tree live-reason 1 "${team_live[@]}")"
+equals "says the sender couldn't be identified only when the walk is undecided: a teammate the walk recognised" \
+	"teammate refused " "$(team_reason "$(team_event job-6)" "$live_tree")"
+equals "says the sender couldn't be identified only when the walk is undecided: an agent_type the input names, no tree" \
+	"named refused " "$(team_reason "$(team_event job-6 workshop-builder)" "$work/team-proc/none")"
+equals "says the sender couldn't be identified only when the walk is undecided: an agent_id the input names, no tree" \
+	"named refused " \
+	"$(team_reason '{"tool_name": "SendMessage", "tool_input": {"to": "job-6"}, "agent_id": "a1b2"}' "$work/team-proc/none")"
+# The recipient decides first: a message to the lead never asks the walk.
+equals "lets a message reach the lead whatever the walk says: the lead's tree" 0 \
+	"$(team_limited_code team-lead "$lead_tree")"
+equals "lets a message reach the lead whatever the walk says: a teammate's tree" 0 \
+	"$(team_limited_code team-lead "$live_tree")"
+for index in "${!undecided_rows[@]}"; do
+	equals "lets a message reach the lead whatever the walk says: ${undecided_rows[index]}" 0 \
+		"$(team_limited_code team-lead "${undecided_trees[index]}")"
+done
 # The input's own agent decides first, whatever the process tree says.
 for tree in "$lead_tree" "$work/team-proc/none"; do
 	row="a plain lead's tree"
@@ -1322,9 +1371,30 @@ equals ".claude/hooks/team-message.py says how a pane teammate is recognised" "-
 equals "factory/docs/workshop.md says how a pane teammate is recognised" "--agent-name --parent-session-id /proc " \
 	"$(team_says "$(awk -v RS= '/^A session starts agents and never messages them afterwards/' "$source_dir/factory/docs/workshop.md")" \
 		"$(<"$source_dir/factory/docs/workshop.md")")"
+# What a text says of a sender the walk can't identify: each phrase it must hold, in brackets, then each it may no
+# longer hold, marked old. The text is read with its whitespace joined, so a phrase may run over a line's end.
+team_unidentified() {
+	local text out="" phrase
+	text="$(tr -s '[:space:]' ' ' <<<"$1")"
+	for phrase in "the sender couldn't be identified" "team mode doesn't work on a machine without \`/proc\`" \
+		"undocumented" "brings the gap back"; do
+		if [[ "$text" == *"$phrase"* ]]; then out+="[$phrase]"; fi
+	done
+	for phrase in "can still reach another job's teammate" "Two things are left of the gap"; do
+		if [[ "$text" == *"$phrase"* ]]; then out+="[old: $phrase]"; fi
+	done
+	printf '%s' "$out"
+}
+team_unidentified_said="[the sender couldn't be identified][team mode doesn't work on a machine without \`/proc\`]"
+team_unidentified_said+="[undocumented][brings the gap back]"
+equals ".claude/hooks/team-message.py says an unidentified sender is refused" "$team_unidentified_said" \
+	"$(team_unidentified "$(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())))' "$team_hook")")"
+equals "factory/docs/workshop.md says an unidentified sender is refused" "$team_unidentified_said" \
+	"$(team_unidentified "$(awk -v RS= '/^A session starts agents and never messages them afterwards/' "$source_dir/factory/docs/workshop.md")")"
 for to in a9640e36147c42b24 workshop-reviewer-code "#42 builder" job- job-0 job-x job-42x " job-42" JOB-42 lead \
 	team-lead2 "*" ""; do
 	equals "refuses SendMessage to '$to'" 2 "$(team_code "$to")"
+	equals "refuses SendMessage to '$to' from the lead's Claude" 2 "$(team_code "$to" "" "$lead_tree")"
 done
 equals "lets a teammate's SendMessage reach the lead" 0 "$(team_code team-lead workshop-builder)"
 equals "refuses a teammate's SendMessage to another job" 2 "$(team_code job-6 workshop-builder)"
