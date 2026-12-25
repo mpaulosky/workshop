@@ -2466,7 +2466,9 @@ public sealed partial class AgentFilesTests
 				+ "isn't the failure to record.")
 			.And.Contain(
 				"When the tests don't compile, add only the signatures they need, each throwing `NotImplementedException`, "
-				+ "after the tests-only commit, and run the tests again: that second failure is the one `build.md` records.");
+				+ "after the tests-only commit, and run the tests again: that second failure is the one `build.md` records. "
+				+ "In that second run, a `NotImplementedException` thrown by an added signature is an accepted failure, "
+				+ "though it's neither the test's assertion nor the criterion's exact error.");
 	}
 
 	// The least code that passes is often untidy, and tidying after the final checks would need them all again.
