@@ -10,6 +10,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
+using System.Text.RegularExpressions;
 
 namespace Workshop.Tests.Unit.Ci;
 
@@ -643,27 +644,101 @@ public sealed class ChecksSlowTierTests : IDisposable
 	[Fact]
 	public async Task Checks_NoSetsid_FailsNamingItBeforeTheBuild()
 	{
-		// Arrange: a PATH with every program of this computer's but setsid.
+		// Arrange
 		await SetUpAsync(null, Fast);
-		string programs = Path.Combine(_scratch.Path, "programs");
-		Directory.CreateDirectory(programs);
-		foreach (string program in Environment.GetEnvironmentVariable("PATH")!.Split(':')
-			.Where(Directory.Exists).SelectMany(Directory.EnumerateFiles).DistinctBy(Path.GetFileName)
-			.Where(program => Path.GetFileName(program) != "setsid"))
-		{
-			File.CreateSymbolicLink(Path.Combine(programs, Path.GetFileName(program)), program);
-		}
 
 		// Act
-		(int exitCode, string output, string errors) = await RunAsync(
-			Tree,
-			"env",
-			[$"PATH={FakeBin}:{programs}", "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
+		(int exitCode, string output, string errors) = await ChecksWithoutSetsidAsync();
 
 		// Assert
 		exitCode.Should().Be(1, output + errors);
 		errors.Split('\n').Should().Contain("checks.sh: missing tool: setsid");
 		output.Should().NotContain("==> dotnet build");
+	}
+
+	[Fact]
+	public async Task Checks_NoSetsidAndNoTestsToRun_Passes()
+	{
+		// Arrange: a slow project, which a run without --merge skips.
+		await SetUpAsync(null, Slow);
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksWithoutSetsidAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output + errors);
+		(output + errors).Should().NotContain("missing tool");
+		output.Should().Contain("==> dotnet build");
+		File.Exists(Path.Combine(FakeBin, "calls")).Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task Checks_CallersVariablesNamedAsItsOwn_TouchesNothingTheyName()
+	{
+		// Arrange: a run that ends before it has a test run, with the caller's own folder and processes in the variables
+		// the checks' exit reads.
+		await SetUpAsync(null, Fast);
+		string folder = Path.Combine(_scratch.Path, "callers");
+		Directory.CreateDirectory(folder);
+		using Process first = Start("sleep", ["300"]);
+		using Process second = Start("sleep", ["300"]);
+		try
+		{
+			// Act
+			(int exitCode, string output, string errors) = await RunAsync(
+				Tree,
+				"env",
+				[
+					$"run_folder={folder}",
+					$"test_group={first.Id.ToString(CultureInfo.InvariantCulture)}",
+					$"limited_watchdog={second.Id.ToString(CultureInfo.InvariantCulture)}",
+					"bash", Path.Combine(Copy, "factory", "checks.sh"), "--docs", "--in", Tree,
+				]);
+
+			// Assert
+			exitCode.Should().Be(0, output + errors);
+			errors.Should().NotContain("stop_group", "there's no test run to stop");
+			Directory.Exists(folder).Should().BeTrue();
+			// A process that was signalled is seen to end a moment later.
+			await Task.Delay(500, TestContext.Current.CancellationToken);
+			first.HasExited.Should().BeFalse("test_group is the checks' own");
+			second.HasExited.Should().BeFalse("limited_watchdog is the checks' own");
+		}
+		finally
+		{
+			first.Kill();
+			second.Kill();
+		}
+	}
+
+	// Once a test run has ended, its number can be another process's, so nothing may signal it: the only signal is the
+	// one that ends a slow run's watchdog.
+	[Theory]
+	[InlineData(Fast, 0)]
+	[InlineData(Slow, 1)]
+	public async Task Checks_TestRunHasEnded_SignalsItNoMore(string project, int signals)
+	{
+		// Arrange: kill is bash's own, so a function that bash reads as it starts records the calls.
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 60 } }""", project);
+		string signalled = Path.Combine(FakeBin, "signalled");
+		string records = Path.Combine(FakeBin, "records-kill");
+		await File.WriteAllTextAsync(signalled, "", TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			records,
+			$"kill() {{ echo \"$*\" >>'{signalled}'; builtin kill \"$@\"; }}\n",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		(int exitCode, string output, string errors) = await RunAsync(
+			Tree,
+			"env",
+			[$"BASH_ENV={records}", "bash", Path.Combine(Copy, "factory", "checks.sh"), "--merge", "--in", Tree]);
+
+		// Assert: a call without an option is the watchdog's, which stops its own sleep.
+		exitCode.Should().Be(0, output + errors);
+		string[] calls = await File.ReadAllLinesAsync(signalled, TestContext.Current.CancellationToken);
+		string[] sent = [.. calls.Where(call => call.StartsWith('-', StringComparison.Ordinal))];
+		sent.Should().HaveCount(signals).And.OnlyContain(call => Regex.IsMatch(call, "^-TERM [0-9]+$"));
 	}
 
 	[Fact]
@@ -697,6 +772,24 @@ public sealed class ChecksSlowTierTests : IDisposable
 		string[] held = await File.ReadAllLinesAsync(
 			Path.Combine(FakeBin, "coverage"), TestContext.Current.CancellationToken);
 		held.Should().Equal("CodeCoverage.young");
+	}
+
+	// The checks without --merge, on a PATH with every program of this computer's but setsid.
+	private async Task<(int ExitCode, string Output, string Errors)> ChecksWithoutSetsidAsync()
+	{
+		string programs = Path.Combine(_scratch.Path, "programs");
+		Directory.CreateDirectory(programs);
+		foreach (string program in Environment.GetEnvironmentVariable("PATH")!.Split(':')
+			.Where(Directory.Exists).SelectMany(Directory.EnumerateFiles).DistinctBy(Path.GetFileName)
+			.Where(program => Path.GetFileName(program) != "setsid"))
+		{
+			File.CreateSymbolicLink(Path.Combine(programs, Path.GetFileName(program)), program);
+		}
+
+		return await RunAsync(
+			Tree,
+			"env",
+			[$"PATH={FakeBin}:{programs}", "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
 	}
 
 	// The copy of checks.sh with its config (none when null), the tree with its .slnx and projects, and the fakes.

@@ -432,6 +432,35 @@ public sealed class ChecksScriptTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Checks_NoRunFolderMade_RemovesNothingForIt()
+	{
+		// Arrange: an rm that refuses a blank name, which not every rm does.
+		await EmptyTreeAsync();
+		await StandInAsync(
+			"rm",
+			"""
+			: >"$(dirname "$0")/asked"
+			for arg in "$@"; do
+				if [[ -z "$arg" ]]; then
+					: >"$(dirname "$0")/blank"
+					exit 1
+				fi
+			done
+			PATH="${PATH#*:}"
+			exec rm "$@"
+			""");
+
+		// Act
+		(int exitCode, string output) = await ChecksAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		File.Exists(Path.Combine(StandIns, "asked")).Should().BeTrue();
+		File.Exists(Path.Combine(StandIns, "blank")).Should().BeFalse();
+		WarningsIn(output).Should().BeEmpty();
+	}
+
+	[Fact]
 	public async Task Checks_AnotherSweepRemovesLeftoversFirst_WarnsOfNothing()
 	{
 		// Arrange: leftovers for several batches, and an rm that lets another sweep take them all before its first one.
