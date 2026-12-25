@@ -9,7 +9,8 @@
   names, ignoring case, it fills `{owner}` and `{repo}` itself, in the call's endpoint only, so a title, a body or a
   comment that holds them stays as written, and adds `--repo <owner>/<name>` to `gh pr ready`, the one call that
   isn't `gh api`. With no trusted repository the runner is `gh` itself, as before. `clean.cs` asks for a branch's
-  pull requests through `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or `GitHub.BadResponse`
+  pull requests through `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or
+  `GitHub.BadResponse`
   through `GhCalls`. Tests substitute `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.
   `clean.cs` runs outside the sandbox on worktrees whose git config a job's commands can write, so it uses
   `WorktreeGit` (below) for a worktree's status, for the `merge-base` that asks whether a branch is behind the merged
@@ -560,7 +561,8 @@
   carries `core.hooksPath=/dev/null`, so git reads only that repository's config and the person's own: their
   credential helper, their `core.sshCommand` and their `insteadOf` still count, and no hook from a hooks folder
   runs, `pre-push` or `reference-transaction`, whoever's config names the folder. A hook the person's own config
-  names by itself (`hook.<name>.command`) still runs there, outside a job's reach. The push sends the judged commit by its id, the head
+  names by itself (`hook.<name>.command`) still runs there, outside a job's reach. The push sends the judged commit
+  by its id, the head
   the Gate judged or the go-ahead's, to the full ref of the Job's own branch
   (`<commit>^{commit}:refs/heads/<branch>`), never `HEAD`, which a process left running or a test during the checks
   can move after it was judged. git takes a bare id as a ref's name before it reads it as an object's, so a branch or

@@ -466,7 +466,8 @@ visual snapshots.
   change while the checks run. `gate.cs --push`
   runs no hook from a hooks folder, this one included: it pushes from a fresh repository of its own with
   `core.hooksPath=/dev/null` ("Protected paths"). A hook the person's own git config names by itself
-  (`hook.<name>.command`) still runs there, outside a job's reach. It has just run the main checkout's `checks.sh` on the same commit, and with two jobs
+  (`hook.<name>.command`) still runs there, outside a job's reach. It has just run the main checkout's `checks.sh`
+  on the same commit, and with two jobs
   at once the other job's builder commits during the hook's run, which the hook would take for its checks changing
   the repository.
 
