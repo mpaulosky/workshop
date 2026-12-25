@@ -25,8 +25,8 @@ internal static class WorktreeGit
 	// commit's parents from the commit itself: no replace ref, commit-graph file or shallow file (an empty name is no
 	// file), and no hint on opening a grafts file, which would come before an error. It fetches no object the
 	// repository lacks, which would run a promisor remote's program, or fails in a git too old to know the option. It
-	// refreshes no index, so it runs no post-index-change hook, and asks no file monitor. core.hooksPath isn't set:
-	// the Gate reads that setting for its push, and an override would answer for the checkout.
+	// refreshes no index, so it runs no post-index-change hook, and asks no file monitor. core.hooksPath isn't set
+	// here: only the commands that change something (AddAsync, RemoveUnchangedAsync, ChangeAsync) turn the hooks off.
 	private static readonly string[] s_options =
 	[
 		"--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "-c", "core.commitGraph=false", "-c",
@@ -47,7 +47,28 @@ internal static class WorktreeGit
 
 	// The section the filters are in, and their settings that name a program or make a missing one an error.
 	private const string FilterSection = "filter.";
-	private static readonly string[] s_filterSettings = ["clean", "process", "required"];
+	private static readonly string[] s_filterSettings = ["clean", "smudge", "process", "required"];
+
+	// What turns a filter off: its commands set to nothing, and a missing one no error.
+	private static readonly (string Setting, string Value)[] s_filterOff =
+	[
+		("clean", string.Empty), ("smudge", string.Empty), ("process", string.Empty), ("required", "false"),
+	];
+
+	// Lists every setting of every hook the config names by itself (hook.<name>.command and hook.<name>.event), which
+	// git runs whatever core.hooksPath says, and the section they are in. Setting hook.<name>.enabled to false turns
+	// one off.
+	private const string HookSettings = @"^hook\.";
+
+	// The pattern that lists every include, plain ("include.path") and conditional ("includeif.<condition>.path"),
+	// whatever its condition: git lower-cases a section's name and leaves the condition as written.
+	private const string IncludeSettings = @"^include(if)?\.";
+	private const string ConditionalSection = "includeif.";
+	private const string WorktreeScope = "worktree";
+	private const string HookSection = "hook.";
+
+	// No hooks folder: no hook file runs, whoever's config names a folder of them.
+	private static readonly string[] s_noHooks = ["-c", "core.hooksPath=/dev/null"];
 
 	// The variables git reads settings from, which a script can inherit from its person: the count, then a key and a
 	// value for each place from 0.
@@ -195,9 +216,63 @@ internal static class WorktreeGit
 	}
 
 	/// <summary>
+	///   Adds a worktree of the checkout at a commit, detached, so that the checkout it makes runs nothing the
+	///   checkout's config names: every filter is off, <c>smudge</c> included, so each file is written as it's stored;
+	///   no hook runs, from a hooks folder or named by the config itself; and a blob the checkout lacks isn't fetched
+	///   from a promisor remote, so the add fails. A lookup that fails, or a filter's or a hook's name that isn't
+	///   UTF-8, is the answer, and then nothing was added. Neither is anything added to a checkout whose own config
+	///   holds a conditional include, or whose own <c>config.worktree</c> holds any include: what either brings in for
+	///   the new worktree's git dir, no lookup in the checkout lists, so it couldn't be turned off. A condition can
+	///   hold only there, and git copies <c>config.worktree</c> into that git dir, where a relative path leads to
+	///   another file. A plain include in <c>.git/config</c> stops nothing: the checkout and the new worktree read
+	///   that same file, so the lookups list what it brings in.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="checkout">The main checkout.</param>
+	/// <param name="worktree">The folder of the new worktree.</param>
+	/// <param name="commit">The commit to check out.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>git's answer.</returns>
+	public static async Task<CommandResult> AddAsync(
+		ICommandRunner git, string checkout, string worktree, string commit, CancellationToken cancellationToken)
+	{
+		if (await IncludeAsync(git, checkout, cancellationToken).ConfigureAwait(false) is { } refused)
+		{
+			return refused;
+		}
+
+		(CommandResult? unread, Dictionary<string, string> off) =
+			await FiltersOffAsync(git, checkout, cancellationToken).ConfigureAwait(false);
+		unread ??= await HooksOffAsync(git, checkout, off, cancellationToken).ConfigureAwait(false);
+		return unread ?? await git
+			.RunAsync(In(checkout, [.. s_noHooks, "worktree", "add", "--detach", worktree, commit]), off, cancellationToken)
+			.ConfigureAwait(false);
+	}
+
+	/// <summary>
+	///   Runs a command that changes the checkout, such as <c>branch -D</c>, with the options and the variables and
+	///   with no hook: none from a hooks folder, and none the config names by itself. A lookup of those hooks that
+	///   fails, or a hook's name that isn't UTF-8, is the answer, and then the command didn't run.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="checkout">The main checkout.</param>
+	/// <param name="command">The command and its arguments.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>git's answer.</returns>
+	public static async Task<CommandResult> ChangeAsync(
+		ICommandRunner git, string checkout, IReadOnlyList<string> command, CancellationToken cancellationToken)
+	{
+		Dictionary<string, string> off = new(s_variables, StringComparer.Ordinal);
+		CommandResult? unread = await HooksOffAsync(git, checkout, off, cancellationToken).ConfigureAwait(false);
+		return unread ?? await git.RunAsync(In(checkout, [.. s_noHooks, .. command]), off, cancellationToken)
+			.ConfigureAwait(false);
+	}
+
+	/// <summary>
 	///   Removes a worktree as <c>git worktree remove</c> does without <c>--force</c>, which has git check it for
-	///   changes first: that check runs with every filter off too, as listed in the worktree itself. A lookup that
-	///   fails, or a filter's name that isn't UTF-8, is the answer, and then nothing was removed.
+	///   changes first: that check runs with every filter off too, as listed in the worktree itself, and the removal
+	///   with no hook, whether the checkout's config names it or the worktree's own. A lookup that fails, or a
+	///   filter's or a hook's name that isn't UTF-8, is the answer, and then nothing was removed.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="checkout">The main checkout.</param>
@@ -207,10 +282,14 @@ internal static class WorktreeGit
 	public static async Task<CommandResult> RemoveUnchangedAsync(
 		ICommandRunner git, string checkout, string worktree, CancellationToken cancellationToken)
 	{
-		(CommandResult? unread, Dictionary<string, string> filtersOff) =
+		(CommandResult? unread, Dictionary<string, string> off) =
 			await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
+		unread ??= await HooksOffAsync(git, checkout, off, cancellationToken).ConfigureAwait(false);
+
+		// The worktree's own config.worktree can name hooks the checkout's lookup doesn't list.
+		unread ??= await HooksOffAsync(git, worktree, off, cancellationToken).ConfigureAwait(false);
 		return unread ?? await git
-			.RunAsync(In(checkout, ["worktree", "remove", worktree]), filtersOff, cancellationToken)
+			.RunAsync(In(checkout, [.. s_noHooks, "worktree", "remove", worktree]), off, cancellationToken)
 			.ConfigureAwait(false);
 	}
 
@@ -220,8 +299,8 @@ internal static class WorktreeGit
 		return ["-C", folder, .. s_options, .. command];
 	}
 
-	// The variables with every filter the worktree's config names turned off: its clean and process commands set to
-	// nothing and required to false, which then beat the repository's, the worktree's and the person's own config.
+	// The variables with every filter the worktree's config names turned off: its clean, smudge and process commands
+	// set to nothing and required to false, which then beat the repository's, the worktree's and the person's own config.
 	// They go in GIT_CONFIG_COUNT and its keys and values, since a filter's name can hold "=", which -c splits at,
 	// after the settings the script inherited that way, which git goes on reading. The lookup runs in the worktree, so
 	// its config.worktree counts; git exits 1 when the config names no filter.
@@ -258,29 +337,127 @@ internal static class WorktreeGit
 			return (null, variables);
 		}
 
-		// The settings the script inherited keep their places, and the overrides take the next ones. An unset or empty
-		// count is none, as git has it. git read the same count for the lookup above and refuses any other it can't
-		// read, so only a count git takes gets this far.
-		_ = int.TryParse(
-			Environment.GetEnvironmentVariable(SettingsCount), NumberStyles.AllowLeadingWhite | NumberStyles.AllowLeadingSign,
-			CultureInfo.InvariantCulture, out int place);
-		foreach (string filter in filters)
-		{
-			foreach ((string setting, string value) in
-				new[] { ("clean", string.Empty), ("process", string.Empty), ("required", "false") })
-			{
-				string at = place.ToString(CultureInfo.InvariantCulture);
-				variables[SettingsKey + at] = $"{FilterSection}{filter}.{setting}";
-				variables[SettingsValue + at] = value;
-				place++;
-			}
-		}
-
-		variables[SettingsCount] = place.ToString(CultureInfo.InvariantCulture);
+		Override(
+			variables,
+			filters.SelectMany(filter => s_filterOff.Select(off => ($"{FilterSection}{filter}.{off.Setting}", off.Value))));
 		return (null, variables);
 	}
 
-	// The name of the filter a listed setting belongs to, or null for a setting that is none of the three, or of no
+	// The refusal for a checkout whose own config holds an include that can bring in, for the new worktree's git dir,
+	// what no lookup in the checkout lists; or the lookup that failed; or null. One lookup lists every include, plain
+	// and conditional, with the scope of the file it's in, following the includes: "local" and "worktree" are the
+	// checkout's own files, and whatever those include, which a job's commands can write; the person's own and the
+	// system's aren't. A conditional one there is refused, since its condition can hold only in the new git dir. So
+	// is a plain one of scope "worktree": git copies config.worktree into .git/worktrees/<id>, where a relative path
+	// leads to another file than in the checkout, and a file that is missing or empty now can name a program by
+	// then. A plain one of scope "local" is read from the same file by both, so the lookups list what it brings in.
+	// git exits 1 when no config holds one.
+	private static async Task<CommandResult?> IncludeAsync(
+		ICommandRunner git, string checkout, CancellationToken cancellationToken)
+	{
+		CommandResult listed = await ReadAsync(
+				git, checkout, ["config", "-z", "--show-scope", "--name-only", "--get-regexp", IncludeSettings],
+				cancellationToken)
+			.ConfigureAwait(false);
+		if (listed.ExitCode == 1)
+		{
+			return null;
+		}
+
+		if (listed.ExitCode != 0)
+		{
+			return listed;
+		}
+
+		// Each is its scope, a NUL, its name and a NUL.
+		string[] parts = listed.Output.Split('\0');
+		List<(string Scope, string Name)> includes =
+			[.. Enumerable.Range(0, parts.Length / 2).Select(place => (parts[2 * place], parts[(2 * place) + 1]))];
+		if (includes.Exists(include => include.Scope is "local" or WorktreeScope
+			&& include.Name.StartsWith(ConditionalSection, StringComparison.OrdinalIgnoreCase)))
+		{
+			return Refusal(
+				$"{checkout}'s git config holds a conditional include, which can name a program only the new worktree's "
+				+ "git would run, so nothing was added. Remove the include, then try again.");
+		}
+
+		// Any other name the pattern lists is a plain include's.
+		return includes.Exists(include => include.Scope == WorktreeScope)
+			? Refusal(
+				$"{checkout}'s config.worktree holds an include, which can name a program only the new worktree's "
+				+ "git would run, so nothing was added. Remove the include, then try again.")
+			: null;
+	}
+
+	// Adds to the variables what turns off every hook the folder's config names by itself, which core.hooksPath
+	// doesn't reach: hook.<name>.enabled set to false, after the settings already there. git exits 1 when the config
+	// names none. Answers the lookup that failed, or the refusal for a name that isn't UTF-8, and null otherwise.
+	private static async Task<CommandResult?> HooksOffAsync(
+		ICommandRunner git, string folder, Dictionary<string, string> variables, CancellationToken cancellationToken)
+	{
+		CommandResult named = await ReadAsync(
+				git, folder, ["config", "-z", "--name-only", "--get-regexp", HookSettings], cancellationToken)
+			.ConfigureAwait(false);
+		if (named.ExitCode == 1)
+		{
+			return null;
+		}
+
+		if (named.ExitCode != 0)
+		{
+			return named;
+		}
+
+		List<string> hooks = [.. named.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+			.Select(HookOf).OfType<string>().Distinct(StringComparer.Ordinal)];
+		if (hooks.Exists(hook => hook.Contains(NotUtf8, StringComparison.Ordinal)))
+		{
+			return Refusal($"{folder}'s git config names a hook whose name isn't UTF-8, so it can't be turned off.");
+		}
+
+		Override(variables, hooks.Select(hook => ($"{HookSection}{hook}.enabled", "false")));
+		return null;
+	}
+
+	// Puts settings after the ones the variables already hold, or else after the ones the script inherited, which
+	// keep their places. An unset or empty count is none, as git has it. git read the same count for the lookup
+	// before and refuses any other it can't read, so only a count git takes gets this far.
+	private static void Override(Dictionary<string, string> variables, IEnumerable<(string Key, string Value)> settings)
+	{
+		if (!variables.TryGetValue(SettingsCount, out string? count))
+		{
+			count = Environment.GetEnvironmentVariable(SettingsCount);
+		}
+
+		_ = int.TryParse(
+			count, NumberStyles.AllowLeadingWhite | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture,
+			out int place);
+		int start = place;
+		foreach ((string key, string value) in settings)
+		{
+			string at = place.ToString(CultureInfo.InvariantCulture);
+			variables[SettingsKey + at] = key;
+			variables[SettingsValue + at] = value;
+			place++;
+		}
+
+		if (place > start)
+		{
+			variables[SettingsCount] = place.ToString(CultureInfo.InvariantCulture);
+		}
+	}
+
+	// The name of the hook a listed setting belongs to, or null for one with no name part: "hook.<name>.command" has
+	// the name between the section and the last dot.
+	private static string? HookOf(string setting)
+	{
+		int last = setting.LastIndexOf('.', StringComparison.Ordinal);
+		return setting.StartsWith(HookSection, StringComparison.Ordinal) && last >= HookSection.Length
+			? setting[HookSection.Length..last]
+			: null;
+	}
+
+	// The name of the filter a listed setting belongs to, or null for a setting that is none of the four, or of no
 	// filter: "filter.<name>.clean" has the name between the section and the last dot, which may be empty
 	// ("filter..clean"), and "filter.clean" has no name part at all.
 	private static string? FilterOf(string setting)

@@ -136,7 +136,9 @@ and almost every change here touches the Gate, the agents or the Checks, which `
 - `manual-run` is for work a person chooses to write by hand, on a branch as below or with `/workshop manual <n>`.
 
 The Gate needs `mpaulosky/workshop` in the person's `WORKSHOP_TRUSTED_REPOSITORIES`, and a baseline test count recorded
-once on a clean `main` (`dotnet run --no-launch-profile factory/bin/gate.cs -- --baseline`).
+once on a clean `main` (`dotnet run --no-launch-profile factory/bin/gate.cs -- --baseline`). Without the repository
+in that variable the Gate refuses every job, `job.cs` refuses every call to GitHub, though its commands that make
+none, such as `stop` and `list`, still work, and `clean.cs` keeps every branch and worktree.
 
 A person's change, on a branch:
 

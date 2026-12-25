@@ -8,22 +8,34 @@
 // =============================================
 
 using Workshop.Cleanup;
+using Workshop.Config;
 using Workshop.Issues;
+using Workshop.Jobs;
 using Workshop.Tests.Unit.Gates;
 
 namespace Workshop.Tests.Unit.Cleanup;
 
-// Real git in a throwaway repository, because this command deletes things; only GitHub is substituted.
+// Real git in a throwaway repository, because this command deletes things; only GitHub is substituted. git runs with
+// a person's config of the test's own, in which the trusted address leads to the test's origin.git: that bare
+// repository is "the trusted repository".
 public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 {
 	private readonly TempDirectory _folder = new();
+
+	// Where clean.cs makes its own repository, never the person's own cache.
+	private readonly TempDirectory _scratch = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
-	private readonly ProcessCommandRunner _git = new("git");
+	private readonly GitBranchPushTests.PersonsGit _git;
 	private readonly IPullRequests _pulls = Substitute.For<IPullRequests>();
 	private readonly Dictionary<string, List<BranchPull>> _branchPulls = [];
 	private string _origin = string.Empty;
 	private string _clone = string.Empty;
+
+	public CleanCliTests()
+	{
+		_git = new GitBranchPushTests.PersonsGit(Path.Combine(_folder.Path, "person.gitconfig"));
+	}
 
 	public async ValueTask InitializeAsync()
 	{
@@ -33,6 +45,9 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		_origin = Path.Combine(_folder.Path, "origin.git");
 		_clone = Path.Combine(_folder.Path, "clone");
 		await GitIn(_folder.Path, "init", "--bare", "--initial-branch=main", _origin);
+		// GitHub runs none of the person's hooks, but on disk the receive-pack git starts there would.
+		await GitIn(_origin, "config", "core.hooksPath", "/dev/null");
+		await _git.LeadsToAsync(_origin);
 		await GitIn(_folder.Path, "clone", _origin, _clone);
 		await Git("config", "user.email", "tests@example.invalid");
 		await Git("config", "user.name", "Tests");
@@ -55,6 +70,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		_output.Dispose();
 		_error.Dispose();
 		_folder.Dispose();
+		_scratch.Dispose();
 	}
 
 	[Fact]
@@ -177,14 +193,27 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		// Arrange
 		string head = await Branch("feature/7-dry", worktree: "7");
 		Pull("feature/7-dry", new BranchPull(13, Open: false, Merged: true, head));
+		// A remote-tracking ref of a branch the trusted repository no longer has, which a fetch with --prune would remove.
+		await Git("update-ref", "refs/remotes/origin/feature/gone", head);
+		string checkoutRefs = await Git("for-each-ref");
+		string trustedRefs = await GitIn(_origin, "for-each-ref");
+		WorktreeGitTests.RecordingGit git = new(_git);
 
 		// Act
-		await Clean("--dry-run");
+		await CleanWith(git, "--dry-run");
 
 		// Assert
 		(await Branches()).Should().Equal("feature/7-dry", "main");
 		(await OriginBranches()).Should().Equal("feature/7-dry", "main");
 		_output.ToString().Should().Contain("WOULD DELETE local feature/7-dry").And.Contain("WOULD DELETE origin feature/7-dry");
+		(await Git("for-each-ref")).Should().Be(checkoutRefs).And.Contain("refs/remotes/origin/feature/gone");
+		(await GitIn(_origin, "for-each-ref")).Should().Be(trustedRefs);
+		Directory.Exists(Path.Combine(_clone, ".worktrees", "7")).Should().BeTrue();
+		Directory.EnumerateFileSystemEntries(_scratch.Path).Should().BeEmpty("clean.cs removes its own repository");
+		git.Of("push").Should().BeEmpty();
+		git.Of("prune").Should().BeEmpty("a dry run leaves git's records of the worktrees as they were too");
+		git.Of("ls-remote").Should().ContainSingle("the trusted repository's branches are still listed");
+		ReadsTheCheckoutProtected(git);
 	}
 
 	[Fact]
@@ -278,31 +307,27 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		Pull("feature/8-done", new BranchPull(21, Open: false, Merged: true, head));
 		string marker = program switch { "fsmonitor" or "hook" => program, _ => "planted" };
 
-		// Planted once the fetch from origin is over, since what that runs isn't this test's.
-		WhenAskedFor("feature/8-done", async () =>
+		string[] touched = ["work.txt"];
+		switch (program)
 		{
-			string[] touched = ["work.txt"];
-			switch (program)
-			{
-				case "fsmonitor":
-					await planted.FsmonitorAsync(_git, worktree);
-					touched = [];
-					break;
-				case "clean filter":
-					await planted.FilterAsync(_git, worktree, "work.txt");
-					break;
-				case "hook":
-					await planted.HookAsync(_git, worktree);
-					WorktreeGitTests.Planted.Touch(Path.Combine(worktree, "work.txt"));
-					break;
-				default:
-					await Git("config", "extensions.worktreeConfig", "true");
-					await planted.FilterAsync(_git, worktree, "work.txt", worktreeConfig: true);
-					break;
-			}
+			case "fsmonitor":
+				await planted.FsmonitorAsync(_git, worktree);
+				touched = [];
+				break;
+			case "clean filter":
+				await planted.FilterAsync(_git, worktree, "work.txt");
+				break;
+			case "hook":
+				await planted.HookAsync(_git, worktree);
+				WorktreeGitTests.Planted.Touch(Path.Combine(worktree, "work.txt"));
+				break;
+			default:
+				await Git("config", "extensions.worktreeConfig", "true");
+				await planted.FilterAsync(_git, worktree, "work.txt", worktreeConfig: true);
+				break;
+		}
 
-			await planted.ControlAsync(_git, worktree, [marker], touched);
-		});
+		await planted.ControlAsync(_git, worktree, [marker], touched);
 
 		// Act
 		int exitCode = await Clean();
@@ -324,7 +349,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		string head = await BranchWithAFile("feature/8-done", "8");
 		Pull("feature/8-done", new BranchPull(21, Open: false, Merged: true, head));
 
-		// Planted once the fetch from origin is over, since what that runs isn't this test's.
+		// Planted once the trusted repository's branches are listed, before anything in the checkout is looked at.
 		WhenAskedFor("feature/8-done", async () =>
 		{
 			await planted.FilterAsync(_git, worktree, "work.txt", filter: string.Empty, marker: "empty");
@@ -425,7 +450,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 			await planted.ControlAsync(_git, worktree, ["promisor"], []);
 		}
 
-		// Once the fetch from origin is over, since what that runs isn't this test's.
+		// Once the trusted repository's branches are listed, before anything in the checkout is looked at.
 		WhenAskedFor("feature/26-missing", () => beforeTheStatus ? DeleteAsync() : Task.CompletedTask);
 		WorktreeGitTests.RecordingGit git = new(_git)
 		{
@@ -482,13 +507,942 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 			$"-C|{_clone}|{WorktreeGitTests.Options}merge-base|--is-ancestor|{tip}|{head}", WorktreeGitTests.Variables));
 	}
 
-	private Task<int> CleanWith(ICommandRunner git, params string[] args)
+	// clean.cs runs outside the sandbox, and sandboxed commands can write the checkout's git config: where origin
+	// leads, and what the trusted address is rewritten to. The person's config leads all of GitHub somewhere, a shorter
+	// match than a planted one for the trusted address: git takes the longest match, and of two as long the one it
+	// read first, which is the person's.
+	[Theory]
+	[InlineData("remote.origin.url")]
+	[InlineData("remote.origin.pushurl")]
+	[InlineData("url.insteadOf")]
+	[InlineData("url.pushInsteadOf")]
+	[InlineData("remote.origin.url that runs a program")]
+	public async Task RunAsync_OtherAddressInTheCheckout_ReadsAndDeletesOnlyAtTheTrustedRepository(string planted)
 	{
-		return new CleanCli(_clone, git, _pulls, _output, _error).RunAsync(args, TestContext.Current.CancellationToken);
+		// Arrange
+		ArgumentNullException.ThrowIfNull(planted);
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script, and the address a link.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted programs = new(outside.Path);
+		string head = await Branch("feature/1-done");
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
+		string other = await GitBranchPushTests.BareAsync(_git, Path.Combine(_folder.Path, "other.git"));
+		await Git("push", other, "main", "feature/1-done");
+
+		// A branch only the other repository holds: a listing read there would name it.
+		await Git("push", other, "main:refs/heads/feature/9-elsewhere");
+		string github = Path.Combine(_folder.Path, "github");
+		Directory.CreateDirectory(Path.Combine(github, "octo"));
+		Directory.CreateSymbolicLink(Path.Combine(github, "octo", "app.git"), _origin);
+		await File.WriteAllTextAsync(_git.Config, string.Empty, TestContext.Current.CancellationToken);
+		await _git.SetAsync($"url.{github}/.insteadOf", "https://github.com/");
+		bool program = planted == "remote.origin.url that runs a program";
+		switch (planted)
+		{
+			case "remote.origin.url":
+				await Git("remote", "set-url", "origin", other);
+				break;
+			case "remote.origin.pushurl":
+				await Git("config", "remote.origin.pushurl", other);
+				break;
+			case "url.insteadOf":
+				await Git("config", $"url.{other}.insteadOf", GitBranchPushTests.Address);
+				break;
+			case "url.pushInsteadOf":
+				await Git("config", $"url.{other}.pushInsteadOf", GitBranchPushTests.Address);
+				break;
+			default:
+				// An ext:: address splits its command at spaces and knows no quotes, so the script is named as it is.
+				_ = programs.Program("planted", "exit 1");
+				await Git("remote", "set-url", "origin", "ext::sh " + Path.Combine(outside.Path, "planted.sh"));
+				await Git("config", "protocol.ext.allow", "always");
+				break;
+		}
+
+		if (program)
+		{
+			// A plain listing of origin runs the program.
+			await programs.ControlAsync(_git, _clone, ["planted"], [], "ls-remote", "origin");
+		}
+		else
+		{
+			// A plain push in the checkout, to the remote for a planted remote and to the trusted address for a planted
+			// rewrite of it, reaches the other repository and not the trusted one.
+			string pushedTo = planted.StartsWith("remote.", StringComparison.Ordinal) ? "origin" : GitBranchPushTests.Address;
+			await Git("push", pushedTo, "main:refs/heads/reached");
+			(await GitBranchPushTests.RefAsync(_git, other, "refs/heads/reached")).Should().NotBeEmpty();
+			(await GitBranchPushTests.RefAsync(_git, _origin, "refs/heads/reached")).Should().BeEmpty();
+			await GitIn(other, "update-ref", "-d", "refs/heads/reached");
+		}
+
+		// Act
+		int exitCode = await Clean();
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		(await OriginBranches()).Should().Equal("main");
+		Lines(await GitIn(other, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")).Should()
+			.Contain($"refs/heads/feature/1-done {head}", "the other repository is never read or changed");
+		programs.Markers().Should().BeEmpty("no program the checkout's config names may run");
+		Lines(_output.ToString()).Should().Contain($"DELETED origin feature/1-done (was {head})")
+			.And.NotContain(
+				line => line.Contains("feature/9-elsewhere", StringComparison.Ordinal),
+				"only the trusted repository's branches are listed");
 	}
 
-	// Runs something when clean.cs asks GitHub for a branch's pull requests, which is after its fetch from origin and
-	// before it reads or removes anything.
+	// git picks the program that makes an SSH connection from core.sshCommand, which the checkout's config can set.
+	[Fact]
+	public async Task RunAsync_SshCommandInTheCheckout_RunsOnlyThePersonsOwnAndDeletesNothing()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string worktree = Path.Combine(_clone, ".worktrees", "1");
+		string head = await Branch("feature/1-done", worktree: "1");
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
+		await File.WriteAllTextAsync(_git.Config, string.Empty, TestContext.Current.CancellationToken);
+		await _git.LeadsToAsync("ssh://git@localhost/octo/app.git");
+		await Git("config", "core.sshCommand", planted.Program("planted-ssh", "exit 1"));
+		await _git.SetAsync("core.sshCommand", planted.Program("persons-ssh", "exit 1"));
+
+		// Act
+		int exitCode = await Clean();
+
+		// Assert
+		planted.Markers().Should().Equal("persons-ssh");
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("Clean.GitFailed: ");
+		(await Branches()).Should().Equal("feature/1-done", "main");
+		(await OriginBranches()).Should().Equal("feature/1-done", "main");
+		Directory.Exists(worktree).Should().BeTrue();
+		_output.ToString().Should().NotContain("DELETED").And.NotContain("REMOVED");
+	}
+
+	[Fact]
+	public async Task RunAsync_ServerAsksForALogin_AsksOnlyThePersonsHelper()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		await using GitBranchPushTests.AsksForALogin server = new();
+		string head = await Branch("feature/1-done");
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
+		await File.WriteAllTextAsync(_git.Config, string.Empty, TestContext.Current.CancellationToken);
+		await _git.LeadsToAsync($"http://127.0.0.1:{server.Port}/octo/app.git");
+		await Git("config", "credential.helper", "!" + planted.Program("planted-helper", "exit 0"));
+		await _git.SetAsync("credential.helper", "!" + planted.Program("persons-helper", "exit 0"));
+
+		// Act
+		int exitCode = await Clean();
+
+		// Assert
+		planted.Markers().Should().Equal(["persons-helper"], _error.ToString());
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith("Clean.GitFailed: ");
+	}
+
+	// Deleting a branch runs the reference-transaction hook, a push pre-push, and an index refresh post-index-change.
+	// This git also runs a hook the config names by itself (hook.<name>.command), which no hooks folder turns off.
+	[Theory]
+	[InlineData("the checkout's")]
+	[InlineData("the person's")]
+	[InlineData("the checkout's, as a hook it names itself")]
+	public async Task RunAsync_HooksFolderInAConfig_RunsNoHookAndStillCleans(string config)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The hooks are shell scripts.");
+		const string NoHooks = "|-c|core.hooksPath=/dev/null|";
+		using TempDirectory outside = new();
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string worktree = Path.Combine(_clone, ".worktrees", "1");
+		string head = await Branch("feature/1-done", worktree: "1");
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
+		if (config == "the checkout's, as a hook it names itself")
+		{
+			await Git("config", "hook.planted.command", planted.Program("named", "exit 0"));
+			await Git("config", "hook.planted.event", "reference-transaction");
+
+			// A plain change of a ref runs it.
+			await planted.ControlAsync(_git, _clone, ["named"], [], "update-ref", "refs/heads/control", "HEAD");
+			await Git("update-ref", "-d", "refs/heads/control");
+		}
+		else
+		{
+			string hooks = GitBranchPushTests.HooksFolder(
+				planted, outside.Path, "reference-transaction", "pre-push", "post-index-change");
+			if (config == "the checkout's")
+			{
+				await Git("config", "core.hooksPath", hooks);
+			}
+			else
+			{
+				await Git("config", "--unset", "core.hooksPath");
+				await _git.SetAsync("core.hooksPath", hooks);
+			}
+
+			// A plain status that refreshes the index runs one, and a plain push the other two.
+			WorktreeGitTests.Planted.Touch(Path.Combine(_clone, ".gitignore"));
+			await planted.ControlAsync(_git, _clone, ["post-index-change"], []);
+			await planted.ControlAsync(
+				_git, _clone, ["pre-push", "reference-transaction"], [], "push", "origin", "main:refs/heads/control");
+			await GitIn(_origin, "update-ref", "-d", "refs/heads/control");
+			await Git("update-ref", "-d", "refs/remotes/origin/control");
+			WorktreeGitTests.Planted.Touch(Path.Combine(worktree, ".gitignore"));
+		}
+
+		foreach (string marker in planted.Markers())
+		{
+			planted.Forget(marker);
+		}
+
+		WorktreeGitTests.RecordingGit git = new(_git);
+
+		// Act
+		int exitCode = await CleanWith(git);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		planted.Markers().Should().BeEmpty("no hook runs, whoever's config names it");
+		(await Branches()).Should().Equal("main");
+		(await OriginBranches()).Should().Equal("main");
+		Directory.Exists(worktree).Should().BeFalse(_output.ToString());
+
+		// git runs no hook for some of these commands today, so the markers alone can't tell: each command that changes
+		// something, and each on clean.cs's own repository, names the hooks folder itself.
+		git.Of("-D").Should().ContainSingle().Which.Line.Should().Contain(NoHooks);
+		git.Of("remove").Should().ContainSingle().Which.Line.Should().Contain(NoHooks);
+		git.Calls.Where(call => call.Line.Contains("--git-dir=", StringComparison.Ordinal)).Should().NotBeEmpty()
+			.And.OnlyContain(call => call.Line.Contains(NoHooks, StringComparison.Ordinal));
+		// git runs no hook for a prune at all, so only the command shows that none could.
+		(string Line, string? Variables) prune = git.Of("prune").Should().ContainSingle().Subject;
+		prune.Line.Should().Be($"-C|{_clone}|{WorktreeGitTests.Options}-c|core.hooksPath=/dev/null|worktree|prune");
+		prune.Variables.Should().Contain(WorktreeGitTests.Variables);
+		ReadsTheCheckoutProtected(git);
+		if (config == "the checkout's, as a hook it names itself")
+		{
+			// git runs that hook for no event of a worktree's removal today, so only the variables show it's off there.
+			foreach (string command in new[] { "-D", "remove", "prune" })
+			{
+				WorktreeGitTests.SettingsOf(git.Of(command).Should().ContainSingle().Which.Variables)
+					.Should().Contain("hook.planted.enabled", "false");
+			}
+		}
+	}
+
+	[Fact]
+	public async Task RunAsync_MergedBranchBesideNearlyTheSameNames_DeletesOnlyThatBranch()
+	{
+		// Arrange
+		string worktree = Path.Combine(_clone, ".worktrees", "1");
+		string head = await Branch("feature/1-done", worktree: "1");
+		// At the merged head itself, so only its name keeps it.
+		await Git("branch", "feature/1-done-more", head);
+		await Git("push", "origin", "feature/1-done-more");
+		string main = (await Git("rev-parse", "main")).Trim();
+		await GitIn(_origin, "tag", "feature/1-done", head);
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
+		Pull("main", new BranchPull(1, Open: false, Merged: true, main));
+
+		// Act: the trusted list spells the repository in another letter case, as GitHub lets it
+		int exitCode = await CleanWith(_git, GitBranchPushTests.Repository, ["OCTO/App"], _scratch.Path);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		(await Branches()).Should().Equal("feature/1-done-more", "main");
+		Lines(await GitIn(_origin, "for-each-ref", "--format=%(refname) %(objectname)")).Should().Equal(
+			$"refs/heads/feature/1-done-more {head}", $"refs/heads/main {main}", $"refs/tags/feature/1-done {head}");
+		Directory.Exists(worktree).Should().BeFalse();
+		string[] lines = Lines(_output.ToString());
+		lines.Should().Contain($"DELETED local feature/1-done (was {head})")
+			.And.Contain($"DELETED origin feature/1-done (was {head})")
+			.And.NotContain(line => line.StartsWith("DELETED origin main", StringComparison.Ordinal))
+			.And.NotContain(line => line.StartsWith("KEPT origin main", StringComparison.Ordinal));
+	}
+
+	// The delete is leased on the commit the branch was at when it was listed, so the trusted repository itself refuses
+	// it once someone pushed to the branch.
+	[Theory]
+	[InlineData("while the pull requests were being looked up")]
+	[InlineData("right before the push that deletes it")]
+	public async Task RunAsync_RemoteTipMovedSinceTheCheck_KeepsTheBranch(string moved)
+	{
+		// Arrange
+		const string Kept = "KEPT origin feature/1-done: ";
+		string head = await Branch("feature/1-done");
+		await Git("switch", "feature/1-done");
+		string later = await Commit("pushed meanwhile");
+		await Git("switch", "main");
+		await Git("branch", "-f", "feature/1-done", head);
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
+		Task Move() => Git("push", _origin, $"{later}:refs/heads/feature/1-done");
+		bool atTheLookup = moved == "while the pull requests were being looked up";
+		if (atTheLookup)
+		{
+			WhenAskedFor("feature/1-done", Move);
+		}
+
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Before = args => !atTheLookup && args.Contains("push") ? Move() : Task.CompletedTask,
+		};
+
+		// Act
+		int exitCode = await CleanWith(git);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		(await GitBranchPushTests.RefAsync(_git, _origin, "refs/heads/feature/1-done")).Should().Be(later);
+		string[] lines = Lines(_output.ToString());
+		lines.Should().ContainSingle(line => line.StartsWith(Kept, StringComparison.Ordinal))
+			.Which[Kept.Length..].Should().NotBeNullOrWhiteSpace("git's error says why");
+		lines.Should().NotContain(line => line.Contains("DELETE origin", StringComparison.Ordinal)
+			|| line.StartsWith("DELETED origin", StringComparison.Ordinal));
+		git.Of("push").Should().ContainSingle().Which.Line.Should()
+			.Contain($"|--force-with-lease=refs/heads/feature/1-done:{head}|");
+	}
+
+	// A pull request's head is pushed from somewhere else, so the checkout may lack it: clean.cs fetches it by its id
+	// from the trusted repository into its own repository and asks there whether the branch is behind it.
+	[Theory]
+	[InlineData("local branch behind, with the branch still at the trusted repository")]
+	[InlineData("local branch behind, with the remote one already gone")]
+	[InlineData("local branch with a commit the merged head doesn't hold")]
+	[InlineData("a branch only at the trusted repository, behind a head pushed to another ref")]
+	public async Task RunAsync_MergedHeadTheCheckoutLacks_JudgesTheBranchByTheTrustedRepository(string branch)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(branch);
+		const string Name = "feature/2-behind";
+		string first = await Branch(Name);
+		string other = await OtherCloneAsync();
+		await GitIn(other, "switch", Name);
+		await GitIn(other, "commit", "--allow-empty", "-m", "more");
+		string head = (await GitIn(other, "rev-parse", "HEAD")).Trim();
+		bool remoteGone = branch.EndsWith("already gone", StringComparison.Ordinal);
+		bool onlyRemote = branch.StartsWith("a branch only at", StringComparison.Ordinal);
+		bool ahead = branch.EndsWith("doesn't hold", StringComparison.Ordinal);
+
+		// The branch that is still there stays behind the merged head as the local one does, so both ask about that
+		// one head, and a fetch for each branch that asks would be two.
+		bool bothBehind = branch.EndsWith("still at the trusted repository", StringComparison.Ordinal);
+		string localTip = first;
+		if (remoteGone || onlyRemote || bothBehind)
+		{
+			// GitHub keeps a pull request's head at a ref of its own, whatever becomes of the branch.
+			await GitIn(other, "push", "origin", "HEAD:refs/pull/8/head");
+		}
+		else
+		{
+			await GitIn(other, "push", "origin", Name);
+		}
+
+		if (remoteGone)
+		{
+			await GitIn(_origin, "update-ref", "-d", "refs/heads/" + Name);
+		}
+
+		if (onlyRemote)
+		{
+			await Git("branch", "-D", Name);
+		}
+
+		if (ahead)
+		{
+			await Git("switch", Name);
+			localTip = await Commit("never merged");
+			await Git("switch", "main");
+		}
+
+		Pull(Name, new BranchPull(8, Open: false, Merged: true, head));
+		(await _git.RunAsync(["-C", _clone, "cat-file", "-e", head], TestContext.Current.CancellationToken))
+			.ExitCode.Should().NotBe(0, "the checkout lacks the merged head");
+		WorktreeGitTests.RecordingGit git = new(_git);
+
+		// Act
+		int exitCode = await CleanWith(git);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+
+		// As the Gate's push fetches, once for the head however many branches ask: with tags, git would take refs the
+		// run never asked for; with maintenance, it would write to the repository afterwards; and before protocol
+		// version 2 it hands over only what a ref points at.
+		string own = GitBranchPushTests.FreshFolderOf(git.Of("init").Should().ContainSingle().Which.Line.Split('|'));
+		git.Of("fetch").Select(call => call.Line).Should().Equal(
+			$"--git-dir={own}|-c|core.hooksPath=/dev/null|-C|{own}|-c|maintenance.auto=false|-c|protocol.version=2|fetch|"
+			+ $"--no-tags|--quiet|--|https://github.com/octo/app.git|{head}");
+		(await _git.RunAsync(["-C", _clone, "cat-file", "-e", head], TestContext.Current.CancellationToken))
+			.ExitCode.Should().NotBe(0, "the head is fetched into clean.cs's own repository, never into the checkout");
+		string[] lines = Lines(_output.ToString());
+		(await Branches()).Should().Equal(ahead ? [Name, "main"] : ["main"]);
+		(await OriginBranches()).Should().Equal("main");
+		if (ahead)
+		{
+			lines.Should().Contain($"KEPT local {Name}: has commits that #8 didn't merge");
+		}
+		else if (!onlyRemote)
+		{
+			lines.Should().Contain($"DELETED local {Name} (was {localTip})");
+		}
+
+		if (onlyRemote || bothBehind)
+		{
+			lines.Should().Contain($"DELETED origin {Name} (was {first})");
+		}
+		else if (!remoteGone)
+		{
+			lines.Should().Contain($"DELETED origin {Name} (was {head})");
+		}
+	}
+
+	// Sandboxed commands can write the checkout's objects: a commit made there with the merged head's id as its name
+	// can't be forged, but a merged head GitHub reports that the trusted repository doesn't hand over proves nothing.
+	[Fact]
+	public async Task RunAsync_OnlyTheCheckoutSaysTheRemoteTipMerged_KeepsTheRemoteBranch()
+	{
+		// Arrange
+		const string Name = "feature/3-only-here";
+		string tip = await Branch(Name);
+		await Git("switch", Name);
+		string head = await Commit("only in the checkout");
+		await Git("switch", "main");
+		await Git("branch", "-f", Name, tip);
+		Pull(Name, new BranchPull(9, Open: false, Merged: true, head));
+		(await Git("rev-list", "--parents", "-n", "1", head)).Trim().Should().Be($"{head} {tip}");
+		(await _git.RunAsync(["-C", _origin, "cat-file", "-e", head], TestContext.Current.CancellationToken))
+			.ExitCode.Should().NotBe(0, "the trusted repository lacks the merged head");
+
+		// Act
+		int exitCode = await Clean();
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		(await GitBranchPushTests.RefAsync(_git, _origin, "refs/heads/" + Name)).Should().Be(tip);
+		Lines(_output.ToString()).Should().Contain($"KEPT origin {Name}: has commits that #9 didn't merge");
+	}
+
+	// No repository, and one the trusted list leaves out, each with the line clean.cs prints for it, and a dry run.
+	public static TheoryData<string?, string[], bool, string> NotTrusted => new()
+	{
+		{
+			null, [GitBranchPushTests.Repository], false,
+			"SKIPPED origin: factory/config.json names no repository, so no remote branch is read or deleted."
+		},
+		{
+			GitBranchPushTests.Repository, ["octo/other"], false,
+			"SKIPPED origin: factory/config.json names octo/app, which WORKSHOP_TRUSTED_REPOSITORIES doesn't list, so no "
+			+ "remote branch is read or deleted."
+		},
+		{
+			null, [GitBranchPushTests.Repository], true,
+			"SKIPPED origin: factory/config.json names no repository, so no remote branch is read or deleted."
+		},
+	};
+
+	// Only the repository the checkout's origin names could say what merged, and sandboxed commands can change that
+	// name: with no trusted repository nothing is asked and nothing is deleted, a branch GitHub would call merged
+	// included.
+	[Theory]
+	[MemberData(nameof(NotTrusted))]
+	public async Task RunAsync_NoTrustedRepository_TouchesNoRemoteAndSaysSo(
+		string? repository, string[] trusted, bool dryRun, string line)
+	{
+		// Arrange
+		const string Kept = ": no trusted repository can say whether it merged";
+		string worktree = Path.Combine(_clone, ".worktrees", "1");
+		string head = await Branch("feature/1-done", worktree: "1");
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
+		await Branch("feature/2-other");
+		string[] atOrigin = await OriginBranches();
+		WorktreeGitTests.RecordingGit git = new(_git);
+		CleanCli sut = new(_clone, git, _pulls, _output, _error, repository, trusted, _scratch.Path);
+
+		// Act
+		int exitCode = await sut.RunAsync(dryRun ? ["--dry-run"] : [], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		_error.ToString().Should().BeEmpty();
+		foreach (string command in (string[])["ls-remote", "fetch", "push", "init", "-D", "remove"])
+		{
+			git.Of(command).Should().BeEmpty($"no {command} runs with no trusted repository");
+		}
+
+		// The prune only drops git's records of worktrees whose folder is already gone, so it stays on this path, with
+		// the protections, and a dry run still changes nothing.
+		if (dryRun)
+		{
+			git.Of("prune").Should().BeEmpty("a dry run leaves git's records of the worktrees as they were");
+		}
+		else
+		{
+			(string Line, string? Variables) prune = git.Of("prune").Should().ContainSingle().Subject;
+			prune.Line.Should().Be($"-C|{_clone}|{WorktreeGitTests.Options}-c|core.hooksPath=/dev/null|worktree|prune");
+			prune.Variables.Should().Contain(WorktreeGitTests.Variables);
+		}
+
+		ReadsTheCheckoutProtected(git);
+		_pulls.ReceivedCalls().Should().BeEmpty("no pull request is asked for with no trusted repository");
+		Lines(_output.ToString()).Should().Equal(
+			line, "KEPT local feature/1-done" + Kept, "KEPT local feature/2-other" + Kept);
+		(await Branches()).Should().Equal("feature/1-done", "feature/2-other", "main");
+		Directory.Exists(worktree).Should().BeTrue();
+		(await OriginBranches()).Should().Equal(atOrigin).And.Contain(["feature/1-done", "feature/2-other"]);
+	}
+
+	[Theory]
+	[InlineData("a run that cleans")]
+	[InlineData("a git init that fails")]
+	[InlineData("a listing of the remote that fails")]
+	[InlineData("a GitHub call that fails")]
+	[InlineData("a run cancelled during the push")]
+	public async Task RunAsync_HoweverItEnds_RemovesItsOwnRepository(string ends)
+	{
+		// Arrange
+		string worktree = Path.Combine(_clone, ".worktrees", "1");
+		string head = await Branch("feature/1-done", worktree: "1");
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
+		if (ends == "a GitHub call that fails")
+		{
+			_pulls.ListForBranchAsync("feature/1-done", Arg.Any<CancellationToken>())
+				.Returns(Outcome<IReadOnlyList<BranchPull>>.Fail("GitHub.Failed", "HTTP 502"));
+		}
+
+		using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(
+			TestContext.Current.CancellationToken);
+		string? own = null;
+		UnixFileMode? mode = null;
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Before = async args =>
+			{
+				// The init is the one command every row runs on that repository.
+				if (args.Contains("init"))
+				{
+					own = GitBranchPushTests.FreshFolderOf(args);
+					mode = OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(own);
+				}
+
+				if (ends == "a run cancelled during the push" && args.Contains("push"))
+				{
+					await stop.CancelAsync();
+				}
+			},
+			Answer = args => (ends == "a listing of the remote that fails" && args.Contains("ls-remote"))
+				|| (ends == "a git init that fails" && args.Contains("init"))
+				? new CommandResult(128, string.Empty, "fatal: unable to access the repository\n")
+				: null,
+		};
+		CleanCli sut = new(
+			_clone, git, _pulls, _output, _error, GitBranchPushTests.Repository, [GitBranchPushTests.Repository],
+			_scratch.Path);
+
+		// Act
+		Func<Task<int>> run = () => sut.RunAsync([], stop.Token);
+
+		// Assert
+		switch (ends)
+		{
+			case "a run that cleans":
+				(await run()).Should().Be(0, _error.ToString());
+				(await OriginBranches()).Should().Equal("main");
+				break;
+			case "a git init that fails":
+				(await run()).Should().Be(1);
+				_error.ToString().Should().Be("Clean.GitFailed: fatal: unable to access the repository" + Environment.NewLine);
+				foreach (string command in (string[])["ls-remote", "fetch", "push"])
+				{
+					git.Of(command).Should().BeEmpty($"no {command} runs in a repository git couldn't make");
+				}
+
+				(await Branches()).Should().Equal("feature/1-done", "main");
+				(await OriginBranches()).Should().Equal("feature/1-done", "main");
+				Directory.Exists(worktree).Should().BeTrue();
+				break;
+			case "a listing of the remote that fails":
+				(await run()).Should().Be(1);
+				_error.ToString().Should().Be("Clean.GitFailed: fatal: unable to access the repository" + Environment.NewLine);
+				break;
+			case "a GitHub call that fails":
+				(await run()).Should().Be(1);
+				_error.ToString().Should().Be("Clean.GitHubFailed: HTTP 502" + Environment.NewLine);
+				break;
+			default:
+				await run.Should().ThrowAsync<OperationCanceledException>();
+				git.Of("push").Should().ContainSingle();
+				break;
+		}
+
+		own.Should().NotBeNull("clean.cs makes a repository of its own for the trusted repository's branches");
+		Path.GetDirectoryName(own).Should().Be(_scratch.Path);
+		if (!OperatingSystem.IsWindows())
+		{
+			mode.Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+		}
+
+		Directory.EnumerateFileSystemEntries(_scratch.Path).Should().BeEmpty("the repository is removed however it ends");
+	}
+
+	[Theory]
+	[InlineData("a plain file")]
+	[InlineData("blank")]
+	public async Task RunAsync_TemporaryFolderCantBeMade_IsRefusedAndDeletesNothing(string scratchFolder)
+	{
+		// Arrange
+		const string Start =
+			"Clean.GitFailed: The temporary folder for the trusted repository's branches couldn't be made: ";
+		string worktree = Path.Combine(_clone, ".worktrees", "1");
+		string head = await Branch("feature/1-done", worktree: "1");
+		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
+		// A home that can't be found gives a blank scratch folder, which is never read as the system's temporary one.
+		string scratch = scratchFolder == "blank" ? string.Empty : Path.Combine(_folder.Path, "scratch");
+		if (scratchFolder != "blank")
+		{
+			await File.WriteAllTextAsync(scratch, "no folder", TestContext.Current.CancellationToken);
+		}
+
+		WorktreeGitTests.RecordingGit git = new(_git);
+
+		// Act
+		Func<Task<int>> run = () => CleanWith(
+			git, GitBranchPushTests.Repository, [GitBranchPushTests.Repository], scratch);
+
+		// Assert
+		(await run.Should().NotThrowAsync()).Subject.Should().Be(1);
+		_error.ToString().Should().StartWith(Start);
+		_error.ToString()[Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows");
+		if (scratch.Length > 0)
+		{
+			_error.ToString()[Start.Length..].Should().Contain(scratch, "the error names the folder it couldn't make");
+		}
+
+		foreach (string command in (string[])["init", "ls-remote", "fetch", "push"])
+		{
+			git.Of(command).Should().BeEmpty($"no {command} runs without the folder");
+		}
+
+		(await Branches()).Should().Equal("feature/1-done", "main");
+		(await OriginBranches()).Should().Equal("feature/1-done", "main");
+		Directory.Exists(worktree).Should().BeTrue();
+		_output.ToString().Should().BeEmpty();
+	}
+
+	// The repository gh fills {owner} and {repo} from is the checkout's origin, which sandboxed commands can change: a
+	// trusted repository is asked for by its name, and with none GitHub isn't asked at all.
+	public static TheoryData<string?, string[], string?> AskedFor => new()
+	{
+		{
+			GitBranchPushTests.Repository, [GitBranchPushTests.Repository],
+			"repos/octo/app/pulls?state=all&per_page=100&head=octo:feature%2F1-done"
+		},
+		{ null, [GitBranchPushTests.Repository], null },
+		{ GitBranchPushTests.Repository, ["octo/other"], null },
+	};
+
+	[Theory]
+	[MemberData(nameof(AskedFor))]
+	public async Task PullRequests_TrustedRepository_AreAskedForByItsName(
+		string? repository, string[] trusted, string? endpoint)
+	{
+		// Arrange
+		await Branch("feature/1-done");
+		RecordingGh gh = new(_ => new CommandResult(0, "[]", string.Empty));
+		CleanCli sut = new(
+			_clone, _git, CleanCli.PullRequests(gh, repository, trusted), _output, _error, repository, trusted,
+			_scratch.Path);
+
+		// Act
+		int exitCode = await sut.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		gh.Calls.Select(call => call.Line).Should().Equal(endpoint is null ? [] : ["api|" + endpoint]);
+	}
+
+	// The calls of both adapters over the runner job.cs and clean.cs share, each as the arguments gh gets, joined
+	// with "|". The trusted list spells the repository in another letter case.
+	public static TheoryData<string, string[]> GhCallsMade => new()
+	{
+		{
+			"a comment",
+			["api|-X|POST|repos/octo/app/issues/42/comments|-f|body=See {owner}/{repo}"]
+		},
+		{
+			"a draft pull request",
+			[
+				"api|-i|-X|POST|repos/octo/app/pulls|-f|title=Title {owner}/{repo}|-f|head=feature/1-done|-f|base=main|-F|"
+				+ "draft=true|-f|body=Body {owner}/{repo}",
+			]
+		},
+		{
+			"the pull requests of a branch",
+			["api|repos/octo/app/pulls?state=all&per_page=100&head=octo:feature%2F1-done"]
+		},
+		{ "marked ready", ["pr|ready|7|--repo|octo/app"] },
+		{
+			"marked ready, when gh pr ready fails",
+			["pr|ready|7|--repo|octo/app", "api|-X|POST|repos/octo/app/pulls/7/ccr/ready_for_review"]
+		},
+		{
+			"squash-merged",
+			["api|-X|PUT|repos/octo/app/pulls/7/merge|-f|merge_method=squash|-f|sha=0123abc"]
+		},
+		{ "the overload with variables", ["api|repos/octo/app/pulls?head=octo:{branch}"] },
+	};
+
+	// gh fills {owner} and {repo} from the checkout's origin, in the endpoint only: the runner fills the same places
+	// with the trusted repository first, and leaves a title, a body or a comment that holds them as it was written.
+	[Theory]
+	[MemberData(nameof(GhCallsMade))]
+	public async Task Gh_CallsOfTheAdapters_NameTheTrustedRepositoryOnlyInTheEndpoint(string call, string[] calls)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(call);
+		RecordingGh gh = new(args => new CommandResult(
+			call.EndsWith("fails", StringComparison.Ordinal) && args[0] == "pr" ? 1 : 0, "[]", string.Empty));
+		ICommandRunner sut = CleanCli.Gh(gh, "octo/app", ["Octo/App"]);
+		GhPullRequests pulls = new(sut);
+		Dictionary<string, string> variables = new() { ["GH_HOST"] = "github.com" };
+		CancellationToken token = TestContext.Current.CancellationToken;
+
+		// Act
+		switch (call)
+		{
+			case "a comment":
+				await new GhIssueTracker(sut).CommentAsync(42, "See {owner}/{repo}", token);
+				break;
+			case "a draft pull request":
+				await pulls.CreateDraftAsync("feature/1-done", "Title {owner}/{repo}", "Body {owner}/{repo}", token);
+				break;
+			case "the pull requests of a branch":
+				await pulls.ListForBranchAsync("feature/1-done", token);
+				break;
+			case "squash-merged":
+				await pulls.SquashMergeAsync(7, "0123abc", token);
+				break;
+			case "the overload with variables":
+				await sut.RunAsync(["api", "repos/{owner}/{repo}/pulls?head={owner}:{branch}"], variables, token);
+				break;
+			default:
+				await pulls.MarkReadyAsync(7, token);
+				break;
+		}
+
+		// Assert
+		gh.Calls.Select(made => made.Line).Should().Equal(calls);
+		if (call == "the overload with variables")
+		{
+			gh.Calls.Should().ContainSingle().Which.Variables.Should().BeSameAs(variables);
+		}
+		else
+		{
+			gh.Calls.Should().OnlyContain(made => made.Variables == null);
+		}
+	}
+
+	private const string NoRepository =
+		"factory/config.json names no repository on GitHub, so GitHub isn't asked. Add \"repository\": "
+		+ "\"<owner>/<name>\" to it.";
+
+	private const string NotListed =
+		"factory/config.json names octo/app, which WORKSHOP_TRUSTED_REPOSITORIES doesn't list, so GitHub isn't asked. "
+		+ "If that's this repository, add it to WORKSHOP_TRUSTED_REPOSITORIES in your shell.";
+
+	// Each call with no trusted repository, and the error that refuses it.
+	public static TheoryData<string, string, string> GhCallsRefused => new()
+	{
+		{ "the runner", "no repository", NoRepository },
+		{ "the runner, with variables", "no repository", NoRepository },
+		{ "the runner", "one the list leaves out", NotListed },
+		{ "the runner, with variables", "one the list leaves out", NotListed },
+		{ "the runner", "a name that is no owner/name", NoRepository },
+		{ "the runner, with variables", "a name that is no owner/name", NoRepository },
+		{ "a comment", "no repository", NoRepository },
+		{ "marked ready", "no repository", NoRepository },
+		{ "a label removed", "no repository", NoRepository },
+		{ "a comment", "one the list leaves out", NotListed },
+		{ "marked ready", "one the list leaves out", NotListed },
+		{ "a label removed", "one the list leaves out", NotListed },
+	};
+
+	// With no trusted repository, plain gh would ask the repository the checkout's origin names, which sandboxed
+	// commands can change, as they can factory/config.json: the runner refuses the call itself and gh never runs.
+	[Theory]
+	[MemberData(nameof(GhCallsRefused))]
+	public async Task Gh_NoTrustedRepository_RefusesEveryCallWithoutRunningGh(
+		string call, string repository, string error)
+	{
+		// Arrange: a gh that would answer every call, a 404 included, if it were asked
+		RecordingGh gh = new(_ => new CommandResult(0, "[]", string.Empty));
+		ICommandRunner sut = repository switch
+		{
+			"no repository" => CleanCli.Gh(gh, null, ["octo/app"]),
+			"one the list leaves out" => CleanCli.Gh(gh, "octo/app", ["octo/other"]),
+			_ => CleanCli.Gh(gh, "octo", ["octo"]),
+		};
+		string[] asked = ["api", "repos/{owner}/{repo}/pulls"];
+		Dictionary<string, string> variables = new() { ["GH_HOST"] = "github.com" };
+		CancellationToken token = TestContext.Current.CancellationToken;
+		CommandResult? answer = null;
+		Outcome<bool>? outcome = null;
+
+		// Act
+		switch (call)
+		{
+			case "the runner":
+				answer = await sut.RunAsync(asked, token);
+				break;
+			case "the runner, with variables":
+				answer = await sut.RunAsync(asked, variables, token);
+				break;
+			case "a comment":
+				outcome = await new GhIssueTracker(sut).CommentAsync(42, "See {owner}/{repo}", token);
+				break;
+			case "marked ready":
+				outcome = await new GhPullRequests(sut).MarkReadyAsync(7, token);
+				break;
+			default:
+				// The adapter takes GitHub's 404 as done, which the refusal must never read as.
+				outcome = await new GhIssueTracker(sut).RemoveLabelAsync(42, "workshop", token);
+				break;
+		}
+
+		// Assert
+		gh.Calls.Should().BeEmpty("gh would fill the repository from the checkout's origin");
+		if (answer is not null)
+		{
+			answer.Should().Be(new CommandResult(1, string.Empty, error + "\n"));
+		}
+		else
+		{
+			outcome.Should().BeEquivalentTo(new { ErrorCode = "GitHub.Failed", Message = error });
+			outcome!.Value.Should().BeFalse();
+		}
+	}
+
+	// job.cs builds its adapters before it knows the command, so the runner refuses each call and never the script:
+	// a stop and a list call no GitHub and still work, and a queue is refused as a failed call is.
+	[Theory]
+	[InlineData("stop")]
+	[InlineData("list")]
+	[InlineData("queue")]
+	public async Task Gh_NoTrustedRepository_StopsOnlyTheJobCommandsThatCallGitHub(string command)
+	{
+		// Arrange
+		const int Issue = 42;
+		RecordingGh gh = new(_ => new CommandResult(0, "[]", string.Empty));
+		JobFolders folders = new(_folder.Path);
+		folders.For(Issue).WriteJob(Job.Start(Issue, "Pin the CI image"));
+		WorkshopConfig config = new(
+			1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"),
+			[], [],
+			new ReviewRouting(
+				new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
+			new BrowserSettings(5100, 10, ["blue", "rose"]));
+		Func<JobCli> build = () =>
+		{
+			ICommandRunner github = CleanCli.Gh(gh, null, ["octo/app"]);
+			Pipeline pipeline = new(
+				folders, config, new GhIssueTracker(github), new GhPullRequests(github), new FixedTime(FixedTime.Noon));
+			return new JobCli(pipeline, _output, _error);
+		};
+		string[] args = command == "stop" ? ["stop", "42", "--note", "Wait for the release"] : [command];
+
+		// Act
+		JobCli sut = build.Should().NotThrow("a repository that isn't trusted stops no command by itself").Subject;
+		Func<Task<int>> run = () => sut.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		int exitCode = (await run.Should().NotThrowAsync()).Subject;
+		gh.Calls.Should().BeEmpty();
+		switch (command)
+		{
+			case "stop":
+				exitCode.Should().Be(0, _error.ToString());
+				_output.ToString().Should().Be("STOPPED 42 at Intake" + Environment.NewLine);
+				_error.ToString().Should().BeEmpty();
+				folders.For(Issue).ReadJob().Value!.IsStopped.Should().BeTrue();
+				break;
+			case "list":
+				exitCode.Should().Be(0, _error.ToString());
+				_output.ToString().Should().Be("42\tIntake\t0\tWorkshop\tPin the CI image" + Environment.NewLine);
+				break;
+			default:
+				exitCode.Should().Be(1);
+				_error.ToString().Should().Be("GitHub.Failed: " + NoRepository + Environment.NewLine);
+				_output.ToString().Should().BeEmpty();
+				break;
+		}
+	}
+
+	// A gh that records each call, its arguments joined with "|" and the variables it was given, and answers it.
+	private sealed class RecordingGh(Func<IReadOnlyList<string>, CommandResult> answer) : ICommandRunner
+	{
+		public List<(string Line, IReadOnlyDictionary<string, string>? Variables)> Calls { get; } = [];
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			Calls.Add((string.Join('|', args), null));
+			return Task.FromResult(answer(args));
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			Calls.Add((string.Join('|', args), environment));
+			return Task.FromResult(answer(args));
+		}
+	}
+
+	// The two reads every run starts with, of the checkout's branches and of its worktrees: each runs once, in the
+	// checkout, with the options and the variables of every other read there. Real git answers a plain one the same,
+	// so only the command shows it.
+	private void ReadsTheCheckoutProtected(WorktreeGitTests.RecordingGit git)
+	{
+		string[] reads =
+		[
+			"for-each-ref|--format=%(refname:lstrip=2) %(objectname)|refs/heads", "worktree|list|--porcelain",
+		];
+		foreach (string read in reads)
+		{
+			(string Line, string? Variables) call = git.Calls
+				.Where(made => made.Line.EndsWith("|" + read, StringComparison.Ordinal)).Should().ContainSingle(read).Subject;
+			call.Line.Should().Be($"-C|{_clone}|{WorktreeGitTests.Options}{read}");
+			call.Variables.Should().Be(WorktreeGitTests.Variables, read);
+		}
+	}
+
+	// A run for the trusted repository, with clean.cs's own repository made in the test's scratch folder.
+	private Task<int> CleanWith(ICommandRunner git, params string[] args)
+	{
+		return new CleanCli(
+				_clone, git, _pulls, _output, _error, GitBranchPushTests.Repository, [GitBranchPushTests.Repository],
+				_scratch.Path)
+			.RunAsync(args, TestContext.Current.CancellationToken);
+	}
+
+	// A run for another repository, trusted list or scratch folder.
+	private Task<int> CleanWith(ICommandRunner git, string? repository, string[] trusted, string scratchFolder)
+	{
+		return new CleanCli(_clone, git, _pulls, _output, _error, repository, trusted, scratchFolder)
+			.RunAsync([], TestContext.Current.CancellationToken);
+	}
+
+	// Another clone of the trusted repository, as the machine a pull request's head was pushed from.
+	private async Task<string> OtherCloneAsync()
+	{
+		string other = Path.Combine(_folder.Path, "other-clone");
+		await GitIn(_folder.Path, "clone", _origin, other);
+		await GitIn(other, "config", "user.email", "tests@example.invalid");
+		await GitIn(other, "config", "user.name", "Tests");
+		await GitIn(other, "config", "commit.gpgsign", "false");
+		return other;
+	}
+
+	// Runs something when clean.cs asks GitHub for a branch's pull requests, which is after the trusted repository's
+	// branches are listed and before it reads or removes anything in the checkout.
 	private void WhenAskedFor(string branch, Func<Task> run)
 	{
 		_pulls.ListForBranchAsync(branch, Arg.Any<CancellationToken>())
@@ -518,7 +1472,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 
 	private Task<int> Clean(params string[] args)
 	{
-		return new CleanCli(_clone, _git, _pulls, _output, _error).RunAsync(args, TestContext.Current.CancellationToken);
+		return CleanWith(_git, args);
 	}
 
 	// A pushed branch one commit ahead of main, optionally checked out in .worktrees/<worktree>.

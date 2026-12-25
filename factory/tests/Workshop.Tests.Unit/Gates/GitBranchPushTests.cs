@@ -327,7 +327,8 @@ public sealed class GitBranchPushTests : IDisposable
 		}
 	}
 
-	// The system's temporary folder is shared, so the fresh repository's folder is one only its user can open. With
+	// Other users of the machine can read the folder the fresh repository is made in, so its own folder is one only
+	// its user can open. With
 	// core.sharedRepository in the person's config, git init gives a repository's folder to its group or to everyone.
 	[Fact]
 	[UnsupportedOSPlatform("windows")]
@@ -601,22 +602,71 @@ public sealed class GitBranchPushTests : IDisposable
 			.And.NotContain(arg => arg.Contains("Octo/App", StringComparison.Ordinal));
 	}
 
+	// The push removes its folder through the one shared removal, which off Windows changes no file's mode: a removal
+	// of the push's own that cleared read-only first would make the file writable, here as behind a link.
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task PushAsync_ReadOnlyFileThatCantBeDeleted_KeepsItsMode()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		ICommandRunner git = AnsweringGit();
+		string? locked = null;
+		Answer(git, "push", args =>
+		{
+			// A file can't be deleted from a folder its user may not write.
+			locked = Path.Combine(FreshFolderOf(args), "kept");
+			Directory.CreateDirectory(locked);
+			string file = Path.Combine(locked, "file");
+			File.WriteAllText(file, "kept");
+			File.SetUnixFileMode(file, UnixFileMode.UserRead);
+			File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+			return s_done;
+		});
+
+		try
+		{
+			// Act
+			Outcome<bool> outcome = await Sut(git).PushAsync(
+				_folder.Path, Commit, Branch, Go, TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.Should().BeEquivalentTo(new { Value = true, ErrorCode = (string?)null });
+			locked.Should().NotBeNull();
+			string file = Path.Combine(locked!, "file");
+			File.Exists(file).Should().BeTrue("the delete fails in a folder its user may not write");
+			File.GetUnixFileMode(file).Should().Be(UnixFileMode.UserRead);
+			File.GetUnixFileMode(locked!).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserExecute);
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (locked is not null)
+			{
+				File.SetUnixFileMode(locked, UserOnly);
+			}
+		}
+	}
+
 	// The substituted git answers every command with exit code 0, so an ignored failure would go on to the push.
 	[Theory]
 	[InlineData("a plain file")]
 	[InlineData("a folder its user may not write")]
+	[InlineData("blank")]
 	public async Task PushAsync_TemporaryFolderCantBeMade_FailsWithTheErrorAndPushesNothing(string scratchFolder)
 	{
 		// Arrange
 		const string Start = "The temporary folder for the push couldn't be made: ";
 		bool readOnly = scratchFolder == "a folder its user may not write";
+		bool blank = scratchFolder == "blank";
 		Assert.SkipWhen(readOnly && OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
-		string scratch = Path.Combine(_outside.Path, "scratch");
-		if (!readOnly)
+		// A blank one is what a home that can't be found gives: no folder is made anywhere for it.
+		string scratch = blank ? string.Empty : Path.Combine(_outside.Path, "scratch");
+		if (!blank && !readOnly)
 		{
 			await File.WriteAllTextAsync(scratch, "no folder", TestContext.Current.CancellationToken);
 		}
-		else if (!OperatingSystem.IsWindows())
+		else if (!blank && !OperatingSystem.IsWindows())
 		{
 			Directory.CreateDirectory(scratch, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 		}
@@ -633,8 +683,13 @@ public sealed class GitBranchPushTests : IDisposable
 			// Assert
 			outcome.ErrorCode.Should().Be("Gate.GitFailed");
 			outcome.Message.Should().StartWith(Start);
-			outcome.Message![Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows")
-				.And.Contain(scratch, "both errors name the folder that couldn't be made, in the scratch folder");
+			outcome.Message![Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows");
+			if (!blank)
+			{
+				outcome.Message![Start.Length..].Should()
+					.Contain(scratch, "both errors name the folder that couldn't be made, in the scratch folder");
+			}
+
 			git.ReceivedCalls().Should().BeEmpty();
 		}
 		finally
@@ -826,7 +881,7 @@ public sealed class GitBranchPushTests : IDisposable
 	}
 
 	// A loopback HTTP server that answers every request with 401 and a Basic challenge, as one that asks for a login.
-	private sealed class AsksForALogin : IAsyncDisposable
+	internal sealed class AsksForALogin : IAsyncDisposable
 	{
 		private const string Challenge =
 			"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"login\"\r\nContent-Length: 0\r\n"

@@ -19,7 +19,9 @@ C# file-based apps, so they need the .NET SDK whatever else the repository build
   all your checkouts, set `WORKSHOP_TRUSTED_BUILD_FILES` to its full path (several are separated as in `PATH`).
 - `WORKSHOP_TRUSTED_REPOSITORIES` in your shell's profile, listing the target's GitHub owner/name with any other
   repository you run the Workshop in, separated by spaces, such as `export WORKSHOP_TRUSTED_REPOSITORIES="you/App
-  you/Other"`. The gate refuses every job in a repository it doesn't list, and `doctor.cs` says so.
+  you/Other"`. In a repository it doesn't list, the gate refuses every job, `job.cs` refuses every call to GitHub
+  (its commands that make none, such as `stop` and `list`, still work) and `clean.cs` keeps every branch and
+  worktree; `doctor.cs` says so.
 - A clone of this repository at v0.2.25 or later, the first Release that knows `--version`:
   `gh repo clone mpaulosky/workshop ~/github/workshop`, or `git -C ~/github/workshop pull` in an older one. `--version`
   (below) then runs any later tag from it without moving its checkout.
