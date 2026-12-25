@@ -670,10 +670,11 @@ ignores `.worktrees/`. The Gate then fails the read, and `clean.cs` keeps such a
 right before `git worktree remove`, does it list the filters and the hooks it turns off, so one written while that
 status ran is off too; a status lists its filters again the same way right before its own `git status` and right
 before `hash-object`, the commands of it that would run one, in a populated submodule's status as well. The
-removal then carries the shared overrides and `status.showUntrackedFiles=normal` for git's own check. Between that second status and the removal one gap remains: a file hidden in that moment by
-`info/exclude`, by an uncommitted `.gitignore` or by an index mark, which git's own check doesn't see. A filter or a
-hook written after the last listing and before the command it guards (right before `git status`, `hash-object` or
-`git worktree remove`) isn't turned off either: no listing can close that moment.
+removal then carries the shared overrides and `status.showUntrackedFiles=normal` for git's own check. Between that
+second status and the removal one gap remains: a file hidden in that moment by `info/exclude`, by an uncommitted
+`.gitignore` or by an index mark, which git's own check doesn't see. A filter or a hook written after the last
+listing and before the command it guards (right before `git status`, `hash-object` or `git worktree remove`) isn't
+turned off either: no listing can close that moment.
 The baseline counts in a folder made in the same cache folder (`gate.cs` passes it; without one the count is refused
 with `Gate.GitFailed`, never falling back to `$TMPDIR`) and removed as the repositories are. Its `git worktree add`
 runs in the checkout too, so it goes through `WorktreeGit`: no filter and no hook that config names runs, a blob the
