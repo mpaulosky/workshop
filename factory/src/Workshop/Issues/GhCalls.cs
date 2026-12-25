@@ -62,6 +62,31 @@ internal static class GhCalls
 		ICommandRunner gh, IReadOnlyList<string> args, JsonTypeInfo<T> type, CancellationToken cancellationToken)
 		where T : class
 	{
+		return await ParseAsync(
+			gh,
+			args,
+			output => JsonSerializer.Deserialize(output, type) is T value
+				? Outcome<T>.Ok(value)
+				: Outcome<T>.Fail("GitHub.BadResponse", "GitHub answered with null."),
+			cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	///   Runs a call and hands its output to the caller's own reading of it, for an answer read without a JSON type.
+	/// </summary>
+	/// <typeparam name="T">The value's type.</typeparam>
+	/// <param name="gh">Runs <c>gh</c>.</param>
+	/// <param name="args">The arguments.</param>
+	/// <param name="read">
+	///   Reads the output of a call that exited with 0. A <see cref="JsonException" /> it throws is
+	///   <c>GitHub.BadResponse</c> with the exception's message.
+	/// </param>
+	/// <param name="cancellationToken">Cancels the call.</param>
+	/// <returns>What <paramref name="read" /> gave, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	public static async Task<Outcome<T>> ParseAsync<T>(
+		ICommandRunner gh, IReadOnlyList<string> args, Func<string, Outcome<T>> read,
+		CancellationToken cancellationToken)
+	{
 		CommandResult result = await gh.RunAsync(args, cancellationToken).ConfigureAwait(false);
 		if (result.ExitCode != 0)
 		{
@@ -70,9 +95,7 @@ internal static class GhCalls
 
 		try
 		{
-			return JsonSerializer.Deserialize(result.Output, type) is T value
-				? Outcome<T>.Ok(value)
-				: Outcome<T>.Fail("GitHub.BadResponse", "GitHub answered with null.");
+			return read(result.Output);
 		}
 		catch (JsonException exception)
 		{

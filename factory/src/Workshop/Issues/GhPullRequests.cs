@@ -227,32 +227,27 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	}
 
 	// How many check suites the commit has: the total_count of its check suites, whatever part of them the answer
-	// lists. The call has no field, since only that number is read.
+	// lists. The call has no field, since only that number is read. GhCalls.ParseAsync runs it, and turns a failed
+	// call and an answer that isn't JSON into their errors.
 	private async Task<Outcome<int>> CountCheckSuitesAsync(string sha, CancellationToken cancellationToken)
 	{
-		CommandResult result = await gh.RunAsync(
+		return await GhCalls.ParseAsync(
+			gh,
 			["api", "-X", "GET", $"repos/{{owner}}/{{repo}}/commits/{Uri.EscapeDataString(sha)}/check-suites"],
+			output => ReadTotalCount(output, sha),
 			cancellationToken).ConfigureAwait(false);
-		if (result.ExitCode != 0)
-		{
-			return GhCalls.Failed<int>(result);
-		}
+	}
 
-		try
-		{
-			using JsonDocument answer = JsonDocument.Parse(result.Output);
-			return answer.RootElement.ValueKind == JsonValueKind.Object
-				&& answer.RootElement.TryGetProperty("total_count", out JsonElement count)
-				&& count.ValueKind == JsonValueKind.Number
-				&& count.TryGetInt32(out int suites)
-				? Outcome<int>.Ok(suites)
-				: Outcome<int>.Fail(
-					"GitHub.BadResponse", $"GitHub answered without the number of check suites on {sha}.");
-		}
-		catch (JsonException exception)
-		{
-			return Outcome<int>.Fail("GitHub.BadResponse", exception.Message);
-		}
+	private static Outcome<int> ReadTotalCount(string output, string sha)
+	{
+		using JsonDocument answer = JsonDocument.Parse(output);
+		return answer.RootElement.ValueKind == JsonValueKind.Object
+			&& answer.RootElement.TryGetProperty("total_count", out JsonElement count)
+			&& count.ValueKind == JsonValueKind.Number
+			&& count.TryGetInt32(out int suites)
+			? Outcome<int>.Ok(suites)
+			: Outcome<int>.Fail(
+				"GitHub.BadResponse", $"GitHub answered without the number of check suites on {sha}.");
 	}
 
 	private static string? SourceOf(GitHubCheckRun run, Dictionary<long, string> workflows)
