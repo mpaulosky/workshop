@@ -409,7 +409,8 @@ public sealed class LiveApproveProbeTests : IDisposable
 		RecordingGh gh = new(new CommandResult(
 			0,
 			"""
-			{ "check_runs": [ { "id": 11, "name": "Checks", "status": "completed", "conclusion": "success",
+			{ "total_count": 1,
+			  "check_runs": [ { "id": 11, "name": "Checks", "status": "completed", "conclusion": "success",
 			  "app": { "id": 15368 }, "check_suite": { "id": 501 } } ] }
 			""",
 			string.Empty));

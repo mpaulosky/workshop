@@ -298,8 +298,11 @@ public sealed partial class ScriptWiringTests
 		"A list of more than one page is read again until two reads in a row hold the same items, and one that still "
 		+ "changes after 5 reads fails with `GitHub.ListChanged`, naming the list.")]
 	[InlineData(
-		"Check runs from 1000 check suites or more, the most GitHub gives runs for, fail with "
+		"Check runs on a commit with 1000 check suites or more, the most GitHub gives runs for, fail with "
 		+ "`GitHub.TooManyCheckSuites`.")]
+	[InlineData(
+		"The suites are the commit's own, asked for once after its check runs are read, as the `total_count` of "
+		+ "`commits/<sha>/check-suites`, and a count GitHub doesn't give fails the list.")]
 	public void FactoryNotes_ListsNotReadWhole_NameTheirCodes(string sentence)
 	{
 		// Arrange

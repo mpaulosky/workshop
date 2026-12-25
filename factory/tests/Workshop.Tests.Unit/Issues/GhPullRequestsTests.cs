@@ -36,6 +36,12 @@ public sealed class GhPullRequestsTests
 		"api", "-X", "GET", "repos/{owner}/{repo}/actions/runs", "-f", "head_sha=abc123", "-f", "per_page=100",
 	];
 
+	// The call for the commit's own number of check suites, which follows its check runs: no field, so no per_page.
+	private static readonly string[] CountArgs =
+	[
+		"api", "-X", "GET", "repos/{owner}/{repo}/commits/abc123/check-suites",
+	];
+
 	private static readonly string[] BranchHeadArgs =
 	[
 		"api", "-X", "GET", "repos/{owner}/{repo}/git/ref/heads/fix/42-a%23b",
@@ -73,8 +79,9 @@ public sealed class GhPullRequestsTests
 	private const string Workflow = "app 15368, workflow .github/workflows/ci.yml on pull_request";
 
 	// The calls for a list of two pages, written out: page 1 is the call as it always was, and page 2 adds only its
-	// page. A list of more than one page is read twice, so both calls come again in the same order. The workflow runs
-	// are asked for after the check runs whose repeated name makes them needed, and those are one page, read once.
+	// page. A list of more than one page is read twice, so both calls come again in the same order. The count of the
+	// commit's check suites follows the check runs' last read, once. The workflow runs are asked for after the check
+	// runs whose repeated name makes them needed, which are one page, read once, and after that count.
 	private static readonly Dictionary<string, string[]> s_twoPageCalls = new(StringComparer.Ordinal)
 	{
 		["open"] =
@@ -108,10 +115,12 @@ public sealed class GhPullRequestsTests
 			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100|-f|page=2",
 			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100",
 			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100|-f|page=2",
+			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-suites",
 		],
 		["workflow runs"] =
 		[
 			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100",
+			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-suites",
 			"api|-X|GET|repos/{owner}/{repo}/actions/runs|-f|head_sha=abc123|-f|per_page=100",
 			"api|-X|GET|repos/{owner}/{repo}/actions/runs|-f|head_sha=abc123|-f|per_page=100|-f|page=2",
 			"api|-X|GET|repos/{owner}/{repo}/actions/runs|-f|head_sha=abc123|-f|per_page=100",
@@ -133,6 +142,9 @@ public sealed class GhPullRequestsTests
 	{
 		_sut = new GhPullRequests(_gh);
 		_lists = new GhPullRequests(_paged);
+
+		// The commit has one check suite, where a test doesn't say otherwise.
+		Count(1);
 	}
 
 	// The five lists GhPullRequests reads page by page.
@@ -218,6 +230,20 @@ public sealed class GhPullRequestsTests
 		{ "workflow runs", "{} second" },
 	};
 
+	// The count's answers that hold no usable number of check suites, each with exit code 0.
+	public static TheoryData<string> AnswersWithoutTheCount =>
+	[
+		"{}",
+		"""{ "check_suites": [] }""",
+		"""{ "total_count": null }""",
+		"""{ "total_count": "999" }""",
+		"""{ "total_count": 1.5 }""",
+		"[]",
+		"null",
+		"<html>",
+		string.Empty,
+	];
+
 	[Theory]
 	[MemberData(nameof(PagedLists))]
 	public async Task Lists_ItemOnTheSecondPage_ReturnIt(string list)
@@ -254,7 +280,7 @@ public sealed class GhPullRequestsTests
 		// Assert
 		listed.ErrorCode.Should().BeNull(listed.Message);
 		listed.Items.Should().Equal(Expected(list, Enumerable.Range(1, count)));
-		_paged.Calls.Should().Equal(count == 100 ? Reads(list, 2, 2) : Reads(list, 1));
+		_paged.Calls.Should().Equal(count == 100 ? Done(list, 2, 2) : Done(list, 1));
 	}
 
 	[Theory]
@@ -391,9 +417,9 @@ public sealed class GhPullRequestsTests
 			}
 		}
 
-		// For the check runs these are the two pages alone: the repeated run is no repeated name, so no workflow
-		// runs are asked for.
-		_paged.Calls.Should().Equal(Reads(list, 2, 2));
+		// For the check runs these are the two pages and the count alone: the repeated run is no repeated name, so no
+		// workflow runs are asked for.
+		_paged.Calls.Should().Equal(Done(list, 2, 2));
 	}
 
 	// A failed run and a passed one that GitHub gave no id aren't known to be the same run: dropping one as a repeat
@@ -448,7 +474,7 @@ public sealed class GhPullRequestsTests
 		outcome.Value[100].Should().Be(new CheckRun(
 			"Checks", "completed", "success", 101, "app 15368, workflow .github/workflows/other.yml on workflow_dispatch",
 			602));
-		_paged.Calls.Should().Equal([.. Reads("check runs", 2, 2), Line("workflow runs", 1)]);
+		_paged.Calls.Should().Equal([.. Done("check runs", 2, 2), Line("workflow runs", 1)]);
 	}
 
 	[Theory]
@@ -467,7 +493,7 @@ public sealed class GhPullRequestsTests
 		// Assert
 		listed.ErrorCode.Should().BeNull(listed.Message);
 		listed.Items.Should().Equal(Expected(list, Enumerable.Range(1, 5000)));
-		_paged.Calls.Should().Equal(Reads(list, 51, 51));
+		_paged.Calls.Should().Equal(Done(list, 51, 51));
 	}
 
 	[Theory]
@@ -539,7 +565,7 @@ public sealed class GhPullRequestsTests
 		// Assert: only the third read agrees with the one before it
 		listed.ErrorCode.Should().BeNull(listed.Message);
 		listed.Items.Should().Equal(Expected(list, [.. Enumerable.Range(2, 100), .. pageTwo]));
-		_paged.Calls.Should().Equal(Reads(list, 2, 2, 2));
+		_paged.Calls.Should().Equal(Done(list, 2, 2, 2));
 	}
 
 	[Fact]
@@ -628,7 +654,7 @@ public sealed class GhPullRequestsTests
 				new CheckRun("Check 1", "completed", "failure", 1, "app 15368, suite 500", 500));
 		}
 
-		_paged.Calls.Should().Equal(Reads(list, 2, 2));
+		_paged.Calls.Should().Equal(Done(list, 2, 2));
 	}
 
 	[Theory]
@@ -639,7 +665,7 @@ public sealed class GhPullRequestsTests
 	{
 		// Arrange: the first read differs from the second, and the third holds what the second does
 		string[] expected;
-		string[] calls = Reads(list, 2, 2, 2);
+		string[] calls = Done(list, 2, 2, 2);
 		switch (list)
 		{
 			case "merged":
@@ -686,58 +712,114 @@ public sealed class GhPullRequestsTests
 		_paged.Calls.Should().Equal(calls);
 	}
 
-	// GitHub gives check runs from only the 1000 newest check suites of a commit, so runs that reach that many
-	// suites may lack the runs of older ones.
+	// GitHub gives check runs from only the 1000 newest check suites of a commit, so the runs of a commit that has
+	// that many may lack those of older suites. The number is the commit's own, which GitHub is asked for: a suite
+	// without a run shows in no run that was read.
 	[Theory]
-	[InlineData(1000)]
-	[InlineData(1001)]
-	public async Task ListCheckRunsAsync_RunsFromAThousandSuites_FailsWithTooManyCheckSuites(int count)
+	[InlineData(1000, true, "abc123", "abc123")]
+	[InlineData(1001, true, "abc123", "abc123")]
+	[InlineData(1000, false, "abc123", "abc123")]
+	[InlineData(1000, true, "abc#123", "abc%23123")]
+	public async Task ListCheckRunsAsync_CommitWithAThousandSuites_FailsWithTooManyCheckSuites(
+		int suites, bool runs, string sha, string escaped)
 	{
-		// Arrange: each run is in a suite of its own, and the first two share their name, which would make the
-		// workflow runs be asked for, and those would answer
-		SuitePages(Enumerable.Range(1, count).Select(id => CheckRunJson(id, id <= 2 ? "Checks" : $"Check {id}", id)));
-		PageOf("workflow runs", 1, []);
+		// Arrange: the runs are all in one suite, and two share their name, which would make the workflow runs be
+		// asked for, and those would answer. The count's answer lists one suite, whatever its total_count.
+		string checks = $"api|-X|GET|repos/{{owner}}/{{repo}}/commits/{escaped}/check-runs|-f|per_page=100";
+		string count = $"api|-X|GET|repos/{{owner}}/{{repo}}/commits/{escaped}/check-suites";
+		_paged.Answer(checks.Split('|'), Body("check runs", runs ? SharedNameRuns() : []));
+		_paged.Answer(count.Split('|'), new CommandResult(
+			0, $$"""{ "total_count": {{suites}}, "check_suites": [ { "id": 500 } ] }""", string.Empty));
+		_paged.Answer(
+			["api", "-X", "GET", "repos/{owner}/{repo}/actions/runs", "-f", $"head_sha={sha}", "-f", "per_page=100"],
+			Body("workflow runs", []));
 
 		// Act
-		Listed listed = await ReadAsync("check runs");
+		Outcome<IReadOnlyList<CheckRun>> outcome =
+			await _lists.ListCheckRunsAsync(sha, TestContext.Current.CancellationToken);
 
 		// Assert
-		listed.Should().BeEquivalentTo(new
+		outcome.Should().BeEquivalentTo(new
 		{
 			ErrorCode = "GitHub.TooManyCheckSuites",
-			Message = "GitHub gives check runs from only the 1000 newest check suites, and the check runs on abc123 "
-				+ "reach that many, so the list can't be read whole.",
+			Message = $"GitHub gives check runs from only the 1000 newest check suites, and {sha} has that many or more, "
+				+ "so the list of its check runs can't be read whole.",
 		});
-		listed.Items.Should().BeNull("check runs that may be cut off have no value");
-		_paged.Calls.Should().Equal(Reads("check runs", 11, 11));
+		outcome.Value.Should().BeNull("check runs that may be cut off have no value");
+		_paged.Calls.Should().Equal(checks, count);
 	}
 
 	[Theory]
-	[InlineData("two runs share a suite")]
+	[InlineData("two runs in one suite")]
+	[InlineData("a suite for each run")]
 	[InlineData("one run has no suite")]
-	public async Task ListCheckRunsAsync_RunsFromFewerThanAThousandSuites_AreAccepted(string last)
+	public async Task ListCheckRunsAsync_CommitWithFewerThanAThousandSuites_ReturnsTheRuns(string runs)
 	{
-		// Arrange: 999 runs in a suite each, and one more that adds no suite
+		// Arrange: the commit has 999 check suites, whatever suites its runs name
 		const string NoSuite =
 			"""
 			{ "id": 1000, "name": "Check 1000", "status": "completed", "conclusion": "success", "app": { "id": 15368 } }
 			""";
-		SuitePages(
-		[
-			.. Enumerable.Range(1, 999).Select(id => CheckRunJson(id, $"Check {id}", id)),
-			last == "one run has no suite" ? NoSuite : CheckRunJson(1000, "Check 1000", 999),
-		]);
+		int[] ids = [.. Enumerable.Range(1, runs == "two runs in one suite" ? 2 : 1000)];
+		Count(999);
+		SuitePages(runs switch
+		{
+			"two runs in one suite" => ids.Select(id => Item("check runs", id)),
+			"a suite for each run" => ids.Select(id => CheckRunJson(id, $"Check {id}", id)),
+			_ => [.. ids.Take(999).Select(id => CheckRunJson(id, $"Check {id}", id)), NoSuite],
+		});
 
 		// Act
 		Listed listed = await ReadAsync("check runs");
 
 		// Assert
 		listed.ErrorCode.Should().BeNull(listed.Message);
-		listed.Items.Should().Equal(Expected("check runs", Enumerable.Range(1, 1000)));
-		listed.Whole![^1].Should().Be(last == "one run has no suite"
-			? new CheckRun("Check 1000", "completed", "success", 1000, null, 0)
-			: new CheckRun("Check 1000", "completed", "success", 1000, "app 15368, suite 999", 999));
-		_paged.Calls.Should().Equal(Reads("check runs", 11, 11));
+		listed.Items.Should().Equal(Expected("check runs", ids));
+		listed.Whole![^1].Should().Be(runs switch
+		{
+			"two runs in one suite" => new CheckRun("Check 2", "completed", "success", 2, "app 15368, suite 500", 500),
+			"a suite for each run" =>
+				new CheckRun("Check 1000", "completed", "success", 1000, "app 15368, suite 1000", 1000),
+			_ => new CheckRun("Check 1000", "completed", "success", 1000, null, 0),
+		});
+		_paged.Calls.Should().Equal(ids.Length == 2 ? Done("check runs", 1) : Done("check runs", 11, 11));
+	}
+
+	// A count GitHub doesn't give leaves it open whether the check runs were cut off, so the list fails with it.
+	[Fact]
+	public async Task ListCheckRunsAsync_CountFails_ReturnsGitHubFailed()
+	{
+		// Arrange: two runs share their name, and the workflow runs would answer if they were asked for
+		PageOf("check runs", 1, SharedNameRuns());
+		PageOf("workflow runs", 1, []);
+		_paged.Answer(CountArgs, new CommandResult(1, string.Empty, "HTTP 502\n"));
+
+		// Act
+		Listed listed = await ReadAsync("check runs");
+
+		// Assert
+		listed.Should().BeEquivalentTo(new { ErrorCode = "GitHub.Failed", Message = "HTTP 502" });
+		listed.Items.Should().BeNull("check runs that may be cut off have no value");
+		_paged.Calls.Should().Equal(Done("check runs", 1));
+	}
+
+	[Theory]
+	[MemberData(nameof(AnswersWithoutTheCount))]
+	public async Task ListCheckRunsAsync_AnswerWithoutTheCount_ReturnsGitHubBadResponse(string answer)
+	{
+		// Arrange: two runs share their name, and the workflow runs would answer if they were asked for
+		PageOf("check runs", 1, SharedNameRuns());
+		PageOf("workflow runs", 1, []);
+		_paged.Answer(CountArgs, new CommandResult(0, answer, string.Empty));
+
+		// Act
+		Func<Task<Listed>> act = () => ReadAsync("check runs");
+
+		// Assert
+		Listed listed = (await act.Should().NotThrowAsync()).Subject;
+		listed.ErrorCode.Should().Be("GitHub.BadResponse");
+		listed.Items.Should().BeNull("check runs that may be cut off have no value");
+		_paged.Calls.Should().Equal(Done("check runs", 1));
 	}
 
 	[Theory]
@@ -926,6 +1008,7 @@ public sealed class GhPullRequestsTests
 			  ]
 			}
 			""", string.Empty));
+		Answer(CountArgs, new CommandResult(0, """{ "total_count": 3, "check_suites": [] }""", string.Empty));
 		Answer(WorkflowRunsArgs, new CommandResult(0, """
 			{
 			  "workflow_runs": [
@@ -963,6 +1046,7 @@ public sealed class GhPullRequestsTests
 			  ]
 			}
 			""", string.Empty));
+		Answer(CountArgs, new CommandResult(0, """{ "total_count": 2, "check_suites": [] }""", string.Empty));
 		Answer(WorkflowRunsArgs, new CommandResult(1, string.Empty, "HTTP 502"));
 
 		// Act
@@ -1275,12 +1359,26 @@ public sealed class GhPullRequestsTests
 	}
 
 	// Every call a list makes over its reads, in order: each read asks for that many pages, from page 1. The workflow
-	// runs follow the check runs' one page, which is asked for once.
+	// runs follow the check runs' one page and the count of the commit's check suites, each asked for once. The
+	// check runs' own count isn't among these, since a list that fails is followed by none: Done adds it.
 	private static string[] Reads(string list, params int[] pages)
 	{
 		IEnumerable<string> lines = pages.SelectMany(
 			count => Enumerable.Range(1, count).Select(page => Line(list, page)));
-		return list == "workflow runs" ? [Line("check runs", 1), .. lines] : [.. lines];
+		return list == "workflow runs" ? [Line("check runs", 1), string.Join('|', CountArgs), .. lines] : [.. lines];
+	}
+
+	// Every call of a list that was read to its end: its reads, and for the check runs the count that follows them.
+	private static string[] Done(string list, params int[] pages)
+	{
+		string[] reads = Reads(list, pages);
+		return list == "check runs" ? [.. reads, string.Join('|', CountArgs)] : reads;
+	}
+
+	// Three check runs in one suite, two of them with the same name.
+	private static string[] SharedNameRuns()
+	{
+		return [CheckRunJson(1, "Checks", 500), CheckRunJson(2, "Checks", 500), CheckRunJson(3, "Deploy", 500)];
 	}
 
 	// What a list returns whole for an item as Item makes it. The workflow runs show only in a check run's source.
@@ -1329,6 +1427,13 @@ public sealed class GhPullRequestsTests
 			"check runs" => CheckRunJson(id, $"Check {id}", 500),
 			_ => $$"""{ "path": ".github/workflows/ci.yml", "check_suite_id": {{id}}, "event": "pull_request" }""",
 		};
+	}
+
+	// How many check suites GitHub says the commit has.
+	private void Count(int suites)
+	{
+		_paged.Answer(CountArgs, new CommandResult(
+			0, $$"""{ "total_count": {{suites}}, "check_suites": [ { "id": 500 } ] }""", string.Empty));
 	}
 
 	private void Page(string list, int page, IEnumerable<int> ids)

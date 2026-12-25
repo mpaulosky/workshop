@@ -952,20 +952,7 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		// Arrange
 		AtApprove();
-		ScriptedGh gh = new();
-		gh.Answer(
-			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=open|-f|per_page=100",
-			$$"""
-			[
-			  { "number": 7, "draft": true,
-			    "head": { "ref": "feature/42-add-search", "sha": "{{Head}}", "repo": { "full_name": "octo/app" } },
-			    "base": { "ref": "main", "sha": "000", "repo": { "full_name": "octo/app" } } }
-			]
-			""");
-		gh.Answer(
-			"api|-X|GET|repos/{owner}/{repo}/git/ref/heads/feature/42-add-search",
-			$$"""{ "ref": "refs/heads/feature/42-add-search", "object": { "sha": "{{Head}}" } }""");
-		const string ChecksCall = "api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100";
+		ScriptedGh gh = DraftAtTheHead(checkSuites: 1);
 		gh.Answer(
 			ChecksCall,
 			CheckRunsPage(Enumerable.Range(1, 100).Select(id => CheckRunJson(id, $"Check {id}", "success"))));
@@ -992,20 +979,7 @@ public sealed class PipelineMergeTests : IDisposable
 	{
 		// Arrange
 		AtApprove();
-		ScriptedGh gh = new();
-		gh.Answer(
-			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=open|-f|per_page=100",
-			$$"""
-			[
-			  { "number": 7, "draft": true,
-			    "head": { "ref": "feature/42-add-search", "sha": "{{Head}}", "repo": { "full_name": "octo/app" } },
-			    "base": { "ref": "main", "sha": "000", "repo": { "full_name": "octo/app" } } }
-			]
-			""");
-		gh.Answer(
-			"api|-X|GET|repos/{owner}/{repo}/git/ref/heads/feature/42-add-search",
-			$$"""{ "ref": "refs/heads/feature/42-add-search", "object": { "sha": "{{Head}}" } }""");
-		const string ChecksCall = "api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100";
+		ScriptedGh gh = DraftAtTheHead(checkSuites: 1);
 		gh.Answer(
 			ChecksCall,
 			CheckRunsPage(Enumerable.Range(1, 100).Select(id => CheckRunJson(id, $"Check {id}", "success"))),
@@ -1023,6 +997,56 @@ public sealed class PipelineMergeTests : IDisposable
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
 		gh.Calls.Should().NotContain(call => call.StartsWith("pr|", StringComparison.Ordinal))
 			.And.NotContain(call => call.Contains("/merge", StringComparison.Ordinal));
+	}
+
+	// GitHub gives check runs from only a commit's 1000 newest check suites, so a commit that has that many may lack
+	// a failed run of an older one, though every run GitHub gives is green: the merge asks the commit's own number.
+	[Fact]
+	public async Task MergeAsync_CommitWithAThousandCheckSuites_RefusesWithTooManyCheckSuites()
+	{
+		// Arrange
+		AtApprove();
+		ScriptedGh gh = DraftAtTheHead(checkSuites: 1000);
+		gh.Answer(
+			ChecksCall,
+			CheckRunsPage(Enumerable.Range(1, 3).Select(id => CheckRunJson(id, $"Check {id}", "success"))));
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, new GhPullRequests(gh), new FixedTime(FixedTime.Noon), costs: _costs);
+
+		// Act
+		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("GitHub.TooManyCheckSuites", merged.Message);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+		gh.Calls.Should().Contain(CountCall);
+		gh.Calls.Should().NotContain(call => call.StartsWith("pr|", StringComparison.Ordinal))
+			.And.NotContain(call => call.Contains("/merge", StringComparison.Ordinal));
+	}
+
+	private const string ChecksCall = "api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100";
+
+	private const string CountCall = "api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-suites";
+
+	// A gh for job 42's one open pull request, a draft at its branch's head, on a commit GitHub says has that many
+	// check suites. The check runs are each test's own.
+	private static ScriptedGh DraftAtTheHead(int checkSuites)
+	{
+		ScriptedGh gh = new();
+		gh.Answer(
+			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=open|-f|per_page=100",
+			$$"""
+			[
+			  { "number": 7, "draft": true,
+			    "head": { "ref": "feature/42-add-search", "sha": "{{Head}}", "repo": { "full_name": "octo/app" } },
+			    "base": { "ref": "main", "sha": "000", "repo": { "full_name": "octo/app" } } }
+			]
+			""");
+		gh.Answer(
+			"api|-X|GET|repos/{owner}/{repo}/git/ref/heads/feature/42-add-search",
+			$$"""{ "ref": "refs/heads/feature/42-add-search", "object": { "sha": "{{Head}}" } }""");
+		gh.Answer(CountCall, $$"""{ "total_count": {{checkSuites}}, "check_suites": [ { "id": 500 } ] }""");
+		return gh;
 	}
 
 	private static string CheckRunsPage(IEnumerable<string> runs)
