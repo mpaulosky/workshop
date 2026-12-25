@@ -732,7 +732,8 @@
   `.gitignore` hides, that `.gitignore` being listed by git itself. So a file only a person's own ignore file or
   `info/exclude` names now counts as uncommitted, and the way to ignore one is a committed `.gitignore`; what such a
   one names, build output included, stays hidden. Every file with an assume-unchanged or skip-worktree mark, which
-  git compares with nothing, is a line ` M <path>`, edited or not, unless git's status lists it already. An ignored
+  git compares with nothing, is a line for its path marked `M`, edited or not, unless git's status lists it
+  already. An ignored
   file whose path isn't UTF-8 can't be asked about, so it fails the status with exit code 128 (`<worktree> has an
   untracked file whose path isn't UTF-8, so its changes can't be read.`), and so does a `check-ignore` that answers
   for fewer paths than it was asked. Each of these commands carries the options and the variables, and a failure of
