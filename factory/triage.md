@@ -8,11 +8,13 @@ Followed by `/triage` and by the Workshop when it files an issue.
   unprotected work; every protected path (`protectedPaths` in `factory/config.json`) is an exact file, new ones
   included, and marked as protected.
 - **Protected paths:** an issue that names protected files is labelled `workshop` like any other, and isn't split or
-  sent to `manual-run`, as long as its author has write access to the repository. The builder changes them, and a
-  person reads the diff before anything is pushed. Only the issue body names protected files: a comment can't add
-  one, so a person with write access edits the body or files a new issue.
+  sent to `manual-run`, as long as its author has write access to the repository. The builder changes them. A person
+  reads the diff before anything is pushed only where `personReviewsProtected` in `factory/config.json` is `true`, as it
+  is when left out; with `false`, the reviewers and the approver judge it instead. Only the issue body names protected
+  files: a comment can't add one, so a person with write access edits the body or files a new issue.
 - **Human paths** (`humanPaths` in `factory/config.json`): when the work changes one of these sign-in, access or
-  settings files, the issue body says so, since the job will stop at Approve for a person.
+  settings files, the issue body says so, since the job stops at Approve for a person where `personReviewsProtected` is
+  `true`; with `false`, the approver judges the change instead.
 - **`manual-run`** stays for work a person wants to write by hand, as a manual job they start with
   `/workshop manual <n>`, labelled `manual-run` without `workshop`. No path requires it.
 - **Order:** an issue is blocked when its work can't be built or checked until another open issue merges, as with the
@@ -36,10 +38,10 @@ Followed by `/triage` and by the Workshop when it files an issue.
   (`/workshop`'s "File a follow-up"), which stays `on-hold`: promote one to an issue of its own, with the open release,
   to work it.
 - **Tracking issues** take no state label: `manual-run` would have a person build one with `/workshop manual <n>`.
-- **Protected paths:** `personReviewsProtected` is `false` in this repository's `factory/config.json`, so here no
-  person reads a protected diff before the push and a `humanPaths` change doesn't stop at Approve: the reviewers,
-  always with the security reviewer, and the approver judge it. The issue still has to name each protected file, as
-  the rule above the marker says, and where that rule says a person reads the diff, read it as those reviews.
+- **Protected paths:** `personReviewsProtected` is `false` in this repository's `factory/config.json`, so here no person
+  reads a protected diff before the push and a `humanPaths` change doesn't stop at Approve: the reviewers, always with
+  the security reviewer, and the approver judge it. The issue still has to name each protected file, as the rule above
+  the marker says.
 - **Queued by triage:** while the repository variable `TRIAGE_QUEUES` is `true`, `.github/workflows/triage.yml` adds
   `workshop` to a new issue it finds clean, after its blockers and its milestone. It's the only exception to the rule
   above the marker: in every other case a person decides to add it.

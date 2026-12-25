@@ -60,7 +60,8 @@ public static class StageIndicators
 		};
 	}
 
-	// The protected files wait on a person, who reads every change to them before the push.
+	// The protected files wait on a person, who reads every change to them before the push, only where
+	// personReviewsProtected is true; elsewhere the reviewers and the approver judge them.
 	private static List<JobIndicator> Intake(JobFolder folder)
 	{
 		Intake? intake = folder.ReadIntake().Value;
