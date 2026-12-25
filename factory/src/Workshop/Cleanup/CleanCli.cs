@@ -125,7 +125,8 @@ public sealed class CleanCli(
 				cancellationToken).ConfigureAwait(false);
 
 			// Only the repository gh would read from the checkout's origin could say what merged, and that name is as
-			// writable as the config: no pull request is asked for, and every local branch and worktree stays. The tips never hold main.
+			// writable as the config: no pull request is asked for, and every local branch and worktree stays. The
+			// tips never hold main.
 			foreach (string branch in localTips.Keys)
 			{
 				await output.WriteLineAsync(
