@@ -19,24 +19,46 @@ namespace Workshop.Issues;
 /// <param name="gh">Runs <c>gh</c>.</param>
 public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 {
-	// One page is enough: the Workshop has only a few pull requests open, and a commit has a handful of checks.
-	private const string PageSize = "per_page=100";
+	/// <summary>
+	///   The most check suites GitHub gives a commit's check runs from: the newest ones. The runs of a commit that
+	///   has that many may lack those of older suites.
+	/// </summary>
+	internal const int MaxCheckSuites = 1000;
+
+	// Every list is read page by page to its end, and again when it has more than one page, until two reads hold the
+	// same items (GhCalls.ListAsync): the first page's call carries no page number, and a later one adds its own. The
+	// size asked for is the one that marks a last page.
+	private static readonly string PageSize = string.Create(
+		CultureInfo.InvariantCulture, $"per_page={GhCalls.PageSize}");
 
 	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<PullRequest>>> ListOpenAsync(CancellationToken cancellationToken)
 	{
-		Outcome<List<GitHubPullRequest>> listed = await GhCalls.GetAsync(
+		Outcome<List<GitHubPullRequest>> listed = await GhCalls.ListAsync(
 			gh,
-			["api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=open", "-f", PageSize],
+			Paged(["api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=open", "-f", PageSize]),
 			WorkshopJson.Default.ListGitHubPullRequest,
+			page => page,
+			pull => pull.Number,
+			"open pull requests",
 			cancellationToken).ConfigureAwait(false);
+
+		// A pull request that moved onto a later page between two calls is listed twice, and counts once.
 		return listed.Value is List<GitHubPullRequest> pulls
 			? Outcome<IReadOnlyList<PullRequest>>.Ok(
 				[
-					.. pulls.Select(pull => new PullRequest(
+					.. pulls.DistinctBy(pull => pull.Number).Select(pull => new PullRequest(
 						pull.Number, pull.Head.Ref, pull.Head.Sha, pull.Draft, IsInThisRepository(pull))),
 				])
 			: GhCalls.Carry<List<GitHubPullRequest>, IReadOnlyList<PullRequest>>(listed);
+	}
+
+	// A later page's call: the first page's, with the page as one more field, which gh api -X GET puts in the query.
+	private static Func<int, IReadOnlyList<string>> Paged(string[] first)
+	{
+		return page => page == 1
+			? first
+			: [.. first, "-f", string.Create(CultureInfo.InvariantCulture, $"page={page}")];
 	}
 
 	// A fork's branch can carry any name, so a pull request is this repository's only when GitHub names both
@@ -51,20 +73,27 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken)
 	{
-		// GitHub has no "merged" state to ask for, so the closed ones are listed and the unmerged dropped. One page of
-		// the most recently updated is enough: an active job's pull request is a recent one.
-		Outcome<List<GitHubPullRequest>> listed = await GhCalls.GetAsync(
+		// GitHub has no "merged" state to ask for, so the closed ones are listed, every page of them, and the
+		// unmerged dropped. A page is full by the closed ones it holds, however few of them merged.
+		Outcome<List<GitHubPullRequest>> listed = await GhCalls.ListAsync(
 			gh,
-			["api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=closed", "-f", "base=main", "-f", "sort=updated",
-				"-f", "direction=desc", "-f", PageSize],
+			Paged(
+			[
+				"api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=closed", "-f", "base=main", "-f",
+				"sort=updated", "-f", "direction=desc", "-f", PageSize,
+			]),
 			WorkshopJson.Default.ListGitHubPullRequest,
+			page => page,
+			pull => pull.Number,
+			"closed pull requests into main",
 			cancellationToken).ConfigureAwait(false);
 		return listed.Value is List<GitHubPullRequest> pulls
 			? Outcome<IReadOnlyList<MergedPull>>.Ok(
 				[
 					.. pulls.Where(pull => pull.MergedAt is not null)
+						.DistinctBy(pull => pull.Number)
 						.Select(pull => new MergedPull(
-						pull.Number, pull.Head.Ref, pull.MergedAt!.Value, IsInThisRepository(pull))),
+							pull.Number, pull.Head.Ref, pull.MergedAt!.Value, IsInThisRepository(pull))),
 				])
 			: GhCalls.Carry<List<GitHubPullRequest>, IReadOnlyList<MergedPull>>(listed);
 	}
@@ -73,15 +102,26 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	public async Task<Outcome<IReadOnlyList<BranchPull>>> ListForBranchAsync(
 		string branch, CancellationToken cancellationToken)
 	{
-		// gh fills {owner} only in the endpoint, not in a -f field, so the query stays in the endpoint.
-		Outcome<List<GitHubBranchPull>> listed = await GhCalls.GetAsync(
+		// gh fills {owner} only in the endpoint, not in a -f field, so the query stays in the endpoint, a later
+		// page's number too: without -X GET a field would make the call a POST.
+		string first = string.Create(
+			CultureInfo.InvariantCulture,
+			$"repos/{{owner}}/{{repo}}/pulls?state=all&per_page={GhCalls.PageSize}&head={{owner}}:")
+			+ Uri.EscapeDataString(branch);
+		Outcome<List<GitHubBranchPull>> listed = await GhCalls.ListAsync(
 			gh,
-			["api", $"repos/{{owner}}/{{repo}}/pulls?state=all&per_page=100&head={{owner}}:{Uri.EscapeDataString(branch)}"],
+			page => ["api", page == 1 ? first : string.Create(CultureInfo.InvariantCulture, $"{first}&page={page}")],
 			WorkshopJson.Default.ListGitHubBranchPull,
+			page => page,
+			pull => pull.Number,
+			$"pull requests from {branch}",
 			cancellationToken).ConfigureAwait(false);
 		return listed.Value is List<GitHubBranchPull> pulls
 			? Outcome<IReadOnlyList<BranchPull>>.Ok(
-				[.. pulls.Select(pull => new BranchPull(pull.Number, pull.State == "open", pull.MergedAt is not null, pull.Head.Sha))])
+				[
+					.. pulls.DistinctBy(pull => pull.Number).Select(pull => new BranchPull(
+						pull.Number, pull.State == "open", pull.MergedAt is not null, pull.Head.Sha)),
+				])
 			: GhCalls.Carry<List<GitHubBranchPull>, IReadOnlyList<BranchPull>>(listed);
 	}
 
@@ -105,37 +145,75 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<CheckRun>>> ListCheckRunsAsync(string sha, CancellationToken cancellationToken)
 	{
-		Outcome<GitHubCheckRuns> listed = await GhCalls.GetAsync(
+		Outcome<List<GitHubCheckRun>> listed = await GhCalls.ListAsync(
 			gh,
-			["api", "-X", "GET", $"repos/{{owner}}/{{repo}}/commits/{Uri.EscapeDataString(sha)}/check-runs", "-f", PageSize],
+			Paged(
+			[
+				"api", "-X", "GET", $"repos/{{owner}}/{{repo}}/commits/{Uri.EscapeDataString(sha)}/check-runs", "-f",
+				PageSize,
+			]),
 			WorkshopJson.Default.GitHubCheckRuns,
+			page => page.CheckRuns,
+			run => run.Id,
+			$"check runs on {sha}",
 			cancellationToken).ConfigureAwait(false);
-		if (listed.Value is not GitHubCheckRuns runs)
+		if (listed.Value is not List<GitHubCheckRun> every)
 		{
-			return GhCalls.Carry<GitHubCheckRuns, IReadOnlyList<CheckRun>>(listed);
+			return GhCalls.Carry<List<GitHubCheckRun>, IReadOnlyList<CheckRun>>(listed);
 		}
 
+		// GitHub gives runs from only a commit's newest check suites, so a commit that has that many may lack the runs
+		// of older ones, a failed one among them. The suites of the runs read can't tell: a suite without a run shows
+		// in none of them. So GitHub is asked for the commit's own number, once the runs are read, also when there
+		// are none, and a number it doesn't give fails the list.
+		Outcome<int> counted = await CountCheckSuitesAsync(sha, cancellationToken).ConfigureAwait(false);
+		if (counted.ErrorCode is not null)
+		{
+			return GhCalls.Carry<int, IReadOnlyList<CheckRun>>(counted);
+		}
+
+		if (counted.Value >= MaxCheckSuites)
+		{
+			return Outcome<IReadOnlyList<CheckRun>>.Fail(
+				"GitHub.TooManyCheckSuites",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"GitHub gives check runs from only the {MaxCheckSuites} newest check suites, and "
+					+ $"{sha} has that many or more, so the list of its check runs can't be read whole."));
+		}
+
+		// A run on two pages is one run, by its id. Runs GitHub gave no id aren't known to be the same one, so each
+		// stays: dropping one could hide a failed check from a merge.
+		HashSet<long> seen = [];
+		List<GitHubCheckRun> runs = [.. every.Where(run => run.Id == 0 || seen.Add(run.Id))];
+
 		// A workflow run again on the same head leaves its earlier runs listed, so a merge judges each check's newest
-		// run. Only runs of one source replace each other: when a name repeats within an app, the workflow files and the
-		// events that started them tell GitHub Actions' runs apart, so neither another workflow's job of the same name
-		// nor a run started by hand hides a failure.
+		// run. Only runs of one source replace each other: when a name repeats within an app, on whichever pages, the
+		// workflow files and the events that started them tell GitHub Actions' runs apart, so neither another
+		// workflow's job of the same name nor a run started by hand hides a failure.
 		Dictionary<long, string> workflows = [];
-		bool repeats = runs.CheckRuns
+		bool repeats = runs
 			.GroupBy(run => (run.App?.Id, run.Name))
 			.Any(named => named.Count() > 1);
 		if (repeats)
 		{
-			Outcome<GitHubWorkflowRuns> read = await GhCalls.GetAsync(
+			Outcome<List<GitHubWorkflowRun>> read = await GhCalls.ListAsync(
 				gh,
-				["api", "-X", "GET", "repos/{owner}/{repo}/actions/runs", "-f", $"head_sha={sha}", "-f", PageSize],
+				Paged(["api", "-X", "GET", "repos/{owner}/{repo}/actions/runs", "-f", $"head_sha={sha}", "-f", PageSize]),
 				WorkshopJson.Default.GitHubWorkflowRuns,
+				page => page.WorkflowRuns,
+
+				// A workflow run is told from the others by its check suite: each has one of its own.
+				run => run.CheckSuiteId,
+				$"workflow runs on {sha}",
 				cancellationToken).ConfigureAwait(false);
-			if (read.Value is not GitHubWorkflowRuns workflowRuns)
+			if (read.Value is not List<GitHubWorkflowRun> workflowRuns)
 			{
-				return GhCalls.Carry<GitHubWorkflowRuns, IReadOnlyList<CheckRun>>(read);
+				return GhCalls.Carry<List<GitHubWorkflowRun>, IReadOnlyList<CheckRun>>(read);
 			}
 
-			foreach (GitHubWorkflowRun run in workflowRuns.WorkflowRuns)
+			// One workflow for each check suite, so a run listed on two pages changes nothing.
+			foreach (GitHubWorkflowRun run in workflowRuns)
 			{
 				workflows[run.CheckSuiteId] = $"{run.Path} on {run.Event}";
 			}
@@ -143,9 +221,33 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 
 		return Outcome<IReadOnlyList<CheckRun>>.Ok(
 		[
-			.. runs.CheckRuns.Select(run => new CheckRun(
+			.. runs.Select(run => new CheckRun(
 				run.Name, run.Status, run.Conclusion, run.Id, SourceOf(run, workflows), run.CheckSuite?.Id ?? 0)),
 		]);
+	}
+
+	// How many check suites the commit has: the total_count of its check suites, whatever part of them the answer
+	// lists. The call has no field, since only that number is read. GhCalls.ParseAsync runs it, and turns a failed
+	// call and an answer that isn't JSON into their errors.
+	private async Task<Outcome<int>> CountCheckSuitesAsync(string sha, CancellationToken cancellationToken)
+	{
+		return await GhCalls.ParseAsync(
+			gh,
+			["api", "-X", "GET", $"repos/{{owner}}/{{repo}}/commits/{Uri.EscapeDataString(sha)}/check-suites"],
+			output => ReadTotalCount(output, sha),
+			cancellationToken).ConfigureAwait(false);
+	}
+
+	private static Outcome<int> ReadTotalCount(string output, string sha)
+	{
+		using JsonDocument answer = JsonDocument.Parse(output);
+		return answer.RootElement.ValueKind == JsonValueKind.Object
+			&& answer.RootElement.TryGetProperty("total_count", out JsonElement count)
+			&& count.ValueKind == JsonValueKind.Number
+			&& count.TryGetInt32(out int suites)
+			? Outcome<int>.Ok(suites)
+			: Outcome<int>.Fail(
+				"GitHub.BadResponse", $"GitHub answered without the number of check suites on {sha}.");
 	}
 
 	private static string? SourceOf(GitHubCheckRun run, Dictionary<long, string> workflows)
