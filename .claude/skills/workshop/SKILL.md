@@ -626,15 +626,22 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
 1. Save the diff. For every job, in every kind of run, run `git -C .worktrees/<n> rev-parse HEAD` first: that is the
    head the reviewers saw. Save the diff to that id, never to the name `HEAD`, which a commit made between the two
-   commands would move, and from a `main` GitHub has, in three steps:
-   - Read `<main>`, `git rev-parse origin/main`, once. Keep that full commit id in your conversation and never read
-     it again for this diff.
-   - Ask GitHub whether its own `main` contains it:
-     `gh api 'repos/{owner}/{repo}/compare/main...<main>' --jq .ahead_by`, as step 7.4.1 does before its merge. Only
-     exit 0 with exactly `0` lets the diff be made. Any other number, any other output or a failed call: save no
-     `review.diff`, start no reviewer, and stop and tell the person, quoting the answer. The job stays at Review.
+   commands would move, and from GitHub's own `main`, in four steps:
+   - Read `<main>` from GitHub's own `main`, `gh api 'repos/{owner}/{repo}/commits/main' --jq .sha`, once. Keep the
+     id it prints in your conversation and never ask again for this diff. The local `origin/main` is never `<main>`,
+     not even when GitHub's `main` contains it: a job's commands can move it, and an older commit of `main` moves the
+     merge base back, which can hide that the job undid a change of `main`. Step 7.4.2's save on `HELD` reads it the
+     same way.
+   - Only exit 0 with exactly one full commit id, 40 or 64 lowercase hex digits, counts: never a shorter id, a name,
+     any other output or a failed call.
+   - When the checkout lacks that commit (`git cat-file -e '<main>^{commit}'` fails), fetch it first, by that id:
+     `git fetch origin <main>`. `<main>` stays the id GitHub gave, never what the fetch left in `origin/main` or
+     `FETCH_HEAD`, and a commit the checkout still lacks after the fetch is never replaced by a local one.
    - Make the trusted diff below in its review form, with `<old>` that same `<main>` and `<new>` the `<head>`: it
      saves the full diff of `<main>...<head>` as `factory/jobs/<n>/review.diff`.
+
+   When `<main>` can't be read from GitHub, isn't a full commit id or can't be fetched, save no `review.diff`, start
+   no reviewer, and stop and tell the person, quoting the answer. The job stays at Review.
 
    **The trusted diff** is the one command that compares two commits of a job, here and wherever a step names it.
    A job's commands can write the worktree's `.git`, and a program one left running can move `origin/main` or change
@@ -646,7 +653,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    (
      form=<form>; old=<old>; new=<new>; job="$PWD/.worktrees/<n>"; saved="$PWD/factory/jobs/<n>/review.diff"
      fail() { echo "$1" >&2; exit 1; }
-     [ "$form" = names ] || rm -f "$saved" 2>/dev/null
+     linked() { [ -L "${saved%/*}" ]; }
+     if [ "$form" != names ]; then ! linked || fail "NO SAVE"; rm -f "$saved" 2>/dev/null; fi
      mkdir -p ~/.cache 2>/dev/null && own=$(mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null) \
        || fail "NO FOLDER"
      trap 'rm -rf "$own"' EXIT
@@ -667,8 +675,14 @@ A manual job never comes here: its person builds it ([What changes for a manual 
        base=$("${git[@]}" merge-base "$old" "$new") || fail "NO DIFF"
        "${diff[@]}" --full-index --submodule=short "$base" "$new" > "$own/patch" || fail "NO DIFF"
        sum=$(sha256sum < "$own/patch") || fail "NO HASH"
-       cat "$own/patch" > "$saved" || { rm -f "$saved" 2>/dev/null; fail "NO SAVE"; }
+       copy=$(mktemp -d ~/.cache/workshop-review-diff.XXXXXX 2>/dev/null) || fail "NO COPY"
+       trap 'rm -rf "$own" "$copy"' EXIT
+       cp -- "$own/patch" "$copy/review.diff" || fail "NO COPY"
+       ! linked && mv -fT -- "$own/patch" "$saved" \
+         || { linked || rm -f "$saved" 2>/dev/null; fail "NO SAVE"; }
+       trap 'rm -rf "$own"' EXIT
        echo "${sum%% *}"
+       echo "$copy/review.diff"
      fi
    )
    ```
@@ -677,23 +691,37 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    removed by it however it ends, never kept for another diff or another job. It's never in `$TMPDIR`, `/tmp`, the
    repository, the worktree or `factory/jobs/`, which a job's commands can write, and no agent is told its path. It
    fetches the two commits from the worktree by their full ids, checks every object it gets against its id, and takes
-   no name and no setting from the worktree. Every job's diffs are made this way, a held job's included.
-   - The review form (`review`) removes any earlier `factory/jobs/<n>/review.diff` first, makes the full patch of
-     `<old>...<new>` in its own folder, and only then writes `factory/jobs/<n>/review.diff` and prints the SHA-256
-     of the bytes it made, hashed from its own copy and never from the file in `factory/jobs/`. Only exit 0 with
-     exactly one line, the SHA-256, means the diff was saved.
+   no name and no setting from the worktree. Every job's diffs are made this way, a held job's included. The folder
+   of the reviewers' copy is another one beside it, and the bare repository is never kept for it.
+   - The review form (`review`) refuses a `factory/jobs/<n>` that is a link, removes any earlier
+     `factory/jobs/<n>/review.diff`, makes the full patch of `<old>...<new>` in its own folder, and only then leaves
+     the reviewers' copy, puts `factory/jobs/<n>/review.diff` in place and prints the SHA-256 of the bytes it made,
+     hashed from its own patch and never from the file in `factory/jobs/`, and then the copy's full path. The save
+     follows no link: a link put at `review.diff` meanwhile is replaced by the diff itself, with what it points at
+     left as it was, and a `factory/jobs/<n>` that has become a link fails the save. Only exit 0 with exactly two
+     lines, the SHA-256 and then the copy's path, means the diff was saved.
    - The names form (`names`) prints the paths that differ between `<old>` and `<new>`, one to a line, with both the
      old and the new path of a renamed file, and writes no file. Only exit 0 gives a list. It fails, printing no
      list, when a path can't be printed as it is on one line, so no path of such a list is ever read.
 
    Any other exit code means the diff or the list couldn't be made, whatever was printed. The command then names the
-   step that failed on stderr (`NO FOLDER`, `NO FETCH`, `NO DIFF`, `NO LIST`, `NO HASH` or `NO SAVE`), and each step
-   that uses a form says what happens to its job.
-   When the review form fails here, the diff couldn't be made or saved: save no `review.diff`, start no reviewer, and
-   stop and tell the person, quoting what it printed. The job stays at Review. Never go on with an earlier diff.
+   step that failed on stderr (`NO FOLDER`, `NO FETCH`, `NO DIFF`, `NO LIST`, `NO HASH`, `NO COPY` or `NO SAVE`), and
+   each step that uses a form says what happens to its job.
+   When the review form fails here, the diff couldn't be made, copied or saved: save no `review.diff`, start no
+   reviewer, and stop and tell the person, quoting what it printed. The job stays at Review. Never go on with an
+   earlier diff, and never send a reviewer to `factory/jobs/<n>/review.diff` in the copy's place.
    Keep the SHA-256 the review form prints in your conversation, never in a file, beside the kept head, and replace
    it each time this step saves `review.diff`, step 7.4.2's save on `HELD` included. Never compute it later from the
    file in `factory/jobs/`, which an agent can write.
+   **The reviewers' copy** is the file at the path the review form prints: exactly the bytes it hashed, alone in a
+   new folder of your own under `~/.cache`, which a job's commands can't write. The reviewers and the approver read
+   the diff there. `factory/jobs/<n>/review.diff`, which a job's commands can write, stays as the record, with its
+   SHA-256 check before each merge (step 7.4). Keep the copy's path in your conversation, never in a file, and never
+   read it back from one, beside the kept head and the SHA-256. Before each run of the review form for the job, step
+   7.4.2's save on `HELD` included, remove the folder of its earlier copy, `rm -rf -- <the copy's folder>` outside
+   the sandbox, so a save that fails leaves no earlier copy to read. Remove the folder too once the job is merged or
+   dropped, and when the run ends, for each job whose copy you still hold. Never remove it while a reviewer or the
+   approver of that job is running.
    One read of a job's commits stays in the worktree, the parent check of a manual job's fix, and runs with `<git>`.
    `<git>` stands for a read that must not trust the worktree's `.git`, where a job's commands can plant a replace
    ref, a grafts file, a shallow file or a commit-graph: it ignores all four and fetches nothing, with the options
@@ -730,6 +758,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    app's URL too. From Round 2 on, tell each reviewer to read every earlier Round's findings in
    `factory/jobs/<n>/rounds/<round>/review-*.json`, so it can set `repeats` on a finding that names a rule an earlier
    Round named.
+   Put this line into the prompt of every listed reviewer, whichever it is: `Read the diff at <copy>, in place of
+   factory/jobs/<n>/review.diff.`, `<copy>` being the path step 6.1's review form printed.
    Give the code reviewer the test lessons, as
    [Give an agent the test lessons](#give-an-agent-the-test-lessons) says.
    Start them as background agents, and act on each answer when it arrives.
@@ -742,6 +772,8 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    `rm -f factory/jobs/<n>/review-<name>.json`. On a refusal, spawn that reviewer once more, telling it what the
    refusal says and to end with the fenced block; a second refusal: leave the file out (the approver escalates it; on a
    job whose go-ahead holds, step 7.1 does, since `job.cs go-ahead` lapses on it).
+   The second spawn's prompt carries step 5's line again, `Read the diff at <copy>, in place of
+   factory/jobs/<n>/review.diff.`, with the same `<copy>`.
 7. When the job's go-ahead holds ([A go-ahead that holds](#a-go-ahead-that-holds)) and any answer has a `critical` or
    `warning` finding, disputed by the builder or not, the person hasn't seen those findings, and they end the
    go-ahead. When any of them has `"specForbidsFix": true` or `"needsSpec": true`, a missing test included, the job
@@ -875,7 +907,16 @@ step 3 does after its move.
    the extra Rounds given, Round 4 has 1 left and Round 5 has 0. Tell it,
    right after a held job's release, `A person gave the go-ahead on the protected changes gate.json lists as
    protectedChanged.` and, when `gate.json` lists `humanPaths`, also `The go-ahead also covers the files gate.json
-   lists as humanPaths.` Right before the spawn, and again before a second one after a refusal, read the issue and its
+   lists as humanPaths.`
+   One more line of your own stands before `<issue>` in every spawn of the approver: `Read the diff at <copy>, in
+   place of factory/jobs/<n>/review.diff.`, `<copy>` being the path step 6.1's review form printed for the job.
+   **With no copy held.** When you hold a kept head for the job but no copy, as when a go-ahead typed in a new
+   session is followed by the approver's spawn, make the copy before the approver is spawned: run step 6.1's review
+   form with `<main>` read from GitHub for this save, as step 6.1 says, never one kept from an earlier diff or from
+   step 7.4.1's merge, and `<new>` the kept head, never the worktree's present head. It saves `review.diff` and gives
+   the kept SHA-256, like any other save of step 6.1. When the copy can't be made, don't spawn the approver: stop and
+   tell the person, and the job stays at Approve. Never send the approver to `factory/jobs/<n>/review.diff` instead.
+   Right before the spawn, and again before a second one after a refusal, read the issue and its
    comments from GitHub again, as step 2.1 does, asking for each commenter's permission afresh: never reuse the text
    or an answer an earlier step read. Read every page of the comments here, with
    `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so a later comment that narrows or
@@ -914,6 +955,8 @@ step 3 does after its move.
    leftover, and the approver is spawned at most twice in all, for either reason. After a second answer that's refused
    or has no `rulings`, go to step 3 with the reason "approver: no usable answer": act on neither answer's decision,
    and file nothing from either.
+   A second spawn of the approver, after a refusal or an answer without `rulings`, carries that line again, before
+   `<issue>`: `Read the diff at <copy>, in place of factory/jobs/<n>/review.diff.`
    Right after an answer with `rulings` is saved, whatever its decision, file its leftovers ruled `follow-up` as one
    comment on the standing issue, one checkbox for each, with its `leftover` and its `reason` each written as a code
    span, on one line, with every line break in it written as a space, fenced as step 6.8 says, its space beside a
@@ -1084,9 +1127,9 @@ step 3 does after its move.
       go-ahead saw (a merge of `main` that changes only lines further away doesn't hold the push), and nothing was
       pushed, so don't run `job.cs merge`: save `review.diff` as in step 6.1 and escalate as in step 6.8, with this
       Round's reviews.
-      When step 6.1 can't save it there, because GitHub doesn't confirm `<main>` or the review form fails, save no
-      `review.diff`, stop and tell the person, and show them no earlier diff. Don't go on to step 6.8's escalation:
-      the job stays at Approve.
+      When step 6.1 can't save it there, because `<main>` can't be read from GitHub, isn't a full commit id or
+      can't be fetched, or because the review form fails, save no `review.diff`, stop and tell the person, and show
+      them no earlier diff. Don't go on to step 6.8's escalation: the job stays at Approve.
       Right before `job.cs merge <n> --head <head>`, the worktree's head must still be the head step 7.4.1 left, and
       so must `gate.json`'s `head`.
       So must the pull request's head on GitHub, `gh pr view <pr> --json headRefOid --jq .headRefOid`, since a commit
