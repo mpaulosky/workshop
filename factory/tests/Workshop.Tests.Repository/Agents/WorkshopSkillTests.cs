@@ -2566,7 +2566,7 @@ public sealed class WorkshopSkillTests
 				error,
 				[.. lines.Where(line => line.StartsWith("RAN=", StringComparison.Ordinal)).Select(line => line[4..])],
 				[.. Directory.EnumerateFileSystemEntries(Path.Combine(scratch, "markers")).Select(Path.GetFileName)!],
-				LeftInCache(cache),
+				LeftInCache(cache, row.EndsWith("cache-file", StringComparison.Ordinal)),
 				File.Exists(saved) ? await File.ReadAllTextAsync(saved, cancellationToken) : null,
 				Directory.Exists(saved) ? [.. Directory.EnumerateFiles(saved).Select(NameAndText)] : [],
 				Directory.Exists(jobFolder),
@@ -2593,15 +2593,17 @@ public sealed class WorkshopSkillTests
 	}
 
 	// What the script left under ~/.cache: every entry of the folder or, where a row put an empty file in the folder's
-	// place, that file once it's no longer as the row left it.
-	private static string[] LeftInCache(string cache)
+	// place, that file once it's no longer as the row left it, gone included. In any other row, a script that stops
+	// before it makes ~/.cache leaves nothing.
+	private static string[] LeftInCache(string cache, bool rowPutAFile)
 	{
 		if (Directory.Exists(cache))
 		{
 			return [.. Directory.EnumerateFileSystemEntries(cache)];
 		}
 
-		return File.Exists(cache) && new FileInfo(cache).Length == 0 ? [] : [cache];
+		bool asTheRowLeftIt = File.Exists(cache) ? new FileInfo(cache).Length == 0 : !rowPutAFile;
+		return asTheRowLeftIt ? [] : [cache];
 	}
 
 	// Step 6.1, where the diff is saved and the trusted diff is stated.
