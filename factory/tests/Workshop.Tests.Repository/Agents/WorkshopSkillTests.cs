@@ -1340,8 +1340,9 @@ public sealed class WorkshopSkillTests
 	// Nothing else ties the merge to what the reviewers read, so the orchestrator keeps their head itself, where no agent
 	// can rewrite it, for every job and in every kind of run. It reads the head once and makes the diff from that id, so
 	// the diff and the kept head can't name two commits. A job's commands can write the worktree's `.git`, so the
-	// diff the reviewers read is made past a replace ref, a grafts file, a shallow file or a commit-graph planted
-	// there, with a command the skill states once, so its other reads can't drift from it.
+	// diff the reviewers read is the trusted diff, made to the kept id in a repository of the session's own. The one
+	// read left in the worktree goes past a replace ref, a grafts file, a shallow file or a commit-graph planted
+	// there, with a command the skill states once.
 	[Fact]
 	public void Body_Review_EveryJob_KeepsTheHeadTheReviewersSawInTheConversation()
 	{
@@ -1352,8 +1353,10 @@ public sealed class WorkshopSkillTests
 			+ "that is the head the reviewers saw.";
 		const string diffToThatId =
 			"Save the diff to that id, never to the name `HEAD`, which a commit made between the two commands would "
-			+ "move: `<git> -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > "
-			+ "factory/jobs/<n>/review.diff`.";
+			+ "move, and from a `main` GitHub has, in three steps:";
+		const string trustedDiff =
+			"- Make the trusted diff below in its review form, with `<old>` that same `<main>` and `<new>` the `<head>`: "
+			+ "it saves the full diff of `<main>...<head>` as `factory/jobs/<n>/review.diff`.";
 
 		// Act
 		string save = SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again");
@@ -1362,6 +1365,7 @@ public sealed class WorkshopSkillTests
 		save.Should()
 			.Contain(readHead)
 			.And.Contain(diffToThatId)
+			.And.Contain(trustedDiff)
 			.And.Contain(
 				"`<git>` stands for a read that must not trust the worktree's `.git`, where a job's commands can plant a "
 				+ "replace ref, a grafts file, a shallow file or a commit-graph: it ignores all four and fetches nothing, "
@@ -1376,11 +1380,12 @@ public sealed class WorkshopSkillTests
 		save.Should().NotContain("noPersonReview", "the head is kept whatever `gate.json` says")
 			.And.NotContain("keeps no head").And.NotContain("without `--team`");
 		save.Should().NotMatchRegex(@"rev-parse HEAD`?\s*>", "the head is never written to a file");
-		save.IndexOf(readHead, StringComparison.Ordinal).Should().BeLessThan(
-			save.IndexOf(diffToThatId, StringComparison.Ordinal),
-			"the head is read before the diff is saved, so a commit made in between is neither kept nor reviewed");
-		save.Should().NotContain("origin/main...HEAD", "no job's diff is made from the name `HEAD`, which can move");
-		Regex.Matches(save, Regex.Escape("> factory/jobs/<n>/review.diff")).Should()
+		new[] { readHead, diffToThatId, trustedDiff }.Select(sentence => save.IndexOf(sentence, StringComparison.Ordinal))
+			.Should().BeInAscendingOrder(
+				"the head is read before the diff is saved, so a commit made in between is neither kept nor reviewed");
+		save.Should().NotContain("...HEAD", "no job's diff is made from the name `HEAD`, which can move")
+			.And.NotContain("`<new>` `HEAD`").And.NotContain("new=HEAD");
+		Regex.Matches(save, "Make the trusted diff").Should()
 			.ContainSingle("the step saves the diff one way, for every job");
 		Regex.Matches(skill, Regex.Escape(UntrustingGit)).Should()
 			.ContainSingle("the skill states what `<git>` stands for once, and every other place points to it");
@@ -1995,6 +2000,733 @@ public sealed class WorkshopSkillTests
 		}
 	}
 
+	// The reviewers' diff is made outside the sandbox from a worktree whose `.git` a job's commands can write. Each row
+	// plants what could hide a change there, shows that the old command in the worktree is fooled by it, and then runs
+	// the trusted diff of step 6.1 in its review form.
+	[Theory]
+	// origin/main moved to the head, which empties the old diff, with diff.ignoreSubmodules=all.
+	[InlineData("moved-main", new[] { "differs" })]
+	// An external diff program, a textconv and a reference-transaction hook, each leaving its own marker.
+	[InlineData("programs", new[] { "external", "textconv", "hook" })]
+	// `* -diff` in info/attributes, which turns the old diff of every file into "Binary files differ".
+	[InlineData("attributes", new[] { "differs" })]
+	public async Task TrustedDiffScript_WorktreeWithAMovedMainAndPlantedSettings_SavesTheFullDiff(
+		string row, string[] controls)
+	{
+		// Arrange
+		string script = TrustedDiffScript();
+
+		// Act
+		TrustedDiff result = await RunTrustedDiffAsync(script, "review", row);
+
+		// Assert
+		result.Controls.Should().Equal(
+			controls, "the old command in the worktree has to be fooled, or a full diff here proves nothing");
+		result.ExitCode.Should().Be(0, result.Error);
+		result.Saved.Should().Be(FullReviewDiff, "main's own commit is no part of it, and the submodule's change is");
+		result.Output.Should().Be(
+			Sha256(FullReviewDiff) + "\n", "the one line it prints is the SHA-256 of exactly the saved bytes");
+		result.Markers.Should().BeEmpty("the script runs no program the worktree's config names");
+		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
+		script.Split('\n').Where(line => line.Contains("sha256sum", StringComparison.Ordinal)).Should()
+			.ContainSingle("the hash is made once")
+			.Which.Should().Contain("sha256sum < \"$own/patch\"", "it reads the script's own copy")
+			.And.NotContain("$saved", "a program left running could swap the file in factory/jobs/ after the write")
+			.And.NotContain("review.diff");
+	}
+
+	// A diff that can't be made or saved must leave nothing to review: no hash, no file, not even an earlier one.
+	[Theory]
+	// <main> is a commit the worktree doesn't have.
+	[InlineData("main-missing", "NO FETCH")]
+	// <head> is a commit the worktree doesn't have.
+	[InlineData("head-missing", "NO FETCH")]
+	// A file of <head> whose loose object holds another blob's bytes.
+	[InlineData("swapped", "NO FETCH")]
+	// <head> is a commit that shares no ancestor with <main>.
+	[InlineData("unrelated", "NO DIFF")]
+	// ~/.cache is a file, so the script has nowhere to make its repository.
+	[InlineData("cache-file", "NO FOLDER")]
+	// factory/jobs/7/review.diff is a folder with a file in it: git can make the diff, and only the save fails.
+	[InlineData("saved-folder", "NO SAVE")]
+	// factory/jobs/7 doesn't exist, and the script doesn't create it.
+	[InlineData("no-job-folder", "NO SAVE")]
+	public async Task TrustedDiffScript_DiffThatCantBeMade_FailsAndLeavesNoReviewDiff(string row, string failed)
+	{
+		// Arrange
+		string script = TrustedDiffScript();
+
+		// Act
+		TrustedDiff result = await RunTrustedDiffAsync(script, "review", row);
+
+		// Assert
+		result.ExitCode.Should().NotBe(0);
+		result.Output.Should().BeEmpty("no hash is printed for a diff that wasn't saved");
+		result.Error.Split('\n').Should().Contain(failed, "the script names the step that failed, and no later one");
+		result.Saved.Should().BeNull("no review.diff is left, not even the one an earlier save left");
+		result.SavedFolder.Should().Equal(
+			row == "saved-folder" ? ["kept.txt=kept\n"] : [], "a folder in the file's place stays exactly as it was");
+		result.JobFolderExists.Should().Be(row != "no-job-folder", "the script creates no job folder");
+		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
+		script.Should().Contain(
+			"-c transfer.fsckObjects=true -c fetch.fsckObjects=true",
+			"each object is checked against its id on the way in, the first setting being the one git asks last");
+		string commands = script.Replace("\\\n", " ", StringComparison.Ordinal);
+		foreach (string command in TrustedDiffCommands)
+		{
+			commands.Split('\n').Where(line => line.Contains(command, StringComparison.Ordinal)).Should()
+				.ContainSingle($"the script runs `{command}` once")
+				.Which.Should().MatchRegex(
+					@"\|\| (fail ""NO [A-Z]+""|\{ rm -f ""\$saved"" 2>/dev/null; fail ""NO SAVE""; \})$",
+					"no command's exit code is dropped: a later command failing too would hide that");
+		}
+	}
+
+	// The commands of the trusted diff that can fail, each named by words only its own line holds.
+	private static readonly string[] TrustedDiffCommands =
+	[
+		"mktemp -d", "init --bare", "fetch --no-tags", "--name-only", "tr -cd", "merge-base", "--full-index",
+		"sha256sum", "cat \"$own/patch\"",
+	];
+
+	// The manual fix check and the files rule ask only which paths differ between two commits, and must not replace
+	// the diff the reviewers read.
+	[Theory]
+	// A changed file and a changed submodule, with diff.ignoreSubmodules=all in the worktree.
+	[InlineData("names-submodule", "sub\ntext.txt\n", null)]
+	// A file moved out of .github/workflows/ with its content unchanged: the old path is the one a pattern matches.
+	[InlineData("names-moved-file", ".github/workflows/a.yml\na.yml\n", null)]
+	// A changed file whose name has a non-ASCII letter, which git quotes and escapes by default.
+	[InlineData("names-non-ascii", ".github/workflows/\u00e9.yml\n", null)]
+	// The second commit is one the worktree doesn't have.
+	[InlineData("names-lacking", null, "NO FETCH")]
+	// ~/.cache is a file, so the script has nowhere to make its repository.
+	[InlineData("names-cache-file", null, "NO FOLDER")]
+	// A changed file under .github/workflows/ whose name holds a line break, beside an ordinary changed file.
+	[InlineData("names-line-break", null, "NO LIST")]
+	public async Task TrustedDiffScript_NamesBetweenTwoCommits_ListsEveryChangedPath(
+		string row, string? expected, string? failed)
+	{
+		// Arrange
+		string script = TrustedDiffScript();
+
+		// Act
+		TrustedDiff result = await RunTrustedDiffAsync(script, "names", row);
+
+		// Assert
+		if (expected is not null)
+		{
+			result.ExitCode.Should().Be(0, result.Error);
+			result.Output.Should().Be(expected, "every path that differs is listed as it is, one to a line");
+		}
+		else
+		{
+			result.ExitCode.Should().NotBe(0);
+			result.Output.Should().BeEmpty("a list that can't be made prints no path, the ordinary file's included");
+			result.Error.Split('\n').Should().Contain(failed!, "the script names the step that failed, and no later one");
+		}
+
+		result.Saved.Should().Be("stale\n", "the names form neither removes nor writes the reviewers' diff");
+		result.Markers.Should().BeEmpty("the script runs no program the worktree's config names");
+		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
+	}
+
+	// The full diff of <main>...<head> in the scratch repository: the branch's change to text.txt and to the
+	// submodule's commit, and nothing of the commit main made after the branch point.
+	private const string FullReviewDiff = """
+		diff --git a/sub b/sub
+		index 1111111111111111111111111111111111111111..2222222222222222222222222222222222222222 160000
+		--- a/sub
+		+++ b/sub
+		@@ -1 +1 @@
+		-Subproject commit 1111111111111111111111111111111111111111
+		+Subproject commit 2222222222222222222222222222222222222222
+		diff --git a/text.txt b/text.txt
+		index 4cb29ea38f70d7c61b2a3a25b02e3bdf44905402..7f199469cdeca116f2f0a337aba8db4e1b3db0c8 100644
+		--- a/text.txt
+		+++ b/text.txt
+		@@ -1,3 +1,3 @@
+		 one
+		-two
+		+two job
+		 three
+
+		""";
+
+	private static string Sha256(string text)
+	{
+		return Convert.ToHexStringLower(
+			System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+	}
+
+	private sealed record TrustedDiff(
+		int ExitCode,
+		string Output,
+		string Error,
+		string[] Controls,
+		string[] Markers,
+		string[] LeftInCache,
+		string? Saved,
+		string[] SavedFolder,
+		bool JobFolderExists);
+
+	// The one fenced bash block of the skill that is the trusted diff, which step 6.1 holds.
+	private static string TrustedDiffScript()
+	{
+		string skill = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude/skills/workshop/SKILL.md"));
+		string[] scripts =
+		[
+			.. Regex.Matches(skill, @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline)
+				.Select(block => block.Groups[1].Value)
+				.Where(block => block.Contains("form=<form>", StringComparison.Ordinal)),
+		];
+		scripts.Should().ContainSingle("the skill states the trusted diff as one fenced bash script");
+		SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again").Should()
+			.Contain(scripts[0], "step 6.1 is where it's stated");
+		return scripts[0];
+	}
+
+	// What a job's commands could plant: one program, which leaves a marker named for the way git started it. As a
+	// textconv it prints the file as it is.
+	private const string PlantedDiffProgram = """
+		#!/usr/bin/env bash
+		: > "@SCRATCH@/markers/$1"
+		if [[ $1 == textconv ]]; then cat "$2"; fi
+		""";
+
+	// Builds a checkout with a linked worktree at .worktrees/7. The base holds a gitlink to a commit the repository
+	// lacks; main then makes a commit of its own, and the branch changes text.txt and the gitlink. The row's commits
+	// come next, then what it plants in the worktree with its control, which prints RAN=<what the old command showed>,
+	// and last the change the control couldn't run with: an overwritten object or a file in place of ~/.cache.
+	private const string TrustedDiffSetup = """
+		set -euo pipefail
+		cd "$SCRATCH"
+		mkdir home markers hooks
+		git init -q -b main main
+		cd main
+		job=.worktrees/7
+		saved=factory/jobs/7/review.diff
+		one=1111111111111111111111111111111111111111
+		two=2222222222222222222222222222222222222222
+		absent=0123456789abcdef0123456789abcdef01234567
+		mkdir -p .github/workflows factory/jobs/7
+		printf 'one\ntwo\nthree\n' > text.txt
+		echo base > main.txt
+		echo 'on: push' > .github/workflows/a.yml
+		git add text.txt main.txt .github
+		git update-index --add --cacheinfo "160000,$one,sub"
+		git commit -q -m base
+		base=$(git rev-parse HEAD)
+		git worktree add -q "$job" -b feature/7-test
+		echo main > main.txt
+		git commit -q -m main main.txt
+		main=$(git rev-parse HEAD)
+		git update-ref refs/remotes/origin/main "$main"
+		printf 'one\ntwo job\nthree\n' > "$job/text.txt"
+		git -C "$job" update-index --cacheinfo "160000,$two,sub"
+		git -C "$job" add text.txt
+		git -C "$job" commit -q -m job
+		head=$(git -C "$job" rev-parse HEAD)
+		old=$main
+		new=$head
+		echo stale > "$saved"
+		commit_in_job() {
+			git -C "$job" commit -q -m "$ROW"
+			old=$head
+			new=$(git -C "$job" rev-parse HEAD)
+		}
+		case $ROW in
+			main-missing) old=$absent ;;
+			head-missing | names-lacking) new=$absent ;;
+			unrelated) new=$(git -C "$job" commit-tree "$head^{tree}" -m unrelated) ;;
+			saved-folder)
+				rm "$saved"
+				mkdir "$saved"
+				echo kept > "$saved/kept.txt"
+				;;
+			no-job-folder) rm -r factory/jobs/7 ;;
+			names-submodule)
+				old=$base
+				git -C "$job" config diff.ignoreSubmodules all
+				;;
+			names-moved-file)
+				git -C "$job" mv .github/workflows/a.yml a.yml
+				commit_in_job
+				;;
+			names-non-ascii)
+				echo 'on: pull_request' > "$job/.github/workflows/"$'\303\251'".yml"
+				git -C "$job" add .github
+				commit_in_job
+				;;
+			names-line-break)
+				echo 'on: pull_request' > "$job/.github/workflows/a"$'\n'"b.yml"
+				echo more >> "$job/text.txt"
+				git -C "$job" add .github text.txt
+				commit_in_job
+				;;
+		esac
+
+		for role in external textconv hook; do
+			printf '#!/usr/bin/env bash\nexec "%s" %s "$@"\n' "$SCRATCH/planted.sh" "$role" > "$SCRATCH/$role.sh"
+		done
+		cp "$SCRATCH/hook.sh" "$SCRATCH/hooks/reference-transaction"
+		chmod +x "$SCRATCH"/*.sh "$SCRATCH"/hooks/*
+		info=$(git -C "$job" rev-parse --path-format=absolute --git-path info/attributes)
+		mkdir -p "$(dirname "$info")"
+		honest=$(git -C "$job" diff "$main...$head")
+		case $ROW in
+			moved-main)
+				git -C "$job" update-ref refs/remotes/origin/main "$head"
+				git -C "$job" config diff.ignoreSubmodules all
+				[[ $(git -C "$job" diff "origin/main...$head") != "$honest" ]] && echo RAN=differs
+				;;
+			programs)
+				git -C "$job" config diff.external "$SCRATCH/external.sh"
+				git -C "$job" config diff.planted.textconv "$SCRATCH/textconv.sh"
+				git -C "$job" config core.hooksPath "$SCRATCH/hooks"
+				printf '*.txt diff=planted\n' > "$info"
+				git -C "$job" diff "origin/main...$head" > /dev/null
+				git -C "$job" diff --no-ext-diff "origin/main...$head" > /dev/null
+				git -C "$job" update-ref refs/planted/control "$head"
+				git -C "$job" update-ref -d refs/planted/control
+				for role in external textconv hook; do
+					[[ -e $SCRATCH/markers/$role ]] && echo "RAN=$role"
+				done
+				rm -f "$SCRATCH"/markers/*
+				;;
+			attributes)
+				printf '* -diff\n' > "$info"
+				[[ $(git -C "$job" diff "origin/main...$head") != "$honest" ]] && echo RAN=differs
+				;;
+		esac
+
+		case $ROW in
+			swapped)
+				objects=$(git rev-parse --path-format=absolute --git-path objects)
+				to=$(git rev-parse "$head:text.txt")
+				from=$(git rev-parse "$head:main.txt")
+				chmod u+w "$objects/${to:0:2}/${to:2}"
+				cp "$objects/${from:0:2}/${from:2}" "$objects/${to:0:2}/${to:2}"
+				;;
+			cache-file | names-cache-file) : > "$HOME/.cache" ;;
+		esac
+		echo "OLD=$old"
+		echo "NEW=$new"
+		""";
+
+	// Runs the script from the scratch checkout's root, as the step says, with the form and the row's two ids filled
+	// in. HOME is a scratch folder and no GIT_ variable or config of the person's is inherited, so only the scratch
+	// repository's own config, which the row's settings and programs are in, could change the diff or start one.
+	private static async Task<TrustedDiff> RunTrustedDiffAsync(string script, string form, string row)
+	{
+		string scratch = Directory.CreateTempSubdirectory("trusted-diff-test-").FullName;
+
+		try
+		{
+			await File.WriteAllTextAsync(
+				Path.Combine(scratch, "planted.sh"),
+				PlantedDiffProgram.Replace("@SCRATCH@", scratch, StringComparison.Ordinal) + "\n",
+				TestContext.Current.CancellationToken);
+			(int setupExit, string setup, string setupError) = await RunBashAsync(TrustedDiffSetup, scratch, scratch, row);
+			setupExit.Should().Be(0, $"the scratch repository should be set up:\n{setup}{setupError}");
+			string[] lines = setup.Split('\n');
+			string filled = script
+				.Replace("<form>", form, StringComparison.Ordinal)
+				.Replace("<old>", Value(lines, "OLD="), StringComparison.Ordinal)
+				.Replace("<new>", Value(lines, "NEW="), StringComparison.Ordinal)
+				.Replace("<n>", "7", StringComparison.Ordinal);
+
+			(int exitCode, string output, string error) =
+				await RunBashAsync(filled, Path.Combine(scratch, "main"), scratch, row);
+
+			string cache = Path.Combine(scratch, "home", ".cache");
+			string jobFolder = Path.Combine(scratch, "main", "factory", "jobs", "7");
+			string saved = Path.Combine(jobFolder, "review.diff");
+			return new TrustedDiff(
+				exitCode,
+				output,
+				error,
+				[.. lines.Where(line => line.StartsWith("RAN=", StringComparison.Ordinal)).Select(line => line[4..])],
+				[.. Directory.EnumerateFileSystemEntries(Path.Combine(scratch, "markers")).Select(Path.GetFileName)!],
+				LeftInCache(cache),
+				File.Exists(saved) ? await File.ReadAllTextAsync(saved, TestContext.Current.CancellationToken) : null,
+				Directory.Exists(saved) ? [.. Directory.EnumerateFiles(saved).Select(NameAndText)] : [],
+				Directory.Exists(jobFolder));
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	private static string NameAndText(string file)
+	{
+		return $"{Path.GetFileName(file)}={File.ReadAllText(file)}";
+	}
+
+	// What the script left under ~/.cache: every entry of the folder or, where a row put an empty file in the folder's
+	// place, that file once it's no longer as the row left it.
+	private static string[] LeftInCache(string cache)
+	{
+		if (Directory.Exists(cache))
+		{
+			return [.. Directory.EnumerateFileSystemEntries(cache)];
+		}
+
+		return File.Exists(cache) && new FileInfo(cache).Length == 0 ? [] : [cache];
+	}
+
+	// Step 6.1, where the diff is saved and the trusted diff is stated.
+	private static string SaveTheDiffStep(string skill)
+	{
+		return SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again");
+	}
+
+	// The trusted diff is one command, so the three reads can't drift apart: stated once, in a repository of the
+	// session's own that takes nothing but two commits from the worktree.
+	[Fact]
+	public void Body_TrustedDiff_IsStatedOnceInAFreshBareRepositoryFromFullIds()
+	{
+		// Arrange
+		string file = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude/skills/workshop/SKILL.md"));
+		string skill = ReadSkill();
+		const string why =
+			"**The trusted diff** is the one command that compares two commits of a job, here and wherever a step names "
+			+ "it. A job's commands can write the worktree's `.git`, and a program one left running can move "
+			+ "`origin/main` or change git's settings there, so no diff between two commits is made in the worktree.";
+		const string run =
+			"Run it from the repository's root as one command, outside the sandbox, with `<old>` and `<new>` each a full "
+			+ "commit id you kept, never a shorter id or a name, and `<form>` either `review` or `names`:";
+		const string folder =
+			"Its bare repository is your own: a new folder under `~/.cache`, made by this command for this one diff and "
+			+ "removed by it however it ends, never kept for another diff or another job.";
+		const string fetches =
+			"It fetches the two commits from the worktree by their full ids, checks every object it gets against its "
+			+ "id, and takes no name and no setting from the worktree.";
+		const string everyJob = "Every job's diffs are made this way, a held job's included.";
+
+		// Act
+		string step = SaveTheDiffStep(skill);
+		string script = TrustedDiffScript();
+
+		// Assert
+		string[] inOrder = [why, run, "form=<form>; old=<old>; new=<new>;", folder, fetches, everyJob];
+		foreach (string sentence in inOrder)
+		{
+			step.Should().Contain(sentence);
+		}
+
+		inOrder.Select(sentence => step.IndexOf(sentence, StringComparison.Ordinal)).Should().BeInAscendingOrder();
+		Regex.Matches(skill, Regex.Escape("**The trusted diff**")).Should().ContainSingle("it's stated in step 6.1 alone");
+		Regex.Matches(file, Regex.Escape("mktemp -d ~/.cache/")).Should().HaveCount(
+			2, "only the merge check and the trusted diff make a repository, so no read has a copy of its own");
+		Regex.Matches(file, @"\bdiff --no-ext-diff\b").Should().ContainSingle("one command makes every diff of two commits");
+		Regex.Matches(file, "--name-only").Should().HaveCount(
+			2, "beside the trusted diff, only a manual fix's uncommitted files are listed by name");
+		script.Should().Contain("own=$(mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null)")
+			.And.Contain("trap 'rm -rf \"$own\"' EXIT")
+			.And.Contain("init --bare --quiet --template= \"$own/git\"")
+			.And.Contain("fetch --no-tags --no-recurse-submodules --quiet -- \"$job\" \"$old\" \"$new\"")
+			.And.NotContain("origin/main").And.NotContain("HEAD").And.NotContain("TMPDIR").And.NotContain("/tmp");
+	}
+
+	// Each read that compares two commits of a job goes through the trusted diff, with the sides the read is about.
+	[Theory]
+	// Step 6.1's review.diff: the full diff of <main>...<head>.
+	[InlineData(
+		"### 6. Review (stage Review)",
+		"2. Run `route.cs <n>` again",
+		"Make the trusted diff below in its review form, with `<old>` that same `<main>` and `<new>` the `<head>`: it "
+			+ "saves the full diff of `<main>...<head>` as `factory/jobs/<n>/review.diff`.",
+		true)]
+	// The check of a manual fix after its commit: the paths between the head step 7.4.1 left and the new head.
+	[InlineData(
+		"After a format or line fix",
+		"When both hold",
+		"And the diff between the two, the names form of step 6.1's trusted diff with `<old>` `<that head>` and `<new>` "
+			+ "`<new head>`, must list only the files the fix changed",
+		false)]
+	// The go-ahead's files rule: the paths between the head the person saw and the kept head.
+	[InlineData(
+		"**The files rule:**",
+		"- A clean merge of `main`",
+		"differs between that head and the kept head (the names form of step 6.1's trusted diff, with `<old>` the "
+			+ "go-ahead's `<head>` and `<new>` the kept head), the go-ahead lapsed:",
+		false)]
+	public void Body_TrustedDiff_EachRead_UsesItAndNeverTheWorktree(string start, string end, string read, bool review)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string section = SkillText.Between(skill, start, end);
+
+		// Assert
+		section.Should().Contain(read);
+		section.Should().NotMatchRegex(
+			@"-C \.worktrees/<n> diff\b[^`]*(<|HEAD|origin/main)",
+			"no diff between two commits is read in the worktree, with `git` or with `<git>`");
+		Regex.Matches(section, "trusted diff (below in its|with|, with)").Should()
+			.ContainSingle("the read is made once, with both of its sides");
+		if (!review)
+		{
+			section.Should().NotContain("review form", "the review form would replace the diff the reviewers read");
+		}
+	}
+
+	// A process a job left running can move the local origin/main, so the reviewers' diff starts from an id GitHub
+	// says its own main has, read once.
+	[Fact]
+	public void Body_Review_ReviewDiff_IsMadeOnlyFromAMainGitHubHas()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string readMain =
+			"- Read `<main>`, `git rev-parse origin/main`, once. Keep that full commit id in your conversation and never "
+			+ "read it again for this diff.";
+		const string ask =
+			"- Ask GitHub whether its own `main` contains it: "
+			+ "`gh api 'repos/{owner}/{repo}/compare/main...<main>' --jq .ahead_by`, as step 7.4.1 does before its merge.";
+		const string onlyZero = "Only exit 0 with exactly `0` lets the diff be made.";
+		const string stops = "Any other number, any other output or a failed call: save no `review.diff`";
+		const string make = "- Make the trusted diff below in its review form, with `<old>` that same `<main>`";
+
+		// Act
+		string step = SaveTheDiffStep(skill);
+
+		// Assert
+		string[] inOrder = [readMain, ask, onlyZero, stops, make];
+		foreach (string sentence in inOrder)
+		{
+			step.Should().Contain(sentence);
+		}
+
+		inOrder.Select(sentence => step.IndexOf(sentence, StringComparison.Ordinal)).Should().BeInAscendingOrder(
+			"GitHub is asked once `<main>` is read and before the diff is made from it");
+		Regex.Matches(step, Regex.Escape("rev-parse origin/main")).Should().ContainSingle("`<main>` is read once");
+		Regex.Matches(step, Regex.Escape("compare/main...")).Should().ContainSingle("GitHub is asked once")
+			.Which.Index.Should().Be(step.IndexOf("compare/main...<main>", StringComparison.Ordinal));
+	}
+
+	// A diff or a list that can't be made is never taken as an empty or an earlier one: each read says where its job
+	// ends up.
+	[Theory]
+	// GitHub doesn't confirm <main> at Review.
+	[InlineData(
+		"### 6. Review (stage Review)",
+		"2. Run `route.cs <n>` again",
+		"Any other number, any other output or a failed call: save no `review.diff`, start no reviewer, and stop and "
+			+ "tell the person, quoting the answer. The job stays at Review.")]
+	// The review form fails at Review.
+	[InlineData(
+		"### 6. Review (stage Review)",
+		"2. Run `route.cs <n>` again",
+		"When the review form fails here, the diff couldn't be made or saved: save no `review.diff`, start no reviewer, "
+			+ "and stop and tell the person, quoting what it printed. The job stays at Review. Never go on with an earlier "
+			+ "diff.")]
+	// Either of those two at step 7.4.2's save on HELD.
+	[InlineData(
+		"2. `gate.cs <n> --merge --push --head <head>`",
+		"Right before `job.cs merge <n> --head <head>`, the worktree's head",
+		"When step 6.1 can't save it there, because GitHub doesn't confirm `<main>` or the review form fails, save no "
+			+ "`review.diff`, stop and tell the person, and show them no earlier diff. Don't go on to step 6.8's "
+			+ "escalation: the job stays at Approve.")]
+	// The manual fix check's list.
+	[InlineData(
+		"After a format or line fix",
+		"When both hold",
+		"Anything else, or a check git can't answer, gets `job.cs move <n> escalated --note \"head moved after "
+			+ "review\"`, with no merge gate and no merge. A list the names form can't make, one with a path it can't "
+			+ "print included, is such a check, never an empty list and never a job to park: read no path of it.")]
+	// The files rule's list.
+	[InlineData(
+		"**The files rule:**",
+		"- A clean merge of `main`",
+		"A list the names form can't make for any other reason, one with a path it can't print included, ends it the "
+			+ "same way: read no path of such a list, the go-ahead doesn't hold, and the job goes to step 7.3 whatever "
+			+ "`noPersonReview` says.")]
+	public void Body_TrustedDiff_ThatCantBeMade_HasItsStatedEnd(string start, string end, string stated)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string section = SkillText.Between(skill, start, end);
+
+		// Assert
+		section.Should().Contain(stated);
+	}
+
+	// A format or line fix the orchestrator commits is the one commit nobody reviews, so it may not reach a file a
+	// person decides on, whatever the list made before the commit said.
+	[Theory]
+	[InlineData("protectedPaths")]
+	[InlineData("humanPaths")]
+	public void Body_ManualJob_FixThatCommittedAProtectedOrHumanPathsFile_Escalates(string setting)
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string beforeTheCommit =
+			"Before committing a fix, list what it changed (`git -C .worktrees/<n> diff --name-only`, and for a merge "
+			+ "the conflicted files): a fix that touches a file matching `protectedPaths` or `humanPaths` in "
+			+ "`factory/config.json` is not committed.";
+		const string escalates =
+			"Anything else, or a check git can't answer, gets `job.cs move <n> escalated --note \"head moved after "
+			+ "review\"`, with no merge gate and no merge.";
+		const string kept = "When both hold, that commit, your own, is now the kept head and the head step 7.4.1 left.";
+
+		// Act
+		string fixes = SkillText.Between(skill, "the orchestrator may make these fixes itself", "## /workshop retro");
+		Match afterTheCommit = Regex.Match(
+			fixes,
+			"must list only the files the fix changed, as you listed them before the commit, and no file matching "
+			+ "([^.]*) in `factory/config\\.json`, even one you listed before the commit\\.");
+
+		// Assert
+		afterTheCommit.Success.Should().BeTrue("the check after the commit names the files a person decides on");
+		afterTheCommit.Groups[1].Value.Should().Be("`protectedPaths` or `humanPaths`").And.Contain($"`{setting}`");
+		int[] order =
+		[
+			fixes.IndexOf(beforeTheCommit, StringComparison.Ordinal),
+			afterTheCommit.Index,
+			fixes.IndexOf(escalates, StringComparison.Ordinal),
+			fixes.IndexOf(kept, StringComparison.Ordinal),
+		];
+		order.Should().NotContain(-1, "the list before the commit and its refusal stay as they are")
+			.And.BeInAscendingOrder("such a file escalates before the new head becomes the kept head");
+		fixes[afterTheCommit.Index..order[2]].Should().Be(
+			afterTheCommit.Value + " The parent check runs with `<git>`, as step 6.1 states it, so nothing a job's "
+			+ "commands planted in the worktree's `.git` answers for the commit. ",
+			"nothing between the check and its escalation parks the job, warns or gives another note");
+	}
+
+	// The hash ties the file the reviewers read to the bytes the session made, so it's kept where no agent can write.
+	[Fact]
+	public void Body_Review_ReviewDiffSaved_KeepsItsSha256InTheConversationAndReplacesItAtEachSave()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string reviewForm =
+			"only then writes `factory/jobs/<n>/review.diff` and prints the SHA-256 of the bytes it made, hashed from "
+			+ "its own copy and never from the file in `factory/jobs/`.";
+		const string keeps =
+			"Keep the SHA-256 the review form prints in your conversation, never in a file, beside the kept head, and "
+			+ "replace it each time this step saves `review.diff`, step 7.4.2's save on `HELD` included. Never compute "
+			+ "it later from the file in `factory/jobs/`, which an agent can write.";
+
+		// Act
+		string step = SaveTheDiffStep(skill);
+		string mergeGate = SkillText.Between(
+			skill, "2. `gate.cs <n> --merge --push --head <head>`", "3. `job.cs merge <n> --head <head>`.");
+
+		// Assert
+		step.Should().Contain(reviewForm).And.Contain(keeps);
+		mergeGate.Should().Contain(
+			"so don't run `job.cs merge`: save `review.diff` as in step 6.1 and escalate as in step 6.8, with this "
+			+ "Round's reviews.",
+			"the save on `HELD` is step 6.1's, which replaces the kept head and the kept SHA-256");
+	}
+
+	// The review diff check, which step 7.4 states once for every merge.
+	private static string ReviewDiffCheck(string skill)
+	{
+		return SkillText.Between(skill, "**The review diff check:**", "1. Bring the branch up to date.");
+	}
+
+	// A diff that is gone or no longer the one the session saved may not be the one the reviewers read.
+	[Theory]
+	[InlineData("the file is missing")]
+	[InlineData("its SHA-256 differs from the kept one")]
+	public void Body_Merge_ReviewDiffMissingOrChanged_EscalatesInsteadOfMerging(string found)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string check = ReviewDiffCheck(skill);
+		Match escalates = Regex.Match(
+			check,
+			"When ([^.:]*), the job isn't merged: "
+			+ "`job\\.cs move <n> escalated --note \"review diff changed after review\"`\\.");
+
+		// Assert
+		check.Should().Contain(
+			"run `sha256sum factory/jobs/<n>/review.diff` and compare the SHA-256 it prints with the one you kept.");
+		escalates.Success.Should().BeTrue("one sentence says what both cases get");
+		escalates.Groups[1].Value.Should().Be("the file is missing, or its SHA-256 differs from the kept one")
+			.And.Contain(found);
+		check.Should().Contain(
+			"A missing file is never skipped or taken as unchanged, and a different one never only warns and is never "
+			+ "saved again and merged.");
+		Regex.Matches(check, "--note \"[^\"]*\"").Select(note => note.Value).Should()
+			.Equal(["--note \"review diff changed after review\""], "neither case gets another note");
+	}
+
+	// Every `job.cs merge` is a merge of what the reviewers read, the reruns too.
+	[Theory]
+	// Step 7.4.2's hand-over to the first merge, after its looks at the heads.
+	[InlineData(
+		"2. `gate.cs <n> --merge --push --head <head>`",
+		"3. `job.cs merge <n> --head <head>`.",
+		"When `gh` can't give the head, don't run `job.cs merge` either: stop and tell the person.",
+		"After those looks, once they let the job go on and right before `job.cs merge <n> --head <head>`, make step "
+			+ "7.4's review diff check: it comes between the looks and the merge, never before a wait.")]
+	// Each rerun in step 7.4.3, after the looks it repeats.
+	[InlineData(
+		"3. `job.cs merge <n> --head <head>`.",
+		"4. `MERGED`",
+		"otherwise, and once they end, the job gets `job.cs move <n> escalated --note \"head moved after review\"`.",
+		"After each repeat of those looks, and right before the rerun of `job.cs merge <n> --head <head>`, make step "
+			+ "7.4's review diff check again.")]
+	// The manual job's rerun after a failed check.
+	[InlineData(
+		"the orchestrator may make these fixes itself",
+		"Before committing a fix",
+		"- a failed check: rerun it once (`gh run rerun <run> --failed`), then `job.cs merge <n> --head <head>` again",
+		"That rerun of the merge after a failed check is a merge like any other: make step 7.4's review diff check "
+			+ "once the checks have run again and right before `job.cs merge <n> --head <head>`.")]
+	public void Body_Merge_EveryMergeCommand_ComparesTheReviewDiffsSha256First(
+		string start, string end, string looks, string compares)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string section = SkillText.Between(skill, start, end);
+
+		// Assert
+		ReviewDiffCheck(skill).Should().Contain(
+			"right before every `job.cs merge <n> --head <head>`, the first one and each rerun,");
+		section.Should().Contain(looks).And.Contain(compares);
+		section.LastIndexOf(looks, StringComparison.Ordinal).Should().BeLessThan(
+			section.IndexOf(compares, StringComparison.Ordinal),
+			"the comparison comes after the wait and the looks at the heads, right before the merge");
+		section[section.IndexOf(compares, StringComparison.Ordinal)..].Should()
+			.NotContain("sleep 60", "no wait comes between the comparison and the merge");
+	}
+
+	// A session that never saved the diff has no hash of its own, and the file on disk proves nothing about itself.
+	[Fact]
+	public void Body_Merge_GoAheadWithNoReviewDiffSavedInThisSession_HasNoSha256ToCompare()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string check = ReviewDiffCheck(skill);
+
+		// Assert
+		check.Should().Contain(
+			"Where a go-ahead typed in this session supplies the kept head and this session saved no `review.diff` for "
+			+ "the job, there is no kept SHA-256 to compare: say so, skip the check, and the rules for the go-ahead and "
+			+ "the reviewed head decide, as they do today. Never escalate such a job for the missing SHA-256, and never "
+			+ "take one from the `review.diff` on disk in its place.")
+			.And.Contain(
+				"A session that saved a `review.diff` for the job compares it, whether or not a go-ahead holds.")
+			.And.Contain(
+				"A job with neither a kept head nor such a go-ahead never gets here: the start of step 7 escalates it.");
+	}
+
 	private static string Value(string[] lines, string name)
 	{
 		return lines.Single(line => line.StartsWith(name, StringComparison.Ordinal))[name.Length..];
@@ -2511,7 +3243,8 @@ public sealed class WorkshopSkillTests
 	// orchestrator's own only when its one parent is the reviewed head and it changed the fix's files alone. An
 	// earlier merge gate may have pushed already, so the pull request's head is read again before the next one, or
 	// the wait after it would be for a head GitHub no longer shows. Both checks decide which commit counts as
-	// reviewed, so they read past what a job's commands can plant in the worktree's `.git`, as step 6.1 states it.
+	// reviewed: the parent check reads past what a job's commands can plant in the worktree's `.git`, as step 6.1
+	// states it, and the files come from step 6.1's trusted diff, which reads nothing in the worktree.
 	[Fact]
 	public void Body_ManualJob_FixTheOrchestratorCommits_SetsTheHeadToPass()
 	{
@@ -2524,8 +3257,10 @@ public sealed class WorkshopSkillTests
 			"Its only parent must be the head step 7.4.1 left: `<git> -C .worktrees/<n> rev-list --parents -n 1 <new "
 			+ "head>` prints the new head, then that head, and nothing more.";
 		const string onlyTheFixesFiles =
-			"And the diff between the two, `<git> -C .worktrees/<n> diff --name-only <that head> <new head>`, must list "
-			+ "only the files the fix changed, as you listed them before the commit.";
+			"And the diff between the two, the names form of step 6.1's trusted diff with `<old>` `<that head>` and "
+			+ "`<new>` `<new head>`, must list only the files the fix changed, as you listed them before the commit, and "
+			+ "no file matching `protectedPaths` or `humanPaths` in `factory/config.json`, even one you listed before the "
+			+ "commit.";
 		const string escalates =
 			"Anything else, or a check git can't answer, gets `job.cs move <n> escalated --note \"head moved after "
 			+ "review\"`, with no merge gate and no merge.";
@@ -2557,8 +3292,8 @@ public sealed class WorkshopSkillTests
 		Regex.Matches(fixes, "kept head and the head step 7.4.1 left").Should().ContainSingle(
 			"nothing keeps the head before the checks");
 		fixes.Should().Contain(
-			"Both run with `<git>`, as step 6.1 states it, so nothing a job's commands planted in the worktree's `.git` "
-			+ "answers for the commit.");
+			"The parent check runs with `<git>`, as step 6.1 states it, so nothing a job's commands planted in the "
+			+ "worktree's `.git` answers for the commit.");
 		SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again").Should().Contain(
 			"It is exactly: ```bash " + UntrustingGit + " ```", "step 6.1 states what `<git>` stands for, in full");
 	}
@@ -3479,7 +4214,9 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		rule.Should().Contain("`gate.json`'s `humanPaths`")
-			.And.Contain("git -C .worktrees/<n> diff --name-only <head> HEAD")
+			.And.Contain(
+				"(the names form of step 6.1's trusted diff, with `<old>` the go-ahead's `<head>` and `<new>` the kept "
+				+ "head)")
 			.And.NotContain("`humanPaths` or `protectedChanged`")
 			.And.Contain("The name diff doesn't count for a `protectedChanged` file: the protected patch decides");
 	}

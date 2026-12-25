@@ -1686,6 +1686,30 @@ public sealed partial class AgentFilesTests
 			.And.Contain("`/workshop manual <n>`");
 	}
 
+	// The reviewers judge only what the diff shows them, so the docs say why a job can't shape it: where it's made, from
+	// what, and against which main.
+	[Fact]
+	public void Docs_ReviewersDiff_SaysWhereItComesFrom()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string review = SkillText.Between(text, "8. **Review**", "9. **Approve**");
+
+		// Assert
+		review.Should().Contain("The diff they read, `review.diff`, comes from")
+			.And.Contain("a fresh bare repository made for that one diff and removed after it")
+			.And.Contain("filled from the worktree by full commit ids")
+			.And.Contain("against a `main` GitHub confirmed")
+			.And.Contain("takes no name and no setting from the worktree")
+			.And.Contain("A held job's diff is made the same way.")
+			.And.NotContain("made in the worktree")
+			.And.NotContain("against the local `origin/main`")
+			.And.NotContain("against `origin/main`");
+	}
+
 	// The Gate runs main's checks.sh, which a test pins, but checks.sh runs the branch's test projects and linter
 	// settings, so the person's read of a held push is what guards those. Where personReviewsProtected is false nobody
 	// reads a held push, and the reviewers, the security reviewer among them, and the approver guard them instead.
