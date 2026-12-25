@@ -720,7 +720,9 @@
   submodule whose path has an empty, "." or ".." part, so its changes can't be read.`, before any place is looked at.
   On Windows, where a backslash parts folders too and a colon names a drive, so does a path with either in it
   (`<worktree> has a submodule whose path has a part with a backslash or a colon, so its changes can't be read.`);
-  elsewhere both are plain characters of a name (`WorktreeGit.HoldsBackslashOrColon`).
+  elsewhere both are plain characters of a name (`WorktreeGit.HoldsBackslashOrColon`). `StatusAsync` hands the
+  platform to an internal overload that takes whether it is Windows, which the tests ask as either, so the refusal
+  and Windows's shared overrides are tested on any platform.
   `core.worktree`, which a job's commands can write into the config or a `config.worktree`, makes git answer for
   the folder it names, so a clean copy of the committed files there would make any worktree look clean. Right after
   the filters' lookup the status asks for the setting (`config --get-all core.worktree`, exit 1 or an empty answer
@@ -741,9 +743,12 @@
   links under another system can then count a file as changed, which keeps a worktree and never loses one. After
   the submodules are
   asked, it lists the index marks (`ls-files -v -z`) and every untracked file an ignore rule names (`ls-files
-  --others --ignored --exclude-standard -z`), and asks which rule decides each (`check-ignore -v -n -- ./<path>…`, in
-  batches of paths one command takes, exit 1 being no rule). git prints a source it won't print as it is in quotes,
-  with an octal escape for each byte, and that is decoded; an unquoted answer whose source or pattern holds a colon
+  --others --ignored --exclude-standard -z`), and asks which rule decides each (`check-ignore -v -n --no-index --
+  ./<path>…`, in batches of paths one command takes, exit 1 being no rule). Every path it asks about is untracked,
+  so the index isn't asked: with it, a folder that holds a tracked file, or a name that reads as a pattern for a
+  tracked one (`a[b].log` beside a tracked `ab.log`), would get no rule. git prints a source it won't print as it
+  is in quotes, with an octal escape for each byte, or with `core.quotePath=false` the character itself, one outside
+  the basic plane included, and that is decoded; an unquoted answer whose source or pattern holds a colon
   reads more than one way, and then every reading whose source can be an ignore file (a `.gitignore`, or
   `info/exclude`) has to name a committed one, which the true reading always is among. The status's own lines are
   read the same way: each side of a rename is in quotes or not by itself. A file stays hidden only when that rule
@@ -752,14 +757,23 @@
   one, hashes to the index's blob (`hash-object`, with the filters off, asked only when such a file is there). Any
   other file is a line `?? <path>`, or one for the topmost folder above it that holds no tracked file, as git lists
   an untracked folder: a file `info/exclude`, the person's ignore file or an untracked, edited or staged
-  `.gitignore` hides, that `.gitignore` being listed by git itself. So a file only a person's own ignore file or
+  `.gitignore` hides, that `.gitignore` being listed by git itself. git stops at the first folder a rule names, so
+  `info/exclude` naming `logs/` is its answer for `logs/a.log` though a committed `*.log` names that file. A file
+  whose answer is no committed rule is therefore asked about once more, when every `.gitignore` in the folders above
+  it, the worktree's own included, is committed (none there on disk that the index doesn't track, and no tracked
+  one git's status lists or a mark hides an edit of): `ls-files --others --ignored
+  --exclude-per-directory=.gitignore -z -- <path>…` lists what the `.gitignore` files alone ignore, with
+  `GIT_LITERAL_PATHSPECS=1` so each path is a name and never a pattern, and a file it lists stays hidden. A
+  repository inside the worktree is listed as one path that ends in a slash and is judged as a file is: one no
+  committed rule ignores is a line `?? <path>/`. So a file only a person's own ignore file or
   `info/exclude` names now counts as uncommitted, and the way to ignore one is a committed `.gitignore`; what such a
   one names, build output included, stays hidden. Every file with an assume-unchanged or skip-worktree mark, which
   git compares with nothing, is a line for its path marked `M`, edited or not, unless git's status lists it
-  already. An ignored
+  already. A marked submodule gets no second line for what it holds: the mark's line, or git's own for a staged
+  one, is its one line. An ignored
   file whose path isn't UTF-8 can't be asked about, so the nearest folder above it whose own path is UTF-8 is asked
-  about in its place: when a committed `.gitignore` ignores that folder, as it does build output, the file stays
-  hidden whatever its name. With no such folder, or one no committed rule ignores, even where a committed rule
+  about in its place, kept apart from the paths git listed: when a committed `.gitignore` ignores that folder, as
+  it does build output, the file stays hidden whatever its name. With no such folder, or one no committed rule ignores, even where a committed rule
   names the file itself, the status fails with exit code 128 (`<worktree> has an untracked file whose path isn't
   UTF-8, so its changes can't be read.`), and so does a `check-ignore` that answers
   for fewer paths than it was asked (`<worktree>'s ignore rules weren't answered for every file, so its changes

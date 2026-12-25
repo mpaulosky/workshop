@@ -649,7 +649,10 @@ assume-unchanged or skip-worktree mark, in a submodule as well. The Gate then ca
 `clean.cs` keeps it (`its worktree has uncommitted changes`). Only a committed, unchanged `.gitignore` still hides a
 file, so that is the way to ignore one in a job's worktree: a file only the person's own ignore file or
 `info/exclude` names counts as uncommitted. A file whose name isn't UTF-8 stays hidden only inside a folder such a
-`.gitignore` ignores, and fails the status anywhere else.
+`.gitignore` ignores, and fails the status anywhere else. Where `info/exclude` names a folder, git stops there and
+never says what a committed rule makes of a file in it, so such a file is asked about once more, of the `.gitignore`
+files alone: it stays hidden when they ignore it and each one in the folders above it is committed. A repository
+inside the worktree that no committed rule ignores is reported as `?? <path>/`.
 The settings that make git compare less are set too, as one set of shared overrides on every command of the status
 that reads the index or the worktree: `core.excludesFile` (nothing), `core.fileMode` and `core.symlinks` (`true`,
 `false` on Windows), `core.trustctime` (`true`), `core.checkStat` (`default`), `core.untrackedCache` (`false`) and
