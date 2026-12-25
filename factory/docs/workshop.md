@@ -64,7 +64,8 @@ script, prompt and config file here is written from scratch, and none of its fil
    from the local `origin/main`. It takes no name and no setting from the worktree, whose `.git` a job's commands can
    write: a moved `origin/main` or a changed git setting there would hide a change from the reviewers. A held job's
    diff is made the same way. The reviewers and the approver read a copy a job's commands can't write, in a folder
-   of the session's own under `~/.cache`; `review.diff` in the job's folder is the record. The session keeps the diff's
+   of the session's own under `~/.cache`; the person who decides on a held job is shown that same copy, and
+   `review.diff` in the job's folder is the record. The session keeps the diff's
    SHA-256 beside the head the reviewers saw, and a `review.diff` that is missing or different right before a merge
    escalates the job instead.
 9. **Approve** (Opus). APPROVE merges `main` into the branch locally, runs the merge gate (fast and slow tiers) before
