@@ -422,7 +422,8 @@ public sealed partial class Gate(
 	/// <returns>
 	///   The count, or <c>Gate.OriginMismatch</c> or <c>Gate.OriginUnverified</c> as for a job, <c>Gate.ChecksFailed</c>,
 	///   <c>Gate.GitFailed</c> when the folder can't be made, as for a <c>Gate</c> built without a scratch folder, or
-	///   the worktree can't be added, as in a checkout whose config holds a conditional include, or
+	///   the worktree can't be added, as in a checkout whose own config holds a conditional include or whose own
+	///   <c>config.worktree</c> holds any include (a plain one in <c>.git/config</c> stops nothing), or
 	///   <c>Gate.BuildFileAbove</c> when a folder above that one holds a <c>nuget.config</c>, or can't be read, before
 	///   the checks or after them.
 	/// </returns>

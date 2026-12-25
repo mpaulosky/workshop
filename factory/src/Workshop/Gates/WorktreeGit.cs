@@ -60,9 +60,11 @@ internal static class WorktreeGit
 	// one off.
 	private const string HookSettings = @"^hook\.";
 
-	// The pattern that lists every conditional include, whatever its condition: git lower-cases a section's name and
-	// leaves the condition as written.
-	private const string IncludeSettings = @"^includeif\.";
+	// The pattern that lists every include, plain ("include.path") and conditional ("includeif.<condition>.path"),
+	// whatever its condition: git lower-cases a section's name and leaves the condition as written.
+	private const string IncludeSettings = @"^include(if)?\.";
+	private const string ConditionalSection = "includeif.";
+	private const string WorktreeScope = "worktree";
 	private const string HookSection = "hook.";
 
 	// No hooks folder: no hook file runs, whoever's config names a folder of them.
@@ -219,8 +221,11 @@ internal static class WorktreeGit
 	///   no hook runs, from a hooks folder or named by the config itself; and a blob the checkout lacks isn't fetched
 	///   from a promisor remote, so the add fails. A lookup that fails, or a filter's or a hook's name that isn't
 	///   UTF-8, is the answer, and then nothing was added. Neither is anything added to a checkout whose own config
-	///   holds a conditional include: what it brings in for the new worktree's git dir, no lookup in the checkout
-	///   lists, so it couldn't be turned off.
+	///   holds a conditional include, or whose own <c>config.worktree</c> holds any include: what either brings in for
+	///   the new worktree's git dir, no lookup in the checkout lists, so it couldn't be turned off. A condition can
+	///   hold only there, and git copies <c>config.worktree</c> into that git dir, where a relative path leads to
+	///   another file. A plain include in <c>.git/config</c> stops nothing: the checkout and the new worktree read
+	///   that same file, so the lookups list what it brings in.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="checkout">The main checkout.</param>
@@ -231,7 +236,7 @@ internal static class WorktreeGit
 	public static async Task<CommandResult> AddAsync(
 		ICommandRunner git, string checkout, string worktree, string commit, CancellationToken cancellationToken)
 	{
-		if (await ConditionalIncludeAsync(git, checkout, cancellationToken).ConfigureAwait(false) is { } refused)
+		if (await IncludeAsync(git, checkout, cancellationToken).ConfigureAwait(false) is { } refused)
 		{
 			return refused;
 		}
@@ -338,11 +343,16 @@ internal static class WorktreeGit
 		return (null, variables);
 	}
 
-	// The refusal for a checkout whose own config holds a conditional include, the lookup that failed, or null. The
-	// lookup lists each with the scope of the file it's in, following the includes: "local" and "worktree" are the
+	// The refusal for a checkout whose own config holds an include that can bring in, for the new worktree's git dir,
+	// what no lookup in the checkout lists; or the lookup that failed; or null. One lookup lists every include, plain
+	// and conditional, with the scope of the file it's in, following the includes: "local" and "worktree" are the
 	// checkout's own files, and whatever those include, which a job's commands can write; the person's own and the
-	// system's aren't. git exits 1 when no config holds one.
-	private static async Task<CommandResult?> ConditionalIncludeAsync(
+	// system's aren't. A conditional one there is refused, since its condition can hold only in the new git dir. So
+	// is a plain one of scope "worktree": git copies config.worktree into .git/worktrees/<id>, where a relative path
+	// leads to another file than in the checkout, and a file that is missing or empty now can name a program by
+	// then. A plain one of scope "local" is read from the same file by both, so the lookups list what it brings in.
+	// git exits 1 when no config holds one.
+	private static async Task<CommandResult?> IncludeAsync(
 		ICommandRunner git, string checkout, CancellationToken cancellationToken)
 	{
 		CommandResult listed = await ReadAsync(
@@ -361,10 +371,20 @@ internal static class WorktreeGit
 
 		// Each is its scope, a NUL, its name and a NUL.
 		string[] parts = listed.Output.Split('\0');
-		bool own = parts.Where((_, place) => place % 2 == 0).Any(scope => scope is "local" or "worktree");
-		return own
-			? Refusal(
+		List<(string Scope, string Name)> includes =
+			[.. Enumerable.Range(0, parts.Length / 2).Select(place => (parts[2 * place], parts[(2 * place) + 1]))];
+		if (includes.Exists(include => include.Scope is "local" or WorktreeScope
+			&& include.Name.StartsWith(ConditionalSection, StringComparison.OrdinalIgnoreCase)))
+		{
+			return Refusal(
 				$"{checkout}'s git config holds a conditional include, which can name a program only the new worktree's "
+				+ "git would run, so nothing was added. Remove the include, then try again.");
+		}
+
+		// Any other name the pattern lists is a plain include's.
+		return includes.Exists(include => include.Scope == WorktreeScope)
+			? Refusal(
+				$"{checkout}'s config.worktree holds an include, which can name a program only the new worktree's "
 				+ "git would run, so nothing was added. Remove the include, then try again.")
 			: null;
 	}

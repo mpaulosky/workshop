@@ -35,7 +35,8 @@ JobFolders folders = new(root.FullName);
 ProcessCommandRunner gh = new("gh");
 
 // gh fills {owner}/{repo} from the checkout's origin, which sandboxed commands can change: for a repository the
-// person's environment vouches for, both adapters name it themselves, as clean.cs does.
+// person's environment vouches for, both adapters name it themselves, as clean.cs does. With no trusted repository
+// every GitHub call is refused (GitHub.Failed) and gh never runs, while a command that calls no GitHub still works.
 ICommandRunner github = CleanCli.Gh(
 	gh, settings.Repository,
 	TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)));

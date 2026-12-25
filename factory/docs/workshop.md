@@ -634,7 +634,9 @@ whether a branch is behind it, and deletes a branch with a push that names the c
 (`--force-with-lease`), so one that moved meanwhile stays. It asks GitHub for the pull requests of that repository
 by name, through the `gh` runner `job.cs` gives its issue and pull request calls too (`CleanCli.Gh`): for a trusted
 repository it fills `{owner}` and `{repo}` in a call's endpoint itself and tells `gh pr ready` the repository with
-`--repo`, so `gh` reads nothing from the checkout's `origin`. With no trusted repository `clean.cs` prints one
+`--repo`, so `gh` reads nothing from the checkout's `origin`. With no trusted repository that runner refuses each
+call without running `gh`, which would ask the repository `origin` names, and the call fails with `GitHub.Failed`;
+`job.cs` commands that call no GitHub, such as `stop` and `list`, keep working. `clean.cs` then prints one
 `SKIPPED origin:` line and a `KEPT local` line for each local branch, asks for no pull request and deletes nothing,
 since only the repository the checkout's `origin` names could say what merged. Its `git branch -D`, `git worktree
 remove` and `git worktree prune` run in the checkout with no hook, from a hooks folder or named by the config itself.
@@ -642,7 +644,9 @@ The baseline counts in a folder made in the same cache folder (`gate.cs` passes 
 with `Gate.GitFailed`, never falling back to `$TMPDIR`) and removed as the repositories are. Its `git worktree add`
 runs in the checkout too, so it goes through `WorktreeGit`: no filter and no hook that config names runs, a blob the
 checkout lacks is never fetched, and a checkout whose own config holds a conditional include (`includeIf`) gets no
-worktree at all, since what it brings in only for the new worktree no lookup in the checkout lists. The baseline's
+worktree at all, since what it brings in only for the new worktree no lookup in the checkout lists. Neither does
+one whose own `config.worktree` holds any include: git copies that file into the new worktree's git dir, where a
+relative path leads to another file. A plain include in `.git/config`, which both read, stops nothing. The baseline's
 forced `git worktree remove` and its `git worktree prune` run the same way, with every hook off. The Gate's checks
 still run
 the branch's code

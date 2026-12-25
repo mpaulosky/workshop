@@ -8,7 +8,14 @@
   with the configured `repository` and the person's `WORKSHOP_TRUSTED_REPOSITORIES`: for a repository the list
   names, ignoring case, it fills `{owner}` and `{repo}` itself, in the call's endpoint only, so a title, a body or a
   comment that holds them stays as written, and adds `--repo <owner>/<name>` to `gh pr ready`, the one call that
-  isn't `gh api`. With no trusted repository the runner is `gh` itself, as before. `clean.cs` asks for a branch's
+  isn't `gh api`. With no trusted repository (no `repository`, one that is no `owner/name`, or one the list leaves
+  out) the runner never runs `gh`, which would ask the repository `origin` names: it refuses each call with exit
+  code 1 and an error that says why, `factory/config.json names no repository on GitHub, so GitHub isn't asked.` or
+  `factory/config.json names <repository>, which WORKSHOP_TRUSTED_REPOSITORIES doesn't list, so GitHub isn't
+  asked.`, each with what to do about it, and the adapters answer `GitHub.Failed` with that error. Only the call is
+  refused, never the script: `job.cs` commands that call no GitHub, such as `stop`, `resume`, `list` and `answer`,
+  keep working, and one that does, such as `queue`, fails as for a call GitHub refused. `clean.cs` asks for a
+  branch's
   pull requests through `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or
   `GitHub.BadResponse`
   through `GhCalls`. Tests substitute `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.
@@ -41,7 +48,8 @@
   worktree too, printing `KEPT local <branch>: no trusted repository can say whether it merged` for each branch but
   `main`, since only the repository the checkout's `origin` names could say what merged: it asks for no pull
   request, runs no `ls-remote`, `fetch`, `push`, `branch -D` or `worktree remove`, makes no repository, and exits 0,
-  with `--dry-run` too. The checkout is no longer fetched with `--prune`, and
+  with `--dry-run` too. Its one `git worktree prune` still runs then, as at the end of any run, and never under
+  `--dry-run`. The checkout is no longer fetched with `--prune`, and
   `--dry-run` changes nothing, there or at the trusted repository. The pull requests are asked for in the same
   repository: `CleanCli.PullRequests` gives `GhPullRequests` the runner `job.cs` uses (`CleanCli.Gh`, above), so
   `gh` takes nothing from the checkout's `origin`. `git branch -D` and `git worktree prune` run through
@@ -488,7 +496,8 @@
   --detach <folder> <commit>` runs outside the sandbox in the checkout, whose git config sandboxed commands can
   write, so it goes through `WorktreeGit.AddAsync` (below): no filter and no hook that config names runs, and a blob
   the checkout lacks is never fetched, which refuses the count with `Gate.GitFailed` before `checks.sh` runs. So
-  does a conditional include (`includeIf`) in the checkout's own config, which the add refuses (below). After the
+  does a conditional include (`includeIf`) in the checkout's own config, and any include in its own
+  `config.worktree`, each of which the add refuses (below). After the
   checks, which ran `main`'s own tests, the forced `git worktree remove` and the `git worktree prune` each run through
   `WorktreeGit.ChangeAsync`, with no hook; when the hooks can't be turned off neither runs, the folder is still
   deleted and the count stands. So the
@@ -657,12 +666,22 @@
   off. `AddAsync` also turns every
   filter off, listed in the checkout, so a checked-out file is written as it's stored. Before anything else it
   refuses a checkout whose own config holds a conditional include, whatever its condition (`config -z --show-scope
-  --name-only --get-regexp ^includeif\.`, where the scope `local` or `worktree` is the checkout's own config, the
+  --name-only --get-regexp ^include(if)?\.`, one lookup that lists plain and conditional includes, where the scope
+  `local` or `worktree` is the checkout's own config, the
   files it includes among them; exit 1, or nothing listed, is none): such an include can bring in a filter or a hook
   only for the new worktree's git dir, which no lookup in the checkout lists. It answers exit code 128 and
   `<checkout>'s git config holds a conditional include, which can name a program only the new worktree's git would
   run, so nothing was added. Remove the include, then try again.`, and one in the person's own config, which a
-  job's commands can't write, doesn't stop the add. A git too old to know
+  job's commands can't write, doesn't stop the add. It refuses a plain include (`include.path`) in the checkout's
+  own `config.worktree` too (the scope `worktree`, with `extensions.worktreeConfig` on), whether or not the file it
+  names is there: `git worktree add` copies that file into the new worktree's git dir, `.git/worktrees/<id>`, where
+  a relative path leads to another file than in the checkout, so `../x.inc` names a missing file for every lookup
+  in the checkout and `.git/worktrees/x.inc` for the new worktree. That answers exit code 128 and `<checkout>'s
+  config.worktree holds an include, which can name a program only the new worktree's git would run, so nothing was
+  added. Remove the include, then try again.`; with a conditional include there too, the conditional one's error is
+  given. A plain include in `.git/config` stops nothing, since the checkout and the new worktree read that same
+  file and the lookups list what it brings in, and neither does a plain one of the person's own. A git too old to
+  know
   `--no-lazy-fetch` fails every such
   read, the Gate's included. The lookups of
   the grafts file carry the options but not the variables, since with `GIT_GRAFT_FILE` git answers the variable's

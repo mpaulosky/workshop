@@ -23,7 +23,7 @@ namespace Workshop.Cleanup;
 ///   deletes a remote branch through the checkout: it lists, fetches and pushes at
 ///   <c>https://github.com/&lt;repository&gt;.git</c> from a bare repository of its own, and only when the person's
 ///   <c>WORKSHOP_TRUSTED_REPOSITORIES</c> lists the repository <c>factory/config.json</c> names. With none it touches
-///   no remote and says so. Its commands that change the checkout run with every hook off.
+///   no remote, keeps every local branch and says so. Its commands that change the checkout run with every hook off.
 /// </summary>
 /// <param name="repositoryRoot">The main checkout.</param>
 /// <param name="git">Runs <c>git</c>.</param>
@@ -52,7 +52,8 @@ public sealed class CleanCli(
 	/// <summary>
 	///   The pull requests <c>clean.cs</c> asks GitHub for, through <see cref="Gh" />: for a trusted repository each
 	///   call names it, and <c>gh</c> is left nothing to fill from the checkout's <c>origin</c>. A run with no trusted
-	///   repository asks for none.
+	///   repository asks for none, and each call made anyway is refused with <c>GitHub.Failed</c> without running
+	///   <c>gh</c>.
 	/// </summary>
 	/// <param name="gh">Runs <c>gh</c>.</param>
 	/// <param name="repository">The repository <c>factory/config.json</c> names, as <c>owner/name</c>, or none.</param>
@@ -69,19 +70,36 @@ public sealed class CleanCli(
 	///   endpoint from the checkout's <c>origin</c>, which sandboxed commands can change, so for a trusted repository
 	///   the runner fills them in with its name first, in the endpoint only, and tells <c>gh pr ready</c> the
 	///   repository with <c>--repo</c>. A title, a body or a comment that holds the placeholders stays as written.
+	///   With no trusted repository the runner never runs <c>gh</c>, which would ask the repository <c>origin</c>
+	///   names: it refuses each call with exit code 1 and an error that says why, which an adapter turns into
+	///   <c>GitHub.Failed</c>. Sandboxed commands can write <c>factory/config.json</c> too, so the person's variable
+	///   decides. It refuses the call and not the script, so a command that calls no GitHub still works.
 	/// </summary>
 	/// <param name="gh">Runs <c>gh</c>.</param>
 	/// <param name="repository">The repository <c>factory/config.json</c> names, as <c>owner/name</c>, or none.</param>
 	/// <param name="trustedRepositories">The repositories the person vouches for.</param>
-	/// <returns>The runner that names the repository, or <paramref name="gh" /> itself when none is trusted.</returns>
+	/// <returns>
+	///   The runner that names the repository, or one that refuses each call when none is trusted; never
+	///   <paramref name="gh" /> itself.
+	/// </returns>
 	public static ICommandRunner Gh(
 		ICommandRunner gh, string? repository, IReadOnlyCollection<string> trustedRepositories)
 	{
 		ArgumentNullException.ThrowIfNull(gh);
-		return repository is not null && TrustedRepositories.Contains(trustedRepositories, repository)
-			&& repository.Split('/') is [string owner, string name]
-				? new NamedRepository(gh, owner, name)
-				: gh;
+
+		// A name that is no owner/name names no repository on GitHub, whatever the list holds.
+		if (repository?.Split('/') is not [string owner, string name])
+		{
+			return new NoRepository(
+				"factory/config.json names no repository on GitHub, so GitHub isn't asked. Add \"repository\": "
+				+ "\"<owner>/<name>\" to it.");
+		}
+
+		return TrustedRepositories.Contains(trustedRepositories, repository)
+			? new NamedRepository(gh, owner, name)
+			: new NoRepository(
+				$"factory/config.json names {repository}, which {TrustedRepositories.Variable} doesn't list, so GitHub "
+				+ $"isn't asked. If that's this repository, add it to {TrustedRepositories.Variable} in your shell.");
 	}
 
 	/// <summary>
@@ -174,7 +192,7 @@ public sealed class CleanCli(
 
 	private async Task<int> CleanAsync(
 		Dictionary<string, string> localTips, Dictionary<string, string> remoteTips,
-		List<(string Path, string? Branch)> checkouts, Trusted? trusted, bool dryRun, CancellationToken cancellationToken)
+		List<(string Path, string? Branch)> checkouts, Trusted trusted, bool dryRun, CancellationToken cancellationToken)
 	{
 		// Every branch is looked up before anything is deleted, so a GitHub failure leaves the repository as it was.
 		Dictionary<string, IReadOnlyList<BranchPull>> pulls = [];
@@ -202,7 +220,7 @@ public sealed class CleanCli(
 		foreach ((string branch, string tip) in remoteTips)
 		{
 			string? kept = await KeepAsync(tip, pulls[branch], local: false, trusted, cancellationToken).ConfigureAwait(false)
-				?? await RemoveRemoteAsync(branch, tip, trusted!, dryRun, cancellationToken).ConfigureAwait(false);
+				?? await RemoveRemoteAsync(branch, tip, trusted, dryRun, cancellationToken).ConfigureAwait(false);
 			await ReportAsync("origin", branch, tip, kept, dryRun, cancellationToken).ConfigureAwait(false);
 		}
 
@@ -222,7 +240,7 @@ public sealed class CleanCli(
 
 	// Why the branch must stay, or null when a pull request merged everything on it.
 	private async Task<string?> KeepAsync(
-		string tip, IReadOnlyList<BranchPull> pulls, bool local, Trusted? trusted, CancellationToken cancellationToken)
+		string tip, IReadOnlyList<BranchPull> pulls, bool local, Trusted trusted, CancellationToken cancellationToken)
 	{
 		if (pulls.FirstOrDefault(pull => pull.Open) is { } open)
 		{
@@ -256,7 +274,7 @@ public sealed class CleanCli(
 	// so the checkout never answers for a remote branch. A head the trusted repository doesn't hand over proves
 	// nothing: the branch is kept.
 	private async Task<bool> BehindAsync(
-		string tip, string head, bool local, Trusted? trusted, CancellationToken cancellationToken)
+		string tip, string head, bool local, Trusted trusted, CancellationToken cancellationToken)
 	{
 		string[] behind = ["merge-base", "--is-ancestor", tip, head];
 		if (local)
@@ -269,11 +287,6 @@ public sealed class CleanCli(
 			{
 				return asked.ExitCode == 0;
 			}
-		}
-
-		if (trusted is null)
-		{
-			return false;
 		}
 
 		if (!_fetched.TryGetValue(head, out bool fetched))
@@ -421,6 +434,24 @@ public sealed class CleanCli(
 
 	// The run's own repository and the address of the trusted one.
 	private sealed record Trusted(string Folder, string Address);
+
+	// The gh of a run with no trusted repository: it answers each call itself, as a gh that failed, and runs nothing.
+	// The error holds no "(HTTP 404)", which an adapter reads as GitHub saying the thing is already gone.
+	private sealed class NoRepository(string why) : ICommandRunner
+	{
+		private readonly CommandResult _refused = new(Refused, string.Empty, why + "\n");
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			return Task.FromResult(_refused);
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			return Task.FromResult(_refused);
+		}
+	}
 
 	// A gh that is asked for one repository by its name: the placeholders gh would fill from the checkout's origin
 	// are filled in before it sees them. The adapters run only gh api, whose endpoint is the one argument gh fills
