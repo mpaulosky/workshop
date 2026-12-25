@@ -2466,7 +2466,7 @@ public sealed class WorkshopSkillTests
 		section.Should().NotMatchRegex(
 			@"-C \.worktrees/<n> diff\b[^`]*(<|HEAD|origin/main)",
 			"no diff between two commits is read in the worktree, with `git` or with `<git>`");
-		Regex.Matches(section, "trusted diff (below in its|with|, with)").Should()
+		Regex.Matches(section, "trusted diff( below in its| with|, with)").Should()
 			.ContainSingle("the read is made once, with both of its sides");
 		if (!review)
 		{
