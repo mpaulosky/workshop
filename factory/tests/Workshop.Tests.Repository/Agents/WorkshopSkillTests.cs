@@ -2823,6 +2823,9 @@ public sealed class WorkshopSkillTests
 			"Anything else, or a check git can't answer, gets `job.cs move <n> escalated --note \"head moved after "
 			+ "review\"`, with no merge gate and no merge.";
 		const string kept = "When both hold, that commit, your own, is now the kept head and the head step 7.4.1 left.";
+		const string checkedFirst =
+			"After a format or line fix, read the worktree's new head (`git -C .worktrees/<n> rev-parse HEAD`) and, "
+			+ "before it becomes the kept head, check two things.";
 
 		// Act
 		string fixes = SkillText.Between(skill, "the orchestrator may make these fixes itself", "## /workshop retro");
@@ -2837,13 +2840,14 @@ public sealed class WorkshopSkillTests
 		int[] order =
 		[
 			fixes.IndexOf(beforeTheCommit, StringComparison.Ordinal),
+			fixes.IndexOf(checkedFirst, StringComparison.Ordinal),
 			afterTheCommit.Index,
 			fixes.IndexOf(escalates, StringComparison.Ordinal),
 			fixes.IndexOf(kept, StringComparison.Ordinal),
 		];
 		order.Should().NotContain(-1, "the list before the commit and its refusal stay as they are")
 			.And.BeInAscendingOrder("such a file escalates before the new head becomes the kept head");
-		fixes[afterTheCommit.Index..order[2]].Should().Be(
+		fixes[afterTheCommit.Index..order[3]].Should().Be(
 			afterTheCommit.Value + " The parent check runs with `<git>`, as step 6.1 states it, so nothing a job's "
 			+ "commands planted in the worktree's `.git` answers for the commit. ",
 			"nothing between the check and its escalation parks the job, warns or gives another note");
