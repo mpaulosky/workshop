@@ -50,7 +50,8 @@ test-fix jobs, with a short kebab-case slug of the title. In later rounds, keep 
    A new test has to fail on its assertion, or on the exact error the criterion is about: a compile error isn't the
    failure to record. When the tests don't compile, add only the signatures they need, each throwing
    `NotImplementedException`, after the tests-only commit, and run the tests again: that second failure is the one
-   `build.md` records.
+   `build.md` records. In that second run, a `NotImplementedException` thrown by an added signature is an accepted
+   failure, though it's neither the test's assertion nor the criterion's exact error.
 3. Write the least code that makes them pass. Commit it: `feat(<scope>): <Summary>` (or `fix`, `refactor`).
    Before you finish, check each test you wrote against every lesson in `<lessons>`, and strengthen one that has the
    gap.
