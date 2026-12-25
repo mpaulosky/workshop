@@ -14,7 +14,8 @@ namespace Workshop.Gates;
 
 /// <summary>
 ///   Matches changed paths against <c>protectedPaths</c> in <c>factory/config.json</c>: the paths a job changes only
-///   when intake names the file, and then only after a person's review.
+///   when intake names the file, and then only after a person's review where <c>personReviewsProtected</c> is
+///   <c>true</c>.
 /// </summary>
 public static class ProtectedPaths
 {

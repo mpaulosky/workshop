@@ -74,7 +74,9 @@
   (`Job <issue> is at <stage>, but its issue wasn't commented: <code>: <message>`) and still exits 0, and it isn't
   retried. The moves to Merged that `merge` and `sync` make comment `Workshop: <from> → Merged, Round <n>: PR #<pr>.`
   after `job.json` is saved, with a failed comment only a warning, as for a move; `sync` keeps one warning for each
-  job it ended.
+  job it ended. Steps 1.2 and 7.1 of `/workshop` recognize these comments by how they start, `Workshop: <Stage> (Round`
+  or `Workshop: <Stage> →`, so a change to the comments' format in `factory/src/Workshop/Jobs/Pipeline.cs` changes that
+  rule in `.claude/skills/workshop/SKILL.md` too.
 - `job.cs move <issue> rejected` requires `--note`, from Intake as from Escalated: one that's missing, or blank once
   made one line as the comment shows it, is refused with `Job.NoteRequired` before GitHub is called
   (`Pipeline.MoveAsync`; `Job.MoveTo` is unchanged). After `job.json` is saved and the move's one comment posted, the
@@ -711,7 +713,8 @@
   fails the whole status with its exit code and error. The runner reads and passes text as UTF-8, so a filter's name
   that isn't UTF-8 can't be turned off and a submodule's path that isn't can't be looked at: either fails the status,
   and so does a submodule's `.git` that is no repository, each with exit code 128, an error of the helper's own and
-  no `git status` run. `clean.cs`'s `git worktree remove` gets the filter overrides too, listed in the worktree it
+  no `git status` run. Neither `submodule.<name>.ignore` nor `diff.ignoreSubmodules` hides a submodule's changes from
+  that status. `clean.cs`'s `git worktree remove` gets the filter overrides too, listed in the worktree it
   removes and placed after the inherited settings the same way, and removes nothing when that lookup fails or names
   a filter that isn't UTF-8; the baseline's forced remove starts no status and needs none. It doesn't stop a filter
   or a submodule written between a lookup and the status that follows it, by a process a job's commands left
