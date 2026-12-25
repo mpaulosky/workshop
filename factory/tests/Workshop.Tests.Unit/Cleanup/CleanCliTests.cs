@@ -1080,8 +1080,12 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		// Assert
 		(await run.Should().NotThrowAsync()).Subject.Should().Be(1);
 		_error.ToString().Should().StartWith(Start);
-		_error.ToString()[Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows")
-			.And.Contain(scratch);
+		_error.ToString()[Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows");
+		if (scratch.Length > 0)
+		{
+			_error.ToString()[Start.Length..].Should().Contain(scratch, "the error names the folder it couldn't make");
+		}
+
 		foreach (string command in (string[])["init", "ls-remote", "fetch", "push"])
 		{
 			git.Of(command).Should().BeEmpty($"no {command} runs without the folder");

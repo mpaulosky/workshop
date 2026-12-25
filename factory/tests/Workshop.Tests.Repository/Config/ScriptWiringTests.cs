@@ -182,9 +182,9 @@ public sealed partial class ScriptWiringTests
 		+ @"TrustedRepositories\.Parse\(Environment\.GetEnvironmentVariable\(TrustedRepositories\.Variable\)\)\);")]
 	private static partial Regex OriginCheck();
 
-	// <type> <name> = CleanCli.Gh(gh, settings.Repository, TrustedRepositories.Parse(...Variable)).
+	// ICommandRunner <name> = CleanCli.Gh(gh, settings.Repository, TrustedRepositories.Parse(...Variable)).
 	[GeneratedRegex(
-		@"\b(?<name>\w+)=CleanCli\.Gh\(gh,settings\.Repository,"
+		@"ICommandRunner(?<name>\w+)=CleanCli\.Gh\(gh,settings\.Repository,"
 		+ @"TrustedRepositories\.Parse\(Environment\.GetEnvironmentVariable\(TrustedRepositories\.Variable\)\)\);")]
 	private static partial Regex NamingRunner();
 
