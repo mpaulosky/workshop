@@ -524,6 +524,9 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
 		string other = await GitBranchPushTests.BareAsync(_git, Path.Combine(_folder.Path, "other.git"));
 		await Git("push", other, "main", "feature/1-done");
+
+		// A branch only the other repository holds: a listing read there would name it.
+		await Git("push", other, "main:refs/heads/feature/9-elsewhere");
 		string github = Path.Combine(_folder.Path, "github");
 		Directory.CreateDirectory(Path.Combine(github, "octo"));
 		Directory.CreateSymbolicLink(Path.Combine(github, "octo", "app.git"), _origin);
@@ -577,7 +580,10 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		Lines(await GitIn(other, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")).Should()
 			.Contain($"refs/heads/feature/1-done {head}", "the other repository is never read or changed");
 		programs.Markers().Should().BeEmpty("no program the checkout's config names may run");
-		Lines(_output.ToString()).Should().Contain($"DELETED origin feature/1-done (was {head})");
+		Lines(_output.ToString()).Should().Contain($"DELETED origin feature/1-done (was {head})")
+			.And.NotContain(
+				line => line.Contains("feature/9-elsewhere", StringComparison.Ordinal),
+				"only the trusted repository's branches are listed");
 	}
 
 	// git picks the program that makes an SSH connection from core.sshCommand, which the checkout's config can set.
@@ -705,6 +711,17 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		git.Of("remove").Should().ContainSingle().Which.Line.Should().Contain(NoHooks);
 		git.Calls.Where(call => call.Line.Contains("--git-dir=", StringComparison.Ordinal)).Should().NotBeEmpty()
 			.And.OnlyContain(call => call.Line.Contains(NoHooks, StringComparison.Ordinal));
+		if (config == "the checkout's, as a hook it names itself")
+		{
+			// git runs that hook for no event of a worktree's removal today, so only the variables show it's off there.
+			foreach (string command in new[] { "-D", "remove" })
+			{
+				Dictionary<string, string> set = git.Of(command).Should().ContainSingle().Which.Variables!.Split('|')
+					.Select(variable => variable.Split('=', 2)).ToDictionary(parts => parts[0], parts => parts[1]);
+				string key = set.Should().ContainSingle(variable => variable.Value == "hook.planted.enabled").Which.Key;
+				set[key.Replace("_KEY_", "_VALUE_", StringComparison.Ordinal)].Should().Be("false");
+			}
+		}
 	}
 
 	[Fact]
@@ -713,7 +730,9 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		// Arrange
 		string worktree = Path.Combine(_clone, ".worktrees", "1");
 		string head = await Branch("feature/1-done", worktree: "1");
-		string more = await Branch("feature/1-done-more");
+		// At the merged head itself, so only its name keeps it.
+		await Git("branch", "feature/1-done-more", head);
+		await Git("push", "origin", "feature/1-done-more");
 		string main = (await Git("rev-parse", "main")).Trim();
 		await GitIn(_origin, "tag", "feature/1-done", head);
 		Pull("feature/1-done", new BranchPull(7, Open: false, Merged: true, head));
@@ -726,7 +745,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		exitCode.Should().Be(0, _error.ToString());
 		(await Branches()).Should().Equal("feature/1-done-more", "main");
 		Lines(await GitIn(_origin, "for-each-ref", "--format=%(refname) %(objectname)")).Should().Equal(
-			$"refs/heads/feature/1-done-more {more}", $"refs/heads/main {main}", $"refs/tags/feature/1-done {head}");
+			$"refs/heads/feature/1-done-more {head}", $"refs/heads/main {main}", $"refs/tags/feature/1-done {head}");
 		Directory.Exists(worktree).Should().BeFalse();
 		string[] lines = Lines(_output.ToString());
 		lines.Should().Contain($"DELETED local feature/1-done (was {head})")

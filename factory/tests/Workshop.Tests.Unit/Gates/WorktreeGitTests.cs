@@ -409,10 +409,11 @@ public sealed class WorktreeGitTests : IDisposable
 		}
 
 		string worktree = Path.Combine(_folder.Path, "added");
+		RecordingGit git = new(real);
 
 		// Act
 		CommandResult added = await WorktreeGit.AddAsync(
-			real, root, worktree, commit, TestContext.Current.CancellationToken);
+			git, root, worktree, commit, TestContext.Current.CancellationToken);
 
 		// Assert
 		added.ExitCode.Should().Be(0, added.Error);
@@ -420,6 +421,13 @@ public sealed class WorktreeGitTests : IDisposable
 			.Should().Be("one.txt\n", "the file is checked out as it's stored");
 		_planted.Ran("planted").Should().BeFalse("the add runs no filter the config names");
 		(await GitAsync(real, worktree, "rev-parse", "HEAD")).Trim().Should().Be(commit);
+
+		// This git skips a filter's smudge once its process is set to nothing, so only the add's variables show that
+		// smudge is set to nothing too, which a git that asked smudge first would need.
+		Dictionary<string, string> set = git.Of("add").Should().ContainSingle().Which.Variables!.Split('|')
+			.Select(variable => variable.Split('=', 2)).ToDictionary(parts => parts[0], parts => parts[1]);
+		string key = set.Should().ContainSingle(variable => variable.Value == $"filter.{name}.smudge").Which.Key;
+		set[key.Replace("_KEY_", "_VALUE_", StringComparison.Ordinal)].Should().BeEmpty();
 	}
 
 	[Theory]
