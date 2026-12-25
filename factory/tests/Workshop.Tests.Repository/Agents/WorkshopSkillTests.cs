@@ -2345,18 +2345,25 @@ public sealed class WorkshopSkillTests
 		script.Should().NotContain("ln ", "the copy is no link to the saved file");
 	}
 
-	// The person's shell may export CDPATH. A `cd` to a bare relative name then searches its folders and prints the one
-	// it entered, and the script's output is read as two lines: so the job's folder is entered as `./factory/jobs/<n>`.
-	[Fact]
-	public async Task TrustedDiffScript_ReviewFormWithCdpathExported_SavesTheDiffAndPrintsOnlyItsTwoLines()
+	// The person's shell may export CDPATH. A `cd` to a bare relative name then searches its folders first and prints
+	// the one it entered, and the script's output is read as two lines: so the job's folder is entered as
+	// `./factory/jobs/<n>`, which searches none.
+	[Theory]
+	// The folder the script starts in, so the bare name leads to the same folder and only the printed line differs.
+	[InlineData(".", "main")]
+	// A folder that holds a factory/jobs/7 of its own, which the bare name would enter in the job's folder's place.
+	[InlineData("$SCRATCH/elsewhere", "elsewhere")]
+	public async Task TrustedDiffScript_ReviewFormWithCdpathExported_SavesTheDiffAndPrintsOnlyItsTwoLines(
+		string cdpath, string bareNameLeadsTo)
 	{
 		// Arrange
 		string script = TrustedDiffScript();
 		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-		const string exported = "export CDPATH=.\n";
+		string exported =
+			"mkdir -p \"$SCRATCH/elsewhere/factory/jobs/7\" && export CDPATH=\"" + cdpath + "\" || exit 9\n";
 
 		// Act
-		(string control, int exitCode, string output, string error, string? saved, string? copy) =
+		(string control, int exitCode, string output, string error, string? saved, string? copy, string[] elsewhere) =
 			await InScratchCheckoutAsync(script, "review", "cdpath", async (scratch, filled, setup) =>
 			{
 				(_, string plain, _) = await RunFilledAsync(exported + "cd factory/jobs/7 2>/dev/null", scratch, "cdpath");
@@ -2371,12 +2378,13 @@ public sealed class WorkshopSkillTests
 					File.Exists(file) ? await File.ReadAllTextAsync(file, cancellationToken) : null,
 					printedLines.Length > 1 && File.Exists(printedLines[1])
 						? await File.ReadAllTextAsync(printedLines[1], cancellationToken)
-						: null);
+						: null,
+					Entries(Path.Combine(scratch, "elsewhere", "factory", "jobs", "7")));
 			});
 
 		// Assert
 		control.Should().EndWith(
-			"/main/factory/jobs/7\n",
+			$"/{bareNameLeadsTo}/factory/jobs/7\n",
 			"with this CDPATH a `cd` to the bare name has to print the folder it entered, or the run proves nothing");
 		exitCode.Should().Be(0, error);
 		string[] lines = output.Split('\n');
@@ -2387,6 +2395,7 @@ public sealed class WorkshopSkillTests
 		lines[2].Should().BeEmpty("the second line ends the output");
 		saved.Should().Be(FullReviewDiff, "review.diff in the job's folder is the full diff");
 		copy.Should().Be(FullReviewDiff, "the path it printed is the copy's, with the same bytes");
+		elsewhere.Should().BeEmpty("nothing is saved in a folder CDPATH names");
 	}
 
 	// The full diff of <main>...<head> in the scratch repository: the branch's change to text.txt and to the
