@@ -209,6 +209,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		Directory.Exists(Path.Combine(_clone, ".worktrees", "7")).Should().BeTrue();
 		Directory.EnumerateFileSystemEntries(_scratch.Path).Should().BeEmpty("clean.cs removes its own repository");
 		git.Of("push").Should().BeEmpty();
+		git.Of("prune").Should().BeEmpty("a dry run leaves git's records of the worktrees as they were too");
 		git.Of("ls-remote").Should().ContainSingle("the trusted repository's branches are still listed");
 	}
 
