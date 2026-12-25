@@ -183,7 +183,8 @@ public sealed class ChecksScriptTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0, output);
 		Path.Exists(item).Should().BeFalse();
-		output.Should().NotContain("leftover");
+		output.Split('\n').Should().NotContain(line =>
+			line.StartsWith("checks.sh: warning:", StringComparison.Ordinal));
 		(await HoldsAsync(outside, "folder")).Should().BeTrue();
 		new DirectoryInfo(link).LinkTarget.Should().Be(Temporary);
 		Directory.Exists(Temporary).Should().BeTrue();
@@ -373,6 +374,42 @@ public sealed class ChecksScriptTests : IDisposable
 			Path.Combine(Tree, "TestResults", "steps.tsv"), TestContext.Current.CancellationToken);
 		steps.Should().Contain(step => step.Contains("Markdown"));
 		steps.Should().Contain(step => step.Contains("Line width"));
+	}
+
+	[Fact]
+	public async Task Checks_MoreOldLeftoversThanOneCommandTakes_RemovesThemAll()
+	{
+		// Arrange
+		const int Count = 25_000;
+		await EmptyTreeAsync();
+		Directory.CreateDirectory(Temporary);
+		DateTime old = DateTime.UtcNow.AddMinutes(-Old);
+		for (int i = 0; i < Count; i++)
+		{
+			string name = "CodeCoverage." + i.ToString(CultureInfo.InvariantCulture).PadLeft(187, '0');
+			string file = Path.Combine(Temporary, name);
+			await File.WriteAllBytesAsync(file, [], TestContext.Current.CancellationToken);
+			File.SetLastWriteTimeUtc(file, old);
+		}
+
+		(int atOnce, string refusal) = await RunAsync(
+			_scratch.Path,
+			"bash",
+			"-c",
+			"""export LC_ALL=C; files=("$1"/CodeCoverage.*); echo "${#files[@]}"; "$(type -P true)" "${files[@]}" """,
+			"bash",
+			Temporary);
+		atOnce.Should().NotBe(0);
+		refusal.Should().StartWith($"{Count}\n").And.Contain("Argument list too long");
+
+		// Act
+		(int exitCode, string output) = await ChecksAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		Directory.EnumerateFileSystemEntries(Temporary, "CodeCoverage.*").Should().BeEmpty();
+		output.Split('\n').Should().NotContain(line =>
+			line.StartsWith("checks.sh: warning:", StringComparison.Ordinal));
 	}
 
 	[Fact]
