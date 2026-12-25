@@ -125,8 +125,8 @@ public sealed class CleanCli(
 				cancellationToken).ConfigureAwait(false);
 
 			// Only the repository gh would read from the checkout's origin could say what merged, and that name is as
-			// writable as the config: no pull request is asked for, and every local branch and worktree stays.
-			foreach (string branch in localTips.Keys.Where(branch => branch != Main))
+			// writable as the config: no pull request is asked for, and every local branch and worktree stays. The tips never hold main.
+			foreach (string branch in localTips.Keys)
 			{
 				await output.WriteLineAsync(
 					$"KEPT local {branch}: no trusted repository can say whether it merged".AsMemory(), cancellationToken)
