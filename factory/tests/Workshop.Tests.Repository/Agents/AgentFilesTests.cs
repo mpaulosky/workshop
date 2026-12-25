@@ -1702,9 +1702,13 @@ public sealed partial class AgentFilesTests
 		review.Should().Contain("The diff they read, `review.diff`, comes from")
 			.And.Contain("a fresh bare repository made for that one diff and removed after it")
 			.And.Contain("filled from the worktree by full commit ids")
-			.And.Contain("against a `main` GitHub confirmed")
+			.And.Contain(
+				"against GitHub's own `main`, whose id is read from GitHub and never from the local `origin/main`")
 			.And.Contain("takes no name and no setting from the worktree")
 			.And.Contain("A held job's diff is made the same way.")
+			.And.Contain("The reviewers and the approver read a copy a job's commands can't write")
+			.And.Contain("`review.diff` in the job's folder is the record")
+			.And.NotContain("GitHub confirmed", "an older commit of `main` passes a check that only confirms one")
 			.And.NotContain("made in the worktree")
 			.And.NotContain("against the local `origin/main`")
 			.And.NotContain("against `origin/main`");
