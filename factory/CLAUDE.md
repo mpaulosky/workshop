@@ -773,8 +773,8 @@
   one, is its one line. An ignored
   file whose path isn't UTF-8 can't be asked about, so the nearest folder above it whose own path is UTF-8 is asked
   about in its place, kept apart from the paths git listed: when a committed `.gitignore` ignores that folder, as
-  it does build output, the file stays hidden whatever its name. With no such folder, or one no committed rule ignores, even where a committed rule
-  names the file itself, the status fails with exit code 128 (`<worktree> has an untracked file whose path isn't
+  it does build output, the file stays hidden whatever its name. With no such folder, or one no committed rule
+  ignores, even where a committed rule names the file itself, the status fails with exit code 128 (`<worktree> has an untracked file whose path isn't
   UTF-8, so its changes can't be read.`), and so does a `check-ignore` that answers
   for fewer paths than it was asked (`<worktree>'s ignore rules weren't answered for every file, so its changes
   can't be read.`). A marked `.gitignore` that `hash-object` gave no id for counts as changed. Each of these
