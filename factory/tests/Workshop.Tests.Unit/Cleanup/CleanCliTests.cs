@@ -1270,7 +1270,8 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	// commands can change, as they can factory/config.json: the runner refuses the call itself and gh never runs.
 	[Theory]
 	[MemberData(nameof(GhCallsRefused))]
-	public async Task Gh_NoTrustedRepository_RefusesEveryCallWithoutRunningGh(string call, string repository, string error)
+	public async Task Gh_NoTrustedRepository_RefusesEveryCallWithoutRunningGh(
+		string call, string repository, string error)
 	{
 		// Arrange: a gh that would answer every call, a 404 included, if it were asked
 		RecordingGh gh = new(_ => new CommandResult(0, "[]", string.Empty));
