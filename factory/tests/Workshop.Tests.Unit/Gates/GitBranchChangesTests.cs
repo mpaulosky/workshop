@@ -1000,8 +1000,9 @@ public sealed class GitBranchChangesTests
 						environment.Count == (noExcludesFile ? 5 : 2)
 						&& environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"
 						&& environment.GetValueOrDefault("GIT_NO_LAZY_FETCH") == "1"
-						&& (!noExcludesFile || string.Join('|', environment.OrderBy(variable => variable.Key, StringComparer.Ordinal)
-							.Select(variable => $"{variable.Key}={variable.Value}")) == WorktreeGitTests.NoExcludesFile)),
+						&& (!noExcludesFile || string.Join(
+							'|', environment.OrderBy(variable => variable.Key, StringComparer.Ordinal)
+								.Select(variable => $"{variable.Key}={variable.Value}")) == WorktreeGitTests.NoExcludesFile)),
 					Arg.Any<CancellationToken>())
 				.Returns(result);
 			return;

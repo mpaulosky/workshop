@@ -632,7 +632,9 @@ internal static class WorktreeGit
 				string[] answers = judged.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 				if (answers.Length != batch.Count)
 				{
-					return (Refusal($"{worktree}'s ignore rules weren't answered for every file, so its changes can't be read."), []);
+					return (
+						Refusal($"{worktree}'s ignore rules weren't answered for every file, so its changes can't be read."),
+						[]);
 				}
 
 				for (int place = 0; place < batch.Count; place++)
