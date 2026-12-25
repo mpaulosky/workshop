@@ -84,5 +84,6 @@ after it:
 }
 ```
 
-`missing` is `criterion`, `failure path`, `fails if`, `edge case` or `level`. `criterion` is the number of the criterion the finding is about,
+`missing` is `criterion`, `failure path`, `fails if`, `edge case` or `level`.
+`criterion` is the number of the criterion the finding is about,
 or `null` when the spec has none for it. `verdict` is `pass` only when `findings` is empty, and `changes` otherwise.
