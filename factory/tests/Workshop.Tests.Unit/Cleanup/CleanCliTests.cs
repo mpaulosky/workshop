@@ -213,6 +213,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		git.Of("push").Should().BeEmpty();
 		git.Of("prune").Should().BeEmpty("a dry run leaves git's records of the worktrees as they were too");
 		git.Of("ls-remote").Should().ContainSingle("the trusted repository's branches are still listed");
+		ReadsTheCheckoutProtected(git);
 	}
 
 	[Fact]
@@ -718,6 +719,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		(string Line, string? Variables) prune = git.Of("prune").Should().ContainSingle().Subject;
 		prune.Line.Should().Be($"-C|{_clone}|{WorktreeGitTests.Options}-c|core.hooksPath=/dev/null|worktree|prune");
 		prune.Variables.Should().Contain(WorktreeGitTests.Variables);
+		ReadsTheCheckoutProtected(git);
 		if (config == "the checkout's, as a hook it names itself")
 		{
 			// git runs that hook for no event of a worktree's removal today, so only the variables show it's off there.
@@ -981,6 +983,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 			prune.Variables.Should().Contain(WorktreeGitTests.Variables);
 		}
 
+		ReadsTheCheckoutProtected(git);
 		_pulls.ReceivedCalls().Should().BeEmpty("no pull request is asked for with no trusted repository");
 		Lines(_output.ToString()).Should().Equal(
 			line, "KEPT local feature/1-done" + Kept, "KEPT local feature/2-other" + Kept);
@@ -1160,45 +1163,43 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 
 	// The calls of both adapters over the runner job.cs and clean.cs share, each as the arguments gh gets, joined
 	// with "|". The trusted list spells the repository in another letter case.
-	public static TheoryData<string, string, string[]> GhCallsMade => new()
+	public static TheoryData<string, string[]> GhCallsMade => new()
 	{
 		{
-			"a comment", "trusted",
+			"a comment",
 			["api|-X|POST|repos/octo/app/issues/42/comments|-f|body=See {owner}/{repo}"]
 		},
 		{
-			"a draft pull request", "trusted",
+			"a draft pull request",
 			[
 				"api|-i|-X|POST|repos/octo/app/pulls|-f|title=Title {owner}/{repo}|-f|head=feature/1-done|-f|base=main|-F|"
 				+ "draft=true|-f|body=Body {owner}/{repo}",
 			]
 		},
 		{
-			"the pull requests of a branch", "trusted",
+			"the pull requests of a branch",
 			["api|repos/octo/app/pulls?state=all&per_page=100&head=octo:feature%2F1-done"]
 		},
-		{ "marked ready", "trusted", ["pr|ready|7|--repo|octo/app"] },
+		{ "marked ready", ["pr|ready|7|--repo|octo/app"] },
 		{
-			"marked ready, when gh pr ready fails", "trusted",
+			"marked ready, when gh pr ready fails",
 			["pr|ready|7|--repo|octo/app", "api|-X|POST|repos/octo/app/pulls/7/ccr/ready_for_review"]
 		},
 		{
-			"squash-merged", "trusted",
+			"squash-merged",
 			["api|-X|PUT|repos/octo/app/pulls/7/merge|-f|merge_method=squash|-f|sha=0123abc"]
 		},
-		{ "the overload with variables", "trusted", ["api|repos/octo/app/pulls?head=octo:{branch}"] },
+		{ "the overload with variables", ["api|repos/octo/app/pulls?head=octo:{branch}"] },
 	};
 
 	// gh fills {owner} and {repo} from the checkout's origin, in the endpoint only: the runner fills the same places
 	// with the trusted repository first, and leaves a title, a body or a comment that holds them as it was written.
 	[Theory]
 	[MemberData(nameof(GhCallsMade))]
-	public async Task Gh_CallsOfTheAdapters_NameTheTrustedRepositoryOnlyInTheEndpoint(
-		string call, string repository, string[] calls)
+	public async Task Gh_CallsOfTheAdapters_NameTheTrustedRepositoryOnlyInTheEndpoint(string call, string[] calls)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(call);
-		repository.Should().Be("trusted");
 		RecordingGh gh = new(args => new CommandResult(
 			call.EndsWith("fails", StringComparison.Ordinal) && args[0] == "pr" ? 1 : 0, "[]", string.Empty));
 		ICommandRunner sut = CleanCli.Gh(gh, "octo/app", ["Octo/App"]);
@@ -1392,6 +1393,24 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		{
 			Calls.Add((string.Join('|', args), environment));
 			return Task.FromResult(answer(args));
+		}
+	}
+
+	// The two reads every run starts with, of the checkout's branches and of its worktrees: each runs once, in the
+	// checkout, with the options and the variables of every other read there. Real git answers a plain one the same,
+	// so only the command shows it.
+	private void ReadsTheCheckoutProtected(WorktreeGitTests.RecordingGit git)
+	{
+		string[] reads =
+		[
+			"for-each-ref|--format=%(refname:lstrip=2) %(objectname)|refs/heads", "worktree|list|--porcelain",
+		];
+		foreach (string read in reads)
+		{
+			(string Line, string? Variables) call = git.Calls
+				.Where(made => made.Line.EndsWith("|" + read, StringComparison.Ordinal)).Should().ContainSingle(read).Subject;
+			call.Line.Should().Be($"-C|{_clone}|{WorktreeGitTests.Options}{read}");
+			call.Variables.Should().Be(WorktreeGitTests.Variables, read);
 		}
 	}
 
