@@ -1292,7 +1292,9 @@ public sealed class WorktreeGitTests : IDisposable
 			],
 			"the filters are listed first, right before git status and right before hash-object");
 		unbroken.Of("ls-files").Should().HaveCount(
-			4, "the index, the marks, the ignored files and what the .gitignore files alone ignore are each listed");
+			5,
+			"the index, the marks, the ignored files and what the .gitignore files alone ignore are each listed, and "
+				+ "edited/ and sub/, which that last listing gives with what they hold, are listed against no index");
 
 		for (int place = 0; place < unbroken.Calls.Count; place++)
 		{
@@ -1317,7 +1319,7 @@ public sealed class WorktreeGitTests : IDisposable
 		CommandResult whole = await WorktreeGit.StatusAsync(unbroken, root, TestContext.Current.CancellationToken);
 		whole.Should().Be(new CommandResult(0, string.Empty, string.Empty));
 		unbroken.Calls[0].Line.Should().Be(
-			$"-C|{root}|{Options}|--git-dir=.git|rev-parse|--git-dir", "the .git folder is asked about first of all");
+			$"-C|{root}|{Options}--git-dir=.git|rev-parse|--git-dir", "the .git folder is asked about first of all");
 		unbroken.Of("--exclude-per-directory=.gitignore").Should().NotBeEmpty("the .gitignore files alone are asked");
 
 		for (int place = 0; place < unbroken.Calls.Count; place++)
@@ -1378,10 +1380,19 @@ public sealed class WorktreeGitTests : IDisposable
 		else
 		{
 			git.Of("ls-files").Should().HaveCount(
-				4, "a file only info/exclude names is asked of the .gitignore files alone");
-			git.Of("--exclude-per-directory=.gitignore").Should().ContainSingle();
+				5, "a file only info/exclude names is asked of the .gitignore files alone, and two folders against no index");
+			git.Of("--exclude-per-directory=.gitignore").Should().HaveCount(2);
 			git.Of("hash-object").Should().ContainSingle();
 		}
+
+		// The listings against an index that holds nothing name it in their variables, and no file is at that name.
+		const string Index = "GIT_INDEX_FILE=";
+		List<string> noIndex = [.. git.Of("--exclude-per-directory=.gitignore")
+			.SelectMany(call => call.Variables!.Split('|'))
+			.Where(variable => variable.StartsWith(Index, StringComparison.Ordinal))
+			.Select(variable => variable[Index.Length..])];
+		noIndex.Should().NotBeEmpty("a folder listed with what it holds is asked about once more")
+			.And.OnlyContain(index => !Path.Exists(index), "the listing reads and writes no index");
 
 		bool windows = OperatingSystem.IsWindows();
 		foreach ((string line, string? variables) in readers)
@@ -2494,7 +2505,7 @@ public sealed class WorktreeGitTests : IDisposable
 		status.Should().Be(new CommandResult(
 			128, string.Empty, $"{worktree} holds no .git of its own, so its changes can't be read.\n"));
 		recording.Calls.Should().ContainSingle("no lookup of the filters and no status ran").Which.Line.Should().Be(
-			$"-C|{worktree}|{Options}|--git-dir=.git|rev-parse|--git-dir");
+			$"-C|{worktree}|{Options}--git-dir=.git|rev-parse|--git-dir");
 	}
 
 	// A repository of its own inside another checkout, as a nested clone is, still answers for itself.
