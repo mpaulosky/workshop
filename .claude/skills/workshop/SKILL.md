@@ -80,19 +80,38 @@ The request: $ARGUMENTS
   which names the pull request it left open; never when `EXISTS` names one opened in an earlier Round, whose body this
   run didn't post.
 - Up to `concurrency` jobs (`factory/config.json`) are active at once. Run their agents side by side, spawning each
-  job's next agent in the same turn. Run the scripts one at a time, and take one job at a time through step 7.4, so
-  only one is merging: another job that reaches step 7.4 waits there until the first's step 7.4 is done. A merge gate
-  running in the background is still that job's step 7.4. In [/workshop run --team](#workshop-run---team) the lead
-  still runs every script, and each job's builder runs in that job's pane.
+  job's next agent in the same turn, and take one job at a time through step 7.4, so only one is merging: another job
+  that reaches step 7.4 waits there until the first's step 7.4 is done. A merge gate running in the background is
+  still that job's step 7.4. In [/workshop run --team](#workshop-run---team) the lead still runs every script, and
+  each job's builder runs in that job's pane.
 - Run the long steps in the background, so you read the person's messages between short ones: start every agent as a
   background agent, and run `gate.cs` with `run_in_background` whenever it runs the checks (`--push`,
   `--merge --push` and `--baseline`). Claude Code tells you when an agent answers or a background command exits.
   Meanwhile keep working the other jobs up to their own step 7.4.
-- A background script counts as running until it exits: the next script waits for it, and so does any step that
-  changes the main checkout, its `origin/main` or the worktree the script works on, such as a fetch, a pull or a merge
-  of `main`. The board (step 0.4) is the one exception: it runs for the whole run, and nothing waits for it. The waits
-  call no script: step 7.4's call only `gh`, and the idle wait only `sleep`. `job.cs stop <n>` waits for no script
-  either: it only marks the job, and a script that is running reads the mark before it saves, merges or pushes.
+- A background script counts as running until it exits: the next script waits for it, except one the rule on gates
+  side by side allows beside a gate, and so does any step that changes the main checkout, its `origin/main` or the
+  worktree the script works on, such as a fetch, a pull or a merge of `main`. The board (step 0.4) holds up nothing:
+  it runs for the whole run, and nothing waits for it. The waits call no script: step 7.4's call only `gh`, and the
+  idle wait only `sleep`. `job.cs stop <n>` waits for no script either: it only marks the job, and a script that is
+  running reads the mark before it saves, merges or pushes.
+- **Gates side by side.** A gate is a `gate.cs` run that runs the checks: `--push`, `--merge --push` or `--baseline`.
+  Up to two gates run at once, never three. Every script this rule doesn't name as allowed beside a gate still waits
+  for a running gate to exit. A `gate.cs --baseline` run counts as one of the two gates, and no gate starts while a
+  baseline that refreshes the count for a new `main` runs. Anything that changes the main checkout, `origin/main` or a
+  worktree being gated waits until no gate is running, and no gate starts while it runs. That holds for any command,
+  not only for a script or for the steps named here: a commit or a `merge --abort` in a gated worktree waits too, and
+  so does step 8's `clean.cs`. Among the steps it covers are any fetch, any pull, the merge of `main` into a branch in
+  step 5.1, the one in step 7.4.1, and step 7.4.4's pull, `clean.cs` and baseline. A gate runs the main checkout's
+  scripts and compares its build files, and a script that builds while another runs would write the same output.
+  Build `gate.cs`, `summary.cs` and `job.cs` once from the main checkout, never from a job's worktree, with no gate
+  running (`dotnet build factory/bin/<script>.cs` for each, one after another): before the run's first gate, step
+  0.3's baseline included, and again after each change to the main checkout, before the next gate or baseline. A run
+  of a script built that way builds nothing while its sources are unchanged. Beside a gate, these `job.cs` commands
+  may run, and no other but a person's stop: `move`, `ask`, `show`, `list`, and `merge` of another Job. `job.cs sync`
+  may not run beside a gate, and neither may anything that fetches, pulls or changes the main checkout. A Job whose
+  gate is running is never moved, whatever the move, until that gate exits. A person's stop on it (`job.cs stop <n>`)
+  still runs at once, without waiting for the gate. Nothing in the scripts holds a run to this rule: no lock counts
+  the gates.
 - For each job, keep in your conversation what is running for it, each agent or script with its task and its Round:
   note it when you start it, and clear it when you have read its result. Never start a job's step again while
   something of that step is still running for it; a job marked `stalled?` whose agent's task is still running has that
@@ -112,7 +131,8 @@ The request: $ARGUMENTS
   It ends every go-ahead given before it, saved or recorded, for good and however the hold ends, just as a saved stop
   does. A stop `job.cs stop` refused also stops a `gate.cs` running for the job: `TaskStop` its background task, since
   the script would find no mark and push, and, in [/workshop run --team](#workshop-run---team), release the checkout
-  turn it held once the task has ended. With the mark saved, a running `gate.cs` refuses by itself and needs no
+  turn once the task has ended, and only when no other gate runs. Otherwise the turn stays until the last running
+  gate exits. With the mark saved, a running `gate.cs` refuses by itself and needs no
   `TaskStop`. The hold lasts until `job.cs stop <n>` succeeds, after which the mark rules, or until the person, in
   this session, says to go on. A later session runs
   `job.cs stop <n> --note "stop from feedback.md that wasn't saved"` for such words first, with that note as it
@@ -330,6 +350,8 @@ promotes a follow-up to an issue of its own, with its milestone, when they decid
 3. Keep the test baseline current: when `factory/jobs/main-tests.json` is missing or its `head` isn't
    `git rev-parse origin/main`, run `gate.cs --baseline`. The gate refuses a job with `Gate.NoBaseline` otherwise.
    Run the baseline with `run_in_background`, and read its output when it exits.
+   Before it, and before the run's first gate when no baseline is needed, build the shared scripts, as the ground
+   rule on gates side by side says.
    It counts `origin/main` with its own `checks.sh`, in a temporary worktree outside the repository, so the main
    checkout's state never stops it. On `Gate.ChecksFailed`, `main` fails its own checks (`main-tests.log` has why);
    on `Gate.GitFailed`, git couldn't read or check out `origin/main`; on `Gate.OriginMismatch` or
@@ -566,6 +588,12 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 4. `STATUS: DONE`: `job.cs move <n> gate`.
 
 ### 5. Gate and push (stage Gate)
+
+When several Jobs are ready for their Gate together, take each of them through step 5.1 before the first of their
+gates starts, so that two of the gates can overlap. Step 5.1 changes the main checkout and the Job's worktree, so it
+waits until no gate runs, as the ground rule on gates side by side says: a Job that reaches this step while a gate
+runs waits for that gate before its own step 5.1. After a pull that brought anything in, build the shared scripts
+again before the next gate or baseline.
 
 1. Bring in `main`, which another job's merge may have moved: `git fetch origin main`,
    `WORKSHOP_PULL=1 git pull --ff-only`, refresh the baseline as in step 0, then
@@ -1295,6 +1323,12 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
       they end, the job gets `job.cs move <n> escalated --note "head moved after review"`.
       After each repeat of those looks, and right before the rerun of `job.cs merge <n> --head <head>`, make step
       7.4's review diff check again.
+      A ready Job is merged without waiting for another Job's gate or for a baseline. A Job is ready only when all
+      three of these hold: the approver approved it, or a person's go-ahead on it holds; its merge gate passed; and
+      every required check on GitHub passed, on the head the merge gate passed and pushed. A ready Job is merged
+      before another gate starts. When a Job isn't ready, its GitHub checks still running included, the next gate
+      starts at once, without waiting for it. `job.cs merge` says which it is: before starting a gate, run this step
+      for a Job whose merge gate passed, and a refusal that sends it to this step's wait shows it isn't ready yet.
    4. `MERGED`: the merge starts the Release workflow, which opens a blog pull request from `docs/release-notes` that
       merges itself. Wait in the background for it to merge, since `main` takes only up-to-date branches; the wait
       exits 0 once it has, and 1 after 30 minutes:
@@ -1309,8 +1343,12 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
 
       If it exits 1, or the Release run failed (`gh run list --branch main --limit 3`), say so in the report and stop
       after this step.
-      Then `WORKSHOP_PULL=1 git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and
-      `gate.cs --baseline`. Run the baseline with `run_in_background`, and read its output when it exits.
+      After a merge made beside a gate, hold the pull, `clean.cs` and the baseline until no gate runs: none of the
+      three runs beside a gate. Then `WORKSHOP_PULL=1 git pull --ff-only`, `clean.cs` (which removes the job's
+      worktree and branch), and `gate.cs --baseline`, in that order. Start no gate and no baseline between the merge
+      and that pull: `origin/main` is behind GitHub's `main` until the pull, so a gate would be refused with
+      `Gate.OriginMismatch`. Build the shared scripts again after the pull and before the baseline, as the ground rule
+      on gates side by side says. Run the baseline with `run_in_background`, and read its output when it exits.
       File nothing here: step 7.1 filed what the approver ruled on. `job.cs merge` has already written the
       job's `cost.json`; a line it printed to stderr saying it wasn't written goes into the report.
       Then, before working any other job, run step 1.4 to fill the slot this job freed.
@@ -1349,13 +1387,18 @@ checkout, so the lead changes it only while it holds the turn: pulling `main`, c
 into a worktree, `gate.cs` and `clean.cs`. Take it with `job.cs turn take <n>`, which prints `TAKEN <n>`, before the
 first such command, and give it back with `job.cs turn release <n>` after the last, whatever the steps printed: a turn
 left held stops every other run's gate. `Turn.Busy` names the job that holds it: wait in the background (`sleep 30`)
-and take it again; never run those steps without it. A `gate.cs` running in the background keeps the turn: release it
-only once that run has exited and you have read its output. The turn orders runs that follow this file; it guards
+and take it again; never run those steps without it. The lead takes the turn for one Job and keeps it while any gate
+it started runs. A second gate runs under that same turn, with no `job.cs turn take` for the second Job, which
+`Turn.Busy` would refuse. So do the steps the lead runs for another Job while it holds the turn. Release the turn, by
+the number of the Job that took it, only once the last running gate has exited and you have read its output. The turn
+orders runs that follow this file; it guards
 nothing against an agent, which can write `factory/jobs/`.
 
-- Over steps 5.1 and 5.2: from step 5.1's fetch until the background `gate.cs <n> --push` exits.
-- Over steps 7.4.1 and 7.4.2, and again over step 7.4.4's pull, `clean.cs` and baseline, never while it waits on
-  GitHub in steps 7.4.3 and 7.4.4.
+- Over steps 5.1 and 5.2: from step 5.1's fetch, the first one when several Jobs take it together, until the last
+  running gate has exited and its output is read.
+- Over steps 7.4.1 and 7.4.2, until the last running gate has exited and its output is read, and again over step
+  7.4.4's pull, `clean.cs` and baseline, never while it waits on GitHub in steps 7.4.3 and 7.4.4 with no gate
+  running.
 - Step 0 and step 8 change it too, before the first job is picked and after the last is done, with no job to hold the
   turn: never start a second run while another run's lead is at either.
 - `job.cs turn show` prints `HELD <n> <since>` or `FREE`. At the start of a run none of its steps has run yet, so a
@@ -1658,8 +1701,7 @@ under `factory/jobs/`, which git ignores.
   them or to a line within 10 lines of them, and when GitHub's `main` can't be verified, and a later `gate.cs --push`
   holds the push again.
 - **A go-ahead while the job's Gate runs** (its `gate.cs <n> --push` or `--merge --push` is still in the background): It
-  applies before the two bullets above, since no script runs beside the Gate, and the head the Gate ends at may not be
-  the one the person saw. Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead
+  applies before the two bullets above, since the head the Gate ends at may not be the one the person saw. Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead
   waits for the Gate. Keep the commit they saw in your conversation only, fixed as you read their message and never
   read again later: the head written in the question they answered, or with none, a head you noted in your conversation
   when you showed them the job, before this Gate started. Never read it back from `feedback.md` or any other file,
@@ -1670,8 +1712,9 @@ under `factory/jobs/`, which git ignores.
   its step says with the result, then run `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`
   only when the Gate passed, the job is at Escalated and `gate.json`'s `head` is the commit the person saw, with that
   `head` as `<head>`. Otherwise don't record it: say why, and ask them again when the job next waits on a person. While
-  only another job's script runs, save the words at once too, and record the go-ahead by the bullets above once that
-  script exits. Only there, with no head written in the question, the commit to keep is the pull request's head
+  only another job's gate runs, save the words at once too, and record the go-ahead by the bullets above at once,
+  without waiting for that gate. While another kind of script runs, save the words at once and record the go-ahead by
+  the bullets above once that script exits. What those bullets run after the record keeps its own waits. Only there, with no head written in the question, the commit to keep is the pull request's head
   (`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read as you read
   their message: no script of that job runs to change them. There too, record it only when the head that bullet reads
   is still the commit you kept; when it isn't, don't record it, and ask again with the new head. Never record a
