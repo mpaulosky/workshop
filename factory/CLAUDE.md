@@ -26,11 +26,13 @@
   `WorktreeGit`; when the checkout lacks that head, and for every remote branch, the head is fetched by its id from
   that address into the run's own repository (`protocol.version=2`, no tags, once per head) and the `merge-base` is
   asked there, so the checkout's objects never vouch for a remote branch, and a fetch that fails keeps the branch. A
-  remote branch is deleted with `git push --no-verify --force-with-lease=refs/heads/<branch>:<the listed commit>
-  <address> :refs/heads/<branch>`, so a branch that moved since the listing is kept, reported as `KEPT origin
-  <branch>:` with git's error. With no `repository`, or one the list leaves out, it prints `SKIPPED origin:
-  factory/config.json names no repository, so no remote branch is read or deleted.` (or `names <repository>, which
-  WORKSHOP_TRUSTED_REPOSITORIES doesn't list, …`), runs no `ls-remote`, `fetch` or `push`, makes no repository, and
+  remote branch is deleted with a push of `:refs/heads/<branch>` to that address, with `--no-verify` and
+  `--force-with-lease=refs/heads/<branch>:<commit>`, the commit it was listed at, so a branch that moved since the
+  listing is kept, reported as `KEPT origin <branch>:` with git's error. With no `repository`, or one the list
+  leaves out, it prints `SKIPPED origin: factory/config.json names no repository, so no remote branch is read or
+  deleted.`, or, in place of `names no repository`,
+  `names <repository>, which WORKSHOP_TRUSTED_REPOSITORIES doesn't list`. It then runs no `ls-remote`, `fetch` or
+  `push`, makes no repository, and
   still cleans the local branches and worktrees, exiting 0. The checkout is no longer fetched with `--prune`, and
   `--dry-run` changes nothing, there or at the trusted repository. The pull requests are asked for in the same
   repository: `CleanCli.PullRequests` gives `GhPullRequests` a `gh` runner that fills `{owner}` and `{repo}` from a
