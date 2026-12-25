@@ -714,6 +714,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("a file whose name starts with a colon and an exclamation mark")]
 	[InlineData("a file whose name globs onto a tracked one")]
 	[InlineData("a file in a folder info/exclude names")]
+	[InlineData("a file whose name reads as a pattern, in a folder info/exclude names")]
 	[InlineData("a file a committed .gitignore in a folder with a quote and an emoji names, core.quotePath=false")]
 	[InlineData("a nested repository")]
 	public async Task StatusAsync_FileACommittedGitignoreNames_ReportsNothing(string ignored)
@@ -730,6 +731,7 @@ public sealed class WorktreeGitTests : IDisposable
 			"a file a pattern with colons and digits names" => "bin/\nrun-*:00:*.log\n",
 			_ when ignored.StartsWith("a file whose name starts with", StringComparison.Ordinal) => "bin/\n*.log\n",
 			"a file whose name globs onto a tracked one" or "a file in a folder info/exclude names" => "bin/\n*.log\n",
+			"a file whose name reads as a pattern, in a folder info/exclude names" => "bin/\n*.log\n",
 			"a nested repository" => "bin/\nnested/\n",
 			_ => "bin/\n",
 		};
@@ -769,6 +771,11 @@ public sealed class WorktreeGitTests : IDisposable
 				// git stops at the folder, which only info/exclude names, though the committed rule names the file.
 				await ExcludeAsync(git, root, "logs/");
 				file = "logs/a.log";
+				break;
+			case "a file whose name reads as a pattern, in a folder info/exclude names":
+				// Read as a pattern, the name is another file's, "logs/ab.log", and not its own.
+				await ExcludeAsync(git, root, "logs/");
+				file = "logs/a[b].log";
 				break;
 			case "a file a committed .gitignore in a folder with a quote and an emoji names, core.quotePath=false":
 				// git prints that .gitignore's path in quotes for the quote in it, and the emoji as it is.
@@ -1109,7 +1116,8 @@ public sealed class WorktreeGitTests : IDisposable
 		string[] commands = ["config", "rev-parse", "ls-files", "status", "hash-object", "check-ignore"];
 		commands.Should().OnlyContain(command => unbroken.Of(command).Count > 0, "the worktree needs every lookup");
 		unbroken.Of("config").Should().HaveCount(2, "the filters and core.worktree are each looked up");
-		unbroken.Of("ls-files").Should().HaveCount(3, "the index, the marks and the ignored files are each listed");
+		unbroken.Of("ls-files").Should().HaveCount(
+			4, "the index, the marks, the ignored files and what the .gitignore files alone ignore are each listed");
 
 		for (int place = 0; place < unbroken.Calls.Count; place++)
 		{
@@ -1149,8 +1157,10 @@ public sealed class WorktreeGitTests : IDisposable
 		List<(string Line, string? Variables)> readers =
 			[.. git.Of("status"), .. git.Of("ls-files"), .. git.Of("check-ignore"), .. git.Of("hash-object")];
 		git.Of("status").Should().ContainSingle();
-		git.Of("ls-files").Should().HaveCount(3);
-		git.Of("check-ignore").Should().ContainSingle();
+		git.Of("ls-files").Should().HaveCount(4, "a file only info/exclude names is asked of the .gitignore files alone");
+		git.Of("--exclude-per-directory=.gitignore").Should().ContainSingle().Which.Variables!.Split('|').Should()
+			.Contain("GIT_LITERAL_PATHSPECS=1", "each path is a name there, never a pattern");
+		git.Of("check-ignore").Should().ContainSingle().Which.Line.Should().Contain("|--no-index|");
 		git.Of("hash-object").Should().ContainSingle();
 		bool windows = OperatingSystem.IsWindows();
 		foreach ((string line, string? variables) in readers)
