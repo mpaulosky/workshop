@@ -8,7 +8,9 @@
 // =============================================
 
 using Workshop.Cleanup;
+using Workshop.Config;
 using Workshop.Issues;
+using Workshop.Jobs;
 using Workshop.Tests.Unit.Gates;
 
 namespace Workshop.Tests.Unit.Cleanup;
@@ -850,12 +852,21 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		Pull(Name, new BranchPull(8, Open: false, Merged: true, head));
 		(await _git.RunAsync(["-C", _clone, "cat-file", "-e", head], TestContext.Current.CancellationToken))
 			.ExitCode.Should().NotBe(0, "the checkout lacks the merged head");
+		WorktreeGitTests.RecordingGit git = new(_git);
 
 		// Act
-		int exitCode = await Clean();
+		int exitCode = await CleanWith(git);
 
 		// Assert
 		exitCode.Should().Be(0, _error.ToString());
+
+		// As the Gate's push fetches, once for the head however many branches ask: with tags, git would take refs the
+		// run never asked for; with maintenance, it would write to the repository afterwards; and before protocol
+		// version 2 it hands over only what a ref points at.
+		string own = GitBranchPushTests.FreshFolderOf(git.Of("init").Should().ContainSingle().Which.Line.Split('|'));
+		git.Of("fetch").Select(call => call.Line).Should().Equal(
+			$"--git-dir={own}|-c|core.hooksPath=/dev/null|-C|{own}|-c|maintenance.auto=false|-c|protocol.version=2|fetch|"
+			+ $"--no-tags|--quiet|--|https://github.com/octo/app.git|{head}");
 		(await _git.RunAsync(["-C", _clone, "cat-file", "-e", head], TestContext.Current.CancellationToken))
 			.ExitCode.Should().NotBe(0, "the head is fetched into clean.cs's own repository, never into the checkout");
 		string[] lines = Lines(_output.ToString());
@@ -951,6 +962,19 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		foreach (string command in (string[])["ls-remote", "fetch", "push", "init", "-D", "remove"])
 		{
 			git.Of(command).Should().BeEmpty($"no {command} runs with no trusted repository");
+		}
+
+		// The prune only drops git's records of worktrees whose folder is already gone, so it stays on this path, with
+		// the protections, and a dry run still changes nothing.
+		if (dryRun)
+		{
+			git.Of("prune").Should().BeEmpty("a dry run leaves git's records of the worktrees as they were");
+		}
+		else
+		{
+			(string Line, string? Variables) prune = git.Of("prune").Should().ContainSingle().Subject;
+			prune.Line.Should().Be($"-C|{_clone}|{WorktreeGitTests.Options}-c|core.hooksPath=/dev/null|worktree|prune");
+			prune.Variables.Should().Contain(WorktreeGitTests.Variables);
 		}
 
 		_pulls.ReceivedCalls().Should().BeEmpty("no pull request is asked for with no trusted repository");
@@ -1159,16 +1183,6 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 			["api|-X|PUT|repos/octo/app/pulls/7/merge|-f|merge_method=squash|-f|sha=0123abc"]
 		},
 		{ "the overload with variables", "trusted", ["api|repos/octo/app/pulls?head=octo:{branch}"] },
-		{
-			"a comment", "no repository",
-			["api|-X|POST|repos/{owner}/{repo}/issues/42/comments|-f|body=See {owner}/{repo}"]
-		},
-		{ "marked ready", "no repository", ["pr|ready|7"] },
-		{
-			"a comment", "one the list leaves out",
-			["api|-X|POST|repos/{owner}/{repo}/issues/42/comments|-f|body=See {owner}/{repo}"]
-		},
-		{ "marked ready", "one the list leaves out", ["pr|ready|7"] },
 	};
 
 	// gh fills {owner} and {repo} from the checkout's origin, in the endpoint only: the runner fills the same places
@@ -1180,11 +1194,10 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(call);
+		repository.Should().Be("trusted");
 		RecordingGh gh = new(args => new CommandResult(
 			call.EndsWith("fails", StringComparison.Ordinal) && args[0] == "pr" ? 1 : 0, "[]", string.Empty));
-		ICommandRunner sut = CleanCli.Gh(
-			gh, repository == "no repository" ? null : "octo/app",
-			repository == "one the list leaves out" ? ["octo/other"] : ["Octo/App"]);
+		ICommandRunner sut = CleanCli.Gh(gh, "octo/app", ["Octo/App"]);
 		GhPullRequests pulls = new(sut);
 		Dictionary<string, string> variables = new() { ["GH_HOST"] = "github.com" };
 		CancellationToken token = TestContext.Current.CancellationToken;
@@ -1221,6 +1234,140 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		else
 		{
 			gh.Calls.Should().OnlyContain(made => made.Variables == null);
+		}
+	}
+
+	private const string NoRepository =
+		"factory/config.json names no repository on GitHub, so GitHub isn't asked. Add \"repository\": "
+		+ "\"<owner>/<name>\" to it.";
+
+	private const string NotListed =
+		"factory/config.json names octo/app, which WORKSHOP_TRUSTED_REPOSITORIES doesn't list, so GitHub isn't asked. "
+		+ "If that's this repository, add it to WORKSHOP_TRUSTED_REPOSITORIES in your shell.";
+
+	// Each call with no trusted repository, and the error that refuses it.
+	public static TheoryData<string, string, string> GhCallsRefused => new()
+	{
+		{ "the runner", "no repository", NoRepository },
+		{ "the runner, with variables", "no repository", NoRepository },
+		{ "the runner", "one the list leaves out", NotListed },
+		{ "the runner, with variables", "one the list leaves out", NotListed },
+		{ "the runner", "a name that is no owner/name", NoRepository },
+		{ "the runner, with variables", "a name that is no owner/name", NoRepository },
+		{ "a comment", "no repository", NoRepository },
+		{ "marked ready", "no repository", NoRepository },
+		{ "a label removed", "no repository", NoRepository },
+		{ "a comment", "one the list leaves out", NotListed },
+		{ "marked ready", "one the list leaves out", NotListed },
+		{ "a label removed", "one the list leaves out", NotListed },
+	};
+
+	// With no trusted repository, plain gh would ask the repository the checkout's origin names, which sandboxed
+	// commands can change, as they can factory/config.json: the runner refuses the call itself and gh never runs.
+	[Theory]
+	[MemberData(nameof(GhCallsRefused))]
+	public async Task Gh_NoTrustedRepository_RefusesEveryCallWithoutRunningGh(string call, string repository, string error)
+	{
+		// Arrange: a gh that would answer every call, a 404 included, if it were asked
+		RecordingGh gh = new(_ => new CommandResult(0, "[]", string.Empty));
+		ICommandRunner sut = repository switch
+		{
+			"no repository" => CleanCli.Gh(gh, null, ["octo/app"]),
+			"one the list leaves out" => CleanCli.Gh(gh, "octo/app", ["octo/other"]),
+			_ => CleanCli.Gh(gh, "octo", ["octo"]),
+		};
+		string[] asked = ["api", "repos/{owner}/{repo}/pulls"];
+		Dictionary<string, string> variables = new() { ["GH_HOST"] = "github.com" };
+		CancellationToken token = TestContext.Current.CancellationToken;
+		CommandResult? answer = null;
+		Outcome<bool>? outcome = null;
+
+		// Act
+		switch (call)
+		{
+			case "the runner":
+				answer = await sut.RunAsync(asked, token);
+				break;
+			case "the runner, with variables":
+				answer = await sut.RunAsync(asked, variables, token);
+				break;
+			case "a comment":
+				outcome = await new GhIssueTracker(sut).CommentAsync(42, "See {owner}/{repo}", token);
+				break;
+			case "marked ready":
+				outcome = await new GhPullRequests(sut).MarkReadyAsync(7, token);
+				break;
+			default:
+				// The adapter takes GitHub's 404 as done, which the refusal must never read as.
+				outcome = await new GhIssueTracker(sut).RemoveLabelAsync(42, "workshop", token);
+				break;
+		}
+
+		// Assert
+		gh.Calls.Should().BeEmpty("gh would fill the repository from the checkout's origin");
+		if (answer is not null)
+		{
+			answer.Should().Be(new CommandResult(1, string.Empty, error + "\n"));
+		}
+		else
+		{
+			outcome.Should().BeEquivalentTo(new { ErrorCode = "GitHub.Failed", Message = error });
+			outcome!.Value.Should().BeFalse();
+		}
+	}
+
+	// job.cs builds its adapters before it knows the command, so the runner refuses each call and never the script:
+	// a stop and a list call no GitHub and still work, and a queue is refused as a failed call is.
+	[Theory]
+	[InlineData("stop")]
+	[InlineData("list")]
+	[InlineData("queue")]
+	public async Task Gh_NoTrustedRepository_StopsOnlyTheJobCommandsThatCallGitHub(string command)
+	{
+		// Arrange
+		const int Issue = 42;
+		RecordingGh gh = new(_ => new CommandResult(0, "[]", string.Empty));
+		JobFolders folders = new(_folder.Path);
+		folders.For(Issue).WriteJob(Job.Start(Issue, "Pin the CI image"));
+		WorkshopConfig config = new(
+			1, 3, new WorkshopLabels("workshop", "workshop:in-progress", "workshop:needs-info", "workshop:needs-human"),
+			[], [],
+			new ReviewRouting(
+				new CodeReviewModels("haiku", "sonnet", "sonnet"), "opus", "sonnet", "haiku", new SpecRouting("opus", [])),
+			new BrowserSettings(5100, 10, ["blue", "rose"]));
+		Func<JobCli> build = () =>
+		{
+			ICommandRunner github = CleanCli.Gh(gh, null, ["octo/app"]);
+			Pipeline pipeline = new(
+				folders, config, new GhIssueTracker(github), new GhPullRequests(github), new FixedTime(FixedTime.Noon));
+			return new JobCli(pipeline, _output, _error);
+		};
+		string[] args = command == "stop" ? ["stop", "42", "--note", "Wait for the release"] : [command];
+
+		// Act
+		JobCli sut = build.Should().NotThrow("a repository that isn't trusted stops no command by itself").Subject;
+		Func<Task<int>> run = () => sut.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		int exitCode = (await run.Should().NotThrowAsync()).Subject;
+		gh.Calls.Should().BeEmpty();
+		switch (command)
+		{
+			case "stop":
+				exitCode.Should().Be(0, _error.ToString());
+				_output.ToString().Should().Be("STOPPED 42 at Intake" + Environment.NewLine);
+				_error.ToString().Should().BeEmpty();
+				folders.For(Issue).ReadJob().Value!.IsStopped.Should().BeTrue();
+				break;
+			case "list":
+				exitCode.Should().Be(0, _error.ToString());
+				_output.ToString().Should().Be("42\tIntake\t0\tWorkshop\tPin the CI image" + Environment.NewLine);
+				break;
+			default:
+				exitCode.Should().Be(1);
+				_error.ToString().Should().Be("GitHub.Failed: " + NoRepository + Environment.NewLine);
+				_output.ToString().Should().BeEmpty();
+				break;
 		}
 	}
 

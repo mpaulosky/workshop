@@ -33,14 +33,22 @@ public sealed class WorktreeGitTests : IDisposable
 	internal const string FiltersLookup = "config|-z|--name-only|--get-regexp|" + FilterNames;
 	internal const string SubmodulesLookup = "ls-files|--stage|-z";
 
-	// The lookups of the hooks the config names by itself and of the conditional includes, by their patterns.
+	// The lookups of the hooks the config names by itself and of the includes, plain and conditional, by their
+	// patterns.
 	internal const string HookNames = @"^hook\.";
-	internal const string IncludeNames = @"^includeif\.";
+	internal const string IncludeNames = @"^include(if)?\.";
 
 	// What the add answers a checkout whose own config holds a conditional include.
 	internal static string ConditionalInclude(string checkout)
 	{
 		return $"{checkout}'s git config holds a conditional include, which can name a program only the new worktree's "
+			+ "git would run, so nothing was added. Remove the include, then try again.\n";
+	}
+
+	// What the add answers a checkout whose own config.worktree holds a plain include, and no conditional one.
+	internal static string IncludeInConfigWorktree(string checkout)
+	{
+		return $"{checkout}'s config.worktree holds an include, which can name a program only the new worktree's "
 			+ "git would run, so nothing was added. Remove the include, then try again.\n";
 	}
 	internal const string Status = "status|--porcelain|--ignore-submodules=dirty";
@@ -374,15 +382,21 @@ public sealed class WorktreeGitTests : IDisposable
 	// The baseline adds its worktree outside the sandbox, in a checkout whose git config a job's commands can write: a
 	// checkout runs each file's smudge or process filter. The smudge filter here would write other bytes than the
 	// stored ones, and the process filter never answers. A conditional include can name a program that only the new
-	// worktree's git dir brings in, which no lookup in the checkout lists: such a checkout gets no worktree at all.
+	// worktree's git dir brings in, which no lookup in the checkout lists, and so can a plain relative one in the
+	// checkout's own config.worktree, which git copies into that git dir, where the path leads to another file: such a
+	// checkout gets no worktree at all. A plain include in .git/config, which the checkout and the new worktree both
+	// read, and any include of the person's own, doesn't stop the add.
 	[Theory]
 	[InlineData("smudge alone")]
 	[InlineData("smudge, required")]
 	[InlineData("process")]
 	[InlineData("a name with an equals sign")]
+	[InlineData("smudge in a file a plain include in .git/config leads to")]
 	[InlineData("smudge in the person's own config")]
 	[InlineData("a smudge filter only a conditional include names")]
 	[InlineData("a hook only a conditional include names")]
+	[InlineData("a smudge filter only an include in config.worktree names")]
+	[InlineData("a hook only an include in config.worktree names")]
 	public async Task AddAsync_FilterOrHookInTheConfig_NeverRunsIt(string filter)
 	{
 		// Arrange
@@ -396,23 +410,37 @@ public sealed class WorktreeGitTests : IDisposable
 		string name = filter == "a name with an equals sign" ? "a=b" : "planted";
 		string smudge = _planted.Program("planted", "cat > /dev/null\nprintf 'SMUDGED\\n'");
 		bool included = filter.EndsWith("only a conditional include names", StringComparison.Ordinal);
-		bool hook = filter == "a hook only a conditional include names";
-		string elsewhere = Path.Combine(_outside.Path, "included.gitconfig");
+		bool copied = filter.EndsWith("only an include in config.worktree names", StringComparison.Ordinal);
+		bool hook = filter.StartsWith("a hook", StringComparison.Ordinal);
+
+		// git copies the checkout's config.worktree into the new worktree's git dir, .git/worktrees/<id>, where the
+		// relative path ../x.inc leads here. From the checkout's own .git it leads to a file that isn't there.
+		string elsewhere = copied
+			? Path.Combine(Directory.CreateDirectory(Path.Combine(root, ".git", "worktrees")).FullName, "x.inc")
+			: Path.Combine(_outside.Path, "included.gitconfig");
 		switch (filter)
 		{
 			case "process":
 				await GitAsync(real, root, "config", $"filter.{name}.process", _planted.Program("planted", "exit 1"));
 				break;
+			case "smudge in a file a plain include in .git/config leads to":
+				// The checkout reads that file too, so its lookups list the filter and turn it off.
+				await GitAsync(real, root, "config", "--file", elsewhere, $"filter.{name}.smudge", smudge);
+				await GitAsync(real, root, "config", "include.path", elsewhere);
+				break;
 			case "smudge in the person's own config":
-				// The person's own conditional include, which a job's commands can't write, doesn't stop the add.
+				// The person's own includes, conditional or plain, which a job's commands can't write, don't stop the add.
 				await File.WriteAllTextAsync(elsewhere, string.Empty, TestContext.Current.CancellationToken);
 				await GitAsync(real, root, "config", "--file", persons, $"filter.{name}.smudge", smudge);
 				await GitAsync(real, root, "config", "--file", persons, "includeIf.gitdir:**/worktrees/**.path", elsewhere);
+				await GitAsync(real, root, "config", "--file", persons, "include.path", elsewhere);
 				break;
 			case "a smudge filter only a conditional include names":
+			case "a smudge filter only an include in config.worktree names":
 				await GitAsync(real, root, "config", "--file", elsewhere, $"filter.{name}.smudge", smudge);
 				break;
 			case "a hook only a conditional include names":
+			case "a hook only an include in config.worktree names":
 				// git runs this event in the new worktree's git dir, where the condition holds; post-checkout it runs in
 				// the checkout's own, where it doesn't.
 				await GitAsync(
@@ -429,9 +457,18 @@ public sealed class WorktreeGitTests : IDisposable
 			await GitAsync(real, root, "config", $"filter.{name}.required", "true");
 		}
 
-		if (included)
+		if (included || copied)
 		{
-			await GitAsync(real, root, "config", "includeIf.gitdir:**/worktrees/**.path", elsewhere);
+			if (included)
+			{
+				await GitAsync(real, root, "config", "includeIf.gitdir:**/worktrees/**.path", elsewhere);
+			}
+			else
+			{
+				await GitAsync(real, root, "config", "extensions.worktreeConfig", "true");
+				await GitAsync(real, root, "config", "--worktree", "include.path", "../x.inc");
+			}
+
 			CommandResult listed = await real.RunAsync(
 				["-C", root, "config", "--get-regexp", hook ? HookNames : FilterNames],
 				TestContext.Current.CancellationToken);
@@ -462,9 +499,10 @@ public sealed class WorktreeGitTests : IDisposable
 
 		// Assert
 		_planted.Ran("planted").Should().BeFalse("the add runs no filter and no hook the config names");
-		if (included)
+		if (included || copied)
 		{
-			added.Should().Be(new CommandResult(128, string.Empty, ConditionalInclude(root)));
+			added.Should().Be(new CommandResult(
+				128, string.Empty, included ? ConditionalInclude(root) : IncludeInConfigWorktree(root)));
 			Directory.Exists(worktree).Should().BeFalse();
 			git.Of("add").Should().BeEmpty();
 			return;
@@ -486,7 +524,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[Theory]
 	[InlineData("the lookup fails")]
 	[InlineData("a name that isn't UTF-8")]
-	[InlineData("the conditional includes can't be listed")]
+	[InlineData("the includes can't be listed")]
 	public async Task AddAsync_FiltersCantBeTurnedOff_FailsAndAddsNothing(string why)
 	{
 		// Arrange
@@ -577,6 +615,49 @@ public sealed class WorktreeGitTests : IDisposable
 
 		// Assert
 		added.Should().Be(new CommandResult(128, string.Empty, ConditionalInclude(root)));
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => call.Line.Contains("|worktree|add|", StringComparison.Ordinal));
+		Directory.Exists(worktree).Should().BeFalse();
+	}
+
+	// git copies the checkout's config.worktree into the new worktree's git dir, where a relative path leads to another
+	// file than in the checkout, and one that is missing or empty today can name a program by then. So any plain
+	// include there refuses the add, whether or not its file is there.
+	[Theory]
+	[InlineData("a relative path that leads to no file")]
+	[InlineData("the full path of an empty file outside")]
+	[InlineData("a relative path, beside a conditional include in .git/config")]
+	public async Task AddAsync_IncludeInTheCheckoutsConfigWorktree_IsRefusedAndAddsNothing(string include)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(include);
+		string persons = Path.Combine(_outside.Path, "person.gitconfig");
+		await File.WriteAllTextAsync(persons, string.Empty, TestContext.Current.CancellationToken);
+		PersonsGit real = new(new ProcessCommandRunner("git"), persons);
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string commit = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
+		string elsewhere = Path.Combine(_outside.Path, "included.gitconfig");
+		await File.WriteAllTextAsync(elsewhere, string.Empty, TestContext.Current.CancellationToken);
+		bool relative = include.StartsWith("a relative path", StringComparison.Ordinal);
+		bool conditional = include.EndsWith("a conditional include in .git/config", StringComparison.Ordinal);
+		await GitAsync(real, root, "config", "extensions.worktreeConfig", "true");
+		await GitAsync(real, root, "config", "--worktree", "include.path", relative ? "../x.inc" : elsewhere);
+		if (conditional)
+		{
+			await GitAsync(real, root, "config", "includeIf.onbranch:never.path", elsewhere);
+		}
+
+		File.Exists(Path.Combine(root, "x.inc")).Should().BeFalse("the relative path leads to no file from the checkout");
+		string worktree = Path.Combine(_folder.Path, "added");
+		RecordingGit git = new(real);
+
+		// Act
+		CommandResult added = await WorktreeGit.AddAsync(
+			git, root, worktree, commit, TestContext.Current.CancellationToken);
+
+		// Assert
+		added.Should().Be(new CommandResult(
+			128, string.Empty, conditional ? ConditionalInclude(root) : IncludeInConfigWorktree(root)));
 		git.Calls.Should().NotBeEmpty()
 			.And.NotContain(call => call.Line.Contains("|worktree|add|", StringComparison.Ordinal));
 		Directory.Exists(worktree).Should().BeFalse();

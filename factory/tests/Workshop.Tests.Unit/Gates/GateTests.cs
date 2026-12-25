@@ -1466,6 +1466,8 @@ public sealed class GateTests : IDisposable
 	[InlineData("a promisor remote and a credential helper")]
 	[InlineData("a smudge filter only a conditional include names")]
 	[InlineData("a hook only a conditional include names")]
+	[InlineData("a smudge filter only an include in config.worktree names")]
+	[InlineData("a hook only an include in config.worktree names")]
 	public async Task BaselineAsync_ProgramsInTheCheckoutsConfig_RunsNoneAsItAddsTheWorktree(string program)
 	{
 		// Arrange
@@ -1479,18 +1481,26 @@ public sealed class GateTests : IDisposable
 		string marker = "planted";
 		bool promisor = program.StartsWith("a promisor remote", StringComparison.Ordinal);
 		bool included = program.EndsWith("only a conditional include names", StringComparison.Ordinal);
-		string elsewhere = Path.Combine(outside.Path, "included.gitconfig");
+		bool copied = program.EndsWith("only an include in config.worktree names", StringComparison.Ordinal);
+
+		// git copies the checkout's config.worktree into the new worktree's git dir, .git/worktrees/<id>, where the
+		// relative path ../x.inc leads here. From the checkout's own .git it leads to a file that isn't there.
+		string elsewhere = copied
+			? Path.Combine(Directory.CreateDirectory(Path.Combine(real.Root, ".git", "worktrees")).FullName, "x.inc")
+			: Path.Combine(outside.Path, "included.gitconfig");
 		Task Config(string name, string value) => RealGit(real.Git, real.Root, "config", name, value);
 		Task Elsewhere(string name, string value) =>
 			RealGit(real.Git, real.Root, "config", "--file", elsewhere, name, value);
 		switch (program)
 		{
 			case "a smudge filter only a conditional include names":
+			case "a smudge filter only an include in config.worktree names":
 				await Elsewhere("filter.planted.smudge", planted.Program(marker, "cat"));
 				await WorktreeGitTests.Planted.AttributeAsync(real.Git, real.Root, ".gitignore filter=planted");
 				break;
 			case "a hook only a conditional include names":
-				// git runs this event in the new worktree's git dir, where the condition holds.
+			case "a hook only an include in config.worktree names":
+				// git runs this event in the new worktree's git dir, where the condition holds and the path leads.
 				await Elsewhere("hook.planted.command", planted.Program(marker, "exit 0"));
 				await Elsewhere("hook.planted.event", "reference-transaction");
 				break;
@@ -1541,6 +1551,12 @@ public sealed class GateTests : IDisposable
 			await Config("includeIf.gitdir:**/worktrees/**.path", elsewhere);
 		}
 
+		if (copied)
+		{
+			await Config("extensions.worktreeConfig", "true");
+			await RealGit(real.Git, real.Root, "config", "--worktree", "include.path", "../x.inc");
+		}
+
 		// A plain add runs the program.
 		await planted.ControlAsync(
 			real.Git, real.Root, [marker], [], "worktree", "add", "--detach", Path.Combine(folder.Path, "plain"), real.Main);
@@ -1556,10 +1572,11 @@ public sealed class GateTests : IDisposable
 
 		// Assert
 		planted.Markers().Should().BeEmpty("the add runs no program the checkout's config names");
-		if (promisor || included)
+		if (promisor || included || copied)
 		{
 			outcome.ErrorCode.Should().Be(
-				"Gate.GitFailed", "a blob the checkout lacks isn't fetched, and a conditional include refuses the add");
+				"Gate.GitFailed",
+				"a blob the checkout lacks isn't fetched, and a conditional include or one in config.worktree refuses the add");
 			await scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 		}
 		else
@@ -3048,6 +3065,58 @@ public sealed class GateTests : IDisposable
 		foreach (string command in (string[])["init", "fetch", "push"])
 		{
 			Recorded(command).Should().BeEmpty($"no {command} runs for a release the origin check refuses");
+		}
+	}
+
+	// The origin check is the release's last question: whatever else stands in its way answers first, with its own
+	// code, and GitHub isn't asked for a release that would be refused anyway.
+	[Theory]
+	[InlineData("no worktree", "Gate.NoWorktree")]
+	[InlineData("a stopped Job", "Gate.Stopped")]
+	[InlineData("no go-ahead on protected changes", "Gate.NoGoAhead")]
+	[InlineData("a gate.json that didn't pass", "Gate.NotPassed")]
+	[InlineData("a branch git can't read", "Gate.GitFailed")]
+	[InlineData("a worktree that isn't clean at the go-ahead's head", "Gate.HeadMoved")]
+	public async Task ReleaseAsync_RefusedBeforeTheOriginCheck_KeepsItsOwnCode(string inTheWay, string code)
+	{
+		// Arrange: the go-ahead, gate.json and the worktree would release the Job, but for the one thing named
+		GoAhead(Head, "patch-1");
+		Gated(Head, passed: true);
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		_origin.Answer = Outcome<OriginMain>.Fail("Gate.OriginMismatch", "origin/main isn't GitHub's main.");
+		switch (inTheWay)
+		{
+			case "no worktree":
+				Directory.Delete(Worktree, recursive: true);
+				break;
+			case "a stopped Job":
+				Stop();
+				break;
+			case "no go-ahead on protected changes":
+				Folder.WriteJob(Job.Start(Issue, "Pin the CI image"));
+				break;
+			case "a gate.json that didn't pass":
+				Gated(Head, passed: false);
+				break;
+			case "a branch git can't read":
+				_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+					.Returns(Outcome<BranchChanges>.Fail("Git.Failed", "fatal: bad revision 'origin/main...HEAD'"));
+				break;
+			default:
+				_changes = _changes with { Clean = false };
+				break;
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(code);
+		outcome.Value.Should().BeNull();
+		_origin.Reads.Should().Be(0, "the origin check is asked last, and only for a release nothing else refuses");
+		foreach (string command in (string[])["init", "fetch", "push"])
+		{
+			Recorded(command).Should().BeEmpty($"no {command} runs for a release that is refused");
 		}
 	}
 

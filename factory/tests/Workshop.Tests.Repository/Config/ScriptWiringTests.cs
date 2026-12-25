@@ -164,6 +164,31 @@ public sealed partial class ScriptWiringTests
 		}
 	}
 
+	// The runner refuses each GitHub call for a repository that isn't trusted, and the script itself refuses nothing:
+	// once the config is read, every command reaches JobCli, so a stop, a list and an answer work with no trusted
+	// repository.
+	[Fact]
+	public void JobScript_NoTrustedRepository_StillRunsItsCommands()
+	{
+		// Arrange
+		const string Refusal =
+			"if(config.ValueisnotWorkshopConfigsettings)"
+			+ "{awaitConsole.Error.WriteLineAsync($\"{config.ErrorCode}:{config.Message}\").ConfigureAwait(false);return1;}";
+		const string Run = "returnawaitnewJobCli(";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", "job.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		int refused = code.IndexOf(Refusal, StringComparison.Ordinal);
+		refused.Should().BePositive("job.cs refuses a config it can't read");
+		int run = code.IndexOf(Run, refused, StringComparison.Ordinal);
+		run.Should().BePositive("job.cs runs JobCli after it read the config");
+		string between = code[(refused + Refusal.Length)..run];
+		between.Should().NotContain("return").And.NotContain("throw").And.NotContain("Environment.Exit");
+	}
+
 	// The code without its // and /* */ comments and with no whitespace at all.
 	private static string Compact(string code) =>
 		Whitespace().Replace(Comment().Replace(code, string.Empty), string.Empty);
