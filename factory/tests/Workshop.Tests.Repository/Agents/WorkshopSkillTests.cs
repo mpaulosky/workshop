@@ -2071,6 +2071,20 @@ public sealed class WorkshopSkillTests
 		script.Should().Contain(
 			"-c transfer.fsckObjects=true -c fetch.fsckObjects=true",
 			"each object is checked against its id on the way in, the first setting being the one git asks last");
+		EveryCommandShouldNameItsFailure(script);
+	}
+
+	// The commands of the trusted diff that can fail, each named by words only its own line holds.
+	private static readonly string[] TrustedDiffCommands =
+	[
+		"mktemp -d", "init --bare", "fetch --no-tags", "--name-only", "tr -cd", "merge-base", "--full-index",
+		"sha256sum", "cat \"$own/patch\"",
+	];
+
+	// A command whose exit code is dropped is often hidden by the next one failing too, which no run can show: so
+	// each command's own line has to end in the failure it names.
+	private static void EveryCommandShouldNameItsFailure(string script)
+	{
 		string commands = script.Replace("\\\n", " ", StringComparison.Ordinal);
 		foreach (string command in TrustedDiffCommands)
 		{
@@ -2081,13 +2095,6 @@ public sealed class WorkshopSkillTests
 					"no command's exit code is dropped: a later command failing too would hide that");
 		}
 	}
-
-	// The commands of the trusted diff that can fail, each named by words only its own line holds.
-	private static readonly string[] TrustedDiffCommands =
-	[
-		"mktemp -d", "init --bare", "fetch --no-tags", "--name-only", "tr -cd", "merge-base", "--full-index",
-		"sha256sum", "cat \"$own/patch\"",
-	];
 
 	// The manual fix check and the files rule ask only which paths differ between two commits, and must not replace
 	// the diff the reviewers read.
@@ -2129,6 +2136,7 @@ public sealed class WorkshopSkillTests
 		result.Saved.Should().Be("stale\n", "the names form neither removes nor writes the reviewers' diff");
 		result.Markers.Should().BeEmpty("the script runs no program the worktree's config names");
 		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
+		EveryCommandShouldNameItsFailure(script);
 	}
 
 	// The full diff of <main>...<head> in the scratch repository: the branch's change to text.txt and to the
