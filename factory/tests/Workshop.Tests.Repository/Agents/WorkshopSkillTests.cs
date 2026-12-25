@@ -2153,7 +2153,7 @@ public sealed class WorkshopSkillTests
 			"[ \"$(pwd -P)\" = \"$at\" ] && mv -fT -- \"$own/patch\" review.diff \\\n"
 			+ "|| { rm -f review.diff 2>/dev/null; fail \"NO SAVE\"; }\n",
 			"the folder is checked again right before the save, and the cleanup names the same relative file");
-		Regex.Matches(script, @"\bcd\b").Should().ContainSingle("the folder is never entered again before the save");
+		Regex.Matches(script, @"(?<![\w-])cd\s").Should().ContainSingle("the folder is never entered again before the save");
 		script.Split('\n')
 			.Where(line => Regex.IsMatch(line, @"\b(rm|mv)\b") && !line.Contains("trap", StringComparison.Ordinal))
 			.Should().HaveCount(3, "the removal, the save and its cleanup")
@@ -3461,7 +3461,7 @@ public sealed class WorkshopSkillTests
 		script.Should().NotContain("origin", "no remote of the checkout is asked")
 			.And.NotContain("{owner}/{repo}").And.NotContain("TMPDIR").And.NotContain("/tmp")
 			.And.NotContain("factory/jobs").And.NotContain(".worktrees");
-		commands.Split('\n').Where(line => Regex.IsMatch(line, @"\bfetch\b")).Should()
+		commands.Split('\n').Where(line => Regex.IsMatch(line, @"\sfetch\s")).Should()
 			.ContainSingle("only one fetch runs, the one from GitHub, and none in the checkout, whose config could "
 				+ "lead it to a program by a setting no option turns off (`url.<x>.insteadOf`)")
 			.Which.Should().Contain("--git-dir=\"$own/git\" -C \"$own\" ", "it runs in the fresh repository")
@@ -3560,7 +3560,7 @@ public sealed class WorkshopSkillTests
 		[
 			.. Regex.Matches(skill, @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline)
 				.Select(block => block.Groups[1].Value)
-				.Where(block => block.Contains("main=<main>", StringComparison.Ordinal)),
+				.Where(block => block.Contains("workshop-fetch-main", StringComparison.Ordinal)),
 		];
 		scripts.Should().ContainSingle("the skill states the fetch of a missing main as one fenced bash script");
 		SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again").Should()
