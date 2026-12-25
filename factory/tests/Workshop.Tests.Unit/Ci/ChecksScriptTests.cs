@@ -383,7 +383,8 @@ public sealed class ChecksScriptTests : IDisposable
 			Path.Combine(_copy, "factory", "checks.sh"), TestContext.Current.CancellationToken);
 
 		// Assert: TMPDIR= sets it for a test run, so only the other uses read it.
-		string[] code = [.. lines.Select(line => line.Trim()).Where(line => !line.StartsWith('#', StringComparison.Ordinal))];
+		string[] code =
+			[.. lines.Select(line => line.Trim()).Where(line => !line.StartsWith('#', StringComparison.Ordinal))];
 		string reads = code.Where(line => Regex.IsMatch(line, "TMPDIR(?!=)|/tmp")).Should().ContainSingle().Which;
 		Match set = Regex.Match(reads, """^(\w+)="\$\{TMPDIR:-/tmp\}"$""");
 		set.Success.Should().BeTrue(reads);
