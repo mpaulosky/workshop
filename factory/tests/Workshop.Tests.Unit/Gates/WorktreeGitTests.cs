@@ -862,7 +862,9 @@ public sealed class WorktreeGitTests : IDisposable
 				(await PlainStatusAsync(git, root)).Should().BeEmpty("the index's rules still hide the file");
 				break;
 			case "committed in a folder whose name starts with a dash, marked and not changed":
-				await CommitFileAsync(git, root, "-q/.gitignore", "notes.txt\n");
+				await WriteAsync(root, "-q/.gitignore", "notes.txt\n");
+				await GitAsync(git, root, "add", "--", "-q/.gitignore");
+				await GitAsync(git, root, "commit", "-m", "a folder whose name starts with a dash");
 				await GitAsync(git, root, "update-index", "--assume-unchanged", "--", "-q/.gitignore");
 				file = "-q/notes.txt";
 				break;
@@ -1350,10 +1352,11 @@ public sealed class WorktreeGitTests : IDisposable
 				await WriteAsync(root, "notes.txt", "notes\n");
 			}
 
-			Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Should().Contain(
-				file => !file.Contains(".git", StringComparison.Ordinal)
-					&& (file.Contains("bin", StringComparison.Ordinal) || file.Contains("out", StringComparison.Ordinal)),
-				"the file is there");
+			// .NET can't name such a file, so a shell counts the files in the two ignored folders.
+			CommandResult there = await new ProcessCommandRunner("sh").RunAsync(
+				["-c", "find \"$0/bin\" \"$0/sub/out\" -type f 2>/dev/null | grep -c .", root],
+				TestContext.Current.CancellationToken);
+			there.Output.Trim().Should().Be("1", "the file is there");
 			(await PlainStatusAsync(git, root)).Should().BeEmpty();
 
 			// Act
