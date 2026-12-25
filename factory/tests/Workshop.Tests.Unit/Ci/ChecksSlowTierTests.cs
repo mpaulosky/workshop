@@ -24,7 +24,9 @@ namespace Workshop.Tests.Unit.Ci;
 // caller's folder holds. It then leaves a coverage file and a test's folder in its TMPDIR, as a real run does, and a
 // folder that can't be emptied when the file locks exists. A fourth hang, hang-makes-a-folder, answers TERM by waiting
 // a second and making a folder in its TMPDIR, and fail-3 prints a line to each of its outputs and exits 3. When the
-// file terminal exists, each fake test run also writes a line to its terminal.
+// file terminal exists, each fake test run also prints a line and then uses its terminal as that file says: read reads
+// a line from it, settings changes its settings, and prompt asks again whenever TTIN interrupts its read, as a password
+// prompt does. How each ended goes to the file asked, and whether a program the run starts ignores INT.
 [UnsupportedOSPlatform("windows")]
 public sealed class ChecksSlowTierTests : IDisposable
 {
@@ -73,7 +75,18 @@ public sealed class ChecksSlowTierTests : IDisposable
 			fi
 			echo "test $name$rerun" >>"$fake/calls"
 			if [[ -f "$fake/terminal" ]]; then
-				echo "$name$rerun to the terminal" >/dev/tty
+				echo "$name$rerun prints"
+				case "$(cat "$fake/terminal")" in
+				read) read -r _ </dev/tty ;;
+				settings) stty -echo </dev/tty ;;
+				prompt)
+					keep_asking='import os, signal; signal.signal(signal.SIGTTIN, lambda *_: None);'
+					keep_asking+=' os.read(os.open("/dev/tty", os.O_RDONLY), 1)'
+					python3 -c "$keep_asking"
+					;;
+				esac && ended=answered || ended=refused
+				bash -c 'kill -INT $$' && ended+=", INT ignored"
+				echo "$name$rerun $ended" >>"$fake/asked"
 			fi
 			case "$(cat "$fake/$name$rerun" 2>/dev/null)" in
 			hang)
@@ -532,27 +545,62 @@ public sealed class ChecksSlowTierTests : IDisposable
 		}
 	}
 
-	[Theory]
-	[InlineData(Fast)]
-	[InlineData(Slow)]
-	public async Task Checks_TerminalStopsBackgroundWriters_RunsTheTestsToTheirEnd(string project)
+	[Fact]
+	public async Task Checks_InterruptedBeforeTheRunHasItsGroup_StopsTheRun()
 	{
-		// Arrange: script gives checks.sh a terminal of its own, where stty tostop stops a background group that writes.
+		// Arrange: a setsid that never makes the session, as if the interrupt came right before it did.
+		await SetUpAsync(null, Fast);
+		await ExecutableAsync(
+			"setsid",
+			"""
+			#!/usr/bin/env bash
+			: >"$(dirname "$0")/hanging"
+			exec sleep 300
+
+			""");
+		using Process checks = Start("bash", [Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
+		await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "hanging")));
+
+		// Act
+		(int signalled, string signalOutput, string signalErrors) =
+			await RunAsync(Tree, "kill", ["-TERM", checks.Id.ToString(CultureInfo.InvariantCulture)]);
+		(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
+
+		// Assert: it ended at all, since a run left behind would hold the output open.
+		signalled.Should().Be(0, signalOutput + signalErrors);
+		exitCode.Should().NotBe(0, output + errors);
+		Directory.EnumerateFileSystemEntries(Temporary, "workshop-run.*").Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData(Fast, "read")]
+	[InlineData(Slow, "read")]
+	[InlineData(Fast, "settings")]
+	[InlineData(Slow, "settings")]
+	[InlineData(Fast, "prompt")]
+	[InlineData(Slow, "prompt")]
+	public async Task Checks_TestsUseTheTerminal_RunsThemToTheirEnd(string project, string use)
+	{
+		// Arrange: script gives checks.sh a terminal of its own that nobody answers, where stty tostop stops a background
+		// group that writes, too. env undoes an ignored INT the tests were started with.
 		string name = Path.GetFileNameWithoutExtension(project);
 		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 20 } }""", project);
 		await BehaveAsync(name, "fail");
-		await BehaveAsync("terminal", "");
-		string checks = Path.Combine(Copy, "factory", "checks.sh");
+		await BehaveAsync("terminal", use);
+		string command = $"stty tostop && env --default-signal=INT bash '{Path.Combine(Copy, "factory", "checks.sh")}' "
+			+ $"--merge --in '{Tree}'";
 
 		// Act
-		(int exitCode, string output, string errors) = await RunAsync(
-			Tree, "script", ["-qec", $"stty tostop && bash '{checks}' --merge --in '{Tree}'", "/dev/null"]);
+		(int exitCode, string output, string errors) = await RunAsync(Tree, "script", ["-qec", command, "/dev/null"]);
 
-		// Assert
+		// Assert: the first run's line reaches the terminal, and a passing rerun's stays in its log.
 		exitCode.Should().Be(0, output + errors);
 		output.Split('\n').Select(line => line.TrimEnd('\r'))
-			.Where(line => line.EndsWith(" to the terminal", StringComparison.Ordinal))
-			.Should().Equal($"{name} to the terminal", $"{name}.rerun to the terminal");
+			.Where(line => line.EndsWith(" prints", StringComparison.Ordinal))
+			.Should().Equal($"{name} prints");
+		string[] asked = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "asked"), TestContext.Current.CancellationToken);
+		asked.Should().Equal($"{name} refused", $"{name}.rerun refused");
 	}
 
 	[Fact]
