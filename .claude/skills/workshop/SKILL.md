@@ -721,7 +721,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
      form=<form>; old=<old>; new=<new>; job="$PWD/.worktrees/<n>"
      fail() { echo "$1" >&2; exit 1; }
      if [ "$form" != names ]; then
-       at="$(pwd -P)/factory/jobs/<n>" && cd factory/jobs/<n> 2>/dev/null && [ "$(pwd -P)" = "$at" ] \
+       at="$(pwd -P)/factory/jobs/<n>" && cd ./factory/jobs/<n> 2>/dev/null && [ "$(pwd -P)" = "$at" ] \
          || fail "NO SAVE"
        rm -f review.diff 2>/dev/null
      fi
