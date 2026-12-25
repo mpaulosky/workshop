@@ -1707,7 +1707,10 @@ public sealed partial class AgentFilesTests
 			.And.Contain("takes no name and no setting from the worktree")
 			.And.Contain("A held job's diff is made the same way.")
 			.And.Contain("The reviewers and the approver read a copy a job's commands can't write")
+			.And.Contain("the person who decides on a held job is shown that same copy")
 			.And.Contain("`review.diff` in the job's folder is the record")
+			.And.NotMatchRegex(
+				@"person[^.]*is shown (`review\.diff`|another copy)", "the person never reads the job's own file")
 			.And.NotContain("GitHub confirmed", "an older commit of `main` passes a check that only confirms one")
 			.And.NotContain("made in the worktree")
 			.And.NotContain("against the local `origin/main`")

@@ -1353,7 +1353,7 @@ public sealed class WorkshopSkillTests
 			+ "that is the head the reviewers saw.";
 		const string diffToThatId =
 			"Save the diff to that id, never to the name `HEAD`, which a commit made between the two commands would "
-			+ "move, and from GitHub's own `main`, in four steps:";
+			+ "move, and from GitHub's own `main`, in six steps:";
 		const string trustedDiff =
 			"- Make the trusted diff below in its review form, with `<old>` that same `<main>` and `<new>` the `<head>`: "
 			+ "it saves the full diff of `<main>...<head>` as `factory/jobs/<n>/review.diff`.";
@@ -2035,7 +2035,7 @@ public sealed class WorkshopSkillTests
 		script.Split('\n').Where(line => line.Contains("sha256sum", StringComparison.Ordinal)).Should()
 			.ContainSingle("the hash is made once")
 			.Which.Should().Contain("sha256sum < \"$own/patch\"", "it reads the script's own patch")
-			.And.NotContain("$saved", "a program left running could swap the file in factory/jobs/ after the write")
+			.And.NotContain("factory/jobs", "a program left running could swap the file there after the write")
 			.And.NotContain("review.diff");
 		OnlyTheFetchShouldNameTheWorktree(script);
 	}
@@ -2055,7 +2055,8 @@ public sealed class WorkshopSkillTests
 	[InlineData("cache-file", "NO FOLDER")]
 	// factory/jobs/7/review.diff is a folder with a file in it: git can make the diff, and only the save fails.
 	[InlineData("saved-folder", "NO SAVE")]
-	// factory/jobs/7 doesn't exist, and the script doesn't create it.
+	// factory/jobs/7 doesn't exist, so it can't be entered: the script doesn't create it, and neither removes nor saves
+	// a review.diff in the folder it was started in, where the row put one.
 	[InlineData("no-job-folder", "NO SAVE")]
 	// Only the folder of the reviewers' copy can't be made: a stand-in for mktemp refuses that one folder.
 	[InlineData("copy-folder", "NO COPY")]
@@ -2077,25 +2078,33 @@ public sealed class WorkshopSkillTests
 		result.SavedFolder.Should().Equal(
 			row == "saved-folder" ? ["kept.txt=kept\n"] : [], "a folder in the file's place stays exactly as it was");
 		result.JobFolderExists.Should().Be(row != "no-job-folder", "the script creates no job folder");
+		result.RootFile.Should().Be(
+			row == "no-job-folder" ? "root\n" : null, "a review.diff where the script was started is no job's file");
 		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends, and leaves no copy");
 		string[] standIns = row switch
 		{
 			"copy-folder" => ["mktemp made workshop-trusted-diff", "mktemp refused workshop-review-diff"],
-			"copy-write" => ["cp left a part of review.diff and failed"],
+			"copy-write" => ["cp left a part of reviewers.diff and failed"],
 			_ => [],
 		};
 		result.StandIns.Should().Equal(standIns, "the stand-in has to fail the one command the row is about");
 		script.Should().Contain(
 			"-c transfer.fsckObjects=true -c fetch.fsckObjects=true",
 			"each object is checked against its id on the way in, the first setting being the one git asks last");
-		EveryCommandShouldNameItsFailure(script);
+		EveryCommandShouldNameItsFailure(script, TrustedDiffCommands);
 	}
 
 	// The commands of the trusted diff that can fail, each named by words only its own line holds.
 	private static readonly string[] TrustedDiffCommands =
 	[
-		"workshop-trusted-diff.XXXXXX", "init --bare", "fetch --no-tags", "--name-only", "tr -cd", "merge-base",
-		"--full-index", "sha256sum", "workshop-review-diff.XXXXXX", "cp --", "mv -fT",
+		"cd factory/jobs/<n>", "workshop-trusted-diff.XXXXXX", "init --bare", "fetch --no-tags", "--name-only", "tr -cd",
+		"merge-base", "--full-index", "sha256sum", "workshop-review-diff.XXXXXX", "cp --", "mv -fT",
+	];
+
+	// The commands of the fetch of a missing main that can fail, named the same way.
+	private static readonly string[] FetchMainCommands =
+	[
+		"workshop-fetch-main.XXXXXX", "init --bare", "fetch --no-tags", "pack-objects", "mv -fT", "cat-file -e",
 	];
 
 	// The script's own options override what a worktree's config says, so a diff read there can come out the same.
@@ -2106,8 +2115,9 @@ public sealed class WorkshopSkillTests
 			.Should().Equal(
 				["fetch --no-tags --no-recurse-submodules --quiet -- \"$job\" \"$old\" \"$new\" || fail \"NO FETCH\""],
 				"the worktree is named only where the fetch reads from it");
-		script.Should().Contain("job=\"$PWD/.worktrees/<n>\"; saved=\"$PWD/factory/jobs/<n>/review.diff\"");
-		Regex.Matches(script, Regex.Escape("$PWD")).Should().HaveCount(2, "no command names the checkout either");
+		script.Should().Contain("form=<form>; old=<old>; new=<new>; job=\"$PWD/.worktrees/<n>\"\n");
+		Regex.Matches(script, Regex.Escape("$PWD")).Should()
+			.ContainSingle("no command names the checkout, and the save names no path built from the shell's own `$PWD`");
 		script.Should().Contain("--git-dir=\"$own/git\" -c core.hooksPath=/dev/null -C \"$own\")")
 			.And.Contain("diff=(\"${git[@]}\" diff ", "the diff runs with the options that name the fresh repository");
 		script.Split('\n').Where(line => line.Contains(" -C ", StringComparison.Ordinal)).Should()
@@ -2116,17 +2126,41 @@ public sealed class WorkshopSkillTests
 
 	// A command whose exit code is dropped is often hidden by the next one failing too, which no run can show: so
 	// each command's own line has to end in the failure it names.
-	private static void EveryCommandShouldNameItsFailure(string script)
+	private static void EveryCommandShouldNameItsFailure(string script, string[] itsCommands)
 	{
 		string commands = script.Replace("\\\n", " ", StringComparison.Ordinal);
-		foreach (string command in TrustedDiffCommands)
+		foreach (string command in itsCommands)
 		{
 			commands.Split('\n').Where(line => line.Contains(command, StringComparison.Ordinal)).Should()
 				.ContainSingle($"the script runs `{command}` once")
 				.Which.Should().MatchRegex(
-					@"\|\| (fail ""NO [A-Z]+""|\{ linked \|\| rm -f ""\$saved"" 2>/dev/null; fail ""NO SAVE""; \})$",
+					@"\|\| (fail ""NO [A-Z]+""|\{ rm -f review\.diff 2>/dev/null; fail ""NO SAVE""; \})$",
 					"no command's exit code is dropped: a later command failing too would hide that");
 		}
+	}
+
+	// The save works only from inside the job's folder, which it enters once after checking where that really is: a
+	// path built from the root would be resolved again at each command, through whatever link stands there by then.
+	private static void TheSaveShouldStayInTheFolderItEntered(string script)
+	{
+		string lines = Unindented(script);
+		lines.Should().Contain(
+			"at=\"$(pwd -P)/factory/jobs/<n>\" && cd factory/jobs/<n> 2>/dev/null && [ \"$(pwd -P)\" = \"$at\" ] \\\n"
+			+ "|| fail \"NO SAVE\"\n"
+			+ "rm -f review.diff 2>/dev/null\n",
+			"the folder is entered before anything is removed, and only when it is where the root's own path says");
+		lines.Should().Contain(
+			"[ \"$(pwd -P)\" = \"$at\" ] && mv -fT -- \"$own/patch\" review.diff \\\n"
+			+ "|| { rm -f review.diff 2>/dev/null; fail \"NO SAVE\"; }\n",
+			"the folder is checked again right before the save, and the cleanup names the same relative file");
+		Regex.Matches(script, @"\bcd\b").Should().ContainSingle("the folder is never entered again before the save");
+		script.Split('\n')
+			.Where(line => Regex.IsMatch(line, @"\b(rm|mv)\b") && !line.Contains("trap", StringComparison.Ordinal))
+			.Should().HaveCount(3, "the removal, the save and its cleanup")
+			.And.OnlyContain(
+				line => !line.Contains("$at/", StringComparison.Ordinal)
+					&& !line.Contains("factory/jobs", StringComparison.Ordinal),
+				"no `rm` and no `mv` names the job's folder by its path");
 	}
 
 	// The manual fix check and the files rule ask only which paths differ between two commits, and must not replace
@@ -2169,7 +2203,7 @@ public sealed class WorkshopSkillTests
 		result.Saved.Should().Be("stale\n", "the names form neither removes nor writes the reviewers' diff");
 		result.Markers.Should().BeEmpty("the script runs no program the worktree's config names");
 		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
-		EveryCommandShouldNameItsFailure(script);
+		EveryCommandShouldNameItsFailure(script, TrustedDiffCommands);
 		OnlyTheFetchShouldNameTheWorktree(script);
 	}
 
@@ -2182,8 +2216,18 @@ public sealed class WorkshopSkillTests
 	[InlineData("link-to-folder", true)]
 	// factory/jobs/7 is a link from the start, to a folder that holds a review.diff of its own.
 	[InlineData("job-link", false)]
+	// factory/jobs is such a link from the start, to a folder that holds 7/review.diff.
+	[InlineData("jobs-link", false)]
 	// factory/jobs/7 is replaced by such a link after the script removed the earlier file.
 	[InlineData("job-link-later", false)]
+	// factory/jobs/7 is replaced by such a link between the first check and the rm, by a stand-in for rm: the check
+	// right before the save sees the link.
+	[InlineData("job-link-at-rm", false)]
+	// factory/jobs/7 is replaced by such a link between the check right before the save and the mv, by a stand-in for
+	// mv: the diff goes into the folder the script entered, wherever that was moved to.
+	[InlineData("job-link-at-mv", true)]
+	// No link below the root, but the script is started from a link to the checkout, with that link's path as $PWD.
+	[InlineData("link-root", true)]
 	public async Task TrustedDiffScript_LinkInReviewDiffsPlace_ChangesNothingBehindIt(string row, bool saves)
 	{
 		// Arrange
@@ -2194,10 +2238,23 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		result.StandIns.Should().Equal(
-			row == "job-link" ? [] : ["planted"], "the link has to appear after the script removed the earlier file");
-		if (saves)
+			row is "job-link" or "jobs-link" or "link-root" ? [] : ["planted"],
+			"the link has to appear while the script runs, at the moment the row is about");
+		result.StartedFromLink.Should().Be(
+			row == "link-root", "the shell's own `$PWD` has to be the link's path, or the row proves nothing");
+		TheSaveShouldStayInTheFolderItEntered(script);
+		if (row == "job-link-at-mv")
 		{
 			result.ExitCode.Should().Be(0, result.Error);
+			result.Moved.Should().Equal(
+				[$"review.diff={FullReviewDiff}"], "the diff is in the folder the script entered, wherever that is now");
+			result.Behind.Should().Equal(["review.diff=behind\n"], "nothing is written behind the link");
+			result.Output.Split('\n')[0].Should().Be(Sha256(FullReviewDiff));
+		}
+		else if (saves)
+		{
+			result.ExitCode.Should().Be(0, result.Error);
+			result.Output.Split('\n').Should().HaveCount(3, "it prints the two lines");
 			result.SavedIsALink.Should().BeFalse("the diff replaces the link itself");
 			result.Saved.Should().Be(FullReviewDiff, "review.diff is the diff, as a plain file");
 			result.LinkedFile.Should().Be(row == "link-to-file" ? "linked\n" : null, "the file behind the link is kept");
@@ -2212,6 +2269,7 @@ public sealed class WorkshopSkillTests
 			result.LeftInCache.Should().BeEmpty("a save that was refused leaves no copy either");
 			result.Behind.Should().Equal(
 				["review.diff=behind\n"], "nothing is written or removed in the folder behind the link");
+			result.Moved.Should().BeEmpty("a save that was refused leaves no diff in the folder it entered either");
 		}
 	}
 
@@ -2260,12 +2318,12 @@ public sealed class WorkshopSkillTests
 		{
 			printed[run][0].Should().Be(Sha256(FullReviewDiff), "the SHA-256 comes first");
 			printed[run][1].Should().MatchRegex(
-				@"/home/\.cache/workshop-review-diff\.[A-Za-z0-9]{6}/review\.diff$",
+				@"/home/\.cache/workshop-review-diff\.[A-Za-z0-9]{6}/reviewers\.diff$",
 				"the copy's full path comes second, in a folder of its own directly under ~/.cache");
 			copies[run].Should().Be(FullReviewDiff, "the copy holds exactly the hashed bytes");
 			Sha256(copies[run]).Should().Be(printed[run][0]);
 			folders[run].Should().Equal(
-				[$"review.diff={FullReviewDiff}"], "the copy is alone in its folder, a plain file");
+				[$"reviewers.diff={FullReviewDiff}"], "the copy is alone in its folder, a plain file of its own name");
 		}
 
 		printed[0][1].Should().NotBe(printed[1][1], "each save makes a new folder");
@@ -2276,8 +2334,10 @@ public sealed class WorkshopSkillTests
 		afterTheWrite.Should().Be(FullReviewDiff, "a later write to the file in factory/jobs/ doesn't change the copy");
 		script.Split('\n').Where(line => line.Contains("cp --", StringComparison.Ordinal)).Should()
 			.ContainSingle("the copy is made once")
-			.Which.Should().Contain("cp -- \"$own/patch\" \"$copy/review.diff\"", "it's made from the script's own patch")
-			.And.NotContain("$saved", "the file in factory/jobs/ could have been swapped by then");
+			.Which.Should().Contain("cp -- \"$own/patch\" \"$copy/reviewers.diff\"", "it's made from the script's own patch")
+			.And.NotContain("factory/jobs", "the file there could have been swapped by then")
+			.And.NotContain("review.diff", "that is the name the save removes and replaces");
+		script.Should().Contain("      echo \"$copy/reviewers.diff\"\n", "the printed path is the copy's own");
 		script.Should().NotContain("ln ", "the copy is no link to the saved file");
 	}
 
@@ -2323,7 +2383,10 @@ public sealed class WorkshopSkillTests
 		string[] StandIns,
 		string? LinkedFile,
 		string[] LinkedFolder,
-		string[] Behind);
+		string[] Behind,
+		string? RootFile,
+		string[] Moved,
+		bool StartedFromLink);
 
 	// The one fenced bash block of the skill that is the trusted diff, which step 6.1 holds.
 	private static string TrustedDiffScript()
@@ -2354,7 +2417,8 @@ public sealed class WorkshopSkillTests
 	// come next, then what it plants in the worktree with its control, which prints RAN=<what the old command showed>,
 	// and last the change the control couldn't run with: an overwritten object, a file in place of ~/.cache, a link in
 	// place of the job's folder, or a stand-in for a command the script calls, in the folder the script's PATH starts
-	// with. A stand-in writes what it did to standins.log and, unless it fails, runs the real command.
+	// with. A stand-in writes what it did to standins.log and, unless it fails, runs the real command. The ones for rm
+	// and mv plant their link once, at the script's first call, and move the folder with the real mv, by its own path.
 	private const string TrustedDiffSetup = """
 		set -euo pipefail
 		cd "$SCRATCH"
@@ -2401,7 +2465,10 @@ public sealed class WorkshopSkillTests
 				mkdir "$saved"
 				echo kept > "$saved/kept.txt"
 				;;
-			no-job-folder) rm -r factory/jobs/7 ;;
+			no-job-folder)
+				rm -r factory/jobs/7
+				echo root > review.diff
+				;;
 			names-submodule)
 				old=$base
 				git -C "$job" config diff.ignoreSubmodules all
@@ -2471,6 +2538,12 @@ public sealed class WorkshopSkillTests
 				echo behind > "$SCRATCH/behind/review.diff"
 				ln -s "$SCRATCH/behind" factory/jobs/7
 				;;
+			jobs-link)
+				mv factory/jobs "$SCRATCH/jobs"
+				echo behind > "$SCRATCH/jobs/7/review.diff"
+				ln -s "$SCRATCH/jobs" factory/jobs
+				;;
+			link-root) ln -s "$SCRATCH/main" "$SCRATCH/link" ;;
 		esac
 
 		stand_in() {
@@ -2504,6 +2577,14 @@ public sealed class WorkshopSkillTests
 				echo behind > "$SCRATCH/behind/review.diff"
 				stand_in sha256sum \
 					"mv $at\" \"\$SCRATCH/moved\" && ln -s \"\$SCRATCH/behind\" $at\" && echo planted $log"
+				;;
+			job-link-at-rm | job-link-at-mv)
+				mkdir "$SCRATCH/behind"
+				echo behind > "$SCRATCH/behind/review.diff"
+				stand_in "${ROW##*-}" "[[ -e \$SCRATCH/standins.log ]] || {
+					\"\$(PATH=\${PATH#*:} command -v mv)\" $at\" \"\$SCRATCH/moved\" &&
+						ln -s \"\$SCRATCH/behind\" $at\" && echo planted $log
+				}"
 				;;
 		esac
 		echo "OLD=$old"
@@ -2553,10 +2634,17 @@ public sealed class WorkshopSkillTests
 		return InScratchCheckoutAsync(script, form, row, async (scratch, filled, lines) =>
 		{
 			CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-			(int exitCode, string output, string error) = await RunFilledAsync(filled, scratch, row);
+			// The row for a checkout reached through a link enters that link first, so the shell's `$PWD` is its path.
+			string started = row == "link-root"
+				? "cd \"$SCRATCH/link\" && echo \"$PWD\" > \"$SCRATCH/pwd.txt\" || exit 9\n" + filled
+				: filled;
+			(int exitCode, string output, string error) = await RunFilledAsync(started, scratch, row);
 
 			string cache = Path.Combine(scratch, "home", ".cache");
 			string jobFolder = Path.Combine(scratch, "main", "factory", "jobs", "7");
+			string behind = Path.Combine(scratch, "behind");
+			string rootFile = Path.Combine(scratch, "main", "review.diff");
+			string pwd = Path.Combine(scratch, "pwd.txt");
 			string saved = Path.Combine(jobFolder, "review.diff");
 			string log = Path.Combine(scratch, "standins.log");
 			string linkedFile = Path.Combine(scratch, "linked.txt");
@@ -2574,7 +2662,11 @@ public sealed class WorkshopSkillTests
 				File.Exists(log) ? await File.ReadAllLinesAsync(log, cancellationToken) : [],
 				File.Exists(linkedFile) ? await File.ReadAllTextAsync(linkedFile, cancellationToken) : null,
 				Entries(Path.Combine(scratch, "linked")),
-				Entries(Path.Combine(scratch, "behind")));
+				Entries(Directory.Exists(behind) ? behind : Path.Combine(scratch, "jobs", "7")),
+				File.Exists(rootFile) ? await File.ReadAllTextAsync(rootFile, cancellationToken) : null,
+				Entries(Path.Combine(scratch, "moved")),
+				File.Exists(pwd)
+					&& (await File.ReadAllTextAsync(pwd, cancellationToken)).Trim() == Path.Combine(scratch, "link"));
 		});
 	}
 
@@ -2636,13 +2728,16 @@ public sealed class WorkshopSkillTests
 		const string everyJob = "Every job's diffs are made this way, a held job's included.";
 		const string copysFolder =
 			"The folder of the reviewers' copy is another one beside it, and the bare repository is never kept for it.";
+		const string fetchedMain =
+			"The repository that fetches a missing `<main>` is another one too, and no diff is ever made in it.";
 
 		// Act
 		string step = SaveTheDiffStep(skill);
 		string script = TrustedDiffScript();
 
 		// Assert
-		string[] inOrder = [why, run, "form=<form>; old=<old>; new=<new>;", folder, fetches, everyJob, copysFolder];
+		string[] inOrder =
+			[why, run, "form=<form>; old=<old>; new=<new>;", folder, fetches, everyJob, copysFolder, fetchedMain];
 		foreach (string sentence in inOrder)
 		{
 			step.Should().Contain(sentence);
@@ -2651,9 +2746,10 @@ public sealed class WorkshopSkillTests
 		inOrder.Select(sentence => step.IndexOf(sentence, StringComparison.Ordinal)).Should().BeInAscendingOrder();
 		Regex.Matches(skill, Regex.Escape("**The trusted diff**")).Should().ContainSingle("it's stated in step 6.1 alone");
 		Regex.Matches(file, Regex.Escape("mktemp -d ~/.cache/")).Should().HaveCount(
-			3,
-			"only the merge check and the trusted diff make a repository, so no read has a copy of its own, and the "
-			+ "third folder is the one of the reviewers' copy");
+			4,
+			"only the merge check, the trusted diff and the fetch of a missing main make a repository, so no read has a "
+			+ "copy of its own, and the fourth folder is the one of the reviewers' copy");
+		FetchMainScript().Should().NotContain(" diff ", "the repository that fetched main from GitHub makes no diff");
 		Regex.Matches(file, @"\bdiff --no-ext-diff\b").Should()
 			.ContainSingle("one command makes every diff of two commits");
 		Regex.Matches(file, "--name-only").Should().HaveCount(
@@ -2720,8 +2816,20 @@ public sealed class WorkshopSkillTests
 	{
 		// Arrange
 		string skill = ReadSkill();
+		const string repository =
+			"- Read `<repository>`, the `repository` the main checkout's `factory/config.json` names, once for this "
+			+ "save: the call and the fetch below both use that one read, and never a repository from the worktree's "
+			+ "config or a git remote.";
+		const string trusted =
+			"It counts only when it's an `owner/name` and an entry of the person's `WORKSHOP_TRUSTED_REPOSITORIES` is the "
+			+ "same whole name, ignoring case: an entry that only starts or ends with it doesn't count.";
+		const string environment =
+			"Read that list from your session's environment, never from a file, which a job's commands can write; its "
+			+ "entries are separated by spaces or commas.";
+		const string notBefore = "Ask GitHub nothing before that.";
 		const string readMain =
-			"- Read `<main>` from GitHub's own `main`, `gh api 'repos/{owner}/{repo}/commits/main' --jq .sha`, once. "
+			"- Read `<main>` from GitHub's own `main` of that repository, "
+			+ "`gh api 'repos/<repository>/branches/main' --jq .commit.sha`, once. "
 			+ "Keep the id it prints in your conversation and never ask again for this diff.";
 		const string neverLocal =
 			"The local `origin/main` is never `<main>`, not even when GitHub's `main` contains it: a job's commands can "
@@ -2730,42 +2838,72 @@ public sealed class WorkshopSkillTests
 		const string fullId =
 			"- Only exit 0 with exactly one full commit id, 40 or 64 lowercase hex digits, counts: never a shorter id, a "
 			+ "name, any other output or a failed call.";
+		const string look =
+			"- Ask whether the checkout has that commit with `<git>`, as stated below, and with the hooks off: "
+			+ "`<git> -c core.hooksPath=/dev/null cat-file -e '<main>^{commit}'`, never a plain `git`, which would run a "
+			+ "promisor remote's program for a commit it lacks.";
 		const string fetch =
-			"- When the checkout lacks that commit (`git cat-file -e '<main>^{commit}'` fails), fetch it first, by that "
-			+ "id: `git fetch origin <main>`. `<main>` stays the id GitHub gave, never what the fetch left in "
-			+ "`origin/main` or `FETCH_HEAD`, and a commit the checkout still lacks after the fetch is never replaced by "
-			+ "a local one.";
+			"- When the checkout lacks it, fetch it first, by that id, with the fetch of a missing `<main>` below. "
+			+ "`<main>` stays the id GitHub gave, never what a fetch left in a ref or in `FETCH_HEAD`, and a commit the "
+			+ "checkout still lacks after the fetch is never replaced by a local one.";
 		const string make = "- Make the trusted diff below in its review form, with `<old>` that same `<main>`";
+		const string groundRule =
+			"- `gh api` fills `{owner}/{repo}` from the repository. Use it, not another repository. The one exception is "
+			+ "step 6.1's read of `<main>`, which names the trusted `<repository>` itself: `gh` fills the placeholder "
+			+ "from the checkout's git remotes, which a job's commands can write.";
 
 		// Act
 		string step = SaveTheDiffStep(skill);
+		string mergeGate = SkillText.Between(
+			skill, "2. `gate.cs <n> --merge --push --head <head>`", "3. `job.cs merge <n> --head <head>`.");
+		string fetchMain = FetchMainScript();
 
 		// Assert
-		string[] inOrder = [readMain, neverLocal, fullId, fetch, make];
+		string[] inOrder = [repository, trusted, environment, notBefore, readMain, neverLocal, fullId, look, fetch, make];
 		foreach (string sentence in inOrder)
 		{
 			step.Should().Contain(sentence);
 		}
 
 		inOrder.Select(sentence => step.IndexOf(sentence, StringComparison.Ordinal)).Should().BeInAscendingOrder(
-			"GitHub is asked first, its answer checked, the commit fetched, and only then the diff made from it");
+			"the repository is checked first, then GitHub asked, its answer checked, the checkout asked for the commit, "
+			+ "the commit fetched, and only then the diff made from it");
 		Regex.Matches(step, Regex.Escape("gh api")).Should().ContainSingle("GitHub is asked once")
-			.Which.Index.Should().Be(step.IndexOf("gh api 'repos/{owner}/{repo}/commits/main'", StringComparison.Ordinal));
-		Regex.Matches(step, Regex.Escape("git fetch")).Should().ContainSingle("the commit is fetched once, by its id");
-		step.Should().NotContain("rev-parse origin/main", "the local ref is never read for the diff")
+			.Which.Index.Should().Be(
+				step.IndexOf("gh api 'repos/<repository>/branches/main' --jq .commit.sha", StringComparison.Ordinal));
+		Regex.Matches(step, Regex.Escape("`factory/config.json`")).Should()
+			.ContainSingle("the config is read once, and never again for the fetch");
+		step.Should().NotContain("{owner}/{repo}", "`gh` fills that from a git remote, which a job's commands can write")
+			.And.NotContain("git fetch origin", "the checkout's config says where `origin` leads")
+			.And.NotContain("rev-parse origin/main", "the local ref is never read for the diff")
 			.And.NotContain("ahead_by", "an older commit of `main` passes that check")
 			.And.NotContain("compare/main...");
+		step.Should().NotMatchRegex(@"`git (-C \S+ )?cat-file", "the look never runs as plain `git`");
+		step.Should().NotMatchRegex(@"repos/[^<]", "the call names the placeholder and no actual repository")
+			.And.NotMatchRegex(@"github\.com/[^<]", "and so does the fetch's address");
+		Regex.Matches(fetchMain, Regex.Escape("'https://github.com/<repository>.git'")).Should()
+			.ContainSingle("the fetch goes to the same `<repository>`");
+		mergeGate.Should().Contain(
+			"That save reads `<repository>` and `<main>` afresh by step 6.1's rule, never step 7.4.1's id or one kept "
+			+ "from an earlier save",
+			"the save on `HELD` takes `<main>` the same way");
+		SkillText.Between(skill, "## Ground rules", "## Save an agent's answer").Should().Contain(
+			groundRule, "the rule on what `gh api` fills in no longer forbids this one call");
 	}
 
 	// A diff or a list that can't be made is never taken as an empty or an earlier one: each read says where its job
 	// ends up.
 	[Theory]
-	// <main> can't be read from GitHub, isn't a full commit id, or can't be fetched, at Review.
+	// <repository> is missing, malformed or unlisted, or <main> can't be read from GitHub, isn't a full commit id, or
+	// can't be fetched, at Review.
 	[InlineData(
 		"### 6. Review (stage Review)",
 		"2. Run `route.cs <n>` again",
-		"When `<main>` can't be read from GitHub, isn't a full commit id or can't be fetched, save no `review.diff`, "
-			+ "start no reviewer, and stop and tell the person, quoting the answer. The job stays at Review.")]
+		"When `<repository>` is missing, isn't an `owner/name` or isn't an entry of `WORKSHOP_TRUSTED_REPOSITORIES`, or "
+			+ "when `<main>` can't be read from GitHub, isn't a full commit id or can't be fetched, save no "
+			+ "`review.diff`, start no reviewer, and stop and tell the person, quoting the answer. The job stays at "
+			+ "Review. Never ask GitHub for a `repository` the list leaves out, and never take the one a git remote "
+			+ "names in its place.")]
 	// The review form fails at Review: the diff can't be made or saved, or its copy can't be made.
 	[InlineData(
 		"### 6. Review (stage Review)",
@@ -2777,9 +2915,10 @@ public sealed class WorkshopSkillTests
 	[InlineData(
 		"2. `gate.cs <n> --merge --push --head <head>`",
 		"Right before `job.cs merge <n> --head <head>`, the worktree's head",
-		"When step 6.1 can't save it there, because `<main>` can't be read from GitHub, isn't a full commit id or can't "
-			+ "be fetched, or because the review form fails, save no `review.diff`, stop and tell the person, and show "
-			+ "them no earlier diff. Don't go on to step 6.8's escalation: the job stays at Approve.")]
+		"When step 6.1 can't save it there, because `<repository>` is missing or unlisted, because `<main>` can't be "
+			+ "read from GitHub, isn't a full commit id or can't be fetched, or because the review form fails, save no "
+			+ "`review.diff`, stop and tell the person, and show them no earlier diff. Don't go on to step 6.8's "
+			+ "escalation: the job stays at Approve.")]
 	// The manual fix check's list.
 	[InlineData(
 		"After a format or line fix",
@@ -2936,15 +3075,26 @@ public sealed class WorkshopSkillTests
 		[
 			"**The reviewers' copy** is the file at the path the review form prints: exactly the bytes it hashed, alone "
 			+ "in a new folder of your own under `~/.cache`, which a job's commands can't write.",
-			"The reviewers and the approver read the diff there. `factory/jobs/<n>/review.diff`, which a job's commands "
+			"It's named `reviewers.diff`, never `review.diff`, the name the save removes and replaces.",
+			"The reviewers and the approver read the diff there, and the person who decides on a held and unpushed job "
+			+ "is shown it there. `factory/jobs/<n>/review.diff`, which a job's commands "
 			+ "can write, stays as the record, with its SHA-256 check before each merge (step 7.4).",
 			"Keep the copy's path in your conversation, never in a file, and never read it back from one, beside the "
 			+ "kept head and the SHA-256.",
+			"Keep the head the copy and its SHA-256 were made at beside them too, in your conversation and never in a "
+			+ "file, and replace all three at each save of this step.",
+			"That head doesn't follow the kept head: when a go-ahead or a manual fix moves the kept head, it stays the "
+			+ "head the review form ran at.",
+			"A copy made at any head but the kept head counts as no copy held: never give it to a reviewer or the "
+			+ "approver, and never show it to a person as the kept head's.",
 			"Before each run of the review form for the job, step 7.4.2's save on `HELD` included, remove the folder of "
 			+ "its earlier copy, `rm -rf -- <the copy's folder>` outside the sandbox, so a save that fails leaves no "
 			+ "earlier copy to read.",
 			"Remove the folder too once the job is merged or dropped, and when the run ends, for each job whose copy "
-			+ "you still hold.",
+			+ "you still hold, with one exception:",
+			"the copy of a held and unpushed job (step 7.1) that waits at Escalated for its person stays while that "
+			+ "person hasn't decided, also when the run ends, whichever step escalated it: step 6.8, step 7.3 or any "
+			+ "other.",
 			"Never remove it while a reviewer or the approver of that job is running.",
 		];
 
@@ -2971,8 +3121,8 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 		string[] inOrder =
 		[
-			"**With no copy held.** When you hold a kept head for the job but no copy, as when a go-ahead typed in a "
-			+ "new session is followed by the approver's spawn, make the copy before the approver is spawned:",
+			"**With no copy held.** When you hold a kept head for the job but no copy made at it, as when a go-ahead "
+			+ "typed in a new session is followed by the approver's spawn, make the copy before the approver is spawned:",
 			"run step 6.1's review form with `<main>` read from GitHub for this save, as step 6.1 says, never one kept "
 			+ "from an earlier diff or from step 7.4.1's merge, and `<new>` the kept head, never the worktree's present "
 			+ "head.",
@@ -2985,7 +3135,7 @@ public sealed class WorkshopSkillTests
 		// Act
 		string spawn = SkillText.Between(skill, "Otherwise spawn `workshop-approver`", "Save its answer");
 		string passage = SkillText.Between(
-			spawn, "**With no copy held.**", "Right before the spawn, and again before a second one");
+			spawn, "**With no copy held.**", "A copy made at another head is no copy held");
 
 		// Assert
 		passage.Trim().Should().Be(
@@ -3097,13 +3247,512 @@ public sealed class WorkshopSkillTests
 				"A job with neither a kept head nor such a go-ahead never gets here: the start of step 7 escalates it.");
 	}
 
+	// A go-ahead typed in the same session moves the kept head but makes no copy, so the copy the session still holds
+	// shows another head: it counts as none, and the approver gets one made at the kept head or isn't spawned.
+	[Fact]
+	public void Body_SpawningTheApprover_WithACopyMadeAtAnotherHead_MakesItAgainFirst()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string keepsItsHead =
+			"Keep the head the copy and its SHA-256 were made at beside them too, in your conversation and never in a "
+			+ "file, and replace all three at each save of this step. That head doesn't follow the kept head: when a "
+			+ "go-ahead or a manual fix moves the kept head, it stays the head the review form ran at. A copy made at any "
+			+ "head but the kept head counts as no copy held: never give it to a reviewer or the approver, and never show "
+			+ "it to a person as the kept head's.";
+		const string sameSession =
+			"A copy made at another head is no copy held, by step 6.1's rule: when a go-ahead typed in this same session "
+			+ "has moved the kept head and the approver is spawned after all, as when that go-ahead ends under "
+			+ "`noPersonReview`, make a new copy and SHA-256 at the kept head first, as above, never at the head of the "
+			+ "earlier copy or at the worktree's present head, with the same end when it can't be made. Never give the "
+			+ "approver the earlier copy.";
+
+		// Act
+		string step = SaveTheDiffStep(skill);
+		string spawn = SkillText.Between(skill, "Otherwise spawn `workshop-approver`", "Save its answer");
+		string passage = SkillText.Between(
+			spawn, "A copy made at another head is no copy held", "Right before the spawn, and again before a second one");
+
+		// Assert
+		step.Should().Contain(keepsItsHead);
+		passage.Trim().Should().Be(sameSession, "the passage says nothing else about which copy the approver gets");
+		spawn.IndexOf(sameSession, StringComparison.Ordinal).Should().BeGreaterThan(
+			spawn.IndexOf("**With no copy held.**", StringComparison.Ordinal),
+			"the case follows the rule it's made by, whose end it shares");
+	}
+
+	// After a go-ahead or a manual fix, the kept SHA-256 belongs to a diff of another head than the kept one. The check
+	// still proves only that the saved file is the one the session made, and says so.
+	[Fact]
+	public void Body_Merge_Sha256MadeAtAnotherHead_StillComparesTheSavedDiff()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string check = ReviewDiffCheck(skill);
+
+		// Assert
+		check.Should().Contain(
+			"When the kept SHA-256 was made at another head than the kept one, as after a go-ahead or a manual fix that "
+			+ "moved the kept head, the check still compares `factory/jobs/<n>/review.diff` as it is now with the kept "
+			+ "SHA-256, the one of the latest save.")
+			.And.Contain(
+				"An equal SHA-256 shows that the saved diff hasn't changed since that save, not that the diff shows the "
+				+ "kept head, which the rules for the go-ahead and the kept head decide.")
+			.And.Contain(
+				"Never skip the check because the two heads differ, never escalate a job only because they do, never "
+				+ "save the diff again so that the hashes agree, and never take a SHA-256 from the file on disk: a "
+				+ "missing or different file escalates as above.");
+		check.Should().NotMatchRegex(
+			@"(?i)equal SHA-256 (shows|means|proves) that the diff shows the kept head",
+			"the check says nothing about which head the diff shows");
+	}
+
+	// The file in factory/jobs/ can be swapped by a job's commands, so the person who decides on a held job reads the
+	// same copy the reviewers read, whichever step asks them, or is told that there is none.
+	[Theory]
+	// Step 6.8.
+	[InlineData(
+		"8. When `gate.json` has `held`",
+		"9. Otherwise `job.cs move <n> approve`.",
+		"Show the person the full diff as the reviewers' copy, at the path step 6.1's review form printed at the kept "
+			+ "head, taken from your conversation and never from a file, and never `factory/jobs/<n>/review.diff`, every "
+			+ "reviewer's answer and `gate.json`'s `protectedChanged`,")]
+	// Step 7.4.2 on HELD: the copy its own save left.
+	[InlineData(
+		"`PASS` then `HELD`:",
+		"Right before `job.cs merge <n> --head <head>`, the worktree's head",
+		"and step 6.8 then shows the person the copy this save left, never the one from before it.")]
+	// Step 7.3, whatever sent the job there.
+	[InlineData(
+		"3. `escalate`:",
+		"4. `approve`:",
+		"The question then shows the person the full diff as the reviewers' copy, at the path the review form printed "
+			+ "at the kept head, taken from your conversation and never from a file, and never "
+			+ "`factory/jobs/<n>/review.diff`, whatever sent the job here: the approver's `escalate`, `changes` that were "
+			+ "refused, a go-ahead that lapsed or no usable answer.")]
+	// Any other question about such a job, by the rule for an escalated job.
+	[InlineData(
+		"- **An escalated job**",
+		"- **A dirty or diverged main checkout**",
+		"On a held and unpushed job, whichever step escalated it, the question shows the diff only as the reviewers' "
+			+ "copy you hold at the kept head, at the path step 6.1's review form printed, taken from your conversation "
+			+ "and never from a file, and names that head. With no copy made at the kept head, it shows no diff and says "
+			+ "so: never `factory/jobs/<n>/review.diff`, and never a copy made at another head as the kept head's.")]
+	// No kept head, at the start of step 7.
+	[InlineData(
+		"### 7. Approve and merge (stage Approve)",
+		"1. **The rulings rule.**",
+		"On a held and unpushed job, that question shows no diff: make none at the worktree's present head, show "
+			+ "neither a copy nor the file in `factory/jobs/`, and say that this session holds no reviewed diff.")]
+	public void Body_HeldJob_ShowsThePersonTheReviewersCopy(string start, string end, string shown)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string place = SkillText.Between(skill, start, end);
+
+		// Assert
+		place.Should().Contain(shown);
+		place.Should().NotContain("(`review.diff`)", "the diff the person reads is never the job's own file")
+			.And.NotMatchRegex(
+				@"(?i)\bshows? (the person |them )?(the full diff \(|the diff (at|in|from) )?"
+				+ @"`?(factory/jobs/<n>/)?review\.diff",
+				"no place shows the person the file in factory/jobs/");
+	}
+
+	// A person who is asked with no copy made at the kept head would read the job's own file or an older diff, so the
+	// copy is made before the job is moved and the question asked, on every way to that question.
+	[Theory]
+	// Step 6.8, reached from Review or from step 7.1.
+	[InlineData(
+		"8. When `gate.json` has `held`",
+		"9. Otherwise `job.cs move <n> approve`.",
+		"**The copy comes first.** When you hold a kept head for the job but no copy made at it, whether the job comes "
+			+ "here from Review or from step 7.1, make the copy before the move below and before the person is asked: run "
+			+ "step 6.1's review form with `<main>` read from GitHub for this save, as step 6.1 says, and `<new>` the "
+			+ "kept head, never the worktree's present head. When it can't be made, show no diff, neither an earlier copy "
+			+ "nor the file in `factory/jobs/`, don't escalate and don't ask for a go-ahead: stop and tell the person, "
+			+ "and the job stays at the Stage it's at. With no kept head, no copy is made: the start of step 7 has "
+			+ "escalated the job, and its rule on the diff holds.",
+		"`job.cs move <n> escalated --note \"protected paths: held for a person\"`")]
+	// Step 7.1's route to step 6.8.
+	[InlineData(
+		"1. **The rulings rule.**",
+		"Every other job takes the rules below as they stand.",
+		"A held job escalates as step 6.8 says, with the rulings beside the findings. Step 6.8 makes the copy first on "
+			+ "this way there too, when you hold none made at the kept head.",
+		null)]
+	// Step 7.3.
+	[InlineData(
+		"3. `escalate`:",
+		"4. `approve`:",
+		"On a held and unpushed job, the copy comes before the move to Escalated above: when you hold a kept head but "
+			+ "no copy made at it, make it first, as step 6.8's rule on the copy says, with the same end when it can't be "
+			+ "made, so the job stays at Approve, unmoved and with no go-ahead asked for.",
+		null)]
+	public void Body_HeldJob_WithNoCopyAtTheKeptHead_MakesItBeforeThePersonIsAsked(
+		string start, string end, string rule, string? move)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string way = SkillText.Between(skill, start, end);
+
+		// Assert
+		way.Should().Contain(rule);
+		if (move is not null)
+		{
+			way.IndexOf(rule, StringComparison.Ordinal).Should().BeLessThan(
+				way.IndexOf(move, StringComparison.Ordinal), "the copy is made before the job is moved to Escalated");
+		}
+	}
+
+	// A missing main is fetched outside the sandbox into a checkout whose `.git/config` a job's commands can write. Each
+	// row plants there what could start a program or lead a fetch astray, shows that the old command is fooled by it,
+	// and then runs the fetch of a missing main as step 6.1 states it, with GitHub's address led to a scratch repository
+	// by the scratch person's own git config.
+	[Theory]
+	// remote.origin.url names a program through ext::, with protocol.ext.allow=always.
+	[InlineData("ext")]
+	// remote.origin.uploadpack names a program.
+	[InlineData("uploadpack")]
+	// core.sshCommand names a program, with an SSH address in remote.origin.url.
+	[InlineData("ssh")]
+	// A promisor remote whose address is a program, which a plain `git cat-file -e` runs.
+	[InlineData("promisor")]
+	// A reference-transaction hook through core.hooksPath; its control is a ref written in the checkout.
+	[InlineData("hook")]
+	// url.<program>.insteadOf for the start of the ~/.cache folder's path; its control is a fetch from a folder there.
+	[InlineData("instead")]
+	// core.alternateRefsCommand names a program, with an alternates file; its control is a plain fetch.
+	[InlineData("alternate")]
+	// Automatic maintenance due at once and run in the foreground, with gc.recentObjectsHook naming a program, which it
+	// runs once it has an old object to prune; its control is a plain fetch.
+	[InlineData("maintenance")]
+	// fetch.recurseSubmodules=true with a populated submodule whose own remote is a program; its control is a plain
+	// fetch.
+	[InlineData("submodule")]
+	public async Task FetchMainScript_CheckoutWithPlantedSettings_BringsTheCommitAndRunsNoProgram(string row)
+	{
+		// Arrange
+		string script = FetchMainScript();
+		string skill = ReadSkill();
+
+		// Act
+		FetchMain result = await RunFetchMainAsync(script, row);
+
+		// Assert
+		result.Controls.Should().Equal(
+			[row], "the old command in the checkout has to run the planted program, or a quiet run here proves nothing");
+		result.Lacked.Should().BeTrue("the checkout has to lack the commit before the script runs");
+		result.ExitCode.Should().Be(0, result.Error);
+		result.Has.Should().BeTrue("the checkout has the commit when it's asked by its full id");
+		result.Markers.Should().BeEmpty("the script runs no program the checkout's config names");
+		result.RefsUnchanged.Should().BeTrue("no branch, tag or remote-tracking ref is written in the checkout");
+		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
+
+		string commands = script.Replace("\\\n", " ", StringComparison.Ordinal);
+		Regex.Matches(script, Regex.Escape("'https://github.com/<repository>.git'")).Should()
+			.ContainSingle("GitHub's address is written out once, with the trusted repository's name");
+		script.Should().NotContain("origin", "no remote of the checkout is asked")
+			.And.NotContain("{owner}/{repo}").And.NotContain("TMPDIR").And.NotContain("/tmp")
+			.And.NotContain("factory/jobs").And.NotContain(".worktrees");
+		commands.Split('\n').Where(line => Regex.IsMatch(line, @"\bfetch\b")).Should()
+			.ContainSingle("only one fetch runs, the one from GitHub, and none in the checkout, whose config could "
+				+ "lead it to a program by a setting no option turns off (`url.<x>.insteadOf`)")
+			.Which.Should().Contain("--git-dir=\"$own/git\" -C \"$own\" ", "it runs in the fresh repository")
+			.And.Contain("-c transfer.fsckObjects=true -c fetch.fsckObjects=true", "each object is checked against its id")
+			.And.Contain(
+				"fetch --no-tags --no-recurse-submodules --quiet -- 'https://github.com/<repository>.git' \"$main\" ",
+				"the commit is fetched by its id, never by a branch's name, and no ref is asked for");
+		script.Split('\n').Where(line => line.Contains("$root", StringComparison.Ordinal)).Select(line => line.Trim())
+			.Should().Equal(
+				[
+					"mv -fT -- \"$own/pack-$pack.$end\" \"$root/.git/objects/pack/pack-$pack.$end\" || fail \"NO IMPORT\"",
+					"\"${git[@]}\" -C \"$root\" cat-file -e \"$main^{commit}\" || fail \"NO IMPORT\"",
+				],
+				"the checkout only gets a pack moved into it and is then asked for the commit: no fetch, no ref");
+		Unindented(script).Should().Contain("main=<main>; root=$(pwd -P)\n")
+			.And.Contain("own=$(mktemp -d ~/.cache/workshop-fetch-main.XXXXXX 2>/dev/null)")
+			.And.Contain("trap 'rm -rf \"$own\"' EXIT")
+			.And.Contain("init --bare --quiet --template= \"$own/git\"")
+			.And.Contain(
+				"git=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file \"\"\n"
+				+ "-c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null)\n",
+				"every git command of the script runs with the hooks off and fetches no missing object");
+		Unindented(commands).TrimEnd().Should().EndWith(
+			"\"${git[@]}\" -C \"$root\" cat-file -e \"$main^{commit}\" || fail \"NO IMPORT\"\n)",
+			"the last command asks the checkout for the commit, so exit 0 means it has it");
+		string step = SaveTheDiffStep(skill);
+		step.Should().Contain(
+			"**The fetch of a missing `<main>`** is one command, stated here alone, for every save of this step.")
+			.And.Contain(
+				"Run it from the repository's root as one command, outside the sandbox, with `<main>` the full id GitHub "
+				+ "gave and `<repository>` the one read above:");
+		Regex.Matches(skill, Regex.Escape("**The fetch of a missing `<main>`**")).Should()
+			.ContainSingle("it's stated in step 6.1 alone, and every other save points there");
+	}
+
+	// A fetch that fails must leave the checkout as it was and say which step failed, so the job gets the end of a main
+	// that can't be fetched and never a diff from a local commit.
+	[Theory]
+	// ~/.cache is a file, so no folder can be made.
+	[InlineData("cache-file", "NO FOLDER")]
+	// The folder is made, and only the bare repository can't be: a stand-in for git refuses `init`.
+	[InlineData("no-init", "NO FOLDER")]
+	// The address leads nowhere.
+	[InlineData("unreachable", "NO FETCH")]
+	// The repository there lacks the commit.
+	[InlineData("lacking", "NO FETCH")]
+	// A file of the commit whose loose object there holds another blob's bytes.
+	[InlineData("swapped", "NO FETCH")]
+	// The fetch from GitHub works, and the commit can't be brought into the checkout, whose pack folder is a file.
+	[InlineData("no-import", "NO IMPORT")]
+	public async Task FetchMainScript_CommitThatCantBeFetched_FailsAndLeavesNothing(string row, string failed)
+	{
+		// Arrange
+		string script = FetchMainScript();
+
+		// Act
+		FetchMain result = await RunFetchMainAsync(script, row);
+
+		// Assert
+		result.ExitCode.Should().NotBe(0);
+		string[] named =
+			[.. result.Error.Split('\n').Where(line => line is "NO FOLDER" or "NO FETCH" or "NO IMPORT")];
+		named.Should().Equal([failed], "the script names the step that failed on a line of its own, and no other");
+		result.Has.Should().BeFalse("nothing but the commit GitHub gave is ever taken for it");
+		result.RefsUnchanged.Should().BeTrue("a failed run writes no ref in the checkout");
+		result.Markers.Should().BeEmpty();
+		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
+		result.StandIns.Should().Equal(
+			row == "no-init" ? ["git refused init"] : [], "the stand-in has to fail the one command the row is about");
+		script.Should().NotContain("origin", "a failed fetch never falls back to a remote or a ref of the checkout");
+		EveryCommandShouldNameItsFailure(script, FetchMainCommands);
+	}
+
+	// A script's lines without the indentation the skill's list gives its fenced block.
+	private static string Unindented(string script)
+	{
+		return Regex.Replace(script, "^ +", string.Empty, RegexOptions.Multiline);
+	}
+
+	private sealed record FetchMain(
+		int ExitCode,
+		string Error,
+		string[] Controls,
+		bool Lacked,
+		string[] Markers,
+		string[] LeftInCache,
+		bool Has,
+		bool RefsUnchanged,
+		string[] StandIns);
+
+	// The one fenced bash block of the skill that fetches a missing main, which step 6.1 holds.
+	private static string FetchMainScript()
+	{
+		string skill = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude/skills/workshop/SKILL.md"));
+		string[] scripts =
+		[
+			.. Regex.Matches(skill, @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline)
+				.Select(block => block.Groups[1].Value)
+				.Where(block => block.Contains("main=<main>", StringComparison.Ordinal)),
+		];
+		scripts.Should().ContainSingle("the skill states the fetch of a missing main as one fenced bash script");
+		SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again").Should()
+			.Contain(scripts[0], "step 6.1 is where it's stated");
+		return scripts[0];
+	}
+
+	// Builds a checkout, a bare repository that stands for GitHub and whose main is one commit ahead, and the scratch
+	// person's git config, which leads GitHub's address to that repository. The row's settings come next, each with its
+	// control, which prints RAN=<the program the old command started>, and after the checkout's refs are written down,
+	// what makes a failing row fail. LACKS=1 says that the checkout still lacks the commit.
+	private const string FetchMainSetup = """
+		set -euo pipefail
+		cd "$SCRATCH"
+		mkdir home markers hooks bin
+		git init -q -b main --bare github/owner/name.git
+		git init -q -b main main
+		cd main
+		echo one > text.txt
+		git add text.txt
+		git commit -q -m base
+		git push -q "$SCRATCH/github/owner/name.git" main
+		git update-ref refs/remotes/origin/main HEAD
+		base=$(git rev-parse HEAD)
+		git clone -q "$SCRATCH/github/owner/name.git" "$SCRATCH/ahead"
+		echo two > "$SCRATCH/ahead/text.txt"
+		git -C "$SCRATCH/ahead" commit -q -a -m ahead
+		git -C "$SCRATCH/ahead" push -q origin main
+		main=$(git -C "$SCRATCH/ahead" rev-parse HEAD)
+		printf '[url "%s/github/"]\n\tinsteadOf = https://github.com/\n' "$SCRATCH" > "$SCRATCH/person.gitconfig"
+		for role in ext uploadpack ssh promisor hook instead alternate maintenance submodule; do
+			printf '#!/usr/bin/env bash\n: > "%s/markers/%s"\n' "$SCRATCH" "$role" > "$SCRATCH/$role.sh"
+		done
+		cp "$SCRATCH/hook.sh" "$SCRATCH/hooks/reference-transaction"
+		chmod +x "$SCRATCH"/*.sh "$SCRATCH"/hooks/*
+		github="$SCRATCH/github/owner/name.git"
+		case $ROW in
+			ext)
+				git config remote.origin.url "ext::$SCRATCH/ext.sh"
+				git config protocol.ext.allow always
+				git fetch -q origin "$main" > /dev/null 2>&1 || true
+				;;
+			uploadpack)
+				git config remote.origin.url "$github"
+				git config remote.origin.uploadpack "$SCRATCH/uploadpack.sh"
+				git fetch -q origin "$main" > /dev/null 2>&1 || true
+				;;
+			ssh)
+				git config remote.origin.url ssh://nowhere.invalid/owner/name.git
+				git config core.sshCommand "$SCRATCH/ssh.sh"
+				git fetch -q origin "$main" > /dev/null 2>&1 || true
+				;;
+			promisor)
+				git config remote.planted.url "ext::$SCRATCH/promisor.sh"
+				git config remote.planted.promisor true
+				git config protocol.ext.allow always
+				git cat-file -e "$main^{commit}" > /dev/null 2>&1 || true
+				;;
+			hook)
+				git config core.hooksPath "$SCRATCH/hooks"
+				git update-ref refs/planted/control HEAD
+				git update-ref -d refs/planted/control
+				;;
+			instead)
+				git config "url.ext::$SCRATCH/instead.sh .insteadOf" "$HOME/.cache/"
+				git config protocol.ext.allow always
+				git fetch -q -- "$HOME/.cache/anything" "$main" > /dev/null 2>&1 || true
+				;;
+			alternate)
+				git init -q --bare "$SCRATCH/other.git"
+				git --git-dir="$SCRATCH/other.git" fetch -q "$SCRATCH/main" main:refs/heads/main
+				echo "$SCRATCH/other.git/objects" > .git/objects/info/alternates
+				git config core.alternateRefsCommand "$SCRATCH/alternate.sh"
+				git fetch -q -- "$github" "$base" > /dev/null 2>&1 || true
+				;;
+			maintenance)
+				old=$(echo unreachable | git hash-object -w --stdin)
+				touch -d '40 days ago' ".git/objects/${old:0:2}/${old:2}"
+				for extra in one two; do
+					echo "$extra" | git hash-object -w --stdin | git pack-objects -q .git/objects/pack/pack > /dev/null
+				done
+				git config gc.autoPackLimit 1
+				git config gc.auto 1
+				git config gc.autoDetach false
+				git config maintenance.autoDetach false
+				git config gc.recentObjectsHook "$SCRATCH/maintenance.sh"
+				git fetch -q -- "$github" "$base" > /dev/null 2>&1 || true
+				;;
+			submodule)
+				git init -q -b main "$SCRATCH/subsource"
+				git -C "$SCRATCH/subsource" commit -q --allow-empty -m sub
+				git -c protocol.file.allow=always submodule --quiet add "$SCRATCH/subsource" sub
+				git commit -q -m submodule
+				git -C sub config remote.origin.url "ext::$SCRATCH/submodule.sh"
+				git -C sub config protocol.ext.allow always
+				git config fetch.recurseSubmodules true
+				git fetch -q -- "$github" "$base" > /dev/null 2>&1 || true
+				;;
+		esac
+		for marker in "$SCRATCH"/markers/*; do
+			[[ -e $marker ]] && echo "RAN=${marker##*/}"
+		done
+		find "$SCRATCH/markers" -type f -delete
+		git for-each-ref > "$SCRATCH/refs.before"
+		git --no-lazy-fetch cat-file -e "$main^{commit}" 2> /dev/null || echo LACKS=1
+		stand_in() {
+			printf '#!/usr/bin/env bash\nreal=$(PATH=${PATH#*:} command -v %s)\n%s\nexec "$real" "$@"\n' "$1" "$2" \
+				> "$SCRATCH/bin/$1"
+			chmod +x "$SCRATCH/bin/$1"
+		}
+		case $ROW in
+			cache-file) : > "$HOME/.cache" ;;
+			no-init)
+				stand_in git "case \" \$* \" in
+					*' init '*) echo 'git refused init' >> \"\$SCRATCH/standins.log\"; exit 1 ;;
+				esac"
+				;;
+			unreachable)
+				printf '[url "%s/nowhere/"]\n\tinsteadOf = https://github.com/\n' "$SCRATCH" > "$SCRATCH/person.gitconfig"
+				;;
+			lacking) main=0123456789abcdef0123456789abcdef01234567 ;;
+			swapped)
+				to=$(git -C "$SCRATCH/ahead" rev-parse "$main:text.txt")
+				from=$(git -C "$SCRATCH/ahead" rev-parse "$base:text.txt")
+				chmod u+w "$github/objects/${to:0:2}/${to:2}"
+				cp "$github/objects/${from:0:2}/${from:2}" "$github/objects/${to:0:2}/${to:2}"
+				;;
+			no-import)
+				rmdir .git/objects/pack
+				: > .git/objects/pack
+				;;
+		esac
+		echo "MAIN=$main"
+		""";
+
+	// Asks the checkout, with no hook and no fetch of a missing object, whether it has the commit and whether its refs
+	// are the ones the setup wrote down.
+	private const string FetchMainLook = """
+		git --no-lazy-fetch -c core.hooksPath=/dev/null cat-file -e '@MAIN@^{commit}' 2> /dev/null && echo HAS
+		git for-each-ref | cmp -s - "$SCRATCH/refs.before" && echo SAME
+		exit 0
+		""";
+
+	// Runs the script from the scratch checkout's root, as the step says, with the scratch person's git config and the
+	// row's stand-ins first in its PATH.
+	private static async Task<FetchMain> RunFetchMainAsync(string script, string row)
+	{
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		string scratch = Directory.CreateTempSubdirectory("fetch-main-test-").FullName;
+
+		try
+		{
+			(int setupExit, string setup, string setupError) = await RunBashAsync(FetchMainSetup, scratch, scratch, row);
+			setupExit.Should().Be(0, $"the scratch repositories should be set up:\n{setup}{setupError}");
+			string[] lines = setup.Split('\n');
+			string main = Value(lines, "MAIN=");
+			string filled = script
+				.Replace("<main>", main, StringComparison.Ordinal)
+				.Replace("<repository>", "owner/name", StringComparison.Ordinal);
+			string checkout = Path.Combine(scratch, "main");
+			(int exitCode, _, string error) = await RunBashAsync(
+				filled, checkout, scratch, row, Path.Combine(scratch, "bin"), Path.Combine(scratch, "person.gitconfig"));
+			string[] markers =
+				[.. Directory.EnumerateFileSystemEntries(Path.Combine(scratch, "markers")).Select(Path.GetFileName)!];
+			string[] left = LeftInCache(Path.Combine(scratch, "home", ".cache"), row == "cache-file");
+			(_, string look, _) = await RunBashAsync(
+				FetchMainLook.Replace("@MAIN@", main, StringComparison.Ordinal), checkout, scratch, row);
+			string log = Path.Combine(scratch, "standins.log");
+			return new FetchMain(
+				exitCode,
+				error,
+				[.. lines.Where(line => line.StartsWith("RAN=", StringComparison.Ordinal)).Select(line => line[4..])],
+				lines.Contains("LACKS=1"),
+				markers,
+				left,
+				look.Split('\n').Contains("HAS"),
+				look.Split('\n').Contains("SAME"),
+				File.Exists(log) ? await File.ReadAllLinesAsync(log, cancellationToken) : []);
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
 	private static string Value(string[] lines, string name)
 	{
 		return lines.Single(line => line.StartsWith(name, StringComparison.Ordinal))[name.Length..];
 	}
 
 	private static async Task<(int ExitCode, string Output, string Error)> RunBashAsync(
-		string script, string folder, string scratch, string row, string? standIns = null)
+		string script, string folder, string scratch, string row, string? standIns = null, string? gitConfig = null)
 	{
 		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
 		System.Diagnostics.ProcessStartInfo start = new("bash")
@@ -3122,7 +3771,7 @@ public sealed class WorkshopSkillTests
 			start.Environment.Remove(name);
 		}
 
-		start.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
+		start.Environment["GIT_CONFIG_GLOBAL"] = gitConfig ?? "/dev/null";
 		start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
 		start.Environment["GIT_AUTHOR_NAME"] = "test";
 		start.Environment["GIT_AUTHOR_EMAIL"] = "test@example.invalid";
