@@ -164,29 +164,190 @@ public sealed partial class ScriptWiringTests
 		}
 	}
 
-	// The runner refuses each GitHub call for a repository that isn't trusted, and the script itself refuses nothing:
-	// once the config is read, every command reaches JobCli, so a stop, a list and an answer work with no trusted
-	// repository.
-	[Fact]
-	public void JobScript_NoTrustedRepository_StillRunsItsCommands()
+	// The runner refuses each GitHub call for a repository that isn't trusted, and neither script refuses anything
+	// itself: once the config is read, every job.cs command reaches JobCli, so a stop, a list and an answer work with
+	// no trusted repository, and dashboard.cs reaches DashboardCli, so the board still shows.
+	[Theory]
+	[InlineData("job.cs", "returnawaitnewJobCli(")]
+	[InlineData("dashboard.cs", "returnawaitnewDashboardCli(")]
+	public void Script_NoTrustedRepository_StillRunsItsCommands(string script, string run)
 	{
 		// Arrange
 		const string Refusal =
 			"if(config.ValueisnotWorkshopConfigsettings)"
 			+ "{awaitConsole.Error.WriteLineAsync($\"{config.ErrorCode}:{config.Message}\").ConfigureAwait(false);return1;}";
-		const string Run = "returnawaitnewJobCli(";
-		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", "job.cs");
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", script);
 
 		// Act
 		string code = Compact(File.ReadAllText(path));
 
 		// Assert
 		int refused = code.IndexOf(Refusal, StringComparison.Ordinal);
-		refused.Should().BePositive("job.cs refuses a config it can't read");
-		int run = code.IndexOf(Run, refused, StringComparison.Ordinal);
-		run.Should().BePositive("job.cs runs JobCli after it read the config");
-		string between = code[(refused + Refusal.Length)..run];
+		refused.Should().BePositive($"{script} refuses a config it can't read");
+		int ran = code.IndexOf(run, refused, StringComparison.Ordinal);
+		ran.Should().BePositive($"{script} runs its commands after it read the config");
+		string between = code[(refused + Refusal.Length)..ran];
 		between.Should().NotContain("return").And.NotContain("throw").And.NotContain("Environment.Exit");
+	}
+
+	// dashboard.cs asks GitHub for a job's checks outside the sandbox, and plain gh asks the repository the
+	// checkout's origin names, which sandboxed commands can change: its one GhPullRequests gets the runner that names
+	// the trusted repository, the probe gets that GhPullRequests itself, and nothing else there runs gh.
+	[Fact]
+	public void DashboardScript_PullRequests_GetTheRunnerThatNamesTheTrustedRepository()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", "dashboard.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		Match runner = DashboardRunner().Match(code);
+		runner.Success.Should().BeTrue(
+			"dashboard.cs assigns CleanCli.Gh over a gh runner it makes right there, with settings.Repository and the "
+			+ "repositories TrustedRepositories.Variable names, to a variable");
+		code.Split("\"gh\"").Should().HaveCount(2, "dashboard.cs names gh once, inside CleanCli.Gh");
+		Match built = Regex.Matches(code, @"\bGhPullRequests(?<name>\w+)=new\((?<arguments>[^;]*)\);|newGhPullRequests\(")
+			.Should().ContainSingle("dashboard.cs builds one GhPullRequests").Subject;
+		string pulls = built.Groups["name"].Success ? built.Groups["name"].Value : $"newGhPullRequests({RunnerName()})";
+		if (built.Groups["name"].Success)
+		{
+			built.Groups["arguments"].Value.Should().Be(
+				RunnerName(), "GhPullRequests calls gh through the runner that names the repository");
+		}
+
+		Match probe = Regex.Matches(code, @"\bLiveApproveProbe\w+=new\((?<arguments>[^;]*)\);|newLiveApproveProbe\(")
+			.Should().ContainSingle("dashboard.cs builds one LiveApproveProbe").Subject;
+		probe.Groups["arguments"].Success.Should().BeTrue("dashboard.cs assigns its LiveApproveProbe to a variable");
+		Arguments(probe.Groups["arguments"].Value).Should().HaveCount(4).And.HaveElementAt(
+			2, pulls, "the probe's pull requests are that GhPullRequests itself, with nothing around it");
+
+		string RunnerName() => runner.Groups["name"].Value;
+	}
+
+	[Theory]
+	[InlineData("a,b", new[] { "a", "b" })]
+	[InlineData("a,newB(c,d),e", new[] { "a", "newB(c,d)", "e" })]
+	[InlineData("newA(newB(c,d),e)", new[] { "newA(newB(c,d),e)" })]
+	public void Arguments_NestedCalls_SplitsOnlyAtTheOutermostCommas(string list, string[] expected)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(list);
+
+		// Act
+		List<string> arguments = Arguments(list);
+
+		// Assert
+		arguments.Should().Equal(expected);
+	}
+
+	// Both notes are in the bullet of the script they describe, so a reader of that script's notes finds them.
+	[Theory]
+	[InlineData(
+		"- `job.cs new`, which labels", "\n- ",
+		"`GhPullRequests` reads each of its lists to the last page, and one with more than 50 pages fails with "
+		+ "`GitHub.TooManyPages`, naming the list.")]
+	[InlineData(
+		"- `dashboard.cs` writes", "\n- `ci.cs",
+		"It asks GitHub only about the trusted repository, through `CleanCli.Gh` as `job.cs` does, and with none the "
+		+ "board still shows, with the checks unknown.")]
+	public void FactoryNotes_GitHubCalls_NameThePageLimitAndTheDashboardsRepository(
+		string from, string to, string sentence)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(from);
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "CLAUDE.md");
+
+		// Act
+		string notes = File.ReadAllText(path).ReplaceLineEndings("\n");
+
+		// Assert
+		int start = notes.IndexOf(from, StringComparison.Ordinal);
+		start.Should().BeGreaterThanOrEqualTo(0, $"factory/CLAUDE.md has the bullet that starts with {from}");
+		int end = notes.IndexOf(to, start + from.Length, StringComparison.Ordinal);
+		end.Should().BePositive("another bullet follows it");
+		string bullet = Whitespace().Replace(notes[start..end], " ");
+		bullet.Should().Contain(sentence);
+	}
+
+	// The size a list's call asks for and the size that marks its last page are one number, GhCalls.PageSize, so the
+	// two can't differ: every per_page in GhPullRequests.cs is built from it.
+	[Fact]
+	public void GhPullRequests_PageSize_ComesFromGhCalls()
+	{
+		// Arrange
+		const string Asked = "per_page=";
+		const string Size = "{GhCalls.PageSize}";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "src", "Workshop", "Issues", "GhPullRequests.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		string[] parts = code.Split(Asked);
+		parts.Should().HaveCountGreaterThan(1, "GhPullRequests.cs asks for a page's size");
+		parts.Skip(1).Should().OnlyContain(
+			after => after.StartsWith(Size, StringComparison.Ordinal),
+			"each per_page is followed by exactly {0}", Size);
+	}
+
+	// The codes of a list that can't be read whole are in the bullet that tells how GhPullRequests reads its lists.
+	[Theory]
+	[InlineData(
+		"A list of more than one page is read again until two reads in a row hold the same items, and one that still "
+		+ "changes after 5 reads fails with `GitHub.ListChanged`, naming the list.")]
+	[InlineData(
+		"Check runs on a commit with 1000 check suites or more, the most GitHub gives runs for, fail with "
+		+ "`GitHub.TooManyCheckSuites`.")]
+	[InlineData(
+		"The suites are the commit's own, asked for once after its check runs are read, as the `total_count` of "
+		+ "`commits/<sha>/check-suites`, and a count GitHub doesn't give fails the list.")]
+	public void FactoryNotes_ListsNotReadWhole_NameTheirCodes(string sentence)
+	{
+		// Arrange
+		const string From = "- `job.cs new`, which labels";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "CLAUDE.md");
+
+		// Act
+		string notes = File.ReadAllText(path).ReplaceLineEndings("\n");
+
+		// Assert
+		int start = notes.IndexOf(From, StringComparison.Ordinal);
+		start.Should().BeGreaterThanOrEqualTo(0, $"factory/CLAUDE.md has the bullet that starts with {From}");
+		int end = notes.IndexOf("\n- ", start + From.Length, StringComparison.Ordinal);
+		end.Should().BePositive("another bullet follows it");
+		string bullet = Whitespace().Replace(notes[start..end], " ");
+		bullet.Should().Contain(sentence);
+	}
+
+	// A call's arguments, split at the commas outside every pair of brackets.
+	private static List<string> Arguments(string list)
+	{
+		List<string> arguments = [];
+		int depth = 0;
+		int start = 0;
+		for (int at = 0; at < list.Length; at++)
+		{
+			switch (list[at])
+			{
+				case '(':
+					depth++;
+					break;
+				case ')':
+					depth--;
+					break;
+				case ',' when depth == 0:
+					arguments.Add(list[start..at]);
+					start = at + 1;
+					break;
+				default:
+					break;
+			}
+		}
+
+		arguments.Add(list[start..]);
+		return arguments;
 	}
 
 	// The code without its // and /* */ comments and with no whitespace at all.
@@ -212,6 +373,13 @@ public sealed partial class ScriptWiringTests
 		@"ICommandRunner(?<name>\w+)=CleanCli\.Gh\(gh,settings\.Repository,"
 		+ @"TrustedRepositories\.Parse\(Environment\.GetEnvironmentVariable\(TrustedRepositories\.Variable\)\)\);")]
 	private static partial Regex NamingRunner();
+
+	// ICommandRunner <name> = CleanCli.Gh(new ProcessCommandRunner("gh"), settings.Repository,
+	// TrustedRepositories.Parse(...Variable)): the gh runner is made inside the call, so nothing else can use it.
+	[GeneratedRegex(
+		@"ICommandRunner(?<name>\w+)=CleanCli\.Gh\(newProcessCommandRunner\(""gh""\),settings\.Repository,"
+		+ @"TrustedRepositories\.Parse\(Environment\.GetEnvironmentVariable\(TrustedRepositories\.Variable\)\)\);")]
+	private static partial Regex DashboardRunner();
 
 	[GeneratedRegex(@"Pipeline\w+=new\((?<arguments>[^;]*)\);")]
 	private static partial Regex PipelineConstruction();
