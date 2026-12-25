@@ -195,7 +195,7 @@ lessons, or when the command fails, the job goes on without the list.
 | Job state | `factory/bin/job.cs` | C# file-based app; the only writer of `job.json`; refuses illegal moves; squash-merges through `gh api`, pinned to the checked head; `sync` ends a job a person merged |
 | Gate | `factory/bin/gate.cs` | Runs `checks.sh` from the main checkout in the job's worktree; `--merge` adds the slow tier |
 | Route | `factory/bin/route.cs` | Risk and surfaces to reviewers and models |
-| Cleanup | `factory/bin/clean.cs` | Deletes merged branches and their worktrees, at a run's start, after each merge and at its end |
+| Cleanup | `factory/bin/clean.cs` | Deletes merged branches and their worktrees, at a run's start, after each merge and at its end; remote branches only at `https://github.com/<repository>.git`, from a repository of its own, when `WORKSHOP_TRUSTED_REPOSITORIES` lists the `repository`, and with none only the local ones |
 | Doctor | `factory/bin/doctor.cs` | Checks what a repository needs beyond its files (config and its `repository` against `origin`, unfilled seeds, hook, baseline, labels, merge settings, `main`'s rules, CodeQL, secrets); `--fix` makes what it can, only adding, but for a `repository` that doesn't name `origin`, which it corrects |
 | Screenshots | `factory/bin/shoot.cs` | Playwright for .NET; see "Browser" |
 | Checks | `factory/checks.sh` | The repo's checks; the only stack-specific script |
@@ -600,7 +600,10 @@ decides its merge. With `true`:
    does, so `job.cs go-ahead` refuses it with `Job.NoGoAhead` and the Gate no longer pushes on it, however the next
    Round's reviews go. `gate.cs <n> --release`
    then pushes the approved head as it is, once it matches the go-ahead and a passing `gate.json`, without rerunning
-   the checks. The draft pull request (unless one is open from an earlier Round), the approver, the Merge Gate and the
+   the checks. It asks the origin check right before that push, as a `--push` run does before it judges: a local
+   `origin/main` that isn't GitHub's `main`, or a repository that isn't trusted, pushes nothing
+   (`Gate.OriginMismatch`, `Gate.OriginUnverified`). The draft pull request (unless one is open from an earlier Round),
+   the approver, the Merge Gate and the
    merge go on as for any job, and a later Gate run on the job pushes without holding while the go-ahead covers its
    protected changes. A Merge Gate that holds pushes nothing, so the job escalates for a person again instead of
    merging.
@@ -612,13 +615,24 @@ rulings, where the approver answers first), and the owned files stay out
 of every job's reach. The Gate pushes outside the sandbox, and sandboxed commands can write the git config of the
 job's worktree and of its checkout: an SSH command, a credential helper, a remote's address, a hooks folder. So no
 push, held or not, runs there (`GitBranchPush`). It goes from a new bare repository of the Gate's own, in a
-temporary folder only its user can open, filled by a fetch of the judged commit from the worktree and removed
-afterwards, to `https://github.com/<repository>.git`: the `repository` `factory/config.json` names, and only when the
+folder only its user can open, made in the person's cache folder (`.cache` in their home, `GateFolder.Cache()`),
+filled by a fetch of the judged commit from the worktree and removed afterwards, to
+`https://github.com/<repository>.git`: the `repository` `factory/config.json` names, and only when the
 person's `WORKSHOP_TRUSTED_REPOSITORIES` lists it, as for the origin check; otherwise nothing is pushed
 (`Gate.OriginUnverified`). The checkout's `origin` is never read. The person's own git config still counts, so
 their credential helper, their SSH command and an `insteadOf` of theirs work, and no hook runs, whoever's config
-names one. A sandboxed command can write the temporary folder too, so that repository is user-only, not
-agent-proof. The Gate's checks still run the branch's code
+names one. The sandbox lets a job's commands write `$TMPDIR` but not that cache folder, so the repository is never
+made in `$TMPDIR`: with no home to find the cache folder in, or one where the folder can't be made, nothing is
+pushed (`Gate.GitFailed`). The go-ahead's protected patch is read in a repository made there the same way, and so
+is the one `clean.cs` reads and deletes remote branches from. Cleanup never uses the checkout's `origin` either: it
+lists the branches at that same address (`git ls-remote`), fetches a merged pull request's head by its id to ask
+whether a branch is behind it, and deletes a branch with a push that names the commit it was listed at
+(`--force-with-lease`), so one that moved meanwhile stays. It asks GitHub for the pull requests of that repository
+by name. With no trusted repository it prints one `SKIPPED origin:` line, reads and deletes no remote branch, and
+still cleans the local branches and worktrees; its `git branch -D`, `git worktree remove` and `git worktree prune`
+run with no hook. The baseline's `git worktree add` runs in the checkout too, so it goes through `WorktreeGit`: no
+filter and no hook that config names runs, and a blob the checkout lacks is never fetched. The Gate's checks still run
+the branch's code
 and tests, as for any job, which is why a person reads a protected change before the push and not after, where a
 person reads it at all. That the
 Gate runs the main checkout's `checks.sh` and never the branch's, a job that changes the Workshop's own engine

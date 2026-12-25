@@ -10,6 +10,33 @@
   `WorktreeGit` (below) for a worktree's status, for the `merge-base` that asks whether a branch is behind the merged
   head, and for `git worktree remove`, whose own check for changes gets the same filters turned off. A status git
   can't give, a failed lookup included, keeps the worktree.
+  The checkout's own config is as writable, so `clean.cs` never reads or deletes a remote branch through the
+  checkout's `origin`. `clean.cs` loads `factory/config.json` as `job.cs` does, refusing one it can't read with the
+  load's `<code>: <message>` and exit code 1 before `CleanCli` is built, and hands `CleanCli` its `repository`, the
+  person's `WORKSHOP_TRUSTED_REPOSITORIES` (`TrustedRepositories`) and `GateFolder.Cache()`. When the list names the
+  `repository`, ignoring case, a run makes a bare repository of its own in that folder (`workshop-clean-<id>`, as
+  the Gate's push makes its own, below) and removes it however the run ends, a cancel included; a folder it can't
+  make refuses the run with `Clean.GitFailed` (`The temporary folder for the trusted repository's branches couldn't
+  be made:`, a space and the error's own message) before anything is deleted. Each command there names it with
+  `--git-dir=<folder>` and `-C <folder>` and carries `core.hooksPath=/dev/null`, so git reads only that repository's
+  config and the person's own, whose credential helper, `core.sshCommand` and `insteadOf` still count. It lists the
+  branches with `git ls-remote https://github.com/<repository>.git refs/heads/*`, never `main` and never a tag, and
+  a listing that fails refuses the run with `Clean.GitFailed`, so a remote it can't read never counts as one with no
+  branches. A local branch behind a merged pull request's head is asked in the checkout first, through
+  `WorktreeGit`; when the checkout lacks that head, and for every remote branch, the head is fetched by its id from
+  that address into the run's own repository (`protocol.version=2`, no tags, once per head) and the `merge-base` is
+  asked there, so the checkout's objects never vouch for a remote branch, and a fetch that fails keeps the branch. A
+  remote branch is deleted with `git push --no-verify --force-with-lease=refs/heads/<branch>:<the listed commit>
+  <address> :refs/heads/<branch>`, so a branch that moved since the listing is kept, reported as `KEPT origin
+  <branch>:` with git's error. With no `repository`, or one the list leaves out, it prints `SKIPPED origin:
+  factory/config.json names no repository, so no remote branch is read or deleted.` (or `names <repository>, which
+  WORKSHOP_TRUSTED_REPOSITORIES doesn't list, …`), runs no `ls-remote`, `fetch` or `push`, makes no repository, and
+  still cleans the local branches and worktrees, exiting 0. The checkout is no longer fetched with `--prune`, and
+  `--dry-run` changes nothing, there or at the trusted repository. The pull requests are asked for in the same
+  repository: `CleanCli.PullRequests` gives `GhPullRequests` a `gh` runner that fills `{owner}` and `{repo}` from a
+  trusted `repository`, so `gh` takes nothing from the checkout's `origin`; with no trusted repository the
+  placeholders stay for `gh`, as before. `git branch -D` and `git worktree prune` run through
+  `WorktreeGit.ChangeAsync` and `git worktree remove` through `RemoveUnchangedAsync`, each with no hook (below).
 - `job.cs new`, `next`, `move`, `merge` and `sync` also call GitHub to comment the start or move on the job's issue in
   one line (`IIssueTracker.CommentAsync`, the body as one `gh api -f` argument, which never reads a leading `@` as a
   file),
@@ -253,8 +280,9 @@
   and runs no promisor remote's program. The commands that read git's objects on the bare repository (the fetch, the
   two diffs, the `ls-tree` and the check of its objects) start with the same options and run with the same
   variables; its `init` carries neither.
-  Then it makes a new bare repository in a temporary folder
-  only its user can open, fills it by fetching those two ids from the worktree with `transfer.fsckObjects=true`
+  Then it makes a new bare repository in a folder only its user can open, made in the person's cache folder
+  (`GateFolder.Cache()`, as the push's is, below, and removed the same way), fills it by fetching those two ids from the
+  worktree with `transfer.fsckObjects=true`
   and `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so
   each object is hashed and checked on the way in, reads the diffs and the modes from it, naming the commits by those
   ids and never by `refs/checked/main`, `refs/checked/head` or `FETCH_HEAD`, and removes it afterwards,
@@ -267,8 +295,10 @@
   safeguard, and their lookup of the file runs without the variable, since with it git answers the variable's path.
   git doesn't hand the variable to the `upload-pack` the fetch starts in the worktree, which still reads the
   worktree's `info/grafts`: that one only chooses the objects it sends, and the parents are read from the commits
-  that arrive. A sandboxed agent can write `$TMPDIR` too,
-  so that folder is user-only, not agent-proof, and the read looks at the bare repository twice, failing with
+  that arrive. The sandbox lets a job's commands write `$TMPDIR` but not that cache folder, so the folder is never
+  made in `$TMPDIR`: one that can't be made fails the read with `Gate.GitFailed` (`The temporary folder for the
+  protected changes couldn't be made:`, a space and the error's own message) before anything is fetched. As a
+  second safeguard, the read still looks at the bare repository twice, failing with
   `Gate.GitFailed` and no id (`<path> isn't as git init made it, so the diff can't be trusted.`) when it holds
   anything git itself didn't make there. The first look, after `init` and before the fetch, refuses anything at
   `objects/info/alternates` or `info/grafts`, an empty file, a folder and a dangling link included; a config `init`
@@ -440,7 +470,11 @@
   `nuget.config` they keep beside their checkouts. A folder above it can't read refuses it too. One planted after the
   first look and removed before the second isn't caught.
   `gate.cs --baseline` counts `origin/main` with that commit's own `checks.sh`, the one `main` trusts, in a worktree in
-  a new temporary folder outside the repository, removed afterwards (`Gate.BaselineAsync`). So the main checkout's
+  a new temporary folder outside the repository, removed afterwards (`Gate.BaselineAsync`). Its `git worktree add
+  --detach <folder> <commit>` runs outside the sandbox in the checkout, whose git config sandboxed commands can
+  write, so it goes through `WorktreeGit.AddAsync` (below): no filter and no hook that config names runs, and a blob
+  the checkout lacks is never fetched, which refuses the count with `Gate.GitFailed` before `checks.sh` runs. So the
+  main checkout's
   branch and files, ignored ones above a worktree included, never change the count, and two counts never share a
   folder. That folder only its user can open, and it holds stubs beside the worktree (`Directory.Build.*`,
   `Directory.Solution.*`, `Directory.Packages.props`, `global.json`, a root `dotnet-tools.json`, an empty
@@ -469,18 +503,28 @@
   usage, and `--push` alone and `--release` take none. `gate.cs <issue> --release`
   (`Gate.ReleaseAsync`) pushes a held job a person gave the go-ahead, without the checks: only a Workshop job whose
   go-ahead recorded a protected patch (`Gate.NoGoAhead`), whose `gate.json` passed at that head (`Gate.NotPassed`),
-  and whose worktree is clean at it (`Gate.HeadMoved`); it prints `PUSHED <issue> at <head>`. The Gate pushes
+  and whose worktree is clean at it (`Gate.HeadMoved`); it prints `PUSHED <issue> at <head>`. Right before that
+  push it asks the origin check, as a judged run does before the checks: a local `origin/main` that isn't GitHub's
+  `main` refuses the release with `Gate.OriginMismatch`, and a repository that isn't trusted, or GitHub out of
+  reach, with `Gate.OriginUnverified`, each pushing nothing. The Gate pushes
   outside the sandbox, and sandboxed commands can write the git config of the job's worktree and of its checkout,
   so no push runs in either (`GitBranchPush`): none runs a program that config names, an SSH command, a credential
   helper, an `ext::` address or a hook, and none goes where it leads (`remote.origin.url`, `pushurl`,
   `url.<x>.insteadOf`). Every push, `--push`'s (with or without `--merge`) and `--release`'s, goes from a new bare
-  repository of the Gate's own, in a temporary folder only its user can open (`workshop-branch-push-<id>`, made with
-  that mode before `git init --bare --template=`), and removed afterwards, however the push ends; one it can't
+  repository of the Gate's own, in a folder only its user can open (`workshop-branch-push-<id>`, made with
+  that mode before `git init --bare --template=`), and removed afterwards, however the push ends. `GateFolder`
+  makes and removes that folder, for the protected patch's repository and `clean.cs`'s too. It's made in the
+  person's cache folder, `.cache` in their home (`GateFolder.Cache()`, which `gate.cs`, `job.cs` and `clean.cs`
+  pass in), with the folders above it when they're missing: the sandbox lets a job's commands write `$TMPDIR`, so
+  the folder is never made there, and a home that is blank or no full path gives no folder at all, which refuses
+  the push as a folder that can't be made does. On Windows only, the removal first clears the read-only mark git
+  leaves on its files, entering no link. One it can't
   remove, or one already gone by then, never changes the push's answer. A link put in the folder's own place
   meanwhile is removed as a link, with nothing behind it looked at or changed. That `init` carries
   `core.sharedRepository=false`, so the folder keeps its mode when the person's own config shares repositories with
-  a group or with everyone. A temporary folder that can't be made, as in a scratch folder that is a file or that
-  its user may not write, is `Gate.GitFailed` (`The temporary folder for the push couldn't be made:`, a space and
+  a group or with everyone. A temporary folder that can't be made, as in a scratch folder that is blank, that is a
+  file or that its user may not write, is `Gate.GitFailed` (`The temporary folder for the push couldn't be made:`, a
+  space and
   the error's own message), before any git command runs. The folder gets the judged commit by a fetch of its id
   from the worktree, with no tags and no ref of the worktree's, which starts with `WorktreeGit`'s options and runs
   with its variables, so an object the worktree lacks fails the push with `Gate.GitFailed` and no promisor remote's
@@ -497,8 +541,7 @@
   pins. Each of the three commands names the fresh repository with `--git-dir=<folder>` and `-C <folder>` and
   carries `core.hooksPath=/dev/null`, so git reads only that repository's config and the person's own: their
   credential helper, their `core.sshCommand` and their `insteadOf` still count, and no hook runs, `pre-push` or
-  `reference-transaction`, whoever's config names one. A sandboxed command can write the temporary folder too, so
-  that repository is user-only, not agent-proof. The push sends the judged commit by its id, the head
+  `reference-transaction`, whoever's config names one. The push sends the judged commit by its id, the head
   the Gate judged or the go-ahead's, to the full ref of the Job's own branch
   (`<commit>^{commit}:refs/heads/<branch>`), never `HEAD`, which a process left running or a test during the checks
   can move after it was judged. git takes a bare id as a ref's name before it reads it as an object's, so a branch or
@@ -514,7 +557,8 @@
   The Gate's other reads of a worktree go through `WorktreeGit` too: the `cat-file` that reads a protected file's
   text for the tightening check, where a blob the worktree lacks isn't fetched and reads as `cantJudge`, and the
   baseline's forced `git worktree remove`. The push's fetch from the worktree carries its options and variables;
-  the push's `init` and `git push`, which run on the fresh repository, `worktree add` and `worktree prune` don't.
+  the push's `init` and `git push`, which run on the fresh repository, don't. The baseline's `worktree add` and
+  `clean.cs`'s `worktree prune` carry them too, with the hooks off (`WorktreeGit.AddAsync`, `ChangeAsync`).
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
@@ -579,16 +623,26 @@
   program), `--no-optional-locks` (no index refresh, so no `post-index-change` hook), `core.commitGraph=false`,
   `advice.graftFileDeprecated=false`, `core.fsmonitor=false` and `--shallow-file` with an empty name. It runs with
   `GIT_GRAFT_FILE=/dev/null` and `GIT_NO_LAZY_FETCH=1`. The options don't set `core.hooksPath`: the Gate's push sets
-  it to `/dev/null` itself, on its own fresh repository. A git too old to know `--no-lazy-fetch` fails every such
+  it to `/dev/null` itself, on its own fresh repository, and so do the three commands that change a checkout.
+  `AddAsync` (the baseline's `worktree add --detach`), `ChangeAsync` (`clean.cs`'s `branch -D` and `worktree prune`)
+  and `RemoveUnchangedAsync` (`clean.cs`'s `worktree remove`) each carry the options, the variables and
+  `core.hooksPath=/dev/null`. This git also runs a hook the config names by itself (`hook.<name>.command`), which
+  no hooks folder turns off, so each first lists those (`config -z --name-only --get-regexp ^hook\.`, exit 1 for
+  none) and sets `hook.<name>.enabled` to `false` for each, placed as the filter overrides below are; a lookup that
+  fails, or a hook's name that isn't UTF-8, is the answer and the command doesn't run. `AddAsync` also turns every
+  filter off, listed in the checkout, so a checked-out file is written as it's stored. A git too old to know
+  `--no-lazy-fetch` fails every such
   read, the Gate's included. The lookups of
   the grafts file carry the options but not the variables, since with `GIT_GRAFT_FILE` git answers the variable's
   path and not the repository's file; `patch-id` does too, since `IInputCommandRunner` has no overload that takes
   both input and variables. The diffs add `--no-ext-diff` and `--no-textconv`, and the one that reads lines
   `--submodule=short`. A status (`WorktreeGit.StatusAsync`) first lists the settings of the filters the config names,
   in the worktree itself so its `config.worktree` counts (`config -z --name-only --get-regexp ^filter\.`, exit 1 for
-  none), a pattern that asks nothing of a name's bytes, and picks each filter's `clean`, `process` and `required`
+  none), a pattern that asks nothing of a name's bytes, and picks each filter's `clean`, `smudge`, `process` and
+  `required`
   itself, a filter with an empty name (`filter..clean`) included. Then it runs `status --porcelain
-  --ignore-submodules=dirty` with each filter's `clean` and `process` set to nothing and its `required` to `false`,
+  --ignore-submodules=dirty` with each filter's `clean`, `smudge` and `process` set to nothing and its `required`
+  to `false`,
   through `GIT_CONFIG_COUNT` and its keys and values, since a filter's name can hold `=`. The overrides come after
   the settings the script inherited that way: they start at the inherited count, an unset or empty one being 0, and
   the count becomes the total, so the person's own settings still count. So every filter is off for a status, the
