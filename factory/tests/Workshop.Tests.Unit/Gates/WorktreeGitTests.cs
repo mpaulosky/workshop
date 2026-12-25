@@ -2292,6 +2292,7 @@ public sealed class WorktreeGitTests : IDisposable
 		// hash-object answers one id for each path it's given, in their order, each the one the index holds.
 		bool both = !there.EndsWith("the only marked one", StringComparison.Ordinal);
 		string marks = both ? "h .gitignore\0h sub/.gitignore\0" : "h .gitignore\0H sub/.gitignore\0";
+		string hashed = Sub;
 		RecordingGit git = new(new ProcessCommandRunner("git"))
 		{
 			Answer = args => args.Contains("config") ? new CommandResult(1, string.Empty, string.Empty)
@@ -2299,7 +2300,7 @@ public sealed class WorktreeGitTests : IDisposable
 					? new CommandResult(
 						0,
 						string.Concat(args.SkipWhile(arg => arg != "--").Skip(1)
-							.Select(path => (path == ".gitignore" ? Root : Sub) + "\n")),
+							.Select(path => (path == ".gitignore" ? Root : hashed) + "\n")),
 						string.Empty)
 				: args.Contains("check-ignore")
 					? new CommandResult(0, ".gitignore:1:*.log\t./a.log\nsub/.gitignore:1:*.log\t./sub/b.log\n", string.Empty)
@@ -2324,6 +2325,14 @@ public sealed class WorktreeGitTests : IDisposable
 		{
 			git.Of("hash-object").Should().ContainSingle().Which.Line.Should().EndWith(
 				"|hash-object|--|sub/.gitignore", "only the plain file is hashed");
+
+			// The one id that comes back is the plain file's: with another than the index's, that file is the edited one.
+			hashed = Root;
+			CommandResult edited = await Task
+				.Run(() => WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken))
+				.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+			edited.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().BeEquivalentTo(
+				[.. lines, "?? sub/b.log"], "the id answers for sub/.gitignore, the one path that was hashed");
 		}
 		else
 		{
