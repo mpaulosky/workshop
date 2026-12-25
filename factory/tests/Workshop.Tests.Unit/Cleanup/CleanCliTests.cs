@@ -172,6 +172,272 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		_output.ToString().Should().Contain("KEPT local feature/5-dirty: its worktree has uncommitted changes");
 	}
 
+	// A job's commands can write the settings and the index marks that hide work from git status, in a worktree
+	// clean.cs is about to remove: the worktree is kept, and a dry run says so too.
+	[Theory]
+	[InlineData("status.showUntrackedFiles=no")]
+	[InlineData("core.excludesFile")]
+	[InlineData("info/exclude")]
+	[InlineData("assume-unchanged")]
+	[InlineData("skip-worktree")]
+	[InlineData("an untracked .gitignore that names itself and the file")]
+	[InlineData("info/exclude", true)]
+	[InlineData("the worktree's own .git deleted")]
+	[InlineData("the worktree's own .git deleted", true)]
+	public async Task RunAsync_UncommittedWorkAGitSettingHides_KeepsTheWorktree(string hidden, bool dryRun = false)
+	{
+		// Arrange
+		const string Branch = "feature/30-hidden";
+		string worktree = Path.Combine(_clone, ".worktrees", "30");
+		string head = await BranchWithAFile(Branch, "30");
+		Pull(Branch, new BranchPull(30, Open: false, Merged: true, head));
+		string file = Path.Combine(worktree, "notes.txt");
+		switch (hidden)
+		{
+			case "status.showUntrackedFiles=no":
+				await GitIn(worktree, "config", "status.showUntrackedFiles", "no");
+				break;
+			case "core.excludesFile":
+				string ignores = Path.Combine(_folder.Path, "ignores");
+				await File.WriteAllTextAsync(ignores, "notes.txt\n", TestContext.Current.CancellationToken);
+				await GitIn(worktree, "config", "core.excludesFile", ignores);
+				break;
+			case "info/exclude":
+				await WorktreeGitTests.ExcludeAsync(_git, worktree, "notes.txt");
+				break;
+			case "assume-unchanged":
+			case "skip-worktree":
+				file = Path.Combine(worktree, "work.txt");
+				await GitIn(worktree, "update-index", "--" + hidden, "work.txt");
+				break;
+			case "the worktree's own .git deleted":
+				// git then answers for the checkout around the worktree, which ignores .worktrees/.
+				file = Path.Combine(worktree, "work.txt");
+				File.Delete(Path.Combine(worktree, ".git"));
+				break;
+			default:
+				file = Path.Combine(worktree, "sub", "notes.txt");
+				await WorktreeGitTests.WriteAsync(worktree, "sub/.gitignore", ".gitignore\nnotes.txt\n");
+				break;
+		}
+
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		await File.WriteAllTextAsync(file, "hidden work\n", TestContext.Current.CancellationToken);
+		(await GitIn(worktree, "--no-optional-locks", "status", "--porcelain")).Should()
+			.BeEmpty("the work is hidden from a plain status");
+		WorktreeGitTests.RecordingGit git = new(_git);
+
+		// Act
+		await CleanWith(git, dryRun ? ["--dry-run"] : []);
+
+		// Assert
+		Directory.Exists(worktree).Should().BeTrue("the worktree holds uncommitted work");
+		(await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be("hidden work\n");
+		(await Branches()).Should().Equal(Branch, "main");
+		Lines(_output.ToString()).Where(line => line.Contains($" local {Branch}", StringComparison.Ordinal)).Should()
+			.Equal($"KEPT local {Branch}: its worktree has uncommitted changes");
+		git.Calls.Should().NotBeEmpty().And.NotContain(call =>
+			call.Line.Contains("|worktree|remove|", StringComparison.Ordinal)
+			|| call.Line.Contains("|branch|-D|", StringComparison.Ordinal));
+		if (hidden == "the worktree's own .git deleted")
+		{
+			// git asked there would answer for the checkout around it, so the worktree is kept without asking it.
+			git.Calls.Should().NotContain(
+				call => call.Line.StartsWith($"-C|{worktree}|", StringComparison.Ordinal),
+				"the checkout's own git answers in a folder with no .git");
+		}
+	}
+
+	// A process a job's commands left running can hide work after clean.cs asked the status. The removal asks it
+	// again, right before git removes the worktree, so work hidden up to then still keeps it.
+	[Theory]
+	[InlineData("status.showUntrackedFiles=no")]
+	[InlineData("core.excludesFile")]
+	[InlineData("info/exclude")]
+	[InlineData("assume-unchanged")]
+	[InlineData("skip-worktree")]
+	[InlineData("an untracked .gitignore that names itself and the file")]
+	public async Task RunAsync_WorkHiddenAfterTheFirstStatus_KeepsTheWorktree(string hidden)
+	{
+		// Arrange
+		const string Branch = "feature/32-later";
+		string worktree = Path.Combine(_clone, ".worktrees", "32");
+		string head = await BranchWithAFile(Branch, "32");
+		Pull(Branch, new BranchPull(32, Open: false, Merged: true, head));
+		string file = Path.Combine(worktree, "notes.txt");
+		async Task HideAsync()
+		{
+			switch (hidden)
+			{
+				case "status.showUntrackedFiles=no":
+					await GitIn(worktree, "config", "status.showUntrackedFiles", "no");
+					break;
+				case "core.excludesFile":
+					string ignores = Path.Combine(_folder.Path, "ignores");
+					await File.WriteAllTextAsync(ignores, "notes.txt\n", TestContext.Current.CancellationToken);
+					await GitIn(worktree, "config", "core.excludesFile", ignores);
+					break;
+				case "info/exclude":
+					await WorktreeGitTests.ExcludeAsync(_git, worktree, "notes.txt");
+					break;
+				case "assume-unchanged":
+				case "skip-worktree":
+					file = Path.Combine(worktree, "work.txt");
+					await GitIn(worktree, "update-index", "--" + hidden, "work.txt");
+					break;
+				default:
+					file = Path.Combine(worktree, "sub", "notes.txt");
+					await WorktreeGitTests.WriteAsync(worktree, "sub/.gitignore", ".gitignore\nnotes.txt\n");
+					break;
+			}
+
+			Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+			await File.WriteAllTextAsync(file, "hidden work\n", TestContext.Current.CancellationToken);
+			(await GitIn(worktree, "--no-optional-locks", "status", "--porcelain")).Should()
+				.BeEmpty("the work is hidden from a plain status");
+		}
+
+		// Only the removal asks git for the worktree's status a second time, so the first one has already answered
+		// that nothing changed.
+		int hides = 0;
+		WorktreeGitTests.RecordingGit? recording = null;
+		WorktreeGitTests.RecordingGit git = recording = new(_git)
+		{
+			Before = async args =>
+			{
+				if (args[1] == worktree && args.Contains("status") && recording!.Of("status").Count(
+					call => call.Line.StartsWith($"-C|{worktree}|", StringComparison.Ordinal)) == 2)
+				{
+					hides++;
+					await HideAsync();
+				}
+			},
+		};
+
+		// Act
+		await CleanWith(git);
+
+		// Assert
+		hides.Should().Be(1, "the work was hidden once, right before the removal's own status");
+		Directory.Exists(worktree).Should().BeTrue("the worktree holds uncommitted work");
+		(await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be("hidden work\n");
+		(await Branches()).Should().Equal(Branch, "main");
+		Lines(_output.ToString()).Where(line => line.Contains($" local {Branch}", StringComparison.Ordinal)).Should()
+			.Equal($"KEPT local {Branch}: its worktree has uncommitted changes");
+		git.Calls.Should().NotContain(call =>
+			call.Line.Contains("|worktree|remove|", StringComparison.Ordinal)
+			|| call.Line.Contains("|branch|-D|", StringComparison.Ordinal));
+	}
+
+	// After the removal's own status nothing of the Workshop's looks again, so git's own check for changes, the one
+	// git worktree remove makes, gets the settings that hide nothing too.
+	[Theory]
+	[InlineData("status.showUntrackedFiles=no")]
+	[InlineData("core.excludesFile")]
+	[InlineData("core.fileMode=false and a changed mode")]
+	public async Task RunAsync_WorkHiddenAsTheWorktreeIsRemoved_KeepsTheWorktree(string hidden)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows keeps no file modes.");
+		const string Branch = "feature/33-last";
+		string worktree = Path.Combine(_clone, ".worktrees", "33");
+		string head = await BranchWithAFile(Branch, "33");
+		Pull(Branch, new BranchPull(33, Open: false, Merged: true, head));
+		string file = Path.Combine(worktree, "notes.txt");
+		string work = Path.Combine(worktree, "work.txt");
+		string committed = await File.ReadAllTextAsync(work, TestContext.Current.CancellationToken);
+		async Task HideAsync()
+		{
+			switch (hidden)
+			{
+				case "status.showUntrackedFiles=no":
+					await GitIn(worktree, "config", "status.showUntrackedFiles", "no");
+					await File.WriteAllTextAsync(file, "hidden work\n", TestContext.Current.CancellationToken);
+					break;
+				case "core.excludesFile":
+					string ignores = Path.Combine(_folder.Path, "ignores");
+					await File.WriteAllTextAsync(ignores, "notes.txt\n", TestContext.Current.CancellationToken);
+					await GitIn(worktree, "config", "core.excludesFile", ignores);
+					await File.WriteAllTextAsync(file, "hidden work\n", TestContext.Current.CancellationToken);
+					break;
+				default:
+					file = work;
+					await GitIn(worktree, "config", "core.fileMode", "false");
+					if (!OperatingSystem.IsWindows())
+					{
+						File.SetUnixFileMode(work, File.GetUnixFileMode(work) | UnixFileMode.UserExecute);
+					}
+
+					break;
+			}
+
+			(await GitIn(worktree, "--no-optional-locks", "status", "--porcelain")).Should()
+				.BeEmpty("the work is hidden from a plain status");
+		}
+
+		int hides = 0;
+		List<int> statusesBefore = [];
+		WorktreeGitTests.RecordingGit? recording = null;
+		WorktreeGitTests.RecordingGit git = recording = new(_git)
+		{
+			Before = async args =>
+			{
+				if (args.Contains("worktree") && args.Contains("remove") && hides++ == 0)
+				{
+					statusesBefore.Add(recording!.Of("status").Count);
+					await HideAsync();
+				}
+			},
+		};
+
+		// Act
+		await CleanWith(git);
+
+		// Assert
+		hides.Should().Be(1, "the work was hidden as git was asked to remove the worktree");
+		statusesBefore.Should().Equal([2], "both statuses had already answered");
+		Directory.Exists(worktree).Should().BeTrue("the worktree holds uncommitted work");
+		(await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should()
+			.Be(file == work ? committed : "hidden work\n");
+		(await Branches()).Should().Equal(Branch, "main");
+		Lines(_output.ToString()).Where(line => line.Contains($" local {Branch}", StringComparison.Ordinal)).Should()
+			.ContainSingle().Which.Should().StartWith($"KEPT local {Branch}: ");
+		git.Calls.Should().NotContain(call => call.Line.Contains("|branch|-D|", StringComparison.Ordinal));
+		(string _, string? variables) = git.Calls
+			.Where(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal))
+			.Should().ContainSingle().Subject;
+		Dictionary<string, string> settings = WorktreeGitTests.SettingsOf(variables);
+		settings.Should().Contain("status.showUntrackedFiles", "normal")
+			.And.Contain("core.excludesFile", string.Empty)
+			.And.Contain("core.fileMode", "true")
+			.And.Contain("core.trustctime", "true")
+			.And.Contain("core.checkStat", "default")
+			.And.Contain("core.untrackedCache", "false")
+			.And.Contain("core.ignoreCase", OperatingSystem.IsMacOS() ? "true" : "false")
+			.And.Contain("core.symlinks", "true");
+	}
+
+	// The fixture's committed .gitignore names .worktrees/, so a file under a folder of that name inside the worktree
+	// is ignored by a committed rule, as a worktree's build output is.
+	[Fact]
+	public async Task RunAsync_OnlyFilesACommittedGitignoreNames_RemovesTheWorktree()
+	{
+		// Arrange
+		string worktree = Path.Combine(_clone, ".worktrees", "31");
+		string head = await Branch("feature/31-built", worktree: "31");
+		Pull("feature/31-built", new BranchPull(31, Open: false, Merged: true, head));
+		await WorktreeGitTests.WriteAsync(worktree, ".worktrees/out/built.dll", "built\n");
+		(await GitIn(worktree, "--no-optional-locks", "status", "--porcelain")).Should().BeEmpty();
+
+		// Act
+		int exitCode = await Clean();
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		Directory.Exists(worktree).Should().BeFalse();
+		Lines(_output.ToString()).Should().Contain($"DELETED local feature/31-built (was {head})");
+	}
+
 	[Fact]
 	public async Task RunAsync_MergedBranchCheckedOutInTheMainCheckout_IsKeptThere()
 	{

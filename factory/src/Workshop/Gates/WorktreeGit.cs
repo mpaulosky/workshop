@@ -85,6 +85,73 @@ internal static class WorktreeGit
 	// The exit code of a refusal of the helper's own, which is git's for a fatal error.
 	private const int Refused = 128;
 
+	// The status git is asked for: no status of its own in a submodule, and untracked files listed whatever the
+	// config's status.showUntrackedFiles says.
+	private static readonly string[] s_status =
+	[
+		"status", "--porcelain", "--ignore-submodules=dirty", "--untracked-files=normal",
+	];
+
+	// The shared overrides: the settings a job's commands could write to make git compare less or look less closely,
+	// each at the value that hides nothing on this platform. Every command of a status that reads the index or the
+	// worktree carries them after the filter overrides, and so does git worktree remove, for its own check. With
+	// core.excludesFile set to nothing git reads no ignore file of the person's, the default one included. A file
+	// system that keeps no modes or no links gets "false" for those two, where "true" would call every file changed,
+	// and one whose names ignore case gets core.ignoreCase as it is. Whether the platform is Windows is handed in, so
+	// Windows's values are tested on any platform.
+	private static (string Key, string Value)[] Shared(bool windows)
+	{
+		return
+		[
+			("core.excludesFile", string.Empty),
+			("core.fileMode", windows ? "false" : "true"),
+			("core.trustctime", "true"),
+			("core.checkStat", "default"),
+			("core.untrackedCache", "false"),
+			("core.ignoreCase", windows || OperatingSystem.IsMacOS() ? "true" : "false"),
+			("core.symlinks", windows ? "false" : "true"),
+		];
+	}
+
+	// What git worktree remove's own check gets beside the shared overrides: untracked files count, whatever the
+	// config's status.showUntrackedFiles says.
+	private static readonly (string Key, string Value)[] s_untrackedCount = [("status.showUntrackedFiles", "normal")];
+
+	// The setting that moves a repository's top-level folder away from the folder its .git is in.
+	private const string TopSetting = "core.worktree";
+
+	// The last parts of the path of the one ignore file besides a .gitignore that git reads with no ignore file of the
+	// person's: the repository's own, which no commit holds.
+	private const string InfoExclude = "info/exclude";
+
+	// The file whose rules a commit can hold, by its name in any folder.
+	private const string Gitignore = ".gitignore";
+
+	// The listing of what the .gitignore files alone ignore among the paths it's given, with neither info/exclude nor
+	// an ignore file of the person's read, and the variable that has git take each path as a name and never as a
+	// pattern or as pathspec magic. A folder a rule ignores is listed as one path that ends in a slash, and git never
+	// looks inside it (--directory); one that only holds ignored files is listed with what it holds.
+	private static readonly string[] s_ignoredByGitignores =
+	[
+		"ls-files", "--others", "--ignored", "--exclude-per-directory=" + Gitignore, "--directory", "-z", "--",
+	];
+
+	// The name of a repository's own folder or file in its top-level folder, and of the file every git dir holds.
+	private const string OwnGit = ".git";
+	private const string Head = "HEAD";
+
+	private const string LiteralPaths = "GIT_LITERAL_PATHSPECS";
+
+	// The variable that names the index a command reads. Naming a file that isn't there gives an index that holds
+	// nothing, and a listing writes none.
+	private const string IndexFile = "GIT_INDEX_FILE";
+
+	// Asks git whether the folder's own .git is a repository: with the git dir named, git looks for none above.
+	private static readonly string[] s_ownGitDir = ["--git-dir=" + OwnGit, "rev-parse", "--git-dir"];
+
+	// How many bytes of paths one check-ignore gets as arguments: under what an operating system takes for one command.
+	private static readonly int s_batchBytes = OperatingSystem.IsWindows() ? 20_000 : 100_000;
+
 	/// <summary>The options every command on a worktree starts with, after <c>-C</c> and its folder.</summary>
 	public static IReadOnlyList<string> Options => s_options;
 
@@ -138,17 +205,130 @@ internal static class WorktreeGit
 	/// <summary>
 	///   The worktree's <c>git status --porcelain</c>, with every filter off, so a file git has to compare is compared
 	///   as it is, and with each populated submodule asked the same way and not by git: one with changes is a line
-	///   <c> M &lt;path&gt;</c>. A command that fails is the answer, without the status of anything read before it: a
-	///   lookup or the status in the worktree, or any command in a submodule, which runs after the worktree's own
-	///   status. So is a refusal of the helper's own, with exit code 128, for a filter's name or a submodule's path
-	///   that isn't UTF-8 and for a submodule whose <c>.git</c> is no repository, each before any status runs.
+	///   <c> M &lt;path&gt;</c>. It also reports what a job's commands can hide from git's own status. Untracked files
+	///   are listed whatever <c>status.showUntrackedFiles</c> says, and the person's ignore file doesn't count. An
+	///   untracked file an ignore rule names stays hidden only when the rule that decides is in a committed
+	///   <c>.gitignore</c>, one neither the index nor the worktree differs from: any other is a line
+	///   <c>?? &lt;path&gt;</c>, or one for the topmost folder above it that holds no tracked file. A file with an
+	///   assume-unchanged or skip-worktree mark, which git compares with nothing, is a line <c> M &lt;path&gt;</c>,
+	///   unless git's status lists it already. Every command that reads the index or the worktree carries the shared
+	///   overrides, so a setting that makes git compare less (<c>core.fileMode</c>, <c>core.trustctime</c>,
+	///   <c>core.checkStat</c>, <c>core.untrackedCache</c>, <c>core.ignoreCase</c>, <c>core.symlinks</c>) hides nothing
+	///   either. A command that fails is the answer, without the status of anything read
+	///   before it: a lookup or the status in the worktree, or any command in a submodule, which runs after the
+	///   worktree's own. So is a refusal of the helper's own, with exit code 128: for a filter's name or a submodule's
+	///   path that isn't UTF-8, a worktree whose top-level folder is another one (<c>core.worktree</c>), a submodule's
+	///   path with an empty, "." or ".." part or, on Windows, a part with a backslash or a colon, and a submodule
+	///   whose <c>.git</c> is no repository, each before any status runs, and for an ignored file whose path isn't
+	///   UTF-8 unless a folder above it with a UTF-8 path is ignored by a committed rule. A file that
+	///   <c>info/exclude</c> decides, as when it names a folder above it, stays hidden when the <c>.gitignore</c> files
+	///   alone ignore it too and every one in the folders above it, down to the first folder they ignore, is
+	///   committed. A repository inside the worktree that no committed rule ignores is a line
+	///   <c>?? &lt;path&gt;/</c>. A folder that holds no <c>.git</c> of its own, inside another repository's checkout,
+	///   is refused before git is asked anything, since git would answer for that checkout. The filters are listed
+	///   first, once more right before <c>git status</c>, and a third time right before <c>hash-object</c> when one
+	///   runs, each in the folder the status runs in.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="worktree">The worktree.</param>
 	/// <param name="cancellationToken">Cancels the commands.</param>
 	/// <returns>The status, empty for a clean worktree, or the command that failed, or the refusal.</returns>
-	public static async Task<CommandResult> StatusAsync(
+	public static Task<CommandResult> StatusAsync(
 		ICommandRunner git, string worktree, CancellationToken cancellationToken)
+	{
+		return StatusAsync(git, worktree, OperatingSystem.IsWindows(), cancellationToken);
+	}
+
+	/// <summary>
+	///   The status as <see cref="StatusAsync(ICommandRunner, string, CancellationToken)" /> gives it, for a platform
+	///   that is handed in: Windows refuses a submodule's path with a backslash or a colon and gets its own values of
+	///   the shared overrides. The tests ask it as either platform; everything else asks the one above.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="worktree">The worktree.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>The status, empty for a clean worktree, or the command that failed, or the refusal.</returns>
+	internal static async Task<CommandResult> StatusAsync(
+		ICommandRunner git, string worktree, bool windows, CancellationToken cancellationToken)
+	{
+		// git run in a folder with no .git of its own answers for the repository around it, where a job's worktree is
+		// an ignored folder. Only the folder a status is asked for is looked at, and only on disk: a submodule's place
+		// has its own look, and with no repository above git is asked as before.
+		if (!Directory.Exists(worktree))
+		{
+			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		}
+
+		OwnGitKind own = OwnGitOf(worktree);
+		if (own == OwnGitKind.File || !InsideARepository(worktree))
+		{
+			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		}
+
+		// A folder with a HEAD only looks like a repository: git goes past one it doesn't take for a repository, as
+		// it does past none at all. So git is asked about that folder by name, before anything else, and any answer
+		// but success is the refusal, git's own error included.
+		if (own == OwnGitKind.Folder
+			&& (await ReadAsync(git, worktree, s_ownGitDir, cancellationToken).ConfigureAwait(false)).ExitCode == 0)
+		{
+			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		}
+
+		return Refusal($"{worktree} holds no {OwnGit} of its own, so its changes can't be read.");
+	}
+
+	// What a folder's .git is on disk: a file, as a linked worktree and a submodule have, a folder, or none.
+	private enum OwnGitKind
+	{
+		None,
+		File,
+		Folder,
+	}
+
+	// What a folder's .git is: a plain file that isn't empty, a folder that holds a HEAD, or none. A dangling link, an
+	// empty folder, a folder with other files and no HEAD, an empty file, a named pipe, a socket and a device are
+	// none: git goes past some to the folders above and fails by itself for the others, and neither is a repository's.
+	// A link counts by what it leads to in the end. The entry is never opened, since a pipe would never answer: the
+	// runtime gives a pipe, a socket and a device no length, so a file that is there and isn't empty is a plain one.
+	private static OwnGitKind OwnGitOf(string folder)
+	{
+		FileInfo own = new(Path.Combine(folder, OwnGit));
+		string head = Path.Combine(own.FullName, Head);
+		if (Path.Exists(head) || new FileInfo(head).LinkTarget is not null)
+		{
+			return OwnGitKind.Folder;
+		}
+
+		try
+		{
+			FileSystemInfo? entry = own.LinkTarget is null ? own : own.ResolveLinkTarget(returnFinalTarget: true);
+			return entry is FileInfo { Exists: true, LinkTarget: null, Length: > 0 } ? OwnGitKind.File : OwnGitKind.None;
+		}
+		catch (IOException)
+		{
+			return OwnGitKind.None;
+		}
+	}
+
+	// Whether any folder above this one holds a repository's .git, so that git run in it would answer for that one.
+	private static bool InsideARepository(string folder)
+	{
+		for (DirectoryInfo? above = new DirectoryInfo(Path.GetFullPath(folder)).Parent; above is not null;
+			above = above.Parent)
+		{
+			if (OwnGitOf(above.FullName) != OwnGitKind.None)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	// The status of a folder that holds a .git of its own or lies in no repository, and of each populated submodule.
+	private static async Task<CommandResult> StatusOfAsync(
+		ICommandRunner git, string worktree, bool windows, CancellationToken cancellationToken)
 	{
 		(CommandResult? unread, Dictionary<string, string> filtersOff) =
 			await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
@@ -157,8 +337,17 @@ internal static class WorktreeGit
 			return unread;
 		}
 
-		CommandResult index = await ReadAsync(git, worktree, ["ls-files", "--stage", "-z"], cancellationToken)
-			.ConfigureAwait(false);
+		CommandResult? elsewhere = await TopElsewhereAsync(git, worktree, cancellationToken).ConfigureAwait(false);
+		if (elsewhere is not null)
+		{
+			return elsewhere;
+		}
+
+		// The shared overrides go after the filter overrides, for every command that reads the index or the worktree.
+		Dictionary<string, string> rules = new(filtersOff, StringComparer.Ordinal);
+		Override(rules, Shared(windows));
+		CommandResult index = await git
+			.RunAsync(In(worktree, ["ls-files", "--stage", "-z"]), rules, cancellationToken).ConfigureAwait(false);
 		if (index.ExitCode != 0)
 		{
 			return index;
@@ -169,6 +358,21 @@ internal static class WorktreeGit
 		if (submodules.Exists(path => path.Contains(NotUtf8, StringComparison.Ordinal)))
 		{
 			return Refusal($"{worktree} has a submodule whose path isn't UTF-8, so its changes can't be read.");
+		}
+
+		// git adds no such entry, but a job's commands can write the index: such a path leads out of the submodule's
+		// own place, to the worktree itself or above it.
+		if (submodules.Exists(path => path.Split('/').Any(part => part is "" or "." or "..")))
+		{
+			return Refusal(
+				$"{worktree} has a submodule whose path has an empty, \".\" or \"..\" part, so its changes can't be read.");
+		}
+
+		// Windows parts folders at a backslash too and reads a colon as a drive's, so such a path leads out as well.
+		if (submodules.Exists(path => HoldsBackslashOrColon(path, windows)))
+		{
+			return Refusal(
+				$"{worktree} has a submodule whose path has a part with a backslash or a colon, so its changes can't be read.");
 		}
 
 		List<(string Path, string Folder)> populated = [];
@@ -187,20 +391,32 @@ internal static class WorktreeGit
 			}
 		}
 
+		// git status runs a clean filter for a file it has to compare, so the filters are listed once more right
+		// before it, with no command between the two: a filter a process still running named since the first listing
+		// is off too, for git status and for the commands after it. A listing that fails is the answer.
+		(unread, filtersOff) = await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
+		if (unread is not null)
+		{
+			return unread;
+		}
+
+		rules = new Dictionary<string, string>(filtersOff, StringComparer.Ordinal);
+		Override(rules, Shared(windows));
+
 		// git starts a status of its own in a submodule to see whether it's dirty, with the submodule's config: it's
-		// told not to, and still reports one that is on another commit.
-		CommandResult status = await git
-			.RunAsync(In(worktree, ["status", "--porcelain", "--ignore-submodules=dirty"]), filtersOff, cancellationToken)
-			.ConfigureAwait(false);
+		// told not to, and still reports one that is on another commit. The untracked-files mode is stated, so the
+		// config's doesn't count.
+		CommandResult status = await git.RunAsync(In(worktree, s_status), rules, cancellationToken).ConfigureAwait(false);
 		if (status.ExitCode != 0)
 		{
 			return status;
 		}
 
-		string output = status.Output;
+		// The submodules are asked before the worktree's own hidden files are looked for, and listed after them.
+		List<string> changed = [];
 		foreach ((string path, string folder) in populated)
 		{
-			CommandResult inner = await StatusAsync(git, folder, cancellationToken).ConfigureAwait(false);
+			CommandResult inner = await StatusOfAsync(git, folder, windows, cancellationToken).ConfigureAwait(false);
 			if (inner.ExitCode != 0)
 			{
 				return inner;
@@ -208,11 +424,22 @@ internal static class WorktreeGit
 
 			if (inner.Output.Length > 0)
 			{
-				output += $" M {path}\n";
+				changed.Add(path);
 			}
 		}
 
-		return status with { Output = output };
+		(CommandResult? failed, List<string> hidden, HashSet<string> marked) = await HiddenAsync(
+			git, worktree, windows, new Tracked(index.Output), PathsIn(status.Output), rules, cancellationToken)
+			.ConfigureAwait(false);
+		if (failed is not null)
+		{
+			return failed;
+		}
+
+		// A submodule whose entry has a mark has its one line already: the mark's, or git's own where git lists it.
+		IEnumerable<string> lines =
+			hidden.Concat(changed.Where(path => !marked.Contains(path)).Select(path => $" M {path}"));
+		return status with { Output = status.Output + string.Concat(lines.Select(line => line + "\n")) };
 	}
 
 	/// <summary>
@@ -271,26 +498,83 @@ internal static class WorktreeGit
 	/// <summary>
 	///   Removes a worktree as <c>git worktree remove</c> does without <c>--force</c>, which has git check it for
 	///   changes first: that check runs with every filter off too, as listed in the worktree itself, and the removal
-	///   with no hook, whether the checkout's config names it or the worktree's own. A lookup that fails, or a
-	///   filter's or a hook's name that isn't UTF-8, is the answer, and then nothing was removed.
+	///   with no hook, whether the checkout's config names it or the worktree's own. First the worktree's status is
+	///   asked once more (<see cref="StatusAsync(ICommandRunner, string, CancellationToken)" />): one that fails is
+	///   the answer, and one that reports anything answers exit code 128 with <c>its worktree has uncommitted
+	///   changes</c>, each removing nothing. Only then, right before git is asked, are the filters and the hooks
+	///   listed, so one a process still running named during that status is turned off too. A lookup that fails, or a
+	///   filter's or a hook's name that isn't UTF-8, is the answer, and then nothing was removed. git's own check runs
+	///   with the shared overrides and with untracked files counted, so a setting written after that status hides
+	///   nothing from it either.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="checkout">The main checkout.</param>
 	/// <param name="worktree">The worktree to remove.</param>
 	/// <param name="cancellationToken">Cancels the commands.</param>
 	/// <returns>git's answer.</returns>
-	public static async Task<CommandResult> RemoveUnchangedAsync(
+	public static Task<CommandResult> RemoveUnchangedAsync(
 		ICommandRunner git, string checkout, string worktree, CancellationToken cancellationToken)
 	{
+		return RemoveUnchangedAsync(git, checkout, worktree, OperatingSystem.IsWindows(), cancellationToken);
+	}
+
+	/// <summary>
+	///   The removal as <see cref="RemoveUnchangedAsync(ICommandRunner, string, string, CancellationToken)" /> makes
+	///   it, for a platform that is handed in, which its own status and the shared overrides of
+	///   <c>git worktree remove</c> take their values from. The tests ask it as either platform; everything else asks
+	///   the one above.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="checkout">The main checkout.</param>
+	/// <param name="worktree">The worktree to remove.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>git's answer.</returns>
+	internal static async Task<CommandResult> RemoveUnchangedAsync(
+		ICommandRunner git, string checkout, string worktree, bool windows, CancellationToken cancellationToken)
+	{
+		// Work a job's commands hid since the caller's status still shows here, as late as the Workshop can look.
+		CommandResult status = await StatusAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		if (status.ExitCode != 0)
+		{
+			return status;
+		}
+
+		if (status.Output.Length > 0)
+		{
+			return Refusal("its worktree has uncommitted changes");
+		}
+
+		// Listed after that status, which takes a dozen commands, and right before the command they guard: a filter
+		// or a hook written while the status ran is in these listings.
 		(CommandResult? unread, Dictionary<string, string> off) =
 			await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
 		unread ??= await HooksOffAsync(git, checkout, off, cancellationToken).ConfigureAwait(false);
 
 		// The worktree's own config.worktree can name hooks the checkout's lookup doesn't list.
 		unread ??= await HooksOffAsync(git, worktree, off, cancellationToken).ConfigureAwait(false);
-		return unread ?? await git
+		if (unread is not null)
+		{
+			return unread;
+		}
+
+		Override(off, Shared(windows).Concat(s_untrackedCount));
+		return await git
 			.RunAsync(In(checkout, [.. s_noHooks, "worktree", "remove", worktree]), off, cancellationToken)
 			.ConfigureAwait(false);
+	}
+
+	/// <summary>
+	///   Whether Windows reads a submodule's path as more than the names of its folders: a backslash parts folders
+	///   there too, and a colon names a drive or a stream, so such a path can lead out of the submodule's own place.
+	///   Elsewhere both are plain characters of a name.
+	/// </summary>
+	/// <param name="path">The submodule's path, as the index has it.</param>
+	/// <param name="windows">Whether the paths are Windows's.</param>
+	/// <returns>True for a path that holds a backslash or a colon, on Windows.</returns>
+	internal static bool HoldsBackslashOrColon(string path, bool windows)
+	{
+		return windows && path.AsSpan().IndexOfAny('\\', ':') >= 0;
 	}
 
 	// -C and the folder, the options, then the command.
@@ -469,6 +753,38 @@ internal static class WorktreeGit
 				: null;
 	}
 
+	// The refusal for a worktree whose top-level folder isn't the folder itself, or the lookup that failed, or null.
+	// core.worktree, which a job's commands can write into the config or a config.worktree, makes git answer for the
+	// folder it names: with a clean copy of the committed files there, every command would call this one clean. The
+	// setting alone is no reason, since it may name the folder itself, so git is asked where the top is, and only
+	// when the setting is there: exit 1, or an empty answer, is none.
+	private static async Task<CommandResult?> TopElsewhereAsync(
+		ICommandRunner git, string worktree, CancellationToken cancellationToken)
+	{
+		CommandResult set = await ReadAsync(git, worktree, ["config", "--get-all", TopSetting], cancellationToken)
+			.ConfigureAwait(false);
+		if (set.ExitCode == 1 || (set.ExitCode == 0 && set.Output.Length == 0))
+		{
+			return null;
+		}
+
+		if (set.ExitCode != 0)
+		{
+			return set;
+		}
+
+		CommandResult top = await ReadAsync(git, worktree, ["rev-parse", "--show-cdup"], cancellationToken)
+			.ConfigureAwait(false);
+		if (top.ExitCode != 0)
+		{
+			return top;
+		}
+
+		return string.IsNullOrWhiteSpace(top.Output)
+			? null
+			: Refusal($"{worktree}'s top-level folder is another one ({TopSetting}), so its changes can't be read.");
+	}
+
 	// The paths the index lists as submodules, from "<mode> <id> <stage>\t<path>" entries that each end in NUL.
 	private static IEnumerable<string> SubmodulesIn(string index)
 	{
@@ -500,7 +816,7 @@ internal static class WorktreeGit
 			}
 		}
 
-		string own = Path.Combine(folder, ".git");
+		string own = Path.Combine(folder, OwnGit);
 		if (!Directory.Exists(folder) || !(Path.Exists(own) || new FileInfo(own).LinkTarget is not null))
 		{
 			return (null, null);
@@ -517,5 +833,543 @@ internal static class WorktreeGit
 	private static CommandResult Refusal(string why)
 	{
 		return new CommandResult(Refused, string.Empty, why + "\n");
+	}
+
+	// What git's own status doesn't list and a job's commands could have hidden, as status lines without their line
+	// ends, or the command that failed: first each untracked file an ignore rule names that no committed .gitignore
+	// decides, as "?? <path>", then each file with an index mark, as " M <path>". None is a path git's status names.
+	// The paths with a mark come with them, those git's status names included.
+	private static async Task<(CommandResult? Failed, List<string> Lines, HashSet<string> Marked)> HiddenAsync(
+		ICommandRunner git, string worktree, bool windows, Tracked tracked, HashSet<string> reported,
+		Dictionary<string, string> rules, CancellationToken cancellationToken)
+	{
+		// git compares no file that has either mark with the worktree: "S" is skip-worktree, and a lower-case letter
+		// assume-unchanged, with or without it.
+		CommandResult listed = await git
+			.RunAsync(In(worktree, ["ls-files", "-v", "-z"]), rules, cancellationToken).ConfigureAwait(false);
+		if (listed.ExitCode != 0)
+		{
+			return (listed, [], []);
+		}
+
+		List<string> marked = [.. listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+			.Where(entry => entry.Length > 2 && entry[1] == ' ' && (entry[0] == 'S' || char.IsAsciiLetterLower(entry[0])))
+			.Select(entry => entry[2..]).Distinct(StringComparer.Ordinal)];
+		HashSet<string> marks = new(marked, StringComparer.Ordinal);
+
+		// Every untracked file an ignore rule names, one by one, also inside a folder a rule names. A repository inside
+		// the worktree is one path that ends in a slash, which git never looks inside.
+		CommandResult others = await git
+			.RunAsync(
+				In(worktree, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"]), rules, cancellationToken)
+			.ConfigureAwait(false);
+		if (others.ExitCode != 0)
+		{
+			return (others, [], marks);
+		}
+
+		// A path that isn't UTF-8 can't be handed back to git as it was, so what git answered about it would be about
+		// another. The nearest folder above it whose own path is UTF-8 is asked about in its place: a file inside a
+		// folder a committed rule ignores is ignored whatever its name. Those folders are kept apart, since a path
+		// that ends in a slash can be a repository git listed too.
+		string unreadable = $"{worktree} has an untracked file whose path isn't UTF-8, so its changes can't be read.";
+		List<string> ignored = [];
+		HashSet<string> standIns = new(StringComparer.Ordinal);
+		foreach (string path in others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+		{
+			int bad = path.IndexOf(NotUtf8, StringComparison.Ordinal);
+			if (bad < 0)
+			{
+				ignored.Add(path);
+				continue;
+			}
+
+			int slash = path.LastIndexOf('/', bad, StringComparison.Ordinal);
+			if (slash <= 0)
+			{
+				return (Refusal(unreadable), [], marks);
+			}
+
+			if (standIns.Add(path[..(slash + 1)]))
+			{
+				ignored.Add(path[..(slash + 1)]);
+			}
+		}
+
+		List<string> lines = [];
+		if (ignored.Count > 0)
+		{
+			(CommandResult? failed, HashSet<string> changed) = await ChangedThoughMarkedAsync(
+				git, worktree, windows, tracked, [.. marked.Where(path => IsGitignore(path) && !reported.Contains(path))],
+				cancellationToken).ConfigureAwait(false);
+			if (failed is not null)
+			{
+				return (failed, [], marks);
+			}
+
+			bool Committed(string source)
+			{
+				return IsGitignore(source) && tracked.Holds(source) && !reported.Contains(source)
+					&& !changed.Contains(source);
+			}
+
+			HashSet<string> folders = [];
+			foreach (List<string> batch in Batches(ignored))
+			{
+				// "./" keeps a name that starts with ":" from being read as pathspec magic. -n answers for every path, in
+				// the order asked, and git exits 1 when no rule names any of them. Every path asked about is untracked,
+				// so the index isn't asked (--no-index): with it, a folder that holds a tracked file, or a name that
+				// reads as a pattern for a tracked one, would get no rule.
+				CommandResult judged = await git
+					.RunAsync(
+						In(worktree, [
+							"check-ignore", "-v", "-n", "--no-index", "--", .. batch.Select(path => "./" + path.TrimEnd('/')),
+						]),
+						rules, cancellationToken)
+					.ConfigureAwait(false);
+				if (judged.ExitCode is not (0 or 1))
+				{
+					return (judged, [], marks);
+				}
+
+				string[] answers = judged.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+				if (answers.Length != batch.Count)
+				{
+					return (
+						Refusal($"{worktree}'s ignore rules weren't answered for every file, so its changes can't be read."),
+						[], marks);
+				}
+
+				List<string> open = [.. batch.Where((_, place) => !ByCommittedRule(answers[place], Committed))];
+
+				// The rule git named isn't a committed one, but another may ignore the file as well: git stops at the
+				// first folder a rule names, so info/exclude naming a folder hides the committed rule on a file in it,
+				// or on a folder that stands in for one.
+				(CommandResult? unlisted, HashSet<string> vouched) = await ByCommittedGitignoresAsync(
+					git, worktree, tracked, open, Committed, rules, cancellationToken).ConfigureAwait(false);
+				if (unlisted is not null)
+				{
+					return (unlisted, [], marks);
+				}
+
+				// A folder that stands in for a file whose name can't be read, and that no committed rule ignores:
+				// nothing vouches for that file.
+				if (open.Exists(path => standIns.Contains(path) && !vouched.Contains(path)))
+				{
+					return (Refusal(unreadable), [], marks);
+				}
+
+				foreach (string hidden in open.Where(path => !vouched.Contains(path)))
+				{
+					// As git lists an untracked folder: the topmost one that holds no tracked file, once. A repository
+					// inside the worktree is its own path, with the slash git ends it in.
+					string path = tracked.TopmostUntracked(hidden);
+					if (!reported.Contains(path) && folders.Add(path))
+					{
+						lines.Add($"?? {path}");
+					}
+				}
+			}
+		}
+
+		lines.AddRange(marked.Where(path => !reported.Contains(path)).Select(path => $" M {path}"));
+		return (null, lines, marks);
+	}
+
+	// Which of these untracked paths the committed .gitignore files ignore, or the command that failed. A path is
+	// walked from the worktree down, one folder at a time: the .gitignore of the folder it has reached has to be a
+	// committed one, and then the next folder, or at the end the path itself, is asked of the .gitignore files alone.
+	// The first folder they ignore ends the walk and hides the path: git reads no .gitignore inside such a folder, so
+	// one there, as a package brings its own, isn't looked for. A folder is ignored when it's listed with nothing
+	// beneath it. One listed with what it holds either only holds ignored files or is ignored and holds a tracked
+	// file, somewhere below it: the index names something in it, so git never lists it alone. Such a folder is asked
+	// about once more, against an index that holds nothing, where an ignored folder is listed alone whatever it
+	// holds. The first listing stays, since only the real index gives the rules of a .gitignore that is marked
+	// skip-worktree and gone from disk. A path that ends in a slash, a repository inside the worktree or a folder that
+	// stands in for a name that isn't UTF-8, is judged as a folder to its end. Each level asks only below folders
+	// that aren't ignored, since git fails for a path under one.
+	private static async Task<(CommandResult? Failed, HashSet<string> Vouched)> ByCommittedGitignoresAsync(
+		ICommandRunner git, string worktree, Tracked tracked, List<string> paths, Func<string, bool> committed,
+		Dictionary<string, string> rules, CancellationToken cancellationToken)
+	{
+		HashSet<string> vouched = new(StringComparer.Ordinal);
+		Dictionary<string, string> literal = new(rules, StringComparer.Ordinal) { [LiteralPaths] = "1" };
+
+		// A new name for each status, in a folder of the machine's own, so no file is there to be read as an index.
+		Dictionary<string, string> noIndex = new(literal, StringComparer.Ordinal)
+		{
+			[IndexFile] = Path.Combine(Path.GetTempPath(), $"workshop-no-index-{Guid.NewGuid():N}"),
+		};
+		List<(string Path, string[] Parts)> walked = [.. paths.Select(path => (path, path.TrimEnd('/').Split('/')))];
+		for (int depth = 1; walked.Count > 0; depth++)
+		{
+			walked = [.. walked.Where(
+				path => CommittedIn(worktree, tracked, string.Join('/', path.Parts[..(depth - 1)]), committed))];
+			List<string> asked = [.. walked.Select(path => string.Join('/', path.Parts[..depth]))
+				.Distinct(StringComparer.Ordinal)];
+			(CommandResult? failed, HashSet<string> listed, HashSet<string> holding) =
+				await ListedByGitignoresAsync(git, worktree, asked, literal, cancellationToken).ConfigureAwait(false);
+			if (failed is not null)
+			{
+				return (failed, []);
+			}
+
+			// The folders this level reached that git listed with what they hold, asked again without the index.
+			List<string> held = [.. walked
+				.Where(path => depth < path.Parts.Length || path.Path.EndsWith('/', StringComparison.Ordinal))
+				.Select(path => string.Join('/', path.Parts[..depth]))
+				.Where(reached => holding.Contains(reached + "/")).Distinct(StringComparer.Ordinal)];
+			(CommandResult? unasked, HashSet<string> alone, HashSet<string> filled) =
+				await ListedByGitignoresAsync(git, worktree, held, noIndex, cancellationToken).ConfigureAwait(false);
+			if (unasked is not null)
+			{
+				return (unasked, []);
+			}
+
+			List<(string Path, string[] Parts)> below = [];
+			foreach ((string path, string[] parts) in walked)
+			{
+				string reached = string.Join('/', parts[..depth]);
+				bool last = depth == parts.Length;
+				bool folder = !last || path.EndsWith('/', StringComparison.Ordinal);
+				string slashed = reached + "/";
+				bool ignored = !folder
+					? listed.Contains(reached)
+					: holding.Contains(slashed)
+						? alone.Contains(slashed) && !filled.Contains(slashed)
+						: listed.Contains(slashed);
+				if (ignored)
+				{
+					vouched.Add(path);
+				}
+				else if (!last)
+				{
+					below.Add((path, parts));
+				}
+			}
+
+			walked = below;
+		}
+
+		return (null, vouched);
+	}
+
+	// What the .gitignore files alone ignore at or below these paths, or the command that failed: each path git
+	// listed, and each folder it listed something beneath. The variables say which index git reads.
+	private static async Task<(CommandResult? Failed, HashSet<string> Listed, HashSet<string> Holding)>
+		ListedByGitignoresAsync(
+			ICommandRunner git, string worktree, List<string> asked, Dictionary<string, string> variables,
+			CancellationToken cancellationToken)
+	{
+		HashSet<string> listed = new(StringComparer.Ordinal);
+		HashSet<string> holding = new(StringComparer.Ordinal);
+		foreach (List<string> batch in Batches(asked))
+		{
+			CommandResult answer = await git
+				.RunAsync(In(worktree, [.. s_ignoredByGitignores, .. batch]), variables, cancellationToken)
+				.ConfigureAwait(false);
+			if (answer.ExitCode != 0)
+			{
+				return (answer, [], []);
+			}
+
+			foreach (string entry in answer.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+			{
+				listed.Add(entry);
+				for (int slash = entry.IndexOf('/', StringComparison.Ordinal); slash >= 0 && slash < entry.Length - 1;
+					slash = entry.IndexOf('/', slash + 1, StringComparison.Ordinal))
+				{
+					holding.Add(entry[..(slash + 1)]);
+				}
+			}
+		}
+
+		return (null, listed, holding);
+	}
+
+	// Whether a folder's own .gitignore, the worktree's for an empty path, is a committed one or isn't there, so that
+	// what it ignores is what the commit's rules ignore. One that is on disk and not tracked isn't, whatever it is
+	// there, and neither is a tracked one the index or the worktree differs on.
+	private static bool CommittedIn(string worktree, Tracked tracked, string folder, Func<string, bool> committed)
+	{
+		string gitignore = folder.Length == 0 ? Gitignore : $"{folder}/{Gitignore}";
+		string onDisk = Path.Combine([worktree, .. gitignore.Split('/')]);
+		return tracked.Holds(gitignore)
+			? committed(gitignore)
+			: !(Path.Exists(onDisk) || new FileInfo(onDisk).LinkTarget is not null);
+	}
+
+	// The marked .gitignore files whose contents aren't the index's, or the command that failed. git's status compares
+	// no marked file, so it would call an edited one committed: each one that is a plain file is hashed as git would
+	// store it, with every filter off, and compared with the id the index holds. hash-object opens what it's given,
+	// and a named pipe or a link to an endless device there would never let it end: anything else that is in a marked
+	// one's place, a link whatever it leads to, a folder or an empty file included, counts as changed and is never
+	// opened. Only one with nothing at all in its place isn't on disk, and its rules are the index's. hash-object
+	// would run a clean filter too, so the filters are listed once more right before it, where the status runs, and
+	// it carries the overrides of that listing: a filter a process still running named since the listing before git
+	// status is off too. A listing that fails is the answer.
+	private static async Task<(CommandResult? Failed, HashSet<string> Changed)> ChangedThoughMarkedAsync(
+		ICommandRunner git, string worktree, bool windows, Tracked tracked, List<string> marked,
+		CancellationToken cancellationToken)
+	{
+		HashSet<string> changed = new(StringComparer.Ordinal);
+		List<string> there = [];
+		foreach (string path in marked)
+		{
+			FileInfo entry = new(Path.Combine([worktree, .. path.Split('/')]));
+			if (entry is { Exists: true, LinkTarget: null, Length: > 0 })
+			{
+				there.Add(path);
+			}
+			else if (entry.LinkTarget is not null || Path.Exists(entry.FullName))
+			{
+				changed.Add(path);
+			}
+		}
+
+		if (there.Count == 0)
+		{
+			return (null, changed);
+		}
+
+		(CommandResult? unread, Dictionary<string, string> rules) =
+			await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
+		if (unread is not null)
+		{
+			return (unread, changed);
+		}
+
+		Override(rules, Shared(windows));
+		CommandResult hashed = await git
+			.RunAsync(In(worktree, ["hash-object", "--", .. there]), rules, cancellationToken).ConfigureAwait(false);
+		if (hashed.ExitCode != 0)
+		{
+			return (hashed, changed);
+		}
+
+		string[] ids = hashed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+		for (int place = 0; place < there.Count; place++)
+		{
+			// An id git didn't answer is no match.
+			if (place >= ids.Length || !tracked.HoldsAs(there[place], ids[place].Trim()))
+			{
+				changed.Add(there[place]);
+			}
+		}
+
+		return (null, changed);
+	}
+
+	// Whether a rule in a committed .gitignore decides that a file is ignored, from check-ignore's answer for it:
+	// "<source>:<line>:<pattern>", a tab and the path, with nothing before the tab but the colons when no rule names
+	// it. git puts a source it won't print as it is in quotes, as it does a path, and then the source ends at its
+	// closing quote. An unquoted source or a pattern can hold a colon too, so such an answer reads more than one way.
+	// Only a reading whose source can be an ignore file counts, which the true one always is: every such reading has
+	// to name a committed source and a pattern that ignores, and there has to be one.
+	private static bool ByCommittedRule(string answer, Func<string, bool> committed)
+	{
+		int tab = answer.LastIndexOf('\t', StringComparison.Ordinal);
+		string rule = tab < 0 ? answer : answer[..tab];
+		if (rule.StartsWith('"', StringComparison.Ordinal))
+		{
+			(string source, int end) = Unquoted(rule);
+			int colon = rule.IndexOf(':', end + 1, StringComparison.Ordinal);
+			return end < rule.Length && rule[end] == ':' && colon > end + 1
+				&& rule[(end + 1)..colon].All(char.IsAsciiDigit)
+				&& !rule[(colon + 1)..].StartsWith('!', StringComparison.Ordinal) && committed(source);
+		}
+
+		bool any = false;
+		for (int first = rule.IndexOf(':', StringComparison.Ordinal); first >= 0;
+			first = rule.IndexOf(':', first + 1, StringComparison.Ordinal))
+		{
+			int second = rule.IndexOf(':', first + 1, StringComparison.Ordinal);
+			if (first == 0 || second <= first + 1 || !rule[(first + 1)..second].All(char.IsAsciiDigit)
+				|| !CanHoldRules(rule[..first]))
+			{
+				continue;
+			}
+
+			if (rule[(second + 1)..].StartsWith('!', StringComparison.Ordinal) || !committed(rule[..first]))
+			{
+				return false;
+			}
+
+			any = true;
+		}
+
+		return any;
+	}
+
+	// Whether git reads ignore rules from a file of this path: a .gitignore in any folder, or the repository's own
+	// info/exclude, which check-ignore names by its path in the git dir.
+	private static bool CanHoldRules(string source)
+	{
+		return IsGitignore(source) || source == InfoExclude || source.EndsWith("/" + InfoExclude, StringComparison.Ordinal);
+	}
+
+	private static bool IsGitignore(string path)
+	{
+		return path == Gitignore || path.EndsWith("/" + Gitignore, StringComparison.Ordinal);
+	}
+
+	// The paths in batches one command takes as arguments, in their order.
+	private static IEnumerable<List<string>> Batches(List<string> paths)
+	{
+		List<string> batch = [];
+		int bytes = 0;
+		foreach (string path in paths)
+		{
+			int more = System.Text.Encoding.UTF8.GetByteCount(path) + 3;
+			if (batch.Count > 0 && bytes + more > s_batchBytes)
+			{
+				yield return batch;
+				batch = [];
+				bytes = 0;
+			}
+
+			batch.Add(path);
+			bytes += more;
+		}
+
+		if (batch.Count > 0)
+		{
+			yield return batch;
+		}
+	}
+
+	// The paths the lines of a porcelain status name, each as git has it and not as it's printed: git puts a path with
+	// a space or another special character in quotes, with C's escapes and a byte it won't print as three octal
+	// digits. A rename names two, "old -> new", each in quotes or not by itself. A path that isn't in quotes holds no
+	// space, so it ends at the first one, and an arrow inside a path is always inside quotes.
+	private static HashSet<string> PathsIn(string status)
+	{
+		const string Arrow = " -> ";
+		HashSet<string> paths = new(StringComparer.Ordinal);
+		foreach (string line in status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(line => line.Length > 3))
+		{
+			string rest = line[3..];
+			while (rest.Length > 0)
+			{
+				int end;
+				if (rest[0] == '"')
+				{
+					(string path, end) = Unquoted(rest);
+					paths.Add(path);
+				}
+				else
+				{
+					int space = rest.IndexOf(' ', StringComparison.Ordinal);
+					end = space < 0 ? rest.Length : space;
+					paths.Add(rest[..end]);
+				}
+
+				rest = rest[end..];
+				rest = rest.StartsWith(Arrow, StringComparison.Ordinal) ? rest[Arrow.Length..] : string.Empty;
+			}
+		}
+
+		return paths;
+	}
+
+	// The path a quoted one stands for, and where the text after its closing quote starts.
+	private static (string Path, int End) Unquoted(string quoted)
+	{
+		List<byte> bytes = [];
+		int place = 1;
+		while (place < quoted.Length && quoted[place] != '"')
+		{
+			char next = quoted[place++];
+			if (next != '\\' || place >= quoted.Length)
+			{
+				// A character outside the basic plane is two chars, which only together are UTF-8 bytes.
+				bool pair = char.IsHighSurrogate(next) && place < quoted.Length && char.IsLowSurrogate(quoted[place]);
+				int length = pair ? 2 : 1;
+				bytes.AddRange(System.Text.Encoding.UTF8.GetBytes(quoted.Substring(place - 1, length)));
+				place += length - 1;
+				continue;
+			}
+
+			char escaped = quoted[place++];
+			if (escaped is >= '0' and <= '7' && place + 1 < quoted.Length)
+			{
+				bytes.Add(Convert.ToByte(quoted.Substring(place - 1, 3), 8));
+				place += 2;
+				continue;
+			}
+
+			bytes.Add(escaped switch
+			{
+				'a' => (byte)'\a',
+				'b' => (byte)'\b',
+				'f' => (byte)'\f',
+				'n' => (byte)'\n',
+				'r' => (byte)'\r',
+				't' => (byte)'\t',
+				'v' => (byte)'\v',
+				_ => (byte)escaped,
+			});
+		}
+
+		return (System.Text.Encoding.UTF8.GetString([.. bytes]), Math.Min(place + 1, quoted.Length));
+	}
+
+	// What the index tracks, from "<mode> <id> <stage>\t<path>" entries that each end in NUL: the id of each path at
+	// stage 0, where a path that isn't in a conflict is, and every folder above a tracked path.
+	private sealed class Tracked
+	{
+		private readonly Dictionary<string, string> _ids = new(StringComparer.Ordinal);
+		private readonly HashSet<string> _folders = new(StringComparer.Ordinal);
+
+		public Tracked(string index)
+		{
+			foreach (string entry in index.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+			{
+				int tab = entry.IndexOf('\t', StringComparison.Ordinal);
+				string[] parts = tab < 0 ? [] : entry[..tab].Split(' ');
+				if (parts.Length != 3)
+				{
+					continue;
+				}
+
+				string path = entry[(tab + 1)..];
+				if (parts[2] == "0")
+				{
+					_ids[path] = parts[1];
+				}
+
+				for (int slash = path.IndexOf('/', StringComparison.Ordinal); slash >= 0;
+					slash = path.IndexOf('/', slash + 1, StringComparison.Ordinal))
+				{
+					_folders.Add(path[..slash]);
+				}
+			}
+		}
+
+		public bool Holds(string path)
+		{
+			return _ids.ContainsKey(path);
+		}
+
+		public bool HoldsAs(string path, string id)
+		{
+			return _ids.TryGetValue(path, out string? held) && held == id;
+		}
+
+		// The topmost folder above an untracked file that holds no tracked file, with the slash git ends a folder in,
+		// or the file itself when every folder above it holds one.
+		public string TopmostUntracked(string path)
+		{
+			for (int slash = path.IndexOf('/', StringComparison.Ordinal); slash >= 0;
+				slash = path.IndexOf('/', slash + 1, StringComparison.Ordinal))
+			{
+				if (!_folders.Contains(path[..slash]))
+				{
+					return path[..(slash + 1)];
+				}
+			}
+
+			return path;
+		}
 	}
 }
