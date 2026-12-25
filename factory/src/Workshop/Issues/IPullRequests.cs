@@ -17,12 +17,14 @@ public interface IPullRequests
 	/// <summary>
 	///   Lists the open pull requests, forks' included. Each says whether its head branch is in this repository
 	///   (<see cref="PullRequest.InThisRepository" />), which GitHub must name on both sides: a fork's, or one whose
-	///   fork was deleted, isn't. The list is read to its last page, and never in part.
+	///   fork was deleted, isn't. The list is read to its last page, and never in part: one of more than a page is
+	///   read again until two reads in a row hold the same pull requests.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels the calls.</param>
 	/// <returns>
-	///   The pull requests, each once; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails; or
-	///   <c>GitHub.TooManyPages</c> for more than 50 pages of them.
+	///   The pull requests, each once; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails;
+	///   <c>GitHub.TooManyPages</c> for more than 50 pages of them; or <c>GitHub.ListChanged</c> when the list still
+	///   changes after 5 reads.
 	/// </returns>
 	Task<Outcome<IReadOnlyList<PullRequest>>> ListOpenAsync(CancellationToken cancellationToken);
 
@@ -35,7 +37,8 @@ public interface IPullRequests
 	/// <param name="cancellationToken">Cancels the calls.</param>
 	/// <returns>
 	///   The merged pull requests, each once; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails;
-	///   or <c>GitHub.TooManyPages</c> for more than 50 pages of closed ones.
+	///   <c>GitHub.TooManyPages</c> for more than 50 pages of closed ones; or <c>GitHub.ListChanged</c> when the
+	///   closed ones still change after 5 reads.
 	/// </returns>
 	Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken);
 
@@ -45,8 +48,9 @@ public interface IPullRequests
 	/// <param name="branch">The branch.</param>
 	/// <param name="cancellationToken">Cancels the calls.</param>
 	/// <returns>
-	///   The pull requests, each once; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails; or
-	///   <c>GitHub.TooManyPages</c> for more than 50 pages of them.
+	///   The pull requests, each once; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails;
+	///   <c>GitHub.TooManyPages</c> for more than 50 pages of them; or <c>GitHub.ListChanged</c> when the list still
+	///   changes after 5 reads.
 	/// </returns>
 	Task<Outcome<IReadOnlyList<BranchPull>>> ListForBranchAsync(string branch, CancellationToken cancellationToken);
 
@@ -64,8 +68,11 @@ public interface IPullRequests
 	/// <param name="sha">The commit.</param>
 	/// <param name="cancellationToken">Cancels the calls.</param>
 	/// <returns>
-	///   The check runs, each once by its id; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails;
-	///   or <c>GitHub.TooManyPages</c> for more than 50 pages of check runs or of workflow runs.
+	///   The check runs, each once by its id; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails
+	///   or an answer lacks its list; <c>GitHub.TooManyPages</c> for more than 50 pages of check runs or of workflow
+	///   runs; <c>GitHub.ListChanged</c> when either list still changes after 5 reads; or
+	///   <c>GitHub.TooManyCheckSuites</c> when the check runs come from 1000 check suites or more, the most GitHub
+	///   gives runs for, so that runs of older suites may be missing.
 	/// </returns>
 	Task<Outcome<IReadOnlyList<CheckRun>>> ListCheckRunsAsync(string sha, CancellationToken cancellationToken);
 

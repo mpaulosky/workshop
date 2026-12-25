@@ -19,9 +19,17 @@ namespace Workshop.Issues;
 /// <param name="gh">Runs <c>gh</c>.</param>
 public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 {
-	// Every list is read page by page to its end (GhCalls.ListAsync): the first page's call carries no page number,
-	// and a later one adds its own.
-	private const string PageSize = "per_page=100";
+	/// <summary>
+	///   The most check suites GitHub gives a commit's check runs from: the newest ones. Runs that reach that many
+	///   may lack those of older suites.
+	/// </summary>
+	internal const int MaxCheckSuites = 1000;
+
+	// Every list is read page by page to its end, and again when it has more than one page, until two reads hold the
+	// same items (GhCalls.ListAsync): the first page's call carries no page number, and a later one adds its own. The
+	// size asked for is the one that marks a last page.
+	private static readonly string PageSize = string.Create(
+		CultureInfo.InvariantCulture, $"per_page={GhCalls.PageSize}");
 
 	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<PullRequest>>> ListOpenAsync(CancellationToken cancellationToken)
@@ -31,6 +39,7 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			Paged(["api", "-X", "GET", "repos/{owner}/{repo}/pulls", "-f", "state=open", "-f", PageSize]),
 			WorkshopJson.Default.ListGitHubPullRequest,
 			page => page,
+			pull => pull.Number,
 			"open pull requests",
 			cancellationToken).ConfigureAwait(false);
 
@@ -75,6 +84,7 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			]),
 			WorkshopJson.Default.ListGitHubPullRequest,
 			page => page,
+			pull => pull.Number,
 			"closed pull requests into main",
 			cancellationToken).ConfigureAwait(false);
 		return listed.Value is List<GitHubPullRequest> pulls
@@ -94,13 +104,16 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	{
 		// gh fills {owner} only in the endpoint, not in a -f field, so the query stays in the endpoint, a later
 		// page's number too: without -X GET a field would make the call a POST.
-		string first =
-			$"repos/{{owner}}/{{repo}}/pulls?state=all&per_page=100&head={{owner}}:{Uri.EscapeDataString(branch)}";
+		string first = string.Create(
+			CultureInfo.InvariantCulture,
+			$"repos/{{owner}}/{{repo}}/pulls?state=all&per_page={GhCalls.PageSize}&head={{owner}}:")
+			+ Uri.EscapeDataString(branch);
 		Outcome<List<GitHubBranchPull>> listed = await GhCalls.ListAsync(
 			gh,
 			page => ["api", page == 1 ? first : string.Create(CultureInfo.InvariantCulture, $"{first}&page={page}")],
 			WorkshopJson.Default.ListGitHubBranchPull,
 			page => page,
+			pull => pull.Number,
 			$"pull requests from {branch}",
 			cancellationToken).ConfigureAwait(false);
 		return listed.Value is List<GitHubBranchPull> pulls
@@ -141,11 +154,25 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			]),
 			WorkshopJson.Default.GitHubCheckRuns,
 			page => page.CheckRuns,
+			run => run.Id,
 			$"check runs on {sha}",
 			cancellationToken).ConfigureAwait(false);
 		if (listed.Value is not List<GitHubCheckRun> every)
 		{
 			return GhCalls.Carry<List<GitHubCheckRun>, IReadOnlyList<CheckRun>>(listed);
+		}
+
+		// GitHub gives runs from only its newest check suites, so runs that reach that many, counted over every page,
+		// may lack the runs of older suites, a failed one among them. A run without a suite adds none.
+		int suites = every.Where(run => run.CheckSuite is not null).Select(run => run.CheckSuite!.Id).Distinct().Count();
+		if (suites >= MaxCheckSuites)
+		{
+			return Outcome<IReadOnlyList<CheckRun>>.Fail(
+				"GitHub.TooManyCheckSuites",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"GitHub gives check runs from only the {MaxCheckSuites} newest check suites, and the check runs on "
+					+ $"{sha} reach that many, so the list can't be read whole."));
 		}
 
 		// A run on two pages is one run, by its id. Runs GitHub gave no id aren't known to be the same one, so each
@@ -168,6 +195,9 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 				Paged(["api", "-X", "GET", "repos/{owner}/{repo}/actions/runs", "-f", $"head_sha={sha}", "-f", PageSize]),
 				WorkshopJson.Default.GitHubWorkflowRuns,
 				page => page.WorkflowRuns,
+
+				// A workflow run is told from the others by its check suite: each has one of its own.
+				run => run.CheckSuiteId,
 				$"workflow runs on {sha}",
 				cancellationToken).ConfigureAwait(false);
 			if (read.Value is not List<GitHubWorkflowRun> workflowRuns)
