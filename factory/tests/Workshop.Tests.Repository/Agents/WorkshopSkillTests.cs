@@ -2104,7 +2104,8 @@ public sealed class WorkshopSkillTests
 	// The commands of the fetch of a missing main that can fail, named the same way.
 	private static readonly string[] FetchMainCommands =
 	[
-		"workshop-fetch-main.XXXXXX", "init --bare", "fetch --no-tags", "pack-objects", "mv -fT", "cat-file -e",
+		"workshop-fetch-main.XXXXXX", "init --bare", "fetch --no-tags", "pack-objects", "cd ./.git/objects/pack", "mv -fT",
+		"cat-file -e",
 	];
 
 	// The script's own options override what a worktree's config says, so a diff read there can come out the same.
@@ -3473,10 +3474,12 @@ public sealed class WorkshopSkillTests
 		script.Split('\n').Where(line => line.Contains("$root", StringComparison.Ordinal)).Select(line => line.Trim())
 			.Should().Equal(
 				[
-					"mv -fT -- \"$own/pack-$pack.$end\" \"$root/.git/objects/pack/pack-$pack.$end\" || fail \"NO IMPORT\"",
+					"cd ./.git/objects/pack 2>/dev/null && [ \"$(pwd -P)\" = \"$root/.git/objects/pack\" ] "
+						+ "|| fail \"NO IMPORT\"",
 					"\"${git[@]}\" -C \"$root\" cat-file -e \"$main^{commit}\" || fail \"NO IMPORT\"",
 				],
-				"the checkout only gets a pack moved into it and is then asked for the commit: no fetch, no ref");
+				"the checkout is named only where its pack folder's place is checked and where it's asked for the commit: "
+				+ "no fetch, no ref, and no file written by a path built from the root");
 		Unindented(script).Should().Contain("main=<main>; root=$(pwd -P)\n")
 			.And.Contain("own=$(mktemp -d ~/.cache/workshop-fetch-main.XXXXXX 2>/dev/null)")
 			.And.Contain("trap 'rm -rf \"$own\"' EXIT")
@@ -3513,6 +3516,15 @@ public sealed class WorkshopSkillTests
 	[InlineData("swapped", "NO FETCH")]
 	// The fetch from GitHub works, and the commit can't be brought into the checkout, whose pack folder is a file.
 	[InlineData("no-import", "NO IMPORT")]
+	// A link stands in place of the checkout's .git, which a job's commands can write: nothing goes behind it.
+	[InlineData("git-link", "NO IMPORT")]
+	// A link stands in place of .git/objects.
+	[InlineData("objects-link", "NO IMPORT")]
+	// A link stands in place of .git/objects/pack.
+	[InlineData("pack-link", "NO IMPORT")]
+	// The pack folder is moved away and a link put in its place after the script checked it, at its first `mv`: a
+	// stand-in for mv does that once. The pack lands in the folder the script entered, never behind the link.
+	[InlineData("pack-link-at-mv", "NO IMPORT")]
 	public async Task FetchMainScript_CommitThatCantBeFetched_FailsAndLeavesNothing(string row, string failed)
 	{
 		// Arrange
@@ -3530,8 +3542,15 @@ public sealed class WorkshopSkillTests
 		result.RefsUnchanged.Should().BeTrue("a failed run writes no ref in the checkout");
 		result.Markers.Should().BeEmpty();
 		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
-		result.StandIns.Should().Equal(
-			row == "no-init" ? ["git refused init"] : [], "the stand-in has to fail the one command the row is about");
+		result.Packed.Should().BeEmpty(
+			"a failed run writes nothing into the checkout's pack folder, nor into the folder a link there leads to");
+		string[] standIns = row switch
+		{
+			"no-init" => ["git refused init"],
+			"pack-link-at-mv" => ["planted"],
+			_ => [],
+		};
+		result.StandIns.Should().Equal(standIns, "the stand-in has to act on the one command the row is about");
 		script.Should().NotContain("origin", "a failed fetch never falls back to a remote or a ref of the checkout");
 		EveryCommandShouldNameItsFailure(script, FetchMainCommands);
 		Unindented(script).Should().Contain(
@@ -3541,6 +3560,14 @@ public sealed class WorkshopSkillTests
 			+ "|| fail \"NO FETCH\"\n",
 			"the fetch checks every object it gets, so one that doesn't match its id fails with NO FETCH: the swapped "
 			+ "row alone can't show it, since the serving side already refuses to send such an object");
+		Unindented(script).Should().Contain(
+			"cd ./.git/objects/pack 2>/dev/null && [ \"$(pwd -P)\" = \"$root/.git/objects/pack\" ] "
+			+ "|| fail \"NO IMPORT\"\n"
+			+ "for end in pack idx; do\n"
+			+ "mv -fT -- \"$own/pack-$pack.$end\" \"pack-$pack.$end\" || fail \"NO IMPORT\"\n"
+			+ "done\n",
+			"the pack folder is entered once, only when it is where the root's own path says, and both files are moved "
+			+ "to relative names there: a path built from the root would go through a link at any folder in it");
 	}
 
 	// A script's lines without the indentation the skill's list gives its fenced block.
@@ -3558,7 +3585,8 @@ public sealed class WorkshopSkillTests
 		string[] LeftInCache,
 		bool Has,
 		bool RefsUnchanged,
-		string[] StandIns);
+		string[] StandIns,
+		string[] Packed);
 
 	// The one fenced bash block of the skill that fetches a missing main, which step 6.1 holds.
 	private static string FetchMainScript()
@@ -3700,15 +3728,36 @@ public sealed class WorkshopSkillTests
 				rmdir .git/objects/pack
 				: > .git/objects/pack
 				;;
+			git-link)
+				mv .git "$SCRATCH/behind"
+				ln -s "$SCRATCH/behind" .git
+				;;
+			objects-link)
+				mv .git/objects "$SCRATCH/behind"
+				ln -s "$SCRATCH/behind" .git/objects
+				;;
+			pack-link)
+				mv .git/objects/pack "$SCRATCH/behind"
+				ln -s "$SCRATCH/behind" .git/objects/pack
+				;;
+			pack-link-at-mv)
+				mkdir "$SCRATCH/behind"
+				pack='"$SCRATCH/main/.git/objects/pack"'
+				stand_in mv "[[ -e \$SCRATCH/standins.log ]] || {
+					\"\$(PATH=\${PATH#*:} command -v mv)\" $pack \"\$SCRATCH/moved\" &&
+						ln -s \"\$SCRATCH/behind\" $pack && echo planted >> \"\$SCRATCH/standins.log\"
+				}"
+				;;
 		esac
 		echo "MAIN=$main"
 		""";
 
 	// Asks the checkout, with no hook and no fetch of a missing object, whether it has the commit and whether its refs
-	// are the ones the setup wrote down.
+	// are the ones the setup wrote down, and lists what its pack folder holds, through a link that stands there too.
 	private const string FetchMainLook = """
 		git --no-lazy-fetch -c core.hooksPath=/dev/null cat-file -e '@MAIN@^{commit}' 2> /dev/null && echo HAS
 		git for-each-ref | cmp -s - "$SCRATCH/refs.before" && echo SAME
+		find -L .git/objects/pack -mindepth 1 -printf 'PACKED=%f\n' 2> /dev/null
 		exit 0
 		""";
 
@@ -3746,7 +3795,8 @@ public sealed class WorkshopSkillTests
 				left,
 				look.Split('\n').Contains("HAS"),
 				look.Split('\n').Contains("SAME"),
-				File.Exists(log) ? await File.ReadAllLinesAsync(log, cancellationToken) : []);
+				File.Exists(log) ? await File.ReadAllLinesAsync(log, cancellationToken) : [],
+				[.. look.Split('\n').Where(line => line.StartsWith("PACKED=", StringComparison.Ordinal))]);
 		}
 		finally
 		{
