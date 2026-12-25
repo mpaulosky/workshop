@@ -651,22 +651,29 @@ file, so that is the way to ignore one in a job's worktree: a file only the pers
 `info/exclude` names counts as uncommitted. A file whose name isn't UTF-8 stays hidden only inside a folder such a
 `.gitignore` ignores, and fails the status anywhere else. Where `info/exclude` names a folder, git stops there and
 never says what a committed rule makes of a file in it, so such a file is asked about once more, of the `.gitignore`
-files alone: it stays hidden when they ignore it and each one in the folders above it is committed. A repository
-inside the worktree that no committed rule ignores is reported as `?? <path>/`.
+files alone, and so is the folder that stands in for a name that isn't UTF-8: it stays hidden when they ignore it
+and each one in the folders above it, down to the first folder they ignore, is committed. An uncommitted
+`.gitignore` inside a folder a committed rule ignores, as a package brings its own, isn't counted. A repository
+inside the worktree that no committed rule ignores is reported as `?? <path>/`. A marked `.gitignore` that is no
+plain file on disk (a named pipe, a link, a folder) counts as changed and is never hashed.
 The settings that make git compare less are set too, as one set of shared overrides on every command of the status
 that reads the index or the worktree: `core.excludesFile` (nothing), `core.fileMode` and `core.symlinks` (`true`,
 `false` on Windows), `core.trustctime` (`true`), `core.checkStat` (`default`), `core.untrackedCache` (`false`) and
 `core.ignoreCase` (`false`, `true` on macOS and Windows). So on a file system without modes or links a file can
 count as changed, which keeps a worktree. A worktree or a submodule whose top-level folder is another one
 (`core.worktree`) is refused, since git would answer for that folder, and so is a submodule's path that leads out of
-its place: an empty, `.` or `..` part, and on Windows a backslash or a colon.
+its place: an empty, `.` or `..` part, and on Windows a backslash or a colon. A folder that holds no `.git` of its
+own inside another repository's checkout is refused too, by a look at the disk before git is asked (`<worktree>
+holds no .git of its own, so its changes can't be read.`): git there would answer for the checkout around it, which
+ignores `.worktrees/`. The Gate then fails the read, and `clean.cs` keeps such a worktree.
 `clean.cs`'s removal asks that status a second time and keeps the worktree when it reports anything. Only then,
 right before `git worktree remove`, does it list the filters and the hooks it turns off, so one written while that
-status ran is off too; a status lists its filters again the same way right before `hash-object`, the one command of
-it that would run one. The removal then carries the shared overrides and `status.showUntrackedFiles=normal` for
+status ran is off too; a status lists its filters again the same way right before its own `git status` and right
+before `hash-object`, the commands of it that would run one, in a populated submodule's status as well. The removal then carries the shared overrides and `status.showUntrackedFiles=normal` for
 git's own check. Between that second status and the removal one gap remains: a file hidden in that moment by
 `info/exclude`, by an uncommitted `.gitignore` or by an index mark, which git's own check doesn't see. A filter or a
-hook written after the last listing and before the command it guards isn't turned off either.
+hook written after the last listing and before the command it guards (right before `git status`, `hash-object` or
+`git worktree remove`) isn't turned off either: no listing can close that moment.
 The baseline counts in a folder made in the same cache folder (`gate.cs` passes it; without one the count is refused
 with `Gate.GitFailed`, never falling back to `$TMPDIR`) and removed as the repositories are. Its `git worktree add`
 runs in the checkout too, so it goes through `WorktreeGit`: no filter and no hook that config names runs, a blob the

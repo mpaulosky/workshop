@@ -24,7 +24,9 @@
   head, and for `git worktree remove`, whose own check for changes gets the same filters turned off. A status git
   can't give, a failed lookup included, keeps the worktree, and so does work a job's commands hid from `git status`,
   which that status reports (below): a file a git setting, `info/exclude` or an uncommitted `.gitignore` hides, or
-  one with an index mark, is `KEPT local <branch>: its worktree has uncommitted changes`, under `--dry-run` too. The
+  one with an index mark, is `KEPT local <branch>: its worktree has uncommitted changes`, under `--dry-run` too. So
+  is a worktree whose own `.git` is gone, which the status refuses (below) and no git command is run in: git there
+  would answer for the checkout around it, which ignores `.worktrees/`. The
   two reads every run starts with, on any path and
   under `--dry-run` too, go through `WorktreeGit.ReadAsync` as well, with its options and variables: `git
   for-each-ref` for the checkout's branches and `git worktree list --porcelain` for its worktrees. So no command
@@ -760,12 +762,18 @@
   an untracked folder: a file `info/exclude`, the person's ignore file or an untracked, edited or staged
   `.gitignore` hides, that `.gitignore` being listed by git itself. git stops at the first folder a rule names, so
   `info/exclude` naming `logs/` is its answer for `logs/a.log` though a committed `*.log` names that file. A file
-  whose answer is no committed rule is therefore asked about once more, when every `.gitignore` in the folders above
-  it, the worktree's own included, is committed (none there on disk that the index doesn't track, and no tracked
-  one git's status lists or a mark hides an edit of): `ls-files --others --ignored
-  --exclude-per-directory=.gitignore -z -- <path>…` lists what the `.gitignore` files alone ignore, with
-  `GIT_LITERAL_PATHSPECS=1` so each path is a name and never a pattern, and a file it lists stays hidden. A
-  repository inside the worktree is listed as one path that ends in a slash and is judged as a file is: one no
+  whose answer is no committed rule is therefore asked about once more, and so is a folder that stands in for a
+  name that isn't UTF-8 (below): `ls-files --others --ignored --exclude-per-directory=.gitignore --directory -z --
+  <path>…` lists what the `.gitignore` files alone ignore, with `GIT_LITERAL_PATHSPECS=1` so each path is a name
+  and never a pattern. The path is walked from the worktree down, one folder at a time and one listing for each
+  level: the `.gitignore` of the folder it has reached has to be committed (none there on disk that the index
+  doesn't track, and no tracked one git's status lists or a mark hides an edit of), and then the next folder, or at
+  the end the path itself, is asked. The first folder those files ignore ends the walk and the path stays hidden:
+  git reads no `.gitignore` inside an ignored folder, so an uncommitted one there or below, as a package in
+  `node_modules/` brings its own, isn't counted, while one above that folder still is. git lists a folder a rule
+  ignores as one path that ends in a slash and never looks inside it; a folder listed together with what it holds
+  only holds ignored files and isn't ignored itself. A file the listing names stays hidden. A
+  repository inside the worktree is listed as one path that ends in a slash and is judged as a folder is: one no
   committed rule ignores is a line `?? <path>/`. So a file only a person's own ignore file or
   `info/exclude` names now counts as uncommitted, and the way to ignore one is a committed `.gitignore`; what such a
   one names, build output included, stays hidden. Every file with an assume-unchanged or skip-worktree mark, which
@@ -774,17 +782,34 @@
   one, is its one line. An ignored
   file whose path isn't UTF-8 can't be asked about, so the nearest folder above it whose own path is UTF-8 is asked
   about in its place, kept apart from the paths git listed: when a committed `.gitignore` ignores that folder, as
-  it does build output, the file stays hidden whatever its name. With no such folder, or one no committed rule
+  it does build output, the file stays hidden whatever its name, also when the first answer for the folder is
+  `info/exclude`'s, since the folder gets the second look above. With no such folder, or one no committed rule
   ignores, even where a committed rule names the file itself, the status fails with exit code 128 (`<worktree> has an
   untracked file whose path isn't UTF-8, so its changes can't be read.`), and so does a `check-ignore` that answers
   for fewer paths than it was asked (`<worktree>'s ignore rules weren't answered for every file, so its changes
-  can't be read.`). A marked `.gitignore` that `hash-object` gave no id for counts as changed. Each of these
+  can't be read.`). A marked `.gitignore` that `hash-object` gave no id for counts as changed. So does one that is
+  no plain file on disk: a named pipe, a device, a folder, an empty file or a link, whatever the link leads to. It
+  is never opened or hashed, since `hash-object` would wait on a pipe or read an endless device for ever, and only
+  one with nothing at all in its place isn't on disk, where the index's rules count. Real git itself still waits
+  on a named pipe in the place of any `.gitignore` when it reads the ignore rules there (`git status`, `ls-files`
+  and `check-ignore` each did, under a time limit): the status doesn't guard against that, a follow-up. Each of these
   commands carries the options and the variables, and a failure of
   any is the answer. It starts no diff, so no external diff or text conversion runs for a `.gitignore`.
-  A status lists the filters twice at most: first of all, as above, and once more right before `hash-object`, only
-  when it runs one, in the folder that status runs in, a submodule's own included. `hash-object` is the one command
-  of a status that would run a clean filter, and its overrides come from that second listing, so a filter a process
-  still running named since the first one is off for it too; a second listing that fails is the answer.
+  Before any of this, and before any git command, a status looks at the disk: a folder that is there and holds no
+  `.git` of its own, while a folder above it, at any level, holds a repository's `.git`, is refused with exit code
+  128, no output and `<worktree> holds no .git of its own, so its changes can't be read.` git run there would
+  answer for the checkout around it, where a job's worktree is an ignored folder, so a job's commands that delete
+  the worktree's `.git` would make it look clean. A `.git` counts, in the folder and above it, when it's a file, as
+  a linked worktree's is, or a folder that holds a `HEAD`; a dangling link, an empty folder and a folder with other
+  files and no `HEAD` count as none, as git goes past them too. With no repository above, or a folder that doesn't
+  exist, git is asked as before. Only the folder a status is asked for gets this look, never a submodule's place.
+  A status lists the filters twice, or three times when it runs `hash-object`, each time in the folder that status
+  runs in, a submodule's own included: first of all, as above; once more right before its own `git status`, after
+  the index was listed and every submodule's place looked at, with no git command between the two; and a third
+  time right before `hash-object`. `git status` and `hash-object` are the commands of a status that would run a
+  clean filter. The overrides of `git status` and of the commands after it come from the second listing, and
+  `hash-object`'s from the third, so a filter a process still running named since the listing before is off for
+  each; a listing that fails is the answer.
   `clean.cs`'s `git worktree remove` gets the filter overrides too, listed in the worktree it
   removes and placed after the inherited settings the same way, and removes nothing when that lookup fails or names
   a filter that isn't UTF-8; the baseline's forced remove starts no status and needs none. `RemoveUnchangedAsync`
@@ -799,10 +824,11 @@
   changes, so a setting written after that second status hides nothing from it. What that check can't see is still
   a gap between the second status and the removal: a file `info/exclude` or an uncommitted `.gitignore` names, or
   one given an index mark, in that moment. A filter or a hook written after the last listing and before the command
-  it guards still isn't turned off: right before `git worktree remove`, right before `hash-object`, or between a
-  status's first listing and its own `git status`. Listing them again narrows those moments and doesn't close
-  them. Neither does it stop a submodule written between a lookup and the status that follows it, by a process a
-  job's commands left running.
+  it guards still isn't turned off: right before `git status`, right before `hash-object` or right before `git
+  worktree remove`. Listing them again narrows those moments and doesn't close them, and no listing can. In the
+  same way, a `.git` deleted, or a marked `.gitignore` replaced, after the look at the disk and before the command
+  that follows it isn't seen. Neither does it stop a submodule written between a lookup and the status that
+  follows it, by a process a job's commands left running.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
 - `shoot.cs` runs the job's preview host (`browser.preview.project`; with no `browser.preview` it prints `NONE`) on its
