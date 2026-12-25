@@ -22,7 +22,10 @@
   `clean.cs` runs outside the sandbox on worktrees whose git config a job's commands can write, so it uses
   `WorktreeGit` (below) for a worktree's status, for the `merge-base` that asks whether a branch is behind the merged
   head, and for `git worktree remove`, whose own check for changes gets the same filters turned off. A status git
-  can't give, a failed lookup included, keeps the worktree.
+  can't give, a failed lookup included, keeps the worktree. The two reads every run starts with, on any path and
+  under `--dry-run` too, go through `WorktreeGit.ReadAsync` as well, with its options and variables: `git
+  for-each-ref` for the checkout's branches and `git worktree list --porcelain` for its worktrees. So no command
+  `clean.cs` runs in the checkout is plain git.
   The checkout's own config is as writable, so `clean.cs` never reads or deletes a remote branch through the
   checkout's `origin`. `clean.cs` loads `factory/config.json` as `job.cs` does, refusing one it can't read with the
   load's `<code>: <message>` and exit code 1 before `CleanCli` is built, and hands `CleanCli` its `repository`, the

@@ -23,7 +23,9 @@ namespace Workshop.Cleanup;
 ///   deletes a remote branch through the checkout: it lists, fetches and pushes at
 ///   <c>https://github.com/&lt;repository&gt;.git</c> from a bare repository of its own, and only when the person's
 ///   <c>WORKSHOP_TRUSTED_REPOSITORIES</c> lists the repository <c>factory/config.json</c> names. With none it touches
-///   no remote, keeps every local branch and says so. Its commands that change the checkout run with every hook off.
+///   no remote, keeps every local branch and says so. Every command in the checkout runs through
+///   <see cref="WorktreeGit" />, the two that list its branches and worktrees included, and the ones that change it
+///   with every hook off.
 /// </summary>
 /// <param name="repositoryRoot">The main checkout.</param>
 /// <param name="git">Runs <c>git</c>.</param>
@@ -118,11 +120,14 @@ public sealed class CleanCli(
 		}
 
 		bool dryRun = args.Count > 0;
-		CommandResult locals = await GitAsync(
-			["for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads"], cancellationToken)
-			.ConfigureAwait(false);
-		CommandResult worktrees = await GitAsync(["worktree", "list", "--porcelain"], cancellationToken)
-			.ConfigureAwait(false);
+
+		// Sandboxed commands can write the checkout's git config, so these two reads carry what every other command
+		// here does, whatever git would run for them today.
+		CommandResult locals = await WorktreeGit.ReadAsync(
+			git, repositoryRoot, ["for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads"],
+			cancellationToken).ConfigureAwait(false);
+		CommandResult worktrees = await WorktreeGit
+			.ReadAsync(git, repositoryRoot, ["worktree", "list", "--porcelain"], cancellationToken).ConfigureAwait(false);
 		if (new[] { locals, worktrees }.FirstOrDefault(result => result.ExitCode != 0) is { } failed)
 		{
 			return await RefuseAsync("Clean.GitFailed", failed.Error.Trim(), cancellationToken).ConfigureAwait(false);
@@ -419,11 +424,6 @@ public sealed class CleanCli(
 		}
 
 		return checkouts;
-	}
-
-	private Task<CommandResult> GitAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
-	{
-		return git.RunAsync(["-C", repositoryRoot, .. args], cancellationToken);
 	}
 
 	private async Task<int> RefuseAsync(string errorCode, string message, CancellationToken cancellationToken)

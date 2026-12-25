@@ -640,6 +640,8 @@ call without running `gh`, which would ask the repository `origin` names, and th
 `SKIPPED origin:` line and a `KEPT local` line for each local branch, asks for no pull request and deletes nothing,
 since only the repository the checkout's `origin` names could say what merged. Its `git branch -D`, `git worktree
 remove` and `git worktree prune` run in the checkout with no hook, from a hooks folder or named by the config itself.
+Every other command it runs there goes through `WorktreeGit` too, on every path: the `git for-each-ref` and `git
+worktree list` each run starts with, and the `merge-base`.
 The baseline counts in a folder made in the same cache folder (`gate.cs` passes it; without one the count is refused
 with `Gate.GitFailed`, never falling back to `$TMPDIR`) and removed as the repositories are. Its `git worktree add`
 runs in the checkout too, so it goes through `WorktreeGit`: no filter and no hook that config names runs, a blob the
