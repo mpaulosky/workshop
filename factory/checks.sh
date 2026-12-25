@@ -315,10 +315,13 @@ skip() {
 	printf '\n--> skipped: %s\n' "$*"
 }
 
-# Where the test runs' own temporary folder goes and old leftovers are swept from. run_folder is set only here and where
-# the folder is made, since finish removes what it names.
+# Where the test runs' own temporary folder goes and old leftovers are swept from.
 temporary="${TMPDIR:-/tmp}"
+# finish removes the folder run_folder names and stops the processes the other two name, so they start empty here,
+# before it can run: a caller's variables of the same names never count.
 run_folder=""
+test_group=""
+limited_watchdog=""
 
 # Removes the test runs' temporary folder and writes the summary whatever happened, and never changes the checks' exit
 # code.
@@ -327,10 +330,10 @@ finish() {
 	set +e
 	# A test run, fast or slow, is in its own process group, which an interrupt to the checks doesn't reach, and a slow
 	# one's watchdog would otherwise outlive the checks.
-	if [[ -n "${limited_watchdog:-}" ]]; then
+	if [[ -n "$limited_watchdog" ]]; then
 		kill -TERM "$limited_watchdog" 2>/dev/null
 	fi
-	if [[ -n "${test_group:-}" ]]; then
+	if [[ -n "$test_group" ]]; then
 		stop_group "$test_group"
 	fi
 	rm -f "$results/.timed-out"
@@ -550,8 +553,6 @@ signal_group() { kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" -- "$2" 2>/de
 # slow-tier run has a time limit: a watchdog stops its group once slow_limit seconds pass, TERM first and KILL 10
 # seconds later, so nothing it started keeps running or holds the output open. It sets timed_out when the watchdog
 # stopped the run, whatever the run's exit code.
-test_group=""
-limited_watchdog=""
 timed_out=false
 run_tests() {
 	local tier="$1" log="$2" code=0 flag="$results/.timed-out"
