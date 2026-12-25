@@ -647,7 +647,20 @@ A job's commands can also hide uncommitted work from `git status`, so the status
 ignore file or by `info/exclude`, a file only an untracked or edited `.gitignore` hides, and every file with an
 assume-unchanged or skip-worktree mark, in a submodule as well. The Gate then calls the worktree not clean, and
 `clean.cs` keeps it (`its worktree has uncommitted changes`). Only a committed, unchanged `.gitignore` still hides a
-file, so that is the way to ignore one in a job's worktree.
+file, so that is the way to ignore one in a job's worktree: a file only the person's own ignore file or
+`info/exclude` names counts as uncommitted. A file whose name isn't UTF-8 stays hidden only inside a folder such a
+`.gitignore` ignores, and fails the status anywhere else.
+The settings that make git compare less are set too, as one set of shared overrides on every command of the status
+that reads the index or the worktree: `core.excludesFile` (nothing), `core.fileMode` and `core.symlinks` (`true`,
+`false` on Windows), `core.trustctime` (`true`), `core.checkStat` (`default`), `core.untrackedCache` (`false`) and
+`core.ignoreCase` (`false`, `true` on macOS and Windows). So on a file system without modes or links a file can
+count as changed, which keeps a worktree. A worktree or a submodule whose top-level folder is another one
+(`core.worktree`) is refused, since git would answer for that folder, and so is a submodule's path that leads out of
+its place: an empty, `.` or `..` part, and on Windows a backslash or a colon.
+`clean.cs`'s removal asks that status a second time, right before `git worktree remove`, and keeps the worktree
+when it reports anything; the removal then carries the shared overrides and `status.showUntrackedFiles=normal` for
+git's own check. Between that second status and the removal one gap remains: a file hidden in that moment by
+`info/exclude`, by an uncommitted `.gitignore` or by an index mark, which git's own check doesn't see.
 The baseline counts in a folder made in the same cache folder (`gate.cs` passes it; without one the count is refused
 with `Gate.GitFailed`, never falling back to `$TMPDIR`) and removed as the repositories are. Its `git worktree add`
 runs in the checkout too, so it goes through `WorktreeGit`: no filter and no hook that config names runs, a blob the

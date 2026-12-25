@@ -718,13 +718,36 @@
   no `git status` run. So does a submodule's path with an empty, `.` or `..` part, which git never adds but a
   job's commands can write into the index, and which leads out of the submodule's own place: `<worktree> has a
   submodule whose path has an empty, "." or ".." part, so its changes can't be read.`, before any place is looked at.
+  On Windows, where a backslash parts folders too and a colon names a drive, so does a path with either in it
+  (`<worktree> has a submodule whose path has a part with a backslash or a colon, so its changes can't be read.`);
+  elsewhere both are plain characters of a name (`WorktreeGit.HoldsBackslashOrColon`).
+  `core.worktree`, which a job's commands can write into the config or a `config.worktree`, makes git answer for
+  the folder it names, so a clean copy of the committed files there would make any worktree look clean. Right after
+  the filters' lookup the status asks for the setting (`config --get-all core.worktree`, exit 1 or an empty answer
+  being none) and, only when it's set, where the top is (`rev-parse --show-cdup`): any answer but a blank one
+  fails the status with exit code 128 and `<worktree>'s top-level folder is another one (core.worktree), so its
+  changes can't be read.`, with no `git status` run, and one that names the folder itself changes nothing. A
+  submodule with such a setting is refused as one that is no repository of its own.
   A job's commands can also write what hides a file from `git status`, so a status reports that too. It states its
-  untracked-files mode, so `status.showUntrackedFiles` doesn't count, and every command of it that reads ignore
-  rules runs with `core.excludesFile` set to nothing, placed after the filter overrides, so neither the ignore file
-  the config names nor the default one (`$XDG_CONFIG_HOME/git/ignore`) hides anything. After the submodules are
+  untracked-files mode, so `status.showUntrackedFiles` doesn't count, and every command of it that reads the index
+  or the worktree (the `status`, each `ls-files`, `check-ignore` and `hash-object`) runs with the shared overrides,
+  one set placed after the filter overrides: `core.excludesFile` set to nothing, so neither the ignore file the
+  config names nor the default one (`$XDG_CONFIG_HOME/git/ignore`) hides anything; `core.fileMode=true` and
+  `core.symlinks=true` (`false` for both on Windows, whose files keep neither), so a changed mode and a link
+  replaced by a file count; `core.trustctime=true` and `core.checkStat=default`, so an edit that keeps a file's size
+  and last-write time still shows by its change time; `core.untrackedCache=false`, so no cached listing stands in
+  for the folders; and `core.ignoreCase=false` (`true` on macOS and Windows, whose names ignore case), so a file
+  whose name differs only in case from a tracked or ignored one is its own. A file system that keeps no modes or
+  links under another system can then count a file as changed, which keeps a worktree and never loses one. After
+  the submodules are
   asked, it lists the index marks (`ls-files -v -z`) and every untracked file an ignore rule names (`ls-files
   --others --ignored --exclude-standard -z`), and asks which rule decides each (`check-ignore -v -n -- ./<path>…`, in
-  batches of paths one command takes, exit 1 being no rule). A file stays hidden only when that rule is in a
+  batches of paths one command takes, exit 1 being no rule). git prints a source it won't print as it is in quotes,
+  with an octal escape for each byte, and that is decoded; an unquoted answer whose source or pattern holds a colon
+  reads more than one way, and then every reading whose source can be an ignore file (a `.gitignore`, or
+  `info/exclude`) has to name a committed one, which the true reading always is among. The status's own lines are
+  read the same way: each side of a rename is in quotes or not by itself. A file stays hidden only when that rule
+  is in a
   committed `.gitignore`: one the index tracks, that git's status doesn't list, and that has no index mark or, with
   one, hashes to the index's blob (`hash-object`, with the filters off, asked only when such a file is there). Any
   other file is a line `?? <path>`, or one for the topmost folder above it that holds no tracked file, as git lists
@@ -734,14 +757,26 @@
   one names, build output included, stays hidden. Every file with an assume-unchanged or skip-worktree mark, which
   git compares with nothing, is a line for its path marked `M`, edited or not, unless git's status lists it
   already. An ignored
-  file whose path isn't UTF-8 can't be asked about, so it fails the status with exit code 128 (`<worktree> has an
-  untracked file whose path isn't UTF-8, so its changes can't be read.`), and so does a `check-ignore` that answers
-  for fewer paths than it was asked. Each of these commands carries the options and the variables, and a failure of
+  file whose path isn't UTF-8 can't be asked about, so the nearest folder above it whose own path is UTF-8 is asked
+  about in its place: when a committed `.gitignore` ignores that folder, as it does build output, the file stays
+  hidden whatever its name. With no such folder, or one no committed rule ignores, even where a committed rule
+  names the file itself, the status fails with exit code 128 (`<worktree> has an untracked file whose path isn't
+  UTF-8, so its changes can't be read.`), and so does a `check-ignore` that answers
+  for fewer paths than it was asked (`<worktree>'s ignore rules weren't answered for every file, so its changes
+  can't be read.`). A marked `.gitignore` that `hash-object` gave no id for counts as changed. Each of these
+  commands carries the options and the variables, and a failure of
   any is the answer. It starts no diff, so no external diff or text conversion runs for a `.gitignore`.
   `clean.cs`'s `git worktree remove` gets the filter overrides too, listed in the worktree it
   removes and placed after the inherited settings the same way, and removes nothing when that lookup fails or names
-  a filter that isn't UTF-8; the baseline's forced remove starts no status and needs none. It doesn't stop a filter
-  or a submodule written between a lookup and the status that follows it, by a process a job's commands left
+  a filter that isn't UTF-8; the baseline's forced remove starts no status and needs none. After its lookups and
+  right before git is asked, `RemoveUnchangedAsync` asks the worktree's status once more: one that fails is the
+  answer, and one that reports anything answers exit code 128 and `its worktree has uncommitted changes`, removing
+  nothing, so work hidden since `clean.cs`'s own status still keeps the worktree. The `git worktree remove` itself
+  then carries the shared overrides and `status.showUntrackedFiles=normal`, which git hands to its own check for
+  changes, so a setting written after that second status hides nothing from it. What that check can't see is still
+  a gap between the second status and the removal: a file `info/exclude` or an uncommitted `.gitignore` names, or
+  one given an index mark, in that moment. It doesn't stop a filter
+  or a submodule written between a lookup and the status that follows it either, by a process a job's commands left
   running.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
