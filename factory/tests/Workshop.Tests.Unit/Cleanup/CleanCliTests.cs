@@ -821,8 +821,12 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		bool remoteGone = branch.EndsWith("already gone", StringComparison.Ordinal);
 		bool onlyRemote = branch.StartsWith("a branch only at", StringComparison.Ordinal);
 		bool ahead = branch.EndsWith("doesn't hold", StringComparison.Ordinal);
+
+		// The branch that is still there stays behind the merged head as the local one does, so both ask about that
+		// one head, and a fetch for each branch that asks would be two.
+		bool bothBehind = branch.EndsWith("still at the trusted repository", StringComparison.Ordinal);
 		string localTip = first;
-		if (remoteGone || onlyRemote)
+		if (remoteGone || onlyRemote || bothBehind)
 		{
 			// GitHub keeps a pull request's head at a ref of its own, whatever becomes of the branch.
 			await GitIn(other, "push", "origin", "HEAD:refs/pull/8/head");
@@ -881,7 +885,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 			lines.Should().Contain($"DELETED local {Name} (was {localTip})");
 		}
 
-		if (onlyRemote)
+		if (onlyRemote || bothBehind)
 		{
 			lines.Should().Contain($"DELETED origin {Name} (was {first})");
 		}
