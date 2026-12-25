@@ -50,10 +50,9 @@ public sealed class CleanCli(
 	private readonly Dictionary<string, bool> _fetched = new(StringComparer.Ordinal);
 
 	/// <summary>
-	///   The pull requests <c>clean.cs</c> asks GitHub for. <c>gh</c> fills <c>{owner}</c> and <c>{repo}</c> from the
-	///   checkout's <c>origin</c>, which sandboxed commands can change, so for a trusted repository both are filled in
-	///   here with its name, and <c>gh</c> is left nothing to fill. With no trusted repository the calls are
-	///   <see cref="GhPullRequests" />'s own.
+	///   The pull requests <c>clean.cs</c> asks GitHub for, through <see cref="Gh" />: for a trusted repository each
+	///   call names it, and <c>gh</c> is left nothing to fill from the checkout's <c>origin</c>. A run with no trusted
+	///   repository asks for none.
 	/// </summary>
 	/// <param name="gh">Runs <c>gh</c>.</param>
 	/// <param name="repository">The repository <c>factory/config.json</c> names, as <c>owner/name</c>, or none.</param>
@@ -62,11 +61,27 @@ public sealed class CleanCli(
 	public static IPullRequests PullRequests(
 		ICommandRunner gh, string? repository, IReadOnlyCollection<string> trustedRepositories)
 	{
+		return new GhPullRequests(Gh(gh, repository, trustedRepositories));
+	}
+
+	/// <summary>
+	///   The <c>gh</c> the scripts call GitHub with. <c>gh</c> fills <c>{owner}</c> and <c>{repo}</c> in an
+	///   endpoint from the checkout's <c>origin</c>, which sandboxed commands can change, so for a trusted repository
+	///   the runner fills them in with its name first, in the endpoint only, and tells <c>gh pr ready</c> the
+	///   repository with <c>--repo</c>. A title, a body or a comment that holds the placeholders stays as written.
+	/// </summary>
+	/// <param name="gh">Runs <c>gh</c>.</param>
+	/// <param name="repository">The repository <c>factory/config.json</c> names, as <c>owner/name</c>, or none.</param>
+	/// <param name="trustedRepositories">The repositories the person vouches for.</param>
+	/// <returns>The runner that names the repository, or <paramref name="gh" /> itself when none is trusted.</returns>
+	public static ICommandRunner Gh(
+		ICommandRunner gh, string? repository, IReadOnlyCollection<string> trustedRepositories)
+	{
 		ArgumentNullException.ThrowIfNull(gh);
 		return repository is not null && TrustedRepositories.Contains(trustedRepositories, repository)
 			&& repository.Split('/') is [string owner, string name]
-				? new GhPullRequests(new NamedRepository(gh, owner, name))
-				: new GhPullRequests(gh);
+				? new NamedRepository(gh, owner, name)
+				: gh;
 	}
 
 	/// <summary>
@@ -108,7 +123,18 @@ public sealed class CleanCli(
 			await output.WriteLineAsync(
 				$"SKIPPED origin: factory/config.json {why}, so no remote branch is read or deleted.".AsMemory(),
 				cancellationToken).ConfigureAwait(false);
-			return await CleanAsync(localTips, [], checkouts, null, dryRun, cancellationToken).ConfigureAwait(false);
+
+			// Only the repository gh would read from the checkout's origin could say what merged, and that name is as
+			// writable as the config: no pull request is asked for, and every local branch and worktree stays.
+			foreach (string branch in localTips.Keys.Where(branch => branch != Main))
+			{
+				await output.WriteLineAsync(
+					$"KEPT local {branch}: no trusted repository can say whether it merged".AsMemory(), cancellationToken)
+					.ConfigureAwait(false);
+			}
+
+			await PruneAsync(dryRun, cancellationToken).ConfigureAwait(false);
+			return Succeeded;
 		}
 
 		Outcome<string> made = GateFolder.Create(scratchFolder, "workshop-clean-");
@@ -179,13 +205,18 @@ public sealed class CleanCli(
 			await ReportAsync("origin", branch, tip, kept, dryRun, cancellationToken).ConfigureAwait(false);
 		}
 
+		await PruneAsync(dryRun, cancellationToken).ConfigureAwait(false);
+		return Succeeded;
+	}
+
+	// Drops git's records of the worktrees whose folder is already gone, with no hook; a dry run changes nothing.
+	private async Task PruneAsync(bool dryRun, CancellationToken cancellationToken)
+	{
 		if (!dryRun)
 		{
 			await WorktreeGit.ChangeAsync(git, repositoryRoot, ["worktree", "prune"], cancellationToken)
 				.ConfigureAwait(false);
 		}
-
-		return Succeeded;
 	}
 
 	// Why the branch must stay, or null when a pull request merged everything on it.
@@ -391,9 +422,12 @@ public sealed class CleanCli(
 	private sealed record Trusted(string Folder, string Address);
 
 	// A gh that is asked for one repository by its name: the placeholders gh would fill from the checkout's origin
-	// are filled in before it sees them.
+	// are filled in before it sees them. The adapters run only gh api, whose endpoint is the one argument gh fills
+	// them in, and gh pr ready, which reads the repository from the checkout unless it's told one.
 	private sealed class NamedRepository(ICommandRunner gh, string owner, string name) : ICommandRunner
 	{
+		private const string Endpoint = "repos/";
+
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
 			return gh.RunAsync(Named(args), cancellationToken);
@@ -407,8 +441,16 @@ public sealed class CleanCli(
 
 		private string[] Named(IReadOnlyList<string> args)
 		{
-			return [.. args.Select(arg => arg
-				.Replace("{owner}", owner, StringComparison.Ordinal).Replace("{repo}", name, StringComparison.Ordinal))];
+			if (args is ["pr", "ready", ..])
+			{
+				return [.. args, "--repo", $"{owner}/{name}"];
+			}
+
+			// The endpoint is the first argument that starts as one: a field after it is "<name>=<value>".
+			int endpoint = args.ToList().FindIndex(arg => arg.StartsWith(Endpoint, StringComparison.Ordinal));
+			return [.. args.Select((arg, place) => place == endpoint
+				? arg.Replace("{owner}", owner, StringComparison.Ordinal).Replace("{repo}", name, StringComparison.Ordinal)
+				: arg)];
 		}
 	}
 }

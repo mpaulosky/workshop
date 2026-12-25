@@ -3,8 +3,13 @@
 - `job.cs new`, which labels the issue in-progress before it saves the job, `queue`, `next`, `merge`, `sync`, the
   moves that change an issue's label (to or from NeedsInfo and Escalated, and to Rejected, Merged or Delivered) and a
   Workshop job's move to Spec whose intake lists protected files, which reads the issue's author, call GitHub through
-  `gh api`, which fills `{owner}/{repo}` from the repository it runs in. `clean.cs` asks for a branch's pull requests
-  through `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or `GitHub.BadResponse`
+  `gh api`, which fills `{owner}/{repo}` from the repository it runs in, the checkout's `origin`, which sandboxed
+  commands can change. So `job.cs` gives `GhIssueTracker` and `GhPullRequests` one runner, `CleanCli.Gh` over `gh`
+  with the configured `repository` and the person's `WORKSHOP_TRUSTED_REPOSITORIES`: for a repository the list
+  names, ignoring case, it fills `{owner}` and `{repo}` itself, in the call's endpoint only, so a title, a body or a
+  comment that holds them stays as written, and adds `--repo <owner>/<name>` to `gh pr ready`, the one call that
+  isn't `gh api`. With no trusted repository the runner is `gh` itself, as before. `clean.cs` asks for a branch's
+  pull requests through `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or `GitHub.BadResponse`
   through `GhCalls`. Tests substitute `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.
   `clean.cs` runs outside the sandbox on worktrees whose git config a job's commands can write, so it uses
   `WorktreeGit` (below) for a worktree's status, for the `merge-base` that asks whether a branch is behind the merged
@@ -31,13 +36,14 @@
   listing is kept, reported as `KEPT origin <branch>:` with git's error. With no `repository`, or one the list
   leaves out, it prints `SKIPPED origin: factory/config.json names no repository, so no remote branch is read or
   deleted.`, or, in place of `names no repository`,
-  `names <repository>, which WORKSHOP_TRUSTED_REPOSITORIES doesn't list`. It then runs no `ls-remote`, `fetch` or
-  `push`, makes no repository, and
-  still cleans the local branches and worktrees, exiting 0. The checkout is no longer fetched with `--prune`, and
+  `names <repository>, which WORKSHOP_TRUSTED_REPOSITORIES doesn't list`. It then keeps every local branch and
+  worktree too, printing `KEPT local <branch>: no trusted repository can say whether it merged` for each branch but
+  `main`, since only the repository the checkout's `origin` names could say what merged: it asks for no pull
+  request, runs no `ls-remote`, `fetch`, `push`, `branch -D` or `worktree remove`, makes no repository, and exits 0,
+  with `--dry-run` too. The checkout is no longer fetched with `--prune`, and
   `--dry-run` changes nothing, there or at the trusted repository. The pull requests are asked for in the same
-  repository: `CleanCli.PullRequests` gives `GhPullRequests` a `gh` runner that fills `{owner}` and `{repo}` from a
-  trusted `repository`, so `gh` takes nothing from the checkout's `origin`; with no trusted repository the
-  placeholders stay for `gh`, as before. `git branch -D` and `git worktree prune` run through
+  repository: `CleanCli.PullRequests` gives `GhPullRequests` the runner `job.cs` uses (`CleanCli.Gh`, above), so
+  `gh` takes nothing from the checkout's `origin`. `git branch -D` and `git worktree prune` run through
   `WorktreeGit.ChangeAsync` and `git worktree remove` through `RemoveUnchangedAsync`, each with no hook (below).
 - `job.cs new`, `next`, `move`, `merge` and `sync` also call GitHub to comment the start or move on the job's issue in
   one line (`IIssueTracker.CommentAsync`, the body as one `gh api -f` argument, which never reads a leading `@` as a
@@ -472,19 +478,29 @@
   `nuget.config` they keep beside their checkouts. A folder above it can't read refuses it too. One planted after the
   first look and removed before the second isn't caught.
   `gate.cs --baseline` counts `origin/main` with that commit's own `checks.sh`, the one `main` trusts, in a worktree in
-  a new temporary folder outside the repository, removed afterwards (`Gate.BaselineAsync`). Its `git worktree add
+  a new folder outside the repository (`workshop-main-tests-<id>`), removed afterwards (`Gate.BaselineAsync`).
+  `GateFolder` makes and removes that folder as it does the push's repository, below, in the person's cache folder,
+  which `gate.cs` passes as `scratchFolder`: sandboxed commands can write `$TMPDIR`, so it's never made there, and a
+  `Gate` without a scratch folder, or one where the folder can't be made, refuses the count with `Gate.GitFailed`
+  (`The temporary folder for the baseline couldn't be made:`, a space and the error's own message) before any git
+  command runs. Its `git worktree add
   --detach <folder> <commit>` runs outside the sandbox in the checkout, whose git config sandboxed commands can
   write, so it goes through `WorktreeGit.AddAsync` (below): no filter and no hook that config names runs, and a blob
-  the checkout lacks is never fetched, which refuses the count with `Gate.GitFailed` before `checks.sh` runs. So the
+  the checkout lacks is never fetched, which refuses the count with `Gate.GitFailed` before `checks.sh` runs. So
+  does a conditional include (`includeIf`) in the checkout's own config, which the add refuses (below). After the
+  checks, which ran `main`'s own tests, the forced `git worktree remove` and the `git worktree prune` each run through
+  `WorktreeGit.ChangeAsync`, with no hook; when the hooks can't be turned off neither runs, the folder is still
+  deleted and the count stands. So the
   main checkout's
   branch and files, ignored ones above a worktree included, never change the count, and two counts never share a
   folder. That folder only its user can open, and it holds stubs beside the worktree (`Directory.Build.*`,
   `Directory.Solution.*`, `Directory.Packages.props`, `global.json`, a root `dotnet-tools.json`, an empty
   `pnpm-workspace.yaml`) that end MSBuild's, the SDK's, `dotnet tool restore`'s and pnpm's search upward, so those
-  files in a shared temporary folder never reach the build. NuGet merges every `nuget.config` above instead, so one
-  there, or a folder above it can't read, refuses the count with `Gate.BuildFileAbove`, before the checks and after
-  them. One planted and removed between those looks isn't caught, by another user or by a sandboxed agent, which can
-  write to `$TMPDIR` too: give `main`'s own a `<clear />` in its sources and its own `globalPackagesFolder`.
+  files in a folder above never reach the build. NuGet merges every `nuget.config` above instead, so one
+  there, or a folder above it can't read, refuses the count with `Gate.BuildFileAbove` (`NuGet would read these
+  above the baseline's folder, and could restore other packages: <paths>. Remove each, then count again.`), before
+  the checks and after them. One planted and removed between those looks isn't caught: give `main`'s own a
+  `<clear />` in its sources and its own `globalPackagesFolder`.
   A failed count writes the checks' output to `factory/jobs/main-tests.log`.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
@@ -542,8 +558,9 @@
   `settings?.Repository` and that variable, which `GateCliTests.GateScript_Gate_GetsThePushForTheTrustedRepository`
   pins. Each of the three commands names the fresh repository with `--git-dir=<folder>` and `-C <folder>` and
   carries `core.hooksPath=/dev/null`, so git reads only that repository's config and the person's own: their
-  credential helper, their `core.sshCommand` and their `insteadOf` still count, and no hook runs, `pre-push` or
-  `reference-transaction`, whoever's config names one. The push sends the judged commit by its id, the head
+  credential helper, their `core.sshCommand` and their `insteadOf` still count, and no hook from a hooks folder
+  runs, `pre-push` or `reference-transaction`, whoever's config names the folder. A hook the person's own config
+  names by itself (`hook.<name>.command`) still runs there, outside a job's reach. The push sends the judged commit by its id, the head
   the Gate judged or the go-ahead's, to the full ref of the Job's own branch
   (`<commit>^{commit}:refs/heads/<branch>`), never `HEAD`, which a process left running or a test during the checks
   can move after it was judged. git takes a bare id as a ref's name before it reads it as an object's, so a branch or
@@ -557,10 +574,11 @@
   keeps its full name and is refused. On `--push` the run keeps its pass and carries the error, as for a push git
   refuses.
   The Gate's other reads of a worktree go through `WorktreeGit` too: the `cat-file` that reads a protected file's
-  text for the tightening check, where a blob the worktree lacks isn't fetched and reads as `cantJudge`, and the
-  baseline's forced `git worktree remove`. The push's fetch from the worktree carries its options and variables;
-  the push's `init` and `git push`, which run on the fresh repository, don't. The baseline's `worktree add` and
-  `clean.cs`'s `worktree prune` carry them too, with the hooks off (`WorktreeGit.AddAsync`, `ChangeAsync`).
+  text for the tightening check, where a blob the worktree lacks isn't fetched and reads as `cantJudge`. The push's
+  fetch from the worktree carries its options and variables;
+  the push's `init` and `git push`, which run on the fresh repository, don't. The baseline's `worktree add`, its
+  forced `worktree remove` and its `worktree prune`, and `clean.cs`'s `worktree prune`, carry them too, with the
+  hooks off (`WorktreeGit.AddAsync`, `ChangeAsync`).
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
@@ -626,13 +644,23 @@
   `advice.graftFileDeprecated=false`, `core.fsmonitor=false` and `--shallow-file` with an empty name. It runs with
   `GIT_GRAFT_FILE=/dev/null` and `GIT_NO_LAZY_FETCH=1`. The options don't set `core.hooksPath`: the Gate's push sets
   it to `/dev/null` itself, on its own fresh repository, and so do the three commands that change a checkout.
-  `AddAsync` (the baseline's `worktree add --detach`), `ChangeAsync` (`clean.cs`'s `branch -D` and `worktree prune`)
+  `AddAsync` (the baseline's `worktree add --detach`), `ChangeAsync` (`clean.cs`'s `branch -D` and `worktree prune`,
+  and the baseline's forced `worktree remove` and `worktree prune`)
   and `RemoveUnchangedAsync` (`clean.cs`'s `worktree remove`) each carry the options, the variables and
   `core.hooksPath=/dev/null`. This git also runs a hook the config names by itself (`hook.<name>.command`), which
   no hooks folder turns off, so each first lists those (`config -z --name-only --get-regexp ^hook\.`, exit 1 for
   none) and sets `hook.<name>.enabled` to `false` for each, placed as the filter overrides below are; a lookup that
-  fails, or a hook's name that isn't UTF-8, is the answer and the command doesn't run. `AddAsync` also turns every
-  filter off, listed in the checkout, so a checked-out file is written as it's stored. A git too old to know
+  fails, or a hook's name that isn't UTF-8, is the answer and the command doesn't run. `RemoveUnchangedAsync` lists
+  them in the checkout and in the worktree it removes, whose own `config.worktree` can name others, and turns both
+  off. `AddAsync` also turns every
+  filter off, listed in the checkout, so a checked-out file is written as it's stored. Before anything else it
+  refuses a checkout whose own config holds a conditional include, whatever its condition (`config -z --show-scope
+  --name-only --get-regexp ^includeif\.`, where the scope `local` or `worktree` is the checkout's own config, the
+  files it includes among them; exit 1, or nothing listed, is none): such an include can bring in a filter or a hook
+  only for the new worktree's git dir, which no lookup in the checkout lists. It answers exit code 128 and
+  `<checkout>'s git config holds a conditional include, which can name a program only the new worktree's git would
+  run, so nothing was added. Remove the include, then try again.`, and one in the person's own config, which a
+  job's commands can't write, doesn't stop the add. A git too old to know
   `--no-lazy-fetch` fails every such
   read, the Gate's included. The lookups of
   the grafts file carry the options but not the variables, since with `GIT_GRAFT_FILE` git answers the variable's

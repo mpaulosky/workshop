@@ -195,7 +195,7 @@ lessons, or when the command fails, the job goes on without the list.
 | Job state | `factory/bin/job.cs` | C# file-based app; the only writer of `job.json`; refuses illegal moves; squash-merges through `gh api`, pinned to the checked head; `sync` ends a job a person merged |
 | Gate | `factory/bin/gate.cs` | Runs `checks.sh` from the main checkout in the job's worktree; `--merge` adds the slow tier |
 | Route | `factory/bin/route.cs` | Risk and surfaces to reviewers and models |
-| Cleanup | `factory/bin/clean.cs` | Deletes merged branches and their worktrees, at a run's start, after each merge and at its end; remote branches only at `https://github.com/<repository>.git`, from a repository of its own, when `WORKSHOP_TRUSTED_REPOSITORIES` lists the `repository`, and with none only the local ones |
+| Cleanup | `factory/bin/clean.cs` | Deletes merged branches and their worktrees, at a run's start, after each merge and at its end; remote branches only at `https://github.com/<repository>.git`, from a repository of its own, when `WORKSHOP_TRUSTED_REPOSITORIES` lists the `repository`; with none it keeps every branch and worktree |
 | Doctor | `factory/bin/doctor.cs` | Checks what a repository needs beyond its files (config and its `repository` against `origin`, unfilled seeds, hook, baseline, labels, merge settings, `main`'s rules, CodeQL, secrets); `--fix` makes what it can, only adding, but for a `repository` that doesn't name `origin`, which it corrects |
 | Screenshots | `factory/bin/shoot.cs` | Playwright for .NET; see "Browser" |
 | Checks | `factory/checks.sh` | The repo's checks; the only stack-specific script |
@@ -464,8 +464,9 @@ visual snapshots.
   in a temp folder with the hook's `GIT_DIR` still set changes the repository instead of that folder. It leaves out
   other branches, tags and worktrees, and the config's `branch.*` lines, which other sessions in the same repository
   change while the checks run. `gate.cs --push`
-  runs no hook, this one included: it pushes from a fresh repository of its own with `core.hooksPath=/dev/null`
-  ("Protected paths"). It has just run the main checkout's `checks.sh` on the same commit, and with two jobs
+  runs no hook from a hooks folder, this one included: it pushes from a fresh repository of its own with
+  `core.hooksPath=/dev/null` ("Protected paths"). A hook the person's own git config names by itself
+  (`hook.<name>.command`) still runs there, outside a job's reach. It has just run the main checkout's `checks.sh` on the same commit, and with two jobs
   at once the other job's builder commits during the hook's run, which the hook would take for its checks changing
   the repository.
 
@@ -620,18 +621,29 @@ filled by a fetch of the judged commit from the worktree and removed afterwards,
 `https://github.com/<repository>.git`: the `repository` `factory/config.json` names, and only when the
 person's `WORKSHOP_TRUSTED_REPOSITORIES` lists it, as for the origin check; otherwise nothing is pushed
 (`Gate.OriginUnverified`). The checkout's `origin` is never read. The person's own git config still counts, so
-their credential helper, their SSH command and an `insteadOf` of theirs work, and no hook runs, whoever's config
-names one. The sandbox lets a job's commands write `$TMPDIR` but not that cache folder, so the repository is never
+their credential helper, their SSH command and an `insteadOf` of theirs work. No hook from a hooks folder runs,
+whoever's config names the folder; a hook the person's own config names by itself (`hook.<name>.command`) still
+does, since that repository reads only its own config and the person's, which a job's commands can't write. The
+sandbox lets a job's commands write `$TMPDIR` but not that cache folder, so the repository is never
 made in `$TMPDIR`: with no home to find the cache folder in, or one where the folder can't be made, nothing is
 pushed (`Gate.GitFailed`). The go-ahead's protected patch is read in a repository made there the same way, and so
 is the one `clean.cs` reads and deletes remote branches from. Cleanup never uses the checkout's `origin` either: it
 lists the branches at that same address (`git ls-remote`), fetches a merged pull request's head by its id to ask
 whether a branch is behind it, and deletes a branch with a push that names the commit it was listed at
 (`--force-with-lease`), so one that moved meanwhile stays. It asks GitHub for the pull requests of that repository
-by name. With no trusted repository it prints one `SKIPPED origin:` line, reads and deletes no remote branch, and
-still cleans the local branches and worktrees; its `git branch -D`, `git worktree remove` and `git worktree prune`
-run with no hook. The baseline's `git worktree add` runs in the checkout too, so it goes through `WorktreeGit`: no
-filter and no hook that config names runs, and a blob the checkout lacks is never fetched. The Gate's checks still run
+by name, through the `gh` runner `job.cs` gives its issue and pull request calls too (`CleanCli.Gh`): for a trusted
+repository it fills `{owner}` and `{repo}` in a call's endpoint itself and tells `gh pr ready` the repository with
+`--repo`, so `gh` reads nothing from the checkout's `origin`. With no trusted repository `clean.cs` prints one
+`SKIPPED origin:` line and a `KEPT local` line for each local branch, asks for no pull request and deletes nothing,
+since only the repository the checkout's `origin` names could say what merged. Its `git branch -D`, `git worktree
+remove` and `git worktree prune` run in the checkout with no hook, from a hooks folder or named by the config itself.
+The baseline counts in a folder made in the same cache folder (`gate.cs` passes it; without one the count is refused
+with `Gate.GitFailed`, never falling back to `$TMPDIR`) and removed as the repositories are. Its `git worktree add`
+runs in the checkout too, so it goes through `WorktreeGit`: no filter and no hook that config names runs, a blob the
+checkout lacks is never fetched, and a checkout whose own config holds a conditional include (`includeIf`) gets no
+worktree at all, since what it brings in only for the new worktree no lookup in the checkout lists. The baseline's
+forced `git worktree remove` and its `git worktree prune` run the same way, with every hook off. The Gate's checks
+still run
 the branch's code
 and tests, as for any job, which is why a person reads a protected change before the push and not after, where a
 person reads it at all. That the

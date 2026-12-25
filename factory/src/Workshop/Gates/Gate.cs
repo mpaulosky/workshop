@@ -58,7 +58,9 @@ namespace Workshop.Gates;
 ///   Runs a script by its path, as the baseline runs <c>origin/main</c>'s own <c>checks.sh</c>; bash when left out.
 /// </param>
 /// <param name="scratchFolder">
-///   Where the baseline makes its temporary folder; the system's temporary folder (<c>TMPDIR</c>) when left out.
+///   Where the baseline makes its folder: the person's cache folder (<see cref="GateFolder.Cache" />), or a test's
+///   own. Left out or blank, every baseline count is refused with <c>Gate.GitFailed</c>: the system's temporary
+///   folder, which sandboxed commands can write, is never a fallback.
 /// </param>
 /// <param name="trustedBuildFiles">
 ///   The build files above the repository a person keeps on purpose (<see cref="TrustedBuildFiles" />), which a job's
@@ -412,15 +414,17 @@ public sealed partial class Gate(
 
 	/// <summary>
 	///   Counts the tests <c>checks.sh</c> runs on <c>origin/main</c> and records the count for the test-count rule of
-	///   later jobs. It counts in a worktree of <c>origin/main</c> in a new temporary folder outside the repository, with
-	///   that worktree's own <c>checks.sh</c>, so nothing in the main checkout, its branch, its untracked or ignored
-	///   files, nor another count running, changes it. A refused count keeps the earlier one.
+	///   later jobs. It counts in a worktree of <c>origin/main</c> in a new folder in the scratch folder, outside the
+	///   repository, with that worktree's own <c>checks.sh</c>, so nothing in the main checkout, its branch, its
+	///   untracked or ignored files, nor another count running, changes it. A refused count keeps the earlier one.
 	/// </summary>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
 	///   The count, or <c>Gate.OriginMismatch</c> or <c>Gate.OriginUnverified</c> as for a job, <c>Gate.ChecksFailed</c>,
-	///   <c>Gate.GitFailed</c>, or <c>Gate.BuildFileAbove</c> when a folder above
-	///   the temporary one holds a <c>nuget.config</c>, or can't be read, before the checks or after them.
+	///   <c>Gate.GitFailed</c> when the folder can't be made, as for a <c>Gate</c> built without a scratch folder, or
+	///   the worktree can't be added, as in a checkout whose config holds a conditional include, or
+	///   <c>Gate.BuildFileAbove</c> when a folder above that one holds a <c>nuget.config</c>, or can't be read, before
+	///   the checks or after them.
 	/// </returns>
 	public async Task<Outcome<TestBaseline>> BaselineAsync(CancellationToken cancellationToken)
 	{
@@ -630,8 +634,15 @@ public sealed partial class Gate(
 		string head = main.Commit;
 		// A folder of its own outside the repository, which only this user can open: no file in the main checkout,
 		// ignored ones included, sits above it for the build to pick up, and two counts never share one. The stubs
-		// beside the worktree end the build's search upward there, so nothing in a shared temporary folder reaches it.
-		string folder = CreateScratchFolder();
+		// beside the worktree end the build's search upward there. It's made in the scratch folder and nowhere else:
+		// sandboxed commands can write the system's temporary folder, so a count without one is refused.
+		Outcome<string> made = GateFolder.Create(scratchFolder ?? string.Empty, "workshop-main-tests-");
+		if (made.Value is not string folder)
+		{
+			return Outcome<TestBaseline>.Fail(
+				"Gate.GitFailed", $"The temporary folder for the baseline couldn't be made: {made.Message}");
+		}
+
 		string worktree = Path.Combine(folder, "main");
 		try
 		{
@@ -734,25 +745,7 @@ public sealed partial class Gate(
 		return Outcome<TestBaseline>.Fail(
 			"Gate.BuildFileAbove",
 			$"NuGet would read these above the baseline's folder, and could restore other packages: "
-				+ $"{string.Join(", ", found)}. Remove each, or set TMPDIR to a folder only you can write to, then count "
-				+ "again.");
-	}
-
-	// A new folder only this user can open, in the system's temporary folder (TMPDIR) or the one the tests give.
-	private string CreateScratchFolder()
-	{
-		string folder = Path.Combine(
-			scratchFolder ?? Path.GetTempPath(), "workshop-main-tests-" + Guid.NewGuid().ToString("N"));
-		if (OperatingSystem.IsWindows())
-		{
-			Directory.CreateDirectory(folder);
-		}
-		else
-		{
-			Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-		}
-
-		return folder;
+				+ $"{string.Join(", ", found)}. Remove each, then count again.");
 	}
 
 	// The files MSBuild, the SDK, dotnet tool restore and pnpm look for on the way up from a project, each stopping at
@@ -1018,27 +1011,20 @@ public sealed partial class Gate(
 
 	// Removes the worktree, even a locked one, then its folder with the stubs and what git left, and git's record of
 	// it. It never stops partway, as it runs after a stopped count too, and what it can't delete stays in the
-	// temporary folder.
+	// scratch folder.
 	private async Task RemoveWorktreeAsync(string root, string folder, string worktree)
 	{
-		// The checks ran main's own tests in that worktree, which can write the checkout's git config: the remove runs
-		// no program it names. Forced, it starts no status, so it needs no filter turned off.
+		// The checks ran main's own tests in that worktree, which can write the checkout's git config: the remove and
+		// the prune run no program it names and no hook, one the config names by itself included. Forced, the remove
+		// starts no status, so it needs no filter turned off. When the hooks can't be turned off neither runs, and
+		// git's record of the worktree waits for a later prune.
 		await WorktreeGit
-			.ReadAsync(git, root, ["worktree", "remove", "--force", "--force", worktree], CancellationToken.None)
+			.ChangeAsync(git, root, ["worktree", "remove", "--force", "--force", worktree], CancellationToken.None)
 			.ConfigureAwait(false);
-		try
-		{
-			if (Directory.Exists(folder))
-			{
-				Directory.Delete(folder, recursive: true);
-			}
-		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-		{
-			// Left for the system to clear with the rest of its temporary files.
-		}
 
-		await GitAsync(root, ["worktree", "prune"], CancellationToken.None).ConfigureAwait(false);
+		// The one removal the Gate's repositories share: it enters no link and, off Windows, changes no file's mode.
+		GateFolder.Remove(folder);
+		await WorktreeGit.ChangeAsync(git, root, ["worktree", "prune"], CancellationToken.None).ConfigureAwait(false);
 	}
 
 	// Whether a go-ahead still holds for these protected changes: one a person gave on them, whose patch id the head's

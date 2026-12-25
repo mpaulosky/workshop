@@ -145,9 +145,11 @@ public static class GateFolder
 	/// <summary>
 	///   What every command on a repository of the scripts' own starts with. The repository is named outright, so git
 	///   never looks for one around the folder or around where the script runs, and reads only its config and the
-	///   person's own. Its hooks folder is nothing, whatever the person's config names: <c>--no-verify</c> would skip
-	///   only <c>pre-push</c>, and a fetch and a push run the <c>reference-transaction</c> hook too. The command runs in
-	///   the folder, not in the checkout.
+	///   person's own. Its hooks folder is nothing, whatever the person's config names, so no hook from a hooks folder
+	///   runs: <c>--no-verify</c> would skip only <c>pre-push</c>, and a fetch and a push run the
+	///   <c>reference-transaction</c> hook too. A hook the person's own config names by itself
+	///   (<c>hook.&lt;name&gt;.command</c>) still runs, since the options turn off only the folder: that config is the
+	///   person's, which a job's commands can't write. The command runs in the folder, not in the checkout.
 	/// </summary>
 	/// <param name="folder">The repository's folder.</param>
 	/// <returns>The options, before the command.</returns>

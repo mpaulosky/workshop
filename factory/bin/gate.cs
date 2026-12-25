@@ -61,6 +61,8 @@ Gate gate = new(
 	// The checked repository and the push's are made in the person's cache folder, which sandboxed commands can't
 	// write, never in the system's temporary folder.
 	new GitProtectedPatch(git, GateFolder.Cache()),
+	// The baseline counts in that cache folder too: without it every count is refused.
+	scratchFolder: GateFolder.Cache(),
 	trustedBuildFiles: TrustedBuildFiles.Parse(Environment.GetEnvironmentVariable(TrustedBuildFiles.Variable)),
 	// The push goes to the configured repository only when the person's environment vouches for it, as the origin
 	// check does: sandboxed commands can write the config, and the checkout's origin, but not that variable.

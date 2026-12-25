@@ -59,6 +59,10 @@ internal static class WorktreeGit
 	// git runs whatever core.hooksPath says, and the section they are in. Setting hook.<name>.enabled to false turns
 	// one off.
 	private const string HookSettings = @"^hook\.";
+
+	// The pattern that lists every conditional include, whatever its condition: git lower-cases a section's name and
+	// leaves the condition as written.
+	private const string IncludeSettings = @"^includeif\.";
 	private const string HookSection = "hook.";
 
 	// No hooks folder: no hook file runs, whoever's config names a folder of them.
@@ -214,7 +218,9 @@ internal static class WorktreeGit
 	///   checkout's config names: every filter is off, <c>smudge</c> included, so each file is written as it's stored;
 	///   no hook runs, from a hooks folder or named by the config itself; and a blob the checkout lacks isn't fetched
 	///   from a promisor remote, so the add fails. A lookup that fails, or a filter's or a hook's name that isn't
-	///   UTF-8, is the answer, and then nothing was added.
+	///   UTF-8, is the answer, and then nothing was added. Neither is anything added to a checkout whose own config
+	///   holds a conditional include: what it brings in for the new worktree's git dir, no lookup in the checkout
+	///   lists, so it couldn't be turned off.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="checkout">The main checkout.</param>
@@ -225,6 +231,11 @@ internal static class WorktreeGit
 	public static async Task<CommandResult> AddAsync(
 		ICommandRunner git, string checkout, string worktree, string commit, CancellationToken cancellationToken)
 	{
+		if (await ConditionalIncludeAsync(git, checkout, cancellationToken).ConfigureAwait(false) is { } refused)
+		{
+			return refused;
+		}
+
 		(CommandResult? unread, Dictionary<string, string> off) =
 			await FiltersOffAsync(git, checkout, cancellationToken).ConfigureAwait(false);
 		unread ??= await HooksOffAsync(git, checkout, off, cancellationToken).ConfigureAwait(false);
@@ -255,8 +266,8 @@ internal static class WorktreeGit
 	/// <summary>
 	///   Removes a worktree as <c>git worktree remove</c> does without <c>--force</c>, which has git check it for
 	///   changes first: that check runs with every filter off too, as listed in the worktree itself, and the removal
-	///   with no hook. A lookup that fails, or a filter's or a hook's name that isn't UTF-8, is the answer, and then
-	///   nothing was removed.
+	///   with no hook, whether the checkout's config names it or the worktree's own. A lookup that fails, or a
+	///   filter's or a hook's name that isn't UTF-8, is the answer, and then nothing was removed.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="checkout">The main checkout.</param>
@@ -269,6 +280,9 @@ internal static class WorktreeGit
 		(CommandResult? unread, Dictionary<string, string> off) =
 			await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
 		unread ??= await HooksOffAsync(git, checkout, off, cancellationToken).ConfigureAwait(false);
+
+		// The worktree's own config.worktree can name hooks the checkout's lookup doesn't list.
+		unread ??= await HooksOffAsync(git, worktree, off, cancellationToken).ConfigureAwait(false);
 		return unread ?? await git
 			.RunAsync(In(checkout, [.. s_noHooks, "worktree", "remove", worktree]), off, cancellationToken)
 			.ConfigureAwait(false);
@@ -322,6 +336,37 @@ internal static class WorktreeGit
 			variables,
 			filters.SelectMany(filter => s_filterOff.Select(off => ($"{FilterSection}{filter}.{off.Setting}", off.Value))));
 		return (null, variables);
+	}
+
+	// The refusal for a checkout whose own config holds a conditional include, the lookup that failed, or null. The
+	// lookup lists each with the scope of the file it's in, following the includes: "local" and "worktree" are the
+	// checkout's own files, and whatever those include, which a job's commands can write; the person's own and the
+	// system's aren't. git exits 1 when no config holds one.
+	private static async Task<CommandResult?> ConditionalIncludeAsync(
+		ICommandRunner git, string checkout, CancellationToken cancellationToken)
+	{
+		CommandResult listed = await ReadAsync(
+				git, checkout, ["config", "-z", "--show-scope", "--name-only", "--get-regexp", IncludeSettings],
+				cancellationToken)
+			.ConfigureAwait(false);
+		if (listed.ExitCode == 1)
+		{
+			return null;
+		}
+
+		if (listed.ExitCode != 0)
+		{
+			return listed;
+		}
+
+		// Each is its scope, a NUL, its name and a NUL.
+		string[] parts = listed.Output.Split('\0');
+		bool own = parts.Where((_, place) => place % 2 == 0).Any(scope => scope is "local" or "worktree");
+		return own
+			? Refusal(
+				$"{checkout}'s git config holds a conditional include, which can name a program only the new worktree's "
+				+ "git would run, so nothing was added. Remove the include, then try again.")
+			: null;
 	}
 
 	// Adds to the variables what turns off every hook the folder's config names by itself, which core.hooksPath

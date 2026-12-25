@@ -5,6 +5,7 @@
 // makes every decision and JobCli parses and prints, where the tests cover them; this file only finds the repository
 // and wires them up.
 using Workshop;
+using Workshop.Cleanup;
 using Workshop.Config;
 using Workshop.Costs;
 using Workshop.Gates;
@@ -32,8 +33,14 @@ if (config.Value is not WorkshopConfig settings)
 
 JobFolders folders = new(root.FullName);
 ProcessCommandRunner gh = new("gh");
-GhIssueTracker issues = new(gh);
-GhPullRequests pulls = new(gh);
+
+// gh fills {owner}/{repo} from the checkout's origin, which sandboxed commands can change: for a repository the
+// person's environment vouches for, both adapters name it themselves, as clean.cs does.
+ICommandRunner github = CleanCli.Gh(
+	gh, settings.Repository,
+	TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)));
+GhIssueTracker issues = new(github);
+GhPullRequests pulls = new(github);
 
 // A merge writes the job's cost.json as cost.cs does, from Claude Code's sessions.
 string claudeFolder = CostCli.ClaudeFolder(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"));

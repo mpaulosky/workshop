@@ -20,7 +20,8 @@ namespace Workshop.Gates;
 ///   <c>https://github.com/&lt;repository&gt;.git</c>: the repository
 ///   <c>factory/config.json</c> names, and only when the person's <c>WORKSHOP_TRUSTED_REPOSITORIES</c> lists it
 ///   (<see cref="TrustedRepositories" />). The checkout's <c>origin</c> is never read. The person's own git config
-///   still counts, so their credential helper and their SSH command work; no hook runs, whoever's config names one.
+///   still counts, so their credential helper and their SSH command work. No hook from a hooks folder runs; one the
+///   person's own config names by itself (<c>hook.&lt;name&gt;.command</c>) still does, outside a job's reach.
 /// </summary>
 /// <param name="git">Runs <c>git</c>.</param>
 /// <param name="repository">The repository <c>factory/config.json</c> names, as <c>owner/name</c>, or none.</param>
