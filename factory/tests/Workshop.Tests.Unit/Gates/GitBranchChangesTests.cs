@@ -44,12 +44,13 @@ public sealed class GitBranchChangesTests
 		Git(
 			[.. AsStored, "config", "-z", "--name-only", "--get-regexp", WorktreeGitTests.FilterNames],
 			new CommandResult(1, string.Empty, string.Empty));
-		Git([.. AsStored, "ls-files", "--stage", "-z"], new CommandResult(0, string.Empty, string.Empty));
-		Git([.. AsStored, .. StatusCommand], new CommandResult(0, string.Empty, string.Empty), noExcludesFile: true);
-		Git([.. AsStored, "ls-files", "-v", "-z"], new CommandResult(0, string.Empty, string.Empty));
+		Git([.. AsStored, "config", "--get-all", "core.worktree"], new CommandResult(1, string.Empty, string.Empty));
+		Git([.. AsStored, "ls-files", "--stage", "-z"], new CommandResult(0, string.Empty, string.Empty), shared: true);
+		Git([.. AsStored, .. StatusCommand], new CommandResult(0, string.Empty, string.Empty), shared: true);
+		Git([.. AsStored, "ls-files", "-v", "-z"], new CommandResult(0, string.Empty, string.Empty), shared: true);
 		Git(
 			[.. AsStored, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
-			new CommandResult(0, string.Empty, string.Empty), noExcludesFile: true);
+			new CommandResult(0, string.Empty, string.Empty), shared: true);
 		Git([.. AsStored, "rev-parse", "HEAD"], new CommandResult(0, Head + "\n", string.Empty));
 		Git(
 			[.. AsStored, "rev-parse", "--git-path", "info/grafts"],
@@ -144,7 +145,7 @@ public sealed class GitBranchChangesTests
 		// Arrange
 		Git(
 			[.. AsStored, .. StatusCommand],
-			new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty), noExcludesFile: true);
+			new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty), shared: true);
 
 		// Act
 		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
@@ -548,6 +549,7 @@ public sealed class GitBranchChangesTests
 		// Assert
 		calls.Should().Equal(
 			("config", "/dev/null"),
+			("config", "/dev/null"),
 			("ls-files", "/dev/null"),
 			("status", "/dev/null"),
 			("ls-files", "/dev/null"),
@@ -748,12 +750,29 @@ public sealed class GitBranchChangesTests
 		const string Diff = "--no-ext-diff|--no-textconv";
 		const string Files = "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv";
 
-		// What a command that reads ignore rules runs with: no ignore file of the person's, beside the two of every
-		// read. The setting's place is 0 unless this process inherited settings of its own, as in a sandbox.
+		// What a command that reads the index or the worktree runs with: the seven shared overrides, beside the two of
+		// every read. The first one's place is 0 unless this process inherited settings of its own, as in a sandbox.
 		_ = int.TryParse(Environment.GetEnvironmentVariable("GIT_CONFIG_COUNT"), out int place);
-		string noExcludesFile =
-			$"GIT_CONFIG_COUNT={place + 1}|GIT_CONFIG_KEY_{place}=core.excludesFile|GIT_CONFIG_VALUE_{place}=|"
-			+ "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1";
+		bool windows = OperatingSystem.IsWindows();
+		(string Key, string Value)[] overrides =
+		[
+			("core.excludesFile", string.Empty),
+			("core.fileMode", windows ? "false" : "true"),
+			("core.trustctime", "true"),
+			("core.checkStat", "default"),
+			("core.untrackedCache", "false"),
+			("core.ignoreCase", windows || OperatingSystem.IsMacOS() ? "true" : "false"),
+			("core.symlinks", windows ? "false" : "true"),
+		];
+		string shared = string.Join('|', overrides
+			.SelectMany((setting, at) => new[]
+			{
+				$"GIT_CONFIG_KEY_{place + at}={setting.Key}", $"GIT_CONFIG_VALUE_{place + at}={setting.Value}",
+			})
+			.Append($"GIT_CONFIG_COUNT={place + overrides.Length}")
+			.Append("GIT_GRAFT_FILE=/dev/null")
+			.Append("GIT_NO_LAZY_FETCH=1")
+			.Order(StringComparer.Ordinal));
 		List<(string Line, string? Variables)> calls = [];
 		RecordEveryCall((args, environment) => calls.Add((
 			string.Join('|', args),
@@ -767,10 +786,11 @@ public sealed class GitBranchChangesTests
 		// Assert
 		calls.Should().Equal(
 			(Read + WorktreeGitTests.FiltersLookup, WorktreeGitTests.Variables),
-			(Read + WorktreeGitTests.SubmodulesLookup, WorktreeGitTests.Variables),
-			(Read + WorktreeGitTests.Status, noExcludesFile),
-			(Read + "ls-files|-v|-z", "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1"),
-			(Read + "ls-files|--others|--ignored|--exclude-standard|-z", noExcludesFile),
+			(Read + "config|--get-all|core.worktree", "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1"),
+			(Read + WorktreeGitTests.SubmodulesLookup, shared),
+			(Read + WorktreeGitTests.Status, shared),
+			(Read + "ls-files|-v|-z", shared),
+			(Read + "ls-files|--others|--ignored|--exclude-standard|-z", shared),
 			(Read + "rev-parse|HEAD", WorktreeGitTests.Variables),
 			(Read + "rev-parse|--path-format=absolute|--git-path|info/grafts", null),
 			(Read + "rev-parse|--git-path|info/grafts", null),
@@ -987,9 +1007,9 @@ public sealed class GitBranchChangesTests
 
 	// Answers exactly this git command run in the worktree: a read only when it runs with GIT_GRAFT_FILE=/dev/null,
 	// GIT_NO_LAZY_FETCH=1 and nothing else, and a lookup of the grafts file only when it runs with no variables. A
-	// command of the status that reads ignore rules runs with one setting more, and only that: no ignore file of the
-	// person's.
-	private void Git(string[] args, CommandResult result, bool noExcludesFile = false)
+	// command of the status that reads the index or the worktree runs with the seven shared overrides more, and only
+	// those.
+	private void Git(string[] args, CommandResult result, bool shared = false)
 	{
 		string[] expected = ["-C", Worktree, .. args];
 		if (!args.Contains("--git-path"))
@@ -997,12 +1017,12 @@ public sealed class GitBranchChangesTests
 			_git.RunAsync(
 					Arg.Is<IReadOnlyList<string>>(actual => actual.SequenceEqual(expected)),
 					Arg.Is<IReadOnlyDictionary<string, string>>(environment =>
-						environment.Count == (noExcludesFile ? 5 : 2)
+						environment.Count == (shared ? 17 : 2)
 						&& environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"
 						&& environment.GetValueOrDefault("GIT_NO_LAZY_FETCH") == "1"
-						&& (!noExcludesFile || string.Join(
+						&& (!shared || string.Join(
 							'|', environment.OrderBy(variable => variable.Key, StringComparer.Ordinal)
-								.Select(variable => $"{variable.Key}={variable.Value}")) == WorktreeGitTests.NoExcludesFile)),
+								.Select(variable => $"{variable.Key}={variable.Value}")) == WorktreeGitTests.SharedVariables)),
 					Arg.Any<CancellationToken>())
 				.Returns(result);
 			return;
