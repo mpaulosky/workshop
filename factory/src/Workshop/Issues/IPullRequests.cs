@@ -65,8 +65,8 @@ public interface IPullRequests
 	/// <summary>
 	///   Lists the check runs on a commit, read to the last page, as are the workflow runs that tell them apart. Once
 	///   the check runs are read, GitHub is asked once for the commit's own number of check suites, the
-	///   <c>total_count</c> of <c>commits/&lt;sha&gt;/check-suites</c>: the suites of the runs read can't give it, since a
-	///   suite without a run shows in none of them.
+	///   <c>total_count</c> of <c>commits/&lt;sha&gt;/check-suites</c>: the suites of the runs read can't give it, since
+	///   a suite without a run shows in none of them.
 	/// </summary>
 	/// <param name="sha">The commit.</param>
 	/// <param name="cancellationToken">Cancels the calls.</param>
