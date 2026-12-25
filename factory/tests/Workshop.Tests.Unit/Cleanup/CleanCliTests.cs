@@ -182,6 +182,8 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	[InlineData("skip-worktree")]
 	[InlineData("an untracked .gitignore that names itself and the file")]
 	[InlineData("info/exclude", true)]
+	[InlineData("the worktree's own .git deleted")]
+	[InlineData("the worktree's own .git deleted", true)]
 	public async Task RunAsync_UncommittedWorkAGitSettingHides_KeepsTheWorktree(string hidden, bool dryRun = false)
 	{
 		// Arrange
@@ -208,6 +210,11 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 				file = Path.Combine(worktree, "work.txt");
 				await GitIn(worktree, "update-index", "--" + hidden, "work.txt");
 				break;
+			case "the worktree's own .git deleted":
+				// git then answers for the checkout around the worktree, which ignores .worktrees/.
+				file = Path.Combine(worktree, "work.txt");
+				File.Delete(Path.Combine(worktree, ".git"));
+				break;
 			default:
 				file = Path.Combine(worktree, "sub", "notes.txt");
 				await WorktreeGitTests.WriteAsync(worktree, "sub/.gitignore", ".gitignore\nnotes.txt\n");
@@ -232,6 +239,13 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		git.Calls.Should().NotBeEmpty().And.NotContain(call =>
 			call.Line.Contains("|worktree|remove|", StringComparison.Ordinal)
 			|| call.Line.Contains("|branch|-D|", StringComparison.Ordinal));
+		if (hidden == "the worktree's own .git deleted")
+		{
+			// git asked there would answer for the checkout around it, so the worktree is kept without asking it.
+			git.Calls.Should().NotContain(
+				call => call.Line.StartsWith($"-C|{worktree}|", StringComparison.Ordinal),
+				"the checkout's own git answers in a folder with no .git");
+		}
 	}
 
 	// A process a job's commands left running can hide work after clean.cs asked the status. The removal asks it
