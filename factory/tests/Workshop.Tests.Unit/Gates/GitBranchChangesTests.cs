@@ -748,9 +748,11 @@ public sealed class GitBranchChangesTests
 		const string Diff = "--no-ext-diff|--no-textconv";
 		const string Files = "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv";
 
-		// What a command that reads ignore rules runs with: no ignore file of the person's, beside the two of every read.
-		const string NoExcludesFile =
-			"GIT_CONFIG_COUNT=1|GIT_CONFIG_KEY_0=core.excludesFile|GIT_CONFIG_VALUE_0=|"
+		// What a command that reads ignore rules runs with: no ignore file of the person's, beside the two of every
+		// read. The setting's place is 0 unless this process inherited settings of its own, as in a sandbox.
+		_ = int.TryParse(Environment.GetEnvironmentVariable("GIT_CONFIG_COUNT"), out int place);
+		string noExcludesFile =
+			$"GIT_CONFIG_COUNT={place + 1}|GIT_CONFIG_KEY_{place}=core.excludesFile|GIT_CONFIG_VALUE_{place}=|"
 			+ "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1";
 		List<(string Line, string? Variables)> calls = [];
 		RecordEveryCall((args, environment) => calls.Add((
@@ -766,9 +768,9 @@ public sealed class GitBranchChangesTests
 		calls.Should().Equal(
 			(Read + WorktreeGitTests.FiltersLookup, WorktreeGitTests.Variables),
 			(Read + WorktreeGitTests.SubmodulesLookup, WorktreeGitTests.Variables),
-			(Read + WorktreeGitTests.Status, NoExcludesFile),
+			(Read + WorktreeGitTests.Status, noExcludesFile),
 			(Read + "ls-files|-v|-z", "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1"),
-			(Read + "ls-files|--others|--ignored|--exclude-standard|-z", NoExcludesFile),
+			(Read + "ls-files|--others|--ignored|--exclude-standard|-z", noExcludesFile),
 			(Read + "rev-parse|HEAD", WorktreeGitTests.Variables),
 			(Read + "rev-parse|--path-format=absolute|--git-path|info/grafts", null),
 			(Read + "rev-parse|--git-path|info/grafts", null),
@@ -998,10 +1000,8 @@ public sealed class GitBranchChangesTests
 						environment.Count == (noExcludesFile ? 5 : 2)
 						&& environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"
 						&& environment.GetValueOrDefault("GIT_NO_LAZY_FETCH") == "1"
-						&& (!noExcludesFile
-							|| (environment.GetValueOrDefault("GIT_CONFIG_COUNT") == "1"
-								&& environment.GetValueOrDefault("GIT_CONFIG_KEY_0") == "core.excludesFile"
-								&& environment.GetValueOrDefault("GIT_CONFIG_VALUE_0") == string.Empty))),
+						&& (!noExcludesFile || string.Join('|', environment.OrderBy(variable => variable.Key, StringComparer.Ordinal)
+							.Select(variable => $"{variable.Key}={variable.Value}")) == WorktreeGitTests.NoExcludesFile)),
 					Arg.Any<CancellationToken>())
 				.Returns(result);
 			return;

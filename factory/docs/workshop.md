@@ -642,6 +642,12 @@ since only the repository the checkout's `origin` names could say what merged. I
 remove` and `git worktree prune` run in the checkout with no hook, from a hooks folder or named by the config itself.
 Every other command it runs there goes through `WorktreeGit` too, on every path: the `git for-each-ref` and `git
 worktree list` each run starts with, and the `merge-base`.
+A job's commands can also hide uncommitted work from `git status`, so the status the Gate and `clean.cs` ask
+(`WorktreeGit.StatusAsync`) reports it too: an untracked file hidden by `status.showUntrackedFiles`, by the person's
+ignore file or by `info/exclude`, a file only an untracked or edited `.gitignore` hides, and every file with an
+assume-unchanged or skip-worktree mark, in a submodule as well. The Gate then calls the worktree not clean, and
+`clean.cs` keeps it (`its worktree has uncommitted changes`). Only a committed, unchanged `.gitignore` still hides a
+file, so that is the way to ignore one in a job's worktree.
 The baseline counts in a folder made in the same cache folder (`gate.cs` passes it; without one the count is refused
 with `Gate.GitFailed`, never falling back to `$TMPDIR`) and removed as the repositories are. Its `git worktree add`
 runs in the checkout too, so it goes through `WorktreeGit`: no filter and no hook that config names runs, a blob the

@@ -330,7 +330,9 @@ public sealed class CleanCli(
 
 			// clean.cs runs outside the sandbox, and a job's commands can write the git config its worktree uses: the
 			// status, and the check git makes before it removes the worktree, run no program that config names, with
-			// every filter and hook off. A status git can't give keeps the worktree.
+			// every filter and hook off. A status git can't give keeps the worktree, and so does work those commands
+			// can hide from git's own status, which this one reports: a file a git setting, info/exclude or an
+			// uncommitted .gitignore hides, and a file with an index mark. Only a committed .gitignore hides a file.
 			CommandResult status = await WorktreeGit.StatusAsync(git, path, cancellationToken).ConfigureAwait(false);
 			if (status.ExitCode != 0 || status.Output.Trim().Length > 0)
 			{

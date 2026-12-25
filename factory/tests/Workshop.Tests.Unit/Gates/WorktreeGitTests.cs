@@ -38,9 +38,17 @@ public sealed class WorktreeGitTests : IDisposable
 	internal const string IgnoredLookup = "ls-files|--others|--ignored|--exclude-standard|-z";
 
 	// The variables of a command that reads ignore rules, where the config names no filter: with the two of every
-	// read, no ignore file of the person's.
-	internal const string NoExcludesFile =
-		"GIT_CONFIG_COUNT=1|GIT_CONFIG_KEY_0=core.excludesFile|GIT_CONFIG_VALUE_0=|" + Variables;
+	// read, no ignore file of the person's. The setting goes after the ones this process inherited, as a sandbox
+	// hands some down, so its place is the inherited count, 0 where there is none.
+	internal static string NoExcludesFile
+	{
+		get
+		{
+			_ = int.TryParse(Environment.GetEnvironmentVariable("GIT_CONFIG_COUNT"), out int place);
+			return $"GIT_CONFIG_COUNT={place + 1}|GIT_CONFIG_KEY_{place}=core.excludesFile|GIT_CONFIG_VALUE_{place}=|"
+				+ Variables;
+		}
+	}
 
 	// The lookups of the hooks the config names by itself and of the includes, plain and conditional, by their
 	// patterns.
