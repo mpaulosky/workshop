@@ -72,12 +72,15 @@ public sealed class GhPullRequestsTests
 	// What a check run says of its source once the workflow runs name its suite.
 	private const string Workflow = "app 15368, workflow .github/workflows/ci.yml on pull_request";
 
-	// The calls for a list's first two pages, written out: page 1 is the call as it always was, and page 2 adds only
-	// its page. The workflow runs are asked for after the check runs whose repeated name makes them needed.
+	// The calls for a list of two pages, written out: page 1 is the call as it always was, and page 2 adds only its
+	// page. A list of more than one page is read twice, so both calls come again in the same order. The workflow runs
+	// are asked for after the check runs whose repeated name makes them needed, and those are one page, read once.
 	private static readonly Dictionary<string, string[]> s_twoPageCalls = new(StringComparer.Ordinal)
 	{
 		["open"] =
 		[
+			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=open|-f|per_page=100",
+			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=open|-f|per_page=100|-f|page=2",
 			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=open|-f|per_page=100",
 			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=open|-f|per_page=100|-f|page=2",
 		],
@@ -87,9 +90,15 @@ public sealed class GhPullRequestsTests
 				+ "|-f|per_page=100",
 			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=closed|-f|base=main|-f|sort=updated|-f|direction=desc"
 				+ "|-f|per_page=100|-f|page=2",
+			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=closed|-f|base=main|-f|sort=updated|-f|direction=desc"
+				+ "|-f|per_page=100",
+			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=closed|-f|base=main|-f|sort=updated|-f|direction=desc"
+				+ "|-f|per_page=100|-f|page=2",
 		],
 		["branch"] =
 		[
+			"api|repos/{owner}/{repo}/pulls?state=all&per_page=100&head={owner}:fix%2F42-a%23b",
+			"api|repos/{owner}/{repo}/pulls?state=all&per_page=100&head={owner}:fix%2F42-a%23b&page=2",
 			"api|repos/{owner}/{repo}/pulls?state=all&per_page=100&head={owner}:fix%2F42-a%23b",
 			"api|repos/{owner}/{repo}/pulls?state=all&per_page=100&head={owner}:fix%2F42-a%23b&page=2",
 		],
@@ -97,10 +106,14 @@ public sealed class GhPullRequestsTests
 		[
 			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100",
 			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100|-f|page=2",
+			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100",
+			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100|-f|page=2",
 		],
 		["workflow runs"] =
 		[
 			"api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100",
+			"api|-X|GET|repos/{owner}/{repo}/actions/runs|-f|head_sha=abc123|-f|per_page=100",
+			"api|-X|GET|repos/{owner}/{repo}/actions/runs|-f|head_sha=abc123|-f|per_page=100|-f|page=2",
 			"api|-X|GET|repos/{owner}/{repo}/actions/runs|-f|head_sha=abc123|-f|per_page=100",
 			"api|-X|GET|repos/{owner}/{repo}/actions/runs|-f|head_sha=abc123|-f|per_page=100|-f|page=2",
 		],
@@ -138,18 +151,21 @@ public sealed class GhPullRequestsTests
 		return data;
 	}
 
-	// Each list with the page that fails and how: gh's own failure, or an answer that isn't JSON.
-	public static TheoryData<string, int, string> FailedPages()
+	// Each list with the read and the page that fails, and how: gh's own failure, or an answer that isn't JSON. A
+	// second read follows a whole first one of two pages.
+	public static TheoryData<string, int, int, string> FailedPages()
 	{
-		TheoryData<string, int, string> data = [];
+		TheoryData<string, int, int, string> data = [];
 		foreach (string list in PagedLists.Select(row => row.Data))
 		{
-			data.Add(list, 2, "HTTP 502");
-			data.Add(list, 2, "<html>");
+			data.Add(list, 1, 2, "HTTP 502");
+			data.Add(list, 1, 2, "<html>");
+			data.Add(list, 2, 2, "HTTP 502");
 		}
 
-		data.Add("open", 3, "HTTP 502");
-		data.Add("open", 51, "HTTP 502");
+		data.Add("open", 1, 3, "HTTP 502");
+		data.Add("open", 1, 51, "HTTP 502");
+		data.Add("open", 2, 1, "HTTP 502");
 		return data;
 	}
 
@@ -164,6 +180,42 @@ public sealed class GhPullRequestsTests
 		{ "a full page", "open", "open pull requests" },
 		{ "one merged a page", "merged", "closed pull requests into main" },
 		{ "a repeat on page 2", "open", "open pull requests" },
+		{ "an item in the second read", "open", "open pull requests" },
+	};
+
+	// How a list keeps changing over its reads, the list, and how the refusal names that list.
+	public static TheoryData<string, string, string> ListsThatKeepChanging => new()
+	{
+		{ "a new item each read", "open", "open pull requests" },
+		{ "a new item each read", "merged", "closed pull requests into main" },
+		{ "a new item each read", "branch", "pull requests from fix/42-a#b" },
+		{ "a new item each read", "check runs", "check runs on abc123" },
+		{ "a new item each read", "workflow runs", "workflow runs on abc123" },
+		{ "two sets in turn", "open", "open pull requests" },
+	};
+
+	// Each list with what its second page holds when an unread item moved onto the first page between two calls.
+	public static TheoryData<string, bool> MovedItems()
+	{
+		TheoryData<string, bool> data = [];
+		foreach (string list in PagedLists.Select(row => row.Data))
+		{
+			data.Add(list, true);
+			data.Add(list, false);
+		}
+
+		return data;
+	}
+
+	// The check runs or the workflow runs, and the answer that lacks their list.
+	public static TheoryData<string, string> AnswersWithoutTheirList => new()
+	{
+		{ "check runs", "{} first" },
+		{ "check runs", "null first" },
+		{ "check runs", "{} second" },
+		{ "workflow runs", "{} first" },
+		{ "workflow runs", "null first" },
+		{ "workflow runs", "{} second" },
 	};
 
 	[Theory]
@@ -202,7 +254,7 @@ public sealed class GhPullRequestsTests
 		// Assert
 		listed.ErrorCode.Should().BeNull(listed.Message);
 		listed.Items.Should().Equal(Expected(list, Enumerable.Range(1, count)));
-		_paged.Calls.Should().Equal(CallsFor(list, count == 100 ? 2 : 1));
+		_paged.Calls.Should().Equal(count == 100 ? Reads(list, 2, 2) : Reads(list, 1));
 	}
 
 	[Theory]
@@ -234,22 +286,34 @@ public sealed class GhPullRequestsTests
 		// Assert
 		listed.ErrorCode.Should().BeNull(listed.Message);
 		listed.Items.Should().Equal(Expected(list, expected));
-		_paged.Calls.Should().Equal(CallsFor(list, list == "merged" ? 2 : 3));
+		_paged.Calls.Should().Equal(list == "merged" ? Reads(list, 2, 2) : Reads(list, 3, 3));
 	}
 
 	[Theory]
 	[MemberData(nameof(FailedPages))]
-	public async Task Lists_LaterPageFails_FailWithThatPagesError(string list, int failedPage, string failure)
+	public async Task Lists_LaterPageFails_FailWithThatPagesError(string list, int read, int failedPage, string failure)
 	{
-		// Arrange: the page after the failed one would answer, if the list went on
+		// Arrange
 		Watch(list, 1, 2);
-		FullPages(list, 1, failedPage - 1);
-		_paged.Answer(
-			PageArgs(list, failedPage),
-			failure == "<html>"
-				? new CommandResult(0, "<html>", string.Empty)
-				: new CommandResult(1, string.Empty, failure + "\n"));
-		Page(list, failedPage + 1, [(failedPage * 100) + 1]);
+		CommandResult failed = failure == "<html>"
+			? new CommandResult(0, "<html>", string.Empty)
+			: new CommandResult(1, string.Empty, failure + "\n");
+		if (read == 1)
+		{
+			// The page after the failed one would answer, if the list went on.
+			FullPages(list, 1, failedPage - 1);
+			_paged.Answer(PageArgs(list, failedPage), failed);
+			Page(list, failedPage + 1, [(failedPage * 100) + 1]);
+		}
+		else
+		{
+			// A whole first read of two pages. The page that fails in the second read would answer once more, if the
+			// list were read a third time.
+			Page(list, 1, Enumerable.Range(1, 100));
+			Page(list, 2, [101]);
+			_paged.Then(PageArgs(list, failedPage), failed);
+			ThenPage(list, failedPage, failedPage == 1 ? Enumerable.Range(1, 100) : [101]);
+		}
 
 		// Act
 		Listed listed = await ReadAsync(list);
@@ -265,8 +329,7 @@ public sealed class GhPullRequestsTests
 		}
 
 		listed.Items.Should().BeNull("a list with a failed page has no value");
-		_paged.Calls.Should().Equal(CallsFor(list, failedPage));
-		_paged.Calls.Should().NotContain(Line(list, failedPage + 1));
+		_paged.Calls.Should().Equal(read == 1 ? Reads(list, failedPage) : Reads(list, 2, failedPage));
 	}
 
 	[Theory]
@@ -274,21 +337,63 @@ public sealed class GhPullRequestsTests
 	public async Task Lists_ItemOnBothPages_ReturnItOnce(string list)
 	{
 		// Arrange: the pull requests of a case share their branch and the check runs their suite, so only the number
-		// or the id tells two of them apart
+		// or the id tells two of them apart. The second page's copy of #50 differs from the first page's, as one
+		// GitHub changed between the two calls does.
 		Watch(list, 1, 50, 101);
 		Page(list, 1, Enumerable.Range(1, 100));
-		Page(list, 2, [50, 101]);
+		string[] copies = list switch
+		{
+			"open" => ["""{ "number": 50, "draft": true, "head": { "ref": "fix/7-a", "sha": "changed" } }"""],
+			"merged" =>
+			[
+				"""
+				{ "number": 50, "draft": false, "merged_at": "2026-12-08T09:30:00Z",
+				  "head": { "ref": "fix/7-a", "sha": "changed" } }
+				""",
+			],
+			"branch" =>
+			[
+				"""
+				{ "number": 50, "state": "open", "merged_at": null, "head": { "ref": "fix/42-a#b", "sha": "changed" } }
+				""",
+			],
+
+			// #50 keeps its name and finished failed since the first page; #60 has another name, which no run has.
+			"check runs" => [CheckRunJson(50, "Check 50", 500, "failure"), CheckRunJson(60, "Renamed", 500)],
+
+			// The run of suite 50 is the same, and the one of suite 60, which no check run is in, has another event.
+			_ =>
+			[
+				Item(list, 50),
+				"""{ "path": ".github/workflows/ci.yml", "check_suite_id": 60, "event": "workflow_dispatch" }""",
+			],
+		};
+		if (list == "check runs")
+		{
+			PageOf(list, 1, Enumerable.Range(1, 100).Select(
+				id => id == 50 ? CheckRunJson(50, "Check 50", 500, conclusion: null) : Item(list, id)));
+		}
+
+		PageOf(list, 2, [.. copies, Item(list, 101)]);
+		int[] repeated = list == "check runs" ? [50, 60] : [50];
 
 		// Act
 		Listed listed = await ReadAsync(list);
 
-		// Assert
+		// Assert: which copy of a repeated item is kept is left open
 		listed.ErrorCode.Should().BeNull(listed.Message);
 		listed.Items.Should().Equal(Expected(list, Enumerable.Range(1, 101)));
+		if (list != "workflow runs")
+		{
+			foreach (int id in Enumerable.Range(1, 101).Except(repeated))
+			{
+				listed.Whole![id - 1].Should().Be(Whole(list, id));
+			}
+		}
 
 		// For the check runs these are the two pages alone: the repeated run is no repeated name, so no workflow
 		// runs are asked for.
-		_paged.Calls.Should().Equal(CallsFor(list, 2));
+		_paged.Calls.Should().Equal(Reads(list, 2, 2));
 	}
 
 	// A failed run and a passed one that GitHub gave no id aren't known to be the same run: dropping one as a repeat
@@ -343,7 +448,7 @@ public sealed class GhPullRequestsTests
 		outcome.Value[100].Should().Be(new CheckRun(
 			"Checks", "completed", "success", 101, "app 15368, workflow .github/workflows/other.yml on workflow_dispatch",
 			602));
-		_paged.Calls.Should().Equal([.. CallsFor("check runs", 2), Line("workflow runs", 1)]);
+		_paged.Calls.Should().Equal([.. Reads("check runs", 2, 2), Line("workflow runs", 1)]);
 	}
 
 	[Theory]
@@ -362,7 +467,7 @@ public sealed class GhPullRequestsTests
 		// Assert
 		listed.ErrorCode.Should().BeNull(listed.Message);
 		listed.Items.Should().Equal(Expected(list, Enumerable.Range(1, 5000)));
-		_paged.Calls.Should().Equal(CallsFor(list, 51));
+		_paged.Calls.Should().Equal(Reads(list, 51, 51));
 	}
 
 	[Theory]
@@ -393,6 +498,11 @@ public sealed class GhPullRequestsTests
 				// Page 2 repeats #1, so with page 51's item the list holds only 5000 different ones.
 				Page(list, 2, [1, .. Enumerable.Range(102, 99)]);
 				break;
+			case "an item in the second read":
+				// The first read ends within the limit, and the second finds an item past it.
+				Page(list, 51, []);
+				ThenPage(list, 51, [5001]);
+				break;
 			default:
 				break;
 		}
@@ -407,7 +517,250 @@ public sealed class GhPullRequestsTests
 			Message = $"GitHub lists more than 50 pages of {named}, so the list can't be read whole.",
 		});
 		listed.Items.Should().BeNull("a list that can't be read whole has no value");
-		_paged.Calls.Should().Equal(CallsFor(list, 51));
+		_paged.Calls.Should().Equal(
+			pageFiftyOne == "an item in the second read" ? Reads(list, 51, 51) : Reads(list, 51));
+	}
+
+	[Theory]
+	[MemberData(nameof(MovedItems))]
+	public async Task Lists_UnreadItemMovesOntoAReadPage_ReturnIt(string list, bool itemOnPageTwo)
+	{
+		// Arrange: #1 left between the first read's two calls, so #101 moved onto page 1 after it was read, and no
+		// page of that read holds it. Every later read gives the list as it is since.
+		int[] pageTwo = itemOnPageTwo ? [102] : [];
+		Watch(list, 1, 101);
+		Page(list, 1, Enumerable.Range(1, 100));
+		ThenPage(list, 1, Enumerable.Range(2, 100));
+		Page(list, 2, pageTwo);
+
+		// Act
+		Listed listed = await ReadAsync(list);
+
+		// Assert: only the third read agrees with the one before it
+		listed.ErrorCode.Should().BeNull(listed.Message);
+		listed.Items.Should().Equal(Expected(list, [.. Enumerable.Range(2, 100), .. pageTwo]));
+		_paged.Calls.Should().Equal(Reads(list, 2, 2, 2));
+	}
+
+	[Fact]
+	public async Task Lists_LastTwoReadsAgree_AreAccepted()
+	{
+		// Arrange: the first four reads each end with another item, and the fifth as the fourth
+		Page("open", 1, Enumerable.Range(1, 100));
+		Page("open", 2, [101]);
+		ThenPage("open", 2, [102]);
+		ThenPage("open", 2, [103]);
+		ThenPage("open", 2, [104]);
+
+		// Act
+		Listed listed = await ReadAsync("open");
+
+		// Assert
+		listed.ErrorCode.Should().BeNull(listed.Message);
+		listed.Items.Should().Equal(Expected("open", [.. Enumerable.Range(1, 100), 104]));
+		_paged.Calls.Should().Equal(Reads("open", 2, 2, 2, 2, 2));
+	}
+
+	[Theory]
+	[MemberData(nameof(ListsThatKeepChanging))]
+	public async Task Lists_ReadsNeverAgree_FailWithListChanged(string change, string list, string named)
+	{
+		// Arrange: no two reads in a row hold the same items. A sixth read would agree with the fifth.
+		Watch(list, 1, 2);
+		Page(list, 1, Enumerable.Range(1, 100));
+		int[] last = change == "two sets in turn" ? [101, 102, 101, 102, 101] : [101, 102, 103, 104, 105];
+		Page(list, 2, [last[0]]);
+		foreach (int id in last.Skip(1))
+		{
+			ThenPage(list, 2, [id]);
+		}
+
+		// Act
+		Listed listed = await ReadAsync(list);
+
+		// Assert
+		listed.Should().BeEquivalentTo(new
+		{
+			ErrorCode = "GitHub.ListChanged",
+			Message = $"GitHub's list of {named} kept changing over 5 reads, so it can't be read whole.",
+		});
+		listed.Items.Should().BeNull("a list that kept changing has no value");
+		_paged.Calls.Should().Equal(Reads(list, 2, 2, 2, 2, 2));
+	}
+
+	[Theory]
+	[InlineData("open", "another order")]
+	[InlineData("open", "a repeat in the first read")]
+	[InlineData("check runs", "a run that failed since")]
+	public async Task Lists_ReadsWithTheSameItems_ReturnTheSecond(string list, string difference)
+	{
+		// Arrange: both reads hold #1 to #101, and differ in something else
+		Page(list, 1, Enumerable.Range(1, 100));
+		Page(list, 2, [101]);
+		string[] expected = Expected(list, Enumerable.Range(1, 101));
+		switch (difference)
+		{
+			case "another order":
+				ThenPage(list, 1, Enumerable.Range(1, 100).Reverse());
+				expected = Expected(list, [.. Enumerable.Range(1, 100).Reverse(), 101]);
+				break;
+			case "a repeat in the first read":
+				Page(list, 2, [50, 101]);
+				ThenPage(list, 2, [101]);
+				break;
+			default:
+				PageOf(list, 1, Enumerable.Range(1, 100).Select(
+					id => id == 1 ? CheckRunJson(1, "Check 1", 500, conclusion: null) : Item(list, id)));
+				ThenPageOf(list, 1, Enumerable.Range(1, 100).Select(
+					id => id == 1 ? CheckRunJson(1, "Check 1", 500, "failure") : Item(list, id)));
+				break;
+		}
+
+		// Act
+		Listed listed = await ReadAsync(list);
+
+		// Assert
+		listed.ErrorCode.Should().BeNull(listed.Message);
+		listed.Items.Should().Equal(expected);
+		if (list == "check runs")
+		{
+			listed.Whole![0].Should().Be(
+				new CheckRun("Check 1", "completed", "failure", 1, "app 15368, suite 500", 500));
+		}
+
+		_paged.Calls.Should().Equal(Reads(list, 2, 2));
+	}
+
+	[Theory]
+	[InlineData("merged")]
+	[InlineData("check runs")]
+	[InlineData("open")]
+	public async Task Lists_ReadsThatDiffer_AreReadAgain(string list)
+	{
+		// Arrange: the first read differs from the second, and the third holds what the second does
+		string[] expected;
+		string[] calls = Reads(list, 2, 2, 2);
+		switch (list)
+		{
+			case "merged":
+				// #1, closed without merging, leaves after the first read, and #101, closed the same way, takes its
+				// place on the page: the merged ones are the same in every read.
+				PageOf(list, 1, Enumerable.Range(1, 100).Select(id => PullItem(id, merged: id != 1)));
+				ThenPageOf(list, 1, Enumerable.Range(2, 100).Select(id => PullItem(id, merged: id != 101)));
+				Page(list, 2, [102]);
+				expected = Expected(list, [.. Enumerable.Range(2, 99), 102]);
+				break;
+			case "check runs":
+				// Every read holds a passed run without an id, and only the later ones a failed one without an id.
+				PageOf(list, 1,
+				[
+					CheckRunJson(0, "Nameless and passed", 500),
+					.. Enumerable.Range(2, 99).Select(id => Item(list, id)),
+				]);
+				Page(list, 2, [101]);
+				ThenPageOf(list, 2, [Item(list, 101), CheckRunJson(0, "Nameless and failed", 500, "failure")]);
+				expected = ["0", .. Expected(list, Enumerable.Range(2, 100)), "0"];
+				break;
+			default:
+				// #1 and #101 leave after the first read, so each later read is page 1 alone, one short of full.
+				Page(list, 1, Enumerable.Range(1, 100));
+				ThenPage(list, 1, Enumerable.Range(2, 99));
+				Page(list, 2, [101]);
+				expected = Expected(list, Enumerable.Range(2, 99));
+				calls = [.. Reads(list, 2), Line(list, 1), Line(list, 1)];
+				break;
+		}
+
+		// Act
+		Listed listed = await ReadAsync(list);
+
+		// Assert
+		listed.ErrorCode.Should().BeNull(listed.Message);
+		listed.Items.Should().Equal(expected);
+		if (list == "check runs")
+		{
+			listed.Whole![^1].Should().Be(
+				new CheckRun("Nameless and failed", "completed", "failure", 0, "app 15368, suite 500", 500));
+		}
+
+		_paged.Calls.Should().Equal(calls);
+	}
+
+	// GitHub gives check runs from only the 1000 newest check suites of a commit, so runs that reach that many
+	// suites may lack the runs of older ones.
+	[Theory]
+	[InlineData(1000)]
+	[InlineData(1001)]
+	public async Task ListCheckRunsAsync_RunsFromAThousandSuites_FailsWithTooManyCheckSuites(int count)
+	{
+		// Arrange: each run is in a suite of its own, and the first two share their name, which would make the
+		// workflow runs be asked for, and those would answer
+		SuitePages(Enumerable.Range(1, count).Select(id => CheckRunJson(id, id <= 2 ? "Checks" : $"Check {id}", id)));
+		PageOf("workflow runs", 1, []);
+
+		// Act
+		Listed listed = await ReadAsync("check runs");
+
+		// Assert
+		listed.Should().BeEquivalentTo(new
+		{
+			ErrorCode = "GitHub.TooManyCheckSuites",
+			Message = "GitHub gives check runs from only the 1000 newest check suites, and the check runs on abc123 "
+				+ "reach that many, so the list can't be read whole.",
+		});
+		listed.Items.Should().BeNull("check runs that may be cut off have no value");
+		_paged.Calls.Should().Equal(Reads("check runs", 11, 11));
+	}
+
+	[Theory]
+	[InlineData("two runs share a suite")]
+	[InlineData("one run has no suite")]
+	public async Task ListCheckRunsAsync_RunsFromFewerThanAThousandSuites_AreAccepted(string last)
+	{
+		// Arrange: 999 runs in a suite each, and one more that adds no suite
+		const string NoSuite =
+			"""
+			{ "id": 1000, "name": "Check 1000", "status": "completed", "conclusion": "success", "app": { "id": 15368 } }
+			""";
+		SuitePages(
+		[
+			.. Enumerable.Range(1, 999).Select(id => CheckRunJson(id, $"Check {id}", id)),
+			last == "one run has no suite" ? NoSuite : CheckRunJson(1000, "Check 1000", 999),
+		]);
+
+		// Act
+		Listed listed = await ReadAsync("check runs");
+
+		// Assert
+		listed.ErrorCode.Should().BeNull(listed.Message);
+		listed.Items.Should().Equal(Expected("check runs", Enumerable.Range(1, 1000)));
+		listed.Whole![^1].Should().Be(last == "one run has no suite"
+			? new CheckRun("Check 1000", "completed", "success", 1000, null, 0)
+			: new CheckRun("Check 1000", "completed", "success", 1000, "app 15368, suite 999", 999));
+		_paged.Calls.Should().Equal(Reads("check runs", 11, 11));
+	}
+
+	[Theory]
+	[MemberData(nameof(AnswersWithoutTheirList))]
+	public async Task ListCheckRunsAsync_AnswerWithoutItsList_ReturnsGitHubBadResponse(string list, string answer)
+	{
+		// Arrange: the page after the one without its list would answer, if the list went on
+		Watch(list, 1, 2);
+		string field = list == "check runs" ? "check_runs" : "workflow_runs";
+		string body = answer == "null first" ? $$"""{ "{{field}}": null }""" : "{}";
+		int page = answer == "{} second" ? 2 : 1;
+		FullPages(list, 1, page - 1);
+		_paged.Answer(PageArgs(list, page), new CommandResult(0, body, string.Empty));
+		Page(list, page + 1, [(page * 100) + 1]);
+
+		// Act
+		Func<Task<Listed>> act = () => ReadAsync(list);
+
+		// Assert
+		Listed listed = (await act.Should().NotThrowAsync()).Subject;
+		listed.ErrorCode.Should().Be("GitHub.BadResponse");
+		listed.Items.Should().BeNull("an answer without its list has no value");
+		_paged.Calls.Should().Equal(Reads(list, page));
 	}
 
 	[Fact]
@@ -921,11 +1274,25 @@ public sealed class GhPullRequestsTests
 		return string.Join('|', PageArgs(list, page));
 	}
 
-	// Every call a list makes to read that many pages, in order: the workflow runs follow the check runs' one page.
-	private static string[] CallsFor(string list, int pages)
+	// Every call a list makes over its reads, in order: each read asks for that many pages, from page 1. The workflow
+	// runs follow the check runs' one page, which is asked for once.
+	private static string[] Reads(string list, params int[] pages)
 	{
-		IEnumerable<string> lines = Enumerable.Range(1, pages).Select(page => Line(list, page));
+		IEnumerable<string> lines = pages.SelectMany(
+			count => Enumerable.Range(1, count).Select(page => Line(list, page)));
 		return list == "workflow runs" ? [Line("check runs", 1), .. lines] : [.. lines];
+	}
+
+	// What a list returns whole for an item as Item makes it. The workflow runs show only in a check run's source.
+	private static object Whole(string list, int id)
+	{
+		return list switch
+		{
+			"open" => new PullRequest(id, "fix/7-a", $"s{id}", false),
+			"merged" => new MergedPull(id, "fix/7-a", new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero)),
+			"branch" => new BranchPull(id, Open: false, Merged: false, $"s{id}"),
+			_ => new CheckRun($"Check {id}", "completed", "success", id, "app 15368, suite 500", 500),
+		};
 	}
 
 	// A pull request as the open and the merged lists give it. Every one is on the same branch.
@@ -937,10 +1304,14 @@ public sealed class GhPullRequestsTests
 			""";
 	}
 
-	private static string CheckRunJson(int id, string name, int suite, string conclusion = "success")
+	// A check run that finished with that conclusion, or one still running when it has none.
+	private static string CheckRunJson(int id, string name, int suite, string? conclusion = "success")
 	{
+		string state = conclusion is null
+			? "\"status\": \"in_progress\", \"conclusion\": null"
+			: $"\"status\": \"completed\", \"conclusion\": \"{conclusion}\"";
 		return $$"""
-			{ "id": {{id}}, "name": "{{name}}", "status": "completed", "conclusion": "{{conclusion}}",
+			{ "id": {{id}}, "name": "{{name}}", {{state}},
 			  "app": { "id": 15368 }, "check_suite": { "id": {{suite}} } }
 			""";
 	}
@@ -967,6 +1338,23 @@ public sealed class GhPullRequestsTests
 
 	private void PageOf(string list, int page, IEnumerable<string> items)
 	{
+		_paged.Answer(PageArgs(list, page), Body(list, items));
+	}
+
+	// What a page answers the next time it's asked for, after the answers it already has. The last one is repeated
+	// from then on.
+	private void ThenPage(string list, int page, IEnumerable<int> ids)
+	{
+		ThenPageOf(list, page, ids.Select(id => Item(list, id)));
+	}
+
+	private void ThenPageOf(string list, int page, IEnumerable<string> items)
+	{
+		_paged.Then(PageArgs(list, page), Body(list, items));
+	}
+
+	private static CommandResult Body(string list, IEnumerable<string> items)
+	{
 		string joined = string.Join(",\n", items);
 		string body = list switch
 		{
@@ -974,7 +1362,22 @@ public sealed class GhPullRequestsTests
 			"workflow runs" => $$"""{ "workflow_runs": [{{joined}}] }""",
 			_ => $"[{joined}]",
 		};
-		_paged.Answer(PageArgs(list, page), new CommandResult(0, body, string.Empty));
+		return new CommandResult(0, body, string.Empty);
+	}
+
+	// A commit's check runs on full pages of 100, with what is left on the last one.
+	private void SuitePages(IEnumerable<string> runs)
+	{
+		string[][] pages = [.. runs.Chunk(100)];
+		for (int page = 1; page <= pages.Length; page++)
+		{
+			PageOf("check runs", page, pages[page - 1]);
+		}
+
+		if (pages[^1].Length == 100)
+		{
+			PageOf("check runs", pages.Length + 1, []);
+		}
 	}
 
 	// Full pages of 100, numbered on from each other: page 1 holds 1 to 100, page 2 holds 101 to 200.
@@ -1000,12 +1403,13 @@ public sealed class GhPullRequestsTests
 	}
 
 	// What a list returns for these items: their numbers or ids, or, for the workflow runs, each watched check run
-	// naming its workflow.
+	// naming its workflow when a run for its suite is among them, and its suite when none is.
 	private string[] Expected(string list, IEnumerable<int> ids)
 	{
+		HashSet<int> listed = [.. ids];
 		return list == "workflow runs"
-			? [.. _watched.Select(_ => Workflow)]
-			: [.. ids.Select(id => id.ToString(CultureInfo.InvariantCulture))];
+			? [.. _watched.Select(suite => listed.Contains(suite) ? Workflow : $"app 15368, suite {Text(suite)}")]
+			: [.. ids.Select(id => Text(id))];
 	}
 
 	private async Task<Listed> ReadAsync(string list)
@@ -1015,20 +1419,24 @@ public sealed class GhPullRequestsTests
 		{
 			case "open":
 				Outcome<IReadOnlyList<PullRequest>> open = await _lists.ListOpenAsync(token);
-				return new Listed(open.ErrorCode, open.Message, open.Value?.Select(pull => Text(pull.Number)).ToList());
+				return new Listed(
+					open.ErrorCode, open.Message, open.Value?.Select(pull => Text(pull.Number)).ToList(), open.Value);
 			case "merged":
 				Outcome<IReadOnlyList<MergedPull>> merged = await _lists.ListMergedAsync(token);
 				return new Listed(
-					merged.ErrorCode, merged.Message, merged.Value?.Select(pull => Text(pull.Number)).ToList());
+					merged.ErrorCode, merged.Message, merged.Value?.Select(pull => Text(pull.Number)).ToList(),
+					merged.Value);
 			case "branch":
 				Outcome<IReadOnlyList<BranchPull>> branch = await _lists.ListForBranchAsync("fix/42-a#b", token);
 				return new Listed(
-					branch.ErrorCode, branch.Message, branch.Value?.Select(pull => Text(pull.Number)).ToList());
+					branch.ErrorCode, branch.Message, branch.Value?.Select(pull => Text(pull.Number)).ToList(),
+					branch.Value);
 			default:
 				Outcome<IReadOnlyList<CheckRun>> runs = await _lists.ListCheckRunsAsync("abc123", token);
 				return new Listed(
 					runs.ErrorCode, runs.Message,
-					runs.Value?.Select(run => list == "check runs" ? Text(run.Id) : run.Source ?? string.Empty).ToList());
+					runs.Value?.Select(run => list == "check runs" ? Text(run.Id) : run.Source ?? string.Empty).ToList(),
+					runs.Value);
 		}
 	}
 
@@ -1048,28 +1456,38 @@ public sealed class GhPullRequestsTests
 		_gh.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(result);
 	}
 
-	// What a list answered: its error, or its items as their numbers, their ids or their sources.
-	private sealed record Listed(string? ErrorCode, string? Message, IReadOnlyList<string>? Items);
+	// What a list answered: its error, or its items as their numbers, their ids or their sources, and whole.
+	private sealed record Listed(
+		string? ErrorCode, string? Message, IReadOnlyList<string>? Items, IReadOnlyList<object>? Whole);
 
 	// A gh that answers each call by its exact arguments, page included, and any call it doesn't expect with exit
-	// code 1. It records every call, its arguments joined with "|".
+	// code 1. A call made again gets its next answer, and its last one from then on, as a list that changes between
+	// two reads does. It records every call, its arguments joined with "|".
 	private sealed class ScriptedGh : ICommandRunner
 	{
-		private readonly Dictionary<string, CommandResult> _answers = new(StringComparer.Ordinal);
+		private readonly Dictionary<string, List<CommandResult>> _answers = new(StringComparer.Ordinal);
 
 		public List<string> Calls { get; } = [];
 
+		// The one answer to a call, in place of any it had.
 		public void Answer(IEnumerable<string> args, CommandResult result)
 		{
-			_answers[string.Join('|', args)] = result;
+			_answers[string.Join('|', args)] = [result];
+		}
+
+		// The answer to a call once its earlier answers were each given once.
+		public void Then(IEnumerable<string> args, CommandResult result)
+		{
+			_answers[string.Join('|', args)].Add(result);
 		}
 
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
 			string line = string.Join('|', args);
+			int asked = Calls.Count(call => call == line);
 			Calls.Add(line);
-			return Task.FromResult(_answers.TryGetValue(line, out CommandResult? answer)
-				? answer
+			return Task.FromResult(_answers.TryGetValue(line, out List<CommandResult>? answers)
+				? answers[Math.Min(asked, answers.Count - 1)]
 				: new CommandResult(1, string.Empty, "unexpected call: " + line));
 		}
 

@@ -271,6 +271,53 @@ public sealed partial class ScriptWiringTests
 		bullet.Should().Contain(sentence);
 	}
 
+	// The size a list's call asks for and the size that marks its last page are one number, GhCalls.PageSize, so the
+	// two can't differ: every per_page in GhPullRequests.cs is built from it.
+	[Fact]
+	public void GhPullRequests_PageSize_ComesFromGhCalls()
+	{
+		// Arrange
+		const string Asked = "per_page=";
+		const string Size = "{GhCalls.PageSize}";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "src", "Workshop", "Issues", "GhPullRequests.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		string[] parts = code.Split(Asked);
+		parts.Should().HaveCountGreaterThan(1, "GhPullRequests.cs asks for a page's size");
+		parts.Skip(1).Should().OnlyContain(
+			after => after.StartsWith(Size, StringComparison.Ordinal),
+			"each per_page is followed by exactly {0}", Size);
+	}
+
+	// The codes of a list that can't be read whole are in the bullet that tells how GhPullRequests reads its lists.
+	[Theory]
+	[InlineData(
+		"A list of more than one page is read again until two reads in a row hold the same items, and one that still "
+		+ "changes after 5 reads fails with `GitHub.ListChanged`, naming the list.")]
+	[InlineData(
+		"Check runs from 1000 check suites or more, the most GitHub gives runs for, fail with "
+		+ "`GitHub.TooManyCheckSuites`.")]
+	public void FactoryNotes_ListsNotReadWhole_NameTheirCodes(string sentence)
+	{
+		// Arrange
+		const string From = "- `job.cs new`, which labels";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "CLAUDE.md");
+
+		// Act
+		string notes = File.ReadAllText(path).ReplaceLineEndings("\n");
+
+		// Assert
+		int start = notes.IndexOf(From, StringComparison.Ordinal);
+		start.Should().BeGreaterThanOrEqualTo(0, $"factory/CLAUDE.md has the bullet that starts with {From}");
+		int end = notes.IndexOf("\n- ", start + From.Length, StringComparison.Ordinal);
+		end.Should().BePositive("another bullet follows it");
+		string bullet = Whitespace().Replace(notes[start..end], " ");
+		bullet.Should().Contain(sentence);
+	}
+
 	// A call's arguments, split at the commas outside every pair of brackets.
 	private static List<string> Arguments(string list)
 	{

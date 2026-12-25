@@ -984,6 +984,47 @@ public sealed class PipelineMergeTests : IDisposable
 			.And.NotContain(call => call.Contains("/merge", StringComparison.Ordinal));
 	}
 
+	// A failed check run can move onto a page the merge already read, when a run before it leaves between two calls:
+	// the first read then holds no failure. The check runs are read again until two reads agree, so the merge judges
+	// the list as it is since.
+	[Fact]
+	public async Task MergeAsync_FailedCheckHiddenByAMovedPage_RefusesWithMergeChecksFailed()
+	{
+		// Arrange
+		AtApprove();
+		ScriptedGh gh = new();
+		gh.Answer(
+			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=open|-f|per_page=100",
+			$$"""
+			[
+			  { "number": 7, "draft": true,
+			    "head": { "ref": "feature/42-add-search", "sha": "{{Head}}", "repo": { "full_name": "octo/app" } },
+			    "base": { "ref": "main", "sha": "000", "repo": { "full_name": "octo/app" } } }
+			]
+			""");
+		gh.Answer(
+			"api|-X|GET|repos/{owner}/{repo}/git/ref/heads/feature/42-add-search",
+			$$"""{ "ref": "refs/heads/feature/42-add-search", "object": { "sha": "{{Head}}" } }""");
+		const string ChecksCall = "api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100";
+		gh.Answer(
+			ChecksCall,
+			CheckRunsPage(Enumerable.Range(1, 100).Select(id => CheckRunJson(id, $"Check {id}", "success"))),
+			CheckRunsPage(Enumerable.Range(2, 100).Select(
+				id => CheckRunJson(id, $"Check {id}", id == 101 ? "failure" : "success"))));
+		gh.Answer(ChecksCall + "|-f|page=2", CheckRunsPage([CheckRunJson(102, "Check 102", "success")]));
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, new GhPullRequests(gh), new FixedTime(FixedTime.Noon), costs: _costs);
+
+		// Act
+		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.ChecksFailed", merged.Message);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+		gh.Calls.Should().NotContain(call => call.StartsWith("pr|", StringComparison.Ordinal))
+			.And.NotContain(call => call.Contains("/merge", StringComparison.Ordinal));
+	}
+
 	private static string CheckRunsPage(IEnumerable<string> runs)
 	{
 		return $$"""{ "check_runs": [{{string.Join(",\n", runs)}}] }""";
@@ -1081,27 +1122,29 @@ public sealed class PipelineMergeTests : IDisposable
 		_jobs.For(job.Issue).WriteJob(job);
 	}
 
-	// A gh that answers each call by its exact arguments, page included. It would mark a draft ready and squash-merge
-	// if asked, and answers any other call it doesn't expect with exit code 1. It records every call, its arguments
-	// joined with "|".
+	// A gh that answers each call by its exact arguments, page included. A call made again gets its next answer, and
+	// its last one from then on, as a list that changes between two reads does. It would mark a draft ready and
+	// squash-merge if asked, and answers any other call it doesn't expect with exit code 1. It records every call, its
+	// arguments joined with "|".
 	private sealed class ScriptedGh : ICommandRunner
 	{
-		private readonly Dictionary<string, string> _answers = new(StringComparer.Ordinal);
+		private readonly Dictionary<string, string[]> _answers = new(StringComparer.Ordinal);
 
 		public List<string> Calls { get; } = [];
 
-		public void Answer(string line, string output)
+		public void Answer(string line, params string[] outputs)
 		{
-			_answers[line] = output;
+			_answers[line] = outputs;
 		}
 
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
 			string line = string.Join('|', args);
+			int asked = Calls.Count(call => call == line);
 			Calls.Add(line);
-			if (_answers.TryGetValue(line, out string? output))
+			if (_answers.TryGetValue(line, out string[]? outputs))
 			{
-				return Task.FromResult(new CommandResult(0, output, string.Empty));
+				return Task.FromResult(new CommandResult(0, outputs[Math.Min(asked, outputs.Length - 1)], string.Empty));
 			}
 
 			bool changes = args[0] == "pr" || line.Contains("/merge", StringComparison.Ordinal);
