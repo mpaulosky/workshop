@@ -327,7 +327,8 @@ public sealed class GitBranchPushTests : IDisposable
 		}
 	}
 
-	// The system's temporary folder is shared, so the fresh repository's folder is one only its user can open. With
+	// Other users of the machine can read the folder the fresh repository is made in, so its own folder is one only
+	// its user can open. With
 	// core.sharedRepository in the person's config, git init gives a repository's folder to its group or to everyone.
 	[Fact]
 	[UnsupportedOSPlatform("windows")]
@@ -605,18 +606,21 @@ public sealed class GitBranchPushTests : IDisposable
 	[Theory]
 	[InlineData("a plain file")]
 	[InlineData("a folder its user may not write")]
+	[InlineData("blank")]
 	public async Task PushAsync_TemporaryFolderCantBeMade_FailsWithTheErrorAndPushesNothing(string scratchFolder)
 	{
 		// Arrange
 		const string Start = "The temporary folder for the push couldn't be made: ";
 		bool readOnly = scratchFolder == "a folder its user may not write";
+		bool blank = scratchFolder == "blank";
 		Assert.SkipWhen(readOnly && OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
-		string scratch = Path.Combine(_outside.Path, "scratch");
-		if (!readOnly)
+		// A blank one is what a home that can't be found gives: no folder is made anywhere for it.
+		string scratch = blank ? string.Empty : Path.Combine(_outside.Path, "scratch");
+		if (!blank && !readOnly)
 		{
 			await File.WriteAllTextAsync(scratch, "no folder", TestContext.Current.CancellationToken);
 		}
-		else if (!OperatingSystem.IsWindows())
+		else if (!blank && !OperatingSystem.IsWindows())
 		{
 			Directory.CreateDirectory(scratch, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 		}
@@ -633,8 +637,13 @@ public sealed class GitBranchPushTests : IDisposable
 			// Assert
 			outcome.ErrorCode.Should().Be("Gate.GitFailed");
 			outcome.Message.Should().StartWith(Start);
-			outcome.Message![Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows")
-				.And.Contain(scratch, "both errors name the folder that couldn't be made, in the scratch folder");
+			outcome.Message![Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows");
+			if (!blank)
+			{
+				outcome.Message![Start.Length..].Should()
+					.Contain(scratch, "both errors name the folder that couldn't be made, in the scratch folder");
+			}
+
 			git.ReceivedCalls().Should().BeEmpty();
 		}
 		finally
@@ -826,7 +835,7 @@ public sealed class GitBranchPushTests : IDisposable
 	}
 
 	// A loopback HTTP server that answers every request with 401 and a Basic challenge, as one that asks for a login.
-	private sealed class AsksForALogin : IAsyncDisposable
+	internal sealed class AsksForALogin : IAsyncDisposable
 	{
 		private const string Challenge =
 			"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"login\"\r\nContent-Length: 0\r\n"

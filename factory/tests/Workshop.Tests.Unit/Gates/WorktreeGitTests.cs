@@ -359,6 +359,111 @@ public sealed class WorktreeGitTests : IDisposable
 			.And.NotContain(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal));
 	}
 
+	// The baseline adds its worktree outside the sandbox, in a checkout whose git config a job's commands can write: a
+	// checkout runs each file's smudge or process filter. The smudge filter here would write other bytes than the
+	// stored ones, and the process filter never answers.
+	[Theory]
+	[InlineData("smudge alone")]
+	[InlineData("smudge, required")]
+	[InlineData("process")]
+	[InlineData("a name with an equals sign")]
+	[InlineData("smudge in the person's own config")]
+	public async Task AddAsync_FilterInTheConfig_ChecksOutTheFileAsStoredWithoutRunningIt(string filter)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		string persons = Path.Combine(_outside.Path, "person.gitconfig");
+		await File.WriteAllTextAsync(persons, string.Empty, TestContext.Current.CancellationToken);
+		PersonsGit real = new(new ProcessCommandRunner("git"), persons);
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string commit = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
+		string name = filter == "a name with an equals sign" ? "a=b" : "planted";
+		string smudge = _planted.Program("planted", "cat > /dev/null\nprintf 'SMUDGED\\n'");
+		switch (filter)
+		{
+			case "process":
+				await GitAsync(real, root, "config", $"filter.{name}.process", _planted.Program("planted", "exit 1"));
+				break;
+			case "smudge in the person's own config":
+				await GitAsync(real, root, "config", "--file", persons, $"filter.{name}.smudge", smudge);
+				break;
+			default:
+				await GitAsync(real, root, "config", $"filter.{name}.smudge", smudge);
+				break;
+		}
+
+		if (filter == "smudge, required")
+		{
+			await GitAsync(real, root, "config", $"filter.{name}.required", "true");
+		}
+
+		await Planted.AttributeAsync(real, root, $"one.txt filter={name}");
+
+		// A plain add runs the filter, and a smudge filter decides the file's bytes.
+		string plain = Path.Combine(_folder.Path, "plain");
+		await _planted.ControlAsync(real, root, ["planted"], [], "worktree", "add", "--detach", plain, commit);
+		if (filter != "process")
+		{
+			(await File.ReadAllTextAsync(Path.Combine(plain, "one.txt"), TestContext.Current.CancellationToken))
+				.Should().Be("SMUDGED\n");
+		}
+
+		string worktree = Path.Combine(_folder.Path, "added");
+
+		// Act
+		CommandResult added = await WorktreeGit.AddAsync(
+			real, root, worktree, commit, TestContext.Current.CancellationToken);
+
+		// Assert
+		added.ExitCode.Should().Be(0, added.Error);
+		(await File.ReadAllTextAsync(Path.Combine(worktree, "one.txt"), TestContext.Current.CancellationToken))
+			.Should().Be("one.txt\n", "the file is checked out as it's stored");
+		_planted.Ran("planted").Should().BeFalse("the add runs no filter the config names");
+		(await GitAsync(real, worktree, "rev-parse", "HEAD")).Trim().Should().Be(commit);
+	}
+
+	[Theory]
+	[InlineData("the lookup fails")]
+	[InlineData("a name that isn't UTF-8")]
+	public async Task AddAsync_FiltersCantBeTurnedOff_FailsAndAddsNothing(string why)
+	{
+		// Arrange
+		const string Error = "fatal: bad config line 3 in file .git/config\n";
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		ProcessCommandRunner real = new("git");
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string commit = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
+		string worktree = Path.Combine(_folder.Path, "added");
+		bool lookupFails = why == "the lookup fails";
+		if (!lookupFails)
+		{
+			await _planted.FilterNotUtf8Async(real, root, "one.txt");
+		}
+
+		RecordingGit git = new(real)
+		{
+			Always = Utf8Locale,
+			Answer = args => lookupFails && args.Contains("config") && args.Contains(FilterNames)
+				? new CommandResult(128, string.Empty, Error)
+				: null,
+		};
+
+		// Act
+		CommandResult added = await WorktreeGit.AddAsync(
+			git, root, worktree, commit, TestContext.Current.CancellationToken);
+
+		// Assert
+		added.Should().Be(new CommandResult(
+			128, string.Empty,
+			lookupFails
+				? Error
+				: $"{root}'s git config names a filter whose name isn't UTF-8, so it can't be turned off.\n"));
+		Directory.Exists(worktree).Should().BeFalse();
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => call.Line.Contains("|worktree|add|", StringComparison.Ordinal));
+		_planted.Ran("planted").Should().BeFalse("nothing was added, so git checked nothing out");
+	}
+
 	// Adds an index entry whose path is "li", the byte 0xFF and "b", which is no UTF-8. .NET can't pass that byte as an
 	// argument, so a shell's printf makes the entry and git reads it from its input.
 	internal static async Task IndexEntryNotUtf8Async(string folder, string mode, string id)

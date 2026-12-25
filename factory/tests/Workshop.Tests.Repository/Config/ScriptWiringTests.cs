@@ -74,6 +74,71 @@ public sealed partial class ScriptWiringTests
 		compact.Should().Be("b();");
 	}
 
+	// The checked repository a go-ahead's protected changes are read from is made in the person's cache folder, which
+	// sandboxed commands can't write, by both scripts that build the read.
+	[Theory]
+	[InlineData("gate.cs")]
+	[InlineData("job.cs")]
+	public void Script_ProtectedPatch_IsReadInTheCacheFolder(string script)
+	{
+		// Arrange
+		const string Construction = "newGitProtectedPatch(";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", script);
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		code.Split(Construction).Should().HaveCount(2, $"{script} builds one GitProtectedPatch");
+		code.Should().Contain(Construction + "git,GateFolder.Cache())");
+		code.Should().NotContain("GetTempPath").And.NotContain("TMPDIR");
+	}
+
+	// clean.cs is the only place that builds the CleanCli a person runs: with the configured repository as its own
+	// trusted list a sandboxed command could name where branches are deleted, and a plain GhPullRequests would leave
+	// gh to read the repository from the checkout's origin.
+	[Fact]
+	public void CleanScript_CleanCli_GetsTheTrustedRepositoryAndTheCacheFolder()
+	{
+		// Arrange
+		const string Trusted =
+			"TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable))";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", "clean.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		code.Should().Contain(
+			"newCleanCli(root.FullName,newProcessCommandRunner(\"git\"),"
+			+ $"CleanCli.PullRequests(newProcessCommandRunner(\"gh\"),settings.Repository,{Trusted}),"
+			+ $"Console.Out,Console.Error,settings.Repository,{Trusted},GateFolder.Cache())");
+		code.Should().NotContain("newGhPullRequests(");
+	}
+
+	// A config clean.cs can't read names no repository it could trust: it's refused as job.cs refuses it, before
+	// anything is built to run.
+	[Fact]
+	public void CleanScript_ConfigItCantRead_IsRefusedBeforeCleanCliIsBuilt()
+	{
+		// Arrange
+		const string Load =
+			"Outcome<WorkshopConfig>config=WorkshopConfig.Load(Path.Combine(root.FullName,\"factory\",\"config.json\"));";
+		const string Refusal =
+			"if(config.ValueisnotWorkshopConfigsettings)"
+			+ "{awaitConsole.Error.WriteLineAsync($\"{config.ErrorCode}:{config.Message}\").ConfigureAwait(false);return1;}";
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", "clean.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		code.Should().Contain(Load + Refusal, "the config of the repository it found is loaded, and refused when unread");
+		int built = code.IndexOf("newCleanCli(", StringComparison.Ordinal);
+		built.Should().BePositive("clean.cs builds a CleanCli");
+		code.IndexOf(Load + Refusal, StringComparison.Ordinal).Should().BeLessThan(built);
+	}
+
 	// The code without its // and /* */ comments and with no whitespace at all.
 	private static string Compact(string code) =>
 		Whitespace().Replace(Comment().Replace(code, string.Empty), string.Empty);

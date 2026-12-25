@@ -36,13 +36,22 @@ public sealed class GitProtectedPatchTests : IDisposable
 	private const string ResolvedHead = "89abcdef0123456789abcdef0123456789abcdef";
 
 	private readonly TempDirectory _scratch = new();
-	private readonly GitProtectedPatch _sut = new(new ScratchGit());
+
+	// Where a read makes its checked repository when a test names no other folder, never the person's own cache.
+	private readonly TempDirectory _checked = new();
+	private readonly GitProtectedPatch _sut;
+
+	public GitProtectedPatchTests()
+	{
+		_sut = new GitProtectedPatch(new ScratchGit(), _checked.Path);
+	}
 
 	private string Tree => _scratch.Path;
 
 	public void Dispose()
 	{
 		_scratch.Dispose();
+		_checked.Dispose();
 	}
 
 	// A person's go-ahead holds across a clean merge of main, so main moving on doesn't need a second one.
@@ -214,7 +223,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fsck")),
 				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(0, string.Empty, string.Empty));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 		string before = (await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken)).Value!;
 
 		// Act
@@ -512,7 +521,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				File.WriteAllText(grafts, "a commit and the parent it never had\n");
 				return new CommandResult(0, $"100644 blob abcd\t{Script}\n", string.Empty);
 			});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -592,7 +601,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 					removed = true;
 				}
 			});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> after = await sut.ReadAsync(Tree, main, "HEAD", [Script], TestContext.Current.CancellationToken);
@@ -617,7 +626,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 	{
 		// Arrange
 		RecordingGit git = new(Path.Combine(Tree, "no-grafts"));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -668,7 +677,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				File.Copy(file, copy);
 			}
 		});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -718,7 +727,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 					break;
 			}
 		});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -794,7 +803,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 					break;
 			}
 		});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -822,7 +831,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		string main = await BranchWithAProtectedChangeAsync();
 		string text = withContent ? PlantedText(file, main) : string.Empty;
 		PlantingGit git = new("ls-tree", folder => Plant(In(folder, file), text));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -856,7 +865,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				File.Delete(config);
 			}
 		});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -877,7 +886,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Arrange
 		string main = await BranchWithAProtectedChangeAsync();
 		PlantingGit git = new("diff", folder => Plant(In(folder, "info/grafts"), main + "\n"));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -947,7 +956,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				}
 			}
 		});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -986,7 +995,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				File.SetUnixFileMode(config, UnixFileMode.None);
 			}
 		});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome;
@@ -1037,7 +1046,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				File.CreateSymbolicLink(config, fifo);
 			}
 		});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		(Outcome<string> outcome, bool held) = await ReadPastAFifoAsync(sut, main, () => fifo!);
@@ -1115,7 +1124,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		Assert.SkipWhen(kind == "fifo" && OperatingSystem.IsWindows(), "Windows has no FIFOs in a folder.");
 		string main = await BranchWithAProtectedChangeAsync();
 		PlantingGit git = new(after, folder => ReplaceBy(In(folder, entry), kind));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		(Outcome<string> outcome, bool held) = await ReadPastAFifoAsync(sut, main, () => In(git.Folder!, entry));
@@ -1132,8 +1141,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 		}
 	}
 
-	// A sandboxed command can move the checked repository away and put a link in its place. Removing it then removes
-	// only that link: nothing behind it is the read's to change, so a read-only file there keeps its mode.
+	// The checked repository is made where sandboxed commands can't write, and its removal still enters no link: with
+	// the folder moved away and a link in its place, removing it removes only that link. Nothing behind it is the
+	// read's to change, so a read-only file there keeps its mode.
 	[Fact]
 	[UnsupportedOSPlatform("windows")]
 	public async Task ReadAsync_CheckedRepositoryReplacedByALink_RemovesOnlyTheLink()
@@ -1221,7 +1231,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		Outcome<string> untouched = await ReadAsync(main, "HEAD");
 		PlantingGit git = new(
 			"init", folder => File.AppendAllText(Path.Combine(folder, "config"), "[core]\n\tBARE = true\n"));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1260,7 +1270,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 			Directory.Delete(In(folder, replaced), recursive: true);
 			Directory.CreateSymbolicLink(In(folder, replaced), elsewhere);
 		});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1345,7 +1355,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		string main = await BranchWithAProtectedChangeAsync();
 		string? named = null;
 		PlantingGit git = new("init", folder => named = PlantEntry(folder, entry, outside.Path));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1390,7 +1400,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		string main = await BranchWithAProtectedChangeAsync();
 		string? named = null;
 		PlantingGit git = new("ls-tree", folder => named = PlantEntry(folder, entry, outside.Path));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1422,7 +1432,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		ArgumentNullException.ThrowIfNull(named);
 		string main = await BranchWithAProtectedChangeAsync();
 		PlantingGit git = new("ls-tree", folder => Plant(In(folder, entry), "planted\n"));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1452,7 +1462,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				Plant(In(FolderOf(call.Arg<IReadOnlyList<string>>())!, "objects/ab/" + name), "an object");
 				return new CommandResult(0, string.Empty, string.Empty);
 			});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1526,7 +1536,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 			},
 			before: true);
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1572,7 +1582,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 			TestContext.Current.CancellationToken);
 		string main = await BranchWithAProtectedChangeAsync();
 		Outcome<string> without = await ReadAsync(main, "HEAD");
-		GitProtectedPatch sut = new(new ScratchGit(config));
+		GitProtectedPatch sut = new(new ScratchGit(config), _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1594,7 +1604,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
 				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(128, string.Empty, "fatal: bad object\n"));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1617,7 +1627,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		IInputCommandRunner git = AnsweringGit();
 		git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("init")), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(1, string.Empty, "fatal: cannot mkdir\n"));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1718,8 +1728,67 @@ public sealed class GitProtectedPatchTests : IDisposable
 		}
 	}
 
-	// The system's temporary folder is shared, so the checked repository's folder is one only its user can open, as
-	// the baseline's is.
+	// The substituted git answers every command with exit code 0, so an ignored failure would go on to the fetch.
+	[Theory]
+	[InlineData("a plain file")]
+	[InlineData("a folder its user may not write")]
+	[InlineData("blank")]
+	public async Task ReadAsync_TemporaryFolderCantBeMade_FailsWithTheErrorAndFetchesNothing(string scratchFolder)
+	{
+		// Arrange
+		const string Start = "The temporary folder for the protected changes couldn't be made: ";
+		const UnixFileMode UserOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+		bool readOnly = scratchFolder == "a folder its user may not write";
+		bool blank = scratchFolder == "blank";
+		Assert.SkipWhen(readOnly && OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		using TempDirectory parent = new();
+		// A blank one is what a home that can't be found gives: no folder is made anywhere for it.
+		string scratch = blank ? string.Empty : Path.Combine(parent.Path, "scratch");
+		if (!blank && !readOnly)
+		{
+			await File.WriteAllTextAsync(scratch, "no folder", TestContext.Current.CancellationToken);
+		}
+		else if (!blank && !OperatingSystem.IsWindows())
+		{
+			Directory.CreateDirectory(scratch, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+		}
+
+		IInputCommandRunner git = AnsweringGit();
+		GitProtectedPatch sut = new(git, scratch);
+
+		try
+		{
+			// Act
+			Func<Task<Outcome<string>>> read = () =>
+				sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+			// Assert
+			Outcome<string> outcome = (await read.Should().NotThrowAsync()).Subject;
+			outcome.ErrorCode.Should().Be("Gate.GitFailed");
+			outcome.Value.Should().BeNull();
+			outcome.Message.Should().StartWith(Start);
+			outcome.Message![Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows");
+			if (!blank)
+			{
+				outcome.Message![Start.Length..].Should()
+					.Contain(scratch, "both errors name the folder that couldn't be made, in the scratch folder");
+			}
+
+			CommandsOf(git).Should().NotContain(
+				args => args.Contains("init") || args.Contains("fetch") || args.Contains("diff"));
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (readOnly && !OperatingSystem.IsWindows())
+			{
+				File.SetUnixFileMode(scratch, UserOnly);
+			}
+		}
+	}
+
+	// Other users of the machine can read the folder the checked repository is made in, so its own folder is one only
+	// its user can open, as the baseline's is.
 	[Fact]
 	[UnsupportedOSPlatform("windows")]
 	public async Task ReadAsync_CheckedRepositorysFolder_OnlyItsUserCanOpen()
@@ -1760,7 +1829,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 			"advice.graftFileDeprecated=false", "-c", "core.fsmonitor=false", "--shallow-file", string.Empty,
 		];
 		IInputCommandRunner git = AnsweringGit();
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1795,7 +1864,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Arrange
 		string main = await BranchWithAProtectedChangeAsync();
 		WorktreeGitTests.RecordingGit git = new(new ScratchGit());
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1875,7 +1944,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 	{
 		// Arrange
 		IInputCommandRunner git = AnsweringGit();
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -1988,7 +2057,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 					rewrote = true;
 				}
 			});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> after = await sut.ReadAsync(Tree, main, "HEAD", [Script], TestContext.Current.CancellationToken);
@@ -2040,7 +2109,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 					fetchedHead = File.ReadAllText(In(folder!, "refs/checked/head")).Trim();
 				}
 			});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> after = await sut.ReadAsync(Tree, main, "HEAD", [Script], TestContext.Current.CancellationToken);
@@ -2067,7 +2136,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		// Arrange
 		string main = await BranchWithAProtectedChangeAsync();
 		PlantingGit git = new("init", _ => { });
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome = await sut.ReadAsync(
@@ -2112,7 +2181,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		};
 		IInputCommandRunner git = AnsweringGit();
 		ResolveAs(git, which == "main" ? "main" : "HEAD", new CommandResult(0, answer, string.Empty));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -2139,7 +2208,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		ResolveAs(
 			git, which == "main" ? "main" : "HEAD",
 			new CommandResult(exitCode, ResolvedHead + "\n", "fatal: bad revision\n"));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -2162,7 +2231,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		IInputCommandRunner git = AnsweringGit();
 		ResolveAs(git, "main", new CommandResult(0, Main + "\n", string.Empty));
 		ResolveAs(git, "HEAD", new CommandResult(0, Head + "\n", string.Empty));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -2206,7 +2275,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 		File.Exists(marker).Should().BeTrue("git fetches a missing commit from the promisor remote by itself");
 		File.Delete(marker);
 		PlantingGit git = new("init", _ => { });
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -2259,7 +2328,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				}
 			},
 			held == "pack" ? config : null);
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -2312,7 +2381,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 					stillSwapped = HoldsTheBytesOf(folder!, heads, mains);
 				}
 			});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -2360,7 +2429,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 					replaced = ReplaceByLooseObjects(folder!, heads, mains);
 				}
 			});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -2395,7 +2464,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fsck")),
 				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(exitCode, string.Empty, string.Empty));
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -2432,7 +2501,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 					noPackLeft = ReplaceByLooseObjects(folder!, null, null);
 				}
 			});
-		GitProtectedPatch sut = new(git);
+		GitProtectedPatch sut = new(git, _checked.Path);
 
 		// Act
 		Outcome<string> outcome =
@@ -2939,8 +3008,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 		string Main, string MainsParent, string JobsCommit, string StandIn, string Approved, string Honest);
 
 	// Real git that writes to the checked repository right after a chosen command (init, diff or ls-tree) returns, or
-	// right before it starts (the fetch), the first time it's given one, as a sandboxed command watching the temporary
-	// folder could, whether the command is run with an environment or without. It keeps the commands it was given and
+	// right before it starts (the fetch), the first time it's given one, as a process that can write the folder could,
+	// which a sandboxed command no longer can: the looks stay as a second safeguard. It does so whether the command is
+	// run with an environment or without. It keeps the commands it was given and
 	// the folder the read's init named.
 	private sealed class PlantingGit(string at, Action<string> plant, bool before = false) : IInputCommandRunner
 	{
@@ -3003,7 +3073,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 	// Real git that tells a test of each command before it starts and once it has returned, with the folder the read's
 	// init named, on all three ways of running one. So a test can write a file at one command and remove it at a later
-	// one, as a sandboxed command timing itself between the read's two looks could. A test can give it a file as the
+	// one, as a process that can write the folder and times itself between the read's two looks could. A test can give
+	// it a file as the
 	// person's own (global) config.
 	private sealed class WatchedGit(
 		Action<IReadOnlyList<string>, string?> before, Action<IReadOnlyList<string>, string?, CommandResult> after,

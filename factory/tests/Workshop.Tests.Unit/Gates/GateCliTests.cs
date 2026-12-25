@@ -488,6 +488,7 @@ public sealed class GateCliTests : IDisposable
 		string construction = code[code.IndexOf(Construction, StringComparison.Ordinal)..];
 		construction[..construction.IndexOf(';', StringComparison.Ordinal)].Should().Contain(
 			"branchPush:newGitBranchPush(git,settings?.Repository,"
-			+ "TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)))");
+			+ "TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)),"
+			+ "GateFolder.Cache())");
 	}
 }

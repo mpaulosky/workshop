@@ -1190,8 +1190,9 @@ public sealed class GateTests : IDisposable
 		Received.InOrder(() =>
 		{
 			_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args =>
-					args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "add", "--detach", worktree, Head })),
+				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(Protected(
+					_root.Path, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", worktree, Head))),
+				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 				Arg.Any<CancellationToken>());
 			_scripts.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args =>
@@ -1435,6 +1436,98 @@ public sealed class GateTests : IDisposable
 			WorktreeGitTests.Variables));
 	}
 
+	// The baseline adds its worktree outside the sandbox, in the checkout, whose git config sandboxed commands can
+	// write: a checkout runs filters and hooks, and fetches a blob the checkout lacks from a promisor remote.
+	[Theory]
+	[InlineData("a smudge filter")]
+	[InlineData("a process filter")]
+	[InlineData("a post-checkout hook")]
+	[InlineData("a reference-transaction hook")]
+	[InlineData("a hook the config names itself")]
+	[InlineData("a promisor remote at an address that runs a program")]
+	[InlineData("a promisor remote and an SSH command")]
+	[InlineData("a promisor remote and a credential helper")]
+	public async Task BaselineAsync_ProgramsInTheCheckoutsConfig_RunsNoneAsItAddsTheWorktree(string program)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
+		using TempDirectory folder = new();
+		using TempDirectory outside = new();
+		await using GitBranchPushTests.AsksForALogin server = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		WorktreeGitTests.Planted planted = new(outside.Path);
+		string marker = "planted";
+		bool promisor = program.StartsWith("a promisor remote", StringComparison.Ordinal);
+		Task Config(string name, string value) => RealGit(real.Git, real.Root, "config", name, value);
+		switch (program)
+		{
+			case "a smudge filter":
+				await Config("filter.planted.smudge", planted.Program(marker, "cat"));
+				await WorktreeGitTests.Planted.AttributeAsync(real.Git, real.Root, ".gitignore filter=planted");
+				break;
+			case "a process filter":
+				await Config("filter.planted.process", planted.Program(marker, "exit 1"));
+				await WorktreeGitTests.Planted.AttributeAsync(real.Git, real.Root, ".gitignore filter=planted");
+				break;
+			case "a post-checkout hook":
+			case "a reference-transaction hook":
+				marker = program["a ".Length..^" hook".Length];
+				await Config("core.hooksPath", GitBranchPushTests.HooksFolder(planted, outside.Path, marker));
+				break;
+			case "a hook the config names itself":
+				await Config("hook.planted.command", planted.Program(marker, "exit 0"));
+				await Config("hook.planted.event", "post-checkout");
+				break;
+			case "a promisor remote at an address that runs a program":
+				// An ext:: address splits its command at spaces and knows no quotes, so the script is named as it is.
+				_ = planted.Program(marker, "exit 1");
+				await Config("remote.planted.url", "ext::sh " + Path.Combine(outside.Path, marker + ".sh"));
+				await Config("protocol.ext.allow", "always");
+				break;
+			case "a promisor remote and an SSH command":
+				await Config("remote.planted.url", "ssh://git@localhost/octo/app.git");
+				await Config("core.sshCommand", planted.Program(marker, "exit 1"));
+				break;
+			default:
+				await Config("remote.planted.url", $"http://127.0.0.1:{server.Port}/octo/app.git");
+				await Config("credential.helper", "!" + planted.Program(marker, "exit 0"));
+				break;
+		}
+
+		if (promisor)
+		{
+			await Config("core.repositoryFormatVersion", "1");
+			await Config("extensions.partialClone", "planted");
+			await Config("remote.planted.promisor", "true");
+			await WorktreeGitTests.DeleteObjectAsync(real.Git, real.Root, real.Main + ":.gitignore");
+		}
+
+		// A plain add runs the program.
+		await planted.ControlAsync(
+			real.Git, real.Root, [marker], [], "worktree", "add", "--detach", Path.Combine(folder.Path, "plain"), real.Main);
+		ICommandRunner scripts = Substitute.For<ICommandRunner>();
+		scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, PassingChecks(6, 4), string.Empty));
+		Gate sut = new(
+			real.Git, _branches, _checks, [], [], real.Folders, new FixedTime(FixedTime.Noon), FixedOrigin.At(real.Main),
+			scripts: scripts, scratchFolder: _scratch.Path);
+
+		// Act
+		Outcome<TestBaseline> outcome = await sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		planted.Markers().Should().BeEmpty("the add runs no program the checkout's config names");
+		if (promisor)
+		{
+			outcome.ErrorCode.Should().Be("Gate.GitFailed", "a blob the checkout lacks isn't fetched");
+			await scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		}
+		else
+		{
+			outcome.Value.Should().Be(new TestBaseline(real.Main, 10), outcome.Message);
+		}
+	}
+
 	[Fact]
 	public async Task BaselineAsync_ChecksFail_IsRefusedAndStillRemovesTheWorktree()
 	{
@@ -1495,7 +1588,9 @@ public sealed class GateTests : IDisposable
 		// Arrange
 		MainCheckout();
 		string? locked = null;
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("add")), Arg.Any<CancellationToken>())
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("add")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call =>
 			{
 				locked = Path.Combine(((IReadOnlyList<string>)call[0])[^2], "TestResults");
@@ -1530,7 +1625,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		MainCheckout();
-		Git("worktree", new CommandResult(128, string.Empty, "fatal: no\n"));
+		WorktreeAdd(new CommandResult(128, string.Empty, "fatal: no\n"));
 
 		// Act
 		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
@@ -1599,7 +1694,7 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().Be(new TestBaseline(Verified, 10));
 		await _git.Received(1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "worktree" && args[args.Count - 1] == Verified),
-			Arg.Any<CancellationToken>());
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>());
 		await _git.DidNotReceive().RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "rev-parse"), Arg.Any<CancellationToken>());
 		await _git.DidNotReceive().RunAsync(
@@ -2732,6 +2827,34 @@ public sealed class GateTests : IDisposable
 			PushFromTheFreshRepository("c7695bfe075a996eb6059c6d2713d42fcef2bf2e^{commit}:refs/heads/feature/42-x"));
 	}
 
+	// A release pushes too, so it asks whether origin/main is GitHub's as a run of the Gate does, right before the
+	// push: its other refusals come first and keep their codes.
+	[Theory]
+	[InlineData("Gate.OriginMismatch")]
+	[InlineData("Gate.OriginUnverified")]
+	public async Task ReleaseAsync_OriginCheckRefuses_IsRefusedAndPushesNothing(string code)
+	{
+		// Arrange
+		const string Why = "origin/main isn't GitHub's main.";
+		GoAhead(Head, "patch-1");
+		Gated(Head, passed: true);
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		_origin.Answer = Outcome<OriginMain>.Fail(code, Why);
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.ReleaseAsync(Issue, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(code);
+		outcome.Message.Should().Be(Why);
+		outcome.Value.Should().BeNull();
+		_origin.Reads.Should().Be(1);
+		foreach (string command in (string[])["init", "fetch", "push"])
+		{
+			Recorded(command).Should().BeEmpty($"no {command} runs for a release the origin check refuses");
+		}
+	}
+
 	[Fact]
 	public async Task ReleaseAsync_NoGoAheadOnProtectedChanges_IsRefused()
 	{
@@ -3624,8 +3747,8 @@ public sealed class GateTests : IDisposable
 	private void CheckOutMain(params (string Path, string Content)[] files)
 	{
 		_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "worktree" && args.Contains("add")),
-				Arg.Any<CancellationToken>())
+				Arg.Is<IReadOnlyList<string>>(args => IsWorktreeAdd(args)),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call =>
 			{
 				string tree = call.Arg<IReadOnlyList<string>>()[^2];
@@ -3668,6 +3791,28 @@ public sealed class GateTests : IDisposable
 
 		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
 		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
+		// The add runs with variables, after the lookups of the filters and of the hooks the checkout's config names:
+		// git exits 1 when it names none.
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "config"),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, string.Empty, string.Empty));
+		WorktreeAdd(new CommandResult(0, string.Empty, string.Empty));
+	}
+
+	// What git answers the baseline's worktree add, which runs with variables.
+	private void WorktreeAdd(CommandResult result)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => IsWorktreeAdd(args)),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(result);
+	}
+
+	// Whether a command is git's worktree add, whatever options it starts with.
+	private static bool IsWorktreeAdd(IReadOnlyList<string> args)
+	{
+		return CommandOf(args) == "worktree" && args.Contains("add");
 	}
 
 	// Gates the job in a repository at outer/repo, trusting these files above it.
@@ -3692,7 +3837,9 @@ public sealed class GateTests : IDisposable
 	// Makes git's worktree add write this file into the new worktree, as the checkout of origin/main would.
 	private void WorktreeAddWrites(string path, string content)
 	{
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("add")), Arg.Any<CancellationToken>())
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => IsWorktreeAdd(args)),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(call =>
 			{
 				string file = Path.Combine(((IReadOnlyList<string>)call[0])[^2], path);
@@ -3707,7 +3854,7 @@ public sealed class GateTests : IDisposable
 	{
 		return [.. _git.ReceivedCalls()
 			.Select(call => (IReadOnlyList<string>)call.GetArguments()[0]!)
-			.Where(args => args.Count > 3 && args[2] == "worktree" && args[3] == "add")
+			.Where(IsWorktreeAdd)
 			.Select(args => args[^2])];
 	}
 
