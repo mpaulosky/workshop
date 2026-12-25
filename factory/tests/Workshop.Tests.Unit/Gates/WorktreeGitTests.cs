@@ -409,6 +409,7 @@ public sealed class WorktreeGitTests : IDisposable
 		string commit = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
 		string name = filter == "a name with an equals sign" ? "a=b" : "planted";
 		string smudge = _planted.Program("planted", "cat > /dev/null\nprintf 'SMUDGED\\n'");
+		string program = smudge;
 		bool included = filter.EndsWith("only a conditional include names", StringComparison.Ordinal);
 		bool copied = filter.EndsWith("only an include in config.worktree names", StringComparison.Ordinal);
 		bool hook = filter.StartsWith("a hook", StringComparison.Ordinal);
@@ -443,8 +444,8 @@ public sealed class WorktreeGitTests : IDisposable
 			case "a hook only an include in config.worktree names":
 				// git runs this event in the new worktree's git dir, where the condition holds; post-checkout it runs in
 				// the checkout's own, where it doesn't.
-				await GitAsync(
-					real, root, "config", "--file", elsewhere, "hook.planted.command", _planted.Program("planted", "exit 0"));
+				program = _planted.Program("planted", "exit 0");
+				await GitAsync(real, root, "config", "--file", elsewhere, "hook.planted.command", program);
 				await GitAsync(real, root, "config", "--file", elsewhere, "hook.planted.event", "reference-transaction");
 				break;
 			default:
@@ -469,11 +470,17 @@ public sealed class WorktreeGitTests : IDisposable
 				await GitAsync(real, root, "config", "--worktree", "include.path", "../x.inc");
 			}
 
+			// The machine's own git config may name filters and hooks of its own, which the lookup lists too, and it
+			// exits 1 only when there are none at all. So only the planted one is asked for: no setting of its name,
+			// and none of any name whose value is its program.
 			CommandResult listed = await real.RunAsync(
 				["-C", root, "config", "--get-regexp", hook ? HookNames : FilterNames],
 				TestContext.Current.CancellationToken);
-			listed.Should().Be(
-				new CommandResult(1, string.Empty, string.Empty), "no lookup in the checkout lists the program");
+			listed.Error.Should().BeEmpty();
+			listed.ExitCode.Should().BeOneOf([0, 1], "the lookup lists other settings or none, and never fails");
+			listed.Output.Should().NotContain(
+				$"{(hook ? "hook" : "filter")}.{name}.", "no lookup in the checkout lists the planted name");
+			listed.Output.Should().NotContain(program, "no lookup in the checkout lists the program");
 		}
 
 		if (!hook)
