@@ -626,8 +626,75 @@ A manual job never comes here: its person builds it ([What changes for a manual 
 
 1. Save the diff. For every job, in every kind of run, run `git -C .worktrees/<n> rev-parse HEAD` first: that is the
    head the reviewers saw. Save the diff to that id, never to the name `HEAD`, which a commit made between the two
-   commands would move:
-   `<git> -C .worktrees/<n> diff --no-ext-diff --no-textconv origin/main...<head> > factory/jobs/<n>/review.diff`.
+   commands would move, and from a `main` GitHub has, in three steps:
+   - Read `<main>`, `git rev-parse origin/main`, once. Keep that full commit id in your conversation and never read
+     it again for this diff.
+   - Ask GitHub whether its own `main` contains it:
+     `gh api 'repos/{owner}/{repo}/compare/main...<main>' --jq .ahead_by`, as step 7.4.1 does before its merge. Only
+     exit 0 with exactly `0` lets the diff be made. Any other number, any other output or a failed call: save no
+     `review.diff`, start no reviewer, and stop and tell the person, quoting the answer. The job stays at Review.
+   - Make the trusted diff below in its review form, with `<old>` that same `<main>` and `<new>` the `<head>`: it
+     saves the full diff of `<main>...<head>` as `factory/jobs/<n>/review.diff`.
+
+   **The trusted diff** is the one command that compares two commits of a job, here and wherever a step names it.
+   A job's commands can write the worktree's `.git`, and a program one left running can move `origin/main` or change
+   git's settings there, so no diff between two commits is made in the worktree. Run it from the repository's root as
+   one command, outside the sandbox, with `<old>` and `<new>` each a full commit id you kept, never a shorter id or a
+   name, and `<form>` either `review` or `names`:
+
+   ```bash
+   (
+     form=<form>; old=<old>; new=<new>; job="$PWD/.worktrees/<n>"; saved="$PWD/factory/jobs/<n>/review.diff"
+     fail() { echo "$1" >&2; exit 1; }
+     [ "$form" = names ] || rm -f "$saved" 2>/dev/null
+     mkdir -p ~/.cache 2>/dev/null && own=$(mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null) \
+       || fail "NO FOLDER"
+     trap 'rm -rf "$own"' EXIT
+     export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
+     git=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
+       -c advice.graftFileDeprecated=false --git-dir="$own/git" -c core.hooksPath=/dev/null -C "$own")
+     git --git-dir="$own/git" -c core.hooksPath=/dev/null -C "$own" -c core.sharedRepository=false \
+       init --bare --quiet --template= "$own/git" || fail "NO FOLDER"
+     "${git[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
+       -c protocol.version=2 -c protocol.file.allow=always \
+       fetch --no-tags --no-recurse-submodules --quiet -- "$job" "$old" "$new" || fail "NO FETCH"
+     diff=("${git[@]}" diff --no-ext-diff --no-textconv --no-color --ignore-submodules=none)
+     if [ "$form" = names ]; then
+       "${diff[@]}" --name-only --no-renames -z "$old" "$new" > "$own/names" || fail "NO DIFF"
+       odd=$(LC_ALL=C tr -cd '\001-\037\177' < "$own/names" | wc -c) && [ "$odd" -eq 0 ] || fail "NO LIST"
+       tr '\0' '\n' < "$own/names"
+     else
+       base=$("${git[@]}" merge-base "$old" "$new") || fail "NO DIFF"
+       "${diff[@]}" --full-index --submodule=short "$base" "$new" > "$own/patch" || fail "NO DIFF"
+       sum=$(sha256sum < "$own/patch") || fail "NO HASH"
+       cat "$own/patch" > "$saved" || { rm -f "$saved" 2>/dev/null; fail "NO SAVE"; }
+       echo "${sum%% *}"
+     fi
+   )
+   ```
+
+   Its bare repository is your own: a new folder under `~/.cache`, made by this command for this one diff and
+   removed by it however it ends, never kept for another diff or another job. It's never in `$TMPDIR`, `/tmp`, the
+   repository, the worktree or `factory/jobs/`, which a job's commands can write, and no agent is told its path. It
+   fetches the two commits from the worktree by their full ids, checks every object it gets against its id, and takes
+   no name and no setting from the worktree. Every job's diffs are made this way, a held job's included.
+   - The review form (`review`) removes any earlier `factory/jobs/<n>/review.diff` first, makes the full patch of
+     `<old>...<new>` in its own folder, and only then writes `factory/jobs/<n>/review.diff` and prints the SHA-256
+     of the bytes it made, hashed from its own copy and never from the file in `factory/jobs/`. Only exit 0 with
+     exactly one line, the SHA-256, means the diff was saved.
+   - The names form (`names`) prints the paths that differ between `<old>` and `<new>`, one to a line, with both the
+     old and the new path of a renamed file, and writes no file. Only exit 0 gives a list. It fails, printing no
+     list, when a path can't be printed as it is on one line, so no path of such a list is ever read.
+
+   Any other exit code means the diff or the list couldn't be made, whatever was printed. The command then names the
+   step that failed on stderr (`NO FOLDER`, `NO FETCH`, `NO DIFF`, `NO LIST`, `NO HASH` or `NO SAVE`), and each step
+   that uses a form says what happens to its job.
+   When the review form fails here, the diff couldn't be made or saved: save no `review.diff`, start no reviewer, and
+   stop and tell the person, quoting what it printed. The job stays at Review. Never go on with an earlier diff.
+   Keep the SHA-256 the review form prints in your conversation, never in a file, beside the kept head, and replace
+   it each time this step saves `review.diff`, step 7.4.2's save on `HELD` included. Never compute it later from the
+   file in `factory/jobs/`, which an agent can write.
+   One read of a job's commits stays in the worktree, the parent check of a manual job's fix, and runs with `<git>`.
    `<git>` stands for a read that must not trust the worktree's `.git`, where a job's commands can plant a replace
    ref, a grafts file, a shallow file or a commit-graph: it ignores all four and fetches nothing, with the options
    and variables step 7.4.1's merge check uses. It is exactly:
@@ -927,6 +994,18 @@ step 3 does after its move.
    the merge gate and merged. Keep the head each step 7.4.1 leaves in your conversation too. It is the `<head>` steps
    7.4.2 and 7.4.3 pass. Any other head than the looks below allow, in the worktree, in `gate.json` or on the
    pull request, gets `job.cs move <n> escalated --note "head moved after review"`, never a push or a merge.
+   The diff the reviewers read must still be the one step 6.1 saved, too. **The review diff check:** right before
+   every `job.cs merge <n> --head <head>`, the first one and each rerun, run
+   `sha256sum factory/jobs/<n>/review.diff` and compare the SHA-256 it prints with the one you kept. When the file
+   is missing, or its SHA-256 differs from the kept one, the job isn't merged:
+   `job.cs move <n> escalated --note "review diff changed after review"`. A missing file is never skipped or taken as
+   unchanged, and a different one never only warns and is never saved again and merged.
+   Where a go-ahead typed in this session supplies the kept head and this session saved no `review.diff` for the
+   job, there is no kept SHA-256 to compare: say so, skip the check, and the rules for the go-ahead and the reviewed
+   head decide, as they do today. Never escalate such a job for the missing SHA-256, and never take one from the
+   `review.diff` on disk in its place. A session that saved a `review.diff` for the job compares it, whether or not a
+   go-ahead holds. A job with neither a kept head nor such a go-ahead never gets here: the start of step 7 escalates
+   it.
    1. Bring the branch up to date. First read the worktree's head
       (`git -C .worktrees/<n> rev-parse HEAD`): it must be the kept head or, when step 7.4.3 sent the job back here,
       the head the earlier step 7.4.1 left. Keep it in your conversation as `<before>`. Then `git fetch origin main`,
@@ -1005,6 +1084,9 @@ step 3 does after its move.
       go-ahead saw (a merge of `main` that changes only lines further away doesn't hold the push), and nothing was
       pushed, so don't run `job.cs merge`: save `review.diff` as in step 6.1 and escalate as in step 6.8, with this
       Round's reviews.
+      When step 6.1 can't save it there, because GitHub doesn't confirm `<main>` or the review form fails, save no
+      `review.diff`, stop and tell the person, and show them no earlier diff. Don't go on to step 6.8's escalation:
+      the job stays at Approve.
       Right before `job.cs merge <n> --head <head>`, the worktree's head must still be the head step 7.4.1 left, and
       so must `gate.json`'s `head`.
       So must the pull request's head on GitHub, `gh pr view <pr> --json headRefOid --jq .headRefOid`, since a commit
@@ -1020,6 +1102,8 @@ step 3 does after its move.
       - Otherwise, any other head: `job.cs move <n> escalated --note "head moved after review"`, never a merge.
 
       When `gh` can't give the head, don't run `job.cs merge` either: stop and tell the person.
+      After those looks, once they let the job go on and right before `job.cs merge <n> --head <head>`, make step
+      7.4's review diff check: it comes between the looks and the merge, never before a wait.
    3. `job.cs merge <n> --head <head>`. `<head>` is again the head step 7.4.1 left. While it refuses with
       `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait
       in the background for the pull request's checks, and run it again once the wait exits, for up to 30 minutes
@@ -1044,6 +1128,8 @@ step 3 does after its move.
       the same order: the head step 7.4.1 left goes on to the rerun; otherwise the head from before the push, which
       differs from it, waits for the next look, never a rerun, until this step's 30 minutes end; otherwise, and once
       they end, the job gets `job.cs move <n> escalated --note "head moved after review"`.
+      After each repeat of those looks, and right before the rerun of `job.cs merge <n> --head <head>`, make step
+      7.4's review diff check again.
    4. `MERGED`: the merge starts the Release workflow, which opens a blog pull request from `docs/release-notes` that
       merges itself. Wait in the background for it to merge, since `main` takes only up-to-date branches; the wait
       exits 0 once it has, and 1 after 30 minutes:
@@ -1291,6 +1377,8 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   - a conflict with `main`: merge it, keeping both sides of each conflict whole, only where each side only adds lines
     (a list, a set of usings, a section of a Markdown file); any other conflict parks the job.
 
+  That rerun of the merge after a failed check is a merge like any other: make step 7.4's review diff check once the
+  checks have run again and right before `job.cs merge <n> --head <head>`.
   Before committing a fix, list what it changed (`git -C .worktrees/<n> diff --name-only`, and for a merge the
   conflicted files): a fix that touches a file matching `protectedPaths` or `humanPaths` in `factory/config.json` is
   not committed. Abort a merge (`git -C .worktrees/<n> merge --abort`); leave any other fix uncommitted, since the
@@ -1299,11 +1387,14 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   After a format or line fix, read the worktree's new head (`git -C .worktrees/<n> rev-parse HEAD`) and, before it
   becomes the kept head, check two things. Its only parent must be the head step 7.4.1 left:
   `<git> -C .worktrees/<n> rev-list --parents -n 1 <new head>` prints the new head, then that head, and nothing
-  more. And the diff between the two, `<git> -C .worktrees/<n> diff --name-only <that head> <new head>`, must list
-  only the files the fix changed, as you listed them before the commit. Both run with `<git>`, as step 6.1 states it,
-  so nothing a job's commands planted in the worktree's `.git` answers for the commit. Anything else, or a check git
-  can't answer, gets
-  `job.cs move <n> escalated --note "head moved after review"`, with no merge gate and no merge. When both hold, that
+  more. And the diff between the two, the names form of step 6.1's trusted diff with `<old>` `<that head>` and
+  `<new>` `<new head>`, must list only the files the fix changed, as you listed them before the commit, and no file
+  matching `protectedPaths` or `humanPaths` in `factory/config.json`, even one you listed before the commit. The
+  parent check runs with `<git>`, as step 6.1 states it, so nothing a job's commands planted in the worktree's `.git`
+  answers for the commit. Anything else, or a check git can't answer, gets
+  `job.cs move <n> escalated --note "head moved after review"`, with no merge gate and no merge. A list the names
+  form can't make, one with a path it can't print included, is such a check, never an empty list and never a job to
+  park: read no path of it. When both hold, that
   commit, your own, is now the kept head and the head step 7.4.1 left. Then, before step 7.4.2 runs again, read the
   pull request's head again (`gh pr view <pr> --json headRefOid --jq .headRefOid`) and keep it as the head from
   before the push, in place of the one step 7.4.1 read: an earlier step 7.4.2 may have pushed since, and GitHub can
@@ -1474,20 +1565,22 @@ and the Gate no longer pushes on it.
   `warning` finding (step 6.7 sends the job to the approver or escalates it instead, and either ends it), the builder
   answers with no `BLOCKED: spec:`
   (step 4.2 escalates the job instead, which ends it), and the files rule below doesn't end it.
-- **The files rule:** the person saw the branch at `<head>`. When `gate.json`'s `humanPaths` names a file that
-  differs between that head and the branch's (`git -C .worktrees/<n> diff --name-only <head> HEAD`), the go-ahead
-  lapsed: step 7.1 escalates the job with the reason "go-ahead lapsed: changes files a person decides on since the
-  go-ahead:" followed by those files. When `gate.json` has `"noPersonReview": true`, step 7.1 doesn't escalate the job
-  for it: the go-ahead has still ended, and the approver answers, as on a job with no go-ahead, unless the job was
-  stopped earlier, which still needs a new go-ahead since the stop. A diff git can't make, such as one naming a head
-  the worktree doesn't have, ends
-  it too, with git's message as the reason, and still escalates whatever `noPersonReview` says. The name diff doesn't
-  count for a `protectedChanged` file: the protected
-  patch decides, which `job.cs go-ahead <n>` reads again at the worktree's head, against GitHub's `main`. A merge of
-  `main` that changes only other lines of such a file keeps the go-ahead. It lapses (`Job.GoAheadLapsed`) when the
-  job's protected changes differ from the ones the person saw, when `main` changed them or a line within 10 lines of
-  them, or when GitHub's `main` can't be verified. When `gate.json` has `"noPersonReview": true`, step 7.1 sends the
-  job to the approver for changed protected changes it could read, and still escalates it for every other lapse.
+- **The files rule:** the person saw the branch at `<head>`. When `gate.json`'s `humanPaths` names a file that differs
+  between that head and the kept head (the names form of step 6.1's trusted diff, with `<old>` the go-ahead's `<head>`
+  and `<new>` the kept head), the go-ahead lapsed: step 7.1 escalates the job with the reason "go-ahead lapsed:
+  changes files a person decides on since the go-ahead:" followed by those files. When `gate.json` has
+  `"noPersonReview": true`, step 7.1 doesn't escalate the job for it: the go-ahead has still ended, and the approver
+  answers, as on a job with no go-ahead, unless the job was stopped earlier, which still needs a new go-ahead since
+  the stop. A diff git can't make, such as one naming a head the worktree doesn't have, ends it too, with git's
+  message as the reason, and still escalates whatever `noPersonReview` says. A list the names form can't make for any
+  other reason, one with a path it can't print included, ends it the same way: read no path of such a list, the
+  go-ahead doesn't hold, and the job goes to step 7.3 whatever `noPersonReview` says. The name diff doesn't count for
+  a `protectedChanged` file: the protected patch decides, which `job.cs go-ahead <n>` reads again at the worktree's
+  head, against GitHub's `main`. A merge of `main` that changes only other lines of such a file keeps the go-ahead. It
+  lapses (`Job.GoAheadLapsed`) when the job's protected changes differ from the ones the person saw, when `main`
+  changed them or a line within 10 lines of them, or when GitHub's `main` can't be verified. When `gate.json` has
+  `"noPersonReview": true`, step 7.1 sends the job to the approver for changed protected changes it could read, and
+  still escalates it for every other lapse.
 - A clean merge of `main` runs only the merge gate again (step 7.4.2); a conflict fix runs Review again, through
   step 5.
 - An escalation for any reason ends it: the person gives it again, or asks for changes, as for any escalated job.

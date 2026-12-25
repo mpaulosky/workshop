@@ -59,6 +59,12 @@ script, prompt and config file here is written from scratch, and none of its fil
    `https://github.com/<repository>/pull/<n>`, from `repository` in `factory/config.json`. With no `repository`, the
    panel shows it as plain text too. A job with no pull request shows neither.
 8. **Review** (routed, in parallel). Code always; security when intake flags `security`; UX and UI when it flags `ui`.
+   The diff they read, `review.diff`, comes from a fresh bare repository made for that one diff and removed after it,
+   filled from the worktree by full commit ids, against a `main` GitHub confirmed. It takes no name and no setting
+   from the worktree, whose `.git` a job's commands can write: a moved `origin/main` or a changed git setting there
+   would hide a change from the reviewers. A held job's diff is made the same way. The session keeps the diff's
+   SHA-256 beside the head the reviewers saw, and a `review.diff` that is missing or different right before a merge
+   escalates the job instead.
 9. **Approve** (Opus). APPROVE merges `main` into the branch locally, runs the merge gate (fast and slow tiers) before
    pushing it, waits for CI and squash-merges; ESCALATE marks the PR ready and labels the issue `workshop:needs-human`.
    The dashboard's card shows each step it waits on, yellow until it's met and green after: `awaiting sync` until the
