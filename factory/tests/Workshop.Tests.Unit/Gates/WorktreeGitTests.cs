@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text;
 
 using Workshop.Gates;
@@ -31,6 +32,17 @@ public sealed class WorktreeGitTests : IDisposable
 	internal const string FilterNames = @"^filter\.";
 	internal const string FiltersLookup = "config|-z|--name-only|--get-regexp|" + FilterNames;
 	internal const string SubmodulesLookup = "ls-files|--stage|-z";
+
+	// The lookups of the hooks the config names by itself and of the conditional includes, by their patterns.
+	internal const string HookNames = @"^hook\.";
+	internal const string IncludeNames = @"^includeif\.";
+
+	// What the add answers a checkout whose own config holds a conditional include.
+	internal static string ConditionalInclude(string checkout)
+	{
+		return $"{checkout}'s git config holds a conditional include, which can name a program only the new worktree's "
+			+ "git would run, so nothing was added. Remove the include, then try again.\n";
+	}
 	internal const string Status = "status|--porcelain|--ignore-submodules=dirty";
 
 	// The locale git runs in where a test says so: in a UTF-8 one, a pattern's "." matches no byte that isn't UTF-8.
@@ -361,16 +373,20 @@ public sealed class WorktreeGitTests : IDisposable
 
 	// The baseline adds its worktree outside the sandbox, in a checkout whose git config a job's commands can write: a
 	// checkout runs each file's smudge or process filter. The smudge filter here would write other bytes than the
-	// stored ones, and the process filter never answers.
+	// stored ones, and the process filter never answers. A conditional include can name a program that only the new
+	// worktree's git dir brings in, which no lookup in the checkout lists: such a checkout gets no worktree at all.
 	[Theory]
 	[InlineData("smudge alone")]
 	[InlineData("smudge, required")]
 	[InlineData("process")]
 	[InlineData("a name with an equals sign")]
 	[InlineData("smudge in the person's own config")]
-	public async Task AddAsync_FilterInTheConfig_ChecksOutTheFileAsStoredWithoutRunningIt(string filter)
+	[InlineData("a smudge filter only a conditional include names")]
+	[InlineData("a hook only a conditional include names")]
+	public async Task AddAsync_FilterOrHookInTheConfig_NeverRunsIt(string filter)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(filter);
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
 		string persons = Path.Combine(_outside.Path, "person.gitconfig");
 		await File.WriteAllTextAsync(persons, string.Empty, TestContext.Current.CancellationToken);
@@ -379,13 +395,29 @@ public sealed class WorktreeGitTests : IDisposable
 		string commit = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
 		string name = filter == "a name with an equals sign" ? "a=b" : "planted";
 		string smudge = _planted.Program("planted", "cat > /dev/null\nprintf 'SMUDGED\\n'");
+		bool included = filter.EndsWith("only a conditional include names", StringComparison.Ordinal);
+		bool hook = filter == "a hook only a conditional include names";
+		string elsewhere = Path.Combine(_outside.Path, "included.gitconfig");
 		switch (filter)
 		{
 			case "process":
 				await GitAsync(real, root, "config", $"filter.{name}.process", _planted.Program("planted", "exit 1"));
 				break;
 			case "smudge in the person's own config":
+				// The person's own conditional include, which a job's commands can't write, doesn't stop the add.
+				await File.WriteAllTextAsync(elsewhere, string.Empty, TestContext.Current.CancellationToken);
 				await GitAsync(real, root, "config", "--file", persons, $"filter.{name}.smudge", smudge);
+				await GitAsync(real, root, "config", "--file", persons, "includeIf.gitdir:**/worktrees/**.path", elsewhere);
+				break;
+			case "a smudge filter only a conditional include names":
+				await GitAsync(real, root, "config", "--file", elsewhere, $"filter.{name}.smudge", smudge);
+				break;
+			case "a hook only a conditional include names":
+				// git runs this event in the new worktree's git dir, where the condition holds; post-checkout it runs in
+				// the checkout's own, where it doesn't.
+				await GitAsync(
+					real, root, "config", "--file", elsewhere, "hook.planted.command", _planted.Program("planted", "exit 0"));
+				await GitAsync(real, root, "config", "--file", elsewhere, "hook.planted.event", "reference-transaction");
 				break;
 			default:
 				await GitAsync(real, root, "config", $"filter.{name}.smudge", smudge);
@@ -397,12 +429,25 @@ public sealed class WorktreeGitTests : IDisposable
 			await GitAsync(real, root, "config", $"filter.{name}.required", "true");
 		}
 
-		await Planted.AttributeAsync(real, root, $"one.txt filter={name}");
+		if (included)
+		{
+			await GitAsync(real, root, "config", "includeIf.gitdir:**/worktrees/**.path", elsewhere);
+			CommandResult listed = await real.RunAsync(
+				["-C", root, "config", "--get-regexp", hook ? HookNames : FilterNames],
+				TestContext.Current.CancellationToken);
+			listed.Should().Be(
+				new CommandResult(1, string.Empty, string.Empty), "no lookup in the checkout lists the program");
+		}
 
-		// A plain add runs the filter, and a smudge filter decides the file's bytes.
+		if (!hook)
+		{
+			await Planted.AttributeAsync(real, root, $"one.txt filter={name}");
+		}
+
+		// A plain add runs the program, and a smudge filter decides the file's bytes.
 		string plain = Path.Combine(_folder.Path, "plain");
 		await _planted.ControlAsync(real, root, ["planted"], [], "worktree", "add", "--detach", plain, commit);
-		if (filter != "process")
+		if (filter != "process" && !hook)
 		{
 			(await File.ReadAllTextAsync(Path.Combine(plain, "one.txt"), TestContext.Current.CancellationToken))
 				.Should().Be("SMUDGED\n");
@@ -416,10 +461,18 @@ public sealed class WorktreeGitTests : IDisposable
 			git, root, worktree, commit, TestContext.Current.CancellationToken);
 
 		// Assert
+		_planted.Ran("planted").Should().BeFalse("the add runs no filter and no hook the config names");
+		if (included)
+		{
+			added.Should().Be(new CommandResult(128, string.Empty, ConditionalInclude(root)));
+			Directory.Exists(worktree).Should().BeFalse();
+			git.Of("add").Should().BeEmpty();
+			return;
+		}
+
 		added.ExitCode.Should().Be(0, added.Error);
 		(await File.ReadAllTextAsync(Path.Combine(worktree, "one.txt"), TestContext.Current.CancellationToken))
 			.Should().Be("one.txt\n", "the file is checked out as it's stored");
-		_planted.Ran("planted").Should().BeFalse("the add runs no filter the config names");
 		(await GitAsync(real, worktree, "rev-parse", "HEAD")).Trim().Should().Be(commit);
 
 		// This git skips a filter's smudge once its process is set to nothing, so only the add's variables show that
@@ -433,6 +486,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[Theory]
 	[InlineData("the lookup fails")]
 	[InlineData("a name that isn't UTF-8")]
+	[InlineData("the conditional includes can't be listed")]
 	public async Task AddAsync_FiltersCantBeTurnedOff_FailsAndAddsNothing(string why)
 	{
 		// Arrange
@@ -442,16 +496,18 @@ public sealed class WorktreeGitTests : IDisposable
 		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
 		string commit = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
 		string worktree = Path.Combine(_folder.Path, "added");
-		bool lookupFails = why == "the lookup fails";
+		bool lookupFails = why != "a name that isn't UTF-8";
+		string failing = why == "the lookup fails" ? FilterNames : IncludeNames;
 		if (!lookupFails)
 		{
 			await _planted.FilterNotUtf8Async(real, root, "one.txt");
 		}
 
+		// Only that one lookup fails: the others answer as real git does.
 		RecordingGit git = new(real)
 		{
 			Always = Utf8Locale,
-			Answer = args => lookupFails && args.Contains("config") && args.Contains(FilterNames)
+			Answer = args => lookupFails && args.Contains("config") && args.Contains(failing)
 				? new CommandResult(128, string.Empty, Error)
 				: null,
 		};
@@ -470,6 +526,182 @@ public sealed class WorktreeGitTests : IDisposable
 		git.Calls.Should().NotBeEmpty()
 			.And.NotContain(call => call.Line.Contains("|worktree|add|", StringComparison.Ordinal));
 		_planted.Ran("planted").Should().BeFalse("nothing was added, so git checked nothing out");
+	}
+
+	// Whatever the condition says and whether or not it holds in the checkout, it can hold in the new worktree's git
+	// dir, and what it brings in there no lookup in the checkout lists.
+	[Theory]
+	[InlineData("gitdir")]
+	[InlineData("gitdir/i")]
+	[InlineData("onbranch")]
+	[InlineData("in a file the config includes")]
+	[InlineData("in the checkout's own config.worktree")]
+	public async Task AddAsync_ConditionalIncludeInTheCheckoutsConfig_IsRefusedAndAddsNothing(string include)
+	{
+		// Arrange
+		string persons = Path.Combine(_outside.Path, "person.gitconfig");
+		await File.WriteAllTextAsync(persons, string.Empty, TestContext.Current.CancellationToken);
+		PersonsGit real = new(new ProcessCommandRunner("git"), persons);
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string commit = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
+		string elsewhere = Path.Combine(_outside.Path, "included.gitconfig");
+		await File.WriteAllTextAsync(elsewhere, string.Empty, TestContext.Current.CancellationToken);
+		switch (include)
+		{
+			case "gitdir":
+				await GitAsync(real, root, "config", "includeIf.gitdir:**/worktrees/**.path", elsewhere);
+				break;
+			case "gitdir/i":
+				await GitAsync(real, root, "config", "includeIf.gitdir/i:**/WORKTREES/**.path", elsewhere);
+				break;
+			case "onbranch":
+				await GitAsync(real, root, "config", "includeIf.onbranch:never.path", elsewhere);
+				break;
+			case "in a file the config includes":
+				string nested = Path.Combine(_outside.Path, "nested.gitconfig");
+				await GitAsync(real, root, "config", "--file", nested, "includeIf.gitdir:**/worktrees/**.path", elsewhere);
+				await GitAsync(real, root, "config", "include.path", nested);
+				break;
+			default:
+				await GitAsync(real, root, "config", "extensions.worktreeConfig", "true");
+				await GitAsync(real, root, "config", "--worktree", "includeIf.onbranch:never.path", elsewhere);
+				break;
+		}
+
+		string worktree = Path.Combine(_folder.Path, "added");
+		RecordingGit git = new(real);
+
+		// Act
+		CommandResult added = await WorktreeGit.AddAsync(
+			git, root, worktree, commit, TestContext.Current.CancellationToken);
+
+		// Assert
+		added.Should().Be(new CommandResult(128, string.Empty, ConditionalInclude(root)));
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => call.Line.Contains("|worktree|add|", StringComparison.Ordinal));
+		Directory.Exists(worktree).Should().BeFalse();
+	}
+
+	// git runs neither hook for a removal today, so only the variables of the remove show that both are off: the one
+	// only the worktree's own config.worktree names and the one only the checkout's does.
+	[Fact]
+	public async Task RemoveUnchangedAsync_HooksNamedInTheWorktreeAndTheCheckout_TurnsBothOff()
+	{
+		// Arrange
+		ProcessCommandRunner real = new("git");
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string worktree = Path.Combine(_folder.Path, "linked");
+		await GitAsync(real, root, "worktree", "add", worktree, "-b", "feature/7-x");
+		await GitAsync(real, root, "config", "extensions.worktreeConfig", "true");
+		foreach ((string folder, string hook) in new[] { (worktree, "inworktree"), (root, "incheckout") })
+		{
+			await GitAsync(real, folder, "config", "--worktree", $"hook.{hook}.command", "true");
+			await GitAsync(real, folder, "config", "--worktree", $"hook.{hook}.event", "post-rewrite");
+		}
+
+		RecordingGit git = new(real);
+
+		// Act
+		CommandResult removed = await WorktreeGit
+			.RemoveUnchangedAsync(git, root, worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		removed.ExitCode.Should().Be(0, removed.Error);
+		Directory.Exists(worktree).Should().BeFalse();
+		Dictionary<string, string> settings = SettingsOf(git.Of("remove").Should().ContainSingle().Which.Variables);
+		settings.Should().Contain("hook.inworktree.enabled", "false").And.Contain("hook.incheckout.enabled", "false");
+	}
+
+	// The guard on a command that changes something: a lookup of the hooks that fails isn't a config with no hooks,
+	// and a hook whose name can't be handed back to git can't be turned off.
+	[Theory]
+	[InlineData("add", "the lookup fails")]
+	[InlineData("add", "a name that isn't UTF-8")]
+	[InlineData("branch -D", "the lookup fails")]
+	[InlineData("branch -D", "a name that isn't UTF-8")]
+	[InlineData("remove", "the lookup in the checkout fails")]
+	[InlineData("remove", "the lookup in the worktree fails")]
+	[InlineData("remove", "a name that isn't UTF-8 only in the checkout's own config.worktree")]
+	[InlineData("remove", "a name that isn't UTF-8 only in the worktree's config.worktree")]
+	public async Task AddChangeOrRemove_HooksCantBeTurnedOff_FailsAndNeverRunsTheCommand(string command, string why)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(why);
+		CommandResult failed = new(3, "hook.listed.command\0", "fatal: bad config line 3 in file .git/config\n");
+		ProcessCommandRunner real = new("git");
+		string root = await NewRepositoryAsync(real, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string commit = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
+		string linked = Path.Combine(_folder.Path, "linked");
+		await GitAsync(real, root, "worktree", "add", linked, "-b", "feature/7-x");
+		await GitAsync(real, root, "branch", "feature/8-y");
+		string added = Path.Combine(_folder.Path, "added");
+		bool lookupFails = why.EndsWith("fails", StringComparison.Ordinal);
+		// The folder whose lookup can't turn the hooks off, which a refusal for a name names.
+		string asked = command == "remove" && why.Contains("worktree", StringComparison.Ordinal)
+			&& !why.Contains("checkout", StringComparison.Ordinal) ? linked : root;
+		if (!lookupFails)
+		{
+			bool own = command == "remove";
+			if (own)
+			{
+				await GitAsync(real, root, "config", "extensions.worktreeConfig", "true");
+			}
+
+			await Planted.HookNotUtf8Async(real, asked, own ? "config.worktree" : "config");
+		}
+
+		// Only that one lookup fails: the others answer as real git does.
+		RecordingGit git = new(real)
+		{
+			Always = Utf8Locale,
+			Answer = args => lookupFails && args[1] == asked && args.Contains("config") && args.Contains(HookNames)
+				? failed
+				: null,
+		};
+
+		// Act
+		CommandResult answer = command switch
+		{
+			"add" => await WorktreeGit.AddAsync(git, root, added, commit, TestContext.Current.CancellationToken),
+			"branch -D" => await WorktreeGit.ChangeAsync(
+				git, root, ["branch", "-D", "feature/8-y"], TestContext.Current.CancellationToken),
+			_ => await WorktreeGit.RemoveUnchangedAsync(git, root, linked, TestContext.Current.CancellationToken),
+		};
+
+		// Assert
+		answer.Should().Be(lookupFails
+			? failed
+			: new CommandResult(
+				128, string.Empty,
+				$"{asked}'s git config names a hook whose name isn't UTF-8, so it can't be turned off.\n"));
+		git.Calls.Should().NotBeEmpty().And.NotContain(call =>
+			call.Line.Contains("|worktree|add|", StringComparison.Ordinal)
+			|| call.Line.Contains("|branch|-D|", StringComparison.Ordinal)
+			|| call.Line.Contains("|worktree|remove|", StringComparison.Ordinal));
+		Directory.Exists(added).Should().BeFalse();
+		Directory.Exists(linked).Should().BeTrue();
+		(await GitAsync(real, root, "for-each-ref", "--format=%(refname)", "refs/heads")).Split('\n')
+			.Should().Contain("refs/heads/feature/7-x").And.Contain("refs/heads/feature/8-y");
+	}
+
+	// The settings a command's variables carry through GIT_CONFIG_COUNT and its keys and values, by name. Each has a
+	// place below the count, since git reads no setting at or after it.
+	internal static Dictionary<string, string> SettingsOf(string? variables)
+	{
+		variables.Should().NotBeNull("the command runs with variables");
+		Dictionary<string, string> set = variables!.Split('|')
+			.Select(variable => variable.Split('=', 2)).ToDictionary(parts => parts[0], parts => parts[1]);
+		Dictionary<string, string> settings = new(StringComparer.Ordinal);
+		foreach ((string name, string key) in set.Where(variable =>
+			variable.Key.StartsWith("GIT_CONFIG_KEY_", StringComparison.Ordinal)))
+		{
+			string place = name["GIT_CONFIG_KEY_".Length..];
+			int.Parse(place, CultureInfo.InvariantCulture).Should().BeLessThan(
+				int.Parse(set["GIT_CONFIG_COUNT"], CultureInfo.InvariantCulture), $"git reads {key} only below the count");
+			settings[key] = set["GIT_CONFIG_VALUE_" + place];
+		}
+
+		return settings;
 	}
 
 	// Adds an index entry whose path is "li", the byte 0xFF and "b", which is no UTF-8. .NET can't pass that byte as an
@@ -650,6 +882,14 @@ public sealed class WorktreeGitTests : IDisposable
 			await AppendAsync(await PathInGitAsync(git, folder, "config"), "[filter \"a", $"b\"]\n\tclean = {program}\n");
 			await AppendAsync(await PathInGitAsync(git, folder, "info/attributes"), $"{file} filter=a", "b\n");
 			Touch(Path.Combine(folder, file));
+		}
+
+		// A hook the config names by itself whose name is "a", the byte 0xFF and "b", which is no UTF-8, in one of the
+		// folder's own config files: "config", or "config.worktree". It runs nothing.
+		public static async Task HookNotUtf8Async(ICommandRunner git, string folder, string file)
+		{
+			await AppendAsync(
+				await PathInGitAsync(git, folder, file), "[hook \"a", "b\"]\n\tcommand = true\n\tevent = post-rewrite\n");
 		}
 
 		// A text conversion for the files a pattern names, which git diff runs before it compares them. Its marker is

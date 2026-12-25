@@ -115,9 +115,9 @@ public sealed class GateFolderTests : IDisposable
 		Directory.EnumerateFileSystemEntries(Path.GetTempPath(), prefix + "*").Should().BeEmpty();
 	}
 
-	// A job's commands can't write the cache folder, but the removal is still the one both repositories share, and the
-	// baseline's own stays in the temporary folder: a link in the folder's place is removed as a link. The removal runs
-	// as on Windows, where it looks at the folder's files before the delete.
+	// A job's commands can't write the cache folder, but the removal is still the one the two repositories, clean.cs's
+	// and the baseline's folder share: a link in the folder's place is removed as a link. The removal runs as on
+	// Windows, where it looks at the folder's files before the delete.
 	[Theory]
 	[InlineData("before the removal starts")]
 	[InlineData("at the last moment before the delete")]

@@ -602,6 +602,52 @@ public sealed class GitBranchPushTests : IDisposable
 			.And.NotContain(arg => arg.Contains("Octo/App", StringComparison.Ordinal));
 	}
 
+	// The push removes its folder through the one shared removal, which off Windows changes no file's mode: a removal
+	// of the push's own that cleared read-only first would make the file writable, here as behind a link.
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task PushAsync_ReadOnlyFileThatCantBeDeleted_KeepsItsMode()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		ICommandRunner git = AnsweringGit();
+		string? locked = null;
+		Answer(git, "push", args =>
+		{
+			// A file can't be deleted from a folder its user may not write.
+			locked = Path.Combine(FreshFolderOf(args), "kept");
+			Directory.CreateDirectory(locked);
+			string file = Path.Combine(locked, "file");
+			File.WriteAllText(file, "kept");
+			File.SetUnixFileMode(file, UnixFileMode.UserRead);
+			File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+			return s_done;
+		});
+
+		try
+		{
+			// Act
+			Outcome<bool> outcome = await Sut(git).PushAsync(
+				_folder.Path, Commit, Branch, Go, TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.Should().BeEquivalentTo(new { Value = true, ErrorCode = (string?)null });
+			locked.Should().NotBeNull();
+			string file = Path.Combine(locked!, "file");
+			File.Exists(file).Should().BeTrue("the delete fails in a folder its user may not write");
+			File.GetUnixFileMode(file).Should().Be(UnixFileMode.UserRead);
+			File.GetUnixFileMode(locked!).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserExecute);
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (locked is not null)
+			{
+				File.SetUnixFileMode(locked, UserOnly);
+			}
+		}
+	}
+
 	// The substituted git answers every command with exit code 0, so an ignored failure would go on to the push.
 	[Theory]
 	[InlineData("a plain file")]

@@ -139,6 +139,31 @@ public sealed partial class ScriptWiringTests
 		code.IndexOf(Load + Refusal, StringComparison.Ordinal).Should().BeLessThan(built);
 	}
 
+	// job.cs calls GitHub outside the sandbox, and gh fills {owner}/{repo} from the checkout's origin, which sandboxed
+	// commands can change: both adapters get the one runner that names the trusted repository itself.
+	[Fact]
+	public void JobScript_IssuesAndPullRequests_GetTheRunnerThatNamesTheTrustedRepository()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", "job.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		Match runner = NamingRunner().Match(code);
+		runner.Success.Should().BeTrue(
+			"job.cs assigns CleanCli.Gh over gh, with settings.Repository and the repositories "
+			+ "TrustedRepositories.Variable names, to a variable");
+		foreach (string adapter in new[] { "GhIssueTracker", "GhPullRequests" })
+		{
+			MatchCollection built = Regex.Matches(code, $@"\b{adapter}\w+=new\((?<arguments>[^;]*)\);|new{adapter}\(");
+			built.Should().ContainSingle($"job.cs builds one {adapter}")
+				.Which.Groups["arguments"].Value.Should().Be(
+					runner.Groups["name"].Value, $"{adapter} calls gh through the runner that names the repository");
+		}
+	}
+
 	// The code without its // and /* */ comments and with no whitespace at all.
 	private static string Compact(string code) =>
 		Whitespace().Replace(Comment().Replace(code, string.Empty), string.Empty);
@@ -156,6 +181,12 @@ public sealed partial class ScriptWiringTests
 		@"GitHubOriginCheck(?<name>\w+)=new\([^;]*?,settings\.Repository,"
 		+ @"TrustedRepositories\.Parse\(Environment\.GetEnvironmentVariable\(TrustedRepositories\.Variable\)\)\);")]
 	private static partial Regex OriginCheck();
+
+	// <type> <name> = CleanCli.Gh(gh, settings.Repository, TrustedRepositories.Parse(...Variable)).
+	[GeneratedRegex(
+		@"\b(?<name>\w+)=CleanCli\.Gh\(gh,settings\.Repository,"
+		+ @"TrustedRepositories\.Parse\(Environment\.GetEnvironmentVariable\(TrustedRepositories\.Variable\)\)\);")]
+	private static partial Regex NamingRunner();
 
 	[GeneratedRegex(@"Pipeline\w+=new\((?<arguments>[^;]*)\);")]
 	private static partial Regex PipelineConstruction();

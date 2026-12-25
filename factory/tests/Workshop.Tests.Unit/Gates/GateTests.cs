@@ -1186,6 +1186,7 @@ public sealed class GateTests : IDisposable
 		string worktree = AddedWorktrees().Single();
 		Path.GetDirectoryName(Path.GetDirectoryName(worktree))
 			.Should().Be(_scratch.Path, "nothing in the repository sits above it");
+		Path.GetFileName(Path.GetDirectoryName(worktree)).Should().StartWith("workshop-main-tests-");
 		Directory.EnumerateFileSystemEntries(_scratch.Path).Should().BeEmpty("the count removes its folder");
 		Received.InOrder(() =>
 		{
@@ -1203,7 +1204,9 @@ public sealed class GateTests : IDisposable
 				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 				Arg.Any<CancellationToken>());
 			_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(new[] { "-C", _root.Path, "worktree", "prune" })),
+				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(Protected(
+					_root.Path, "-c", "core.hooksPath=/dev/null", "worktree", "prune"))),
+				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 				Arg.Any<CancellationToken>());
 		});
 		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
@@ -1224,7 +1227,9 @@ public sealed class GateTests : IDisposable
 
 		// Assert
 		outcome.ErrorCode.Should().Be("Gate.BuildFileAbove");
-		outcome.Message.Should().Contain(planted);
+		outcome.Message.Should().Be(
+			$"NuGet would read these above the baseline's folder, and could restore other packages: {planted}. Remove "
+			+ "each, then count again.");
 		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
 		await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 		AddedWorktrees().Should().BeEmpty();
@@ -1416,6 +1421,9 @@ public sealed class GateTests : IDisposable
 				await planted.FilterAsync(real.Git, worktree, ".gitignore");
 				await planted.HookAsync(real.Git, worktree);
 				await planted.PromisorAsync(real.Git, worktree, "planted");
+				// A hook the config names by itself, which no hooks folder turns off.
+				await RealGit(real.Git, worktree, "config", "hook.planted.command", planted.Program("named", "exit 0"));
+				await RealGit(real.Git, worktree, "config", "hook.planted.event", "reference-transaction");
 				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
 			});
 		Gate sut = new(
@@ -1431,9 +1439,18 @@ public sealed class GateTests : IDisposable
 		worktree.Should().NotBeNull();
 		(await RealGit(real.Git, real.Root, "worktree", "list", "--porcelain")).Should().NotContain(worktree);
 		Directory.Exists(worktree).Should().BeFalse();
-		git.Of("remove").Should().Equal((
-			$"-C|{real.Root}|{WorktreeGitTests.Options}worktree|remove|--force|--force|{worktree}",
-			WorktreeGitTests.Variables));
+		// git runs no hook for a prune, and none the config names by itself for a removal, so only the commands show it.
+		(string Line, string? Variables) remove = git.Of("remove").Should().ContainSingle().Subject;
+		remove.Line.Should().Be(
+			$"-C|{real.Root}|{WorktreeGitTests.Options}-c|core.hooksPath=/dev/null|worktree|remove|--force|--force|"
+			+ worktree);
+		(string Line, string? Variables) prune = git.Of("prune").Should().ContainSingle().Subject;
+		prune.Line.Should().Be($"-C|{real.Root}|{WorktreeGitTests.Options}-c|core.hooksPath=/dev/null|worktree|prune");
+		foreach (string? variables in new[] { remove.Variables, prune.Variables })
+		{
+			variables.Should().Contain(WorktreeGitTests.Variables);
+			WorktreeGitTests.SettingsOf(variables).Should().Contain("hook.planted.enabled", "false");
+		}
 	}
 
 	// The baseline adds its worktree outside the sandbox, in the checkout, whose git config sandboxed commands can
@@ -1447,6 +1464,8 @@ public sealed class GateTests : IDisposable
 	[InlineData("a promisor remote at an address that runs a program")]
 	[InlineData("a promisor remote and an SSH command")]
 	[InlineData("a promisor remote and a credential helper")]
+	[InlineData("a smudge filter only a conditional include names")]
+	[InlineData("a hook only a conditional include names")]
 	public async Task BaselineAsync_ProgramsInTheCheckoutsConfig_RunsNoneAsItAddsTheWorktree(string program)
 	{
 		// Arrange
@@ -1459,9 +1478,22 @@ public sealed class GateTests : IDisposable
 		WorktreeGitTests.Planted planted = new(outside.Path);
 		string marker = "planted";
 		bool promisor = program.StartsWith("a promisor remote", StringComparison.Ordinal);
+		bool included = program.EndsWith("only a conditional include names", StringComparison.Ordinal);
+		string elsewhere = Path.Combine(outside.Path, "included.gitconfig");
 		Task Config(string name, string value) => RealGit(real.Git, real.Root, "config", name, value);
+		Task Elsewhere(string name, string value) =>
+			RealGit(real.Git, real.Root, "config", "--file", elsewhere, name, value);
 		switch (program)
 		{
+			case "a smudge filter only a conditional include names":
+				await Elsewhere("filter.planted.smudge", planted.Program(marker, "cat"));
+				await WorktreeGitTests.Planted.AttributeAsync(real.Git, real.Root, ".gitignore filter=planted");
+				break;
+			case "a hook only a conditional include names":
+				// git runs this event in the new worktree's git dir, where the condition holds.
+				await Elsewhere("hook.planted.command", planted.Program(marker, "exit 0"));
+				await Elsewhere("hook.planted.event", "reference-transaction");
+				break;
 			case "a smudge filter":
 				await Config("filter.planted.smudge", planted.Program(marker, "cat"));
 				await WorktreeGitTests.Planted.AttributeAsync(real.Git, real.Root, ".gitignore filter=planted");
@@ -1503,6 +1535,12 @@ public sealed class GateTests : IDisposable
 			await WorktreeGitTests.DeleteObjectAsync(real.Git, real.Root, real.Main + ":.gitignore");
 		}
 
+		if (included)
+		{
+			// Only the new worktree's git dir brings the file in: no lookup in the checkout lists what it names.
+			await Config("includeIf.gitdir:**/worktrees/**.path", elsewhere);
+		}
+
 		// A plain add runs the program.
 		await planted.ControlAsync(
 			real.Git, real.Root, [marker], [], "worktree", "add", "--detach", Path.Combine(folder.Path, "plain"), real.Main);
@@ -1518,15 +1556,168 @@ public sealed class GateTests : IDisposable
 
 		// Assert
 		planted.Markers().Should().BeEmpty("the add runs no program the checkout's config names");
-		if (promisor)
+		if (promisor || included)
 		{
-			outcome.ErrorCode.Should().Be("Gate.GitFailed", "a blob the checkout lacks isn't fetched");
+			outcome.ErrorCode.Should().Be(
+				"Gate.GitFailed", "a blob the checkout lacks isn't fetched, and a conditional include refuses the add");
 			await scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
 		}
 		else
 		{
 			outcome.Value.Should().Be(new TestBaseline(real.Main, 10), outcome.Message);
 		}
+	}
+
+	// The baseline's folder is made in the scratch folder gate.cs gives, the person's cache folder, and nowhere else:
+	// sandboxed commands can write the system's temporary folder, so that one is never a fallback.
+	[Theory]
+	[InlineData("none")]
+	[InlineData("blank")]
+	[InlineData("a plain file")]
+	[InlineData("a folder its user may not write")]
+	public async Task BaselineAsync_TemporaryFolderCantBeMade_IsRefusedAndCountsNothing(string scratchFolder)
+	{
+		// Arrange
+		const string Start = "The temporary folder for the baseline couldn't be made: ";
+		const UnixFileMode UserOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+		bool readOnly = scratchFolder == "a folder its user may not write";
+		Assert.SkipWhen(readOnly && OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		MainCheckout();
+		string? scratch = scratchFolder switch
+		{
+			"none" => null,
+			"blank" => string.Empty,
+			_ => Path.Combine(_scratch.Path, "scratch"),
+		};
+		if (scratchFolder == "a plain file")
+		{
+			await File.WriteAllTextAsync(scratch!, "no folder", TestContext.Current.CancellationToken);
+		}
+		else if (readOnly && !OperatingSystem.IsWindows())
+		{
+			Directory.CreateDirectory(scratch!, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+		}
+
+		Gate sut = scratch is null
+			? new Gate(_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin, scripts: _scripts)
+			: GateIn(scratch);
+
+		try
+		{
+			// Act
+			Func<Task<Outcome<TestBaseline>>> count = () => sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+			// Assert
+			Outcome<TestBaseline> outcome = (await count.Should().NotThrowAsync()).Subject;
+			outcome.ErrorCode.Should().Be("Gate.GitFailed");
+			outcome.Message.Should().StartWith(Start);
+			outcome.Message![Start.Length..].Should().NotBeNullOrWhiteSpace("the error's own message follows");
+			if (!string.IsNullOrEmpty(scratch))
+			{
+				outcome.Message![Start.Length..].Should().Contain(scratch, "the error names the folder it couldn't make");
+			}
+
+			_git.ReceivedCalls().Should().BeEmpty();
+			await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+			_folders.ReadBaseline().Value.Should().Be(
+				new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (readOnly && !OperatingSystem.IsWindows())
+			{
+				File.SetUnixFileMode(scratch!, UserOnly);
+			}
+		}
+	}
+
+	// The baseline removes its folder through the one shared removal, which off Windows changes no file's mode: a
+	// removal of the Gate's own that cleared read-only first would make the file writable, here as behind a link.
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task BaselineAsync_ReadOnlyFileThatCantBeDeleted_KeepsItsMode()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		MainCheckout();
+		string? locked = null;
+		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				// A file can't be deleted from a folder its user may not write.
+				string worktree = Path.GetDirectoryName(Path.GetDirectoryName(call.Arg<IReadOnlyList<string>>()[0]))!;
+				locked = Path.Combine(Path.GetDirectoryName(worktree)!, "kept");
+				Directory.CreateDirectory(locked);
+				string file = Path.Combine(locked, "file");
+				File.WriteAllText(file, "kept");
+				File.SetUnixFileMode(file, UnixFileMode.UserRead);
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+
+		try
+		{
+			// Act
+			Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.Value.Should().Be(new TestBaseline(Head, 10));
+			_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Head, 10));
+			locked.Should().NotBeNull();
+			string file = Path.Combine(locked!, "file");
+			File.Exists(file).Should().BeTrue("the delete fails in a folder its user may not write");
+			File.GetUnixFileMode(file).Should().Be(UnixFileMode.UserRead);
+			File.GetUnixFileMode(locked!).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserExecute);
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (locked is not null)
+			{
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
+	}
+
+	// The checks ran main's own tests, which can write the checkout's git config: when the hooks it names can't be
+	// turned off afterwards, the worktree's record is left for a later prune, and the count the checks gave stands.
+	[Theory]
+	[InlineData("the lookup fails")]
+	[InlineData("a name that isn't UTF-8")]
+	public async Task BaselineAsync_HooksCantBeTurnedOffAfterTheChecks_DeletesTheFolderAndKeepsTheCount(string why)
+	{
+		// Arrange
+		MainCheckout();
+		bool checksRan = false;
+		CommandResult refused = why == "the lookup fails"
+			? new CommandResult(128, string.Empty, "fatal: bad config line 3 in file .git/config\n")
+			: new CommandResult(0, "hook.a\uFFFDb.command\0", string.Empty);
+		// The lookups before the add answer as with no hooks, and only those after the checks are refused.
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					CommandOf(args) == "config" && args.Contains(WorktreeGitTests.HookNames)),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ => checksRan ? refused : new CommandResult(1, string.Empty, string.Empty));
+		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				checksRan = true;
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+
+		// Act
+		Func<Task<Outcome<TestBaseline>>> count = () => _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		Outcome<TestBaseline> outcome = (await count.Should().NotThrowAsync()).Subject;
+		outcome.Value.Should().Be(new TestBaseline(Head, 10), outcome.Message);
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Head, 10));
+		checksRan.Should().BeTrue();
+		Recorded("remove").Should().BeEmpty("the hooks couldn't be turned off for it");
+		Recorded("prune").Should().BeEmpty("the hooks couldn't be turned off for it");
+		Directory.Exists(Path.GetDirectoryName(AddedWorktrees().Single())).Should().BeFalse();
+		Directory.EnumerateFileSystemEntries(_scratch.Path).Should().BeEmpty("the count still deletes its folder");
 	}
 
 	[Fact]
@@ -1556,7 +1747,7 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Fact]
-	public async Task BaselineAsync_AsGateCsRunsIt_RunsOriginMainsChecksWithBashInTheTemporaryFolder()
+	public async Task BaselineAsync_AsGateCsRunsIt_RunsOriginMainsChecksWithBashInTheScratchFolder()
 	{
 		// Arrange
 		MainCheckout();
@@ -1564,7 +1755,9 @@ public sealed class GateTests : IDisposable
 		WorktreeAddWrites("factory/checks.sh", checks);
 		_origin.Answer = Outcome<OriginMain>.Ok(
 			new OriginMain(Head, new Dictionary<string, string> { ["factory/checks.sh"] = BlobId(checks) }));
-		Gate gate = new(_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin);
+		Gate gate = new(
+			_git, _branches, _checks, [], [], _folders, new FixedTime(FixedTime.Noon), _origin,
+			scratchFolder: _scratch.Path);
 
 		// Act
 		Outcome<TestBaseline> first = await gate.BaselineAsync(TestContext.Current.CancellationToken);
@@ -1577,7 +1770,7 @@ public sealed class GateTests : IDisposable
 			.And.AllSatisfy(worktree =>
 			{
 				string folder = Path.GetDirectoryName(worktree)!;
-				Path.GetDirectoryName(folder).Should().Be(Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+				Path.GetDirectoryName(folder).Should().Be(_scratch.Path);
 				Directory.Exists(folder).Should().BeFalse();
 			});
 	}
@@ -1610,7 +1803,9 @@ public sealed class GateTests : IDisposable
 			outcome.Value.Should().Be(new TestBaseline(Head, 10));
 			_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Head, 10));
 			await _git.Received(1).RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => args.Contains("prune")), Arg.Any<CancellationToken>());
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("prune")),
+				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
+				Arg.Any<CancellationToken>());
 		}
 		finally
 		{
@@ -3792,12 +3987,17 @@ public sealed class GateTests : IDisposable
 
 		Git("rev-parse", new CommandResult(0, Head + "\n", string.Empty));
 		Git("worktree", new CommandResult(0, string.Empty, string.Empty));
-		// The add runs with variables, after the lookups of the filters and of the hooks the checkout's config names:
-		// git exits 1 when it names none.
+		// The add, the forced remove and the prune run with variables, after lookups in the checkout's config, of its
+		// conditional includes, its filters and the hooks it names: git exits 1 when it names none.
 		_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "config"),
 				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
 			.Returns(new CommandResult(1, string.Empty, string.Empty));
+		// The forced remove and the prune run with variables too, and so does the add, which is answered last.
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "worktree"),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, string.Empty, string.Empty));
 		WorktreeAdd(new CommandResult(0, string.Empty, string.Empty));
 	}
 
@@ -4157,10 +4357,11 @@ public sealed class GateTests : IDisposable
 		return variables.Count == 2 && variables["GIT_GRAFT_FILE"] == "/dev/null" && variables["GIT_NO_LAZY_FETCH"] == "1";
 	}
 
-	// Whether git is asked to remove the baseline's worktree, a locked one too, with those options.
+	// Whether git is asked to remove the baseline's worktree, a locked one too, with those options and no hooks.
 	private bool IsRemoveOf(IReadOnlyList<string> args, string worktree)
 	{
-		return args.SequenceEqual(Protected(_root.Path, "worktree", "remove", "--force", "--force", worktree));
+		return args.SequenceEqual(Protected(
+			_root.Path, "-c", "core.hooksPath=/dev/null", "worktree", "remove", "--force", "--force", worktree));
 	}
 
 	// The calls git got for a command, each as its arguments joined by "|" and its variables, null for a call with none.

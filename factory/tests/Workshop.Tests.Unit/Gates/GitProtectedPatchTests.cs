@@ -1473,6 +1473,58 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.Value.Should().NotBeNullOrEmpty();
 	}
 
+	// The read removes its folder through the one shared removal, which off Windows changes no file's mode: a removal
+	// of the read's own that cleared read-only first would make the file writable, here as behind a link.
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task ReadAsync_ReadOnlyFileThatCantBeDeleted_KeepsItsMode()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		const UnixFileMode UserOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+		IInputCommandRunner git = AnsweringGit();
+		string? locked = null;
+		git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("fetch")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				// Named as a fetched object is, so the second look takes both for the fetch's own. A file can't be deleted
+				// from a folder its user may not write.
+				string file = In(FolderOf(call.Arg<IReadOnlyList<string>>())!, "objects/ab/" + KeptObject);
+				Plant(file, "an object");
+				File.SetUnixFileMode(file, UnixFileMode.UserRead);
+				locked = Path.GetDirectoryName(file)!;
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+				return new CommandResult(0, string.Empty, string.Empty);
+			});
+		GitProtectedPatch sut = new(git, _checked.Path);
+
+		try
+		{
+			// Act
+			Outcome<string> outcome =
+				await sut.ReadAsync(Tree, "main", "HEAD", [Script], TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.ErrorCode.Should().BeNull(outcome.Message);
+			outcome.Value.Should().NotBeNullOrEmpty();
+			locked.Should().NotBeNull();
+			string file = Path.Combine(locked!, KeptObject);
+			File.Exists(file).Should().BeTrue("the delete fails in a folder its user may not write");
+			File.GetUnixFileMode(file).Should().Be(UnixFileMode.UserRead);
+			File.GetUnixFileMode(locked!).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserExecute);
+		}
+		finally
+		{
+			// So the test's own folder can be removed.
+			if (locked is not null)
+			{
+				File.SetUnixFileMode(locked, UserOnly);
+			}
+		}
+	}
+
 	// git finds a repository by looking around the folder it runs in, and runs the hooks it finds there. So each of
 	// the six commands on the checked repository, the check of its objects included, names it outright and points its
 	// hooks at nothing, and the fetch starts no maintenance that would write there after it.

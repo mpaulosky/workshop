@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text.RegularExpressions;
+
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
@@ -19,6 +21,7 @@ public sealed class GateCliTests : IDisposable
 
 	private readonly TempDirectory _root = new();
 	private readonly TempDirectory _pushes = new();
+	private readonly TempDirectory _scratch = new();
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
@@ -66,7 +69,8 @@ public sealed class GateCliTests : IDisposable
 		_cli = new GateCli(
 			new Gate(
 				_git, new GitBranchChanges(_git), _checks, ["factory/**"], [], new JobFolders(_root.Path),
-				new FixedTime(FixedTime.Noon), _origin, scripts: _checks, branchPush: TrustedPush()),
+				new FixedTime(FixedTime.Noon), _origin, scripts: _checks, scratchFolder: _scratch.Path,
+				branchPush: TrustedPush()),
 			_output,
 			_error);
 		Directory.CreateDirectory(JobFolder);
@@ -115,6 +119,7 @@ public sealed class GateCliTests : IDisposable
 		_error.Dispose();
 		_root.Dispose();
 		_pushes.Dispose();
+		_scratch.Dispose();
 	}
 
 	[Fact]
@@ -490,5 +495,33 @@ public sealed class GateCliTests : IDisposable
 			"branchPush:newGitBranchPush(git,settings?.Repository,"
 			+ "TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)),"
 			+ "GateFolder.Cache())");
+	}
+
+	// Without a scratch folder the Gate refuses every baseline count, and in any other folder than the person's cache
+	// a sandboxed command could write beside the worktree the count builds in.
+	[Fact]
+	public void GateScript_Gate_CountsTheBaselineInTheCacheFolder()
+	{
+		// Arrange
+		DirectoryInfo? folder = new(AppContext.BaseDirectory);
+		while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "factory", "bin", "gate.cs")))
+		{
+			folder = folder.Parent;
+		}
+
+		string script = File.ReadAllText(Path.Combine(folder!.FullName, "factory", "bin", "gate.cs"));
+
+		// Act: the script with its comments and whitespace left out
+		string code = string.Concat(
+			script.Split('\n').Select(line => line.Split("//")[0])
+				.SelectMany(line => line.Where(c => !char.IsWhiteSpace(c))));
+
+		// Assert
+		const string Construction = "Gategate=new(";
+		code.Should().Contain(Construction);
+		string construction = code[code.IndexOf(Construction, StringComparison.Ordinal)..];
+		construction = construction[..construction.IndexOf(';', StringComparison.Ordinal)];
+		Regex.Matches(construction, "scratchFolder:").Should().ContainSingle();
+		Regex.IsMatch(construction, @"scratchFolder:GateFolder\.Cache\(\)[,)]").Should().BeTrue(construction);
 	}
 }
