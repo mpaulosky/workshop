@@ -684,8 +684,9 @@ A manual job never comes here: its person builds it ([What changes for a manual 
        || fail "NO FETCH"
      pack=$(echo "$main" | "${git[@]}" --git-dir="$own/git" -C "$own" pack-objects --revs -q "$own/pack") \
        || fail "NO IMPORT"
+     cd ./.git/objects/pack 2>/dev/null && [ "$(pwd -P)" = "$root/.git/objects/pack" ] || fail "NO IMPORT"
      for end in pack idx; do
-       mv -fT -- "$own/pack-$pack.$end" "$root/.git/objects/pack/pack-$pack.$end" || fail "NO IMPORT"
+       mv -fT -- "$own/pack-$pack.$end" "pack-$pack.$end" || fail "NO IMPORT"
      done
      "${git[@]}" -C "$root" cat-file -e "$main^{commit}" || fail "NO IMPORT"
    )
@@ -696,7 +697,13 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    its id. That fetch reads the person's own git config, so their credential helper still works, and nothing of the
    checkout's. Then it packs the commit with all it reaches and moves that pack into the checkout's
    `.git/objects/pack`. So it takes no address, program or hook from the checkout's config, enters no submodule,
-   starts no maintenance in the checkout and writes no ref there: no branch, no tag and no remote-tracking ref. Last
+   starts no maintenance in the checkout and writes no ref there: no branch, no tag and no remote-tracking ref. A
+   job's commands can put a link at `.git`, at `objects` or at `pack`, so the script enters the pack folder once and
+   goes on only when that folder's physical path (`pwd -P`) is `.git/objects/pack` under the repository root's own
+   physical path: a link at any of the three ends in `NO IMPORT`, with nothing written behind it, and a checkout
+   that is itself reached through a link still gets its pack. Both files are moved to relative names in the folder
+   it entered, never to a path built from the root, so a folder swapped for a link after the check gets nothing
+   written behind the link either: the pack stays in the folder that was entered, wherever it was moved to. Last
    it asks the checkout for the commit, as the look above does. Only exit 0 means the checkout has the commit. Any
    other exit code means it doesn't, whatever was printed: the command names the step that failed on stderr,
    `NO FOLDER` for the folder or the bare repository, `NO FETCH` for the fetch from GitHub, or `NO IMPORT` for
