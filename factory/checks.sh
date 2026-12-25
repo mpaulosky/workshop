@@ -37,6 +37,12 @@
 # project, without a rerun, whatever the run's exit code. The fast tier has no limit, and a project's own references
 # decide its tier, so the limit guards against a hang, not against a job that moves its tests out of the slow tier.
 #
+# Every `dotnet test` of one run, a rerun too, gets the same new folder as its TMPDIR: workshop-run.<random>, directly
+# in ${TMPDIR:-/tmp}, which goes with all it holds however the run ends. Each run but --list also starts by sweeping
+# old test leftovers out of ${TMPDIR:-/tmp}: the coverage files (CodeCoverage.*) and folders (workshop-tests-<32 hex
+# digits>, workshop-run.*) directly in it that are the current user's and haven't changed for 2 hours, and no link.
+# Trouble with removing either is a warning and never changes the checks' result.
+#
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
 #
@@ -301,7 +307,13 @@ skip() {
 	printf '\n--> skipped: %s\n' "$*"
 }
 
-# Writes the summary whatever happened, and never changes the checks' exit code.
+# Where the test runs' own temporary folder goes and old leftovers are swept from. run_folder is set only here and where
+# the folder is made, since finish removes what it names.
+temporary="${TMPDIR:-/tmp}"
+run_folder=""
+
+# Removes the test runs' temporary folder and writes the summary whatever happened, and never changes the checks' exit
+# code.
 finish() {
 	local code=$?
 	set +e
@@ -314,6 +326,11 @@ finish() {
 		stop_group "$limited_group"
 	fi
 	rm -f "$results/.timed-out"
+	# After the group is stopped, so nothing in it makes the folder again.
+	if [[ -n "$run_folder" ]] && ! rm -rf -- "$run_folder" 2>/dev/null; then
+		echo "checks.sh: warning: couldn't remove $run_folder, the test runs' temporary folder; the checks' result" \
+			"stands" >&2
+	fi
 	if ((code == 0)); then
 		end_step passed
 	elif [[ -n "$current" ]]; then
@@ -331,6 +348,20 @@ finish() {
 	exit "$code"
 }
 trap finish EXIT
+
+# Removes what earlier test runs left behind. -H follows the temporary folder itself when it's a link, and no link in
+# it. In the C locale [0-9a-f] is only those characters. Leftovers can number hundreds of thousands, so find hands them
+# to rm in batches, and it fails when one rm does. Another run may sweep at the same time: what it removed first is no
+# failure.
+sweep_leftovers() {
+	local digits
+	digits="$(printf '[0-9a-f]%.0s' {1..32})"
+	LC_ALL=C find -H "$temporary" -ignore_readdir_race -mindepth 1 -maxdepth 1 -user "$EUID" -mmin +120 \
+		\( -type f -name 'CodeCoverage.*' -o -type d \( -name "workshop-tests-$digits" -o -name 'workshop-run.*' \) \) \
+		-exec rm -rf -- {} + 2>/dev/null ||
+		echo "checks.sh: warning: couldn't remove every old test leftover in $temporary; the checks' result stands" >&2
+}
+sweep_leftovers
 
 # Tracked and new (not ignored) files, so a check run before a commit sees new files too.
 list_files() { git ls-files --cached --others --exclude-standard -- "$@" 2>/dev/null; }
@@ -502,7 +533,8 @@ stop_group() {
 
 # Runs a test project's `dotnet test` (the rest of the arguments): a slow-tier one in its own process group, which a
 # watchdog stops whole once slow_limit seconds pass, TERM first and KILL 10 seconds later, so nothing it started keeps
-# running or holds the output open. It sets timed_out when the watchdog stopped it, whatever the run's exit code.
+# running or holds the output open. Either way its TMPDIR is run_folder. It sets timed_out when the
+# watchdog stopped it, whatever the run's exit code.
 limited_group=""
 limited_watchdog=""
 timed_out=false
@@ -511,14 +543,14 @@ run_tests() {
 	shift
 	timed_out=false
 	if [[ "$tier" != slow ]]; then
-		"$@"
+		TMPDIR="$run_folder" "$@"
 		return
 	fi
 	flag="$results/.timed-out"
 	rm -f "$flag"
 	# Job control gives the run its own process group, named by its pid.
 	set -m
-	"$@" </dev/null &
+	TMPDIR="$run_folder" "$@" </dev/null &
 	limited_group=$!
 	set +m
 	# Stopped early, it stops each sleep it started, the one it may have just started too.
@@ -599,6 +631,7 @@ for line in "${runs[@]}"; do
 	IFS=$'\t' read -r tier needs project <<<"$line"
 	name="$(basename "$project" .csproj)"
 	step "dotnet test $name"
+	[[ -n "$run_folder" ]] || run_folder="$(mktemp -d "$temporary/workshop-run.XXXXXX")"
 	code=0
 	run_tests "$tier" dotnet test --project "$project" -c Release --no-build --results-directory "$results" \
 		--coverage --coverage-output-format cobertura --coverage-output "$name.cobertura.xml" \
