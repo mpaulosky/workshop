@@ -23,14 +23,14 @@
   hold the same items, and one that still changes after 5 reads fails with `GitHub.ListChanged`, naming the list.
   Check runs on a commit with 1000 check suites or more, the most GitHub gives runs for, fail with
   `GitHub.TooManyCheckSuites`. The suites are the commit's own, asked for once after its check runs are read, as the
-  `total_count` of `commits/<sha>/check-suites`, and a count GitHub doesn't give fails the list. Two reads hold the
-  same items when they hold the same pull request numbers, check run ids or, for the workflow runs, check suite ids,
-  in any order and each once, as GitHub returned them; items without an id must be equally many. A list of one page makes one call, the last read is what's returned, and an
-  answer without its list is `GitHub.BadResponse`. The lists are the open pull requests, the closed ones into `main`, a
-  branch's own, a commit's check runs and the workflow runs behind them: a page is full at 100 items as GitHub
-  returned them, a page that fails fails the whole list with its own error, and an item on two pages counts once (a
-  pull request by its number, a check run by its id, and one without an id never). Tests substitute
-  `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.
+  `total_count` of `commits/<sha>/check-suites`, and a count GitHub doesn't give fails the list. Two reads hold the same
+  items when they hold the same pull request numbers, check run ids or, for the workflow runs, check suite ids, in any
+  order and each once, as GitHub returned them; items without an id must be equally many. A list of one page makes one
+  call, the last read is what's returned, and an answer without its list is `GitHub.BadResponse`. The lists are the open
+  pull requests, the closed ones into `main`, a branch's own, a commit's check runs and the workflow runs behind them: a
+  page is full at 100 items as GitHub returned them, a page that fails fails the whole list with its own error, and an
+  item on two pages counts once (a pull request by its number, a check run by its id, and one without an id never).
+  Tests substitute `ICommandRunner`, `IIssueTracker` or `IPullRequests`; none calls gh.
   `clean.cs` runs outside the sandbox on worktrees whose git config a job's commands can write, so it uses
   `WorktreeGit` (below) for a worktree's status, for the `merge-base` that asks whether a branch is behind the merged
   head, and for `git worktree remove`, whose own check for changes gets the same filters turned off. A status git
