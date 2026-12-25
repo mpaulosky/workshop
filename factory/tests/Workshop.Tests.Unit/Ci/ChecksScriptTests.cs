@@ -413,6 +413,90 @@ public sealed class ChecksScriptTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Checks_TemporaryFolderNamedAsALeftover_IsKept()
+	{
+		// Arrange: the temporary folder is itself old and named as a leftover, as when a test run starts the checks.
+		await EmptyTreeAsync();
+		string temporary = Path.Combine(Temporary, "workshop-run.abc");
+		string swept = Path.Combine(temporary, "CodeCoverage.swept");
+		await ItemAsync(swept, "file", Old);
+		await AgeAsync(temporary, Old);
+
+		// Act
+		(int exitCode, string output) = await ChecksAsync(temporary: temporary);
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		File.Exists(swept).Should().BeFalse();
+		Directory.Exists(temporary).Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task Checks_AnotherSweepRemovesLeftoversFirst_WarnsOfNothing()
+	{
+		// Arrange: leftovers for several batches, and an rm that lets another sweep take them all before its first one.
+		const int Count = 2_000;
+		await EmptyTreeAsync();
+		Directory.CreateDirectory(Temporary);
+		DateTime old = DateTime.UtcNow.AddMinutes(-Old);
+		for (int i = 0; i < Count; i++)
+		{
+			string name = "CodeCoverage." + i.ToString(CultureInfo.InvariantCulture).PadLeft(187, '0');
+			string file = Path.Combine(Temporary, name);
+			await File.WriteAllBytesAsync(file, [], TestContext.Current.CancellationToken);
+			File.SetLastWriteTimeUtc(file, old);
+		}
+
+		await StandInAsync(
+			"rm",
+			"""
+			if [[ "$*" == *CodeCoverage.* && ! -f "$(dirname "$0")/raced" ]]; then
+				echo "$#" >"$(dirname "$0")/raced"
+				find "$TMPDIR" -name 'CodeCoverage.*' -delete
+			fi
+			PATH="${PATH#*:}"
+			exec rm "$@"
+			""");
+
+		// Act
+		(int exitCode, string output) = await ChecksAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		string batch = await File.ReadAllTextAsync(
+			Path.Combine(StandIns, "raced"), TestContext.Current.CancellationToken);
+		int.Parse(batch, CultureInfo.InvariantCulture).Should().BeLessThan(Count);
+		Directory.EnumerateFileSystemEntries(Temporary, "CodeCoverage.*").Should().BeEmpty();
+		WarningsIn(output).Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task Checks_LocaleWithMoreLettersFromAToF_SweepsOnlyHexDigits()
+	{
+		// Arrange: in this locale [a-f] holds an accented e too. A computer without it still shows the sweep's own locale.
+		await EmptyTreeAsync();
+		string item = Path.Combine(Temporary, TestFolder31 + "\u00e9");
+		await ItemAsync(item, "folder", Old);
+		await StandInAsync(
+			"find",
+			"""
+			[[ "$*" == *"$TMPDIR"* ]] && echo "$LC_ALL" >"$(dirname "$0")/locale"
+			PATH="${PATH#*:}"
+			exec find "$@"
+			""");
+
+		// Act
+		(int exitCode, string output) = await ChecksAsync(locale: "en_US.UTF-8");
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		(await HoldsAsync(item, "folder")).Should().BeTrue();
+		string locale = await File.ReadAllTextAsync(
+			Path.Combine(StandIns, "locale"), TestContext.Current.CancellationToken);
+		locale.Should().Be("C\n");
+	}
+
+	[Fact]
 	public async Task Script_TemporaryFolder_IsTmpdirOrTmpForBoth()
 	{
 		// Act
@@ -541,11 +625,17 @@ public sealed class ChecksScriptTests : IDisposable
 		return [.. output.Split('\n').Where(line => line.Contains("warning", StringComparison.Ordinal))];
 	}
 
-	private Task<(int ExitCode, string Output)> ChecksAsync(string? tree = null, string? temporary = null)
+	private Task<(int ExitCode, string Output)> ChecksAsync(
+		string? tree = null, string? temporary = null, string? locale = null)
 	{
 		tree ??= Tree;
 		Directory.CreateDirectory(Temporary);
 		Dictionary<string, string> environment = new() { ["TMPDIR"] = temporary ?? Temporary };
+		if (locale is not null)
+		{
+			environment["LC_ALL"] = locale;
+		}
+
 		if (Directory.Exists(StandIns))
 		{
 			environment["PATH"] = $"{StandIns}:{Environment.GetEnvironmentVariable("PATH")}";

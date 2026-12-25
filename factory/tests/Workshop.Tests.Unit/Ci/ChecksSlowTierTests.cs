@@ -26,7 +26,7 @@ namespace Workshop.Tests.Unit.Ci;
 // a second and making a folder in its TMPDIR, and fail-3 prints a line to each of its outputs and exits 3. When the
 // file terminal exists, each fake test run also prints a line and then uses its terminal as that file says: read reads
 // a line from it, settings changes its settings, and prompt asks again whenever TTIN interrupts its read, as a password
-// prompt does. How each ended goes to the file asked, and whether a program the run starts ignores INT.
+// prompt does. How each ended goes to the file asked, and whether a program the run starts ignores INT or QUIT.
 [UnsupportedOSPlatform("windows")]
 public sealed class ChecksSlowTierTests : IDisposable
 {
@@ -86,6 +86,8 @@ public sealed class ChecksSlowTierTests : IDisposable
 					;;
 				esac && ended=answered || ended=refused
 				bash -c 'kill -INT $$' && ended+=", INT ignored"
+				python3 -c 'import signal; exit(signal.getsignal(signal.SIGQUIT) != signal.SIG_IGN)' &&
+					ended+=", QUIT ignored"
 				echo "$name$rerun $ended" >>"$fake/asked"
 			fi
 			case "$(cat "$fake/$name$rerun" 2>/dev/null)" in
@@ -582,13 +584,13 @@ public sealed class ChecksSlowTierTests : IDisposable
 	public async Task Checks_TestsUseTheTerminal_RunsThemToTheirEnd(string project, string use)
 	{
 		// Arrange: script gives checks.sh a terminal of its own that nobody answers, where stty tostop stops a background
-		// group that writes, too. env undoes an ignored INT the tests were started with.
+		// group that writes, too. env undoes an INT or QUIT the tests were started ignoring.
 		string name = Path.GetFileNameWithoutExtension(project);
 		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 20 } }""", project);
 		await BehaveAsync(name, "fail");
 		await BehaveAsync("terminal", use);
-		string command = $"stty tostop && env --default-signal=INT bash '{Path.Combine(Copy, "factory", "checks.sh")}' "
-			+ $"--merge --in '{Tree}'";
+		string checks = Path.Combine(Copy, "factory", "checks.sh");
+		string command = $"stty tostop && env --default-signal=INT,QUIT bash '{checks}' --merge --in '{Tree}'";
 
 		// Act
 		(int exitCode, string output, string errors) = await RunAsync(Tree, "script", ["-qec", command, "/dev/null"]);
@@ -601,6 +603,67 @@ public sealed class ChecksSlowTierTests : IDisposable
 		string[] asked = await File.ReadAllLinesAsync(
 			Path.Combine(FakeBin, "asked"), TestContext.Current.CancellationToken);
 		asked.Should().Equal($"{name} refused", $"{name}.rerun refused");
+	}
+
+	// Each way a caller turns job control on: bash -m, which a null setting stands for, and the two variables bash reads
+	// as it starts.
+	[Theory]
+	[InlineData(Fast, null)]
+	[InlineData(Slow, null)]
+	[InlineData(Fast, "SHELLOPTS=monitor")]
+	[InlineData(Slow, "SHELLOPTS=monitor")]
+	[InlineData(Fast, "BASH_ENV=turns-on-job-control")]
+	[InlineData(Slow, "BASH_ENV=turns-on-job-control")]
+	public async Task Checks_CallerTurnedJobControlOn_FailsWithTheTests(string project, string? setting)
+	{
+		// Arrange
+		string name = Path.GetFileNameWithoutExtension(project);
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 60 } }""", project);
+		await BehaveAsync(name, "fail");
+		await BehaveAsync($"{name}.rerun", "fail");
+		await File.WriteAllTextAsync(
+			Path.Combine(Tree, "turns-on-job-control"), "set -m\n", TestContext.Current.CancellationToken);
+		string checks = Path.Combine(Copy, "factory", "checks.sh");
+
+		// Act: without a terminal, bash turns -m off again, so script gives it one.
+		(int exitCode, string output, string errors) = setting is null
+			? await RunAsync(
+				Tree, "script", ["-qec", $"bash -m '{checks}' --merge --in '{Tree}'", "/dev/null"])
+			: await RunAsync(Tree, "env", [setting, "bash", checks, "--merge", "--in", Tree]);
+
+		// Assert
+		exitCode.Should().Be(1, output + errors);
+		(output + errors).Split('\n').Select(line => line.TrimEnd('\r'))
+			.Should().Contain($"checks.sh: {name}'s failed tests failed again");
+		string[] calls = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "calls"), TestContext.Current.CancellationToken);
+		calls.Should().Equal($"test {name}", $"test {name}.rerun");
+	}
+
+	[Fact]
+	public async Task Checks_NoSetsid_FailsNamingItBeforeTheBuild()
+	{
+		// Arrange: a PATH with every program of this computer's but setsid.
+		await SetUpAsync(null, Fast);
+		string programs = Path.Combine(_scratch.Path, "programs");
+		Directory.CreateDirectory(programs);
+		foreach (string program in Environment.GetEnvironmentVariable("PATH")!.Split(':')
+			.Where(Directory.Exists).SelectMany(Directory.EnumerateFiles).DistinctBy(Path.GetFileName)
+			.Where(program => Path.GetFileName(program) != "setsid"))
+		{
+			File.CreateSymbolicLink(Path.Combine(programs, Path.GetFileName(program)), program);
+		}
+
+		// Act
+		(int exitCode, string output, string errors) = await RunAsync(
+			Tree,
+			"env",
+			[$"PATH={FakeBin}:{programs}", "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
+
+		// Assert
+		exitCode.Should().Be(1, output + errors);
+		errors.Split('\n').Should().Contain("checks.sh: missing tool: setsid");
+		output.Should().NotContain("==> dotnet build");
 	}
 
 	[Fact]
