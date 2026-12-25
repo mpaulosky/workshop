@@ -2097,8 +2097,8 @@ public sealed class WorkshopSkillTests
 	// The commands of the trusted diff that can fail, each named by words only its own line holds.
 	private static readonly string[] TrustedDiffCommands =
 	[
-		"cd factory/jobs/<n>", "workshop-trusted-diff.XXXXXX", "init --bare", "fetch --no-tags", "--name-only", "tr -cd",
-		"merge-base", "--full-index", "sha256sum", "workshop-review-diff.XXXXXX", "cp --", "mv -fT",
+		"cd ./factory/jobs/<n>", "workshop-trusted-diff.XXXXXX", "init --bare", "fetch --no-tags", "--name-only",
+		"tr -cd", "merge-base", "--full-index", "sha256sum", "workshop-review-diff.XXXXXX", "cp --", "mv -fT",
 	];
 
 	// The commands of the fetch of a missing main that can fail, named the same way.
@@ -2146,10 +2146,12 @@ public sealed class WorkshopSkillTests
 	{
 		string lines = Unindented(script);
 		lines.Should().Contain(
-			"at=\"$(pwd -P)/factory/jobs/<n>\" && cd factory/jobs/<n> 2>/dev/null && [ \"$(pwd -P)\" = \"$at\" ] \\\n"
+			"at=\"$(pwd -P)/factory/jobs/<n>\" && cd ./factory/jobs/<n> 2>/dev/null "
+			+ "&& [ \"$(pwd -P)\" = \"$at\" ] \\\n"
 			+ "|| fail \"NO SAVE\"\n"
 			+ "rm -f review.diff 2>/dev/null\n",
-			"the folder is entered before anything is removed, and only when it is where the root's own path says");
+			"the folder is entered before anything is removed, by a name that starts with `./` so that no `CDPATH` is "
+			+ "searched for it, and only when it is where the root's own path says");
 		lines.Should().Contain(
 			"[ \"$(pwd -P)\" = \"$at\" ] && mv -fT -- \"$own/patch\" review.diff \\\n"
 			+ "|| { rm -f review.diff 2>/dev/null; fail \"NO SAVE\"; }\n",
@@ -2341,6 +2343,50 @@ public sealed class WorkshopSkillTests
 			.And.NotContain("review.diff", "that is the name the save removes and replaces");
 		script.Should().Contain("      echo \"$copy/reviewers.diff\"\n", "the printed path is the copy's own");
 		script.Should().NotContain("ln ", "the copy is no link to the saved file");
+	}
+
+	// The person's shell may export CDPATH. A `cd` to a bare relative name then searches its folders and prints the one
+	// it entered, and the script's output is read as two lines: so the job's folder is entered as `./factory/jobs/<n>`.
+	[Fact]
+	public async Task TrustedDiffScript_ReviewFormWithCdpathExported_SavesTheDiffAndPrintsOnlyItsTwoLines()
+	{
+		// Arrange
+		string script = TrustedDiffScript();
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		const string exported = "export CDPATH=.\n";
+
+		// Act
+		(string control, int exitCode, string output, string error, string? saved, string? copy) =
+			await InScratchCheckoutAsync(script, "review", "cdpath", async (scratch, filled, setup) =>
+			{
+				(_, string plain, _) = await RunFilledAsync(exported + "cd factory/jobs/7 2>/dev/null", scratch, "cdpath");
+				(int exit, string printed, string failed) = await RunFilledAsync(exported + filled, scratch, "cdpath");
+				string file = Path.Combine(scratch, "main", "factory", "jobs", "7", "review.diff");
+				string[] printedLines = printed.Split('\n');
+				return (
+					plain,
+					exit,
+					printed,
+					failed,
+					File.Exists(file) ? await File.ReadAllTextAsync(file, cancellationToken) : null,
+					printedLines.Length > 1 && File.Exists(printedLines[1])
+						? await File.ReadAllTextAsync(printedLines[1], cancellationToken)
+						: null);
+			});
+
+		// Assert
+		control.Should().EndWith(
+			"/main/factory/jobs/7\n",
+			"with this CDPATH a `cd` to the bare name has to print the folder it entered, or the run proves nothing");
+		exitCode.Should().Be(0, error);
+		string[] lines = output.Split('\n');
+		lines.Should().HaveCount(3, "it prints exactly two lines, and no folder's path before them");
+		lines[0].Should().Be(Sha256(FullReviewDiff), "the SHA-256 comes first");
+		lines[1].Should().MatchRegex(
+			@"/home/\.cache/workshop-review-diff\.[A-Za-z0-9]{6}/reviewers\.diff$", "the copy's full path comes second");
+		lines[2].Should().BeEmpty("the second line ends the output");
+		saved.Should().Be(FullReviewDiff, "review.diff in the job's folder is the full diff");
+		copy.Should().Be(FullReviewDiff, "the path it printed is the copy's, with the same bytes");
 	}
 
 	// The full diff of <main>...<head> in the scratch repository: the branch's change to text.txt and to the
@@ -3579,6 +3625,55 @@ public sealed class WorkshopSkillTests
 			+ "done\n",
 			"the pack folder is entered once, only when it is where the root's own path says, and both files are moved "
 			+ "to relative names there: a path built from the root would go through a link at any folder in it");
+	}
+
+	// The skill says that a checkout which is itself reached through a link still gets its pack: the script compares
+	// physical paths, so a link in the shell's own `$PWD` must not make it refuse the checkout's real pack folder.
+	[Fact]
+	public async Task FetchMainScript_StartedFromALinkToTheCheckoutsRoot_BringsTheCommit()
+	{
+		// Arrange
+		string script = FetchMainScript();
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		string scratch = Directory.CreateTempSubdirectory("fetch-main-test-").FullName;
+		const string row = "link-root";
+		const string enterTheLink =
+			"ln -s \"$SCRATCH/main\" \"$SCRATCH/link\" && cd \"$SCRATCH/link\" && echo \"$PWD\" > \"$SCRATCH/pwd.txt\" "
+			+ "|| exit 9\n";
+
+		try
+		{
+			(int setupExit, string setup, string setupError) = await RunBashAsync(FetchMainSetup, scratch, scratch, row);
+			setupExit.Should().Be(0, $"the scratch repositories should be set up:\n{setup}{setupError}");
+			string[] lines = setup.Split('\n');
+			string main = Value(lines, "MAIN=");
+			string filled = enterTheLink + script
+				.Replace("<main>", main, StringComparison.Ordinal)
+				.Replace("<repository>", "owner/name", StringComparison.Ordinal);
+			string checkout = Path.Combine(scratch, "main");
+			string pwd = Path.Combine(scratch, "pwd.txt");
+
+			// Act
+			(int exitCode, _, string error) = await RunBashAsync(
+				filled, checkout, scratch, row, Path.Combine(scratch, "bin"), Path.Combine(scratch, "person.gitconfig"));
+			string[] left = LeftInCache(Path.Combine(scratch, "home", ".cache"), rowPutAFile: false);
+			(_, string look, _) = await RunBashAsync(
+				FetchMainLook.Replace("@MAIN@", main, StringComparison.Ordinal), checkout, scratch, row);
+			string startedIn = File.Exists(pwd) ? (await File.ReadAllTextAsync(pwd, cancellationToken)).Trim() : string.Empty;
+
+			// Assert
+			lines.Should().Contain("LACKS=1", "the checkout has to lack the commit before the script runs");
+			startedIn.Should().Be(
+				Path.Combine(scratch, "link"), "the shell's own `$PWD` has to be the link's path, or the run proves nothing");
+			exitCode.Should().Be(0, error);
+			look.Split('\n').Should().Contain("HAS", "the checkout has the commit when it's asked by its full id")
+				.And.Contain("SAME", "no ref is written in the checkout");
+			left.Should().BeEmpty("the script removes its repository however it ends");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
 	}
 
 	// A script's lines without the indentation the skill's list gives its fenced block.
