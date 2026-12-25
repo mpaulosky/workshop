@@ -17,28 +17,37 @@ public interface IPullRequests
 	/// <summary>
 	///   Lists the open pull requests, forks' included. Each says whether its head branch is in this repository
 	///   (<see cref="PullRequest.InThisRepository" />), which GitHub must name on both sides: a fork's, or one whose
-	///   fork was deleted, isn't.
+	///   fork was deleted, isn't. The list is read to its last page, and never in part.
 	/// </summary>
-	/// <param name="cancellationToken">Cancels the call.</param>
-	/// <returns>The pull requests, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	/// <param name="cancellationToken">Cancels the calls.</param>
+	/// <returns>
+	///   The pull requests, each once; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails; or
+	///   <c>GitHub.TooManyPages</c> for more than 50 pages of them.
+	/// </returns>
 	Task<Outcome<IReadOnlyList<PullRequest>>> ListOpenAsync(CancellationToken cancellationToken);
 
 	/// <summary>
-	///   Lists the pull requests merged into <c>main</c> among the 100 closed ones updated most recently, forks'
+	///   Lists the pull requests merged into <c>main</c> among all the closed ones, read to the last page, forks'
 	///   included. A pull request closed without merging is left out. Each says whether its head branch was in this
 	///   repository (<see cref="MergedPull.InThisRepository" />), marked as <see cref="ListOpenAsync" /> marks an open
 	///   one: a fork's, or one whose fork was deleted, isn't.
 	/// </summary>
-	/// <param name="cancellationToken">Cancels the call.</param>
-	/// <returns>The merged pull requests, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	/// <param name="cancellationToken">Cancels the calls.</param>
+	/// <returns>
+	///   The merged pull requests, each once; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails;
+	///   or <c>GitHub.TooManyPages</c> for more than 50 pages of closed ones.
+	/// </returns>
 	Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken);
 
 	/// <summary>
-	///   Lists every pull request opened from a branch, open or closed, merged or not: up to 100 of them.
+	///   Lists every pull request opened from a branch, open or closed, merged or not, read to the last page.
 	/// </summary>
 	/// <param name="branch">The branch.</param>
-	/// <param name="cancellationToken">Cancels the call.</param>
-	/// <returns>The pull requests, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	/// <param name="cancellationToken">Cancels the calls.</param>
+	/// <returns>
+	///   The pull requests, each once; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails; or
+	///   <c>GitHub.TooManyPages</c> for more than 50 pages of them.
+	/// </returns>
 	Task<Outcome<IReadOnlyList<BranchPull>>> ListForBranchAsync(string branch, CancellationToken cancellationToken);
 
 	/// <summary>
@@ -50,11 +59,14 @@ public interface IPullRequests
 	Task<Outcome<string>> GetBranchHeadAsync(string branch, CancellationToken cancellationToken);
 
 	/// <summary>
-	///   Lists the check runs on a commit.
+	///   Lists the check runs on a commit, read to the last page, as are the workflow runs that tell them apart.
 	/// </summary>
 	/// <param name="sha">The commit.</param>
-	/// <param name="cancellationToken">Cancels the call.</param>
-	/// <returns>The check runs, or <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c>.</returns>
+	/// <param name="cancellationToken">Cancels the calls.</param>
+	/// <returns>
+	///   The check runs, each once by its id; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails;
+	///   or <c>GitHub.TooManyPages</c> for more than 50 pages of check runs or of workflow runs.
+	/// </returns>
 	Task<Outcome<IReadOnlyList<CheckRun>>> ListCheckRunsAsync(string sha, CancellationToken cancellationToken);
 
 	/// <summary>

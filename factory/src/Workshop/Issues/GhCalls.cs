@@ -14,11 +14,22 @@ namespace Workshop.Issues;
 
 /// <summary>
 ///   The one mapping from a <c>gh</c> call to an <see cref="Outcome{T}" />, shared by the <c>gh</c> adapters: a non-zero
-///   exit is <c>GitHub.Failed</c> with gh's error, and an answer that isn't the expected JSON is
-///   <c>GitHub.BadResponse</c>.
+///   exit is <c>GitHub.Failed</c> with gh's error, an answer that isn't the expected JSON is
+///   <c>GitHub.BadResponse</c>, and a list with more pages than <see cref="MaxPages" /> is
+///   <c>GitHub.TooManyPages</c>.
 /// </summary>
 internal static class GhCalls
 {
+	/// <summary>
+	///   How many items a list's call asks for per page. A page with fewer is the list's last.
+	/// </summary>
+	public const int PageSize = 100;
+
+	/// <summary>
+	///   The most pages a list may have. One more page is asked for, and must be empty.
+	/// </summary>
+	public const int MaxPages = 50;
+
 	/// <summary>
 	///   Runs a call whose answer the caller doesn't read.
 	/// </summary>
@@ -61,6 +72,57 @@ internal static class GhCalls
 		catch (JsonException exception)
 		{
 			return Outcome<T>.Fail("GitHub.BadResponse", exception.Message);
+		}
+	}
+
+	/// <summary>
+	///   Reads a list page by page to its end: until a page holds fewer than <see cref="PageSize" /> items, counted
+	///   as GitHub returned them, so before the caller leaves any out. A page that fails fails the whole list, and
+	///   no further page is asked for: a list read in part would hide what its other pages hold.
+	/// </summary>
+	/// <typeparam name="TPage">A page's answer.</typeparam>
+	/// <typeparam name="TItem">An item of the list.</typeparam>
+	/// <param name="gh">Runs <c>gh</c>.</param>
+	/// <param name="args">The arguments that ask for a page, counted from 1.</param>
+	/// <param name="type">A page's source-generated JSON type.</param>
+	/// <param name="items">The items a page holds.</param>
+	/// <param name="list">What the list holds, as the refusal of one that is too long names it.</param>
+	/// <param name="cancellationToken">Cancels the calls.</param>
+	/// <returns>
+	///   Every page's items in GitHub's order, repeats included; the failed page's <c>GitHub.Failed</c> or
+	///   <c>GitHub.BadResponse</c>; or <c>GitHub.TooManyPages</c> when page <see cref="MaxPages" /> plus one holds
+	///   any item.
+	/// </returns>
+	public static async Task<Outcome<List<TItem>>> ListAsync<TPage, TItem>(
+		ICommandRunner gh, Func<int, IReadOnlyList<string>> args, JsonTypeInfo<TPage> type,
+		Func<TPage, IReadOnlyList<TItem>> items, string list, CancellationToken cancellationToken)
+		where TPage : class
+	{
+		List<TItem> all = [];
+		for (int page = 1; ; page++)
+		{
+			Outcome<TPage> read = await GetAsync(gh, args(page), type, cancellationToken).ConfigureAwait(false);
+			if (read.Value is not TPage answer)
+			{
+				return Carry<TPage, List<TItem>>(read);
+			}
+
+			IReadOnlyList<TItem> found = items(answer);
+			if (page > MaxPages)
+			{
+				// The pages before it were all full, so only an empty one ends the list within the limit.
+				return found.Count == 0
+					? Outcome<List<TItem>>.Ok(all)
+					: Outcome<List<TItem>>.Fail(
+						"GitHub.TooManyPages",
+						$"GitHub lists more than {MaxPages} pages of {list}, so the list can't be read whole.");
+			}
+
+			all.AddRange(found);
+			if (found.Count < PageSize)
+			{
+				return Outcome<List<TItem>>.Ok(all);
+			}
 		}
 	}
 

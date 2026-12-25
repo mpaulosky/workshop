@@ -7,8 +7,10 @@
 // default browser. The page lives in Workshop.Dashboards, where the tests cover it; this file only finds the repository
 // and wires it up.
 using Workshop;
+using Workshop.Cleanup;
 using Workshop.Config;
 using Workshop.Dashboards;
+using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 
@@ -42,7 +44,14 @@ Console.CancelKeyPress += (_, press) =>
 ProcessCommandRunner git = new("git");
 string repository = await RepositoryName.ReadAsync(git, root.FullName, stop.Token).ConfigureAwait(false);
 JobFolders folders = new(root.FullName);
-LiveApproveProbe probe = new(folders, git, new GhPullRequests(new ProcessCommandRunner("gh")), TimeProvider.System);
+
+// The board runs outside the sandbox, and gh fills {owner}/{repo} from the checkout's origin, which sandboxed commands
+// can change: the checks are asked only of the repository the person's environment vouches for, as job.cs asks. With
+// none, each call is refused and gh never runs, so the board still shows, with the checks unknown.
+ICommandRunner github = CleanCli.Gh(
+	new ProcessCommandRunner("gh"), settings.Repository,
+	TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)));
+LiveApproveProbe probe = new(folders, git, new GhPullRequests(github), TimeProvider.System);
 LiveBuildProbe build = new(folders, git, settings.GateRules, TimeProvider.System);
 return await new DashboardCli(
 		folders, repository, settings.DashboardPort, TimeProvider.System, Console.Out, Console.Error,
