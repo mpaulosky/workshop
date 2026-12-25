@@ -2393,18 +2393,34 @@ public sealed class WorkshopSkillTests
 	// The one fenced bash block of the skill that is the trusted diff, which step 6.1 holds.
 	private static string TrustedDiffScript()
 	{
+		return ScriptOfStep61("form=<form>", "the trusted diff");
+	}
+
+	// The one fenced bash block of the skill that holds the marker, which only that script has. Step 6.1 states it.
+	private static string ScriptOfStep61(string marker, string name)
+	{
 		string skill = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude/skills/workshop/SKILL.md"));
 		string[] scripts =
 		[
 			.. Regex.Matches(skill, @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline)
 				.Select(block => block.Groups[1].Value)
-				.Where(block => block.Contains("form=<form>", StringComparison.Ordinal)),
+				.Where(block => block.Contains(marker, StringComparison.Ordinal)),
 		];
-		scripts.Should().ContainSingle("the skill states the trusted diff as one fenced bash script");
+		scripts.Should().ContainSingle($"the skill states {name} as one fenced bash script");
 		SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again").Should()
 			.Contain(scripts[0], "step 6.1 is where it's stated");
 		return scripts[0];
 	}
+
+	// Defines stand_in for a setup: it puts a stand-in for a command a script calls in the folder that script's PATH
+	// starts with. The stand-in runs the lines it's given and then, unless they exit, the real command.
+	private const string StandInFunction = """
+		stand_in() {
+			printf '#!/usr/bin/env bash\nreal=$(PATH=${PATH#*:} command -v %s)\n%s\nexec "$real" "$@"\n' "$1" "$2" \
+				> "$SCRATCH/bin/$1"
+			chmod +x "$SCRATCH/bin/$1"
+		}
+		""";
 
 	// What a job's commands could plant: one program, which leaves a marker named for the way git started it. As a
 	// textconv it prints the file as it is.
@@ -2421,7 +2437,7 @@ public sealed class WorkshopSkillTests
 	// place of the job's folder, or a stand-in for a command the script calls, in the folder the script's PATH starts
 	// with. A stand-in writes what it did to standins.log and, unless it fails, runs the real command. The ones for rm
 	// and mv plant their link once, at the script's first call, and move the folder with the real mv, by its own path.
-	private const string TrustedDiffSetup = """
+	private const string TrustedDiffSetup = StandInFunction + "\n" + """
 		set -euo pipefail
 		cd "$SCRATCH"
 		mkdir home markers hooks bin
@@ -2548,11 +2564,6 @@ public sealed class WorkshopSkillTests
 			link-root) ln -s "$SCRATCH/main" "$SCRATCH/link" ;;
 		esac
 
-		stand_in() {
-			printf '#!/usr/bin/env bash\nreal=$(PATH=${PATH#*:} command -v %s)\n%s\nexec "$real" "$@"\n' "$1" "$2" \
-				> "$SCRATCH/bin/$1"
-			chmod +x "$SCRATCH/bin/$1"
-		}
 		log='>> "$SCRATCH/standins.log"'
 		at='"$SCRATCH/main/factory/jobs/7'
 		case $ROW in
@@ -3591,24 +3602,14 @@ public sealed class WorkshopSkillTests
 	// The one fenced bash block of the skill that fetches a missing main, which step 6.1 holds.
 	private static string FetchMainScript()
 	{
-		string skill = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude/skills/workshop/SKILL.md"));
-		string[] scripts =
-		[
-			.. Regex.Matches(skill, @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline)
-				.Select(block => block.Groups[1].Value)
-				.Where(block => block.Contains("workshop-fetch-main", StringComparison.Ordinal)),
-		];
-		scripts.Should().ContainSingle("the skill states the fetch of a missing main as one fenced bash script");
-		SkillText.Between(skill, "### 6. Review (stage Review)", "2. Run `route.cs <n>` again").Should()
-			.Contain(scripts[0], "step 6.1 is where it's stated");
-		return scripts[0];
+		return ScriptOfStep61("workshop-fetch-main", "the fetch of a missing main");
 	}
 
 	// Builds a checkout, a bare repository that stands for GitHub and whose main is one commit ahead, and the scratch
 	// person's git config, which leads GitHub's address to that repository. The row's settings come next, each with its
 	// control, which prints RAN=<the program the old command started>, and after the checkout's refs are written down,
 	// what makes a failing row fail. LACKS=1 says that the checkout still lacks the commit.
-	private const string FetchMainSetup = """
+	private const string FetchMainSetup = StandInFunction + "\n" + """
 		set -euo pipefail
 		cd "$SCRATCH"
 		mkdir home markers hooks bin
@@ -3702,11 +3703,6 @@ public sealed class WorkshopSkillTests
 		find "$SCRATCH/markers" -type f -delete
 		git for-each-ref > "$SCRATCH/refs.before"
 		git --no-lazy-fetch cat-file -e "$main^{commit}" 2> /dev/null || echo LACKS=1
-		stand_in() {
-			printf '#!/usr/bin/env bash\nreal=$(PATH=${PATH#*:} command -v %s)\n%s\nexec "$real" "$@"\n' "$1" "$2" \
-				> "$SCRATCH/bin/$1"
-			chmod +x "$SCRATCH/bin/$1"
-		}
 		case $ROW in
 			cache-file) : > "$HOME/.cache" ;;
 			no-init)
