@@ -15,21 +15,22 @@ namespace Workshop.Gates;
 ///   Pushes a judged commit to a job's branch on GitHub without running a program the job's worktree or its checkout
 ///   names. The Gate pushes outside the sandbox, and sandboxed commands can write that git config: an SSH command, a
 ///   credential helper, a remote's address, a hooks folder. So the push never runs there. It goes from a new bare
-///   repository in a temporary folder only its user can open, which gets the commit by a fetch from the worktree and
-///   is removed afterwards, to <c>https://github.com/&lt;repository&gt;.git</c>: the repository
+///   repository in a folder only its user can open (<see cref="GateFolder" />), made where sandboxed commands can't
+///   write, which gets the commit by a fetch from the worktree and is removed afterwards, to
+///   <c>https://github.com/&lt;repository&gt;.git</c>: the repository
 ///   <c>factory/config.json</c> names, and only when the person's <c>WORKSHOP_TRUSTED_REPOSITORIES</c> lists it
 ///   (<see cref="TrustedRepositories" />). The checkout's <c>origin</c> is never read. The person's own git config
 ///   still counts, so their credential helper and their SSH command work; no hook runs, whoever's config names one.
-///   That folder isn't agent-proof: a sandboxed command can write the temporary folder too.
 /// </summary>
 /// <param name="git">Runs <c>git</c>.</param>
 /// <param name="repository">The repository <c>factory/config.json</c> names, as <c>owner/name</c>, or none.</param>
 /// <param name="trustedRepositories">The repositories the person vouches for.</param>
 /// <param name="scratchFolder">
-///   Where each push makes its temporary folder; the system's temporary folder (<c>TMPDIR</c>) when left out.
+///   Where each push makes its temporary folder: <see cref="GateFolder.Cache" />, or a test's own. Never the
+///   system's temporary folder, which sandboxed commands can write.
 /// </param>
 public sealed class GitBranchPush(
-	ICommandRunner git, string? repository, IReadOnlyCollection<string> trustedRepositories, string? scratchFolder = null)
+	ICommandRunner git, string? repository, IReadOnlyCollection<string> trustedRepositories, string scratchFolder)
 {
 	/// <summary>
 	///   Pushes the commit, by its id, to the full ref of the branch in the trusted repository, and to no other. git
@@ -75,94 +76,27 @@ public sealed class GitBranchPush(
 				+ "separated by spaces) and gate again.");
 		}
 
-		string folder;
-		try
+		// A scratch folder that is blank, that is a file or that its user may not write: an answer, as for a
+		// repository git can't make. init runs with core.sharedRepository=false, so the folder keeps its mode whatever
+		// the person's config says.
+		Outcome<string> made = GateFolder.Create(scratchFolder, "workshop-branch-push-");
+		if (made.Value is not { } folder)
 		{
-			folder = CreateFolder();
-		}
-		catch (IOException e)
-		{
-			return CantMake(e);
-		}
-		catch (UnauthorizedAccessException e)
-		{
-			return CantMake(e);
+			return Outcome<bool>.Fail(
+				"Gate.GitFailed", "The temporary folder for the push couldn't be made: " + made.Message);
 		}
 
 		try
 		{
 			return await PushFromAsync(
-					folder, $"https://github.com/{repository}.git", worktree, commit, branch, beforePush, cancellationToken)
+					folder, GateFolder.Address(repository), worktree, commit, branch, beforePush, cancellationToken)
 				.ConfigureAwait(false);
 		}
 		finally
 		{
-			// Removed when the push fails or is stopped too; a killed process leaves its temporary folder.
-			Remove(folder);
-		}
-	}
-
-	// A new folder only this user can open, made here and not by git init, which would give it the usual mode: the
-	// system's temporary folder is shared. init runs with core.sharedRepository=false, so it keeps that mode whatever
-	// the person's config says. As a full path, since the commands name it with --git-dir.
-	private string CreateFolder()
-	{
-		string folder = Path.GetFullPath(Path.Combine(
-			scratchFolder ?? Path.GetTempPath(), "workshop-branch-push-" + Guid.NewGuid().ToString("N")));
-		if (OperatingSystem.IsWindows())
-		{
-			Directory.CreateDirectory(folder);
-		}
-		else
-		{
-			Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-		}
-
-		return folder;
-	}
-
-	// A scratch folder that is a file, or one its user may not write: an answer, as for a repository git can't make.
-	private static Outcome<bool> CantMake(Exception error)
-	{
-		return Outcome<bool>.Fail(
-			"Gate.GitFailed", "The temporary folder for the push couldn't be made: " + error.Message);
-	}
-
-	// As well as it can: a file another process holds or a folder made read-only stays behind, as a killed process's
-	// folder does, and never replaces what the push answered or the exception that stopped it. git stores its objects
-	// read-only, which stops a delete on Windows. A link under the folder is left as it is and never entered. A link
-	// put in the folder's own place, as a sandboxed command can during the push, is removed as a link, and nothing
-	// behind it is looked at or changed: the enumeration skips the links under the folder it's given, not that folder
-	// itself. One put there between that look and the delete isn't seen.
-	private static void Remove(string folder)
-	{
-		try
-		{
-			DirectoryInfo fresh = new(folder);
-			if (fresh.LinkTarget is not null)
-			{
-				fresh.Delete();
-				return;
-			}
-
-			EnumerationOptions own = new()
-			{
-				RecurseSubdirectories = true,
-				AttributesToSkip = FileAttributes.ReparsePoint,
-				IgnoreInaccessible = false,
-			};
-			foreach (FileInfo file in fresh.EnumerateFiles("*", own))
-			{
-				file.Attributes = FileAttributes.Normal;
-			}
-
-			fresh.Delete(recursive: true);
-		}
-		catch (IOException)
-		{
-		}
-		catch (UnauthorizedAccessException)
-		{
+			// Removed when the push fails or is stopped too; a killed process leaves its temporary folder. One that can't
+			// be removed never replaces what the push answered or the exception that stopped it.
+			GateFolder.Remove(folder);
 		}
 	}
 
@@ -170,11 +104,7 @@ public sealed class GitBranchPush(
 		string folder, string address, string worktree, string commit, string branch, Func<Outcome<bool>> beforePush,
 		CancellationToken cancellationToken)
 	{
-		// An empty template, so init copies no hook or config of the person's into the repository. With
-		// core.sharedRepository in the person's config, init would open the folder to its group or to everyone.
-		CommandResult made = await git.RunAsync(
-			[.. OnFresh(folder), "-c", "core.sharedRepository=false", "init", "--bare", "--quiet", "--template=", folder],
-			cancellationToken).ConfigureAwait(false);
+		CommandResult made = await git.RunAsync(GateFolder.InitBare(folder), cancellationToken).ConfigureAwait(false);
 		if (made.ExitCode != 0)
 		{
 			return Outcome<bool>.Fail("Gate.GitFailed", made.Error.Trim());
@@ -190,7 +120,7 @@ public sealed class GitBranchPush(
 		// version 2 git hands over only what a ref points at, and the judged commit is no ref's tip once the branch
 		// moved; and protocol.file.allow, because the worktree is a folder on disk.
 		CommandResult fetched = await git.RunAsync(
-			[.. WorktreeGit.Options, .. OnFresh(folder), "-c", "maintenance.auto=false", "-c", "protocol.version=2",
+			[.. WorktreeGit.Options, .. GateFolder.On(folder), "-c", "maintenance.auto=false", "-c", "protocol.version=2",
 				"-c", "protocol.file.allow=always", "fetch", "--no-tags", "--quiet", "--", Path.GetFullPath(worktree), commit],
 			WorktreeGit.Variables, cancellationToken).ConfigureAwait(false);
 		if (fetched.ExitCode != 0)
@@ -207,19 +137,10 @@ public sealed class GitBranchPush(
 
 		// To the address itself, which no config of the worktree's or the checkout's can lead elsewhere from here.
 		CommandResult pushed = await git.RunAsync(
-			[.. OnFresh(folder), "push", address, $"{commit}^{{commit}}:refs/heads/{branch}"], cancellationToken)
+			[.. GateFolder.On(folder), "push", address, $"{commit}^{{commit}}:refs/heads/{branch}"], cancellationToken)
 			.ConfigureAwait(false);
 		return pushed.ExitCode == 0
 			? Outcome<bool>.Ok(true)
 			: Outcome<bool>.Fail("Gate.PushFailed", pushed.Error.Trim());
-	}
-
-	// What every command on the fresh repository carries. The repository is named outright, so git never looks for one
-	// around the folder or around where the Gate runs, and reads only its config and the person's own. Its hooks
-	// folder is nothing, whatever the person's config names: --no-verify would skip only pre-push, and a fetch and a
-	// push run the reference-transaction hook too. The command runs in the folder, not in the checkout.
-	private static string[] OnFresh(string folder)
-	{
-		return ["--git-dir=" + folder, "-c", "core.hooksPath=/dev/null", "-C", folder];
 	}
 }

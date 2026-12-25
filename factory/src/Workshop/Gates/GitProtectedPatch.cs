@@ -22,7 +22,7 @@ namespace Workshop.Gates;
 ///   only lines further from the job's hunks keeps the id. The diff is against the <c>main</c> commit it's given, never
 ///   a name the worktree resolves. Sandboxed commands can write the worktree's <c>.git</c>, and git rehashes only the
 ///   commits a command names, so nothing is read there: each read fetches <c>main</c> and the head into a new bare
-///   repository in a temporary folder of its own, with <c>transfer.fsckObjects=true</c> and
+///   repository in a folder of its own (<see cref="GateFolder" />), with <c>transfer.fsckObjects=true</c> and
 ///   <c>fetch.fsckObjects=true</c>, so every object is checked against its id on the way in, reads the diffs and the
 ///   modes from that, and removes it as well as it can. A fetch that fails fails the read. Before the fetch,
 ///   <c>main</c> and the head are each resolved once, in the worktree, to a full commit id: the fetch asks for those
@@ -32,9 +32,10 @@ namespace Workshop.Gates;
 ///   that resolve the names, the fetch, the diffs, the <c>ls-tree</c> and the check of the objects run with
 ///   <c>GIT_GRAFT_FILE=/dev/null</c>, so git reads its grafts from a file that holds none. A <c>.git</c> that holds
 ///   grafts, before the reads or after
-///   them, is refused all the same, as a second safeguard. Sandboxed commands can write the temporary folder
-///   too, so the read looks at its bare repository twice and fails when it holds anything git itself didn't make
-///   there. Before the fetch it refuses anything at the alternates or grafts path, a config <c>init</c> wouldn't
+///   them, is refused all the same, as a second safeguard. The folder is made where sandboxed commands can't
+///   write, and as a second safeguard the read still looks at its bare repository twice and fails when it holds
+///   anything git itself didn't make there. Before the fetch it refuses anything at the alternates or grafts path,
+///   a config <c>init</c> wouldn't
 ///   write, any object, which the fetch would otherwise never ask for or check, and any other entry <c>init</c>
 ///   doesn't make. After the diffs and the <c>ls-tree</c> it refuses anything at those two paths, a config whose bytes
 ///   changed since the first look, and any other entry neither <c>init</c> nor the fetch makes. Both go by a list of
@@ -54,9 +55,10 @@ namespace Workshop.Gates;
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 /// <param name="scratchFolder">
-///   Where each read makes its temporary folder; the system's temporary folder (<c>TMPDIR</c>) when left out.
+///   Where each read makes its temporary folder: <see cref="GateFolder.Cache" />, or a test's own. Never the
+///   system's temporary folder, which sandboxed commands can write.
 /// </param>
-public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFolder = null) : IProtectedPatch
+public sealed class GitProtectedPatch(IInputCommandRunner git, string scratchFolder) : IProtectedPatch
 {
 	// The lines of context on each side of a hunk: git's default, and the wide one that ties a hunk to its place.
 	private const int NarrowContext = 3;
@@ -133,7 +135,14 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 			return headId;
 		}
 
-		string folder = CreateCheckedFolder();
+		// A scratch folder that is blank, that is a file or that its user may not write is an answer, never thrown.
+		Outcome<string> made = GateFolder.Create(scratchFolder, "workshop-protected-patch-");
+		if (made.Value is not { } folder)
+		{
+			return Outcome<string>.Fail(
+				"Gate.GitFailed", "The temporary folder for the protected changes couldn't be made: " + made.Message);
+		}
+
 		try
 		{
 			Outcome<string> id = await ReadCheckedAsync(folder, worktree, mainCommit, headCommit, files, cancellationToken)
@@ -151,83 +160,24 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 		}
 		finally
 		{
-			// Removed when the read fails or is stopped too; a killed process leaves its temporary folder.
-			RemoveCheckedFolder(folder);
+			// Removed when the read fails or is stopped too; a killed process leaves its temporary folder. One that can't
+			// be removed never replaces what the read answered or the exception that stopped it.
+			GateFolder.Remove(folder);
 		}
 	}
 
-	// A new folder only this user can open, in the system's temporary folder (TMPDIR) or the one the tests give, as
-	// the baseline's is, and as a full path, since the commands name it with --git-dir. It isn't agent-proof: a
-	// sandboxed command can write TMPDIR too. So the repository made in it is looked at twice (WrittenBeforeTheFetch,
-	// WrittenAfterTheReads): both refuse anything at the alternates or grafts path, a config that isn't init's or has
-	// changed, and every entry that isn't on the look's list of what git makes, and the first any object. After the
-	// second, every object is checked against its id (CheckObjectsAsync), so an object replaced after the fetch, or
-	// planted between the first look and the fetch, with contents its id doesn't name is refused. That narrows what
-	// such a command can do without closing it: an object swapped and put back before that check, a listed entry other
-	// than the config whose contents were changed, and anything else planted and removed between the looks aren't
-	// caught. A ref rewritten after the fetch is such an entry: the looks still don't see it, but it no longer changes
-	// what is read, since every read after the fetch names the commits by the ids pinned before it. A grafts file
-	// planted and removed between the looks is still not seen either, but it no longer changes what git reads: the
-	// fetch, the diffs, the ls-tree and the check read their grafts from an empty file.
-	private string CreateCheckedFolder()
-	{
-		string folder = Path.GetFullPath(Path.Combine(
-			scratchFolder ?? Path.GetTempPath(), "workshop-protected-patch-" + Guid.NewGuid().ToString("N")));
-		if (OperatingSystem.IsWindows())
-		{
-			Directory.CreateDirectory(folder);
-		}
-		else
-		{
-			Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-		}
-
-		return folder;
-	}
-
-	// As well as it can: a file another process holds or a folder made read-only stays behind, as a killed process's
-	// folder does, and never replaces what the read answered or the exception that stopped it.
-	private static void RemoveCheckedFolder(string folder)
-	{
-		try
-		{
-			DirectoryInfo checkedFolder = new(folder);
-			// A link put in the folder's own place is removed as a link, and nothing behind it is looked at: the
-			// enumeration below skips the links under the folder it's given, not that folder itself.
-			if (checkedFolder.LinkTarget is not null)
-			{
-				checkedFolder.Delete();
-				return;
-			}
-
-			if (!checkedFolder.Exists)
-			{
-				return;
-			}
-
-			// git stores its objects read-only, which stops a delete on Windows. A link is left as it is, and a folder
-			// that is one isn't entered: whatever it leads to isn't the read's to change, and the delete removes the
-			// link itself.
-			EnumerationOptions own = new()
-			{
-				RecurseSubdirectories = true,
-				AttributesToSkip = FileAttributes.ReparsePoint,
-				IgnoreInaccessible = false,
-			};
-			foreach (FileInfo file in checkedFolder.EnumerateFiles("*", own))
-			{
-				file.Attributes = FileAttributes.Normal;
-			}
-
-			checkedFolder.Delete(recursive: true);
-		}
-		catch (IOException)
-		{
-		}
-		catch (UnauthorizedAccessException)
-		{
-		}
-	}
+	// The checked repository is made in a new folder only this user can open (GateFolder.Create), in the person's
+	// cache folder, which sandboxed commands can't write, or the one the tests give. As a second safeguard it is still
+	// looked at twice (WrittenBeforeTheFetch, WrittenAfterTheReads): both refuse anything at the alternates or grafts
+	// path, a config that isn't init's or has changed, and every entry that isn't on the look's list of what git makes,
+	// and the first any object. After the second, every object is checked against its id (CheckObjectsAsync), so an
+	// object replaced after the fetch, or planted between the first look and the fetch, with contents its id doesn't
+	// name is refused. Those looks still miss an object swapped and put back before that check, a listed entry other
+	// than the config whose contents were changed, and anything else planted and removed between them. A ref rewritten
+	// after the fetch is such an entry: it no longer changes what is read, since every read after the fetch names the
+	// commits by the ids pinned before it. A grafts file planted and removed between the looks is still not seen
+	// either, but it no longer changes what git reads: the fetch, the diffs, the ls-tree and the check read their
+	// grafts from an empty file.
 
 	// The id, read from a bare repository made in the folder, which is looked at before the fetch and again after the
 	// last of the diffs and the ls-tree, whichever of them that is: the read stops after its first diff when the files
@@ -478,8 +428,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string? scratchFo
 	// past that length, since whoever planted it chose what it is: opening a FIFO, which says its length is 0, waits
 	// for a writer for ever, a link can lead to one or to a device that never ends, and a huge file would be read
 	// whole. A swap timed between that judging and the open isn't caught, and neither is one between the removal's
-	// look at a file and its change of the file's attributes: both are among what only a folder sandboxed commands
-	// can't write would close.
+	// look at a file and its change of the file's attributes: what closes both is that the folder is made where
+	// sandboxed commands can't write.
 	private static byte[]? ReadConfig(string file)
 	{
 		try

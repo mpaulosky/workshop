@@ -44,8 +44,8 @@ GitHubOriginCheck origin = new(
 	git, new ProcessCommandRunner("gh"), settings.Repository,
 	TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)));
 Pipeline pipeline = new(
-	folders, settings, issues, pulls, TimeProvider.System, new GitProtectedPatch(git), costs, new GitWorktreeBranch(git),
-	origin: origin);
+	folders, settings, issues, pulls, TimeProvider.System, new GitProtectedPatch(git, GateFolder.Cache()), costs,
+	new GitWorktreeBranch(git), origin: origin);
 StallCheck stalls = new(folders, settings.StallRules, TimeProvider.System);
 return await new JobCli(pipeline, Console.Out, Console.Error, stalls: stalls)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

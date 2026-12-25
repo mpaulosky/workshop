@@ -317,8 +317,11 @@ public sealed partial class Gate(
 	///   <c>Gate.NotPassed</c> when <c>gate.json</c> didn't pass that head; <c>Gate.HeadMoved</c> when the worktree
 	///   isn't clean at it; <c>Gate.JobMoved</c> when another command moved the job since the release read it;
 	///   <c>Gate.NotJobBranch</c> when the worktree isn't on the job's own branch
-	///   (<c>feature/&lt;issue&gt;-*</c> or <c>fix/&lt;issue&gt;-*</c>); <c>Gate.OriginUnverified</c> when no
-	///   repository is trusted for the push; <c>Gate.GitFailed</c> or <c>Gate.PushFailed</c>.
+	///   (<c>feature/&lt;issue&gt;-*</c> or <c>fix/&lt;issue&gt;-*</c>); <c>Gate.OriginMismatch</c> or
+	///   <c>Gate.OriginUnverified</c>, the origin check's own refusal, when the local <c>origin/main</c> isn't
+	///   GitHub's or can't be checked, asked right before the push as a run of the Gate asks it first;
+	///   <c>Gate.OriginUnverified</c> when no repository is trusted for the push; <c>Gate.GitFailed</c> or
+	///   <c>Gate.PushFailed</c>.
 	/// </returns>
 	public async Task<Outcome<GateRun>> ReleaseAsync(int issue, CancellationToken cancellationToken)
 	{
@@ -363,6 +366,15 @@ public sealed partial class Gate(
 			return Outcome<GateRun>.Fail(
 				"Gate.HeadMoved",
 				$"The worktree isn't clean at {head}, the head the person approved; it's at {branch.Head}.");
+		}
+
+		// A release pushes too, so it asks what a run of the Gate asks before it judges: whether the local origin/main
+		// is GitHub's main. Asked last, so the refusals above keep their codes.
+		Outcome<OriginMain> github = await origin.ReadAsync(folders.RepositoryRoot, cancellationToken)
+			.ConfigureAwait(false);
+		if (github.Value is null)
+		{
+			return Outcome<GateRun>.Fail(github.ErrorCode!, github.Message!);
 		}
 
 		GateRun run = new(issue, head, [], 0, Pushed: false, ErrorCode: null, Message: null);
@@ -629,7 +641,9 @@ public sealed partial class Gate(
 				return NuGetConfigsAbove(before);
 			}
 
-			CommandResult added = await GitAsync(root, ["worktree", "add", "--detach", worktree, head], cancellationToken)
+			// The add runs outside the sandbox in the checkout, whose git config sandboxed commands can write: it runs
+			// no filter and no hook that config names, and fetches no blob the checkout lacks from a promisor remote.
+			CommandResult added = await WorktreeGit.AddAsync(git, root, worktree, head, cancellationToken)
 				.ConfigureAwait(false);
 			if (added.ExitCode != 0)
 			{
