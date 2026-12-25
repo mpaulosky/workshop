@@ -4,10 +4,9 @@ How the engineering skills should consume this repo's domain documentation when 
 
 This repository is **single-context**: one `GLOSSARY.md` and one `docs/adr/` at the root.
 
-The Workshop's own agents (the spec-writer, builder and reviewers) read domain words from a root `CONTEXT.md`, the
-name `seed/` gives the repositories the Workshop is applied to. This repository has neither file yet. The terms go in
-`GLOSSARY.md`; once it exists, give the root a `CONTEXT.md` that only points to it, so the Workshop's agents find them
-too.
+The Workshop's own agents (the spec-writer, builder and reviewers) read domain words from a root `CONTEXT.md`, the name
+`seed/` gives the repositories the Workshop is applied to. Here the terms are in `GLOSSARY.md`, and the root
+`CONTEXT.md` only points to it, so the Workshop's agents find them too.
 
 ## Before exploring, read these
 

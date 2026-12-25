@@ -8,11 +8,13 @@ Followed by `/triage` and by the Workshop when it files an issue.
   unprotected work; every protected path (`protectedPaths` in `factory/config.json`) is an exact file, new ones
   included, and marked as protected.
 - **Protected paths:** an issue that names protected files is labelled `workshop` like any other, and isn't split or
-  sent to `manual-run`, as long as its author has write access to the repository. The builder changes them, and a
-  person reads the diff before anything is pushed. Only the issue body names protected files: a comment can't add
-  one, so a person with write access edits the body or files a new issue.
+  sent to `manual-run`, as long as its author has write access to the repository. The builder changes them. A person
+  reads the diff before anything is pushed only where `personReviewsProtected` in `factory/config.json` is `true`, as it
+  is when left out; with `false`, the reviewers and the approver judge it instead. Only the issue body names protected
+  files: a comment can't add one, so a person with write access edits the body or files a new issue.
 - **Human paths** (`humanPaths` in `factory/config.json`): when the work changes one of these sign-in, access or
-  settings files, the issue body says so, since the job will stop at Approve for a person.
+  settings files, the issue body says so, since the job stops at Approve for a person where `personReviewsProtected` is
+  `true`; with `false`, the approver judges the change instead.
 - **`manual-run`** stays for work a person wants to write by hand, as a manual job they start with
   `/workshop manual <n>`, labelled `manual-run` without `workshop`. No path requires it.
 - **Order:** an issue is blocked when its work can't be built or checked until another open issue merges, as with the

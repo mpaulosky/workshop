@@ -91,7 +91,9 @@
   (`Job <issue> is at <stage>, but its issue wasn't commented: <code>: <message>`) and still exits 0, and it isn't
   retried. The moves to Merged that `merge` and `sync` make comment `Workshop: <from> → Merged, Round <n>: PR #<pr>.`
   after `job.json` is saved, with a failed comment only a warning, as for a move; `sync` keeps one warning for each
-  job it ended.
+  job it ended. Steps 1.2 and 7.1 of `/workshop` recognize these comments by how they start, `Workshop: <Stage> (Round`
+  or `Workshop: <Stage> →`, so a change to the comments' format in `factory/src/Workshop/Jobs/Pipeline.cs` changes that
+  rule in `.claude/skills/workshop/SKILL.md` too.
 - `job.cs move <issue> rejected` requires `--note`, from Intake as from Escalated: one that's missing, or blank once
   made one line as the comment shows it, is refused with `Job.NoteRequired` before GitHub is called
   (`Pipeline.MoveAsync`; `Job.MoveTo` is unchanged). After `job.json` is saved and the move's one comment posted, the
@@ -712,8 +714,7 @@
   none), a pattern that asks nothing of a name's bytes, and picks each filter's `clean`, `smudge`, `process` and
   `required`
   itself, a filter with an empty name (`filter..clean`) included. Then it runs `status --porcelain
-  --ignore-submodules=dirty --untracked-files=normal` with each filter's `clean`, `smudge` and `process` set to
-  nothing and its `required`
+  --ignore-submodules=dirty` with each filter's `clean`, `smudge` and `process` set to nothing and its `required`
   to `false`,
   through `GIT_CONFIG_COUNT` and its keys and values, since a filter's name can hold `=`. The overrides come after
   the settings the script inherited that way: they start at the inherited count, an unset or empty one being 0, and
@@ -726,7 +727,9 @@
   the folder is the top of a repository of its own (`rev-parse --show-cdup`, which must answer blank), since git run
   beside a `.git` that is no repository answers for the repository around it. Each populated one is then asked the
   same way, and so on down; one with changes is a line for its path marked `M`, and a command that fails in one
-  fails the whole status with its exit code and error. The runner reads and passes text as UTF-8, so a filter's name
+  fails the whole status with its exit code and error. Neither `submodule.<name>.ignore` nor
+  `diff.ignoreSubmodules` hides a submodule's changes from that status. The runner reads and passes text as UTF-8,
+  so a filter's name
   that isn't UTF-8 can't be turned off and a submodule's path that isn't can't be looked at: either fails the status,
   and so does a submodule's `.git` that is no repository, each with exit code 128, an error of the helper's own and
   no `git status` run. So does a submodule's path with an empty, `.` or `..` part, which git never adds but a
@@ -746,7 +749,8 @@
   changes can't be read.`, with no `git status` run, and one that names the folder itself changes nothing. A
   submodule with such a setting is refused as one that is no repository of its own.
   A job's commands can also write what hides a file from `git status`, so a status reports that too. It states its
-  untracked-files mode, so `status.showUntrackedFiles` doesn't count, and every command of it that reads the index
+  untracked-files mode (`--untracked-files=normal`, after `--ignore-submodules=dirty`), so
+  `status.showUntrackedFiles` doesn't count, and every command of it that reads the index
   or the worktree (the `status`, each `ls-files`, `check-ignore` and `hash-object`) runs with the shared overrides,
   one set placed after the filter overrides: `core.excludesFile` set to nothing, so neither the ignore file the
   config names nor the default one (`$XDG_CONFIG_HOME/git/ignore`) hides anything; `core.fileMode=true` and

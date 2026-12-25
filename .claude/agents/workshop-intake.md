@@ -36,7 +36,9 @@ files: the orchestrator saves your answer.
 
 The protected paths (`protectedPaths` in `factory/config.json`: `factory/`, `.claude/`, `.github/` and the others)
 decide how every job is checked, reviewed and merged. The builder may change one only when an author with write access
-asked for it, and a person then reads the change before it's pushed (factory/docs/workshop.md, "Protected paths"):
+asked for it. A person reads the change before it's pushed only where `personReviewsProtected` in `factory/config.json`
+is `true`, as it is when left out; with `false`, the reviewers and the approver judge it instead
+(factory/docs/workshop.md, "Protected paths"):
 
 - Only the issue body names protected files: never the title or a comment. A comment that asks for one doesn't add it.
 - Reject an issue whose change needs a protected path when its author's `permission` isn't `admin` or `write`,

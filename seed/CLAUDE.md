@@ -45,7 +45,9 @@ dotnet run --no-launch-profile factory/bin/dashboard.cs -- --serve --open  # the
 
 - Every change starts from an issue. Branches are `feature/{issue}-{slug}` or `fix/{issue}-{slug}`.
 - A Workshop job changes a protected path (`protectedPaths` in `factory/config.json`) only when an author with write
-  access names the file in the issue body, and a person reads the diff before anything is pushed
-  (`factory/triage.md`). A reapply of the Workshop is worked outside the pipeline (`factory/docs/workshop.md`).
+  access names the file in the issue body. A person reads the diff before anything is pushed only where
+  `personReviewsProtected` in `factory/config.json` is `true`, as it is when left out; with `false`, the reviewers and
+  the approver judge it instead (`factory/triage.md`). A reapply of the Workshop is worked outside the pipeline
+  (`factory/docs/workshop.md`).
 - Pull requests target `main` and include tests for what they change.
 - Commit subjects are `<type>(<scope>): <Summary>`, for example `feat(orders): Add Order search`.
