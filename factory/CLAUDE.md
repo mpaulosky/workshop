@@ -932,6 +932,12 @@
   follows `${TMPDIR:-/tmp}` itself when that's a link.
   A folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
   the checks' result.
+- `checks.sh` starts every `dotnet test`, fast or slow and the reruns too, with `setsid`, in a session of its own that
+  has no terminal, as on CI. What the run prints still reaches the caller, but a program in it that opens `/dev/tty`,
+  such as a password prompt, gets an error and never waits. So a run with tests to start needs `setsid` (util-linux or
+  busybox) and without it fails before the build with `checks.sh: missing tool: setsid`. macOS doesn't come with it.
+  `checks.sh` turns job control off for itself (`set +m`), since with a caller's `bash -m` or exported `SHELLOPTS`
+  `setsid` would fork and exit 0, and a failed run would count as passed.
 - `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page (a card opens its panel
   through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the
   checkout's folder). It has no scripts but one, and that only while a job waits on its person with a question: above

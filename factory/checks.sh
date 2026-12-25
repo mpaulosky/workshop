@@ -34,11 +34,12 @@
 # Each `dotnet test`, a rerun of failed tests too, runs in its own session, and so in its own process group, which is
 # stopped whole when the checks are interrupted. That session has no terminal, as on CI: what the run prints still
 # reaches the caller's, but a program in it that opens /dev/tty, such as a password prompt, gets an error and never
-# waits. Only a slow-tier run has a time limit: checks.slowTestTimeoutSeconds in this copy's factory/config.json, never
-# DIR's, so a job can't change the number, and 1800 seconds without one. Past it the whole group is stopped, KILL
-# following TERM, and the step fails naming the project, without a rerun, whatever the run's exit code. The fast tier
-# has no limit, and a project's own references decide its tier, so the limit guards against a hang, not against a job
-# that moves its tests out of the slow tier.
+# waits. That takes setsid, from util-linux or busybox: macOS has none of its own, so the checks stop there, naming it,
+# before the build. Only a slow-tier run has a time limit: checks.slowTestTimeoutSeconds in this copy's
+# factory/config.json, never DIR's, so a job can't change the number, and 1800 seconds without one. Past it the whole
+# group is stopped, KILL following TERM, and the step fails naming the project, without a rerun, whatever the run's exit
+# code. The fast tier has no limit, and a project's own references decide its tier, so the limit guards against a hang,
+# not against a job that moves its tests out of the slow tier.
 #
 # Every `dotnet test` of one run, a rerun too, gets the same new folder as its TMPDIR: workshop-run.<random>, directly
 # in ${TMPDIR:-/tmp}, which goes with all it holds however the run ends, after a test run that's still going is stopped.
@@ -58,6 +59,9 @@
 # exits, it runs factory/bin/summary.cs, which turns them into TestResults/summary.md; CI shows that on the run's page.
 # See factory/docs/workshop.md, "Checks".
 set -euo pipefail
+# A caller can hand its job control on (bash -m, or an exported SHELLOPTS). With it, every background job leads a group
+# of its own, setsid then forks and exits 0 at once, and a failed test run would count as passed.
+set +m
 
 tree="$(dirname "${BASH_SOURCE[0]}")/.."
 # This copy's summary.cs, like this copy's checks: --in DIR doesn't run DIR's own.
