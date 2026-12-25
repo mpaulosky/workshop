@@ -672,7 +672,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
      fail() { echo "$1" >&2; exit 1; }
      mkdir -p ~/.cache 2>/dev/null && own=$(mktemp -d ~/.cache/workshop-fetch-main.XXXXXX 2>/dev/null) \
        || fail "NO FOLDER"
-     trap 'rm -rf "$own"' EXIT
+     trap 'command rm -rf "$own"' EXIT
      export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
      git=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
        -c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null)
@@ -686,7 +686,7 @@ A manual job never comes here: its person builds it ([What changes for a manual 
        || fail "NO IMPORT"
      cd ./.git/objects/pack 2>/dev/null && [ "$(pwd -P)" = "$root/.git/objects/pack" ] || fail "NO IMPORT"
      for end in pack idx; do
-       mv -fT -- "$own/pack-$pack.$end" "pack-$pack.$end" || fail "NO IMPORT"
+       command mv -fT -- "$own/pack-$pack.$end" "pack-$pack.$end" || fail "NO IMPORT"
      done
      "${git[@]}" -C "$root" cat-file -e "$main^{commit}" || fail "NO IMPORT"
    )
@@ -723,11 +723,11 @@ A manual job never comes here: its person builds it ([What changes for a manual 
      if [ "$form" != names ]; then
        at="$(pwd -P)/factory/jobs/<n>" && cd ./factory/jobs/<n> 2>/dev/null && [ "$(pwd -P)" = "$at" ] \
          || fail "NO SAVE"
-       rm -f review.diff 2>/dev/null
+       command rm -f review.diff 2>/dev/null
      fi
      mkdir -p ~/.cache 2>/dev/null && own=$(mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null) \
        || fail "NO FOLDER"
-     trap 'rm -rf "$own"' EXIT
+     trap 'command rm -rf "$own"' EXIT
      export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
      git=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
        -c advice.graftFileDeprecated=false --git-dir="$own/git" -c core.hooksPath=/dev/null -C "$own")
@@ -746,11 +746,11 @@ A manual job never comes here: its person builds it ([What changes for a manual 
        "${diff[@]}" --full-index --submodule=short "$base" "$new" > "$own/patch" || fail "NO DIFF"
        sum=$(sha256sum < "$own/patch") || fail "NO HASH"
        copy=$(mktemp -d ~/.cache/workshop-review-diff.XXXXXX 2>/dev/null) || fail "NO COPY"
-       trap 'rm -rf "$own" "$copy"' EXIT
-       cp -- "$own/patch" "$copy/reviewers.diff" || fail "NO COPY"
-       [ "$(pwd -P)" = "$at" ] && mv -fT -- "$own/patch" review.diff \
-         || { rm -f review.diff 2>/dev/null; fail "NO SAVE"; }
-       trap 'rm -rf "$own"' EXIT
+       trap 'command rm -rf "$own" "$copy"' EXIT
+       command cp -- "$own/patch" "$copy/reviewers.diff" || fail "NO COPY"
+       [ "$(pwd -P)" = "$at" ] && command mv -fT -- "$own/patch" review.diff \
+         || { command rm -f review.diff 2>/dev/null; fail "NO SAVE"; }
+       trap 'command rm -rf "$own"' EXIT
        echo "${sum%% *}"
        echo "$copy/reviewers.diff"
      fi
@@ -764,6 +764,10 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    no name and no setting from the worktree. Every job's diffs are made this way, a held job's included. The folder
    of the reviewers' copy is another one beside it, and the bare repository is never kept for it. The repository
    that fetches a missing `<main>` is another one too, and no diff is ever made in it.
+   Both scripts call `rm`, `mv` and `cp` as `command rm`, `command mv` and `command cp`, in each `trap` too, and so
+   does the removal of a copy's folder: a function or an alias of the person's shell with one of those names, such
+   as an `rm` that moves to the trash and prints what it moved, neither replaces the command nor adds a line to the
+   output.
    - The review form (`review`) enters `factory/jobs/<n>` once, before it removes anything, and goes on only when
      that folder's physical path (`pwd -P`) is `factory/jobs/<n>` under the repository root's own physical path. So
      a link at `factory/jobs/<n>` or at a folder above it is refused, and a checkout that is itself reached through
@@ -802,12 +806,12 @@ A manual job never comes here: its person builds it ([What changes for a manual 
    review form ran at. A copy made at any head but the kept head counts as no copy held: never give it to a reviewer
    or the approver, and never show it to a person as the kept head's. Before each run of the review form for the
    job, step
-   7.4.2's save on `HELD` included, remove the folder of its earlier copy, `rm -rf -- <the copy's folder>` outside
-   the sandbox, so a save that fails leaves no earlier copy to read. Remove the folder too once the job is merged or
-   dropped, and when the run ends, for each job whose copy you still hold, with one exception: the copy of a held
-   and unpushed job (step 7.1) that waits at Escalated for its person stays while that person hasn't decided, also
-   when the run ends, whichever step escalated it: step 6.8, step 7.3 or any other. Never remove it while a reviewer
-   or the approver of that job is running.
+   7.4.2's save on `HELD` included, remove the folder of its earlier copy, `command rm -rf -- <the copy's folder>`
+   outside the sandbox, so a save that fails leaves no earlier copy to read. Remove the folder too once the job is
+   merged or dropped, and when the run ends, for each job whose copy you still hold, with one exception: the copy of a
+   held and unpushed job (step 7.1) that waits at Escalated for its person stays while that person hasn't decided,
+   also when the run ends, whichever step escalated it: step 6.8, step 7.3 or any other. Never remove it while a
+   reviewer or the approver of that job is running.
    One read of a job's commits stays in the worktree, the parent check of a manual job's fix, and runs with `<git>`.
    The look for `<main>` above runs with `<git>` too, in the checkout.
    `<git>` stands for a read that must not trust the worktree's `.git`, where a job's commands can plant a replace
