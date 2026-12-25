@@ -2153,7 +2153,8 @@ public sealed class WorkshopSkillTests
 			"[ \"$(pwd -P)\" = \"$at\" ] && mv -fT -- \"$own/patch\" review.diff \\\n"
 			+ "|| { rm -f review.diff 2>/dev/null; fail \"NO SAVE\"; }\n",
 			"the folder is checked again right before the save, and the cleanup names the same relative file");
-		Regex.Matches(script, @"(?<![\w-])cd\s").Should().ContainSingle("the folder is never entered again before the save");
+		Regex.Matches(script, @"(?<![\w-])cd\s").Should()
+			.ContainSingle("the folder is never entered again before the save");
 		script.Split('\n')
 			.Where(line => Regex.IsMatch(line, @"\b(rm|mv)\b") && !line.Contains("trap", StringComparison.Ordinal))
 			.Should().HaveCount(3, "the removal, the save and its cleanup")
@@ -3533,6 +3534,13 @@ public sealed class WorkshopSkillTests
 			row == "no-init" ? ["git refused init"] : [], "the stand-in has to fail the one command the row is about");
 		script.Should().NotContain("origin", "a failed fetch never falls back to a remote or a ref of the checkout");
 		EveryCommandShouldNameItsFailure(script, FetchMainCommands);
+		Unindented(script).Should().Contain(
+			"-c transfer.fsckObjects=true -c fetch.fsckObjects=true \\\n"
+			+ "-c maintenance.auto=false -c protocol.version=2 \\\n"
+			+ "fetch --no-tags --no-recurse-submodules --quiet -- 'https://github.com/<repository>.git' \"$main\" \\\n"
+			+ "|| fail \"NO FETCH\"\n",
+			"the fetch checks every object it gets, so one that doesn't match its id fails with NO FETCH: the swapped "
+			+ "row alone can't show it, since the serving side already refuses to send such an object");
 	}
 
 	// A script's lines without the indentation the skill's list gives its fenced block.
