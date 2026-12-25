@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Runtime.Versioning;
+
 using Workshop.Gates;
 
 namespace Workshop.Tests.Unit.Gates;
@@ -119,6 +121,7 @@ public sealed class GateFolderTests : IDisposable
 	[Theory]
 	[InlineData("before the removal starts")]
 	[InlineData("at the last moment before the delete")]
+	[UnsupportedOSPlatform("windows")]
 	public void Remove_FolderSwappedForALink_RemovesOnlyTheLink(string swapped)
 	{
 		// Arrange
@@ -143,7 +146,7 @@ public sealed class GateFolderTests : IDisposable
 		}
 
 		// Act
-		GateFolder.Remove(folder, windows: true, before ? null : Swap);
+		GateFolder.Remove(folder, windows: true, before ? null : (Action)Swap);
 
 		// Assert
 		new DirectoryInfo(folder).LinkTarget.Should().BeNull("the link is removed");
@@ -158,6 +161,7 @@ public sealed class GateFolderTests : IDisposable
 	[InlineData("as this platform runs it")]
 	[InlineData("told it isn't on Windows")]
 	[InlineData("told it is on Windows")]
+	[UnsupportedOSPlatform("windows")]
 	public void Remove_ReadOnlyFile_IsMadeWritableOnWindowsOnly(string platform)
 	{
 		// Arrange

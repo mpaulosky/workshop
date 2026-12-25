@@ -516,6 +516,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	public async Task RunAsync_OtherAddressInTheCheckout_ReadsAndDeletesOnlyAtTheTrustedRepository(string planted)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(planted);
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script, and the address a link.");
 		using TempDirectory outside = new();
 		WorktreeGitTests.Planted programs = new(outside.Path);
@@ -786,6 +787,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	public async Task RunAsync_MergedHeadTheCheckoutLacks_JudgesTheBranchByTheTrustedRepository(string branch)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(branch);
 		const string Name = "feature/2-behind";
 		string first = await Branch(Name);
 		string other = await OtherCloneAsync();

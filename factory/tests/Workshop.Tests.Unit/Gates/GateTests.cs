@@ -1450,6 +1450,7 @@ public sealed class GateTests : IDisposable
 	public async Task BaselineAsync_ProgramsInTheCheckoutsConfig_RunsNoneAsItAddsTheWorktree(string program)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(program);
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "The programs are shell scripts.");
 		using TempDirectory folder = new();
 		using TempDirectory outside = new();
