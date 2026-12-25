@@ -31,12 +31,14 @@
 # where origin/main doesn't resolve, as in CI's shallow checkout, where the branch shares no commit with it, as in that
 # checkout after a build fetched origin, and under --docs.
 #
-# Each `dotnet test`, a rerun of failed tests too, runs in its own process group, which is stopped whole when the checks
-# are interrupted. Only a slow-tier one has a time limit: checks.slowTestTimeoutSeconds in this copy's
-# factory/config.json, never DIR's, so a job can't change the number, and 1800 seconds without one. Past it the whole
-# group is stopped, KILL following TERM, and the step fails naming the project, without a rerun, whatever the run's exit
-# code. The fast tier has no limit, and a project's own references decide its tier, so the limit guards against a hang,
-# not against a job that moves its tests out of the slow tier.
+# Each `dotnet test`, a rerun of failed tests too, runs in its own session, and so in its own process group, which is
+# stopped whole when the checks are interrupted. That session has no terminal, as on CI: what the run prints still
+# reaches the caller's, but a program in it that opens /dev/tty, such as a password prompt, gets an error and never
+# waits. Only a slow-tier run has a time limit: checks.slowTestTimeoutSeconds in this copy's factory/config.json, never
+# DIR's, so a job can't change the number, and 1800 seconds without one. Past it the whole group is stopped, KILL
+# following TERM, and the step fails naming the project, without a rerun, whatever the run's exit code. The fast tier
+# has no limit, and a project's own references decide its tier, so the limit guards against a hang, not against a job
+# that moves its tests out of the slow tier.
 #
 # Every `dotnet test` of one run, a rerun too, gets the same new folder as its TMPDIR: workshop-run.<random>, directly
 # in ${TMPDIR:-/tmp}, which goes with all it holds however the run ends, after a test run that's still going is stopped.
@@ -489,6 +491,8 @@ for line in "${plan[@]}"; do
 	runs+=("$line")
 done
 
+((${#runs[@]} == 0)) || need setsid
+
 if printf '%s\n' "${runs[@]}" | awk -F'\t' '$2 ~ /(^|,)docker$/ { found = 1 } END { exit !found }'; then
 	step "Docker"
 	if ! docker info >/dev/null 2>&1; then
@@ -522,23 +526,26 @@ for line in "${runs[@]}"; do
 	"$copy_root/factory/install-chromium.sh" "$(dirname "$project")"
 done
 
-# Stops a process group: TERM, then KILL once 10 seconds pass with any of it left.
+# Stops a test run's process group: TERM, then KILL once 10 seconds pass with any of it left. A run that has only just
+# started may not have its group yet, so then its one process gets the signal.
 stop_group() {
 	local tries
-	kill -TERM -- "-$1" 2>/dev/null || return 0
+	signal_group TERM "$1" || return 0
 	for ((tries = 0; tries < 100; tries++)); do
-		kill -0 -- "-$1" 2>/dev/null || return 0
+		signal_group 0 "$1" || return 0
 		sleep 0.1
 	done
-	kill -KILL -- "-$1" 2>/dev/null || true
+	signal_group KILL "$1" || true
 }
 
+signal_group() { kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" -- "$2" 2>/dev/null; }
+
 # Runs a test project's `dotnet test` (the arguments after the tier and the log) with run_folder as its TMPDIR, in its
-# own process group, which finish stops whole when the checks are interrupted. With a log, the run's output goes there:
-# never redirect run_tests itself, since what finish prints on an interrupt would go to the log too. Only a slow-tier
-# run has a time limit: a watchdog stops its group once slow_limit seconds pass, TERM first and KILL 10 seconds later,
-# so nothing it started keeps running or holds the output open. It sets timed_out when the watchdog stopped the run,
-# whatever the run's exit code.
+# own session and process group, which finish stops whole when the checks are interrupted. With a log, the run's output
+# goes there: never redirect run_tests itself, since what finish prints on an interrupt would go to the log too. Only a
+# slow-tier run has a time limit: a watchdog stops its group once slow_limit seconds pass, TERM first and KILL 10
+# seconds later, so nothing it started keeps running or holds the output open. It sets timed_out when the watchdog
+# stopped the run, whatever the run's exit code.
 test_group=""
 limited_watchdog=""
 timed_out=false
@@ -547,17 +554,17 @@ run_tests() {
 	shift 2
 	timed_out=false
 	rm -f "$flag"
-	# Job control gives the run its own process group, named by its pid. The terminal stops such a group when it reads
-	# from it, so the run's input is empty, and when it changes the terminal's settings or, after `stty tostop`, writes to
-	# it, so the run ignores that signal.
-	set -m
+	# setsid gives the run its own session and process group, both named by its pid. A group of its own in this session
+	# (set -m) isn't enough: the terminal stops such a group when it reads from it, changes its settings or, after `stty
+	# tostop`, writes to it, and a prompt that handles those signals, as readpassphrase does, asks again for ever when
+	# they're ignored. A session without a terminal has none of that. Without set -m, setsid runs in place of the subshell,
+	# so its pid is the run's, and bash would have the run ignore INT and QUIT, which the trap undoes.
 	(
-		trap '' TTOU
+		trap - INT QUIT
 		[[ -z "$log" ]] || exec >"$log" 2>&1
-		TMPDIR="$run_folder" exec "$@"
+		TMPDIR="$run_folder" exec setsid "$@"
 	) </dev/null &
 	test_group=$!
-	set +m
 	if [[ "$tier" == slow ]]; then
 		# Stopped early, it stops each sleep it started, the one it may have just started too.
 		(
