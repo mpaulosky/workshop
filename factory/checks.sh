@@ -31,17 +31,19 @@
 # where origin/main doesn't resolve, as in CI's shallow checkout, where the branch shares no commit with it, as in that
 # checkout after a build fetched origin, and under --docs.
 #
-# Each slow-tier `dotnet test`, a rerun of its failed tests too, runs in its own process group under a time limit:
-# checks.slowTestTimeoutSeconds in this copy's factory/config.json, never DIR's, so a job can't change the number, and
-# 1800 seconds without one. Past it the whole group is stopped, KILL following TERM, and the step fails naming the
-# project, without a rerun, whatever the run's exit code. The fast tier has no limit, and a project's own references
-# decide its tier, so the limit guards against a hang, not against a job that moves its tests out of the slow tier.
+# Each `dotnet test`, a rerun of failed tests too, runs in its own process group, which is stopped whole when the checks
+# are interrupted. Only a slow-tier one has a time limit: checks.slowTestTimeoutSeconds in this copy's
+# factory/config.json, never DIR's, so a job can't change the number, and 1800 seconds without one. Past it the whole
+# group is stopped, KILL following TERM, and the step fails naming the project, without a rerun, whatever the run's exit
+# code. The fast tier has no limit, and a project's own references decide its tier, so the limit guards against a hang,
+# not against a job that moves its tests out of the slow tier.
 #
 # Every `dotnet test` of one run, a rerun too, gets the same new folder as its TMPDIR: workshop-run.<random>, directly
-# in ${TMPDIR:-/tmp}, which goes with all it holds however the run ends. Each run but --list also starts by sweeping
-# old test leftovers out of ${TMPDIR:-/tmp}: the coverage files (CodeCoverage.*) and folders (workshop-tests-<32 hex
-# digits>, workshop-run.*) directly in it that are the current user's and haven't changed for 2 hours, and no link.
-# Trouble with removing either is a warning and never changes the checks' result.
+# in ${TMPDIR:-/tmp}, which goes with all it holds however the run ends, after a test run that's still going is stopped.
+# Each run but --list also starts by sweeping old test leftovers out of ${TMPDIR:-/tmp}: the coverage files
+# (CodeCoverage.*) and folders (workshop-tests-<32 hex digits>, workshop-run.*) directly in it that are the current
+# user's and haven't changed for 2 hours, and no link. Trouble with removing either is a warning and never changes the
+# checks' result.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
@@ -317,13 +319,13 @@ run_folder=""
 finish() {
 	local code=$?
 	set +e
-	# A limited test run is in its own process group, which an interrupt to the checks doesn't reach, and its watchdog
-	# would otherwise outlive the checks.
+	# A test run, fast or slow, is in its own process group, which an interrupt to the checks doesn't reach, and a slow
+	# one's watchdog would otherwise outlive the checks.
 	if [[ -n "${limited_watchdog:-}" ]]; then
 		kill -TERM "$limited_watchdog" 2>/dev/null
 	fi
-	if [[ -n "${limited_group:-}" ]]; then
-		stop_group "$limited_group"
+	if [[ -n "${test_group:-}" ]]; then
+		stop_group "$test_group"
 	fi
 	rm -f "$results/.timed-out"
 	# After the group is stopped, so nothing in it makes the folder again.
@@ -531,51 +533,51 @@ stop_group() {
 	kill -KILL -- "-$1" 2>/dev/null || true
 }
 
-# Runs a test project's `dotnet test` (the rest of the arguments): a slow-tier one in its own process group, which a
-# watchdog stops whole once slow_limit seconds pass, TERM first and KILL 10 seconds later, so nothing it started keeps
-# running or holds the output open. Either way its TMPDIR is run_folder. It sets timed_out when the
-# watchdog stopped it, whatever the run's exit code.
-limited_group=""
+# Runs a test project's `dotnet test` (the rest of the arguments) with run_folder as its TMPDIR, in its own process
+# group, which finish stops whole when the checks are interrupted. Only a slow-tier run has a time limit: a watchdog
+# stops its group once slow_limit seconds pass, TERM first and KILL 10 seconds later, so nothing it started keeps
+# running or holds the output open. It sets timed_out when the watchdog stopped the run, whatever the run's exit code.
+test_group=""
 limited_watchdog=""
 timed_out=false
 run_tests() {
-	local tier="$1" code=0 flag
+	local tier="$1" code=0 flag="$results/.timed-out"
 	shift
 	timed_out=false
-	if [[ "$tier" != slow ]]; then
-		TMPDIR="$run_folder" "$@"
-		return
-	fi
-	flag="$results/.timed-out"
 	rm -f "$flag"
-	# Job control gives the run its own process group, named by its pid.
+	# Job control gives the run its own process group, named by its pid. The terminal stops such a group when it reads
+	# from it, so the run's input is empty.
 	set -m
 	TMPDIR="$run_folder" "$@" </dev/null &
-	limited_group=$!
+	test_group=$!
 	set +m
-	# Stopped early, it stops each sleep it started, the one it may have just started too.
-	(
-		trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
-		sleep "$slow_limit" &
-		wait $!
-		: >"$flag"
-		kill -TERM -- "-$limited_group" 2>/dev/null || true
-		sleep 10 &
-		wait $!
-		kill -KILL -- "-$limited_group" 2>/dev/null || true
-	) >/dev/null 2>&1 &
-	limited_watchdog=$!
-	wait "$limited_group" || code=$?
+	if [[ "$tier" == slow ]]; then
+		# Stopped early, it stops each sleep it started, the one it may have just started too.
+		(
+			trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
+			sleep "$slow_limit" &
+			wait $!
+			: >"$flag"
+			kill -TERM -- "-$test_group" 2>/dev/null || true
+			sleep 10 &
+			wait $!
+			kill -KILL -- "-$test_group" 2>/dev/null || true
+		) >/dev/null 2>&1 &
+		limited_watchdog=$!
+	fi
+	wait "$test_group" || code=$?
 	# The run's first process can end on TERM while a child that ignores it holds on: stop what's left of the group
 	# before the watchdog, which would KILL it.
 	if [[ -f "$flag" ]]; then
 		timed_out=true
-		stop_group "$limited_group"
+		stop_group "$test_group"
 	fi
-	kill -TERM "$limited_watchdog" 2>/dev/null || true
-	wait "$limited_watchdog" 2>/dev/null || true
-	limited_watchdog=""
-	limited_group=""
+	if [[ -n "$limited_watchdog" ]]; then
+		kill -TERM "$limited_watchdog" 2>/dev/null || true
+		wait "$limited_watchdog" 2>/dev/null || true
+		limited_watchdog=""
+	fi
+	test_group=""
 	rm -f "$flag"
 	if [[ "$timed_out" == true ]]; then
 		return 1

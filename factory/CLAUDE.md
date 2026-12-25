@@ -773,7 +773,7 @@
   `workshop-run.<random>`, directly in `${TMPDIR:-/tmp}`, made before the first test run. So the coverage files and
   scratch folders tests leave behind don't pile up in the temporary folder, which the Gate's look above a worktree
   lists. Its `EXIT` trap removes the folder with all it holds however the run ends (passed, failed, interrupted or
-  stopped at the slow tier's limit), after it stops a slow run's process group.
+  stopped at the slow tier's limit), after it stops the process group of the test run still going, fast or slow.
   Each run but `--list` also sweeps `${TMPDIR:-/tmp}` once, before its first step, `--docs` and a tree with no `.slnx`
   included. The sweep removes only an item that meets every condition: it's directly in that folder, the current user
   owns it, its own last-modified time is over 2 hours ago (a folder's own, not its contents'), it isn't a link, and it's
