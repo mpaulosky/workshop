@@ -283,17 +283,18 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 				.BeEmpty("the work is hidden from a plain status");
 		}
 
-		// Only the removal looks up the worktree's own hooks, after the first status answered that nothing changed.
+		// Only the removal asks git for the worktree's status a second time, so the first one has already answered
+		// that nothing changed.
 		int hides = 0;
-		List<int> statusesBefore = [];
 		WorktreeGitTests.RecordingGit? recording = null;
 		WorktreeGitTests.RecordingGit git = recording = new(_git)
 		{
 			Before = async args =>
 			{
-				if (args[1] == worktree && args.Contains(@"^hook\.") && hides++ == 0)
+				if (args[1] == worktree && args.Contains("status") && recording!.Of("status").Count(
+					call => call.Line.StartsWith($"-C|{worktree}|", StringComparison.Ordinal)) == 2)
 				{
-					statusesBefore.Add(recording!.Of("status").Count);
+					hides++;
 					await HideAsync();
 				}
 			},
@@ -303,8 +304,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		await CleanWith(git);
 
 		// Assert
-		hides.Should().Be(1, "the work was hidden during the removal");
-		statusesBefore.Should().Equal([1], "the first status had already answered");
+		hides.Should().Be(1, "the work was hidden once, right before the removal's own status");
 		Directory.Exists(worktree).Should().BeTrue("the worktree holds uncommitted work");
 		(await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be("hidden work\n");
 		(await Branches()).Should().Equal(Branch, "main");
