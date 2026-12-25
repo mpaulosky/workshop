@@ -142,6 +142,13 @@ internal static class WorktreeGit
 
 	private const string LiteralPaths = "GIT_LITERAL_PATHSPECS";
 
+	// The variable that names the index a command reads. Naming a file that isn't there gives an index that holds
+	// nothing, and a listing writes none.
+	private const string IndexFile = "GIT_INDEX_FILE";
+
+	// Asks git whether the folder's own .git is a repository: with the git dir named, git looks for none above.
+	private static readonly string[] s_ownGitDir = ["--git-dir=" + OwnGit, "rev-parse", "--git-dir"];
+
 	// How many bytes of paths one check-ignore gets as arguments: under what an operating system takes for one command.
 	private static readonly int s_batchBytes = OperatingSystem.IsWindows() ? 20_000 : 100_000;
 
@@ -242,39 +249,65 @@ internal static class WorktreeGit
 	/// <param name="windows">Whether the platform is Windows.</param>
 	/// <param name="cancellationToken">Cancels the commands.</param>
 	/// <returns>The status, empty for a clean worktree, or the command that failed, or the refusal.</returns>
-	internal static Task<CommandResult> StatusAsync(
+	internal static async Task<CommandResult> StatusAsync(
 		ICommandRunner git, string worktree, bool windows, CancellationToken cancellationToken)
 	{
 		// git run in a folder with no .git of its own answers for the repository around it, where a job's worktree is
 		// an ignored folder. Only the folder a status is asked for is looked at, and only on disk: a submodule's place
 		// has its own look, and with no repository above git is asked as before.
-		return Directory.Exists(worktree) && !HoldsGit(worktree) && InsideARepository(worktree)
-			? Task.FromResult(Refusal($"{worktree} holds no {OwnGit} of its own, so its changes can't be read."))
-			: StatusOfAsync(git, worktree, windows, cancellationToken);
+		if (!Directory.Exists(worktree))
+		{
+			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		}
+
+		OwnGitKind own = OwnGitOf(worktree);
+		if (own == OwnGitKind.File || !InsideARepository(worktree))
+		{
+			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		}
+
+		// A folder with a HEAD only looks like a repository: git goes past one it doesn't take for a repository, as
+		// it does past none at all. So git is asked about that folder by name, before anything else, and any answer
+		// but success is the refusal, git's own error included.
+		if (own == OwnGitKind.Folder
+			&& (await ReadAsync(git, worktree, s_ownGitDir, cancellationToken).ConfigureAwait(false)).ExitCode == 0)
+		{
+			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		}
+
+		return Refusal($"{worktree} holds no {OwnGit} of its own, so its changes can't be read.");
 	}
 
-	// Whether a folder holds a repository's .git: a file, as a linked worktree and a submodule have, or a folder that
-	// holds a HEAD. A dangling link, an empty folder and a folder with other files and no HEAD are none, and git goes
-	// past each to the folders above. A link counts by what it leads to: the runtime calls a dangling one a file that
-	// exists, so its target is asked, and a link that leads nowhere it can follow is none.
-	private static bool HoldsGit(string folder)
+	// What a folder's .git is on disk: a file, as a linked worktree and a submodule have, a folder, or none.
+	private enum OwnGitKind
+	{
+		None,
+		File,
+		Folder,
+	}
+
+	// What a folder's .git is: a plain file that isn't empty, a folder that holds a HEAD, or none. A dangling link, an
+	// empty folder, a folder with other files and no HEAD, an empty file, a named pipe, a socket and a device are
+	// none: git goes past some to the folders above and fails by itself for the others, and neither is a repository's.
+	// A link counts by what it leads to in the end. The entry is never opened, since a pipe would never answer: the
+	// runtime gives a pipe, a socket and a device no length, so a file that is there and isn't empty is a plain one.
+	private static OwnGitKind OwnGitOf(string folder)
 	{
 		FileInfo own = new(Path.Combine(folder, OwnGit));
 		string head = Path.Combine(own.FullName, Head);
 		if (Path.Exists(head) || new FileInfo(head).LinkTarget is not null)
 		{
-			return true;
+			return OwnGitKind.Folder;
 		}
 
 		try
 		{
-			return own.LinkTarget is null
-				? own.Exists
-				: own.ResolveLinkTarget(returnFinalTarget: true) is FileInfo { Exists: true, LinkTarget: null };
+			FileSystemInfo? entry = own.LinkTarget is null ? own : own.ResolveLinkTarget(returnFinalTarget: true);
+			return entry is FileInfo { Exists: true, LinkTarget: null, Length: > 0 } ? OwnGitKind.File : OwnGitKind.None;
 		}
 		catch (IOException)
 		{
-			return false;
+			return OwnGitKind.None;
 		}
 	}
 
@@ -284,7 +317,7 @@ internal static class WorktreeGit
 		for (DirectoryInfo? above = new DirectoryInfo(Path.GetFullPath(folder)).Parent; above is not null;
 			above = above.Parent)
 		{
-			if (HoldsGit(above.FullName))
+			if (OwnGitOf(above.FullName) != OwnGitKind.None)
 			{
 				return true;
 			}
@@ -948,16 +981,25 @@ internal static class WorktreeGit
 	// committed one, and then the next folder, or at the end the path itself, is asked of the .gitignore files alone.
 	// The first folder they ignore ends the walk and hides the path: git reads no .gitignore inside such a folder, so
 	// one there, as a package brings its own, isn't looked for. A folder is ignored when it's listed with nothing
-	// beneath it; one listed with what it holds only holds ignored files, which says nothing of the folder. A path
-	// that ends in a slash, a repository inside the worktree or a folder that stands in for a name that isn't UTF-8,
-	// is judged as a folder to its end. Each level asks only below folders that aren't ignored, since git fails for a
-	// path under one.
+	// beneath it. One listed with what it holds either only holds ignored files or is ignored and holds a tracked
+	// file, somewhere below it: the index names something in it, so git never lists it alone. Such a folder is asked
+	// about once more, against an index that holds nothing, where an ignored folder is listed alone whatever it
+	// holds. The first listing stays, since only the real index gives the rules of a .gitignore that is marked
+	// skip-worktree and gone from disk. A path that ends in a slash, a repository inside the worktree or a folder that
+	// stands in for a name that isn't UTF-8, is judged as a folder to its end. Each level asks only below folders
+	// that aren't ignored, since git fails for a path under one.
 	private static async Task<(CommandResult? Failed, HashSet<string> Vouched)> ByCommittedGitignoresAsync(
 		ICommandRunner git, string worktree, Tracked tracked, List<string> paths, Func<string, bool> committed,
 		Dictionary<string, string> rules, CancellationToken cancellationToken)
 	{
 		HashSet<string> vouched = new(StringComparer.Ordinal);
 		Dictionary<string, string> literal = new(rules, StringComparer.Ordinal) { [LiteralPaths] = "1" };
+
+		// A new name for each status, in a folder of the machine's own, so no file is there to be read as an index.
+		Dictionary<string, string> noIndex = new(literal, StringComparer.Ordinal)
+		{
+			[IndexFile] = Path.Combine(Path.GetTempPath(), $"workshop-no-index-{Guid.NewGuid():N}"),
+		};
 		List<(string Path, string[] Parts)> walked = [.. paths.Select(path => (path, path.TrimEnd('/').Split('/')))];
 		for (int depth = 1; walked.Count > 0; depth++)
 		{
@@ -965,27 +1007,23 @@ internal static class WorktreeGit
 				path => CommittedIn(worktree, tracked, string.Join('/', path.Parts[..(depth - 1)]), committed))];
 			List<string> asked = [.. walked.Select(path => string.Join('/', path.Parts[..depth]))
 				.Distinct(StringComparer.Ordinal)];
-			HashSet<string> listed = new(StringComparer.Ordinal);
-			HashSet<string> holding = new(StringComparer.Ordinal);
-			foreach (List<string> batch in Batches(asked))
+			(CommandResult? failed, HashSet<string> listed, HashSet<string> holding) =
+				await ListedByGitignoresAsync(git, worktree, asked, literal, cancellationToken).ConfigureAwait(false);
+			if (failed is not null)
 			{
-				CommandResult answer = await git
-					.RunAsync(In(worktree, [.. s_ignoredByGitignores, .. batch]), literal, cancellationToken)
-					.ConfigureAwait(false);
-				if (answer.ExitCode != 0)
-				{
-					return (answer, []);
-				}
+				return (failed, []);
+			}
 
-				foreach (string entry in answer.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
-				{
-					listed.Add(entry);
-					for (int slash = entry.IndexOf('/', StringComparison.Ordinal); slash >= 0 && slash < entry.Length - 1;
-						slash = entry.IndexOf('/', slash + 1, StringComparison.Ordinal))
-					{
-						holding.Add(entry[..(slash + 1)]);
-					}
-				}
+			// The folders this level reached that git listed with what they hold, asked again without the index.
+			List<string> held = [.. walked
+				.Where(path => depth < path.Parts.Length || path.Path.EndsWith('/', StringComparison.Ordinal))
+				.Select(path => string.Join('/', path.Parts[..depth]))
+				.Where(reached => holding.Contains(reached + "/")).Distinct(StringComparer.Ordinal)];
+			(CommandResult? unasked, HashSet<string> alone, HashSet<string> filled) =
+				await ListedByGitignoresAsync(git, worktree, held, noIndex, cancellationToken).ConfigureAwait(false);
+			if (unasked is not null)
+			{
+				return (unasked, []);
 			}
 
 			List<(string Path, string[] Parts)> below = [];
@@ -994,7 +1032,13 @@ internal static class WorktreeGit
 				string reached = string.Join('/', parts[..depth]);
 				bool last = depth == parts.Length;
 				bool folder = !last || path.EndsWith('/', StringComparison.Ordinal);
-				if (folder ? listed.Contains(reached + "/") && !holding.Contains(reached + "/") : listed.Contains(reached))
+				string slashed = reached + "/";
+				bool ignored = !folder
+					? listed.Contains(reached)
+					: holding.Contains(slashed)
+						? alone.Contains(slashed) && !filled.Contains(slashed)
+						: listed.Contains(slashed);
+				if (ignored)
 				{
 					vouched.Add(path);
 				}
@@ -1008,6 +1052,39 @@ internal static class WorktreeGit
 		}
 
 		return (null, vouched);
+	}
+
+	// What the .gitignore files alone ignore at or below these paths, or the command that failed: each path git
+	// listed, and each folder it listed something beneath. The variables say which index git reads.
+	private static async Task<(CommandResult? Failed, HashSet<string> Listed, HashSet<string> Holding)>
+		ListedByGitignoresAsync(
+			ICommandRunner git, string worktree, List<string> asked, Dictionary<string, string> variables,
+			CancellationToken cancellationToken)
+	{
+		HashSet<string> listed = new(StringComparer.Ordinal);
+		HashSet<string> holding = new(StringComparer.Ordinal);
+		foreach (List<string> batch in Batches(asked))
+		{
+			CommandResult answer = await git
+				.RunAsync(In(worktree, [.. s_ignoredByGitignores, .. batch]), variables, cancellationToken)
+				.ConfigureAwait(false);
+			if (answer.ExitCode != 0)
+			{
+				return (answer, [], []);
+			}
+
+			foreach (string entry in answer.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+			{
+				listed.Add(entry);
+				for (int slash = entry.IndexOf('/', StringComparison.Ordinal); slash >= 0 && slash < entry.Length - 1;
+					slash = entry.IndexOf('/', slash + 1, StringComparison.Ordinal))
+				{
+					holding.Add(entry[..(slash + 1)]);
+				}
+			}
+		}
+
+		return (null, listed, holding);
 	}
 
 	// Whether a folder's own .gitignore, the worktree's for an empty path, is a committed one or isn't there, so that

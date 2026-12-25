@@ -783,8 +783,15 @@
   the end the path itself, is asked. The first folder those files ignore ends the walk and the path stays hidden:
   git reads no `.gitignore` inside an ignored folder, so an uncommitted one there or below, as a package in
   `node_modules/` brings its own, isn't counted, while one above that folder still is. git lists a folder a rule
-  ignores as one path that ends in a slash and never looks inside it; a folder listed together with what it holds
-  only holds ignored files and isn't ignored itself. A file the listing names stays hidden. A
+  ignores as one path that ends in a slash and never looks inside it, unless the index names a file somewhere in
+  that folder, as one added by force: then it lists what the folder holds and never the folder alone, as it does
+  for a folder that isn't ignored and only holds ignored files. So a folder listed together with what it holds is
+  asked about once more, by the same listing against an index that holds nothing (`GIT_INDEX_FILE` naming a file
+  that isn't there, under a new name for each status, which the listing neither reads nor writes): there a folder
+  a rule ignores is listed alone whatever it holds, which ends the walk as above, with no `.gitignore` in it or
+  below it looked for, and one still listed with what it holds isn't ignored itself. The listing against the real
+  index stays, since only the index gives the rules of a `.gitignore` that is marked skip-worktree and gone from
+  disk. A file the listing names stays hidden. A
   repository inside the worktree is listed as one path that ends in a slash and is judged as a folder is: one no
   committed rule ignores is a line `?? <path>/`. So a file only a person's own ignore file or
   `info/exclude` names now counts as uncommitted, and the way to ignore one is a committed `.gitignore`; what such a
@@ -797,7 +804,10 @@
   it does build output, the file stays hidden whatever its name, also when the first answer for the folder is
   `info/exclude`'s, since the folder gets the second look above. With no such folder, or one no committed rule
   ignores, even where a committed rule names the file itself, the status fails with exit code 128 (`<worktree> has an
-  untracked file whose path isn't UTF-8, so its changes can't be read.`), and so does a `check-ignore` that answers
+  untracked file whose path isn't UTF-8, so its changes can't be read.`). One case of a folder a committed rule does
+  ignore still fails that way: such a name in an ignored folder that holds a tracked file, where the only rule that
+  ignores the folder is in a `.gitignore` marked skip-worktree and gone from disk, which the listing against no
+  index can't read. That keeps a worktree and never loses one. So does a `check-ignore` that answers
   for fewer paths than it was asked (`<worktree>'s ignore rules weren't answered for every file, so its changes
   can't be read.`). A marked `.gitignore` that `hash-object` gave no id for counts as changed. So does one that is
   no plain file on disk: a named pipe, a device, a folder, an empty file or a link, whatever the link leads to. It
@@ -811,10 +821,22 @@
   `.git` of its own, while a folder above it, at any level, holds a repository's `.git`, is refused with exit code
   128, no output and `<worktree> holds no .git of its own, so its changes can't be read.` git run there would
   answer for the checkout around it, where a job's worktree is an ignored folder, so a job's commands that delete
-  the worktree's `.git` would make it look clean. A `.git` counts, in the folder and above it, when it's a file, as
-  a linked worktree's is, or a folder that holds a `HEAD`; a dangling link, an empty folder and a folder with other
-  files and no `HEAD` count as none, as git goes past them too. With no repository above, or a folder that doesn't
+  the worktree's `.git` would make it look clean. A `.git` counts, in the folder and above it, when it's a plain
+  file that isn't empty, as a linked worktree's is, a link that leads to one in the end, or a folder, or a link to
+  one, that holds a `HEAD`. A dangling link, an empty folder, a folder with other files and no `HEAD`, an empty
+  file, a named pipe, a socket, a device and a link to one count as none: git goes past the first three and fails
+  by itself for the others (`not a regular file`, `invalid gitfile format`), and none is a repository's. The look
+  never opens the entry, which a pipe would never answer: a file that is there and has a length is a plain one. A
+  folder with a `HEAD` only looks like a repository, and git goes past one it doesn't take for a repository (no
+  `objects` or `refs`, or a `HEAD` that names nothing) to the checkout around it. So when the folder's own `.git`
+  is such a folder and a repository's `.git` is above it, git is asked about that folder by name before the first
+  listing of the filters (`--git-dir=.git rev-parse --git-dir`, with the options and the variables, where git
+  looks for no repository above): any exit code but 0 is the same refusal, with nothing else run, and never git's
+  own error. Asking for the top (`rev-parse --show-cdup`) wouldn't do, since `core.worktree` in the checkout's
+  config can name the worktree. With no repository above, or a folder that doesn't
   exist, git is asked as before. Only the folder a status is asked for gets this look, never a submodule's place.
+  Not guarded, a follow-up: a named pipe in the place of the `HEAD` in a worktree's own `.git` folder, which git
+  itself would read.
   A status lists the filters twice, or three times when it runs `hash-object`, each time in the folder that status
   runs in, a submodule's own included: first of all, as above; once more right before its own `git status`, after
   the index was listed and every submodule's place looked at, with no git command between the two; and a third

@@ -655,7 +655,9 @@ file, so that is the way to ignore one in a job's worktree: a file only the pers
 never says what a committed rule makes of a file in it, so such a file is asked about once more, of the `.gitignore`
 files alone, and so is the folder that stands in for a name that isn't UTF-8: it stays hidden when they ignore it
 and each one in the folders above it, down to the first folder they ignore, is committed. An uncommitted
-`.gitignore` inside a folder a committed rule ignores, as a package brings its own, isn't counted. A repository
+`.gitignore` inside a folder a committed rule ignores, as a package brings its own, isn't counted. git lists what
+an ignored folder holds, and never the folder alone, once the index names a file in it, so a folder listed that way
+is asked about again against an index that holds nothing, where an ignored folder is listed alone. A repository
 inside the worktree that no committed rule ignores is reported as `?? <path>/`. A marked `.gitignore` that is no
 plain file on disk (a named pipe, a link, a folder) counts as changed and is never hashed.
 The settings that make git compare less are set too, as one set of shared overrides on every command of the status
@@ -667,7 +669,10 @@ count as changed, which keeps a worktree. A worktree or a submodule whose top-le
 its place: an empty, `.` or `..` part, and on Windows a backslash or a colon. A folder that holds no `.git` of its
 own inside another repository's checkout is refused too, by a look at the disk before git is asked (`<worktree>
 holds no .git of its own, so its changes can't be read.`): git there would answer for the checkout around it, which
-ignores `.worktrees/`. The Gate then fails the read, and `clean.cs` keeps such a worktree.
+ignores `.worktrees/`. A `.git` is a plain file that isn't empty, or a folder that holds a `HEAD`: a named pipe, a
+socket, a device, a link to one and an empty file are none, and none is ever opened. A `.git` folder with a `HEAD`
+inside another checkout is asked about first of all (`--git-dir=.git rev-parse --git-dir`), and one git doesn't take
+for a repository is refused the same way. The Gate then fails the read, and `clean.cs` keeps such a worktree.
 `clean.cs`'s removal asks that status a second time and keeps the worktree when it reports anything. Only then,
 right before `git worktree remove`, does it list the filters and the hooks it turns off, so one written while that
 status ran is off too; a status lists its filters again the same way right before its own `git status` and right
