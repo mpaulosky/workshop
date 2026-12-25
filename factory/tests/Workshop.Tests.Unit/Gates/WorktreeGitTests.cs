@@ -849,6 +849,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("committed, marked skip-worktree, then edited to name the file", " M .gitignore|?? notes.txt")]
 	[InlineData("committed naming the file, marked skip-worktree and then deleted from disk", " M .gitignore")]
 	[InlineData("committed in a folder whose name starts with a dash, marked and not changed", " M -q/.gitignore")]
+	[InlineData("committed, marked skip-worktree and deleted, naming a file that starts with a colon", " M .gitignore")]
 	[InlineData("committed naming the file, checked out with CRLF and then marked", " M .gitignore")]
 	[InlineData(
 		"committed, then renamed into a folder with a space",
@@ -865,7 +866,8 @@ public sealed class WorktreeGitTests : IDisposable
 		ArgumentNullException.ThrowIfNull(gitignore);
 		ArgumentNullException.ThrowIfNull(lines);
 		Assert.SkipWhen(
-			gitignore.StartsWith("untracked, with a pattern", StringComparison.Ordinal) && OperatingSystem.IsWindows(),
+			(gitignore.StartsWith("untracked, with a pattern", StringComparison.Ordinal)
+				|| gitignore.EndsWith("a colon", StringComparison.Ordinal)) && OperatingSystem.IsWindows(),
 			"Windows takes no file name that holds a colon.");
 		PersonsGit git = OwnGit();
 		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
@@ -940,6 +942,14 @@ public sealed class WorktreeGitTests : IDisposable
 				await WriteAsync(root, "notes.txt", "notes\n");
 				(await PlainStatusAsync(git, root)).Should().BeEmpty("the index's rules still hide the file");
 				break;
+			case "committed, marked skip-worktree and deleted, naming a file that starts with a colon":
+				// Only the index holds the rules, so the file is asked of the .gitignore files alone, where a leading
+				// colon would be read as pathspec magic and the answer would be about "x.log".
+				await CommitFileAsync(git, root, ".gitignore", "*.log\n");
+				await GitAsync(git, root, "update-index", "--skip-worktree", ".gitignore");
+				File.Delete(Path.Combine(root, ".gitignore"));
+				file = ":x.log";
+				break;
 			case "committed in a folder whose name starts with a dash, marked and not changed":
 				await WriteAsync(root, "-q/.gitignore", "notes.txt\n");
 				await GitAsync(git, root, "add", "--", "-q/.gitignore");
@@ -986,7 +996,8 @@ public sealed class WorktreeGitTests : IDisposable
 		}
 
 		await WriteAsync(root, file, "notes\n");
-		(await PlainStatusAsync(git, root)).Should().NotContain("notes.txt", "the .gitignore hides the file from git");
+		(await PlainStatusAsync(git, root)).Should().NotContain("notes.txt", "the .gitignore hides the file from git")
+			.And.NotContain("x.log", "the .gitignore hides the file from git");
 
 		// Act
 		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
@@ -1774,6 +1785,26 @@ public sealed class WorktreeGitTests : IDisposable
 		git.Of("status").Should().BeEmpty();
 		git.Calls.Should().NotBeEmpty().And.OnlyContain(
 			call => call.Line.StartsWith($"-C|{root}|", StringComparison.Ordinal));
+
+		// And a submodule is asked as that platform too: such a path in the index of a populated "lib" is refused.
+		string lib = Path.Combine(root, "lib");
+		Directory.CreateDirectory(Path.Combine(lib, ".git"));
+		const string Id = "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6";
+		int inner = 0;
+		RecordingGit outer = new(new ProcessCommandRunner("git"))
+		{
+			Answer = args => ++inner > 50 ? throw new InvalidOperationException("The status goes round for ever.")
+				: args.Contains("config") ? new CommandResult(1, string.Empty, string.Empty)
+				: args.Contains("--stage") && args[1] == root ? new CommandResult(0, $"160000 {Id} 0\tlib\0", string.Empty)
+				: args.Contains("--stage") && args[1] == lib ? new CommandResult(0, $"160000 {Id} 0\t{path}\0", string.Empty)
+				: new CommandResult(0, string.Empty, string.Empty),
+		};
+		CommandResult inLib = await WorktreeGit.StatusAsync(
+			outer, root, windows: true, TestContext.Current.CancellationToken);
+		inLib.Should().Be(new CommandResult(
+			128, string.Empty,
+			$"{lib} has a submodule whose path has a part with a backslash or a colon, so its changes can't be read.\n"));
+		outer.Of("status").Should().NotContain(call => call.Line.StartsWith($"-C|{lib}|", StringComparison.Ordinal));
 	}
 
 	// The shared overrides differ by platform: Windows keeps neither modes nor links, and its names ignore case. The
