@@ -198,6 +198,84 @@ public sealed class PipelineTests : IDisposable
 		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
 	}
 
+	// A move may run while another job's gate does, since it reads and writes only its own job's folder: the gate
+	// compares the job it judges with the one it first read, and writes its report there.
+	[Theory]
+	[InlineData("Review to Build, which files the Round's reviews")]
+	[InlineData("a move to Escalated")]
+	[InlineData("a move to Rejected")]
+	[InlineData("a refused move, Intake to Build")]
+	public async Task MoveAsync_AnotherJobAtItsGate_LeavesThatJobsFolderAsItWas(string move)
+	{
+		// Arrange
+		Save(new Job(7, "Sort the Users", JobStage.Gate, 1, []));
+		string other = _jobs.For(7).Path;
+		foreach (string name in (string[])["spec.md", "build.md", "gate.json", "gate.log"])
+		{
+			await File.WriteAllTextAsync(
+				Path.Combine(other, name), $"job 7's {name}", TestContext.Current.CancellationToken);
+		}
+
+		JobStage from = move switch
+		{
+			"Review to Build, which files the Round's reviews" => JobStage.Review,
+			"a move to Escalated" => JobStage.Build,
+			"a move to Rejected" => JobStage.Escalated,
+			_ => JobStage.Intake,
+		};
+		Save(new Job(42, "Add User search", from, 2, []));
+		await File.WriteAllTextAsync(
+			Path.Combine(_jobs.For(42).Path, "review-code.json"), """{ "verdict": "changes" }""",
+			TestContext.Current.CancellationToken);
+		string[] before = FilesUnder(other);
+
+		// Act
+		Outcome<Job> moved = move switch
+		{
+			"Review to Build, which files the Round's reviews" => await _pipeline.MoveAsync(
+				42, JobStage.Build, "review findings", TestContext.Current.CancellationToken),
+			"a move to Escalated" => await _pipeline.MoveAsync(
+				42, JobStage.Escalated, "builder: blocked", TestContext.Current.CancellationToken),
+			"a move to Rejected" => await _pipeline.MoveAsync(
+				42, JobStage.Rejected, "dropped by a person", TestContext.Current.CancellationToken),
+			_ => await _pipeline.MoveAsync(42, JobStage.Build, null, TestContext.Current.CancellationToken),
+		};
+
+		// Assert
+		FilesUnder(other).Should().Equal(before);
+		before.Select(file => file.Split('|')[0])
+			.Should().Equal("build.md", "gate.json", "gate.log", "job.json", "spec.md");
+		switch (move)
+		{
+			case "Review to Build, which files the Round's reviews":
+				moved.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 3 });
+				_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Build });
+				File.Exists(Path.Combine(_jobs.For(42).Path, "rounds", "2", "review-code.json")).Should().BeTrue();
+				break;
+			case "a move to Escalated":
+				moved.ErrorCode.Should().BeNull(moved.Message);
+				_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Escalated });
+				break;
+			case "a move to Rejected":
+				moved.ErrorCode.Should().BeNull(moved.Message);
+				_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Rejected });
+				break;
+			default:
+				moved.ErrorCode.Should().Be("Job.IllegalMove");
+				_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Intake });
+				break;
+		}
+	}
+
+	// Every file under a folder, as its path from there and its bytes, in the paths' order.
+	private static string[] FilesUnder(string folder)
+	{
+		return [.. Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+			.Select(file => $"{Path.GetRelativePath(folder, file).Replace('\\', '/')}|"
+				+ Convert.ToBase64String(File.ReadAllBytes(file)))
+			.Order(StringComparer.Ordinal)];
+	}
+
 	[Theory]
 	[InlineData(JobStage.Review)]
 	[InlineData(JobStage.Approve)]

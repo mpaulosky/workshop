@@ -1893,6 +1893,110 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
 	}
 
+	// A merge on GitHub may happen while a gate runs: the gate read GitHub's main once, first, and judges, records and
+	// pushes by that commit, whatever the origin check would answer afterwards.
+	[Theory]
+	[InlineData("--push with checks that pass", "another commit whose build files differ")]
+	[InlineData("--push with checks that pass", "a refusal with Gate.OriginMismatch")]
+	[InlineData("--merge --push at the given head with checks that pass", "another commit whose build files differ")]
+	[InlineData("--merge --push at the given head with checks that pass", "a refusal with Gate.OriginMismatch")]
+	[InlineData("--push with checks that fail", "another commit whose build files differ")]
+	[InlineData("--push with checks that fail", "a refusal with Gate.OriginMismatch")]
+	public async Task GateJobAsync_GitHubsMainMovesDuringTheChecks_JudgesAndRecordsTheMainItStartedWith(
+		string run, string later)
+	{
+		// Arrange: the checkout's one build file is the blob the merge base and the first main hold
+		const string BuildFile = "{ \"sdk\": { \"version\": \"11.0.100\" } }\n";
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, "global.json"), BuildFile, TestContext.Current.CancellationToken);
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains($"{Base}:global.json")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, BlobId(BuildFile) + "\n", string.Empty));
+		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			new Dictionary<string, string> { ["global.json"] = BlobId(BuildFile) }));
+		Outcome<OriginMain> moved = later == "another commit whose build files differ"
+			? Outcome<OriginMain>.Ok(new OriginMain(
+				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				new Dictionary<string, string> { ["global.json"] = BlobId("{}\n") }))
+			: Outcome<OriginMain>.Fail("Gate.OriginMismatch", "origin/main isn't GitHub's main.");
+		bool pass = run != "--push with checks that fail";
+		bool merge = run == "--merge --push at the given head with checks that pass";
+		int ran = 0;
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				ran++;
+				_origin.Answer = moved;
+				return pass
+					? new CommandResult(0, PassingChecks(6, 4), string.Empty)
+					: new CommandResult(1, string.Empty, string.Empty);
+			});
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		WorktreeHead(Head);
+
+		// Act
+		Outcome<GateRun> outcome = await _sut.GateJobAsync(
+			Issue, merge, push: true, TestContext.Current.CancellationToken, head: merge ? Head : null);
+
+		// Assert
+		ran.Should().Be(1, "the checks ran, so main did move");
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		if (pass)
+		{
+			outcome.Value.Should().BeEquivalentTo(
+				new { Passed = true, Pushed = true, ErrorCode = (string?)null, Failures = Array.Empty<GateFailure>() },
+				outcome.Value?.Message ?? string.Join("; ", outcome.Value?.Failures ?? []));
+			ThePush().Should().Be(
+				PushFromTheFreshRepository("c7695bfe075a996eb6059c6d2713d42fcef2bf2e^{commit}:refs/heads/feature/42-x"));
+		}
+		else
+		{
+			outcome.Value.Should().BeEquivalentTo(new { Passed = false, Pushed = false, ErrorCode = (string?)null });
+			outcome.Value!.Failures.Select(failure => failure.Code).Should().Equal("Gate.ChecksFailed");
+			Recorded("push").Should().BeEmpty();
+		}
+
+		Folder.ReadGate().Value!.Main.Should().Be("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+	}
+
+	// The same for the baseline: it counts the commit it started with, and saves the count under that commit.
+	[Theory]
+	[InlineData("another commit")]
+	[InlineData("a refusal with Gate.OriginMismatch")]
+	public async Task BaselineAsync_GitHubsMainMovesDuringTheChecks_CountsAndRecordsTheCommitItStartedWith(string later)
+	{
+		// Arrange
+		MainCheckout();
+		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", new Dictionary<string, string>()));
+		Outcome<OriginMain> moved = later == "another commit"
+			? Outcome<OriginMain>.Ok(new OriginMain(
+				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", new Dictionary<string, string>()))
+			: Outcome<OriginMain>.Fail("Gate.OriginMismatch", "origin/main isn't GitHub's main.");
+		int ran = 0;
+		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				ran++;
+				_origin.Answer = moved;
+				return new CommandResult(0, PassingChecks(7, 5), string.Empty);
+			});
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		ran.Should().Be(1, "the checks ran, so main did move");
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value.Should().Be(new TestBaseline("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 12));
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 12));
+		_git.ReceivedCalls().Select(call => (IReadOnlyList<string>)call.GetArguments()[0]!)
+			.Where(IsWorktreeAdd).Should().ContainSingle()
+			.Which[^1].Should().Be("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+	}
+
 	[Fact]
 	public async Task BaselineAsync_CountsTheCommitGitHubVouchedFor_NotWhereOriginMainPointsLater()
 	{

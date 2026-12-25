@@ -1024,6 +1024,85 @@ public sealed class PipelineMergeTests : IDisposable
 			.And.NotContain(call => call.Contains("/merge", StringComparison.Ordinal));
 	}
 
+	// A merge may run while another job's gate does, since it changes only GitHub and its own job's folder: the gate
+	// runs the main checkout's scripts, compares its build files and reads origin/main from its .git.
+	[Theory]
+	[InlineData("every check green")]
+	[InlineData("a check still running")]
+	public async Task MergeAsync_AnotherJobAtItsGate_ChangesOnlyGitHubAndItsOwnFolder(string checks)
+	{
+		// Arrange
+		AtApprove();
+		Save(new Job(7, "Sort the Users", JobStage.Gate, 1, []));
+		_jobs.For(7).WriteGate(new GateReport(7, "def456", true, FixedTime.Noon, [], []), "job 7's log", null);
+		foreach ((string path, string content) in new[]
+		{
+			("src/App/Program.cs", "// tracked"),
+			("Directory.Build.props", "<Project />"),
+			(".git/HEAD", "ref: refs/heads/main"),
+			(".git/FETCH_HEAD", "000 branch 'main' of github.com:octo/app"),
+			(".git/refs/remotes/origin/main", "000"),
+		})
+		{
+			string file = Path.Combine(_folder.Path, path);
+			Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+			await File.WriteAllTextAsync(file, content, TestContext.Current.CancellationToken);
+		}
+
+		ScriptedGh gh = DraftAtTheHead(checkSuites: 1);
+		gh.Answer(ChecksCall, CheckRunsPage([
+			CheckRunJson(1, "Checks", "success"),
+			checks == "every check green"
+				? CheckRunJson(2, "CodeQL", "success")
+				: """
+					{ "id": 2, "name": "CodeQL", "status": "in_progress", "conclusion": null,
+					  "app": { "id": 15368 }, "check_suite": { "id": 500 } }
+					""",
+		]));
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, new GhPullRequests(gh), new FixedTime(FixedTime.Noon), costs: _costs);
+		string[] before = OutsideTheMergedJob();
+
+		// Act
+		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		OutsideTheMergedJob().Should().Equal(before);
+		before.Select(file => file.Split('|')[0]).Should().Contain([
+			"src/App/Program.cs", "Directory.Build.props", ".git/HEAD", ".git/FETCH_HEAD",
+			".git/refs/remotes/origin/main", "factory/jobs/7/job.json", "factory/jobs/7/gate.json",
+			"factory/jobs/7/gate.log",
+		]);
+		string[] merges = [.. gh.Calls.Where(call => call.Contains("/merge", StringComparison.Ordinal))];
+		if (checks == "every check green")
+		{
+			merged.ErrorCode.Should().BeNull(merged.Message);
+			merges.Should().Equal(
+				"api|-X|PUT|repos/{owner}/{repo}/pulls/7/merge|-f|merge_method=squash|-f|sha=abc123");
+			gh.Calls.Should().NotContain(call => call.StartsWith("pr|merge", StringComparison.Ordinal));
+			_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Merged });
+		}
+		else
+		{
+			merged.ErrorCode.Should().Be("Merge.ChecksPending", merged.Message);
+			merges.Should().BeEmpty();
+			gh.Calls.Should().NotContain(call => call.StartsWith("pr|", StringComparison.Ordinal));
+			_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+		}
+	}
+
+	// Every file of the repository but the merged job's own, as its path from the root and its bytes, in the paths'
+	// order.
+	private string[] OutsideTheMergedJob()
+	{
+		string own = _jobs.For(42).Path + Path.DirectorySeparatorChar;
+		return [.. Directory.EnumerateFiles(_folder.Path, "*", SearchOption.AllDirectories)
+			.Where(file => !file.StartsWith(own, StringComparison.Ordinal))
+			.Select(file => $"{Path.GetRelativePath(_folder.Path, file).Replace('\\', '/')}|"
+				+ Convert.ToBase64String(File.ReadAllBytes(file)))
+			.Order(StringComparer.Ordinal)];
+	}
+
 	private const string ChecksCall = "api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100";
 
 	private const string CountCall = "api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-suites";
