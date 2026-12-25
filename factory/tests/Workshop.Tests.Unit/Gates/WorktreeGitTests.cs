@@ -376,6 +376,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("status.showUntrackedFiles=no")]
 	[InlineData("core.excludesFile in the repository's config")]
 	[InlineData("core.excludesFile in the person's own config")]
+	[InlineData("core.excludesFile naming another folder's committed .gitignore")]
 	[InlineData("the default ignore file")]
 	[InlineData("info/exclude")]
 	[InlineData("info/exclude naming the folder")]
@@ -402,6 +403,11 @@ public sealed class WorktreeGitTests : IDisposable
 				break;
 			case "core.excludesFile in the person's own config":
 				await GitAsync(git, root, "config", "--file", persons, "core.excludesFile", ignores);
+				break;
+			case "core.excludesFile naming another folder's committed .gitignore":
+				// The rule is a commit's, but only for its own folder: the setting makes it count for the root's file.
+				await CommitFileAsync(git, root, "sub/.gitignore", "notes.txt\n");
+				await GitAsync(git, root, "config", "core.excludesFile", "sub/.gitignore");
 				break;
 			case "the default ignore file":
 				Directory.CreateDirectory(Path.Combine(xdg, "git"));
