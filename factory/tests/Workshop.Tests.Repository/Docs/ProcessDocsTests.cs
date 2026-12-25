@@ -13,7 +13,7 @@ using Workshop.Tests.Repository.Agents;
 namespace Workshop.Tests.Repository.Docs;
 
 // The documents that say how the Workshop works, held to what it does. Texts are compared with each run of whitespace
-// as one space, and as a whole wherever an old sentence could stay beside the new one.
+// as one space, and as whole sentences, bullets or paragraphs: an exception added after a matched opening would pass.
 public sealed class ProcessDocsTests
 {
 	private const string Marker = "<!-- Rules only this repository follows go below. -->";
@@ -146,11 +146,17 @@ public sealed class ProcessDocsTests
 		string danger = SkillText.Between(template, "## Merge Danger", "A revert doesn't undo");
 
 		// Assert
-		danger.Should().Contain(
-			"decides what passes. Auto-merge is armed all the same, as on every pull request here (CLAUDE.md). Leave the "
-			+ "section empty when there's none.");
+		danger.Trim().Should().Be(
+			"## Merge Danger <!-- What a repository that reapplies this must know or do, and whether it changes what runs "
+			+ "outside the sandbox or decides what passes. Auto-merge is armed all the same, as on every pull request here "
+			+ "(CLAUDE.md). Leave the section empty when there's none.");
 		Regex.Count(template, @"auto[-\s]?merge", RegexOptions.IgnoreCase).Should().Be(1);
-		OneSpaced(Raw("CLAUDE.md")).Should().Contain("Open every pull request here with auto-merge armed");
+		Bullet(Raw("CLAUDE.md"), "- Open every pull request here").Should().Be(
+			"- Open every pull request here with auto-merge armed (`gh pr merge <n> --auto --squash`) and a milestone, "
+			+ "which `Milestone` asks for: the `main` ruleset merges it once `Checks`, `Milestone` and `Targets` pass on "
+			+ "an up-to-date branch, and the milestone's close publishes its Release (`RELEASE_CADENCE` is `milestone` "
+			+ "here). `Targets` reapplies the branch to each repository in `ci.yml`'s `target` matrix and builds it, when "
+			+ "the change touches what a reapply copies. Review the branch before the push.");
 	}
 
 	// The row says no workflow reads the token, so the workflows are read too: this repository's and the templates'.
@@ -192,7 +198,7 @@ public sealed class ProcessDocsTests
 		(string body, string next) = Section(docs, "## What a finding leads to");
 		string[][][] tables = Tables(body);
 		string below = OneSpaced(body[(body.LastIndexOf("|\n", StringComparison.Ordinal) + 1)..]);
-		string approver = OneSpaced(Raw(".claude/agents/workshop-approver.md"));
+		string[] approver = Blocks(Raw(".claude/agents/workshop-approver.md"));
 
 		// Assert
 		next.Should().Be("## Escalate to a human");
@@ -201,8 +207,14 @@ public sealed class ProcessDocsTests
 		below.Should().Be("A manual job never takes the extra Rounds: its person gets the rulings and decides.");
 		approver.Should()
 			.Contain(
-				"An open `critical` or `warning` finding is never only filed or dropped: rule it `build` or `spec`.")
-			.And.Contain("When any leftover is ruled `build` or `spec`, the decision is `changes`");
+				"An open `critical` or `warning` finding is never only filed or dropped: rule it `build` or `spec`. One "
+				+ "whose fix needs a protected file the issue doesn't name is escalated, with the ruling `spec`.")
+			.And.Contain(
+				"When any leftover is ruled `build` or `spec`, the decision is `changes`, and `mustFix` lists all of them "
+				+ "together, whatever their severity, each with its file and what the fix has to do. A fix in a file the "
+				+ "diff doesn't change is no follow-up for that alone. Set `\"needsSpec\": true` when any ruling is "
+				+ "`spec`. Both hold unless you escalate: the decision is then `escalate`, the rulings stay as they are, "
+				+ "and `needsSpec` is left out or `false`, since it's `true` only on `changes`.");
 	}
 
 	[Fact]
@@ -222,14 +234,15 @@ public sealed class ProcessDocsTests
 	public void Readme_Queueing_SaysWhenTriageAddsTheLabelAndWhatTurnsItOn()
 	{
 		// Arrange
-		string text = OneSpaced(Raw("README.md"));
+		string text = Raw("README.md");
 
 		// Act
-		string queueing = SkillText.Between(text, "## Changing the Workshop", "A person's change, on a branch:");
+		string section = SkillText.Between(text, "## Changing the Workshop", "A person's change, on a branch:");
+		string queueing = Bullet(section, "- A person adds the label");
 
 		// Assert
-		queueing.Should().Contain(
-			"A person adds the label, with one exception: while the repository variable `TRIAGE_QUEUES` is `true`, "
+		queueing.Should().Be(
+			"- A person adds the label, with one exception: while the repository variable `TRIAGE_QUEUES` is `true`, "
 			+ "`.github/workflows/triage.yml` adds `workshop` by itself to a new issue whose author has write access and "
 			+ "that it finds clean, after its blockers and its milestone (`factory/docs/workshop.md`, \"The triage "
 			+ "proposal\"). With the variable unset or any other value, only a person adds it.");
@@ -348,10 +361,15 @@ public sealed class ProcessDocsTests
 		// Assert
 		note.Should()
 			.Contain(
-				"Neither `submodule.<name>.ignore` nor `diff.ignoreSubmodules` hides a submodule's changes from that "
+				". Neither `submodule.<name>.ignore` nor `diff.ignoreSubmodules` hides a submodule's changes from that "
 				+ "status.")
-			.And.Contain("--ignore-submodules=dirty")
-			.And.Contain("git starts no status in a submodule: the status lists them");
+			.And.Contain(
+				" Then it runs `status --porcelain --ignore-submodules=dirty` with each filter's `clean`, `smudge` and "
+				+ "`process` set to nothing and its `required` to `false`, through `GIT_CONFIG_COUNT` and its keys and "
+				+ "values, since a filter's name can hold `=`.")
+			.And.Contain(
+				". git starts no status in a submodule: the status lists them (`ls-files --stage -z`, mode 160000) and, "
+				+ "before it runs `git status`, looks at each one's place.");
 	}
 
 	// The skill tells the Workshop's own comments from a person's by how they start, so the note names both sides.
@@ -369,7 +387,7 @@ public sealed class ProcessDocsTests
 
 		// Assert
 		note.Should().EndWith(
-			" Steps 1.2 and 7.1 of `/workshop` recognize these comments by how they start, `Workshop: <Stage> (Round` or "
+			". Steps 1.2 and 7.1 of `/workshop` recognize these comments by how they start, `Workshop: <Stage> (Round` or "
 			+ "`Workshop: <Stage> →`, so a change to the comments' format in `factory/src/Workshop/Jobs/Pipeline.cs` "
 			+ "changes that rule in `.claude/skills/workshop/SKILL.md` too.");
 	}
