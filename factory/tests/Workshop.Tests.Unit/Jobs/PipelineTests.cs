@@ -210,7 +210,9 @@ public sealed class PipelineTests : IDisposable
 		// Arrange
 		Save(new Job(7, "Sort the Users", JobStage.Gate, 1, []));
 		string other = _jobs.For(7).Path;
-		foreach (string name in (string[])["spec.md", "build.md", "gate.json", "gate.log"])
+		// The review answers are the files a move back to Build files away, so the other job has its own too.
+		string[] names = ["spec.md", "build.md", "gate.json", "gate.log", "review-code.json", "approval.json"];
+		foreach (string name in names)
 		{
 			await File.WriteAllTextAsync(
 				Path.Combine(other, name), $"job 7's {name}", TestContext.Current.CancellationToken);
@@ -244,7 +246,8 @@ public sealed class PipelineTests : IDisposable
 		// Assert
 		FilesUnder(other).Should().Equal(before);
 		before.Select(file => file.Split('|')[0])
-			.Should().Equal("build.md", "gate.json", "gate.log", "job.json", "spec.md");
+			.Should().Equal(
+				"approval.json", "build.md", "gate.json", "gate.log", "job.json", "review-code.json", "spec.md");
 		switch (move)
 		{
 			case "Review to Build, which files the Round's reviews":
