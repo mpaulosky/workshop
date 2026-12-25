@@ -113,6 +113,51 @@ public sealed class TestingRulesTests
 		text.Should().NotContain("<!--");
 	}
 
+	// The seed's code examples come along with its rules. Their line breaks matter, so each is compared line for line,
+	// under the bullet it explains, in both files.
+	[Theory]
+	[InlineData(
+		"- **The expected value comes from outside the code**",
+		"  ```csharp\n"
+		+ "  // Bad: repeats the code's sum, so a wrong sum passes too\n"
+		+ "  decimal expected = order.Lines.Sum(line => line.Price * line.Quantity);\n"
+		+ "  order.Total.Should().Be(expected);\n"
+		+ "  // Good: the spec's number\n"
+		+ "  order.Total.Should().Be(42.50m);\n"
+		+ "  ```")]
+	[InlineData(
+		"- **Assert the exact value**",
+		"  ```csharp\n"
+		+ "  // Bad: any \"Paid\" on the page passes\n"
+		+ "  cut.Markup.Should().Contain(\"Paid\");\n"
+		+ "  // Good: the one cell\n"
+		+ "  cut.Find(\"tr[data-order-id='1001'] [data-column='status']\").TextContent.Should().Be(\"Paid\");\n"
+		+ "  ```")]
+	[InlineData(
+		"- **Assert outcomes, not calls**",
+		"  ```csharp\n"
+		+ "  // Bad: proves a call happened, not that the order is now paid\n"
+		+ "  await payments.Received(1).ChargeAsync(OrderId, Arg.Any<CancellationToken>());\n"
+		+ "  // Good: what a caller sees afterwards\n"
+		+ "  (await orders.FindAsync(OrderId, TestContext.Current.CancellationToken)).Status.Should()"
+		+ ".Be(OrderStatus.Paid);\n"
+		+ "  ```")]
+	public void TestingRules_SeedAndThisRepository_ShowEachExampleUnderItsBullet(string bullet, string example)
+	{
+		// Arrange
+		string seed = Read("seed/.claude/rules/testing.md");
+		string own = Read(".claude/rules/testing.md");
+
+		// Act
+		string[] seedExamples = ExamplesUnder(seed, bullet);
+		string[] ownExamples = ExamplesUnder(own, bullet);
+
+		// Assert
+		seedExamples.Should().Equal(example);
+		ownExamples.Should().Equal(example);
+		Regex.Count(own, Regex.Escape(example)).Should().Be(1);
+	}
+
 	// A repository deletes the seed's comments, so the pointer stands outside them. The doctor looks for the seed's own.
 	[Theory]
 	[InlineData("seed/.claude/rules/testing.md", true)]
@@ -146,6 +191,16 @@ public sealed class TestingRulesTests
 			part => part == "- `factory/docs/testing.md` lists the edge cases to cover and the kinds of test, the same in "
 				+ "every repository. `.claude/rules/testing.md` has this repository's own test conventions, and wins on "
 				+ "which test project and which tools to use.");
+	}
+
+	// The fenced blocks, fences and indentation included, between one bullet on what a test proves and the next.
+	private static string[] ExamplesUnder(string text, string bullet)
+	{
+		string section = AgentFilesTests.Section(text, "## What a test proves");
+		string item = Regex.Split(section, @"\n(?=- )").Single(
+			part => part.StartsWith(bullet, StringComparison.Ordinal));
+		return [.. Regex.Matches(item, @"^ *```.*?^ *```$", RegexOptions.Multiline | RegexOptions.Singleline)
+			.Select(match => match.Value)];
 	}
 
 	private static string Read(string file)
