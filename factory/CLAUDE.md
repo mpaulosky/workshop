@@ -722,7 +722,8 @@
   (`<worktree> has a submodule whose path has a part with a backslash or a colon, so its changes can't be read.`);
   elsewhere both are plain characters of a name (`WorktreeGit.HoldsBackslashOrColon`). `StatusAsync` hands the
   platform to an internal overload that takes whether it is Windows, which the tests ask as either, so the refusal
-  and Windows's shared overrides are tested on any platform.
+  and Windows's shared overrides are tested on any platform. `RemoveUnchangedAsync` does too, and its overload hands
+  the platform on to the removal's own status and to the shared overrides of `git worktree remove`.
   `core.worktree`, which a job's commands can write into the config or a `config.worktree`, makes git answer for
   the folder it names, so a clean copy of the committed files there would make any worktree look clean. Right after
   the filters' lookup the status asks for the setting (`config --get-all core.worktree`, exit 1 or an empty answer
@@ -780,18 +781,28 @@
   can't be read.`). A marked `.gitignore` that `hash-object` gave no id for counts as changed. Each of these
   commands carries the options and the variables, and a failure of
   any is the answer. It starts no diff, so no external diff or text conversion runs for a `.gitignore`.
+  A status lists the filters twice at most: first of all, as above, and once more right before `hash-object`, only
+  when it runs one, in the folder that status runs in, a submodule's own included. `hash-object` is the one command
+  of a status that would run a clean filter, and its overrides come from that second listing, so a filter a process
+  still running named since the first one is off for it too; a second listing that fails is the answer.
   `clean.cs`'s `git worktree remove` gets the filter overrides too, listed in the worktree it
   removes and placed after the inherited settings the same way, and removes nothing when that lookup fails or names
-  a filter that isn't UTF-8; the baseline's forced remove starts no status and needs none. After its lookups and
-  right before git is asked, `RemoveUnchangedAsync` asks the worktree's status once more: one that fails is the
+  a filter that isn't UTF-8; the baseline's forced remove starts no status and needs none. `RemoveUnchangedAsync`
+  first asks the worktree's status once more: one that fails is the
   answer, and one that reports anything answers exit code 128 and `its worktree has uncommitted changes`, removing
-  nothing, so work hidden since `clean.cs`'s own status still keeps the worktree. The `git worktree remove` itself
+  nothing, so work hidden since `clean.cs`'s own status still keeps the worktree. Only after that second status,
+  and right before `git worktree remove`, does it list the filters in the worktree and the hooks in the checkout
+  and in the worktree, and the removal's overrides come from those listings: a filter or a hook written while the
+  status ran is turned off, and a listing that fails then removes nothing. It lists none of them before that
+  status. The `git worktree remove` itself
   then carries the shared overrides and `status.showUntrackedFiles=normal`, which git hands to its own check for
   changes, so a setting written after that second status hides nothing from it. What that check can't see is still
   a gap between the second status and the removal: a file `info/exclude` or an uncommitted `.gitignore` names, or
-  one given an index mark, in that moment. It doesn't stop a filter
-  or a submodule written between a lookup and the status that follows it either, by a process a job's commands left
-  running.
+  one given an index mark, in that moment. A filter or a hook written after the last listing and before the command
+  it guards still isn't turned off: right before `git worktree remove`, right before `hash-object`, or between a
+  status's first listing and its own `git status`. Listing them again narrows those moments and doesn't close
+  them. Neither does it stop a submodule written between a lookup and the status that follows it, by a process a
+  job's commands left running.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
 - `shoot.cs` runs the job's preview host (`browser.preview.project`; with no `browser.preview` it prints `NONE`) on its

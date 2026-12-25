@@ -660,10 +660,13 @@ that reads the index or the worktree: `core.excludesFile` (nothing), `core.fileM
 count as changed, which keeps a worktree. A worktree or a submodule whose top-level folder is another one
 (`core.worktree`) is refused, since git would answer for that folder, and so is a submodule's path that leads out of
 its place: an empty, `.` or `..` part, and on Windows a backslash or a colon.
-`clean.cs`'s removal asks that status a second time, right before `git worktree remove`, and keeps the worktree
-when it reports anything; the removal then carries the shared overrides and `status.showUntrackedFiles=normal` for
+`clean.cs`'s removal asks that status a second time and keeps the worktree when it reports anything. Only then,
+right before `git worktree remove`, does it list the filters and the hooks it turns off, so one written while that
+status ran is off too; a status lists its filters again the same way right before `hash-object`, the one command of
+it that would run one. The removal then carries the shared overrides and `status.showUntrackedFiles=normal` for
 git's own check. Between that second status and the removal one gap remains: a file hidden in that moment by
-`info/exclude`, by an uncommitted `.gitignore` or by an index mark, which git's own check doesn't see.
+`info/exclude`, by an uncommitted `.gitignore` or by an index mark, which git's own check doesn't see. A filter or a
+hook written after the last listing and before the command it guards isn't turned off either.
 The baseline counts in a folder made in the same cache folder (`gate.cs` passes it; without one the count is refused
 with `Gate.GitFailed`, never falling back to `$TMPDIR`) and removed as the repositories are. Its `git worktree add`
 runs in the checkout too, so it goes through `WorktreeGit`: no filter and no hook that config names runs, a blob the

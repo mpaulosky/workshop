@@ -333,8 +333,8 @@ public sealed class CleanCli(
 			// every filter and hook off. A status git can't give keeps the worktree, and so does work those commands
 			// can hide from git's own status, which this one reports: a file a git setting, info/exclude or an
 			// uncommitted .gitignore hides, and a file with an index mark. Only a committed .gitignore hides a file.
-			// The removal asks the same status again, right before git removes the worktree, and its error is the
-			// reason the worktree is kept.
+			// The removal asks the same status again, right before it lists the filters and hooks to turn off and git
+			// removes the worktree, and its error is the reason the worktree is kept.
 			CommandResult status = await WorktreeGit.StatusAsync(git, path, cancellationToken).ConfigureAwait(false);
 			if (status.ExitCode != 0 || status.Output.Trim().Length > 0)
 			{

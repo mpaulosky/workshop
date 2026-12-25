@@ -323,7 +323,8 @@ internal static class WorktreeGit
 		}
 
 		(CommandResult? failed, List<string> hidden, HashSet<string> marked) = await HiddenAsync(
-			git, worktree, new Tracked(index.Output), PathsIn(status.Output), rules, cancellationToken).ConfigureAwait(false);
+			git, worktree, windows, new Tracked(index.Output), PathsIn(status.Output), rules, cancellationToken)
+			.ConfigureAwait(false);
 		if (failed is not null)
 		{
 			return failed;
@@ -391,22 +392,55 @@ internal static class WorktreeGit
 	/// <summary>
 	///   Removes a worktree as <c>git worktree remove</c> does without <c>--force</c>, which has git check it for
 	///   changes first: that check runs with every filter off too, as listed in the worktree itself, and the removal
-	///   with no hook, whether the checkout's config names it or the worktree's own. A lookup that fails, or a
-	///   filter's or a hook's name that isn't UTF-8, is the answer, and then nothing was removed. Right before git is
-	///   asked, the worktree's status is asked once more
-	///   (<see cref="StatusAsync(ICommandRunner, string, CancellationToken)" />): one that fails is the answer,
-	///   and one that reports anything answers exit code 128 with <c>its worktree has uncommitted changes</c>, each
-	///   removing nothing. git's own check then runs with the shared overrides and with untracked files counted, so a
-	///   setting written after that status hides nothing from it either.
+	///   with no hook, whether the checkout's config names it or the worktree's own. First the worktree's status is
+	///   asked once more (<see cref="StatusAsync(ICommandRunner, string, CancellationToken)" />): one that fails is
+	///   the answer, and one that reports anything answers exit code 128 with <c>its worktree has uncommitted
+	///   changes</c>, each removing nothing. Only then, right before git is asked, are the filters and the hooks
+	///   listed, so one a process still running named during that status is turned off too. A lookup that fails, or a
+	///   filter's or a hook's name that isn't UTF-8, is the answer, and then nothing was removed. git's own check runs
+	///   with the shared overrides and with untracked files counted, so a setting written after that status hides
+	///   nothing from it either.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="checkout">The main checkout.</param>
 	/// <param name="worktree">The worktree to remove.</param>
 	/// <param name="cancellationToken">Cancels the commands.</param>
 	/// <returns>git's answer.</returns>
-	public static async Task<CommandResult> RemoveUnchangedAsync(
+	public static Task<CommandResult> RemoveUnchangedAsync(
 		ICommandRunner git, string checkout, string worktree, CancellationToken cancellationToken)
 	{
+		return RemoveUnchangedAsync(git, checkout, worktree, OperatingSystem.IsWindows(), cancellationToken);
+	}
+
+	/// <summary>
+	///   The removal as <see cref="RemoveUnchangedAsync(ICommandRunner, string, string, CancellationToken)" /> makes
+	///   it, for a platform that is handed in, which its own status and the shared overrides of
+	///   <c>git worktree remove</c> take their values from. The tests ask it as either platform; everything else asks
+	///   the one above.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="checkout">The main checkout.</param>
+	/// <param name="worktree">The worktree to remove.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>git's answer.</returns>
+	internal static async Task<CommandResult> RemoveUnchangedAsync(
+		ICommandRunner git, string checkout, string worktree, bool windows, CancellationToken cancellationToken)
+	{
+		// Work a job's commands hid since the caller's status still shows here, as late as the Workshop can look.
+		CommandResult status = await StatusAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		if (status.ExitCode != 0)
+		{
+			return status;
+		}
+
+		if (status.Output.Length > 0)
+		{
+			return Refusal("its worktree has uncommitted changes");
+		}
+
+		// Listed after that status, which takes a dozen commands, and right before the command they guard: a filter
+		// or a hook written while the status ran is in these listings.
 		(CommandResult? unread, Dictionary<string, string> off) =
 			await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
 		unread ??= await HooksOffAsync(git, checkout, off, cancellationToken).ConfigureAwait(false);
@@ -418,19 +452,7 @@ internal static class WorktreeGit
 			return unread;
 		}
 
-		// Work a job's commands hid since the caller's status still shows here, as late as the Workshop can look.
-		CommandResult status = await StatusAsync(git, worktree, cancellationToken).ConfigureAwait(false);
-		if (status.ExitCode != 0)
-		{
-			return status;
-		}
-
-		if (status.Output.Length > 0)
-		{
-			return Refusal("its worktree has uncommitted changes");
-		}
-
-		Override(off, Shared(OperatingSystem.IsWindows()).Concat(s_untrackedCount));
+		Override(off, Shared(windows).Concat(s_untrackedCount));
 		return await git
 			.RunAsync(In(checkout, [.. s_noHooks, "worktree", "remove", worktree]), off, cancellationToken)
 			.ConfigureAwait(false);
@@ -712,7 +734,7 @@ internal static class WorktreeGit
 	// decides, as "?? <path>", then each file with an index mark, as " M <path>". None is a path git's status names.
 	// The paths with a mark come with them, those git's status names included.
 	private static async Task<(CommandResult? Failed, List<string> Lines, HashSet<string> Marked)> HiddenAsync(
-		ICommandRunner git, string worktree, Tracked tracked, HashSet<string> reported,
+		ICommandRunner git, string worktree, bool windows, Tracked tracked, HashSet<string> reported,
 		Dictionary<string, string> rules, CancellationToken cancellationToken)
 	{
 		// git compares no file that has either mark with the worktree: "S" is skip-worktree, and a lower-case letter
@@ -772,7 +794,7 @@ internal static class WorktreeGit
 		if (ignored.Count > 0)
 		{
 			(CommandResult? failed, HashSet<string> changed) = await ChangedThoughMarkedAsync(
-				git, worktree, tracked, [.. marked.Where(path => IsGitignore(path) && !reported.Contains(path))], rules,
+				git, worktree, windows, tracked, [.. marked.Where(path => IsGitignore(path) && !reported.Contains(path))],
 				cancellationToken).ConfigureAwait(false);
 			if (failed is not null)
 			{
@@ -896,10 +918,13 @@ internal static class WorktreeGit
 
 	// The marked .gitignore files whose contents aren't the index's, or the command that failed. git's status compares
 	// no marked file, so it would call an edited one committed: each one that is there is hashed as git would store
-	// it, with every filter off, and compared with the id the index holds.
+	// it, with every filter off, and compared with the id the index holds. hash-object is the one command of a status
+	// that would run a clean filter, so the filters are listed once more right before it, where the status runs, and
+	// it carries the overrides of that listing: a filter a process still running named since the status's first
+	// listing is off too. A listing that fails is the answer.
 	private static async Task<(CommandResult? Failed, HashSet<string> Changed)> ChangedThoughMarkedAsync(
-		ICommandRunner git, string worktree, Tracked tracked, List<string> marked,
-		Dictionary<string, string> rules, CancellationToken cancellationToken)
+		ICommandRunner git, string worktree, bool windows, Tracked tracked, List<string> marked,
+		CancellationToken cancellationToken)
 	{
 		HashSet<string> changed = new(StringComparer.Ordinal);
 		List<string> there = [.. marked.Where(path => File.Exists(Path.Combine([worktree, .. path.Split('/')])))];
@@ -908,6 +933,14 @@ internal static class WorktreeGit
 			return (null, changed);
 		}
 
+		(CommandResult? unread, Dictionary<string, string> rules) =
+			await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
+		if (unread is not null)
+		{
+			return (unread, changed);
+		}
+
+		Override(rules, Shared(windows));
 		CommandResult hashed = await git
 			.RunAsync(In(worktree, ["hash-object", "--", .. there]), rules, cancellationToken).ConfigureAwait(false);
 		if (hashed.ExitCode != 0)
