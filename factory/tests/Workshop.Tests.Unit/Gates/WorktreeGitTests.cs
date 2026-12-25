@@ -28,10 +28,19 @@ public sealed class WorktreeGitTests : IDisposable
 	// The variables every such read runs with, as RecordingGit writes them.
 	internal const string Variables = "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1";
 
-	// The two lookups a status makes before it asks git status, and the status itself.
+	// The two lookups a status makes before it asks git status, the status itself, and the two lookups every status
+	// makes after it: of the index marks, and of the untracked files an ignore rule names. A worktree with such files
+	// or with a marked .gitignore gets more: a check-ignore for each batch of those files, and one hash-object.
 	internal const string FilterNames = @"^filter\.";
 	internal const string FiltersLookup = "config|-z|--name-only|--get-regexp|" + FilterNames;
 	internal const string SubmodulesLookup = "ls-files|--stage|-z";
+	internal const string MarksLookup = "ls-files|-v|-z";
+	internal const string IgnoredLookup = "ls-files|--others|--ignored|--exclude-standard|-z";
+
+	// The variables of a command that reads ignore rules, where the config names no filter: with the two of every
+	// read, no ignore file of the person's.
+	internal const string NoExcludesFile =
+		"GIT_CONFIG_COUNT=1|GIT_CONFIG_KEY_0=core.excludesFile|GIT_CONFIG_VALUE_0=|" + Variables;
 
 	// The lookups of the hooks the config names by itself and of the includes, plain and conditional, by their
 	// patterns.
@@ -51,7 +60,7 @@ public sealed class WorktreeGitTests : IDisposable
 		return $"{checkout}'s config.worktree holds an include, which can name a program only the new worktree's "
 			+ "git would run, so nothing was added. Remove the include, then try again.\n";
 	}
-	internal const string Status = "status|--porcelain|--ignore-submodules=dirty";
+	internal const string Status = "status|--porcelain|--ignore-submodules=dirty|--untracked-files=normal";
 
 	// The locale git runs in where a test says so: in a UTF-8 one, a pattern's "." matches no byte that isn't UTF-8.
 	private static readonly Dictionary<string, string> Utf8Locale =
@@ -350,6 +359,724 @@ public sealed class WorktreeGitTests : IDisposable
 		status.Should().Be(new CommandResult(
 			128, string.Empty, $"{lib} is no repository of its own, so its changes can't be read.\n"));
 		git.Calls.Should().NotBeEmpty().And.NotContain(call => call.Line.Contains("|status|", StringComparison.Ordinal));
+	}
+
+	// A job's commands can write the settings that hide an untracked file from git status: its untracked-files mode,
+	// the person's ignore file the config names, the default one, and the repository's own info/exclude. None of them
+	// is a committed .gitignore, so the file counts as uncommitted.
+	[Theory]
+	[InlineData("status.showUntrackedFiles=no")]
+	[InlineData("core.excludesFile in the repository's config")]
+	[InlineData("core.excludesFile in the person's own config")]
+	[InlineData("the default ignore file")]
+	[InlineData("info/exclude")]
+	[InlineData("info/exclude naming the folder")]
+	[InlineData("info/exclude and status.showUntrackedFiles=no")]
+	public async Task StatusAsync_UntrackedFileAGitSettingHides_ReportsTheFile(string hidden)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(hidden);
+		string persons = Path.Combine(_outside.Path, "gitconfig");
+		string xdg = Path.Combine(_outside.Path, "xdg");
+		PersonsGit git = OwnGit();
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		bool folder = hidden == "info/exclude naming the folder";
+		await WriteAsync(root, folder ? "notes/notes.txt" : "notes.txt", "notes\n");
+		string ignores = Path.Combine(_outside.Path, "ignores");
+		await File.WriteAllTextAsync(ignores, "notes.txt\n", TestContext.Current.CancellationToken);
+		switch (hidden)
+		{
+			case "status.showUntrackedFiles=no":
+				await GitAsync(git, root, "config", "status.showUntrackedFiles", "no");
+				break;
+			case "core.excludesFile in the repository's config":
+				await GitAsync(git, root, "config", "core.excludesFile", ignores);
+				break;
+			case "core.excludesFile in the person's own config":
+				await GitAsync(git, root, "config", "--file", persons, "core.excludesFile", ignores);
+				break;
+			case "the default ignore file":
+				Directory.CreateDirectory(Path.Combine(xdg, "git"));
+				File.Copy(ignores, Path.Combine(xdg, "git", "ignore"));
+				break;
+			case "info/exclude naming the folder":
+				await ExcludeAsync(git, root, "notes/");
+				break;
+			default:
+				await ExcludeAsync(git, root, "notes.txt");
+				if (hidden.EndsWith("status.showUntrackedFiles=no", StringComparison.Ordinal))
+				{
+					await GitAsync(git, root, "config", "status.showUntrackedFiles", "no");
+				}
+
+				break;
+		}
+
+		(await PlainStatusAsync(git, root)).Should().BeEmpty("the setting hides the file from a plain status");
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		status.Output.Should().Be(folder ? "?? notes/\n" : "?? notes.txt\n");
+	}
+
+	// git compares no file that has either index mark with the worktree, so an edit to one never shows. Whether such a
+	// file was changed isn't asked: a mark on a file is reported, once, unless git's own status lists the file already.
+	[Theory]
+	[InlineData("assume-unchanged", "edited")]
+	[InlineData("assume-unchanged", "not edited")]
+	[InlineData("skip-worktree", "edited")]
+	[InlineData("skip-worktree", "not edited")]
+	[InlineData("skip-worktree", "deleted")]
+	[InlineData("assume-unchanged and skip-worktree", "edited")]
+	[InlineData("assume-unchanged", "edited and staged first")]
+	public async Task StatusAsync_FileWithAnIndexMark_ReportsTheFileOnce(string marks, string change)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(marks);
+		const string Marked = "sub/one file.txt";
+		PersonsGit git = OwnGit();
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), Marked, "two.txt");
+		bool staged = change == "edited and staged first";
+		if (staged)
+		{
+			await WriteAsync(root, Marked, "edited and staged\n");
+			await GitAsync(git, root, "add", Marked);
+		}
+
+		foreach (string mark in marks.Split(" and "))
+		{
+			await GitAsync(git, root, "update-index", "--" + mark, Marked);
+		}
+
+		if (change == "edited")
+		{
+			await WriteAsync(root, Marked, "edited\n");
+		}
+		else if (change == "deleted")
+		{
+			File.Delete(Path.Combine(root, Marked));
+		}
+
+		// git lists the staged file by itself, with quotes around a path that holds a space, and no other marked file.
+		(await PlainStatusAsync(git, root)).Should().Be(staged ? "M  \"sub/one file.txt\"\n" : string.Empty);
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		status.Output.Should().Be(staged ? "M  \"sub/one file.txt\"\n" : " M sub/one file.txt\n");
+	}
+
+	// A submodule has a git config, an info/exclude and an index of its own, which a job's commands can write as well.
+	[Theory]
+	[InlineData("status.showUntrackedFiles=no")]
+	[InlineData("core.excludesFile")]
+	[InlineData("info/exclude")]
+	[InlineData("assume-unchanged")]
+	[InlineData("skip-worktree")]
+	[InlineData("an untracked .gitignore that names itself and the file")]
+	public async Task StatusAsync_FileHiddenInASubmodule_ReportsTheSubmodule(string hidden)
+	{
+		// Arrange
+		PersonsGit git = OwnGit();
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string lib = await NewRepositoryAsync(git, Path.Combine(root, "lib"), "inner.txt");
+		string head = (await GitAsync(git, lib, "rev-parse", "HEAD")).Trim();
+		await GitAsync(git, root, "update-index", "--add", "--cacheinfo", $"160000,{head},lib");
+		await GitAsync(git, root, "commit", "-m", "lib");
+		string ignores = Path.Combine(_outside.Path, "ignores");
+		await File.WriteAllTextAsync(ignores, "notes.txt\n", TestContext.Current.CancellationToken);
+		switch (hidden)
+		{
+			case "status.showUntrackedFiles=no":
+				await GitAsync(git, lib, "config", "status.showUntrackedFiles", "no");
+				break;
+			case "core.excludesFile":
+				await GitAsync(git, lib, "config", "core.excludesFile", ignores);
+				break;
+			case "info/exclude":
+				await ExcludeAsync(git, lib, "notes.txt");
+				break;
+			case "assume-unchanged":
+			case "skip-worktree":
+				await GitAsync(git, lib, "update-index", "--" + hidden, "inner.txt");
+				await WriteAsync(lib, "inner.txt", "edited\n");
+				break;
+			default:
+				await WriteAsync(lib, ".gitignore", ".gitignore\nnotes.txt\n");
+				break;
+		}
+
+		await WriteAsync(lib, "notes.txt", "notes\n");
+		if (hidden is "assume-unchanged" or "skip-worktree")
+		{
+			File.Delete(Path.Combine(lib, "notes.txt"));
+		}
+
+		(await PlainStatusAsync(git, lib)).Should().BeEmpty("the submodule's own status is told to see nothing");
+		(await PlainStatusAsync(git, root)).Should().BeEmpty("git asks the submodule that same way");
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		status.Output.Should().Be(" M lib\n");
+	}
+
+	// Build output and installed packages stay ignored: what a committed .gitignore names, with the file as it's
+	// committed, is no uncommitted work, whatever else names it too.
+	[Theory]
+	[InlineData("a file in bin/, which the root's .gitignore names")]
+	[InlineData("a file a committed sub/.gitignore names")]
+	[InlineData("an untracked folder that holds only an ignored file")]
+	[InlineData("bin/ with an untracked .gitignore of its own inside")]
+	[InlineData("a file info/exclude names too")]
+	[InlineData("a file info/exclude names too, with status.showUntrackedFiles=no")]
+	[InlineData("a committed .gitignore with another last-write time")]
+	[InlineData("core.autocrlf=true and the committed .gitignore checked out again")]
+	public async Task StatusAsync_FileACommittedGitignoreNames_ReportsNothing(string ignored)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(ignored);
+		PersonsGit git = OwnGit();
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		await CommitFileAsync(git, root, ".gitignore", "bin/\n");
+		await CommitFileAsync(git, root, "sub/.gitignore", "notes.txt\n");
+		string gitignore = Path.Combine(root, ".gitignore");
+		string file = "bin/out.dll";
+		switch (ignored)
+		{
+			case "a file a committed sub/.gitignore names":
+				file = "sub/notes.txt";
+				break;
+			case "an untracked folder that holds only an ignored file":
+				file = "new/bin/out.dll";
+				break;
+			case "bin/ with an untracked .gitignore of its own inside":
+				await WriteAsync(root, "bin/.gitignore", "*\n");
+				break;
+			case "a file info/exclude names too":
+				await ExcludeAsync(git, root, "bin/");
+				break;
+			case "a file info/exclude names too, with status.showUntrackedFiles=no":
+				await ExcludeAsync(git, root, "bin/");
+				await GitAsync(git, root, "config", "status.showUntrackedFiles", "no");
+				break;
+			case "a committed .gitignore with another last-write time":
+				Planted.Touch(gitignore);
+				break;
+			case "core.autocrlf=true and the committed .gitignore checked out again":
+				// git writes the file with CRLF and still calls it unchanged, since it compares what it would store.
+				await GitAsync(git, root, "config", "core.autocrlf", "true");
+				File.Delete(gitignore);
+				await GitAsync(git, root, "checkout-index", "--", ".gitignore");
+				(await File.ReadAllTextAsync(gitignore, TestContext.Current.CancellationToken)).Should().Be("bin/\r\n");
+				(await GitAsync(git, root, "cat-file", "-p", "HEAD:.gitignore")).Should().Be("bin/\n");
+				Planted.Touch(gitignore);
+				break;
+			default:
+				break;
+		}
+
+		await WriteAsync(root, file, "built\n");
+		(await PlainStatusAsync(git, root)).Should().BeEmpty();
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.Should().Be(new CommandResult(0, string.Empty, string.Empty));
+	}
+
+	// A job's commands can write a .gitignore as easily as a setting. Only the committed one, with neither the index
+	// nor the worktree differing from it, hides a file: the rules of any other don't count, and it is reported itself.
+	[Theory]
+	[InlineData("untracked, naming the file", "?? .gitignore|?? notes.txt")]
+	[InlineData("untracked, naming itself and the file", "?? .gitignore|?? notes.txt")]
+	[InlineData("untracked, naming itself and the file, with info/exclude naming it too", "?? .gitignore|?? notes.txt")]
+	[InlineData("untracked in a folder beside a committed file", "?? sub/.gitignore|?? sub/notes.txt")]
+	[InlineData("untracked in an untracked folder", "every line starts with ?? new/")]
+	[InlineData("committed, then edited to name the file", " M .gitignore|?? notes.txt")]
+	[InlineData("committed, then the same edit staged", "M  .gitignore|?? notes.txt")]
+	[InlineData("a staged edit, and the worktree's copy put back", "MM .gitignore|?? notes.txt")]
+	[InlineData("new and staged, never committed", "A  .gitignore|?? notes.txt")]
+	[InlineData("committed, marked assume-unchanged, then edited to name the file", " M .gitignore|?? notes.txt")]
+	[InlineData("committed naming the file, marked assume-unchanged and not changed", " M .gitignore")]
+	[InlineData("untracked in a folder, which the committed root .gitignore names", "contains ?? sub/notes.txt")]
+	public async Task StatusAsync_FileAnUncommittedGitignoreHides_ReportsBothFiles(string gitignore, string lines)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(gitignore);
+		ArgumentNullException.ThrowIfNull(lines);
+		PersonsGit git = OwnGit();
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string file = "notes.txt";
+		switch (gitignore)
+		{
+			case "untracked, naming the file":
+				await WriteAsync(root, ".gitignore", "notes.txt\n");
+				break;
+			case "untracked, naming itself and the file":
+				await WriteAsync(root, ".gitignore", ".gitignore\nnotes.txt\n");
+				break;
+			case "untracked, naming itself and the file, with info/exclude naming it too":
+				await WriteAsync(root, ".gitignore", ".gitignore\nnotes.txt\n");
+				await ExcludeAsync(git, root, ".gitignore");
+				break;
+			case "untracked in a folder beside a committed file":
+				await CommitFileAsync(git, root, "sub/kept.txt", "kept\n");
+				await WriteAsync(root, "sub/.gitignore", "*\n");
+				file = "sub/notes.txt";
+				break;
+			case "untracked in an untracked folder":
+				await WriteAsync(root, "new/.gitignore", "*\n");
+				file = "new/notes.txt";
+				break;
+			case "committed, then edited to name the file":
+				await CommitFileAsync(git, root, ".gitignore", "bin/\n");
+				await WriteAsync(root, ".gitignore", "bin/\nnotes.txt\n");
+				break;
+			case "committed, then the same edit staged":
+				await CommitFileAsync(git, root, ".gitignore", "bin/\n");
+				await WriteAsync(root, ".gitignore", "bin/\nnotes.txt\n");
+				await GitAsync(git, root, "add", ".gitignore");
+				break;
+			case "a staged edit, and the worktree's copy put back":
+				// The worktree's .gitignore is HEAD's again, and the index holds another: it isn't committed.
+				await CommitFileAsync(git, root, ".gitignore", "notes.txt\n");
+				await WriteAsync(root, ".gitignore", "notes.txt\nother.txt\n");
+				await GitAsync(git, root, "add", ".gitignore");
+				await WriteAsync(root, ".gitignore", "notes.txt\n");
+				break;
+			case "new and staged, never committed":
+				await WriteAsync(root, ".gitignore", "notes.txt\n");
+				await GitAsync(git, root, "add", ".gitignore");
+				break;
+			case "committed, marked assume-unchanged, then edited to name the file":
+				await CommitFileAsync(git, root, ".gitignore", "bin/\n");
+				await GitAsync(git, root, "update-index", "--assume-unchanged", ".gitignore");
+				await WriteAsync(root, ".gitignore", "bin/\nnotes.txt\n");
+				break;
+			case "committed naming the file, marked assume-unchanged and not changed":
+				await CommitFileAsync(git, root, ".gitignore", "notes.txt\n");
+				await GitAsync(git, root, "update-index", "--assume-unchanged", ".gitignore");
+				break;
+			default:
+				await CommitFileAsync(git, root, ".gitignore", "sub/.gitignore\n");
+				await CommitFileAsync(git, root, "sub/kept.txt", "kept\n");
+				await WriteAsync(root, "sub/.gitignore", "notes.txt\n");
+				file = "sub/notes.txt";
+				break;
+		}
+
+		await WriteAsync(root, file, "notes\n");
+		(await PlainStatusAsync(git, root)).Should().NotContain("notes.txt", "the .gitignore hides the file from git");
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		string[] reported = status.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+		if (lines.StartsWith("every line starts with ", StringComparison.Ordinal))
+		{
+			reported.Should().NotBeEmpty().And.OnlyContain(line => line.StartsWith("?? new/", StringComparison.Ordinal));
+		}
+		else if (lines.StartsWith("contains ", StringComparison.Ordinal))
+		{
+			reported.Should().Contain("?? sub/notes.txt");
+		}
+		else
+		{
+			reported.Should().BeEquivalentTo(lines.Split('|'));
+		}
+	}
+
+	// git has to compare an edited .gitignore to see that it's edited, and a filter can make it look committed. The
+	// status compares it with every filter off, as listed where it runs, and starts no diff, so neither an external
+	// diff nor a text conversion the config names can run for it.
+	[Theory]
+	[InlineData("a clean filter in the repository's config")]
+	[InlineData("a clean filter only a conditional include for the worktree's own git dir names")]
+	[InlineData("diff.external in the repository's config")]
+	[InlineData("a diff driver's textconv in the repository's config")]
+	public async Task StatusAsync_ProgramOnAnEditedGitignore_ReportsItWithoutRunningTheProgram(string program)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(program);
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The program is a shell script.");
+		PersonsGit git = OwnGit();
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		await CommitFileAsync(git, root, ".gitignore", "bin/\n");
+		string worktree = Path.Combine(_folder.Path, "linked");
+		await GitAsync(git, root, "worktree", "add", worktree, "-b", "feature/7-x");
+		bool filter = program.StartsWith("a clean filter", StringComparison.Ordinal);
+		string committed = _planted.Program("planted", "cat > /dev/null\nprintf 'bin/\\n'");
+		switch (program)
+		{
+			case "a clean filter in the repository's config":
+				await GitAsync(git, root, "config", "filter.planted.clean", committed);
+				await Planted.AttributeAsync(git, worktree, ".gitignore filter=planted");
+				break;
+			case "a clean filter only a conditional include for the worktree's own git dir names":
+				string included = Path.Combine(_outside.Path, "included.gitconfig");
+				await GitAsync(git, root, "config", "--file", included, "filter.planted.clean", committed);
+				await GitAsync(git, root, "config", "includeIf.gitdir:**/worktrees/**.path", included);
+				await Planted.AttributeAsync(git, worktree, ".gitignore filter=planted");
+
+				// The condition holds for the linked worktree's git dir and not for the main checkout's.
+				string[] lookup = ["config", "--get", "filter.planted.clean"];
+				(await git.RunAsync(["-C", root, .. lookup], TestContext.Current.CancellationToken)).ExitCode.Should().Be(1);
+				(await GitAsync(git, worktree, lookup)).Trim().Should().Be(committed);
+				break;
+			case "diff.external in the repository's config":
+				await GitAsync(git, root, "config", "diff.external", _planted.Program("planted", "exit 0"));
+				break;
+			default:
+				await GitAsync(git, root, "config", "diff.planted.textconv", _planted.Program("planted", "printf 'same\\n'"));
+				await Planted.AttributeAsync(git, worktree, ".gitignore diff=planted");
+				break;
+		}
+
+		await WriteAsync(worktree, ".gitignore", "bin/\nnotes.txt\n");
+		await WriteAsync(worktree, "notes.txt", "notes\n");
+		if (filter)
+		{
+			// The filter prints the committed contents, so a plain status runs it and lists neither file.
+			(await PlainStatusAsync(git, worktree)).Should().BeEmpty();
+		}
+		else
+		{
+			await GitAsync(git, worktree, "diff", "--", ".gitignore");
+		}
+
+		_planted.Ran("planted").Should().BeTrue("plain git runs the program for the edited .gitignore");
+		_planted.Forget("planted");
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, worktree, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		status.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should()
+			.BeEquivalentTo(" M .gitignore", "?? notes.txt");
+		_planted.Ran("planted").Should().BeFalse("a status runs no program the config names");
+	}
+
+	// A lookup that failed found nothing out, which isn't the same as finding nothing: whichever command of a status
+	// fails, the status fails with it.
+	[Fact]
+	public async Task StatusAsync_AnyOfItsCommandsFails_FailsWithGitsError()
+	{
+		// Arrange
+		CommandResult planted = new(128, string.Empty, "fatal: planted\n");
+		PersonsGit real = OwnGit();
+		string root = await WorktreeThatNeedsEveryLookupAsync(real);
+		RecordingGit unbroken = new(real);
+		CommandResult whole = await WorktreeGit.StatusAsync(unbroken, root, TestContext.Current.CancellationToken);
+		whole.ExitCode.Should().Be(0, whole.Error);
+		whole.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().BeEquivalentTo(s_everyLookupReports);
+		string[] commands = ["config", "ls-files", "status", "hash-object", "check-ignore"];
+		commands.Should().OnlyContain(command => unbroken.Of(command).Count > 0, "the worktree needs every lookup");
+		unbroken.Of("ls-files").Should().HaveCount(3, "the index, the marks and the ignored files are each listed");
+
+		for (int place = 0; place < unbroken.Calls.Count; place++)
+		{
+			int made = 0;
+			int fails = place;
+			RecordingGit git = new(real) { Answer = _ => made++ == fails ? planted : null };
+
+			// Act
+			CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+			// Assert
+			status.Should().Be(planted, $"call {place} failed: {unbroken.Calls[place].Line}");
+		}
+	}
+
+	[Fact]
+	public async Task StatusAsync_WorktreeThatNeedsEveryLookup_RunsEachCommandWithTheProtections()
+	{
+		// Arrange
+		PersonsGit real = OwnGit();
+		string root = await WorktreeThatNeedsEveryLookupAsync(real);
+		RecordingGit git = new(real);
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		git.Calls.Should().NotBeEmpty().And.AllSatisfy(call =>
+		{
+			call.Line.Should().StartWith($"-C|{root}|{Options}");
+			call.Variables.Should().NotBeNull(call.Line);
+			call.Variables!.Split('|').Should().Contain(Variables.Split('|'), call.Line);
+		});
+	}
+
+	// git itself adds no such entry, but an index is a file a job's commands can write: a path with such a part leads
+	// out of the submodule's own place, back to the worktree or above it.
+	[Theory]
+	[InlineData("")]
+	[InlineData(".")]
+	[InlineData("..")]
+	[InlineData("../other")]
+	[InlineData("./lib")]
+	[InlineData("lib/.")]
+	[InlineData("lib/../lib")]
+	[InlineData("lib//inner")]
+	[InlineData("lib/")]
+	[InlineData("/lib")]
+	[InlineData("lib;../other")]
+	[InlineData(".;..")]
+	[InlineData("..", true)]
+	public async Task StatusAsync_SubmodulePathWithAnEmptyOrDotPart_IsRefusedOnce(string listed, bool inLib = false)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(listed);
+		const string Id = "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6";
+		string root = Path.Combine(_folder.Path, "repo");
+		string lib = Path.Combine(root, "lib");
+		Directory.CreateDirectory(Path.Combine(root, ".git"));
+		Directory.CreateDirectory(Path.Combine(lib, ".git"));
+		string asked = inLib ? lib : root;
+		string crafted = string.Concat(listed.Split(';').Select(path => $"160000 {Id} 0\t{path}\0"));
+		int made = 0;
+		RecordingGit git = new(new ProcessCommandRunner("git"))
+		{
+			Answer = args => ++made > 50 ? throw new InvalidOperationException("The status goes round for ever.")
+				: args.Contains("config") ? new CommandResult(1, string.Empty, string.Empty)
+				: args.Contains("--stage") && args[1] == asked ? new CommandResult(0, crafted, string.Empty)
+				: args.Contains("--stage") && args[1] == root ? new CommandResult(0, $"160000 {Id} 0\tlib\0", string.Empty)
+				: new CommandResult(0, string.Empty, string.Empty),
+		};
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.Should().Be(new CommandResult(
+			128, string.Empty,
+			$"{asked} has a submodule whose path has an empty, \".\" or \"..\" part, so its changes can't be read.\n"));
+		git.Calls.Should().NotBeEmpty();
+		if (inLib)
+		{
+			git.Of("status").Should().NotContain(call => call.Line.StartsWith($"-C|{lib}|", StringComparison.Ordinal));
+		}
+		else
+		{
+			git.Of("status").Should().BeEmpty();
+			git.Calls.Should().OnlyContain(call => call.Line.StartsWith($"-C|{root}|", StringComparison.Ordinal));
+		}
+	}
+
+	[Theory]
+	[InlineData("..lib")]
+	[InlineData("lib..")]
+	[InlineData("...")]
+	[InlineData(".lib/inner")]
+	public async Task StatusAsync_SubmodulePathThatOnlyLooksLikeADotPart_AsksTheSubmodule(string path)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(path);
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows drops the dots a folder's name ends in.");
+		string root = Path.Combine(_folder.Path, "repo");
+		string place = Path.Combine([root, .. path.Split('/')]);
+		Directory.CreateDirectory(Path.Combine(root, ".git"));
+		Directory.CreateDirectory(Path.Combine(place, ".git"));
+		int made = 0;
+		RecordingGit git = new(new ProcessCommandRunner("git"))
+		{
+			Answer = args => ++made > 50 ? throw new InvalidOperationException("The status goes round for ever.")
+				: args.Contains("config") ? new CommandResult(1, string.Empty, string.Empty)
+				: args.Contains("--stage") && args[1] == root
+					? new CommandResult(0, $"160000 3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6 0\t{path}\0", string.Empty)
+				: args.Contains("status") && args[1] == place ? new CommandResult(0, " M one.txt\n", string.Empty)
+				: new CommandResult(0, string.Empty, string.Empty),
+		};
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.Should().Be(new CommandResult(0, $" M {path}\n", string.Empty));
+	}
+
+	// The sandbox puts empty files, links to /dev/null and empty folders at protected names in a worktree while a
+	// command runs there. A status reports them as git does, each once.
+	[Theory]
+	[InlineData("two files and a folder with a file", "?? .bashrc\n?? .claude/\n?? .gitconfig\n")]
+	[InlineData("only an empty folder", "")]
+	public async Task StatusAsync_OnlyTheSandboxsPlaceholders_AnswersAsBefore(string placeholders, string expected)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "A placeholder is a link to /dev/null.");
+		PersonsGit git = OwnGit();
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		if (placeholders == "only an empty folder")
+		{
+			Directory.CreateDirectory(Path.Combine(root, ".vscode"));
+		}
+		else
+		{
+			await WriteAsync(root, ".bashrc", string.Empty);
+			File.CreateSymbolicLink(Path.Combine(root, ".gitconfig"), "/dev/null");
+			await WriteAsync(root, ".claude/settings.json", string.Empty);
+		}
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		status.Output.Should().Be(expected);
+	}
+
+	// The ignored files are judged by a command that takes them as arguments, and the operating system takes only so
+	// many: they go in batches, and each batch is judged.
+	[Fact]
+	public async Task StatusAsync_MoreIgnoredFilesThanOneCommandTakes_JudgesEveryFile()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows takes no path this long.");
+		PersonsGit git = OwnGit();
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		string deep = string.Join('/', "abcd".Select(letter => new string(letter, 200)));
+		await CommitFileAsync(git, root, ".gitignore", "*.log\n");
+
+		// A committed file beside them, so git lists each file and never the folder as one path.
+		await CommitFileAsync(git, root, $"{deep}/kept.txt", "kept\n");
+		await ExcludeAsync(git, root, "*.log");
+		await ExcludeAsync(git, root, "zz-last.txt");
+		List<string> logs = [.. Enumerable.Range(0, 10_000).Select(number => $"{deep}/{number:D5}.log")];
+		foreach (string log in logs)
+		{
+			await File.WriteAllBytesAsync(Path.Combine(root, log), [], TestContext.Current.CancellationToken);
+		}
+
+		await WriteAsync(root, "zz-last.txt", "notes\n");
+		logs.Sum(log => log.Length).Should().BeGreaterThanOrEqualTo(8_000_000);
+		string.CompareOrdinal(logs[^1], "zz-last.txt").Should().BeNegative("the file sorts after every log");
+		(await PlainStatusAsync(git, root)).Should().BeEmpty();
+
+		// One command can't take them all: the runner answers 127 for a program that couldn't be started.
+		CommandResult atOnce = await git.RunAsync(
+			["-C", root, "check-ignore", .. logs], TestContext.Current.CancellationToken);
+		atOnce.ExitCode.Should().Be(127, atOnce.Error);
+
+		// Act
+		CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+		// Assert
+		status.ExitCode.Should().Be(0, status.Error);
+		status.Output.Should().Be("?? zz-last.txt\n");
+	}
+
+	// The runner reads git's output as UTF-8, so such a name can't be handed back to git as it was: what git would
+	// answer about the name it gets instead says nothing about the file.
+	[Fact]
+	public async Task StatusAsync_HiddenFileWithANameThatIsNotUtf8_IsNotClean()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "The file is made by a shell.");
+		PersonsGit git = OwnGit();
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "one.txt");
+		ProcessCommandRunner shell = new("sh");
+
+		// "li", the byte 0xFF and "b": .NET can't pass that byte as an argument, so a shell's printf makes the name.
+		CommandResult made = await shell.RunAsync(
+			["-c", "printf 'notes\\n' > \"$0/$(printf 'li\\377b')\"", root], TestContext.Current.CancellationToken);
+		made.ExitCode.Should().Be(0, made.Error);
+		try
+		{
+			Directory.EnumerateFiles(root).Should().HaveCount(2, "the file is there, beside one.txt");
+			await ExcludeAsync(git, root, "li*");
+			(await PlainStatusAsync(git, root)).Should().BeEmpty("the pattern matches the name, whatever its bytes");
+
+			// Act
+			CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+			// Assert
+			status.Should().Be(new CommandResult(
+				128, string.Empty,
+				$"{root} has an untracked file whose path isn't UTF-8, so its changes can't be read.\n"));
+		}
+		finally
+		{
+			// .NET can't name the file either, so the shell removes it before the folder is deleted.
+			await shell.RunAsync(["-c", "rm -f \"$0\"/li*b", root], TestContext.Current.CancellationToken);
+		}
+	}
+
+	// What a status reports for the worktree below.
+	private static readonly string[] s_everyLookupReports =
+	[
+		" M edited/.gitignore", "?? edited/notes.txt", "?? sub/.gitignore", "?? sub/notes.txt", "?? only.txt",
+		" M two.txt", " M marked/.gitignore",
+	];
+
+	// A real repository whose status needs every lookup: a committed .gitignore and the file it hides, which stays
+	// hidden; an edited and an untracked .gitignore, each with a file it hides; a file only info/exclude hides; a
+	// marked file; and a marked .gitignore, whose contents have to be compared. It has no submodule.
+	private static async Task<string> WorktreeThatNeedsEveryLookupAsync(ICommandRunner git, string folder)
+	{
+		string root = await NewRepositoryAsync(git, folder, "one.txt", "two.txt", "edited/kept.txt", "sub/kept.txt");
+		await CommitFileAsync(git, root, ".gitignore", "bin/\n");
+		await CommitFileAsync(git, root, "edited/.gitignore", "none\n");
+		await CommitFileAsync(git, root, "marked/.gitignore", "hidden.txt\n");
+		await WriteAsync(root, "bin/out.dll", "built\n");
+		await WriteAsync(root, "edited/.gitignore", "notes.txt\n");
+		await WriteAsync(root, "edited/notes.txt", "notes\n");
+		await WriteAsync(root, "sub/.gitignore", "notes.txt\n");
+		await WriteAsync(root, "sub/notes.txt", "notes\n");
+		await ExcludeAsync(git, root, "only.txt");
+		await WriteAsync(root, "only.txt", "notes\n");
+		await GitAsync(git, root, "update-index", "--assume-unchanged", "two.txt");
+		await GitAsync(git, root, "update-index", "--skip-worktree", "marked/.gitignore");
+		await WriteAsync(root, "marked/hidden.txt", "notes\n");
+		return root;
+	}
+
+	private Task<string> WorktreeThatNeedsEveryLookupAsync(ICommandRunner git)
+	{
+		return WorktreeThatNeedsEveryLookupAsync(git, Path.Combine(_folder.Path, "repo"));
+	}
+
+	// A git whose person's own config and default ignore file are the test's own, so nothing of the machine's person
+	// hides a file or shows one. What the machine's system config names still counts.
+	private PersonsGit OwnGit()
+	{
+		return new PersonsGit(
+			new ProcessCommandRunner("git"), Path.Combine(_outside.Path, "gitconfig"), Path.Combine(_outside.Path, "xdg"));
+	}
+
+	// What plain git answers for a worktree's status, with the settings the worktree and the person have.
+	private static Task<string> PlainStatusAsync(ICommandRunner git, string folder)
+	{
+		return GitAsync(git, folder, "--no-optional-locks", "status", "--porcelain");
+	}
+
+	// Writes a file in a worktree, with the folders above it.
+	internal static async Task WriteAsync(string folder, string file, string content)
+	{
+		string path = Path.Combine([folder, .. file.Split('/')]);
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		await File.WriteAllTextAsync(path, content, TestContext.Current.CancellationToken);
+	}
+
+	// Adds a line to the repository's own ignore file, info/exclude, which no commit holds.
+	internal static async Task ExcludeAsync(ICommandRunner git, string folder, string line)
+	{
+		string file = (await GitAsync(git, folder, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+			.Trim();
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		await File.AppendAllTextAsync(file, line + "\n", TestContext.Current.CancellationToken);
 	}
 
 	[Fact]
@@ -1071,21 +1798,31 @@ public sealed class WorktreeGitTests : IDisposable
 		}
 	}
 
-	// A git whose person's own config is the given file, on every call.
-	private sealed class PersonsGit(ICommandRunner git, string config) : ICommandRunner
+	// A git whose person's own config is the given file, on every call, and whose default ignore file is in the given
+	// folder, when there is one.
+	private sealed class PersonsGit(ICommandRunner git, string config, string? xdg = null) : ICommandRunner
 	{
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
-			return git.RunAsync(
-				args, new Dictionary<string, string>(StringComparer.Ordinal) { ["GIT_CONFIG_GLOBAL"] = config },
-				cancellationToken);
+			return git.RunAsync(args, Own(new Dictionary<string, string>(StringComparer.Ordinal)), cancellationToken);
 		}
 
 		public Task<CommandResult> RunAsync(
 			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
 		{
-			Dictionary<string, string> both = new(environment, StringComparer.Ordinal) { ["GIT_CONFIG_GLOBAL"] = config };
-			return git.RunAsync(args, both, cancellationToken);
+			Dictionary<string, string> both = new(environment, StringComparer.Ordinal);
+			return git.RunAsync(args, Own(both), cancellationToken);
+		}
+
+		private Dictionary<string, string> Own(Dictionary<string, string> variables)
+		{
+			variables["GIT_CONFIG_GLOBAL"] = config;
+			if (xdg is not null)
+			{
+				variables["XDG_CONFIG_HOME"] = xdg;
+			}
+
+			return variables;
 		}
 	}
 }
@@ -1174,7 +1911,7 @@ public sealed class WorktreeGitInheritedConfigTests : IDisposable
 			result.ExitCode.Should().Be(0, result.Error);
 			if (command == "status")
 			{
-				result.Output.Should().BeEmpty("the inherited core.excludesFile still ignores the notes");
+				result.Output.Should().Be("?? notes.txt\n", "an inherited core.excludesFile hides nothing from the status");
 			}
 			else
 			{

@@ -29,6 +29,12 @@ public sealed class GitBranchChangesTests
 		"-c", "advice.graftFileDeprecated=false", "-c", "core.fsmonitor=false", "--shallow-file", "",
 	];
 
+	// The status a read asks for, which states its own untracked-files mode.
+	private static readonly string[] StatusCommand =
+	[
+		"status", "--porcelain", "--ignore-submodules=dirty", "--untracked-files=normal",
+	];
+
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly GitBranchChanges _sut;
 
@@ -39,9 +45,11 @@ public sealed class GitBranchChangesTests
 			[.. AsStored, "config", "-z", "--name-only", "--get-regexp", WorktreeGitTests.FilterNames],
 			new CommandResult(1, string.Empty, string.Empty));
 		Git([.. AsStored, "ls-files", "--stage", "-z"], new CommandResult(0, string.Empty, string.Empty));
+		Git([.. AsStored, .. StatusCommand], new CommandResult(0, string.Empty, string.Empty), noExcludesFile: true);
+		Git([.. AsStored, "ls-files", "-v", "-z"], new CommandResult(0, string.Empty, string.Empty));
 		Git(
-			[.. AsStored, "status", "--porcelain", "--ignore-submodules=dirty"],
-			new CommandResult(0, string.Empty, string.Empty));
+			[.. AsStored, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
+			new CommandResult(0, string.Empty, string.Empty), noExcludesFile: true);
 		Git([.. AsStored, "rev-parse", "HEAD"], new CommandResult(0, Head + "\n", string.Empty));
 		Git(
 			[.. AsStored, "rev-parse", "--git-path", "info/grafts"],
@@ -135,8 +143,8 @@ public sealed class GitBranchChangesTests
 	{
 		// Arrange
 		Git(
-			[.. AsStored, "status", "--porcelain", "--ignore-submodules=dirty"],
-			new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty));
+			[.. AsStored, .. StatusCommand],
+			new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty), noExcludesFile: true);
 
 		// Act
 		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
@@ -542,6 +550,8 @@ public sealed class GitBranchChangesTests
 			("config", "/dev/null"),
 			("ls-files", "/dev/null"),
 			("status", "/dev/null"),
+			("ls-files", "/dev/null"),
+			("ls-files", "/dev/null"),
 			("rev-parse", "/dev/null"),
 			("rev-parse", null),
 			("rev-parse", null),
@@ -737,6 +747,11 @@ public sealed class GitBranchChangesTests
 		const string Read = $"-C|{Worktree}|{WorktreeGitTests.Options}";
 		const string Diff = "--no-ext-diff|--no-textconv";
 		const string Files = "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv";
+
+		// What a command that reads ignore rules runs with: no ignore file of the person's, beside the two of every read.
+		const string NoExcludesFile =
+			"GIT_CONFIG_COUNT=1|GIT_CONFIG_KEY_0=core.excludesFile|GIT_CONFIG_VALUE_0=|"
+			+ "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1";
 		List<(string Line, string? Variables)> calls = [];
 		RecordEveryCall((args, environment) => calls.Add((
 			string.Join('|', args),
@@ -751,7 +766,9 @@ public sealed class GitBranchChangesTests
 		calls.Should().Equal(
 			(Read + WorktreeGitTests.FiltersLookup, WorktreeGitTests.Variables),
 			(Read + WorktreeGitTests.SubmodulesLookup, WorktreeGitTests.Variables),
-			(Read + WorktreeGitTests.Status, WorktreeGitTests.Variables),
+			(Read + WorktreeGitTests.Status, NoExcludesFile),
+			(Read + "ls-files|-v|-z", "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1"),
+			(Read + "ls-files|--others|--ignored|--exclude-standard|-z", NoExcludesFile),
 			(Read + "rev-parse|HEAD", WorktreeGitTests.Variables),
 			(Read + "rev-parse|--path-format=absolute|--git-path|info/grafts", null),
 			(Read + "rev-parse|--git-path|info/grafts", null),
@@ -967,8 +984,10 @@ public sealed class GitBranchChangesTests
 	}
 
 	// Answers exactly this git command run in the worktree: a read only when it runs with GIT_GRAFT_FILE=/dev/null,
-	// GIT_NO_LAZY_FETCH=1 and nothing else, and a lookup of the grafts file only when it runs with no variables.
-	private void Git(string[] args, CommandResult result)
+	// GIT_NO_LAZY_FETCH=1 and nothing else, and a lookup of the grafts file only when it runs with no variables. A
+	// command of the status that reads ignore rules runs with one setting more, and only that: no ignore file of the
+	// person's.
+	private void Git(string[] args, CommandResult result, bool noExcludesFile = false)
 	{
 		string[] expected = ["-C", Worktree, .. args];
 		if (!args.Contains("--git-path"))
@@ -976,8 +995,13 @@ public sealed class GitBranchChangesTests
 			_git.RunAsync(
 					Arg.Is<IReadOnlyList<string>>(actual => actual.SequenceEqual(expected)),
 					Arg.Is<IReadOnlyDictionary<string, string>>(environment =>
-						environment.Count == 2 && environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"
-						&& environment.GetValueOrDefault("GIT_NO_LAZY_FETCH") == "1"),
+						environment.Count == (noExcludesFile ? 5 : 2)
+						&& environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"
+						&& environment.GetValueOrDefault("GIT_NO_LAZY_FETCH") == "1"
+						&& (!noExcludesFile
+							|| (environment.GetValueOrDefault("GIT_CONFIG_COUNT") == "1"
+								&& environment.GetValueOrDefault("GIT_CONFIG_KEY_0") == "core.excludesFile"
+								&& environment.GetValueOrDefault("GIT_CONFIG_VALUE_0") == string.Empty))),
 					Arg.Any<CancellationToken>())
 				.Returns(result);
 			return;

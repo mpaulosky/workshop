@@ -172,6 +172,89 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		_output.ToString().Should().Contain("KEPT local feature/5-dirty: its worktree has uncommitted changes");
 	}
 
+	// A job's commands can write the settings and the index marks that hide work from git status, in a worktree
+	// clean.cs is about to remove: the worktree is kept, and a dry run says so too.
+	[Theory]
+	[InlineData("status.showUntrackedFiles=no")]
+	[InlineData("core.excludesFile")]
+	[InlineData("info/exclude")]
+	[InlineData("assume-unchanged")]
+	[InlineData("skip-worktree")]
+	[InlineData("an untracked .gitignore that names itself and the file")]
+	[InlineData("info/exclude", true)]
+	public async Task RunAsync_UncommittedWorkAGitSettingHides_KeepsTheWorktree(string hidden, bool dryRun = false)
+	{
+		// Arrange
+		const string Branch = "feature/30-hidden";
+		string worktree = Path.Combine(_clone, ".worktrees", "30");
+		string head = await BranchWithAFile(Branch, "30");
+		Pull(Branch, new BranchPull(30, Open: false, Merged: true, head));
+		string file = Path.Combine(worktree, "notes.txt");
+		switch (hidden)
+		{
+			case "status.showUntrackedFiles=no":
+				await GitIn(worktree, "config", "status.showUntrackedFiles", "no");
+				break;
+			case "core.excludesFile":
+				string ignores = Path.Combine(_folder.Path, "ignores");
+				await File.WriteAllTextAsync(ignores, "notes.txt\n", TestContext.Current.CancellationToken);
+				await GitIn(worktree, "config", "core.excludesFile", ignores);
+				break;
+			case "info/exclude":
+				await WorktreeGitTests.ExcludeAsync(_git, worktree, "notes.txt");
+				break;
+			case "assume-unchanged":
+			case "skip-worktree":
+				file = Path.Combine(worktree, "work.txt");
+				await GitIn(worktree, "update-index", "--" + hidden, "work.txt");
+				break;
+			default:
+				file = Path.Combine(worktree, "sub", "notes.txt");
+				await WorktreeGitTests.WriteAsync(worktree, "sub/.gitignore", ".gitignore\nnotes.txt\n");
+				break;
+		}
+
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		await File.WriteAllTextAsync(file, "hidden work\n", TestContext.Current.CancellationToken);
+		(await GitIn(worktree, "--no-optional-locks", "status", "--porcelain")).Should()
+			.BeEmpty("the work is hidden from a plain status");
+		WorktreeGitTests.RecordingGit git = new(_git);
+
+		// Act
+		await CleanWith(git, dryRun ? ["--dry-run"] : []);
+
+		// Assert
+		Directory.Exists(worktree).Should().BeTrue("the worktree holds uncommitted work");
+		(await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be("hidden work\n");
+		(await Branches()).Should().Equal(Branch, "main");
+		Lines(_output.ToString()).Where(line => line.Contains($" local {Branch}", StringComparison.Ordinal)).Should()
+			.Equal($"KEPT local {Branch}: its worktree has uncommitted changes");
+		git.Calls.Should().NotBeEmpty().And.NotContain(call =>
+			call.Line.Contains("|worktree|remove|", StringComparison.Ordinal)
+			|| call.Line.Contains("|branch|-D|", StringComparison.Ordinal));
+	}
+
+	// The fixture's committed .gitignore names .worktrees/, so a file under a folder of that name inside the worktree
+	// is ignored by a committed rule, as a worktree's build output is.
+	[Fact]
+	public async Task RunAsync_OnlyFilesACommittedGitignoreNames_RemovesTheWorktree()
+	{
+		// Arrange
+		string worktree = Path.Combine(_clone, ".worktrees", "31");
+		string head = await Branch("feature/31-built", worktree: "31");
+		Pull("feature/31-built", new BranchPull(31, Open: false, Merged: true, head));
+		await WorktreeGitTests.WriteAsync(worktree, ".worktrees/out/built.dll", "built\n");
+		(await GitIn(worktree, "--no-optional-locks", "status", "--porcelain")).Should().BeEmpty();
+
+		// Act
+		int exitCode = await Clean();
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		Directory.Exists(worktree).Should().BeFalse();
+		Lines(_output.ToString()).Should().Contain($"DELETED local feature/31-built (was {head})");
+	}
+
 	[Fact]
 	public async Task RunAsync_MergedBranchCheckedOutInTheMainCheckout_IsKeptThere()
 	{
