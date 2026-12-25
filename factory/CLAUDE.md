@@ -24,8 +24,8 @@
   Check runs on a commit with 1000 check suites or more, the most GitHub gives runs for, fail with
   `GitHub.TooManyCheckSuites`. The suites are the commit's own, asked for once after its check runs are read, as the
   `total_count` of `commits/<sha>/check-suites`, and a count GitHub doesn't give fails the list. Two reads hold the
-  same items when they hold the same pull request numbers, check run ids or, for the workflow runs, check suite ids, in any order and each once, as GitHub returned them; items
-  without an id must be equally many. A list of one page makes one call, the last read is what's returned, and an
+  same items when they hold the same pull request numbers, check run ids or, for the workflow runs, check suite ids,
+  in any order and each once, as GitHub returned them; items without an id must be equally many. A list of one page makes one call, the last read is what's returned, and an
   answer without its list is `GitHub.BadResponse`. The lists are the open pull requests, the closed ones into `main`, a
   branch's own, a commit's check runs and the workflow runs behind them: a page is full at 100 items as GitHub
   returned them, a page that fails fails the whole list with its own error, and an item on two pages counts once (a
