@@ -20,8 +20,8 @@ namespace Workshop.Issues;
 public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 {
 	/// <summary>
-	///   The most check suites GitHub gives a commit's check runs from: the newest ones. Runs that reach that many
-	///   may lack those of older suites.
+	///   The most check suites GitHub gives a commit's check runs from: the newest ones. The runs of a commit that
+	///   has that many may lack those of older suites.
 	/// </summary>
 	internal const int MaxCheckSuites = 1000;
 
@@ -162,17 +162,24 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			return GhCalls.Carry<List<GitHubCheckRun>, IReadOnlyList<CheckRun>>(listed);
 		}
 
-		// GitHub gives runs from only its newest check suites, so runs that reach that many, counted over every page,
-		// may lack the runs of older suites, a failed one among them. A run without a suite adds none.
-		int suites = every.Where(run => run.CheckSuite is not null).Select(run => run.CheckSuite!.Id).Distinct().Count();
-		if (suites >= MaxCheckSuites)
+		// GitHub gives runs from only a commit's newest check suites, so a commit that has that many may lack the runs
+		// of older ones, a failed one among them. The suites of the runs read can't tell: a suite without a run shows
+		// in none of them. So GitHub is asked for the commit's own number, once the runs are read, also when there
+		// are none, and a number it doesn't give fails the list.
+		Outcome<int> counted = await CountCheckSuitesAsync(sha, cancellationToken).ConfigureAwait(false);
+		if (counted.ErrorCode is not null)
+		{
+			return GhCalls.Carry<int, IReadOnlyList<CheckRun>>(counted);
+		}
+
+		if (counted.Value >= MaxCheckSuites)
 		{
 			return Outcome<IReadOnlyList<CheckRun>>.Fail(
 				"GitHub.TooManyCheckSuites",
 				string.Create(
 					CultureInfo.InvariantCulture,
-					$"GitHub gives check runs from only the {MaxCheckSuites} newest check suites, and the check runs on "
-					+ $"{sha} reach that many, so the list can't be read whole."));
+					$"GitHub gives check runs from only the {MaxCheckSuites} newest check suites, and "
+					+ $"{sha} has that many or more, so the list of its check runs can't be read whole."));
 		}
 
 		// A run on two pages is one run, by its id. Runs GitHub gave no id aren't known to be the same one, so each
@@ -217,6 +224,35 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			.. runs.Select(run => new CheckRun(
 				run.Name, run.Status, run.Conclusion, run.Id, SourceOf(run, workflows), run.CheckSuite?.Id ?? 0)),
 		]);
+	}
+
+	// How many check suites the commit has: the total_count of its check suites, whatever part of them the answer
+	// lists. The call has no field, since only that number is read.
+	private async Task<Outcome<int>> CountCheckSuitesAsync(string sha, CancellationToken cancellationToken)
+	{
+		CommandResult result = await gh.RunAsync(
+			["api", "-X", "GET", $"repos/{{owner}}/{{repo}}/commits/{Uri.EscapeDataString(sha)}/check-suites"],
+			cancellationToken).ConfigureAwait(false);
+		if (result.ExitCode != 0)
+		{
+			return GhCalls.Failed<int>(result);
+		}
+
+		try
+		{
+			using JsonDocument answer = JsonDocument.Parse(result.Output);
+			return answer.RootElement.ValueKind == JsonValueKind.Object
+				&& answer.RootElement.TryGetProperty("total_count", out JsonElement count)
+				&& count.ValueKind == JsonValueKind.Number
+				&& count.TryGetInt32(out int suites)
+				? Outcome<int>.Ok(suites)
+				: Outcome<int>.Fail(
+					"GitHub.BadResponse", $"GitHub answered without the number of check suites on {sha}.");
+		}
+		catch (JsonException exception)
+		{
+			return Outcome<int>.Fail("GitHub.BadResponse", exception.Message);
+		}
 	}
 
 	private static string? SourceOf(GitHubCheckRun run, Dictionary<long, string> workflows)

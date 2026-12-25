@@ -124,7 +124,7 @@ internal static class GhCalls
 
 			// Only a first read of one page is whole by itself: no call came between two of its pages. A later read
 			// of one page still has to hold what the read before it held.
-			if (before is null ? found.Count == 1 : SameItems(before, found.Items, id))
+			if (before is null ? found.PagesAsked == 1 : SameItems(before, found.Items, id))
 			{
 				return Outcome<List<TItem>>.Ok(found.Items);
 			}
@@ -206,6 +206,7 @@ internal static class GhCalls
 		return Outcome<T>.Fail(failed.ErrorCode ?? "GitHub.Failed", failed.Message ?? string.Empty);
 	}
 
-	// What one read of a list gave: its items as GitHub returned them, and how many pages it asked for.
-	private sealed record Pages<TItem>(List<TItem> Items, int Count);
+	// What one read of a list gave: its items as GitHub returned them, and how many pages it asked for, which is no
+	// count of the items.
+	private sealed record Pages<TItem>(List<TItem> Items, int PagesAsked);
 }

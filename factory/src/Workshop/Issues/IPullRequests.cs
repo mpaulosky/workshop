@@ -63,7 +63,10 @@ public interface IPullRequests
 	Task<Outcome<string>> GetBranchHeadAsync(string branch, CancellationToken cancellationToken);
 
 	/// <summary>
-	///   Lists the check runs on a commit, read to the last page, as are the workflow runs that tell them apart.
+	///   Lists the check runs on a commit, read to the last page, as are the workflow runs that tell them apart. Once
+	///   the check runs are read, GitHub is asked once for the commit's own number of check suites, the
+	///   <c>total_count</c> of <c>commits/&lt;sha&gt;/check-suites</c>: the suites of the runs read can't give it, since a
+	///   suite without a run shows in none of them.
 	/// </summary>
 	/// <param name="sha">The commit.</param>
 	/// <param name="cancellationToken">Cancels the calls.</param>
@@ -71,8 +74,9 @@ public interface IPullRequests
 	///   The check runs, each once by its id; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails
 	///   or an answer lacks its list; <c>GitHub.TooManyPages</c> for more than 50 pages of check runs or of workflow
 	///   runs; <c>GitHub.ListChanged</c> when either list still changes after 5 reads; or
-	///   <c>GitHub.TooManyCheckSuites</c> when the check runs come from 1000 check suites or more, the most GitHub
-	///   gives runs for, so that runs of older suites may be missing.
+	///   <c>GitHub.TooManyCheckSuites</c> when the commit itself has 1000 check suites or more, the most GitHub gives
+	///   runs for, so that runs of older suites may be missing. A count GitHub doesn't give fails the list too, with
+	///   <c>GitHub.Failed</c> when its call fails and <c>GitHub.BadResponse</c> when its answer holds no number.
 	/// </returns>
 	Task<Outcome<IReadOnlyList<CheckRun>>> ListCheckRunsAsync(string sha, CancellationToken cancellationToken);
 
