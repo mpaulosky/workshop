@@ -23,7 +23,8 @@ namespace Workshop.Tests.Unit.Ci;
 // TMPDIR and what that folder holds, and the first one writes to the file coverage which CodeCoverage.* files the
 // caller's folder holds. It then leaves a coverage file and a test's folder in its TMPDIR, as a real run does, and a
 // folder that can't be emptied when the file locks exists. A fourth hang, hang-makes-a-folder, answers TERM by waiting
-// a second and making a folder in its TMPDIR, and fail-3 prints a line to each of its outputs and exits 3.
+// a second and making a folder in its TMPDIR, and fail-3 prints a line to each of its outputs and exits 3. When the
+// file terminal exists, each fake test run also writes a line to its terminal.
 [UnsupportedOSPlatform("windows")]
 public sealed class ChecksSlowTierTests : IDisposable
 {
@@ -71,6 +72,9 @@ public sealed class ChecksSlowTierTests : IDisposable
 				chmod 500 "$TMPDIR/locked"
 			fi
 			echo "test $name$rerun" >>"$fake/calls"
+			if [[ -f "$fake/terminal" ]]; then
+				echo "$name$rerun to the terminal" >/dev/tty
+			fi
 			case "$(cat "$fake/$name$rerun" 2>/dev/null)" in
 			hang)
 				sleep 300 &
@@ -484,6 +488,71 @@ public sealed class ChecksSlowTierTests : IDisposable
 				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 			}
 		}
+	}
+
+	[Theory]
+	[InlineData(Fast)]
+	[InlineData(Slow)]
+	public async Task Checks_InterruptedDuringARerun_WarnsOnItsOwnStderr(string project)
+	{
+		// Arrange: the rerun's output goes to its log, and the run folder can't be removed.
+		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root removes a folder without write permission too.");
+		string name = Path.GetFileNameWithoutExtension(project);
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 60 } }""", project);
+		await BehaveAsync(name, "fail");
+		await BehaveAsync($"{name}.rerun", "hang-makes-a-folder");
+		await BehaveAsync("locks", "");
+
+		try
+		{
+			// Act
+			using Process checks = Start("bash", [Path.Combine(Copy, "factory", "checks.sh"), "--merge", "--in", Tree]);
+			await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "hanging")));
+			(int signalled, string signalOutput, string signalErrors) =
+				await RunAsync(Tree, "kill", ["-TERM", checks.Id.ToString(CultureInfo.InvariantCulture)]);
+			(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
+
+			// Assert
+			signalled.Should().Be(0, signalOutput + signalErrors);
+			exitCode.Should().NotBe(0, output + errors);
+			string[] calls = await File.ReadAllLinesAsync(
+				Path.Combine(FakeBin, "calls"), TestContext.Current.CancellationToken);
+			calls.Should().Equal($"test {name}", $"test {name}.rerun");
+			string folder = (await GivenAsync())[0].Folder;
+			errors.Split('\n').Where(line => line.Contains("warning", StringComparison.Ordinal)).Should().Equal(
+				$"checks.sh: warning: couldn't remove {folder}, the test runs' temporary folder; the checks' result stands");
+			output.Split('\n').Should().ContainSingle(line => line.StartsWith("Summary: ", StringComparison.Ordinal));
+		}
+		finally
+		{
+			foreach (string locked in Directory.GetDirectories(Temporary, "locked", SearchOption.AllDirectories))
+			{
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
+	}
+
+	[Theory]
+	[InlineData(Fast)]
+	[InlineData(Slow)]
+	public async Task Checks_TerminalStopsBackgroundWriters_RunsTheTestsToTheirEnd(string project)
+	{
+		// Arrange: script gives checks.sh a terminal of its own, where stty tostop stops a background group that writes.
+		string name = Path.GetFileNameWithoutExtension(project);
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 20 } }""", project);
+		await BehaveAsync(name, "fail");
+		await BehaveAsync("terminal", "");
+		string checks = Path.Combine(Copy, "factory", "checks.sh");
+
+		// Act
+		(int exitCode, string output, string errors) = await RunAsync(
+			Tree, "script", ["-qec", $"stty tostop && bash '{checks}' --merge --in '{Tree}'", "/dev/null"]);
+
+		// Assert
+		exitCode.Should().Be(0, output + errors);
+		output.Split('\n').Select(line => line.TrimEnd('\r'))
+			.Where(line => line.EndsWith(" to the terminal", StringComparison.Ordinal))
+			.Should().Equal($"{name} to the terminal", $"{name}.rerun to the terminal");
 	}
 
 	[Fact]
