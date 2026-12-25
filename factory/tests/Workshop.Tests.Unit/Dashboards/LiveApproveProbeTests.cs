@@ -7,6 +7,7 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using Workshop.Cleanup;
 using Workshop.Dashboards;
 using Workshop.Issues;
 using Workshop.Jobs;
@@ -395,6 +396,35 @@ public sealed class LiveApproveProbeTests : IDisposable
 			(read + $"merge-base|--is-ancestor|origin/main|{head}", WorktreeGitTests.Variables));
 	}
 
+	// The dashboard hands the probe a GhPullRequests over CleanCli.Gh: with no trusted repository gh would ask the
+	// repository the checkout's origin names, so it never runs, and the board shows the checks as unknown, never as
+	// passed, as none or as a failure of the whole read.
+	[Theory]
+	[InlineData(null, "octo/app")]
+	[InlineData("octo/app", "octo/other")]
+	public async Task ReadAsync_NoTrustedRepository_LeavesChecksUnknownWithoutRunningGh(
+		string? repository, string trusted)
+	{
+		// Arrange: a gh that would answer with one green check run, through either overload, if it were asked
+		RecordingGh gh = new(new CommandResult(
+			0,
+			"""
+			{ "check_runs": [ { "id": 11, "name": "Checks", "status": "completed", "conclusion": "success",
+			  "app": { "id": 15368 }, "check_suite": { "id": 501 } } ] }
+			""",
+			string.Empty));
+		GhPullRequests pulls = new(CleanCli.Gh(gh, repository, [trusted]));
+		LiveApproveProbe probe = new(new JobFolders(_root.Path), _git, pulls, _time);
+
+		// Act
+		Func<Task<ApproveSignals>> read = () => probe.ReadAsync(_job, TestContext.Current.CancellationToken);
+
+		// Assert
+		ApproveSignals signals = (await read.Should().NotThrowAsync()).Subject;
+		signals.Should().Be(new ApproveSignals(true, null));
+		gh.Calls.Should().BeEmpty("gh would fill the repository from the checkout's origin");
+	}
+
 	// A real repository in the root, whose origin/main is main's second commit, and the job's branch one commit on
 	// from it: in the job's worktree, or, with none, checked out in the main checkout. Answers the folder the probe
 	// reads and the branch's head.
@@ -468,5 +498,24 @@ public sealed class LiveApproveProbeTests : IDisposable
 		public DateTimeOffset Now { get; set; } = now;
 
 		public override DateTimeOffset GetUtcNow() => Now;
+	}
+
+	// A gh that records each call, through either overload, and gives every one the same answer.
+	private sealed class RecordingGh(CommandResult answer) : ICommandRunner
+	{
+		public List<string> Calls { get; } = [];
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			Calls.Add(string.Join('|', args));
+			return Task.FromResult(answer);
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			Calls.Add(string.Join('|', args));
+			return Task.FromResult(answer);
+		}
 	}
 }

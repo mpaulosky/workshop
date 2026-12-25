@@ -945,6 +945,58 @@ public sealed class PipelineMergeTests : IDisposable
 		await _pulls.ReceivedWithAnyArgs(1).SquashMergeAsync(default, default!, TestContext.Current.CancellationToken);
 	}
 
+	// A commit can have more than one page of check runs, and the failed one can be on the second: the merge judges
+	// every page, through the real adapter over a gh that answers each page by its own call.
+	[Fact]
+	public async Task MergeAsync_FailedCheckOnTheSecondPage_RefusesWithMergeChecksFailed()
+	{
+		// Arrange
+		AtApprove();
+		ScriptedGh gh = new();
+		gh.Answer(
+			"api|-X|GET|repos/{owner}/{repo}/pulls|-f|state=open|-f|per_page=100",
+			$$"""
+			[
+			  { "number": 7, "draft": true,
+			    "head": { "ref": "feature/42-add-search", "sha": "{{Head}}", "repo": { "full_name": "octo/app" } },
+			    "base": { "ref": "main", "sha": "000", "repo": { "full_name": "octo/app" } } }
+			]
+			""");
+		gh.Answer(
+			"api|-X|GET|repos/{owner}/{repo}/git/ref/heads/feature/42-add-search",
+			$$"""{ "ref": "refs/heads/feature/42-add-search", "object": { "sha": "{{Head}}" } }""");
+		const string ChecksCall = "api|-X|GET|repos/{owner}/{repo}/commits/abc123/check-runs|-f|per_page=100";
+		gh.Answer(
+			ChecksCall,
+			CheckRunsPage(Enumerable.Range(1, 100).Select(id => CheckRunJson(id, $"Check {id}", "success"))));
+		gh.Answer(ChecksCall + "|-f|page=2", CheckRunsPage([CheckRunJson(101, "Deploy", "failure")]));
+		Pipeline pipeline = new(
+			_jobs, s_config, _issues, new GhPullRequests(gh), new FixedTime(FixedTime.Noon), costs: _costs);
+
+		// Act
+		Outcome<MergeResult> merged = await pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("Merge.ChecksFailed", merged.Message);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Approve });
+		gh.Calls.Should().Contain(ChecksCall + "|-f|page=2");
+		gh.Calls.Should().NotContain(call => call.StartsWith("pr|", StringComparison.Ordinal))
+			.And.NotContain(call => call.Contains("/merge", StringComparison.Ordinal));
+	}
+
+	private static string CheckRunsPage(IEnumerable<string> runs)
+	{
+		return $$"""{ "check_runs": [{{string.Join(",\n", runs)}}] }""";
+	}
+
+	private static string CheckRunJson(int id, string name, string conclusion)
+	{
+		return $$"""
+			{ "id": {{id}}, "name": "{{name}}", "status": "completed", "conclusion": "{{conclusion}}",
+			  "app": { "id": 15368 }, "check_suite": { "id": 500 } }
+			""";
+	}
+
 	// Stops job 42 through a second Pipeline, as another job.cs run would, and resumes it when asked.
 	private async Task StopAsync(bool resume)
 	{
@@ -1027,5 +1079,41 @@ public sealed class PipelineMergeTests : IDisposable
 	private void Save(Job job)
 	{
 		_jobs.For(job.Issue).WriteJob(job);
+	}
+
+	// A gh that answers each call by its exact arguments, page included. It would mark a draft ready and squash-merge
+	// if asked, and answers any other call it doesn't expect with exit code 1. It records every call, its arguments
+	// joined with "|".
+	private sealed class ScriptedGh : ICommandRunner
+	{
+		private readonly Dictionary<string, string> _answers = new(StringComparer.Ordinal);
+
+		public List<string> Calls { get; } = [];
+
+		public void Answer(string line, string output)
+		{
+			_answers[line] = output;
+		}
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			string line = string.Join('|', args);
+			Calls.Add(line);
+			if (_answers.TryGetValue(line, out string? output))
+			{
+				return Task.FromResult(new CommandResult(0, output, string.Empty));
+			}
+
+			bool changes = args[0] == "pr" || line.Contains("/merge", StringComparison.Ordinal);
+			return Task.FromResult(changes
+				? new CommandResult(0, "{}", string.Empty)
+				: new CommandResult(1, string.Empty, "unexpected call: " + line));
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			return RunAsync(args, cancellationToken);
+		}
 	}
 }
