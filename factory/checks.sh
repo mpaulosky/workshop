@@ -533,22 +533,29 @@ stop_group() {
 	kill -KILL -- "-$1" 2>/dev/null || true
 }
 
-# Runs a test project's `dotnet test` (the rest of the arguments) with run_folder as its TMPDIR, in its own process
-# group, which finish stops whole when the checks are interrupted. Only a slow-tier run has a time limit: a watchdog
-# stops its group once slow_limit seconds pass, TERM first and KILL 10 seconds later, so nothing it started keeps
-# running or holds the output open. It sets timed_out when the watchdog stopped the run, whatever the run's exit code.
+# Runs a test project's `dotnet test` (the arguments after the tier and the log) with run_folder as its TMPDIR, in its
+# own process group, which finish stops whole when the checks are interrupted. With a log, the run's output goes there:
+# never redirect run_tests itself, since what finish prints on an interrupt would go to the log too. Only a slow-tier
+# run has a time limit: a watchdog stops its group once slow_limit seconds pass, TERM first and KILL 10 seconds later,
+# so nothing it started keeps running or holds the output open. It sets timed_out when the watchdog stopped the run,
+# whatever the run's exit code.
 test_group=""
 limited_watchdog=""
 timed_out=false
 run_tests() {
-	local tier="$1" code=0 flag="$results/.timed-out"
-	shift
+	local tier="$1" log="$2" code=0 flag="$results/.timed-out"
+	shift 2
 	timed_out=false
 	rm -f "$flag"
 	# Job control gives the run its own process group, named by its pid. The terminal stops such a group when it reads
-	# from it, so the run's input is empty.
+	# from it, so the run's input is empty, and when it changes the terminal's settings or, after `stty tostop`, writes to
+	# it, so the run ignores that signal.
 	set -m
-	TMPDIR="$run_folder" "$@" </dev/null &
+	(
+		trap '' TTOU
+		[[ -z "$log" ]] || exec >"$log" 2>&1
+		TMPDIR="$run_folder" exec "$@"
+	) </dev/null &
 	test_group=$!
 	set +m
 	if [[ "$tier" == slow ]]; then
@@ -608,8 +615,8 @@ rerun_failed() {
 	mkdir -p "$rerun"
 	printf '\n%s failed; rerunning its failed tests once:\n%s\n' "$name" "$methods"
 	code=0
-	run_tests "$tier" dotnet test --project "$project" -c Release --no-build --results-directory "$rerun" \
-		--report-xunit-trx --report-xunit-trx-filename "$name.trx" "${filters[@]}" >"$rerun/$name.log" 2>&1 || code=$?
+	run_tests "$tier" "$rerun/$name.log" dotnet test --project "$project" -c Release --no-build \
+		--results-directory "$rerun" --report-xunit-trx --report-xunit-trx-filename "$name.trx" "${filters[@]}" || code=$?
 	if [[ "$timed_out" == true ]]; then
 		cat "$rerun/$name.log"
 		fail_timed_out "$name"
@@ -635,7 +642,7 @@ for line in "${runs[@]}"; do
 	step "dotnet test $name"
 	[[ -n "$run_folder" ]] || run_folder="$(mktemp -d "$temporary/workshop-run.XXXXXX")"
 	code=0
-	run_tests "$tier" dotnet test --project "$project" -c Release --no-build --results-directory "$results" \
+	run_tests "$tier" "" dotnet test --project "$project" -c Release --no-build --results-directory "$results" \
 		--coverage --coverage-output-format cobertura --coverage-output "$name.cobertura.xml" \
 		--report-xunit-trx --report-xunit-trx-filename "$name.trx" || code=$?
 	if [[ "$timed_out" == true ]]; then
