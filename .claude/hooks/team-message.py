@@ -17,13 +17,16 @@ time, reading each process's command line and parent from `/proc`. A process wit
 message is refused. A process without them whose program is named `claude`, or is a path ending in
 `claude/versions/<version>`, is the lead's Claude: the walk stops there and the message runs, whatever runs above it.
 
-Two things are left of the gap. Where the walk can't read a process's command line or parent, as on a machine with no
-`/proc`, or reaches the top of the tree, the rules above decide alone, so there a pane teammate whose input names no
-agent can still reach another job's teammate, stopped only by its own rule to take orders from the lead alone. And the
-two flags are undocumented, seen on Claude Code 2.1.355, so a release that renames them brings the gap back. Claude
-Code's team config names a `leadSessionId`, but it often isn't the lead's own session id, so it can't tell the two
-apart. Any session may also name an agent `job-<n>` and keep messaging it, so the hook keeps #194's rule as a habit,
-not as a boundary.
+Any other walk is undecided: one that can't read a process's command line or parent, that reads an empty command line,
+or that reaches the top of the tree, or a process it has already read, before it finds a Claude. Its message to a
+`job-<n>` is refused, with a reason that says the sender couldn't be identified, since a pane teammate whose input
+names no agent would otherwise pass for the lead. So team mode doesn't work on a machine without `/proc`, where no
+sender can be identified. A message to `team-lead` never asks the walk.
+
+One thing is left of the gap: the two flags are undocumented, seen on Claude Code 2.1.355, so a release that renames
+them brings the gap back. Claude Code's team config names a `leadSessionId`, but it often isn't the lead's own session
+id, so it can't tell the two apart. Any session may also name an agent `job-<n>` and keep messaging it, so the hook
+keeps #194's rule as a habit, not as a boundary.
 
 The tree's root and the process the walk starts at are fixed below, and nothing a caller sets can change them: a test
 loads this file as a module and sets them there. Anything else the hook doesn't expect refuses the message, and the
@@ -50,8 +53,14 @@ TEAMMATE_FLAGS = (b"--agent-name", b"--parent-session-id")
 CLAUDE = re.compile(rb"(?:.*/)?claude(?:/versions/[^/]+)?", re.DOTALL)
 
 
-def launched_by_teammate():
-    """Whether the Claude process that launched the hook is a teammate's. False wherever the walk can't tell."""
+# The walk's answers. Only the lead's lets a message reach a job.
+LEAD_CLAUDE = "lead"
+TEAMMATE_CLAUDE = "teammate"
+UNDECIDED = "undecided"
+
+
+def launching_claude():
+    """Whose Claude process launched the hook: the lead's, a teammate's, or undecided wherever the walk can't tell."""
     try:
         seen = set()
         pid = START
@@ -62,18 +71,18 @@ def launched_by_teammate():
             if arguments[-1] == b"":
                 arguments.pop()  # each argument ends with a NUL
             if not arguments:
-                return False
+                return UNDECIDED
             for flag in TEAMMATE_FLAGS:
                 if any(argument == flag or argument.startswith(flag + b"=") for argument in arguments):
-                    return True
+                    return TEAMMATE_CLAUDE
             if CLAUDE.fullmatch(arguments[0]):
-                return False
+                return LEAD_CLAUDE
             with open(os.path.join(ROOT, str(pid), "status"), "rb") as file:
                 parents = [line.split()[1] for line in file.read().splitlines() if line.startswith(b"PPid:")]
             pid = int(parents[0])
-    except Exception:  # a process that can't be read leaves the rules on the input: refusing here would refuse the lead
+    except Exception:  # a process that can't be read: its Claude could be a teammate's, so it never counts as a lead's
         pass
-    return False
+    return UNDECIDED  # also the top of the tree, or a process already read, with no Claude found
 
 
 def refusal(event):
@@ -90,10 +99,16 @@ def refusal(event):
         caller = event.get("agent_type") or event.get("agent_id")
         if caller:
             sender = json.dumps(str(caller))
-        elif launched_by_teammate():
-            sender = "a teammate"
         else:
-            return None
+            launcher = launching_claude()
+            if launcher == LEAD_CLAUDE:
+                return None
+            if launcher != TEAMMATE_CLAUDE:
+                return (
+                    f"SendMessage to {json.dumps(to)} refused: the sender couldn't be identified, and only the lead "
+                    "messages a job."
+                )
+            sender = "a teammate"
         return f"SendMessage to {json.dumps(to)} from {sender} refused: only the lead messages a job."
     return f"SendMessage to {json.dumps(to)} refused."
 
