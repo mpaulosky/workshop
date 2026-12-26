@@ -1457,6 +1457,70 @@ public sealed class GateTests : IDisposable
 		}
 	}
 
+	// git worktree prune drops the record of every worktree whose .git is gone, a job's among them, and with it what
+	// says the job's branch is checked out. The Gate prunes only its own leftovers, so it skips the prune while another
+	// worktree's folder is there without a .git, and the count stands either way.
+	[Theory]
+	[InlineData("its .git deleted before the count", true)]
+	[InlineData("its .git deleted while the checks run", true)]
+	[InlineData("its folder gone", false)]
+	public async Task BaselineAsync_AnotherWorktreesGitIsGone_KeepsItsRecordAndTheCount(string other, bool kept)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		string others = real.Job.Worktree;
+		string record = $"worktree {others}\n";
+		(await RealGit(real.Git, real.Root, "worktree", "list", "--porcelain")).Should().Contain(record);
+		if (other == "its .git deleted before the count")
+		{
+			File.Delete(Path.Combine(others, ".git"));
+		}
+		else if (other == "its folder gone")
+		{
+			Directory.Delete(others, recursive: true);
+		}
+
+		WorktreeGitTests.RecordingGit git = new(real.Git);
+		string? worktree = null;
+		ICommandRunner scripts = Substitute.For<ICommandRunner>();
+		scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				worktree = Path.GetDirectoryName(Path.GetDirectoryName(call.Arg<IReadOnlyList<string>>()[0]))!;
+				if (other == "its .git deleted while the checks run")
+				{
+					File.Delete(Path.Combine(others, ".git"));
+				}
+
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+		Gate sut = new(
+			git, _branches, _checks, [], [], real.Folders, new FixedTime(FixedTime.Noon), FixedOrigin.At(real.Main),
+			scripts: scripts, scratchFolder: _scratch.Path);
+
+		// Act
+		Outcome<TestBaseline> outcome = await sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new TestBaseline(real.Main, 10), outcome.Message);
+		worktree.Should().NotBeNull();
+		string listed = await RealGit(real.Git, real.Root, "worktree", "list", "--porcelain");
+		listed.Should().NotContain(worktree, "the Gate's own worktree is removed whatever the guard says");
+		Directory.Exists(worktree).Should().BeFalse();
+		git.Of("remove").Should().ContainSingle();
+		if (kept)
+		{
+			listed.Should().Contain(record, "its record is what says its branch is checked out");
+			git.Of("prune").Should().BeEmpty();
+		}
+		else
+		{
+			listed.Should().NotContain(record, "a worktree whose folder is gone has nothing left to keep");
+			git.Of("prune").Should().ContainSingle();
+		}
+	}
+
 	// The baseline adds its worktree outside the sandbox, in the checkout, whose git config sandboxed commands can
 	// write: a checkout runs filters and hooks, and fetches a blob the checkout lacks from a promisor remote.
 	[Theory]

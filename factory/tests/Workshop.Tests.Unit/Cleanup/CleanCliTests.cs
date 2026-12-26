@@ -1258,6 +1258,134 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		(await OriginBranches()).Should().Equal(atOrigin).And.Contain(["feature/1-done", "feature/2-other"]);
 	}
 
+	// git worktree prune drops the record of a worktree whose .git is gone, and with the record goes the only thing
+	// that says its branch is checked out: the next run would delete a merged branch whose worktree still holds work.
+	// So no prune runs while a worktree git lists has its folder on disk with no .git in it.
+	[Theory]
+	[InlineData("a trusted repository")]
+	[InlineData("no trusted repository")]
+	[InlineData("two worktrees, where only the later one lost its .git")]
+	[InlineData("a linked worktree outside .worktrees/")]
+	[InlineData("a .git deleted after the run's first listing")]
+	[InlineData("a listing before the prune that fails")]
+	[InlineData("a folder name with a line break")]
+	[InlineData("a dry run with a trusted repository")]
+	[InlineData("a dry run with no trusted repository")]
+	public async Task RunAsync_KeptWorktreeWhoseGitIsGone_KeepsItsRecordAndBranchOnEveryRun(string row)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		const string Kept = "feature/60-kept";
+		bool lineBreak = row == "a folder name with a line break";
+		Assert.SkipWhen(lineBreak && OperatingSystem.IsWindows(), "Windows holds no name with a line break.");
+		bool trusted = !lineBreak && !row.EndsWith("no trusted repository", StringComparison.Ordinal);
+		bool outside = row == "a linked worktree outside .worktrees/";
+		bool later = row == "a .git deleted after the run's first listing";
+		bool fails = row == "a listing before the prune that fails";
+		string[] args = row.StartsWith("a dry run", StringComparison.Ordinal) ? ["--dry-run"] : [];
+		if (row.StartsWith("two worktrees", StringComparison.Ordinal))
+		{
+			// Listed before the other one, and whole.
+			await Branch("feature/59-whole", worktree: "59");
+		}
+
+		string worktree = outside
+			? Path.Combine(_folder.Path, "elsewhere")
+			: Path.Combine(_clone, ".worktrees", lineBreak ? "60\nodd" : "60");
+		string head = await Branch(Kept);
+		await Git("worktree", "add", worktree, Kept);
+		Pull(Kept, new BranchPull(60, Open: false, Merged: true, head));
+		string unsaved = Path.Combine(worktree, "unsaved.txt");
+		await File.WriteAllTextAsync(unsaved, "work\n", TestContext.Current.CancellationToken);
+		if (later)
+		{
+			// GitHub is asked after the run listed the worktrees and before anything is removed.
+			WhenAskedFor(Kept, () =>
+			{
+				File.Delete(Path.Combine(worktree, ".git"));
+				return Task.CompletedTask;
+			});
+		}
+		else
+		{
+			File.Delete(Path.Combine(worktree, ".git"));
+		}
+
+		// Each run lists the worktrees when it starts and once more before the prune: the second listing is the one that
+		// fails.
+		int listings = 0;
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Answer = call => fails && call.Contains("list") && ++listings % 2 == 0
+				? new CommandResult(128, string.Empty, "fatal: the worktrees can't be listed\n")
+				: null,
+		};
+		string? repository = trusted ? GitBranchPushTests.Repository : null;
+		string line = outside ? $"KEPT local {Kept}: checked out at {worktree}, outside .worktrees/"
+			: trusted ? $"KEPT local {Kept}: its worktree has uncommitted changes"
+			: $"KEPT local {Kept}: no trusted repository can say whether it merged";
+
+		// Act
+		int first = await new CleanCli(
+				_clone, git, _pulls, _output, _error, repository, [GitBranchPushTests.Repository], _scratch.Path)
+			.RunAsync(args, TestContext.Current.CancellationToken);
+		int printed = _output.ToString().Length;
+		int second = await new CleanCli(
+				_clone, git, _pulls, _output, _error, repository, [GitBranchPushTests.Repository], _scratch.Path)
+			.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		first.Should().Be(0, _error.ToString());
+		second.Should().Be(0, _error.ToString());
+		(await Branches()).Should().Contain(Kept);
+		(await Git("worktree", "list", "--porcelain", "-z")).Split('\0').Should().Contain($"worktree {worktree}");
+		(await File.ReadAllTextAsync(unsaved, TestContext.Current.CancellationToken)).Should().Be("work\n");
+		git.Of("prune").Should().BeEmpty("a prune would drop the record that says the branch is checked out");
+		foreach (string run in (string[])[_output.ToString()[..printed], _output.ToString()[printed..]])
+		{
+			Lines(run).Where(printedLine => printedLine.Contains($" local {Kept}", StringComparison.Ordinal))
+				.Should().Equal(line);
+		}
+
+		if (fails)
+		{
+			listings.Should().Be(4, "each run lists the worktrees afresh right before the prune");
+		}
+	}
+
+	// The guard is only for a folder that is there without its .git: a worktree whose folder is gone has nothing left
+	// to keep, and its record is still dropped at the end of a run.
+	[Theory]
+	[InlineData("beside a whole worktree, with a trusted repository")]
+	[InlineData("beside a whole worktree, with no trusted repository")]
+	[InlineData("beside a whole worktree, in a bare repository")]
+	public async Task RunAsync_WorktreeWhoseFolderIsGone_PrunesItsRecord(string row)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		bool bare = row.EndsWith("in a bare repository", StringComparison.Ordinal);
+		string root = bare ? _origin : _clone;
+		string whole = Path.Combine(_folder.Path, "whole");
+		string gone = Path.Combine(_folder.Path, "gone");
+		await GitIn(root, "worktree", "add", whole, "-b", "feature/61-whole", "main");
+		await GitIn(root, "worktree", "add", gone, "-b", "feature/62-gone", "main");
+		Directory.Delete(gone, recursive: true);
+		WorktreeGitTests.RecordingGit git = new(_git);
+		CleanCli sut = new(
+			root, git, _pulls, _output, _error,
+			row.EndsWith("with a trusted repository", StringComparison.Ordinal) ? GitBranchPushTests.Repository : null,
+			[GitBranchPushTests.Repository], _scratch.Path);
+
+		// Act
+		int exitCode = await sut.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		string[] listed = (await GitIn(root, "worktree", "list", "--porcelain", "-z")).Split('\0');
+		listed.Should().Contain($"worktree {whole}").And.NotContain($"worktree {gone}");
+		git.Of("prune").Should().ContainSingle();
+	}
+
 	[Theory]
 	[InlineData("a run that cleans")]
 	[InlineData("a git init that fails")]
