@@ -213,7 +213,7 @@ public sealed class WorkshopSkillTests
 		skill.Should()
 			.Contain("The waits call no script: step 7.4's call only `gh`, and the idle wait only `sleep`.")
 			.And.NotContain("only ever call `gh`, never a script");
-		blogWait.Should().Contain("gh pr list --state merged").And.NotContain("dotnet");
+		blogWait.Should().Contain("gh pr list --repo <repository> --state merged").And.NotContain("dotnet");
 	}
 
 	// routing.builder puts a job's builder on a model by risk; with none, the builder keeps its agent file's model.
@@ -1420,14 +1420,16 @@ public sealed class WorkshopSkillTests
 			+ "when the merge brought nothing in, or have `<before>` as its first parent and `<main>` as its second, and "
 			+ "in both cases its tree must be the one git computes from merging `<main>` into `<before>`.";
 		const string oldHead =
-			"Then read the pull request's head, `gh pr view <pr> --json headRefOid --jq .headRefOid`, and keep it in your "
+			"Then read the pull request's head, `gh pr view <pr> --repo <repository> --json headRefOid --jq .headRefOid`, "
+				+ "and keep it in your "
 			+ "conversation as the head from before the push.";
 		const string mergeGate = "2. `gate.cs <n> --merge --push --head <head>`";
 		const string beforeJobMerge =
 			"Right before `job.cs merge <n> --head <head>`, the worktree's head must still be the head step 7.4.1 left, "
 			+ "and so must `gate.json`'s `head`.";
 		const string onGitHub =
-			"So must the pull request's head on GitHub, `gh pr view <pr> --json headRefOid --jq .headRefOid`, since a "
+			"So must the pull request's head on GitHub, `gh pr view <pr> --repo <repository> --json headRefOid --jq "
+				+ ".headRefOid`, since a "
 			+ "commit can reach the branch there without the worktree.";
 		const string goesOn = "- The head step 7.4.1 left: go on to `job.cs merge <n> --head <head>` at once";
 		const string oldHeadWaits =
@@ -1499,7 +1501,8 @@ public sealed class WorkshopSkillTests
 				+ "slow tier (AppHost and E2E tests).")
 			.And.Contain("3. `job.cs merge <n> --head <head>`. `<head>` is again the head step 7.4.1 left.");
 		manual.Should().Contain(
-			"- a failed check: rerun it once (`gh run rerun <run> --failed`), then `job.cs merge <n> --head <head>` "
+			"- a failed check: rerun it once (`gh run rerun <run> --repo <repository> --failed`), then `job.cs merge <n> "
+				+ "--head <head>` "
 			+ "again, with the head step 7.4.1 left; a second failure parks the job;");
 		Regex.Matches(skill, @"gate\.cs <n> --merge --push(?! --head <head>)").Should()
 			.BeEmpty("the merge gate is never run without the head");
@@ -1795,7 +1798,7 @@ public sealed class WorkshopSkillTests
 		const string readMain = "- Read `<main>`, `git rev-parse origin/main`, now:";
 		const string ask =
 			"- Ask GitHub whether its own `main` contains it: "
-			+ "`gh api 'repos/{owner}/{repo}/compare/main...<main>' --jq .ahead_by`, the number of commits `<main>` has "
+			+ "`gh api 'repos/<repository>/compare/main...<main>' --jq .ahead_by`, the number of commits `<main>` has "
 			+ "that GitHub's `main` lacks.";
 		const string why =
 			"The local `origin/main` isn't enough: a process a job left running can move it and put it back before the "
@@ -3063,9 +3066,8 @@ public sealed class WorkshopSkillTests
 			+ "checkout still lacks after the fetch is never replaced by a local one.";
 		const string make = "- Make the trusted diff below in its review form, with `<old>` that same `<main>`";
 		const string groundRule =
-			"- `gh api` fills `{owner}/{repo}` from the repository. Use it, not another repository. The one exception is "
-			+ "step 6.1's read of `<main>`, which names the trusted `<repository>` itself: `gh` fills the placeholder "
-			+ "from the checkout's git remotes, which a job's commands can write.";
+			"- **The repository in a `gh` call.** Every `gh` call this skill makes names its repository, `<repository>`: "
+			+ "the `repository` the main checkout's `factory/config.json` names, read and trusted by step 6.1's rule.";
 
 		// Act
 		string step = SaveTheDiffStep(skill);
@@ -3417,7 +3419,8 @@ public sealed class WorkshopSkillTests
 	[InlineData(
 		"the orchestrator may make these fixes itself",
 		"Before committing a fix",
-		"- a failed check: rerun it once (`gh run rerun <run> --failed`), then `job.cs merge <n> --head <head>` again",
+		"- a failed check: rerun it once (`gh run rerun <run> --repo <repository> --failed`), then `job.cs merge <n> "
+			+ "--head <head>` again",
 		"That rerun of the merge after a failed check is a merge like any other: make step 7.4's review diff check "
 			+ "once the checks have run again and right before `job.cs merge <n> --head <head>`.")]
 	public void Body_Merge_EveryMergeCommand_ComparesTheReviewDiffsSha256First(
@@ -4226,7 +4229,7 @@ public sealed class WorkshopSkillTests
 		// Assert
 		spawn.Should().Contain(
 			"never reuse the text or an answer an earlier step read. Read every page of the comments here, with "
-			+ "`gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so a later comment that "
+			+ "`gh api --paginate 'repos/<repository>/issues/<n>/comments?per_page=100'`, so a later comment that "
 			+ "narrows or withdraws what the issue asks for reaches the approver too.");
 	}
 
@@ -4329,10 +4332,10 @@ public sealed class WorkshopSkillTests
 		// Assert
 		step.Should().StartWith(
 			"2. A job at NeedsInfo: read every page of its issue's comments, with `gh api --paginate "
-			+ "'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so an author's answer on a later page counts "
+			+ "'repos/<repository>/issues/<n>/comments?per_page=100'`, so an author's answer on a later page counts "
 			+ "too.");
 		step.Should().NotContain(
-			"`gh api repos/{owner}/{repo}/issues/<n>/comments`", "that command reads only the first page");
+			"`gh api repos/<repository>/issues/<n>/comments`", "that command reads only the first page");
 	}
 
 	// The pages that came back can lack the newest comment, so a page that can't be read stops the run before the
@@ -4373,7 +4376,8 @@ public sealed class WorkshopSkillTests
 			"and never move the job by the comments on the pages that came back. Then leave out the comments the "
 			+ "Workshop posted itself, and only those, by the rule step 7.1 has for them: each one `job.cs` posted for "
 			+ "a start or a move, the one on the move into NeedsInfo included, and each one the run posted with the first "
-			+ "line the ground rule on posting a body gives, intake's questions included. None of them is ever the author's answer, however new it is and whoever's "
+			+ "line the ground rule on posting a body gives, intake's questions included. None of them is ever the author's "
+			+ "answer, however new it is and whoever's "
 			+ "login it has: look for the answer only among the comments left. When a trusted one is newer than the "
 			+ "job's move into NeedsInfo");
 	}
@@ -4391,8 +4395,8 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		step.Should().Contain(
-			"1. Read the issue, with `gh api repos/{owner}/{repo}/issues/<n>`, and every page of its comments, with "
-			+ "`gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so a later comment that "
+			"1. Read the issue, with `gh api repos/<repository>/issues/<n>`, and every page of its comments, with "
+			+ "`gh api --paginate 'repos/<repository>/issues/<n>/comments?per_page=100'`, so a later comment that "
 			+ "narrows or withdraws the request reaches intake and the spec-writer too.");
 		step.Should().NotContain("`.../issues/<n>/comments`", "that command reads only the first page");
 	}
@@ -4579,7 +4583,8 @@ public sealed class WorkshopSkillTests
 		const string kept =
 			"When both hold, that commit, your own, is now the kept head and the head step 7.4.1 left.";
 		const string readsThePullRequestAgain =
-			"Then, before step 7.4.2 runs again, read the pull request's head again (`gh pr view <pr> --json headRefOid "
+			"Then, before step 7.4.2 runs again, read the pull request's head again (`gh pr view <pr> --repo <repository> "
+				+ "--json headRefOid "
 			+ "--jq .headRefOid`) and keep it as the head from before the push, in place of the one step 7.4.1 read: an "
 			+ "earlier step 7.4.2 may have pushed since, and GitHub can still show that head just after the new push.";
 		const string runsAgain = "Run step 7.4.2 again and pass the kept head as `<head>`.";
@@ -5381,7 +5386,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		section.Should().Contain("titled exactly `Follow-ups` and labelled `on-hold`")
-			.And.Contain("gh issue list --state open --label on-hold")
+			.And.Contain("gh issue list --repo <repository> --state open --label on-hold")
 			.And.Contain("one comment")
 			.And.Contain("`From #<n>:`")
 			.And.Contain("- [ ]")
@@ -6446,7 +6451,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain(otherJob)
 			.And.Contain(
 				"Only there, with no head written in the question, the commit to keep is the pull request's head "
-				+ "(`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read "
+				+ "(`gh pr view <pr> --repo <repository> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s "
+				+ "`head`, read "
 				+ "as you read their message: no script of that job runs to change them.")
 			.And.Contain(
 				"There too, record it only when the head that bullet reads is still the commit you kept; when it "
@@ -7297,7 +7303,7 @@ public sealed class WorkshopSkillTests
 			.Contain("Right before each spawn of the approver, write the open follow-ups for it")
 			.And.Contain(
 				"read every page of its comments, with `gh api --paginate "
-				+ "'repos/{owner}/{repo}/issues/<k>/comments?per_page=100'`")
+				+ "'repos/<repository>/issues/<k>/comments?per_page=100'`")
 			.And.Contain(
 				"Keep only the comments by accounts with `admin` or `write` permission, asking for each login afresh")
 			.And.Contain(
@@ -7309,7 +7315,7 @@ public sealed class WorkshopSkillTests
 		skill.Should().Contain(
 			"Find the standing issue as step 1 of [File a follow-up](#file-a-follow-up) does, without creating one, and "
 			+ "read every page of its comments, with `gh api --paginate "
-			+ "'repos/{owner}/{repo}/issues/<k>/comments?per_page=100'`.");
+			+ "'repos/<repository>/issues/<k>/comments?per_page=100'`.");
 		skill.Should().Contain(
 			"Keep only the comments by accounts with `admin` or `write` permission, asking for each login afresh, as the "
 			+ "ground rule on trusted people says, and write their open `- [ ]` items to "
@@ -7454,7 +7460,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain("`gate.cs --release` leaves `held` in `gate.json`, so `held` alone doesn't tell")
 			.And.Contain("the change is pushed once `gate.cs` printed `PUSHED` for that head in this conversation")
 			.And.Contain(
-				"only when the job's pull request shows that head (`gh pr view <pr> --json headRefOid --jq .headRefOid`)")
+				"only when the job's pull request shows that head (`gh pr view <pr> --repo <repository> --json headRefOid --jq "
+					+ ".headRefOid`)")
 			.And.Contain(
 				"With no pull request, another head, or a head `gh` can't give, the job counts as unpushed, and a Gate "
 				+ "that later holds a new head makes it held and unpushed again.")
@@ -7484,7 +7491,8 @@ public sealed class WorkshopSkillTests
 		skill.Should().Contain(
 			"`gate.cs --release` leaves `held` in `gate.json`, so `held` alone doesn't tell: the change is pushed once "
 			+ "`gate.cs` printed `PUSHED` for that head in this conversation and, when the conversation doesn't hold that "
-			+ "line, only when the job's pull request shows that head (`gh pr view <pr> --json headRefOid --jq "
+			+ "line, only when the job's pull request shows that head (`gh pr view <pr> --repo <repository> --json "
+			+ "headRefOid --jq "
 			+ ".headRefOid`).");
 		skill.Should().Contain(
 			"Keep the waiting ones in your conversation and in the record below, show them in the person's question with "
@@ -8385,7 +8393,8 @@ public sealed class WorkshopSkillTests
 			given[..9].Should().Equal(
 				["run", "--no-launch-profile", "factory/bin/job.cs", "--", "pr", "7", "--title", title, "--body-file"]);
 			given[9].Should().MatchRegex(
-				"^" + Regex.Escape(cache) + @"/workshop-pr-body\.[A-Za-z0-9]{6}/body\.md$", "the file is in a new folder in ~/.cache");
+				"^" + Regex.Escape(cache) + @"/workshop-pr-body\.[A-Za-z0-9]{6}/body\.md$", "the file is in a new folder in "
+					+ "~/.cache");
 			bytes.Should().Be(body + "\n", "job.cs reads the exact text");
 			left.Should().Equal(
 				["args.txt", "bin", "bin/dotnet", "body.bin", "elsewhere", "home", "home/.cache", "main", "main/factory",
@@ -8808,6 +8817,59 @@ public sealed class WorkshopSkillTests
 		echo "MAIN=$(cat "$SCRATCH/work.main")"
 		echo "BEFORE=$(cat "$SCRATCH/work.before")"
 		""";
+
+	// `gh` takes its repository from the checkout's git remotes, which a job's commands can write, so every call the
+	// skill makes names the trusted repository itself.
+	[Fact]
+	public void Body_EveryGhCall_NamesTheTrustedRepository()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string viewByAddress = "gh pr view <url> --json headRefName,isCrossRepository,state";
+
+		// Act
+		string rule = SkillText.Between(skill, "- **The repository in a `gh` call.**", "## Save an agent's answer");
+		// A call ends at the backtick that closes it in prose, or at a pipe or a closing bracket in a script.
+		string[] commands =
+			[.. Regex.Matches(skill, @"\bgh (pr|issue|run) [a-z]+ [^`|)]*").Select(call => call.Value.Trim())];
+		string[] apiCalls =
+		[
+			.. Regex.Matches(skill, @"\bgh api [^`|)]*").Select(call => call.Value)
+				.Where(call => call.Contains("repos/", StringComparison.Ordinal)),
+		];
+
+		// Assert
+		rule.Should().Contain(
+				"Every `gh` call this skill makes names its repository, `<repository>`: the `repository` the main "
+				+ "checkout's `factory/config.json` names, read and trusted by step 6.1's rule.")
+			.And.Contain(
+				"A `gh api` call writes it into the path, `repos/<repository>/…`, and a `gh pr`, `gh issue` or `gh run` "
+				+ "call carries `--repo <repository>`.")
+			.And.Contain(
+				"Never leave the repository to `gh`: it would take it from the checkout's git remotes, which a job's "
+				+ "commands can write.")
+			.And.Contain(
+				"With no `repository`, or one that rule doesn't trust, GitHub isn't asked: stop and tell the person.")
+			.And.Contain(
+				"Two calls name theirs another way: a retro issue filed in the repository `source` names (`/workshop "
+				+ "retro`, step 6), and `gh pr view <url>`, whose address names it.")
+			.And.NotContain("fills");
+		skill.Should().NotContain("{owner}").And.NotContain("{repo}");
+		commands.Select(call => string.Join(' ', call.Split(' ').Take(3))).Distinct().Should().BeEquivalentTo(
+		[
+			"gh pr view", "gh pr ready", "gh pr checks", "gh pr list", "gh issue list", "gh run list", "gh run rerun",
+		]);
+		commands.Where(call => call == viewByAddress).Should().ContainSingle("the retro reads a pull request by its address");
+		commands.Where(call => call != viewByAddress && call != "gh pr view <url>").Should().OnlyContain(
+			call => call.Contains(" --repo <repository>", StringComparison.Ordinal));
+		apiCalls.Should().Contain(
+				"gh api 'repos/<repository>/git/ref/heads/main' --jq .object.sha 2>/dev/null", "the merge wait's call counts")
+			.And.OnlyContain(call => call.Contains("repos/<repository>/", StringComparison.Ordinal));
+		Regex.Matches(skill, @"repos/(?!<repository>/|<owner>/<name>/)").Should().BeEmpty(
+			"no call names an actual repository, or any but the trusted one and the one a retro's `source` names");
+		Regex.Matches(skill, @"--repo (?!<repository>)").Should().BeEmpty();
+		Regex.Matches(skill, @"github\.com/(?!<repository>\.git)").Should().BeEmpty();
+	}
 
 	private static string ReadSkill()
 	{
@@ -9404,8 +9466,8 @@ public sealed class WorkshopSkillTests
 		answer=$(sed -n "$((look > 0 ? look : 1))p" "$SCRATCH/looks")
 		[[ -n "$answer" ]] || answer=$(tail -n 1 "$SCRATCH/looks")
 		case "$*" in
-		"api repos/{owner}/{repo}/git/ref/heads/main --jq "*) kind="main ${answer%%+*}" ;;
-		"pr checks 214 --json bucket --jq "*) kind="checks ${answer#*+}" ;;
+		"api repos/acme/widgets/git/ref/heads/main --jq "*) kind="main ${answer%%+*}" ;;
+		"pr checks 214 --repo acme/widgets --json bucket --jq "*) kind="checks ${answer#*+}" ;;
 		*) refuse "unknown: $*" ;;
 		esac
 		filter="${*: -1}"
@@ -9456,7 +9518,8 @@ public sealed class WorkshopSkillTests
 			setupExit.Should().Be(0, $"the stand-ins should be set up:\n{setup}{setupError}");
 			string filled = script
 				.Replace("<main>", WaitedMain, StringComparison.Ordinal)
-				.Replace("<pr>", "214", StringComparison.Ordinal);
+				.Replace("<pr>", "214", StringComparison.Ordinal)
+				.Replace("<repository>", "acme/widgets", StringComparison.Ordinal);
 
 			(int exitCode, string output, string error) = await RunBashAsync(
 				filled, Path.Combine(scratch, "work"), scratch, looks, Path.Combine(scratch, "bin"));
