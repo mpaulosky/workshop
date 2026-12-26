@@ -1800,7 +1800,26 @@ case "\${CHECKS_STEP:-}" in
 fail) exit 1 ;;
 wait) touch "$stop_work/waiting" && exec sleep 60 ;;
 link) ln -sfn "$stop_work/outside-folder" "$judged/TestResults/checks-files" ;;
+links)
+	for name in .checks-files checks-files checks-ignored checks-passed; do
+		ln -sfn "$stop_work/linked/\$name" "$judged/TestResults/\$name"
+	done
+	;;
+folders)
+	for name in checks-files checks-ignored checks-passed; do
+		rm -f "$judged/TestResults/\$name" && mkdir -p "$judged/TestResults/\$name/inside"
+	done
+	;;
+swap) mv "$judged/TestResults" "$stop_work/swapped-out" && ln -s "$stop_work/linked" "$judged/TestResults" ;;
 esac
+FAKE
+# With CHECKS_SWAP set, TestResults/ becomes a link right after the run made it.
+cat >"$stop_work/tools/mkdir" <<FAKE
+#!/bin/sh
+"$(command -v mkdir)" "\$@" || exit
+if [ -n "\${CHECKS_SWAP:-}" ]; then
+	mv "$judged/TestResults" "$stop_work/swapped-out" && ln -s "$stop_work/linked" "$judged/TestResults"
+fi
 FAKE
 chmod +x "$stop_work/tools/"*
 checks_on_judged() {
@@ -2017,7 +2036,8 @@ sent_for_every_check
 judged_files=(.git README.md bin lint.sh sub/a sub/ab sub/kept.cs sub/deep/x.cs "$odd" .claude/settings.json
 	.claude/x.md docs/guide.md docs/deep/a.md docs/data.json mydocs/a.md skills/notes.md link-to-file link-to-folder
 	link-to-nothing)
-equals "$(keeps) (the whole list)" "$(paths lib.cs "${judged_files[@]}")" "$(passed_paths)"
+all_judged=(lib.cs "${judged_files[@]}")
+equals "$(keeps) (the whole list)" "$(paths "${all_judged[@]}")" "$(passed_paths)"
 row="a code file deleted, then a failing run"
 begin_row
 cp "$passed_list" "$stop_work/last-list" || fail "$(keeps) (the full pass writes a list)"
@@ -2079,7 +2099,7 @@ ask
 equals "$(keeps)" " exit=0" "$answer"
 check "$(keeps) (writes nothing through the link)" cmp -s "$stop_work/outside-copy" "$stop_work/outside-list"
 equals "$(keeps) (writes a plain file)" "regular file" "$(stat -c %F "$passed_list" 2>&1)"
-equals "$(keeps) (lists only the files there)" "$(paths lib.cs "${judged_files[@]}")" "$(passed_paths)"
+equals "$(keeps) (lists only the files there)" "$(paths "${all_judged[@]}")" "$(passed_paths)"
 row="a pipe where the list goes, then a documents' pass"
 begin_row
 rm -f "$passed_list" && mkfifo "$passed_list"
@@ -2094,6 +2114,51 @@ mkdir -p "$stop_work/outside-folder"
 CHECKS_STEP="link" passes_on_judged --docs
 equals "$(keeps) (nothing goes through it)" "" "$(ls -A "$stop_work/outside-folder")"
 equals "$(keeps) (a plain file)" "regular file" "$(stat -c %F "$passed_list" 2>&1)"
+# Links made during the run, to files: each is replaced, and none is read or written through. The fixed name
+# .checks-files is one a script could keep its new list under.
+row="links to files made where the run writes, during the run"
+begin_row
+linked_results() {
+	rm -rf "$stop_work/linked" "$stop_work/swapped-out" && mkdir "$stop_work/linked"
+	for name in .checks-files checks-files checks-ignored checks-passed victim; do
+		printf 'gone.cs\0' >"$stop_work/linked/$name"
+	done
+	find "$stop_work/linked" -exec touch -d @1000000000 {} +
+}
+plain_file() { [[ -f "$1" && ! -L "$1" ]]; }
+# Each file there, with its time, its size and its text.
+linked_there() { (cd "$stop_work/linked" && find . -type f -printf '%P %T@ %s ' -exec sh -c 'tr "\0" "\n" <"$1"' - {} \; | sort); }
+linked_results
+before="$(linked_there)"
+CHECKS_STEP="links" passes_on_judged --docs
+equals "$(keeps) (the linked files are untouched)" "$before" "$(linked_there)"
+for name in checks-files checks-ignored checks-passed; do
+	check "$(keeps) ($name is a plain file)" plain_file "$judged/TestResults/$name"
+done
+equals "$(keeps) (lists only the files there)" "$(paths "${all_judged[@]}")" "$(passed_paths)"
+row="folders made where the run writes, during the run"
+begin_row
+CHECKS_STEP="folders" passes_on_judged
+for name in checks-files checks-ignored checks-passed; do
+	check "$(keeps) ($name is a plain file)" plain_file "$judged/TestResults/$name"
+done
+equals "$(keeps) (lists the files there)" "$(paths "${all_judged[@]}")" "$(passed_paths)"
+# A link put in TestResults/'s place while the run goes on: the run stops, and what the link leads to keeps its files.
+row="a link put in TestResults/'s place as the run starts"
+begin_row
+linked_results
+before="$(linked_there)"
+CHECKS_SWAP=yes checks_on_judged --docs && fail "$(keeps) (the run fails)"
+equals "$(keeps) (the linked folder is untouched)" "$before" "$(linked_there)"
+contains "$(keeps) (says why)" "TestResults isn't the folder this run made" "$(cat "$stop_work/checks.log")"
+row="a link put in TestResults/'s place during the run"
+begin_row
+linked_results
+before="$(linked_there)"
+CHECKS_STEP="swap" checks_on_judged --docs && fail "$(keeps) (the run fails)"
+# The steps' own log and the summary aren't lists.
+rm -f "$stop_work/linked/steps.tsv" "$stop_work/linked/summary.md"
+equals "$(keeps) (the linked folder's files are untouched)" "$before" "$(linked_there)"
 # TestResults/ itself may be a link: it goes, and what it leads to stays as it was.
 row="a link where TestResults/ goes"
 begin_row
