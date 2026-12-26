@@ -915,7 +915,8 @@ public sealed class WorkshopSkillTests
 	}
 
 	// A body may quote text others wrote, and the shell expands a `$(...)` or a backtick in an inline argument before
-	// `gh` sees it, and agents can write a body's file, so every body reaches `gh` from the conversation, in single quotes.
+	// `gh` sees it, and agents can write a body's file, so every body reaches `gh` from the conversation, in single
+	// quotes.
 	[Fact]
 	public void Body_Retro_HandsEachBodyToGhFromTheConversationNeverFromAFile()
 	{
@@ -4298,7 +4299,8 @@ public sealed class WorkshopSkillTests
 			"A comment a step asks for without giving its first line, such as the escalation's reason (step 7.3), the "
 				+ "held job's summary (step 6.8) and step 2.5's questions, starts with a line that is exactly `Workshop: a "
 				+ "comment from the run.`, so step 7.1 can tell it from a person's comment.");
-		bullet.Should().Contain("post the questions on the issue by the ground rule on posting a body, with its first line");
+		bullet.Should().Contain(
+			"post the questions on the issue by the ground rule on posting a body, with its first line");
 	}
 
 	// Part of the comments can lack the one that narrows or withdraws what the issue asks for, so a read that fails
@@ -8125,7 +8127,8 @@ public sealed class WorkshopSkillTests
 
 		// Act
 		string rule = SkillText.Between(skill, "**No person's review.**", "The line counts only in its place");
-		string review = SkillText.Between(skill, "8. When `gate.json` has `held`", "9. Otherwise `job.cs move <n> approve`.");
+		string review = SkillText.Between(
+			skill, "8. When `gate.json` has `held`", "9. Otherwise `job.cs move <n> approve`.");
 		string approve = SkillText.Between(skill, "### 7. Approve and merge (stage Approve)", "2. `changes`:");
 		string holds = SkillText.Between(skill, "### A go-ahead that holds", "- A clean merge of `main`");
 
@@ -8366,7 +8369,9 @@ public sealed class WorkshopSkillTests
 			(int exit, string output, string error) = await RunBashAsync(
 				"export TMPDIR=\"$SCRATCH/tmp\"\n" + before + script, checkout, scratch, row, standIns);
 			string args = Path.Combine(scratch, "args.txt");
-			string[] given = File.Exists(args) ? await File.ReadAllLinesAsync(args, TestContext.Current.CancellationToken) : [];
+			string[] given = File.Exists(args)
+				? await File.ReadAllLinesAsync(args, TestContext.Current.CancellationToken)
+				: [];
 			string? bytes = File.Exists(Path.Combine(scratch, "body.bin"))
 				? await File.ReadAllTextAsync(Path.Combine(scratch, "body.bin"), TestContext.Current.CancellationToken)
 				: null;
@@ -8422,7 +8427,9 @@ public sealed class WorkshopSkillTests
 	// command's work, keeps its exit code and prints a line on stdout.
 	private const string EveryPersonsFunction = """
 		for name in cd echo git mkdir tr rm mv cp mktemp sha256sum wc pwd; do
-			eval "$name() { builtin echo \"$name printed\"; if [[ \$(builtin type -t -a $name) == *builtin* ]]; then builtin $name \"\$@\"; else command $name \"\$@\"; fi; }"
+			eval "$name() { builtin echo \"$name printed\"; \
+				if [[ \$(builtin type -t -a $name) == *builtin* ]]; then builtin $name \"\$@\"; \
+				else command $name \"\$@\"; fi; }"
 		done
 
 		""";
@@ -8437,7 +8444,8 @@ public sealed class WorkshopSkillTests
 	}
 
 	// A plain `git merge` in a Job's worktree runs what its git config and attributes name, which the Job's commands can
-	// write. Each planted row shows that it does, and that the merge script of step 5.1 makes the same merge and runs none.
+	// write. Each planted row shows that it does, and that the merge script of step 5.1 makes the same merge and runs
+	// none.
 	[Theory]
 	[InlineData("changes", false, "")]
 	[InlineData("nothing", false, "")]
@@ -8544,7 +8552,8 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string gate = SkillText.Between(skill, "1. Bring in `main`, which another job's merge may have moved", "2. `gate.cs <n> --push`.");
+		string gate = SkillText.Between(
+			skill, "1. Bring in `main`, which another job's merge may have moved", "2. `gate.cs <n> --push`.");
 		string merge = SkillText.Between(
 			skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push --head <head>`");
 
@@ -8735,7 +8744,8 @@ public sealed class WorkshopSkillTests
 			chmod +x "$SCRATCH/$1.sh"
 		}
 		signer() { # a stand-in for gpg that signs anything, so that main's commit is a signed one
-			printf '#!/bin/bash\necho "[GNUPG:] SIG_CREATED " >&2\necho "-----BEGIN PGP SIGNATURE-----"\n' > "$SCRATCH/signer.sh"
+			printf '#!/bin/bash\necho "[GNUPG:] SIG_CREATED " >&2\n' > "$SCRATCH/signer.sh"
+			printf 'echo "-----BEGIN PGP SIGNATURE-----"\n' >> "$SCRATCH/signer.sh"
 			printf 'echo; echo made-up; echo "-----END PGP SIGNATURE-----"\n' >> "$SCRATCH/signer.sh"
 			chmod +x "$SCRATCH/signer.sh"
 		}
@@ -8859,7 +8869,8 @@ public sealed class WorkshopSkillTests
 		[
 			"gh pr view", "gh pr ready", "gh pr checks", "gh pr list", "gh issue list", "gh run list", "gh run rerun",
 		]);
-		commands.Where(call => call == viewByAddress).Should().ContainSingle("the retro reads a pull request by its address");
+		commands.Where(call => call == viewByAddress).Should().ContainSingle(
+			"the retro reads a pull request by its address");
 		commands.Where(call => call != viewByAddress && call != "gh pr view <url>").Should().OnlyContain(
 			call => call.Contains(" --repo <repository>", StringComparison.Ordinal));
 		apiCalls.Should().Contain(
@@ -8979,7 +8990,8 @@ public sealed class WorkshopSkillTests
 		"- **A go-ahead taken back, changes or a drop**",
 		"On a held job only the commit written in the question counts, as the held go-ahead rule says.",
 		"or, on a held job")]
-	public void Body_HeldJobsGoAhead_EachPlaceUsesTheOneRule(string start, string end, string usesRule, string otherSource)
+	public void Body_HeldJobsGoAhead_EachPlaceUsesTheOneRule(
+		string start, string end, string usesRule, string otherSource)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(start);
@@ -9011,7 +9023,8 @@ public sealed class WorkshopSkillTests
 				+ "exec bash --noprofile --norc -c \"$(command cat <<'PERSONS_SHELL_END'\n"
 				+ script + "\nPERSONS_SHELL_END\n)\"\n",
 			"aliases" => EveryPersonsFunction.Replace("eval \"$name()", "eval \"person_$name()", StringComparison.Ordinal)
-				.Replace("\ndone\n", "\n\talias \"$name=person_$name\"\ndone\nshopt -s expand_aliases\n", StringComparison.Ordinal)
+				.Replace(
+					"\ndone\n", "\n\talias \"$name=person_$name\"\ndone\nshopt -s expand_aliases\n", StringComparison.Ordinal)
 				+ script,
 			_ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "No such shell."),
 		};
