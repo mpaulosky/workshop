@@ -550,10 +550,16 @@
   above still comes first, and refuses as before. The record is one line, `<tree> <count>`, in
   `workshop-tested-tree` in the person's cache folder (`TestedTree`), which `gate.cs` passes as `testedTreeFolder`:
   sandboxed commands can't write there, so no count under the repository is ever reused, and a `Gate` without that
-  folder records and reuses nothing. Each passed `--merge` run replaces it, whether or not it pushes, with the tree of
-  the commit it judged, but for two: a run whose `checks.sh --list --in <worktree>` lists a slow test project, since a
-  baseline runs only the fast tier, and one that reused an earlier run's checks, whose count comes from `gate.log`. A
-  record that can't be made changes nothing about the run, and one that can't be read counts as none.
+  folder records and reuses nothing. A passed `--merge` run records nothing, and leaves the earlier record, in four
+  cases: its tree has a slow test project; it reused an earlier run's checks; its commit's `factory/checks.sh`, or the
+  main checkout's copy that ran, isn't the one GitHub's `main` holds; or the worktree, read again right before the
+  record, isn't clean at the judged commit. What the Gate can't tell counts as such a case. Any other passed `--merge`
+  run replaces it, whether or not it pushes, with the tree of the commit it judged and its count. A baseline runs only
+  the fast tier (`checks.sh --list --in <worktree>` names the tiers), and reused checks have their count from
+  `gate.log`, which a job's commands can write. A baseline also runs the tree's own `checks.sh`, so the running copy
+  is compared with GitHub's right before the checks and again after them. None of the four changes the pass, the push
+  or the hold. A record that can't be made changes nothing about the run, and one that can't be read, or isn't a plain
+  file, counts as none.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same
@@ -686,6 +692,8 @@
   `factory/src/Workshop/Gates/`): its head, where it leaves `origin/main`, whether the worktree is clean, the changed
   files, each commit's files, oldest first, and the lines it adds to C# and Razor files (`git diff -U0`). The Gate's
   rules and shoot take that record, so their tests hand one in; only `GitBranchChangesTests` fakes git's commands.
+  A passed `gate.cs <n> --merge` run that may record its tested tree reads the branch a second time, right before the
+  record.
   It resolves `HEAD` once (`rev-parse HEAD`), and every later read, the two diffs, the `merge-base` and the
   `rev-list`, names that commit id, so a `HEAD` that moves during the read changes nothing it reports.
 - `WorktreeGit` (`factory/src/Workshop/Gates/`) runs every git command the engine reads a job's worktree with, outside

@@ -12,11 +12,11 @@ using System.Text.Json.Serialization;
 namespace Workshop.Gates;
 
 /// <summary>
-///   <c>factory/jobs/main-tests.json</c>: how many tests <c>checks.sh</c> ran on <c>main</c> at one commit. A job's
-///   branch must run at least as many.
+///   <c>factory/jobs/main-tests.json</c>: how many tests <c>main</c> has at one commit, from a run of <c>checks.sh</c>
+///   on <c>main</c>, or from a merge gate's run on the same tree. A job's branch must run at least as many.
 /// </summary>
-/// <param name="Head">The <c>main</c> commit that was counted.</param>
-/// <param name="Tests">The tests that ran there.</param>
+/// <param name="Head">The <c>main</c> commit the count is for.</param>
+/// <param name="Tests">The tests that ran on its files.</param>
 /// <param name="Reused">
 ///   Whether the count is one a merge gate recorded for the same files (<see cref="TestedTree" />) rather than a run on
 ///   <c>main</c>. It's only for the answer: the file never holds it.

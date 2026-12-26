@@ -24,7 +24,9 @@ public sealed partial record TestedTree(string Tree, int Tests)
 {
 	private const string FileName = "workshop-tested-tree";
 
-	/// <summary>Reads the record. Only a whole one counts: anything else reads as none, and nothing is thrown.</summary>
+	/// <summary>
+	///   Reads the record. Only a whole one in a plain file counts: anything else reads as none, and nothing is thrown.
+	/// </summary>
 	/// <param name="folder">The folder it's kept in; none, or a blank one, holds no record.</param>
 	/// <returns>The record, or <see langword="null" />.</returns>
 	public static TestedTree? Read(string? folder)
@@ -37,7 +39,14 @@ public sealed partial record TestedTree(string Tree, int Tests)
 
 		try
 		{
-			Match record = Whole().Match(File.ReadAllText(Path.Combine(folder, FileName)));
+			// Judged before it's opened: a named pipe, which says its length is 0, would hold the read for ever.
+			FileInfo file = new(Path.Combine(folder, FileName));
+			if (file is not { Exists: true, LinkTarget: null, Length: > 0 })
+			{
+				return null;
+			}
+
+			Match record = Whole().Match(File.ReadAllText(file.FullName));
 			return record.Success
 				&& int.TryParse(record.Groups["tests"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int tests)
 					? new TestedTree(record.Groups["tree"].Value, tests)

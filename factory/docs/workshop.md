@@ -443,8 +443,11 @@ visual snapshots.
 - The gate fails when the number of tests that ran drops below `main`'s.
 - When a passed `--merge` run recorded the tree GitHub names for `main`, `gate.cs --baseline` saves that run's count for
   `main`'s commit without running the checks and prints `REUSED`; in every other case it counts. The record is in the
-  person's cache folder, which sandboxed commands can't write, and a run with a slow test project, or one that reused
-  earlier checks, leaves none.
+  person's cache folder, which sandboxed commands can't write. A passed `--merge` run records nothing, and leaves the
+  earlier record, in four cases: its tree has a slow test project; it reused an earlier run's checks; its commit's
+  `factory/checks.sh`, or the main checkout's copy that ran, isn't the one GitHub's `main` holds; or the worktree,
+  read again right before the record, isn't clean at the judged commit. What the Gate can't tell counts as such a
+  case.
 - A test project whose tests fail reruns only those tests, once, without coverage. A test that passes then is flaky:
   `checks.sh` names it, lists it in `TestResults/flaky.tsv` and the summary, and doesn't fail over it, so a flaky test
   doesn't cost a job a Round. The gate lists it in `gate.json` as `flakyTests`, for a person to fix. A test that fails
