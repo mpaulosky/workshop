@@ -2027,6 +2027,63 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().NotBeEmpty().And.NotBe(before);
 	}
 
+	[Theory]
+	[MemberData(nameof(AwkwardFileNames.Utf8), MemberType = typeof(AwkwardFileNames))]
+	public async Task ReadAsync_FileWithAnAwkwardName_ReadsItsChange(string name)
+	{
+		// Arrange: ab.log is what the name "a[b].log" names when it's read as a pattern.
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("main", (name, "first\n"), ("ab.log", "first\n"));
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
+		await CommitAsync("branch", (name, "second\n"), ("ab.log", "second\n"));
+		Outcome<string> before = await ReadNamedAsync(main, name);
+		await CommitAsync("the other file", ("ab.log", "third\n"));
+		Outcome<string> otherChanged = await ReadNamedAsync(main, name);
+		await CommitAsync("the file", (name, "third\n"));
+
+		// Act
+		Outcome<string> changed = await ReadNamedAsync(main, name);
+
+		// Assert
+		before.Value.Should().NotBeNullOrEmpty(before.Message);
+		otherChanged.Value.Should().Be(before.Value, "only another file changed");
+		changed.Value.Should().NotBeNullOrEmpty(changed.Message).And.NotBe(before.Value);
+	}
+
+	[Theory]
+	[InlineData("li\uFFFDb.log")]
+	[InlineData("li\uFFFDb.log", Workflow)]
+	[InlineData(Workflow, "li\uFFFDb.log")]
+	public async Task ReadAsync_FileWhoseNameIsNotUtf8_IsRefusedByName(params string[] files)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no name that isn't UTF-8.");
+		string main = await BranchWithAProtectedChangeAsync();
+		try
+		{
+			await AwkwardFileNames.WriteAsync(Tree, "li\uFFFDb.log", "added\n");
+			await GitAsync("add", "-A");
+			await GitAsync("commit", "-q", "-m", "a name that isn't UTF-8");
+
+			// Act
+			Outcome<string> outcome =
+				await _sut.ReadAsync(Tree, main, "HEAD", files, TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.Should().BeEquivalentTo(new
+			{
+				Value = (string?)null,
+				ErrorCode = "Gate.GitFailed",
+				Message = "li\uFFFDb.log isn't UTF-8, so its changes can't be read.",
+			});
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(Tree);
+		}
+	}
+
 	[Fact]
 	public async Task ReadAsync_ChangeOutsideTheProtectedFiles_KeepsTheId()
 	{
@@ -2801,6 +2858,11 @@ public sealed class GitProtectedPatchTests : IDisposable
 		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
 		await CommitAsync("branch", (Workflow, "on: [push, pull_request]\n"), ("src/App.cs", "class App { }\n"));
 		return await CommitOfAsync("main");
+	}
+
+	private Task<Outcome<string>> ReadNamedAsync(string main, string name)
+	{
+		return _sut.ReadAsync(Tree, main, "HEAD", [name], TestContext.Current.CancellationToken);
 	}
 
 	private Task<Outcome<string>> ReadScriptAsync(string main)

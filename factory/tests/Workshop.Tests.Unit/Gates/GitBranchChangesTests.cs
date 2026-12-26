@@ -258,6 +258,40 @@ public sealed class GitBranchChangesTests
 		outcome.Value!.Changed.Should().Equal(new ChangedFile("A", "branch.txt"));
 	}
 
+	[Theory]
+	[MemberData(nameof(AwkwardFileNames.All), MemberType = typeof(AwkwardFileNames))]
+	public async Task ReadAsync_FileWithAnAwkwardName_ReportsItUnderItsRealName(string name)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string main = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		try
+		{
+			await AwkwardFileNames.WriteAsync(root, name, "added\n");
+			await RealGit(git, root, "add", "-A");
+			await RealGit(git, root, "commit", "-m", "awkward");
+			string head = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+			GitBranchChanges sut = new(git);
+
+			// Act
+			Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.ErrorCode.Should().BeNull(outcome.Message);
+			outcome.Value!.Changed.Should().Equal(new ChangedFile("A", name));
+			BranchCommit commit = outcome.Value.Commits.Should().ContainSingle().Which;
+			commit.Sha.Should().Be(head);
+			commit.Paths.Should().Equal(name);
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(root);
+		}
+	}
+
 	[Fact]
 	public async Task ReadAsync_CommitGraphGivingMainAnotherParent_ReportsTheBranchsOwnChanges()
 	{

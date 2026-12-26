@@ -9,6 +9,7 @@
 
 using System.Globalization;
 using System.Runtime.Versioning;
+using System.Text.Json;
 using System.Xml.Linq;
 
 using Workshop.Config;
@@ -2871,6 +2872,57 @@ public sealed class GateTests : IDisposable
 		Folder.ReadGate().Value!.Tightening.Should().ContainSingle().Which.Verdict.Should().Be(verdict);
 		await _git.Received(pushed ? 1 : 0).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+	}
+
+	// The tightening check gives the reason "not a file the check judges" only once git read the file from its commit. git
+	// can't be asked for a name that isn't UTF-8, so that file gets git's own error, which differs between versions.
+	[Theory]
+	[MemberData(nameof(AwkwardFileNames.All), MemberType = typeof(AwkwardFileNames))]
+	public async Task GateJobAsync_ProtectedFileWithAnAwkwardName_ReportsItUnderItsRealName(string name)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		using TempDirectory folder = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		real.Job.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		await File.WriteAllTextAsync(
+			Path.Combine(real.Job.Path, "intake.json"),
+			$$"""{ "kind": "change", "protectedFiles": ["{{JsonEncodedText.Encode(name)}}"] }""",
+			TestContext.Current.CancellationToken);
+		try
+		{
+			await AwkwardFileNames.WriteAsync(real.Job.Worktree, name, "notes\n");
+			await RealGit(real.Git, real.Job.Worktree, "add", "-A");
+			await RealGit(real.Git, real.Job.Worktree, "commit", "-m", "awkward");
+			Gate sut = new(
+				real.Git, new GitBranchChanges(real.Git), PassingChecks(), ["*.log"], [], real.Folders,
+				new FixedTime(FixedTime.Noon), FixedOrigin.At(real.Main));
+
+			// Act
+			Outcome<GateRun> outcome = await sut.GateJobAsync(
+				Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.ErrorCode.Should().BeNull(outcome.Message);
+			GateReport report = real.Job.ReadGate().Value!;
+			report.ProtectedChanged.Should().Equal(name);
+			TighteningVerdict verdict = report.Tightening.Should().ContainSingle().Which;
+			verdict.Path.Should().Be(name);
+			verdict.Verdict.Should().Be("cantJudge");
+			string reason = verdict.Reasons.Should().ContainSingle().Which;
+			if (AwkwardFileNames.IsUtf8(name))
+			{
+				reason.Should().Be("not a file the check judges");
+			}
+			else
+			{
+				reason.Should().NotBeNullOrWhiteSpace().And.NotBe("not a file the check judges");
+			}
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(folder.Path);
+		}
 	}
 
 	// The gate runs outside the sandbox, and git fetches an object the worktree lacks from a promisor remote by itself,

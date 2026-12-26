@@ -28,6 +28,9 @@ namespace Workshop.Tests.Unit.Ci;
 // file terminal exists, each fake test run also prints a line and then uses its terminal as that file says: read reads
 // a line from it, settings changes its settings, and prompt asks again whenever TTIN interrupts its read, as a password
 // prompt does. How each ended goes to the file asked, and whether a program the run starts ignores INT or QUIT.
+//
+// A fifth hang, hang-until-told, writes the file hanging, waits for the file go-on, whatever signal comes, and exits 0.
+// The fake dotnet's build does that too when the file build says so.
 [UnsupportedOSPlatform("windows")]
 public sealed class ChecksSlowTierTests : IDisposable
 {
@@ -37,6 +40,11 @@ public sealed class ChecksSlowTierTests : IDisposable
 	private const string FakeDotnet = """
 		#!/usr/bin/env bash
 		fake="$(dirname "$0")"
+		wait_until_told() {
+			trap '' TERM INT HUP
+			: >"$fake/hanging"
+			until [[ -f "$fake/go-on" ]]; do sleep 0.1; done
+		}
 		case "$1" in
 		sln)
 			printf 'Project(s)\n----------\n'
@@ -44,6 +52,9 @@ public sealed class ChecksSlowTierTests : IDisposable
 			;;
 		msbuild)
 			echo '{"Properties":{"IsTestProject":"true","IsTestingPlatformApplication":"false"}}'
+			;;
+		build)
+			[[ "$(cat "$fake/build" 2>/dev/null)" != hang-until-told ]] || wait_until_told
 			;;
 		run)
 			for arg in "$@"; do
@@ -114,6 +125,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 				: >"$fake/hanging"
 				wait $!
 				;;
+			hang-until-told) wait_until_told ;;
 			fail) exit 1 ;;
 			fail-3)
 				echo "$name$rerun to stdout"
@@ -546,6 +558,47 @@ public sealed class ChecksSlowTierTests : IDisposable
 				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 			}
 		}
+	}
+
+	[Theory]
+	[InlineData("TERM", Fast, "Domain.Tests.Unit")]
+	[InlineData("TERM", Slow, "AppHost.Tests.Integration")]
+	[InlineData("TERM", Fast, "Domain.Tests.Unit.rerun")]
+	[InlineData("TERM", Slow, "AppHost.Tests.Integration.rerun")]
+	[InlineData("INT", Fast, "Domain.Tests.Unit")]
+	[InlineData("HUP", Fast, "Domain.Tests.Unit")]
+	[InlineData("TERM", Fast, "build")]
+	public async Task Checks_InterruptedDuringAStep_RecordsTheStepAsFailed(string signal, string project, string hangs)
+	{
+		// Arrange: env undoes a signal the tests were started ignoring, which bash couldn't handle.
+		string name = Path.GetFileNameWithoutExtension(project);
+		string step = hangs == "build" ? "dotnet build" : $"dotnet test {name}";
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 60 } }""", project);
+		await BehaveAsync(name, "fail");
+		await BehaveAsync(hangs, "hang-until-told");
+		using Process checks = Start(
+			"env",
+			[
+				"--default-signal=TERM,INT,HUP", "bash", Path.Combine(Copy, "factory", "checks.sh"), "--merge", "--in", Tree,
+			]);
+		await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "hanging")));
+
+		// Act
+		(int signalled, string signalOutput, string signalErrors) =
+			await RunAsync(Tree, "kill", [$"-{signal}", checks.Id.ToString(CultureInfo.InvariantCulture)]);
+		await BehaveAsync("go-on", "");
+		(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
+
+		// Assert
+		signalled.Should().Be(0, signalOutput + signalErrors);
+		exitCode.Should().NotBe(0, output + errors);
+		string[] lines = await File.ReadAllLinesAsync(
+			Path.Combine(Tree, "TestResults", "steps.tsv"), TestContext.Current.CancellationToken);
+		(string Outcome, string Name)[] steps =
+			[.. lines.Select(line => line.Split('\t')).Select(parts => (parts[0], parts[^1]))];
+		steps.TakeLast(2).Should().Equal(("failed", step), ("notrun", $"The checks after {step}"));
+		steps.Should().NotContain(("passed", step));
+		File.Exists(Path.Combine(Tree, "TestResults", "checks-passed")).Should().BeFalse();
 	}
 
 	[Fact]

@@ -10,8 +10,12 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+
+using Workshop.Issues;
+using Workshop.Tests.Unit.Gates;
 
 namespace Workshop.Tests.Unit.Ci;
 
@@ -561,6 +565,260 @@ public sealed class ChecksScriptTests : IDisposable
 		Directory.Exists(directory.Path).Should().BeFalse();
 	}
 
+	// Real shellcheck and shfmt: a problem each reports by itself, so the output shows that each file reached it. CDPATH
+	// is exported, as a person's shell can have it.
+	[Theory]
+	[InlineData("shellcheck", "unused=1\n", "In {0} line 2:")]
+	[InlineData("shfmt", "if true; then\n    echo ok\nfi\n", "+++ {0}")]
+	public async Task Checks_ShellScriptsWithAwkwardNames_ReportsEachByName(string linter, string code, string report)
+	{
+		// Arrange
+		Assert.SkipUnless(IsOnPath("shellcheck"), "shellcheck isn't installed.");
+		await EmptyTreeAsync();
+		if (linter == "shellcheck")
+		{
+			await StandInAsync("shfmt", "exit 0");
+		}
+		else
+		{
+			Assert.SkipUnless(IsOnPath(linter), $"{linter} isn't installed.");
+		}
+
+		string text = "#!/usr/bin/env bash\n" + code;
+		await CommitAsync("scripts", [("-q.sh", text), ("café.sh", text), ("a b.sh", text)]);
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().NotBe(0, output);
+		string[] lines = output.Split('\n');
+		foreach (string name in new[] { "./-q.sh", "./café.sh", "./a b.sh" })
+		{
+			string expected = string.Format(CultureInfo.InvariantCulture, report, name);
+			lines.Should().Contain(expected);
+		}
+	}
+
+	// The linters are stand-ins that keep the files they're handed, and fail on an argument that is no file, or on other
+	// options than their own. The last row's repository has every linter's settings and no file for any of them.
+	[Theory]
+	[InlineData("markdownlint-cli2", "", ".md", "")]
+	[InlineData("html-validate", "", ".html", "")]
+	[InlineData("yamllint", "", ".yml", ".yaml")]
+	[InlineData("actionlint", ".github/workflows/", ".yml", ".yaml")]
+	[InlineData("shellcheck", "", ".sh", "")]
+	[InlineData("shfmt", "", ".sh", "")]
+	[InlineData("none", "", "", "")]
+	public async Task Checks_AwkwardNamesInEachList_HandsEveryFileToItsLinter(
+		string linter, string folder, string extension, string otherExtension)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(otherExtension);
+		await EmptyTreeAsync();
+		await LinterStandInsAsync();
+		await CommitAsync("settings", [(".gitignore", ".yamllint.yml\nignored*\n")]);
+		if (linter is "yamllint" or "none")
+		{
+			await File.WriteAllTextAsync(
+				Path.Combine(Tree, ".yamllint.yml"), "extends: default\n", TestContext.Current.CancellationToken);
+		}
+
+		if (linter is "markdownlint-cli2" or "html-validate" or "none")
+		{
+			await CommitAsync(
+				"packages",
+				[("package.json", """{ "devDependencies": { "markdownlint-cli2": "1.0.0", "html-validate": "1.0.0" } }""")]);
+		}
+
+		List<string> expected = [];
+		try
+		{
+			if (linter != "none")
+			{
+				expected = await FilesForAsync(linter, folder, extension, otherExtension);
+			}
+
+			// Act
+			(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+			// Assert
+			exitCode.Should().Be(0, output);
+			string[] started = linter switch
+			{
+				"none" => [],
+				"shellcheck" or "shfmt" => ["shellcheck", "shfmt"],
+				_ => [linter],
+			};
+			Handed.Keys.Should().BeEquivalentTo(started);
+			if (linter == "none")
+			{
+				(await StepsAsync()).Should().Contain(
+				[
+					("skipped", "Markdown (no markdownlint-cli2 in package.json, or no Markdown)"),
+					("skipped", "HTML (no html-validate in package.json, or no HTML)"),
+					("skipped", "YAML (no .yamllint.yml, or no YAML)"),
+					("skipped", "workflows (none in .github/workflows/)"),
+					("skipped", "shell scripts (none)"),
+				]);
+			}
+			else
+			{
+				Handed[linter].Should().BeEquivalentTo(expected);
+			}
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(Tree);
+		}
+	}
+
+	[Theory]
+	[InlineData("core.fsmonitor on a full run")]
+	[InlineData("core.fsmonitor on a --docs run")]
+	[InlineData("promisor with HEAD's commit missing")]
+	[InlineData("promisor with origin/main's commit missing")]
+	[InlineData("promisor for ls-files")]
+	[InlineData("promisor for check-ignore")]
+	public async Task Checks_ProgramsInTheTreesGitConfig_RunsNone(string row)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		bool docs = row.Contains("--docs", StringComparison.Ordinal);
+		bool fsmonitor = row.StartsWith("core.fsmonitor", StringComparison.Ordinal);
+		bool writes = fsmonitor || row == "promisor for check-ignore";
+		await RepositoryAsync(
+			withOrigin: true, (".gitignore", "written.log\n"), ("ok.sh", "#!/usr/bin/env bash\necho ok\n"));
+		await BranchAsync(("notes.txt", "notes\n"));
+		await StandInAsync("dotnet", "exit 0");
+		await StandInAsync("shellcheck", writes ? "echo written >written.log" : "exit 0");
+		await StandInAsync("shfmt", "exit 0");
+		string outside = Directory.CreateDirectory(Path.Combine(_scratch.Path, "outside")).FullName;
+		ProcessCommandRunner git = new("git");
+		string head = (await WorktreeGitTests.GitAsync(git, Tree, "rev-parse", "HEAD")).Trim();
+		WorktreeGitTests.Planted planted = new(outside);
+		string[] listing = ["ls-files", "--cached", "--others", "--exclude-standard"];
+		string[] ignored =
+			["-c", "alias.asked=!printf 'written.log\\0' | git check-ignore -z --stdin", "asked"];
+		string[][] controls = row switch
+		{
+			"promisor with HEAD's commit missing" =>
+				[["rev-parse", "-q", "--verify", "HEAD^{commit}"], ["merge-base", "origin/main", "HEAD"]],
+			"promisor with origin/main's commit missing" => [["rev-parse", "-q", "--verify", "origin/main^{commit}"]],
+			"promisor for ls-files" => [listing],
+			"promisor for check-ignore" => [ignored],
+			_ => [listing, ignored],
+		};
+		if (fsmonitor)
+		{
+			await planted.FsmonitorAsync(git, Tree);
+		}
+		else
+		{
+			await planted.PromisorAsync(git, Tree, "away");
+			switch (row)
+			{
+				case "promisor with HEAD's commit missing":
+					await WorktreeGitTests.DeleteObjectAsync(git, Tree, "HEAD");
+					break;
+				case "promisor with origin/main's commit missing":
+					await WorktreeGitTests.DeleteObjectAsync(git, Tree, "origin/main");
+					break;
+				default:
+					await GitAsync("update-index", "--skip-worktree", ".gitignore");
+					File.Delete(Path.Combine(Tree, ".gitignore"));
+					await WorktreeGitTests.DeleteObjectAsync(git, Tree, "HEAD:.gitignore");
+					// git reads the ignore rules only once there's an untracked file to judge.
+					await File.WriteAllTextAsync(
+						Path.Combine(Tree, "new.txt"), "new\n", TestContext.Current.CancellationToken);
+					break;
+			}
+		}
+
+		foreach (string[] control in controls)
+		{
+			await planted.ControlAsync(git, Tree, [fsmonitor ? "fsmonitor" : "promisor"], [], control);
+		}
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync(docs ? ["--docs"] : []);
+
+		// Assert
+		planted.Markers().Should().BeEmpty();
+		exitCode.Should().Be(0, output);
+		List<(string Outcome, string Name)> steps = await StepsAsync();
+		steps.Should().Contain(("passed", "Shell"));
+		string results = Path.Combine(Tree, "TestResults");
+		if (fsmonitor)
+		{
+			(await File.ReadAllTextAsync(
+					Path.Combine(results, "checks-ignored"), TestContext.Current.CancellationToken))
+				.Should().Be("written.log\0");
+			(await File.ReadAllTextAsync(
+					Path.Combine(results, "checks-passed"), TestContext.Current.CancellationToken))
+				.TrimEnd('\n').Should().Be($"{(docs ? "docs" : "full")} {head}");
+		}
+
+		steps.Should().Contain(row switch
+		{
+			"core.fsmonitor on a --docs run" => ("skipped", "Line width (--docs)"),
+			"promisor with HEAD's commit missing" =>
+				("skipped", "Line width (the branch shares no history with origin/main, as in a shallow checkout)"),
+			"promisor with origin/main's commit missing" =>
+				("skipped", "Line width (no origin/main to compare the branch with)"),
+			_ => ("passed", "Line width"),
+		});
+	}
+
+	// The real linter, on two files with the same problem, one of which its own settings name by its path from the root.
+	[Theory]
+	[InlineData("markdownlint-cli2", "docs/", ".md", "# Title\n\n\n\nText\n", "MD012")]
+	[InlineData("html-validate", "docs/", ".html", "<p>one</i></p>\n", "close-order")]
+	[InlineData("yamllint", "settings/", ".yml", "---\nname: value   \n", "trailing-spaces")]
+	[InlineData(
+		"actionlint", ".github/workflows/", ".yml",
+		"on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    bogus: 1\n    steps:\n      - run: echo ok\n", "bogus")]
+	public async Task Checks_FileALinterIgnores_ReportsOnlyTheOther(
+		string linter, string folder, string extension, string text, string problem)
+	{
+		// Arrange
+		await EmptyTreeAsync();
+		bool fromPackages = linter is "markdownlint-cli2" or "html-validate";
+		string installed = Path.Combine(_copy, "node_modules", ".bin");
+		Assert.SkipUnless(
+			fromPackages ? File.Exists(Path.Combine(installed, linter)) && IsOnPath("node") : IsOnPath(linter),
+			$"{linter} isn't installed.");
+		await StandInAsync("zizmor", "exit 0");
+		await StandInAsync("pnpm", $"[[ \"$1\" == exec ]] || exit 0\nshift\nexec '{installed}'/\"$@\"");
+		string ignored = $"{folder}ignored{extension}";
+		string other = $"{folder}other{extension}";
+		(string, string)[] settings = linter switch
+		{
+			"markdownlint-cli2" =>
+			[
+				(".markdownlint-cli2.jsonc", $$"""{ "noProgress": true, "ignores": ["{{ignored}}"] }"""),
+				("package.json", """{ "devDependencies": { "markdownlint-cli2": "1.0.0" } }"""),
+			],
+			"html-validate" =>
+			[
+				(".htmlvalidate.json", """{ "root": true, "extends": ["html-validate:recommended"] }"""),
+				(".htmlvalidateignore", ignored + "\n"),
+				("package.json", """{ "devDependencies": { "html-validate": "1.0.0" } }"""),
+			],
+			"yamllint" => [(".yamllint.yml", $"rules:\n  trailing-spaces: enable\nignore:\n  - {ignored}\n")],
+			_ => [(".github/actionlint.yaml", $"paths:\n  {ignored}:\n    ignore:\n      - .*\n")],
+		};
+		await CommitAsync("files", [.. settings, (ignored, text), (other, text)]);
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().NotBe(0, output);
+		output.Should().Contain(other).And.Contain(problem);
+		output.Should().NotContain(ignored);
+	}
+
 	// One column over the width.
 	private string Long => new('x', _width + 1);
 
@@ -647,6 +905,105 @@ public sealed class ChecksScriptTests : IDisposable
 		await File.WriteAllTextAsync(
 			path, $"#!/usr/bin/env bash\n{script.ReplaceLineEndings("\n")}\n", TestContext.Current.CancellationToken);
 		File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+	}
+
+	// The files each stand-in linter was handed, by its name. A name's bytes are read as Latin-1, one character each, so
+	// one that isn't UTF-8 compares by its bytes.
+	private Dictionary<string, string[]> Handed =>
+		Directory.EnumerateFiles(StandIns, "*.handed").ToDictionary(
+			file => Path.GetFileNameWithoutExtension(file),
+			file => File.ReadAllText(file, Encoding.Latin1).Split('\0')[..^1]);
+
+	// A stand-in for each linter, which takes the linter's own options, and then only files, from the folder it's in.
+	private async Task LinterStandInsAsync()
+	{
+		(string Linter, string Options)[] linters =
+		[
+			("markdownlint-cli2", ""), ("html-validate", ""), ("yamllint", "-c .yamllint.yml --strict"), ("actionlint", "--"),
+			("shellcheck", ""), ("shfmt", "-d"),
+		];
+		foreach ((string linter, string options) in linters)
+		{
+			await StandInAsync(
+				linter,
+				$$"""
+				for option in {{options}}; do
+					[[ "$1" == "$option" ]] || { echo "{{linter}}: expected $option, got $1"; exit 64; }
+					shift
+				done
+				for file in "$@"; do
+					[[ "$file" != -* && -f "$file" ]] || { echo "{{linter}}: no file: $file"; exit 65; }
+				done
+				printf '%s\0' "$@" >"$0.handed"
+				""");
+		}
+
+		await StandInAsync("zizmor", "exit 0");
+		await StandInAsync("pnpm", "[[ \"$1\" == exec ]] || exit 0\nshift\nexec \"$@\"");
+	}
+
+	// Files for one linter: the awkward names and any other extension's, tracked, a new one and an ignored one. Answers
+	// the arguments the linter should get, as Handed reads them.
+	private async Task<List<string>> FilesForAsync(string linter, string folder, string extension, string otherExtension)
+	{
+		string given = linter == "actionlint" ? folder : "./" + folder;
+		string full = Path.Combine(Tree, folder);
+		List<string> tracked = [.. AwkwardFileNames.WithExtension(extension)];
+		if (otherExtension.Length > 0)
+		{
+			tracked.Add("other" + otherExtension);
+		}
+
+		List<string> expected = [];
+		foreach (string name in tracked)
+		{
+			if (await AwkwardFileNames.TryWriteAsync(full, name, "text\n"))
+			{
+				expected.Add(given + name);
+			}
+		}
+
+		if (extension == ".sh")
+		{
+			await AwkwardFileNames.TryWriteAsync(Path.Combine(Tree, ".github", "hooks"), "café hook", "text\n");
+			expected.Add("./.github/hooks/café hook");
+		}
+
+		await GitAsync("add", "-A");
+		await GitAsync("commit", "-q", "-m", "files");
+		await AwkwardFileNames.TryWriteAsync(full, "new é" + extension, "text\n");
+		await AwkwardFileNames.TryWriteAsync(full, "ignored" + extension, "text\n");
+		expected.Add($"{given}new é{extension}");
+		return [.. expected.Select(path => Encoding.Latin1.GetString(AwkwardFileNames.BytesOf(path)))];
+	}
+
+	// Each step's outcome and name, from the run's own record.
+	private async Task<List<(string Outcome, string Name)>> StepsAsync()
+	{
+		string[] lines = await File.ReadAllLinesAsync(
+			Path.Combine(Tree, "TestResults", "steps.tsv"), TestContext.Current.CancellationToken);
+		return [.. lines.Select(line => line.Split('\t')).Select(parts => (parts[0], parts[^1]))];
+	}
+
+	// A run with these options in a UTF-8 locale and with CDPATH exported, as a person's shell can have it.
+	private Task<(int ExitCode, string Output)> ChecksWithCdPathAsync(params string[] options)
+	{
+		Directory.CreateDirectory(Temporary);
+		Dictionary<string, string> environment = new()
+		{
+			["TMPDIR"] = Temporary,
+			["LC_ALL"] = "C.UTF-8",
+			["CDPATH"] = _scratch.Path,
+			["PATH"] = $"{StandIns}:{Environment.GetEnvironmentVariable("PATH")}",
+		};
+		return RunAsync(
+			environment, Tree, "bash", [Path.Combine(_copy, "factory", "checks.sh"), .. options, "--in", Tree]);
+	}
+
+	private static bool IsOnPath(string program)
+	{
+		return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries)
+			.Any(folder => File.Exists(Path.Combine(folder, program)));
 	}
 
 	private static string[] WarningsIn(string output)
@@ -743,5 +1100,126 @@ public sealed class ChecksScriptTests : IDisposable
 			&& gate.TryGetProperty("maxLineWidth", out JsonElement width)
 				? width.GetInt32()
 				: 120;
+	}
+}
+
+/// <summary>
+///   TempDirectory's look for a build file above it. Each test points the system's temporary folder at one of its own,
+///   so they run alone.
+/// </summary>
+[Collection(typeof(SetsTheEnvironment))]
+public sealed class TempDirectoryTests : IDisposable
+{
+	private static readonly string s_variable = OperatingSystem.IsWindows() ? "TMP" : "TMPDIR";
+
+	private readonly TempDirectory _scratch = new();
+	private readonly string? _before = Environment.GetEnvironmentVariable(s_variable);
+
+	public void Dispose()
+	{
+		Environment.SetEnvironmentVariable(s_variable, _before);
+		_scratch.Dispose();
+	}
+
+	// The temporary folder is outer/middle/temporary, which "in" and "over" lead to: a link to it, and one to middle. An
+	// entry is a file, a folder when it ends in "/", or, as "<name> -> <target>", a link.
+	[Theory]
+	[InlineData(null)]
+	[InlineData("middle/temporary/Directory.Build.props", "middle/temporary/Directory.Build.props")]
+	[InlineData("middle/temporary/Directory.Build.targets", "middle/temporary/Directory.Build.targets")]
+	[InlineData("middle/temporary/Directory.Build.rsp", "middle/temporary/Directory.Build.rsp")]
+	[InlineData("middle/temporary/Directory.Solution.props", "middle/temporary/Directory.Solution.props")]
+	[InlineData("middle/temporary/Directory.Solution.targets", "middle/temporary/Directory.Solution.targets")]
+	[InlineData("middle/temporary/Directory.Packages.props", "middle/temporary/Directory.Packages.props")]
+	[InlineData("middle/temporary/global.json", "middle/temporary/global.json")]
+	[InlineData("middle/temporary/dotnet-tools.json", "middle/temporary/dotnet-tools.json")]
+	[InlineData("middle/temporary/.config/dotnet-tools.json", "middle/temporary/.config/dotnet-tools.json")]
+	[InlineData("middle/temporary/pnpm-workspace.yaml", "middle/temporary/pnpm-workspace.yaml")]
+	[InlineData("middle/temporary/nuget.config", "middle/temporary/nuget.config")]
+	[InlineData("middle/temporary/.editorconfig", "middle/temporary/.editorconfig")]
+	[InlineData("middle/temporary/.globalconfig", "middle/temporary/.globalconfig")]
+	[InlineData("middle/temporary/NuGet.Config", "middle/temporary/NuGet.Config")]
+	[InlineData("middle/global.json", "middle/global.json")]
+	[InlineData("global.json", "global.json")]
+	[InlineData("middle/global.json", "middle/global.json", "in")]
+	[InlineData("middle/global.json", "middle/global.json", "over/temporary")]
+	[InlineData("middle/global.json.bak|middle/my.global.json", null)]
+	[InlineData("middle/global.json/", null)]
+	[InlineData("middle/other.txt|middle/global.json -> other.txt", "middle/global.json")]
+	[InlineData("middle/global.json|Directory.Build.props", "middle/global.json")]
+	[InlineData("middle/global.json|middle/dotnet-tools.json|middle/NuGet.Config", "middle/NuGet.Config")]
+	public async Task Constructor_BuildFileAboveTheTemporaryFolder_FailsNamingIt(
+		string? entries, string? named = null, string temporary = "middle/temporary")
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(temporary);
+		bool links = temporary != "middle/temporary" || (entries ?? "").Contains(" -> ", StringComparison.Ordinal);
+		Assert.SkipWhen(links && OperatingSystem.IsWindows(), "Making a link on Windows takes a right tests lack.");
+		string outer = await PhysicalAsync(Directory.CreateDirectory(Path.Combine(_scratch.Path, "outer")).FullName);
+		string folder = Directory.CreateDirectory(Path.Combine(outer, "middle", "temporary")).FullName;
+		if (links)
+		{
+			Directory.CreateSymbolicLink(Path.Combine(outer, "in"), folder);
+			Directory.CreateSymbolicLink(Path.Combine(outer, "over"), Path.Combine(outer, "middle"));
+		}
+
+		foreach (string entry in (entries ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries))
+		{
+			Make(outer, entry);
+		}
+
+		string file = Path.Combine([outer, .. (named ?? "").Split('/')]);
+		Environment.SetEnvironmentVariable(s_variable, Path.Combine([outer, .. temporary.Split('/')]));
+
+		// Act
+		string? failure = null;
+		bool made = false;
+		try
+		{
+			using TempDirectory directory = new();
+			made = Directory.Exists(directory.Path)
+				&& Directory.GetDirectories(folder, "workshop-tests-*").Length == 1;
+		}
+		catch (InvalidOperationException exception)
+		{
+			failure = exception.Message;
+		}
+
+		// Assert
+		failure.Should().Be(named is null
+			? null
+			: $"{file} would be read by every build under the temporary folder {folder}, so the tests can't run there. "
+				+ "Remove it, or set TMPDIR to a folder with no build file above it.");
+		made.Should().Be(named is null);
+		Directory.GetDirectories(folder, "workshop-tests-*").Should().BeEmpty();
+	}
+
+	private static void Make(string outer, string entry)
+	{
+		string[] link = entry.Split(" -> ");
+		string path = Path.Combine([outer, .. link[0].Split('/')]);
+		if (entry.EndsWith('/', StringComparison.Ordinal))
+		{
+			Directory.CreateDirectory(path);
+			return;
+		}
+
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		if (link.Length == 2)
+		{
+			File.CreateSymbolicLink(path, link[1]);
+			return;
+		}
+
+		File.WriteAllText(path, "");
+	}
+
+	// The folder's path with every link in it followed, as the shell gives it.
+	private static async Task<string> PhysicalAsync(string folder)
+	{
+		return OperatingSystem.IsWindows()
+			? folder
+			: (await new ProcessCommandRunner("sh").RunAsync(
+				["-c", "cd \"$0\" && pwd -P", folder], TestContext.Current.CancellationToken)).Output.TrimEnd('\n');
 	}
 }

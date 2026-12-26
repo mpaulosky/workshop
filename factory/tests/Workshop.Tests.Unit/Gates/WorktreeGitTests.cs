@@ -1661,6 +1661,37 @@ public sealed class WorktreeGitTests : IDisposable
 		}
 	}
 
+	// ab.log is what the name "a[b].log" names when it's read as a pattern.
+	[Theory]
+	[MemberData(nameof(AwkwardFileNames.All), MemberType = typeof(AwkwardFileNames))]
+	public async Task StatusAsync_HiddenFileWithAnAwkwardName_ReportsOrRefusesItByName(string name)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "ab.log");
+		await ExcludeAsync(git, root, "*.log");
+		try
+		{
+			await AwkwardFileNames.WriteAsync(root, name, "notes\n");
+			(await PlainStatusAsync(git, root)).Should().BeEmpty("info/exclude hides the file from a plain status");
+
+			// Act
+			CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+
+			// Assert
+			status.Should().Be(AwkwardFileNames.IsUtf8(name)
+				? new CommandResult(0, $"?? {name}\n", string.Empty)
+				: new CommandResult(
+					128, string.Empty,
+					$"{root} has an untracked file whose path isn't UTF-8, so its changes can't be read.\n"));
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(root);
+		}
+	}
+
 	// Build output can hold such names. Inside a folder a committed .gitignore ignores, the file is ignored whatever
 	// its name: the nearest folder above it whose own path is UTF-8 is asked about in its place.
 	[Theory]
