@@ -567,6 +567,42 @@ public sealed class JobCostsTests : IDisposable
 		File.Exists(CostPath).Should().BeFalse();
 	}
 
+	// With a meta beside the link the record is its own readable copy, so only the row with none shows the scan's verdict.
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task WriteAsync_AnotherTranscriptLinkWhoseTargetCantBeOpened_LeavesTheCostUnmarked(bool hasMeta)
+	{
+		// Arrange
+		string closed = Path.Combine(_root.Path, "closed.jsonl");
+		await File.WriteAllTextAsync(closed, s_fourDollars, TestContext.Current.CancellationToken);
+		string link = Path.Combine(Subagents("session-1"), "agent-a1.jsonl");
+		File.CreateSymbolicLink(link, closed);
+		if (hasMeta)
+		{
+			Place("session-1", "agent-a1.meta.json", BuilderOf7);
+		}
+
+		Record("session-2", "a2", BuilderOf42);
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(closed, UnixFileMode.None);
+		}
+
+		Assert.SkipWhen(
+			CanRead(link), "Unix file modes make the transcript unreadable, unless the user reads any file.");
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().BeNull(written.Message);
+		written.Value!.Runs.Should().Equal(
+			new AgentRunCost("workshop-builder", "#42 builder round 1", 1_000_000, 0, 4m));
+		written.Value.TotalUsd.Should().Be(4m);
+		written.Value.MayBeTooLow.Should().BeFalse();
+	}
+
 	[Fact]
 	public async Task ReadCost_CostJsonFromBeforeTheMark_ReadsAsUnmarked()
 	{
