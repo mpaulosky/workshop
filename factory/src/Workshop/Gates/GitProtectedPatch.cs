@@ -51,7 +51,8 @@ namespace Workshop.Gates;
 ///   changed and anything else planted and removed between the looks. A ref rewritten after the fetch is such an
 ///   entry: the looks still don't see it, but it no longer changes what is read, since every read after the fetch
 ///   names the commits by the ids pinned before it. A grafts file planted and removed between the looks is still not
-///   seen either, but it gives no commit other parents in the seven reads of git's objects.
+///   seen either, but it gives no commit other parents in the seven reads of git's objects. A file whose name isn't
+///   UTF-8 fails the read before any of this, since git couldn't be asked for it and would leave its changes out.
 /// </summary>
 /// <param name="git">Runs <c>git</c>, handing <c>patch-id</c> the diff on its input.</param>
 /// <param name="scratchFolder">
@@ -113,6 +114,14 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string scratchFol
 		if (files.Count == 0)
 		{
 			return Outcome<string>.Ok(string.Empty);
+		}
+
+		// git's output is read as UTF-8, so a byte that isn't arrives as U+FFFD, and that name matches no file: git would
+		// leave the file's changes out without a word.
+		string? unreadable = files.FirstOrDefault(file => file.Contains('\uFFFD', StringComparison.Ordinal));
+		if (unreadable is not null)
+		{
+			return Outcome<string>.Fail("Gate.GitFailed", $"{unreadable} isn't UTF-8, so its changes can't be read.");
 		}
 
 		Outcome<string> grafts = await RefuseGraftsAsync(worktree, cancellationToken).ConfigureAwait(false);

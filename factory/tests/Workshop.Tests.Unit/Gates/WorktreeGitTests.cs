@@ -1570,15 +1570,21 @@ public sealed class WorktreeGitTests : IDisposable
 	// answer about the name it gets instead says nothing about the file. Only a folder above it with a UTF-8 path
 	// that a committed .gitignore ignores can vouch for it, and none does here.
 	[Theory]
-	[InlineData("at the root, where info/exclude names it")]
-	[InlineData("in bin/, which only info/exclude names")]
-	[InlineData("in bin/, which only an untracked root .gitignore names")]
-	[InlineData("in sub/, where the committed root .gitignore names the file itself")]
-	[InlineData("in src/bin/, which only an untracked src/.gitignore names, with info/exclude naming src/")]
-	[InlineData("in src/, where the committed root .gitignore names the file itself, with info/exclude naming src/")]
-	[InlineData("in src/bin/ beside a tracked file, which only an untracked src/.gitignore names")]
-	[InlineData("in src/ beside a tracked file, where the committed root .gitignore names every file in it")]
-	public async Task StatusAsync_HiddenFileWithANameThatIsNotUtf8_IsNotClean(string place)
+	[InlineData("at the root, where info/exclude names it", "li\uFFFDb")]
+	[InlineData("in bin/, which only info/exclude names", "bin/li\uFFFDb")]
+	[InlineData("in bin/, which only an untracked root .gitignore names", "bin/li\uFFFDb")]
+	[InlineData("in sub/, where the committed root .gitignore names the file itself", "sub/li\uFFFDb")]
+	[InlineData(
+		"in src/bin/, which only an untracked src/.gitignore names, with info/exclude naming src/", "src/bin/li\uFFFDb")]
+	[InlineData(
+		"in src/, where the committed root .gitignore names the file itself, with info/exclude naming src/",
+		"src/li\uFFFDb")]
+	[InlineData("in src/bin/ beside a tracked file, which only an untracked src/.gitignore names", "src/bin/li\uFFFDb")]
+	[InlineData(
+		"in src/ beside a tracked file, where the committed root .gitignore names every file in it", "src/li\uFFFDb")]
+	[InlineData(
+		"in sub/, which info/exclude names, and in bin/, which the committed root .gitignore ignores", "sub/li\uFFFDb")]
+	public async Task StatusAsync_HiddenFileWithANameThatIsNotUtf8_IsNotClean(string place, string path)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(place);
@@ -1629,6 +1635,14 @@ public sealed class WorktreeGitTests : IDisposable
 				await GitAsync(git, root, "commit", "-m", "src/li-kept.txt");
 				await ExcludeAsync(git, root, "src/");
 				break;
+			case "in sub/, which info/exclude names, and in bin/, which the committed root .gitignore ignores":
+				// git lists the file in bin/ first, and the committed rule on that folder vouches for it alone.
+				folder = "sub";
+				await CommitFileAsync(git, root, "sub/kept.txt", "kept\n");
+				await CommitFileAsync(git, root, ".gitignore", "bin/\n");
+				await ExcludeAsync(git, root, "sub/li*");
+				await NotUtf8Async(root, "bin", "printf 'out\\n' > \"$0/$1/$(printf 'li\\377b')\"");
+				break;
 			default:
 				// The rule is a commit's, but it's on the file's own name, which can't be asked about.
 				folder = "sub";
@@ -1653,11 +1667,54 @@ public sealed class WorktreeGitTests : IDisposable
 			// Assert
 			status.Should().Be(new CommandResult(
 				128, string.Empty,
-				$"{root} has an untracked file whose path isn't UTF-8, so its changes can't be read.\n"));
+				$"{root} has an untracked file whose path isn't UTF-8 ({path}), so its changes can't be read.\n"));
 		}
 		finally
 		{
 			await RemoveNotUtf8Async(root);
+		}
+	}
+
+	// ab.log is what the name "a[b].log" names when it's read as a pattern.
+	[Theory]
+	[MemberData(nameof(AwkwardFileNames.All), MemberType = typeof(AwkwardFileNames))]
+	public async Task StatusAsync_HiddenFileWithAnAwkwardName_ReportsOrRefusesItByName(string name)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "ab.log");
+		await ExcludeAsync(git, root, "*.log");
+		try
+		{
+			await AwkwardFileNames.WriteAsync(root, name, "notes\n");
+			(await PlainStatusAsync(git, root)).Should().BeEmpty("info/exclude hides the file from a plain status");
+
+			RecordingGit recorded = new(git);
+
+			// Act
+			CommandResult status = await WorktreeGit.StatusAsync(recorded, root, TestContext.Current.CancellationToken);
+
+			// Assert
+			status.Should().Be(AwkwardFileNames.IsUtf8(name)
+				? new CommandResult(0, $"?? {name}\n", string.Empty)
+				: new CommandResult(
+					128, string.Empty,
+					$"{root} has an untracked file whose path isn't UTF-8 (li\uFFFDb.log), so its changes can't be read."
+						+ "\n"));
+
+			// A file git finds no rule for is reported too, so the status alone doesn't show that git was asked about the
+			// file itself. The same question, asked again, names the rule that hides it.
+			recorded.Of("check-ignore").Should().HaveCount(AwkwardFileNames.IsUtf8(name) ? 1 : 0);
+			foreach ((string line, _) in recorded.Of("check-ignore"))
+			{
+				(await git.RunAsync(line.Split('|'), TestContext.Current.CancellationToken))
+					.Output.Should().Contain(":*.log\t", "info/exclude's rule hides the file");
+			}
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(root);
 		}
 	}
 
