@@ -1064,11 +1064,10 @@
   whose `unpriced` names a model, or whose `mayBeTooLow` is true, is marked `incomplete` on the card and in the panel,
   which lists those models and says when a link to an agent record leads to nothing. So is every total it's part of: the
   total cost, the average when the job merged, and each role that ran in the job, since both are known only per job.
-  An escalated job's
-  card counts the `risks` in its `approval.json`, and its panel lists them. Each Stage shows its own chips, and a card
-  only its current Stage's (`DashboardJobs`), so moving on clears the last Stage's: an escalated job, or one waiting on
-  its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost that can't be
-  read shows at every Stage. A job `StallCheck` marks stalled, the same check as `job.cs list` with `stall` from
+  An escalated job's card counts the `risks` in its `approval.json`, and its panel lists them. Each Stage shows its own
+  chips, and a card only its current Stage's (`DashboardJobs`), so moving on clears the last Stage's: an escalated job, or
+  one waiting on its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost
+  that can't be read shows at every Stage. A job `StallCheck` marks stalled, the same check as `job.cs list` with `stall` from
   `factory/config.json`, read afresh on each load, gets an amber `stalled?` chip after the shown Stage's chips; it's
   asked about the job itself, so an escalated job never gets it, and a `job.json` or worktree it can't read costs
   only the chip.
