@@ -977,7 +977,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		intro.Should().EndWith("You read and suggest, and file only the suggestions the person picks in step 6: you move "
-			+ "no job, change no file and write none: step 6 posts each body from your conversation.");
+			+ "no job and change no file. You write no file either: step 6 posts each body from your conversation.");
 	}
 
 	// Intake trusts only the author's permission on the repository, which an organisation's read-only member lacks, and
