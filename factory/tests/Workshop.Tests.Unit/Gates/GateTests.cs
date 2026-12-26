@@ -5752,7 +5752,9 @@ public sealed class GateTests : IDisposable
 			new { Passed = true, Pushed = true, ErrorCode = (string?)null, Tests = standsIn ? 12 : 13 });
 		(await GateLogAsync()).Should().Be(standsIn ? FreshLog : WorktreeLog);
 		string? fresh = AddedWorktrees().SingleOrDefault();
-		_checkCalls.Should().Equal(why is "a rev-parse that fails after it printed the tree" or "a rev-parse that answers no full id"
+		bool treeUnread = why is "a rev-parse that fails after it printed the tree"
+			or "a rev-parse that answers no full id";
+		_checkCalls.Should().Equal(treeUnread
 			? [$"--merge --in {Worktree}"]
 			: [$"--list --in {fresh}", $"--merge --in {(standsIn ? fresh : Worktree)}"]);
 		Directory.EnumerateFileSystemEntries(_tested.Path).Where(entry => entry != folder)
