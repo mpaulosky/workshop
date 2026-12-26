@@ -8,6 +8,8 @@
 // =============================================
 
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Workshop.Gates;
@@ -85,6 +87,102 @@ public sealed partial record TestedTree(string Tree, int Tests)
 		{
 			Discard(temporary);
 		}
+	}
+
+	/// <summary>
+	///   The id git gives the tree of these files, computed from the folder alone: a job's commands can write the .git a
+	///   checkout is made from, so git is never asked. Everything in the folder counts, hidden or ignored, but the
+	///   <c>.git</c> at its root and folders with no file in them, which git keeps none of. Bytes and modes count as they
+	///   are on disk, so files git checks out changed, as with CRLF line endings, give another id than their commit's.
+	/// </summary>
+	/// <param name="folder">The folder, a fresh checkout's root.</param>
+	/// <param name="idLength">The length of the repository's ids: 40 for SHA-1, 64 for SHA-256.</param>
+	/// <returns>The full tree id, or <see langword="null" /> when some of the folder can't be read or named.</returns>
+	public static string? IdOf(string folder, int idLength)
+	{
+		return IdOf(folder, idLength, OperatingSystem.IsWindows());
+	}
+
+	/// <summary>The id, told its platform.</summary>
+	/// <param name="folder">The folder.</param>
+	/// <param name="idLength">The length of the repository's ids.</param>
+	/// <param name="windows">Whether files keep no execute permission, so none counts as executable.</param>
+	/// <returns>The full tree id, or <see langword="null" />.</returns>
+	internal static string? IdOf(string folder, int idLength, bool windows)
+	{
+		try
+		{
+			byte[] entries = EntriesOf(new DirectoryInfo(folder), idLength, windows, leftOut: ".git");
+			return Convert.ToHexStringLower(ObjectId("tree", entries, idLength));
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
+	}
+
+	/// <summary>git's id for an object: the hash of its type, its size and its bytes.</summary>
+	/// <param name="type">The object's type, <c>blob</c> or <c>tree</c>.</param>
+	/// <param name="content">Its bytes.</param>
+	/// <param name="idLength">The length of the repository's ids: 64 for SHA-256, any other for SHA-1.</param>
+	/// <returns>The id's bytes.</returns>
+	internal static byte[] ObjectId(string type, byte[] content, int idLength)
+	{
+		byte[] header = Encoding.ASCII.GetBytes(
+			string.Create(CultureInfo.InvariantCulture, $"{type} {content.Length}\0"));
+		byte[] whole = [.. header, .. content];
+#pragma warning disable CA5350 // git names objects by SHA-1; this matches its id, it doesn't secure anything.
+		return idLength == 64 ? SHA256.HashData(whole) : SHA1.HashData(whole);
+#pragma warning restore CA5350
+	}
+
+	// A tree object's bytes for a folder: "<mode> <name>\0<id>" for each entry, in git's order, which compares the names'
+	// UTF-8 bytes with a folder's name ending in a slash. Empty for a folder with no file in it.
+	private static byte[] EntriesOf(DirectoryInfo folder, int idLength, bool windows, string? leftOut = null)
+	{
+		List<(byte[] Order, byte[] Entry)> entries = [];
+		foreach (FileSystemInfo item in folder.EnumerateFileSystemInfos().Where(item => item.Name != leftOut))
+		{
+			string mode;
+			byte[] id;
+			if (item.LinkTarget is string target)
+			{
+				(mode, id) = ("120000", ObjectId("blob", Utf8Of(target, item), idLength));
+			}
+			else if (item is DirectoryInfo inner)
+			{
+				byte[] held = EntriesOf(inner, idLength, windows);
+				if (held.Length == 0)
+				{
+					continue;
+				}
+
+				(mode, id) = ("40000", ObjectId("tree", held, idLength));
+			}
+			else
+			{
+				// A named pipe says its length is 0 and would hold a read for ever, so such an entry isn't opened.
+				byte[] content = item is FileInfo { Length: > 0 } ? File.ReadAllBytes(item.FullName) : [];
+				bool executable = !windows && item.UnixFileMode.HasFlag(UnixFileMode.UserExecute);
+				(mode, id) = (executable ? "100755" : "100644", ObjectId("blob", content, idLength));
+			}
+
+			byte[] name = Utf8Of(item.Name, item);
+			entries.Add((
+				mode == "40000" ? [.. name, (byte)'/'] : name, [.. Encoding.ASCII.GetBytes(mode + " "), .. name, 0, .. id]));
+		}
+
+		entries.Sort((one, other) => one.Order.AsSpan().SequenceCompareTo(other.Order));
+		return [.. entries.SelectMany(entry => entry.Entry)];
+	}
+
+	// The bytes of a name or a link's text. .NET gives U+FFFD for bytes that aren't UTF-8, so text that holds one can't
+	// be told from another.
+	private static byte[] Utf8Of(string text, FileSystemInfo item)
+	{
+		return text.Contains('\uFFFD', StringComparison.Ordinal)
+			? throw new IOException($"{item.FullName} has a name or a target that may not be UTF-8.")
+			: Encoding.UTF8.GetBytes(text);
 	}
 
 	private static void Discard(string temporary)

@@ -32,7 +32,8 @@ namespace Workshop.Gates;
 /// </param>
 /// <param name="checks">
 ///   Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to: in the job's
-///   worktree, or for a <c>--merge</c> run that may record its count, in a fresh checkout of the judged commit.
+///   worktree, or for a <c>--merge</c> run that may record its count, in a fresh checkout with the judged commit's
+///   exact files.
 /// </param>
 /// <param name="protectedPaths">
 ///   The patterns a Workshop job may change only in the files intake's <c>protectedFiles</c> names, and only with a
@@ -88,8 +89,9 @@ namespace Workshop.Gates;
 /// <param name="testedTreeFolder">
 ///   Where a passed <c>--merge</c> run records the files it tested and their test count (<see cref="TestedTree" />),
 ///   for a baseline of the same files: the person's cache folder (<see cref="GateFolder.Cache" />), or a test's own.
-///   It does so only when the checks passed in a fresh checkout of the judged commit, the <c>checks.sh</c> that ran is
-///   GitHub's <c>main</c>'s and that commit's, and the worktree is still clean at it. Left out or blank, nothing is
+///   It does so only when the checks passed in a fresh checkout of the judged commit whose files' own tree id was that
+///   commit's before anything ran there, the <c>checks.sh</c> that ran is GitHub's <c>main</c>'s and that commit's,
+///   and the worktree is still clean at it. Left out or blank, nothing is
 ///   recorded or reused, no fresh checkout is made and nothing more is read for it.
 /// </param>
 public sealed partial class Gate(
@@ -188,7 +190,7 @@ public sealed partial class Gate(
 		Outcome<JudgedRun> judged = await JudgeAsync(
 				folder.Worktree, baseline, job, lastChecks, folder.ReadBuildNotes(), folder.ReadSpec(), cancellationToken)
 			.ConfigureAwait(false);
-		if (judged.Value is not (GateResult result, var mainsChecks))
+		if (judged.Value is not (GateResult result, var recordable))
 		{
 			return Outcome<GateRun>.Fail(judged.ErrorCode ?? "Gate.Unknown", judged.Message ?? string.Empty);
 		}
@@ -220,7 +222,7 @@ public sealed partial class Gate(
 			folder.ReadChecksSummary());
 		if (merge && result.Passed)
 		{
-			await RecordTestedTreeAsync(folder.Worktree, result, mainsChecks, cancellationToken).ConfigureAwait(false);
+			await RecordTestedTreeAsync(folder.Worktree, result, recordable, cancellationToken).ConfigureAwait(false);
 		}
 
 		GateRun run = new(
@@ -254,25 +256,25 @@ public sealed partial class Gate(
 	}
 
 	// Records the files a passed merge gate tested and their count, for a baseline of the same files, whatever the push
-	// does. The count is one a baseline would give only when it came from a fresh checkout, so mainsChecks is null for
-	// every other run: one that reused checks, whose count comes from gate.log, which a job's commands can write, one
-	// with a slow test project, and one whose checks ran in the job's worktree. A baseline also runs the tree's own
-	// checks.sh, so the judged commit's and the running one must both be mainsChecks, the blob GitHub's main holds. The
+	// does. The count is one a baseline would give only when it came from a fresh checkout with exactly the judged
+	// commit's files, so there's nothing recordable from any other run: one that reused checks, whose count comes from
+	// gate.log, which a job's commands can write, one with a slow test project, and one whose checks ran in the job's
+	// worktree. The tree is the one the checkout's files were compared with, never read again. A baseline also runs the
+	// tree's own checks.sh, so the judged commit's and the running one must both be the blob GitHub's main holds. The
 	// worktree is read again last of all: it must still be clean at the judged commit. What can't be told records
 	// nothing, and nothing here changes the run.
 	private async Task RecordTestedTreeAsync(
-		string worktree, GateResult result, string? mainsChecks, CancellationToken cancellationToken)
+		string worktree, GateResult result, RecordableRun? recordable, CancellationToken cancellationToken)
 	{
-		if (string.IsNullOrWhiteSpace(testedTreeFolder) || mainsChecks is null)
+		if (recordable is not (string mainsChecks, string tree))
 		{
 			return;
 		}
 
 		// The judged commit by its id: the worktree's HEAD can have moved while the checks ran.
-		string? tree = await ReadIdAsync(worktree, $"{result.Head}^{{tree}}", cancellationToken).ConfigureAwait(false);
 		string? script = await ReadIdAsync(worktree, $"{result.Head}:{SteeringScript}", cancellationToken)
 			.ConfigureAwait(false);
-		if (tree is null || !string.Equals(script, mainsChecks, StringComparison.OrdinalIgnoreCase)
+		if (!string.Equals(script, mainsChecks, StringComparison.OrdinalIgnoreCase)
 			|| !await RunsChecksAsync(mainsChecks, cancellationToken).ConfigureAwait(false))
 		{
 			return;
@@ -387,10 +389,12 @@ public sealed partial class Gate(
 	// go-ahead or on none; a first read that gave no job leaves nothing to compare.
 	private sealed record PushedJob(JobFolder Folder, int Stops, bool OnGoAhead, bool WasThere, Job? First);
 
-	// What one run of the rules found, and the id GitHub's main has for factory/checks.sh when the main checkout's copy
-	// was that blob before the checks started and they ran in a fresh checkout, so their count may be recorded; null
-	// otherwise.
-	private sealed record JudgedRun(GateResult Result, string? MainsChecks);
+	// What one run of the rules found, and what a record of its count needs; null when its count may not be recorded.
+	private sealed record JudgedRun(GateResult Result, RecordableRun? Recordable);
+
+	// A run in a fresh checkout whose files were the judged commit's tree before anything ran there: the id GitHub's
+	// main has for factory/checks.sh, which the main checkout's copy was before the checks started, and that tree's id.
+	private sealed record RecordableRun(string MainsChecks, string Tree);
 
 	// A passing run of the checks at a head against a GitHub main, and its log.
 	private sealed record ChecksRun(string Head, string Main, DateTimeOffset At, string Log);
@@ -625,11 +629,15 @@ public sealed partial class Gate(
 			&& await RunsChecksAsync(onGitHub, cancellationToken).ConfigureAwait(false)
 				? onGitHub
 				: null;
+		// The judged commit by its id, as its files are compared with this tree and the count is recorded for it.
+		string? tree = mainsChecks is null
+			? null
+			: await ReadIdAsync(worktree, $"{branch.Head}^{{tree}}", cancellationToken).ConfigureAwait(false);
 		// A count to record is the baseline's only when it's made as the baseline's is. Where the fresh checkout can't
 		// stand in, the checks run in the job's worktree and that run alone decides, with nothing to record.
-		CommandResult? freshRun = mainsChecks is null
+		CommandResult? freshRun = tree is null
 			? null
-			: await RunInFreshCheckoutAsync(worktree, branch.Head, cancellationToken).ConfigureAwait(false);
+			: await RunInFreshCheckoutAsync(worktree, branch.Head, tree, cancellationToken).ConfigureAwait(false);
 		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
 		CommandResult checkRun = reused is not null
 			? new CommandResult(0, reused.Log, string.Empty)
@@ -675,7 +683,9 @@ public sealed partial class Gate(
 		return Outcome<JudgedRun>.Ok(new JudgedRun(
 			new GateResult(
 				branch.Head, failures, log, tests, forPerson, protectedChanged, seen, main.Commit, reused?.At, tightening),
-			freshRun is null ? null : mainsChecks));
+			freshRun is not null && mainsChecks is not null && tree is not null
+				? new RecordableRun(mainsChecks, tree)
+				: null));
 	}
 
 	// Each protected file the branch changed, from where the branch left main to its head: the base the changed-file
@@ -838,12 +848,12 @@ public sealed partial class Gate(
 	// worktree can steer the build or change which tests run. The passing run, with its results in the worktree, or null
 	// when it can't stand in for the run there: nothing about the fresh checkout judges the job.
 	private async Task<CommandResult?> RunInFreshCheckoutAsync(
-		string worktree, string head, CancellationToken cancellationToken)
+		string worktree, string head, string tree, CancellationToken cancellationToken)
 	{
 		try
 		{
 			Outcome<CommandResult> run = await InNewCheckoutAsync(
-					"workshop-merge-tests-", head, fresh => RunMergeChecksAsync(fresh, worktree, cancellationToken),
+					"workshop-merge-tests-", head, fresh => RunMergeChecksAsync(fresh, worktree, tree, cancellationToken),
 					cancellationToken)
 				.ConfigureAwait(false);
 			return run.Value;
@@ -855,8 +865,16 @@ public sealed partial class Gate(
 	}
 
 	private async Task<Outcome<CommandResult>> RunMergeChecksAsync(
-		string fresh, string worktree, CancellationToken cancellationToken)
+		string fresh, string worktree, string tree, CancellationToken cancellationToken)
 	{
+		// The checkout was made from the main checkout's .git, which a job's commands can write: sparse patterns,
+		// attributes or a swapped object change the files it gets, and git's own answers about them. So its files
+		// are compared with the tree themselves, before --list, whose restore writes into the checkout.
+		if (TestedTree.IdOf(fresh, tree.Length) != tree)
+		{
+			return Outcome<CommandResult>.Fail("Gate.GitFailed", "The fresh checkout isn't the judged commit's tree.");
+		}
+
 		// A baseline runs no slow tier, so a tree with a slow test project has no count to give it.
 		CommandResult list = await checks.RunAsync(["--list", "--in", fresh], cancellationToken).ConfigureAwait(false);
 		if (list.ExitCode != 0 || !ListsNoSlowProject(list.Output))
@@ -1258,13 +1276,7 @@ public sealed partial class Gate(
 	// git's id for a blob with these bytes: SHA-1, or SHA-256 in a repository that uses it, of "blob <size>\0" and them.
 	private static string BlobId(byte[] content, int idLength)
 	{
-		byte[] header = Encoding.ASCII.GetBytes(
-			string.Create(CultureInfo.InvariantCulture, $"blob {content.Length}\0"));
-		byte[] whole = [.. header, .. content];
-#pragma warning disable CA5350 // git names objects by SHA-1; this matches its id, it doesn't secure anything.
-		byte[] hash = idLength == 64 ? SHA256.HashData(whole) : SHA1.HashData(whole);
-#pragma warning restore CA5350
-		return Convert.ToHexStringLower(hash);
+		return Convert.ToHexStringLower(TestedTree.ObjectId("blob", content, idLength));
 	}
 
 	private static Outcome<JudgedRun> BuildFilesAbove(List<string> found)

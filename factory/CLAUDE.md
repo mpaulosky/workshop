@@ -501,9 +501,10 @@
   GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it
   checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
   baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
-  `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them:
-  only those files are held to GitHub's own ids, and only the go-ahead's protected patch (`GitProtectedPatch`) is read
-  from objects a fetch has checked against their ids.
+  `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them: only
+  those files are held to GitHub's own ids, a fresh checkout whose count may be recorded is held whole to the judged
+  commit's tree id (below), and only the go-ahead's protected patch (`GitProtectedPatch`) is read from objects a fetch
+  has checked against their ids.
   Before the checks and after them, it refuses the job with `Gate.BuildFileAbove`, naming each, when a build in the
   worktree would read a file above it that no diff shows: a `Directory.Build.*`, `Directory.Solution.*`,
   `Directory.Packages.props`, `global.json`, `pnpm-workspace.yaml`, `nuget.config`, `.editorconfig`, `.globalconfig`
@@ -552,24 +553,32 @@
   in the person's cache folder (`TestedTree`), which `gate.cs` passes as `testedTreeFolder`: sandboxed commands can't
   write there, so no count under the repository is ever reused, and a `Gate` without that folder records and reuses
   nothing. A `--merge` run that may record runs its checks in a fresh checkout of the judged commit, made as the
-  baseline's is, so no file git ignores in the job's worktree changes the count. A passed `--merge` run records
-  nothing, and leaves the earlier record, in five cases: its tree has a slow test project; it reused an earlier run's
-  checks; its checks couldn't run, or didn't pass, in that fresh checkout, or their results couldn't be put in the
-  job's worktree, so they ran in the job's worktree; its commit's `factory/checks.sh`, or the main checkout's copy
-  that ran, isn't the one GitHub's `main` holds; or the worktree, read again right before the record, isn't clean at
-  the judged commit. What the Gate can't tell counts as such a case. Any other passed `--merge` run replaces it,
-  whether or not it pushes, with the tree of the commit it judged and its count. A baseline runs only the fast tier,
-  so the tiers are asked first (`checks.sh --list --in <fresh checkout>`), and a tree with a slow project gets no
-  fresh run; reused checks have their count from `gate.log`, which a job's commands can write. A baseline also runs
-  the tree's own `checks.sh`, so the running copy is compared with GitHub's before the fresh checkout is made, where a
-  difference makes none, and again after the checks. The fresh checkout is a worktree of the commit in a new folder of
-  its own (`workshop-merge-tests-<id>`), made, looked above for a `nuget.config` and removed by the baseline's own
-  code (`Gate.InNewCheckoutAsync`). A run that passes there is the only one: its `TestResults` replace the worktree's,
-  copied but for `checks-passed` and `checks-ignored`, with the coverage report's file names changed to the
-  worktree's, so the coverage rule, `flakyTests`, `gate.md` and a later run that reuses the checks read them. When it
-  can't stand in, `checks.sh --merge --in <worktree>` runs as for any other run and alone gives the verdict, the count
-  and `gate.log`. So none of the five fails a job, or changes its push or its hold. A record that can't be made
-  changes nothing about the run, and one that can't be read, or isn't a plain file, counts as none.
+  baseline's is, so no file git ignores in the job's worktree changes the count. A passed `--merge` run records nothing,
+  and leaves the earlier record, in six cases: its tree has a slow test project; it reused an earlier run's checks; the
+  tree id computed from the files, modes and paths in that fresh checkout, without asking git and before anything runs
+  there, isn't the judged commit's, so the checks ran in the job's worktree; its checks couldn't run, or didn't pass, in
+  that fresh checkout, or their results couldn't be put in the job's worktree, so they ran in the job's worktree; its
+  commit's `factory/checks.sh`, or the main checkout's copy that ran, isn't the one GitHub's `main` holds; or the
+  worktree, read again right before the record, isn't clean at the judged commit. What the Gate can't tell counts as
+  such a case. So a tree git doesn't check out as it's stored never records: one whose files get CRLF line endings, one
+  with a submodule or, on Windows, one with an executable file. Any other passed `--merge` run replaces it, whether or
+  not it pushes, with the tree of the commit it judged and its count. A baseline runs only the fast tier, so the tiers
+  are asked first (`checks.sh --list --in <fresh checkout>`), and a tree with a slow project gets no fresh run; reused
+  checks have their count from `gate.log`, which a job's commands can write. A baseline also runs the tree's own
+  `checks.sh`, so the running copy is compared with GitHub's before the fresh checkout is made, where a difference makes
+  none, and again after the checks. The judged commit's tree is read in the job's worktree by the commit's id, and the
+  fresh checkout's own id (`TestedTree.IdOf`) is computed and compared with it before `--list`, whose restore writes
+  `obj` folders into the checkout: the main checkout's `.git`, which sandboxed commands can write, can make `git
+  worktree add` leave files out or change them (sparse patterns, attributes, a swapped object) and hide it from `git
+  status`. A checkout that differs, or can't be read whole, gets no `--list` and no fresh run. The fresh checkout is a
+  worktree of the commit in a new folder of its own (`workshop-merge-tests-<id>`), made, looked above for a
+  `nuget.config` and removed by the baseline's own code (`Gate.InNewCheckoutAsync`). A run that passes there is the only
+  one: its `TestResults` replace the worktree's, copied but for `checks-passed` and `checks-ignored`, with the coverage
+  report's file names changed to the worktree's, so the coverage rule, `flakyTests`, `gate.md` and a later run that
+  reuses the checks read them. When it can't stand in, `checks.sh --merge --in <worktree>` runs as for any other run and
+  alone gives the verdict, the count and `gate.log`. So none of the six fails a job, or changes its push or its hold. A
+  record that can't be made changes nothing about the run, and one that can't be read, or isn't a plain file, counts as
+  none.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same
