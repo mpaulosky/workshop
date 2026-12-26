@@ -2723,4 +2723,52 @@ public sealed partial class AgentFilesTests
 	// GitHub's author_association values, as whole words.
 	[GeneratedRegex(@"\b(OWNER|MEMBER|COLLABORATOR)\b")]
 	private static partial Regex AssociationValue();
+
+	// A wrapped `description` whose later lines start at the first column isn't YAML, and a reader that skips the
+	// lines it can't use hides it. So the raw lines are read here: each is a top-level key or an indented line, and
+	// the description stands whole on its one line.
+	[Theory]
+	[InlineData(
+		".claude/agents/workshop-approver.md",
+		"description: The Workshop's approver. Weighs one job's spec,",
+		"and decides approve, changes or escalate. Only the /workshop skill starts it.")]
+	[InlineData(
+		".claude/skills/branch-review/SKILL.md",
+		"description: Review a person's branch with the Workshop's own reviewers",
+		"judges the branch against its issue, and reports their findings without changing anything.")]
+	[InlineData(
+		".claude/skills/workshop/SKILL.md",
+		"description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop,",
+		"passes a person's feedback or go-ahead to an escalated job or drops it, or files an issue.")]
+	public void Frontmatter_FilesThisJobChanges_HoldOnlyKeysAndIndentedLines(string file, string starts, string ends)
+	{
+		// Arrange
+		string[] lines = File.ReadAllLines(Path.Combine(RepositoryRoot.Find(), file));
+
+		// Act
+		int close = Array.IndexOf(lines, "---", 1);
+		string[] frontmatter = close > 0 ? lines[1..close] : [];
+		string[] descriptions = [.. frontmatter.Where(line => line.StartsWith("description:", StringComparison.Ordinal))];
+
+		// Assert
+		lines[0].Should().Be("---");
+		frontmatter.Should().NotBeEmpty().And.OnlyContain(line => IsKeyOrIndented(line));
+		descriptions.Should().ContainSingle().Which.Should().StartWith(starts).And.EndWith(ends);
+		frontmatter[Array.IndexOf(frontmatter, descriptions[0]) + 1].Should().MatchRegex(
+			"^[A-Za-z0-9-]+:", "the line after the description is the next key, not the description's last words");
+		IsKeyOrIndented("or escalate. Only the /workshop skill starts it.").Should().BeFalse("a wrapped line");
+		IsKeyOrIndented("decide which: approve, changes or escalate.").Should().BeFalse("a colon further on is no key");
+		IsKeyOrIndented("").Should().BeFalse("a blank line");
+		IsKeyOrIndented("   ").Should().BeFalse("a line of spaces");
+		IsKeyOrIndented("argument-hint: <issue>").Should().BeTrue("a key");
+		IsKeyOrIndented("model:").Should().BeTrue("a key with nothing after it");
+		IsKeyOrIndented("model:opus").Should().BeFalse("a key needs a space after its colon");
+		IsKeyOrIndented("  a continuation").Should().BeTrue("an indented line");
+	}
+
+	// A key is a name of letters, digits and hyphens from the first column, then a colon and a space or the line's end.
+	private static bool IsKeyOrIndented(string line)
+	{
+		return Regex.IsMatch(line, @"^[A-Za-z0-9-]+:( |$)") || Regex.IsMatch(line, @"^[ \t]+\S");
+	}
 }

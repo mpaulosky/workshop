@@ -315,7 +315,7 @@ public sealed class WorkshopSkillTests
 			skill, "### Have the orchestrator write a manual job", "### Hand a manual job back");
 
 		// Assert
-		write.Should().Contain("`.worktrees/<n>`").And.Contain("git -C .worktrees/<n> diff")
+		write.Should().Contain("`.worktrees/<n>`").And.Contain("the worktree diff (Ground rules) in its full form")
 			.And.Contain("Commit only on the person's word").And.Contain("Never push")
 			.And.Contain("Never spawn `workshop-builder`").And.Contain("/workshop manual <n> ready");
 	}
@@ -2968,10 +2968,11 @@ public sealed class WorkshopSkillTests
 			"only the merge script, the merge check, the trusted diff and the fetch of a missing main make a repository, "
 			+ "so no read has a copy of its own, and the fifth folder is the one of the reviewers' copy");
 		FetchMainScript().Should().NotContain(" diff ", "the repository that fetched main from GitHub makes no diff");
-		Regex.Matches(file, @"\bdiff --no-ext-diff\b").Should()
-			.ContainSingle("one command makes every diff of two commits");
-		Regex.Matches(file, "--name-only").Should().HaveCount(
-			2, "beside the trusted diff, only a manual fix's uncommitted files are listed by name");
+		Regex.Matches(file, @"\bdiff --no-ext-diff\b").Should().HaveCount(
+			2, "one command makes every diff of two commits, and one the diff of a manual Job's uncommitted work");
+		Regex.Matches(script, @"\bdiff --no-ext-diff\b").Should().ContainSingle("the trusted diff stands there once");
+		Regex.Matches(file, "(?<!config )--name-only").Should().HaveCount(
+			3, "beside the trusted diff, only the worktree diff's two names forms list files by name");
 		script.Should().Contain("own=$(command mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null)")
 			.And.Contain("trap 'command rm -rf \"$own\"' EXIT")
 			.And.Contain(
@@ -3172,9 +3173,9 @@ public sealed class WorkshopSkillTests
 		// Arrange
 		string skill = ReadSkill();
 		const string beforeTheCommit =
-			"Before committing a fix, list what it changed (`git -C .worktrees/<n> diff --name-only`, and for a merge "
-			+ "the conflicted files): a fix that touches a file matching `protectedPaths` or `humanPaths` in "
-			+ "`factory/config.json` is not committed.";
+			"Before committing a fix, list what it changed (the worktree diff (Ground rules) in its names form, and for a "
+			+ "merge in its conflicted-files form): a fix that touches a file matching `protectedPaths` or `humanPaths` "
+			+ "in `factory/config.json` is not committed.";
 		const string escalates =
 			"Anything else, or a check git can't answer, gets `job.cs move <n> escalated --note \"head moved after "
 			+ "review\"`, with no merge gate and no merge.";
@@ -8464,11 +8465,25 @@ public sealed class WorkshopSkillTests
 	[InlineData("filter-smudge", true, "")]
 	[InlineData("filter-process", true, "")]
 	[InlineData("fsmonitor", true, "")]
-	[InlineData("hook-folder", true, "")]
-	[InlineData("hook-path", true, "")]
+	[InlineData("hook-folder-reference-transaction", true, "")]
+	[InlineData("hook-folder-post-index-change", true, "")]
+	[InlineData("hook-path-reference-transaction", true, "")]
+	[InlineData("hook-path-post-index-change", true, "")]
 	[InlineData("hook-config", true, "")]
+	// A hook whose name holds a space, and one whose name starts and ends with one: a key cut or trimmed misses both.
+	[InlineData("hook-config-space", true, "")]
+	[InlineData("hook-config-edges", true, "")]
 	[InlineData("gpg-sign", true, "")]
 	[InlineData("verify-signatures", true, "")]
+	// A required filter that fails: plain git refuses the merge, and the script still makes it.
+	[InlineData("required-true", true, "")]
+	[InlineData("filter-with-equals", true, "")]
+	// A filter and a hook only the worktree's own config.worktree names, which a listing in the checkout misses.
+	[InlineData("worktree-config-filter", true, "")]
+	[InlineData("worktree-config-hook", true, "")]
+	// main moves a populated submodule whose own config names a filter, with submodule.recurse on: the control is
+	// the command that writes the worktree's files, which goes into the submodule without the script's option.
+	[InlineData("submodule", true, " M sub\n")]
 	public async Task MergeMainScript_WorktreeWithPlantedPrograms_MergesAndRunsNone(
 		string row, bool planted, string status)
 	{
@@ -8480,16 +8495,13 @@ public sealed class WorkshopSkillTests
 		MergeMain result = await RunMergeMainAsync(script, row);
 
 		// Assert
-		if (row == "hook-config" && !result.ControlRan)
-		{
-			Assert.Skip("This git doesn't know hooks a config names (hook.<name>.command), so the row proves nothing.");
-		}
-
+		SkipWhenGitKnowsNoConfigHooks(row, result.ControlRan);
 		result.ControlRan.Should().Be(
 			planted, "plain `git merge` has to run the planted program, or a quiet run here proves nothing");
 		result.WorkRan.Should().BeFalse("the script runs no planted program");
 		result.ExitCode.Should().Be(0, result.Error);
 		result.Output.Should().BeEmpty();
+		result.Sub.Should().Be(result.SubBefore, "a submodule stays at the commit it was checked out at");
 		(row == "nothing" ? result.Head : result.Parents).Should().Be(
 			row == "nothing" ? result.Before : $"{result.Head} {result.Before} {result.Main}",
 			"the head has the earlier head and then main as its parents, or stays when main brought nothing in");
@@ -8504,6 +8516,7 @@ public sealed class WorkshopSkillTests
 			"files" => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;run.sh=#!/bin/sh;run.sh is executable;",
 			"second" => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;d.txt=more;",
 			"placeholder" => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;.mcp.json=;",
+			"submodule" => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;sub/a.txt=one;",
 			_ => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;",
 		});
 	}
@@ -8541,6 +8554,556 @@ public sealed class WorkshopSkillTests
 		result.Status.Should().Be(status);
 		result.Files.Should().Be(files);
 		result.LeftInCache.Should().BeEmpty("the script removes its own folder");
+	}
+
+	// A process a Job left running can name a filter or a hook while the script works on the merge, so the script lists
+	// them right before the first command that would run one, and a listing that fails changes nothing.
+	[Theory]
+	[InlineData("smudge-at-fetch")]
+	[InlineData("smudge-at-pack-objects")]
+	[InlineData("hook-at-fetch")]
+	[InlineData("hook-at-pack-objects")]
+	[InlineData("failed-listing")]
+	public async Task MergeMainScript_ProgramNamedWhileItWorks_IsOffAndAFailedListingChangesNothing(string row)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		string script = BashBlock("workshop-merge-main");
+		string[] gitCalls = [.. Regex.Matches(script, @"""\$\{(?:safe|mine)\[@\]\}""[^\n]*").Select(call => call.Value)];
+		int listing = Array.FindIndex(gitCalls, call => call.Contains(" config ", StringComparison.Ordinal));
+		int import = script.IndexOf("command mv -fT -- \"$own/pack-$pack.$end\"", StringComparison.Ordinal);
+		int listed = script.IndexOf("config --name-only --get-regexp", StringComparison.Ordinal);
+		int overrides = script.IndexOf("export GIT_CONFIG_COUNT=$count", StringComparison.Ordinal);
+		int refresh = script.IndexOf("update-index -q --refresh", StringComparison.Ordinal);
+
+		// Act
+		MergeMain result = await RunMergeMainAsync(script, row);
+
+		// Assert
+		gitCalls.Count(call => call.Contains(" config ", StringComparison.Ordinal)).Should().Be(
+			1, "the filters and hooks are listed once");
+		gitCalls[listing].Should().Contain(
+			"-C \"$from\" config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]",
+			"the listing runs in the worktree, and only exit code 1 means nothing is listed");
+		gitCalls[listing - 1].Should().Contain(" pack-objects ", "the pack is made before the listing");
+		gitCalls[listing + 1].Should().Contain(
+			" update-index -q --refresh",
+			"no other git command stands between the listing and the first that runs a program");
+		import.Should().BeGreaterThan(0).And.BeLessThan(listed, "the pack import comes before the listing");
+		overrides.Should().BeGreaterThan(listed).And.BeLessThan(refresh, "the overrides are built from that listing");
+		if (row == "failed-listing")
+		{
+			result.ExitCode.Should().NotBe(0);
+			result.Error.Should().Be("NO CONFIG\n");
+			result.Output.Should().BeEmpty();
+			result.State.Should().Be(result.StateBefore, "the branch, the index and the files are as they were");
+			result.MergeState.Should().BeEmpty();
+			result.LeftInCache.Should().BeEmpty("the script removes its own folder");
+			return;
+		}
+
+		SkipWhenGitKnowsNoConfigHooks(row, result.ControlRan);
+		result.ControlRan.Should().BeTrue("plain `git merge` has to run the program once it is named");
+		result.Named.Should().BeTrue("the program has to be named while the script works, or the row proves nothing");
+		result.WorkRan.Should().BeFalse("a program named before the listing is turned off");
+		result.ExitCode.Should().Be(0, result.Error);
+		result.Output.Should().BeEmpty();
+		result.Parents.Should().Be($"{result.Head} {result.Before} {result.Main}");
+		result.Status.Should().BeEmpty();
+		result.Files.Should().Be("a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;");
+		result.Check.Should().Be("MATCHES\n");
+	}
+
+	// git run in a folder with no `.git` of its own answers for the checkout around it, and `core.worktree` makes it
+	// write to the folder it names. The script looks at both before it reads anything, and changes no folder.
+	[Theory]
+	[InlineData("no-git", "control control/.git")]
+	[InlineData("no-git-core-worktree", "control/.worktrees/7 control/.git")]
+	[InlineData("empty-git-folder", "control/.worktrees/7 control/.git")]
+	[InlineData("core-worktree", "control-other control/.git/worktrees/7")]
+	[InlineData("link", "control-other control/.git/worktrees/control-other")]
+	public async Task MergeMainScript_GitAnswersForAnotherFolder_FailsAndChangesNoFolder(string row, string plainGit)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(plainGit);
+		string script = BashBlock("workshop-merge-main");
+		int firstRead = script.IndexOf("rev-parse --verify 'HEAD^{commit}'", StringComparison.Ordinal);
+
+		// Act
+		MergeMain result = await RunMergeMainAsync(script, row);
+
+		// Assert
+		result.Control.Should().MatchRegex(
+			"^" + string.Join(' ', plainGit.Split(' ').Select(path => @"\S+/merge-main-test-[^/ ]+/" + Regex.Escape(path)))
+				+ "\n$",
+			"plain git there names another folder or another repository than the worktree's own, or the row proves nothing");
+		plainGit.Should().NotBe("control/.worktrees/7 control/.git/worktrees/7");
+		result.ExitCode.Should().NotBe(0);
+		result.Error.Should().Be("NO WORKTREE\n");
+		result.Output.Should().BeEmpty("no failure but a conflict prints anything, and never `CONFLICT`");
+		result.State.Should().Be(
+			result.StateBefore, "the worktree, the main checkout and the folder a setting names keep head, index and files");
+		result.StateBefore.Should().Contain(" ./.worktrees/7").And.Contain("refs/heads/feature/7-job");
+		result.WorkRan.Should().BeFalse();
+		result.LeftInCache.Should().BeEmpty("the script removes its own folder");
+		script.IndexOf("NO WORKTREE", StringComparison.Ordinal).Should().BeGreaterThan(0).And.BeLessThan(firstRead);
+		script.LastIndexOf("NO WORKTREE", StringComparison.Ordinal).Should().BeLessThan(
+			firstRead, "both looks stand before the first read of `HEAD`");
+	}
+
+	// This git may not know hooks a config names by itself: such a row then proves nothing, and says so.
+	private static void SkipWhenGitKnowsNoConfigHooks(string row, bool controlRan)
+	{
+		if (!controlRan && (row.StartsWith("hook-config", StringComparison.Ordinal)
+			|| row.StartsWith("hook-at-", StringComparison.Ordinal) || row == "worktree-config-hook"))
+		{
+			Assert.Skip("This git doesn't know hooks a config names (hook.<name>.command), so the row proves nothing.");
+		}
+	}
+
+	private const string DiffOfOne =
+		"diff --git a/a.txt b/a.txt\nindex 5626abf..f719efd 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n";
+
+	private const string DiffOfSeveral = DiffOfOne
+		+ "diff --git a/b.txt b/b.txt\nindex 5626abf..2bdf67a 100644\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n"
+		+ "-one\n+three\n";
+
+	private const string DiffOfAConflict =
+		"diff --cc a.txt\nindex 80858c1,ba2906d..0000000\n--- a/a.txt\n+++ b/a.txt\n@@@ -1,1 -1,1 +1,5 @@@\n"
+		+ "++<<<<<<< HEAD\n +branch\n++=======\n+ main\n++>>>>>>> main\n";
+
+	// A plain `git diff` in a manual Job's worktree runs what its git config and attributes name. Each planted row
+	// shows that it does under that form's plain command, and that the skill's worktree diff prints the same changes
+	// and runs none.
+	[Theory]
+	[InlineData("none", "", "", false, 0, "")]
+	[InlineData("one", "", "", false, 0, DiffOfOne)]
+	[InlineData("several", "", "", false, 0, DiffOfSeveral)]
+	[InlineData("conflict", "", "", false, 0, DiffOfAConflict)]
+	[InlineData("none", "--name-only", "", false, 0, "")]
+	[InlineData("one", "--name-only", "", false, 0, "a.txt\n")]
+	[InlineData("several", "--name-only", "", false, 0, "a.txt\nb.txt\n")]
+	[InlineData("several", "--name-only --diff-filter=U", "", false, 0, "")]
+	[InlineData("conflict", "--name-only --diff-filter=U", "", false, 0, "a.txt\n")]
+	[InlineData("one", "", "cdpath", false, 0, DiffOfOne)]
+	[InlineData("one", "", "defined", false, 0, DiffOfOne)]
+	[InlineData("one", "", "exported", false, 0, DiffOfOne)]
+	[InlineData("one", "", "aliases", false, 0, DiffOfOne)]
+	[InlineData("several", "--name-only", "defined", false, 0, "a.txt\nb.txt\n")]
+	[InlineData("several", "--name-only", "exported", false, 0, "a.txt\nb.txt\n")]
+	[InlineData("several", "--name-only", "aliases", false, 0, "a.txt\nb.txt\n")]
+	[InlineData("ext-diff", "", "", true, 0, DiffOfOne)]
+	[InlineData("driver-command", "", "", true, 0, DiffOfOne)]
+	[InlineData("textconv", "", "", true, 0, DiffOfOne)]
+	[InlineData("clean-filter", "", "", true, 0, DiffOfOne)]
+	[InlineData("process-filter", "", "", true, 0, DiffOfOne)]
+	[InlineData("fsmonitor", "", "", true, 0, DiffOfOne)]
+	// A file only touched: plain git refreshes the index, which runs the hook, and prints no change.
+	[InlineData("hook-folder", "", "", true, 0, "")]
+	[InlineData("hook-path", "", "", true, 0, "")]
+	[InlineData("hook-config", "", "", true, 0, "")]
+	[InlineData("hook-config-space", "", "", true, 0, "")]
+	// A required filter that fails: plain git refuses the diff, and the command still makes it.
+	[InlineData("required-true", "", "", true, 0, DiffOfOne)]
+	[InlineData("filter-with-equals", "", "", true, 0, DiffOfOne)]
+	[InlineData("worktree-config", "", "", true, 0, DiffOfOne)]
+	// A populated submodule with a changed file, a filter its own config names and `diff.submodule` set to `diff`:
+	// plain git starts a diff inside it, and the command reports no change of the worktree's own.
+	[InlineData("submodule", "", "", true, 0, "")]
+	[InlineData("promisor", "", "", true, 128, "")]
+	[InlineData("failed-listing", "", "", false, 1, "")]
+	[InlineData("clean-filter", "--name-only", "", true, 0, "a.txt\n")]
+	[InlineData("fsmonitor", "--name-only", "", true, 0, "a.txt\n")]
+	[InlineData("hook-folder", "--name-only", "", true, 0, "")]
+	[InlineData("hook-config-space", "--name-only", "", true, 0, "")]
+	[InlineData("required-true", "--name-only", "", true, 0, "a.txt\n")]
+	[InlineData("filter-with-equals", "--name-only", "", true, 0, "a.txt\n")]
+	[InlineData("worktree-config", "--name-only", "", true, 0, "a.txt\n")]
+	[InlineData("failed-listing", "--name-only", "", false, 1, "")]
+	[InlineData("clean-filter", "--name-only --diff-filter=U", "", true, 0, "")]
+	[InlineData("fsmonitor", "--name-only --diff-filter=U", "", true, 0, "")]
+	[InlineData("hook-folder", "--name-only --diff-filter=U", "", true, 0, "")]
+	[InlineData("failed-listing", "--name-only --diff-filter=U", "", false, 1, "")]
+	public async Task WorktreeDiffScript_WorktreeWithPlantedPrograms_ShowsTheChangesAndRunsNone(
+		string row, string form, string shell, bool planted, int exitCode, string output)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(form);
+		ArgumentNullException.ThrowIfNull(shell);
+		string script = BashBlock("--ignore-submodules=dirty <form>");
+		string[] gitCalls = [.. Regex.Matches(script, @"command git[^\n]*").Select(call => call.Value)];
+
+		// Act
+		ManualWorktree result = await RunInManualWorktreeAsync(
+			"diff", script.Replace("<form>", form, StringComparison.Ordinal), $"git -C control/.worktrees/7 diff {form}",
+			row, shell);
+
+		// Assert
+		SkipWhenGitKnowsNoConfigHooks(row, result.ControlRan);
+		result.ControlRan.Should().Be(
+			planted, "plain `git diff` in that form has to run the planted program, or a quiet run here proves nothing");
+		result.ShellControl.Should().Equal(result.ShellExpected, "every stand-in has to run and print in such a shell");
+		result.WorkRan.Should().BeFalse("the command runs no planted program");
+		result.ExitCode.Should().Be(exitCode, result.Error);
+		result.Output.Should().Be(output);
+		gitCalls.Should().HaveCount(2).And.OnlyContain(
+			call => call.StartsWith("command git --no-pager -C \"$folder\" ", StringComparison.Ordinal),
+			"a pager starts only on a terminal, so the option is read from the text");
+		gitCalls[0].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
+	}
+
+	// A plain `git merge --abort` in a manual Job's worktree runs what its git config and attributes name. Each
+	// planted row, planted after the merge was made, shows that it does, and that the skill's merge undo leaves the
+	// worktree as it was before the merge and runs none.
+	[Theory]
+	[InlineData("conflict", "", false, "")]
+	[InlineData("resolved", "", false, "")]
+	[InlineData("placeholder", "", false, "?? .mcp.json\n")]
+	[InlineData("conflict", "cdpath", false, "")]
+	[InlineData("conflict", "defined", false, "")]
+	[InlineData("conflict", "exported", false, "")]
+	[InlineData("conflict", "aliases", false, "")]
+	[InlineData("clean-filter", "", true, "")]
+	[InlineData("smudge-filter", "", true, "")]
+	[InlineData("process-filter", "", true, "")]
+	[InlineData("fsmonitor", "", true, "")]
+	[InlineData("hook-folder", "", true, "")]
+	[InlineData("hook-path", "", true, "")]
+	[InlineData("hook-config", "", true, "")]
+	[InlineData("hook-config-space", "", true, "")]
+	// A required filter that fails: plain git leaves the merge open, and the command still undoes it.
+	[InlineData("required-true", "", true, "")]
+	[InlineData("filter-with-equals", "", true, "")]
+	[InlineData("worktree-config", "", true, "")]
+	// A populated submodule moved during the merge, with `submodule.recurse` on and a filter its own config names:
+	// plain git checks it out again, and the command starts no git in it, so it stays where the merge left it.
+	[InlineData("submodule", "", true, " M sub\n")]
+	// No merge is open, or the listing fails: nothing changes, and a merge that was open stays open.
+	[InlineData("no-merge", "", false, null)]
+	[InlineData("failed-listing", "", false, null)]
+	public async Task AbortMergeScript_WorktreeWithPlantedPrograms_UndoesTheMergeAndRunsNone(
+		string row, string shell, bool planted, string? status)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(shell);
+		string script = BashBlock("merge --abort");
+		string[] gitCalls = [.. Regex.Matches(script, @"command git[^\n]*").Select(call => call.Value)];
+
+		// Act
+		ManualWorktree result = await RunInManualWorktreeAsync(
+			"abort", script, "git -C control/.worktrees/7 merge --abort", row, shell);
+
+		// Assert
+		SkipWhenGitKnowsNoConfigHooks(row, result.ControlRan);
+		result.ControlRan.Should().Be(
+			planted, "plain `git merge --abort` has to run the planted program, or a quiet run here proves nothing");
+		result.ShellControl.Should().Equal(result.ShellExpected, "every stand-in has to run and print in such a shell");
+		result.WorkRan.Should().BeFalse("the command runs no planted program");
+		gitCalls.Should().HaveCount(2).And.OnlyContain(
+			call => call.StartsWith("command git --no-pager -C \"$folder\" ", StringComparison.Ordinal));
+		gitCalls[0].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
+		if (status is null)
+		{
+			result.ExitCode.Should().NotBe(0);
+			result.Output.Should().BeEmpty();
+			result.State.Should().Be(result.StateBefore, "the head, the index, the files and the merge state stay");
+			result.StateBefore.Contains("MERGE_HEAD", StringComparison.Ordinal).Should().Be(row == "failed-listing");
+			return;
+		}
+
+		result.ExitCode.Should().Be(0, result.Error);
+		result.Output.Should().BeEmpty();
+		result.StateBefore.Should().Contain("MERGE_HEAD", "the row starts with an open merge");
+		result.Read.Should().Be(
+			$"HEAD={result.Before}\nBRANCH=ref: refs/heads/feature/7-job\nMERGE=\nA=branch\n"
+			+ $"FILES={(row == "placeholder" ? ".mcp.json " : "")}a.txt b.txt {(row == "submodule" ? "sub " : "")}\n"
+			+ $"SUB={(row == "submodule" ? "two" : "")}\n");
+		result.Status.Should().Be(status);
+	}
+
+	// The manual Job's sections read and undo with the two commands, never with plain git, and say what a failure of
+	// each means.
+	[Theory]
+	[InlineData(
+		"### Have the orchestrator write a manual job",
+		"### Hand a manual job back",
+		"Show the person the diff (the worktree diff (Ground rules) in its full form, and the status command (Ground "
+			+ "rules), run for `.worktrees/<n>`, for new files), naming each changed file that matches "
+			+ "`factory/config.json`'s `protectedPaths`, and stop.",
+		"When the worktree diff fails, stop and tell the person that the diff couldn't be made, with no commit and no "
+			+ "move.")]
+	[InlineData(
+		"### What changes for a manual job",
+		"## /workshop retro",
+		"Before committing a fix, list what it changed (the worktree diff (Ground rules) in its names form, and for a "
+			+ "merge in its conflicted-files form): a fix that touches a file matching `protectedPaths` or `humanPaths` "
+			+ "in `factory/config.json` is not committed.",
+		"When the worktree diff fails, the list is never taken as empty and the fix is not committed.")]
+	[InlineData(
+		"### What changes for a manual job",
+		"## /workshop retro",
+		"Undo a merge with the merge undo (Ground rules); leave any other fix uncommitted, since the settings deny the "
+			+ "commands that discard work, and name its changed files in `feedback.md` and the report for the person to "
+			+ "discard.",
+		"When the merge undo fails, stop and tell the person that the merge is still open.")]
+	public void Body_ManualJobsWorktree_EachPlaceUsesItsSafeCommand(string start, string end, string use, string failure)
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string section = SkillText.Between(skill, start, end);
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Assert
+		section.Should().Contain(use).And.Contain(failure);
+		skill.Should().NotContain("git -C .worktrees/<n> diff`").And.NotContain("git -C .worktrees/<n> diff --name-only")
+			.And.NotContain("git -C .worktrees/<n> merge --abort");
+		Regex.Matches(skill, @"-C \.worktrees/<n> (diff|merge --abort)(?! --no-ext-diff)").Should().BeEmpty(
+			"no place reads or undoes a manual Job's uncommitted work with plain git");
+		rules.Should().Contain(
+			"`<form>` is left out for the full form, is `--name-only` for the names form, and is `--name-only "
+			+ "--diff-filter=U` for the conflicted-files form.");
+		rules.Should().Contain(
+			"Any exit code but 0 means the diff couldn't be made: nothing it printed is read, and no list it gave is "
+			+ "taken as empty.");
+		rules.Should().Contain("Any exit code but 0 means the merge is still open.");
+	}
+
+	private sealed record ManualWorktree(
+		int ExitCode,
+		string Output,
+		string Error,
+		bool ControlRan,
+		bool WorkRan,
+		string Before,
+		string StateBefore,
+		string State,
+		string Read,
+		string Status,
+		string[] ShellControl,
+		string[] ShellExpected);
+
+	// Builds the row's checkout, runs the plain command in the control's worktree and the skill's command for the
+	// other, in the shell the row names, and reads what the command left without running a planted program.
+	private static async Task<ManualWorktree> RunInManualWorktreeAsync(
+		string kind, string script, string plain, string row, string shell)
+	{
+		string scratch = Directory.CreateTempSubdirectory("manual-worktree-test-").FullName;
+		string work = Path.Combine(scratch, "work");
+		string command = script.Replace("<n>", "7", StringComparison.Ordinal);
+		bool persons = shell is "defined" or "exported" or "aliases";
+
+		try
+		{
+			(int setupExit, string setup, string setupError) = await RunBashAsync(
+				$"KIND={kind}\n{ManualWorktreeSetup}", scratch, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkout should be set up:\n{setup}{setupError}");
+			await RunBashAsync(plain, scratch, scratch, row);
+			(_, string stateBefore, _) = await RunBashAsync(MergeMainState, work, scratch, row);
+
+			(int exitCode, string output, string error) = await RunBashAsync(
+				shell == "cdpath" ? "export CDPATH=\"$SCRATCH:$SCRATCH/work\"\n" + command
+					: persons ? InPersonsShell(shell, command) : command,
+				work,
+				scratch,
+				row,
+				Directory.Exists(Path.Combine(scratch, "bin")) ? Path.Combine(scratch, "bin") : null);
+
+			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
+			(_, string state, _) = await RunBashAsync(MergeMainState, work, scratch, row);
+			(_, string read, _) = await RunBashAsync(ManualWorktreeRead, work, scratch, row);
+			(_, string status, _) = await RunBashAsync(
+				BashBlock(" status --porcelain").Replace("<folder>", ".worktrees/7", StringComparison.Ordinal),
+				work,
+				scratch,
+				row);
+
+			return new ManualWorktree(
+				exitCode,
+				output,
+				error,
+				File.Exists(Path.Combine(scratch, "control.ran")),
+				workRan,
+				(await File.ReadAllTextAsync(
+					Path.Combine(scratch, "work.before"), TestContext.Current.CancellationToken)).Trim(),
+				stateBefore,
+				state,
+				read,
+				status,
+				persons ? await PersonsShellControlAsync(shell) : [],
+				persons ? EveryStandInPrinted : []);
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// What the worktree holds, read from its files and its git dir by name, so no program its config names runs.
+	private const string ManualWorktreeRead = """
+		dir=.git/worktrees/7
+		echo "HEAD=$(git --git-dir=.git rev-parse refs/heads/feature/7-job)"
+		echo "BRANCH=$(cat "$dir/HEAD")"
+		echo "MERGE=$(cd "$dir" && ls | grep -E '^(MERGE_|AUTO_MERGE)' | tr '\n' ' ')"
+		echo "A=$(cat .worktrees/7/a.txt)"
+		echo "FILES=$(cd .worktrees/7 && ls -A | grep -vE '^\.git' | tr '\n' ' ')"
+		echo "SUB=$(cat .worktrees/7/sub/a.txt 2>/dev/null)"
+		""";
+
+	private const string ManualWorktreeSetup = """
+		# Builds the row's checkout twice, as $SCRATCH/control and $SCRATCH/work, each with the job's worktree at
+		# .worktrees/7 and a planted program of its own that notes that it ran. KIND says what the worktree holds: `diff`
+		# an uncommitted change, `abort` an uncommitted merge of main that conflicts.
+		set -e
+		export GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z'
+		planted() { # <name> <what it does after noting that it ran>
+			printf '#!/bin/bash\necho ran >> "%s"\n%s\n' "$SCRATCH/$1.ran" "$2" > "$SCRATCH/$1.sh"
+			chmod +x "$SCRATCH/$1.sh"
+		}
+		build() {
+			local name=$1 at="$SCRATCH/$1" program="$SCRATCH/$1.sh" job="$SCRATCH/$1/.worktrees/7"
+			planted "$name" "${BODY:-exit 0}"
+			git init -q -b main "$at"
+			cd "$at"
+			echo '.worktrees/' > .gitignore
+			printf 'one\n' > a.txt
+			printf 'one\n' > b.txt
+			case $ROW in
+				filter-with-equals) echo '*.txt filter=a=b' > .gitattributes ;;
+				*-filter | required-true | worktree-config) echo '*.txt filter=x' > .gitattributes ;;
+				driver-command | textconv) echo '*.txt diff=planted' > .gitattributes ;;
+				submodule)
+					git init -q -b main "$SCRATCH/$name-sub"; printf 'one\n' > "$SCRATCH/$name-sub/a.txt"
+					echo '*.txt filter=x' > "$SCRATCH/$name-sub/.gitattributes"
+					git -C "$SCRATCH/$name-sub" add -A; git -C "$SCRATCH/$name-sub" commit -q -m sub
+					git -c protocol.file.allow=always submodule --quiet add "$SCRATCH/$name-sub" sub
+					printf 'two\n' > "$SCRATCH/$name-sub/a.txt"; git -C "$SCRATCH/$name-sub" commit -q -am moved ;;
+			esac
+			git add -A && git commit -q -m base
+			git worktree add -q .worktrees/7 -b feature/7-job
+			[[ $ROW != submodule ]] || git -C "$job" -c protocol.file.allow=always submodule --quiet update --init
+			if [[ $KIND == abort || $ROW == conflict ]]; then
+				printf 'branch\n' > "$job/a.txt"; git -C "$job" commit -q -am job
+				printf 'main\n' > a.txt; printf 'new\n' > c.txt
+				[[ $ROW != submodule ]] || git -C sub -c protocol.file.allow=always pull -q origin main
+				git add -A; git commit -q -m main
+				[[ $ROW == no-merge ]] || git -C "$job" merge -q main > /dev/null 2>&1 || true
+				[[ $ROW != submodule ]] || git -C "$job/sub" -c protocol.file.allow=always pull -q origin main
+				[[ $ROW != resolved ]] || { printf 'both\n' > "$job/a.txt"; git -C "$job" add a.txt; }
+			else
+				case $ROW in
+					none) ;;
+					several) printf 'two\n' > "$job/a.txt"; printf 'three\n' > "$job/b.txt" ;;
+					hook-*) touch -d '2001-01-01' "$job/a.txt" ;;
+					submodule) printf 'two\n' > "$job/sub/a.txt" ;;
+					*) printf 'two\n' > "$job/a.txt" ;;
+				esac
+			fi
+			git -C "$job" rev-parse HEAD > "$SCRATCH/$name.before"
+			case $ROW in
+				ext-diff) git config diff.external "$program" ;;
+				driver-command) git config diff.planted.command "$program" ;;
+				textconv) git config diff.planted.textconv "$program" ;;
+				clean-filter) git config filter.x.clean "$program" ;;
+				smudge-filter) git config filter.x.smudge "$program" ;;
+				process-filter) git config filter.x.process "$program" ;;
+				filter-with-equals) git config 'filter.a=b.clean' "$program"; git config 'filter.a=b.smudge' "$program" ;;
+				required-true) git config filter.x.clean "$program"; git config filter.x.smudge "$program"
+					git config filter.x.required true ;;
+				worktree-config) git config extensions.worktreeConfig true
+					git -C "$job" config --worktree filter.x.clean "$program"
+					git -C "$job" config --worktree filter.x.smudge "$program" ;;
+				fsmonitor) git config core.fsmonitor "$program" ;;
+				hook-folder) cp "$program" .git/hooks/post-index-change ;;
+				hook-path) mkdir "$SCRATCH/$name-hooks"; cp "$program" "$SCRATCH/$name-hooks/post-index-change"
+					git config core.hooksPath "$SCRATCH/$name-hooks" ;;
+				hook-config) git config hook.planted.command "$program"; git config hook.planted.event post-index-change ;;
+				hook-config-space) git config 'hook.a b.command' "$program"; git config 'hook.a b.event' post-index-change ;;
+				submodule)
+					if [[ $KIND == abort ]]; then
+						git -C "$job/sub" config filter.x.smudge "$program"; git config submodule.recurse true
+					else
+						git -C "$job/sub" config filter.x.clean "$program"; git config diff.submodule diff
+					fi ;;
+				promisor)
+					git init -q --bare "$SCRATCH/$name-remote"
+					git config remote.far.url "$SCRATCH/$name-remote"; git config remote.far.promisor true
+					git config remote.far.partialclonefilter blob:none; git config extensions.partialClone far
+					git config remote.far.uploadpack "$program"
+					blob=$(git rev-parse HEAD:a.txt); rm -f ".git/objects/${blob:0:2}/${blob:2}" ;;
+				placeholder) : > "$job/.mcp.json" ;;
+			esac
+			cd "$SCRATCH"
+		}
+		case $ROW in
+			clean-filter | smudge-filter | filter-with-equals | worktree-config | submodule) BODY='cat' ;;
+			textconv) BODY='cat "$1"' ;;
+			required-true) BODY='exit 1' ;;
+		esac
+		build control
+		build work
+		if [[ $ROW == failed-listing ]]; then
+			mkdir "$SCRATCH/bin"
+			printf '#!/bin/bash\n[[ " $* " != *" config "* ]] || exit 7\nexec %s "$@"\n' "$(command -v git)" \
+				> "$SCRATCH/bin/git"
+			chmod +x "$SCRATCH/bin/git"
+		fi
+		""";
+
+	// Lines whose words this Job doesn't change stand whole and on one line, as on `main`: a line only wrapped
+	// another way makes a diff nobody can read for what changed.
+	[Theory]
+	[InlineData(
+		".claude/skills/workshop/SKILL.md",
+		"You run the Workshop's pipeline (factory/docs/workshop.md). You spawn the agents, run the "
+			+ "scripts and carry files between")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"records what it does, the decisions behind it, and the order to build it in. Status: appro"
+			+ "ved direction, nothing built yet.")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"   the number of Builds, such as `round 2, build 3`. That number is every move to Build in"
+			+ " `job.json`'s history, whatever")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"4. **Any other existing test that fails** during a job is a regression the job caused: the"
+			+ " builder fixes its own code and")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"4. **The code reviewer checks overlap.** For each new test it looks for an existing test o"
+			+ "f the same method and scenario,")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"  that uses a changed component, in Light, Dark and two Palettes, saving PNGs to the job f"
+			+ "older. Deterministic, all .NET.")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"and not beside the owned files because the Workshop's own repository runs a different `ci."
+			+ "yml`. What one repository needs")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"`apply.sh` refuses before then, printing how the two differ, so what that copy did is move"
+			+ "d into the config and not lost.")]
+	[InlineData(
+		"factory/CLAUDE.md",
+		"- `JobFolders` (`factory/src/Workshop/Jobs/`) owns every path and file of a job: `factory/"
+			+ "jobs/<issue>/`, `.worktrees/<issue>`")]
+	public void Docs_LinesThisJobOnlyRewrapped_StandAsOnMain(string file, string line)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(file);
+		string path = Path.Combine(RepositoryRoot.Find(), file);
+
+		// Act
+		string[] lines = File.ReadAllLines(path);
+
+		// Assert
+		lines.Should().Contain(line, "the whole raw line stands in the file, with its indentation and no word moved");
 	}
 
 	// Both steps that bring main into a Job's branch use the one script, with main as a full id, and tell a conflict
@@ -8617,7 +9180,13 @@ public sealed class WorkshopSkillTests
 		string Status,
 		string Files,
 		string Check,
-		string[] LeftInCache);
+		string[] LeftInCache,
+		string SubBefore = "",
+		string Sub = "",
+		bool Named = false,
+		string StateBefore = "",
+		string State = "",
+		string Control = "");
 
 	// Builds the row's checkout, runs plain `git merge` in the control and the skill's script in the other, and reads
 	// what the script left: the head, the branch, the status, the files, step 7.4.1's check and the cache folder.
@@ -8636,18 +9205,16 @@ public sealed class WorkshopSkillTests
 			string[] lines = setup.Split('\n');
 			string before = Value(lines, "BEFORE=");
 			string main = Value(lines, "MAIN=");
-			await RunBashAsync(
-				"git -C \"$SCRATCH/control/.worktrees/7\" merge --no-edit \"$(cat \"$SCRATCH/control.main\")\"",
-				scratch,
-				scratch,
-				row);
+			(_, string control, _) = await RunBashAsync(MergeMainControl, scratch, scratch, row);
+			(_, string stateBefore, _) = await RunBashAsync(MergeMainState, work, scratch, row);
 
 			(int exitCode, string output, string error) = await RunBashAsync(
 				prefix + script.Replace("<main>", main, StringComparison.Ordinal)
 					.Replace("<n>", "7", StringComparison.Ordinal),
 				work,
 				scratch,
-				row);
+				row,
+				Directory.Exists(Path.Combine(scratch, "bin")) ? Path.Combine(scratch, "bin") : null);
 			if (row == "second" && exitCode == 0)
 			{
 				(_, string moved, _) = await RunBashAsync(MergeMainMovesOn, work, scratch, row);
@@ -8664,6 +9231,14 @@ public sealed class WorkshopSkillTests
 			string cache = Path.Combine(scratch, "home", ".cache");
 			string[] left = Directory.Exists(cache) ? [.. Directory.EnumerateFileSystemEntries(cache)] : [];
 			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
+			(_, string state, _) = await RunBashAsync(MergeMainState, work, scratch, row);
+			if (AnswersForAnotherFolder.Contains(row))
+			{
+				return new MergeMain(
+					exitCode, output, error, false, workRan, before, main, "", "", "", "", "", "", "", left,
+					StateBefore: stateBefore, State: state, Control: control);
+			}
+
 			(_, string read, string readError) = await RunBashAsync(MergeMainRead, work, scratch, row);
 			string[] found = read.Split('\n');
 			string head = Value(found, "HEAD=");
@@ -8699,7 +9274,13 @@ public sealed class WorkshopSkillTests
 				status,
 				Value(found, "FILES="),
 				check,
-				left);
+				left,
+				Value(lines, "SUB="),
+				Value(found, "SUB="),
+				File.Exists(Path.Combine(scratch, "named")),
+				stateBefore,
+				state,
+				control);
 		}
 		finally
 		{
@@ -8716,7 +9297,8 @@ public sealed class WorkshopSkillTests
 		echo "BRANCH=$("${git[@]}" symbolic-ref -q HEAD)"
 		echo "MERGE=$(ls "$("${git[@]}" rev-parse --git-dir)" | grep -E '^(MERGE_|AUTO_MERGE)' | tr '\n' ' ')"
 		files=
-		for file in a.txt b.txt c.txt d.txt run.sh .mcp.json; do
+		echo "SUB=$([[ ! -e sub/.git ]] || "${git[@]}" -C sub rev-parse HEAD)"
+		for file in a.txt b.txt c.txt d.txt run.sh .mcp.json sub/a.txt; do
 			[[ -e $file ]] || continue
 			files+="$file=$(tr '\n' ' ' < "$file" | sed 's/ $//');"
 			[[ $file != run.sh || ! -x $file ]] || files+="$file is executable;"
@@ -8732,6 +9314,39 @@ public sealed class WorkshopSkillTests
 		git commit -q -m more
 		echo "MAIN=$(git rev-parse HEAD)"
 		echo "BEFORE=$(git -C .worktrees/7 rev-parse HEAD)"
+		echo "SUB="
+		""";
+
+	// The rows in which git, run in the job's worktree, answers for another folder or another repository.
+	private static readonly string[] AnswersForAnotherFolder =
+		["no-git", "no-git-core-worktree", "empty-git-folder", "core-worktree", "link"];
+
+	// What plain git does in the control: the merge, or for the submodule row the command that writes the worktree's
+	// files, and for a worktree git answers for another folder in, which folder and repository it names.
+	private const string MergeMainControl = """
+		job="$SCRATCH/control/.worktrees/7"
+		case $ROW in
+			submodule) git -C "$job" read-tree -m -u HEAD "$(cat "$SCRATCH/control.main")" ;;
+			no-git | no-git-core-worktree | empty-git-folder | core-worktree | link)
+				echo "$(git -C "$job" rev-parse --show-toplevel) $(git -C "$job" rev-parse --absolute-git-dir)" ;;
+			*) git -C "$job" merge --no-edit "$(cat "$SCRATCH/control.main")" ;;
+		esac
+		""";
+
+	// Every folder the script could change, read without asking git in the worktree: the refs, each head and index,
+	// and every file, link and folder of the checkout, the worktree in it and the folder a setting names.
+	private const string MergeMainState = """
+		git --git-dir=.git for-each-ref
+		for file in .git/HEAD .git/worktrees/*/HEAD; do echo "$file $(cat "$file")"; done
+		sha256sum .git/index .git/worktrees/*/index
+		ls .git/worktrees/*/MERGE_HEAD .git/MERGE_HEAD 2>/dev/null
+		for at in . "$SCRATCH/work-other"; do
+			[[ -d $at ]] || continue
+			cd "$at"
+			find . -path ./.git -prune -o -printf '%y %p %l\n' | sort
+			find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum
+			cd "$OLDPWD"
+		done
 		""";
 
 	private const string MergeMainSetup = """
@@ -8749,6 +9364,25 @@ public sealed class WorkshopSkillTests
 			printf 'echo; echo made-up; echo "-----END PGP SIGNATURE-----"\n' >> "$SCRATCH/signer.sh"
 			chmod +x "$SCRATCH/signer.sh"
 		}
+		standin() { # a git that hands every call on to the real one, and in between does what the row asks for:
+			# it names the planted program in the worktree's config at the first call of one command, or fails the
+			# listing of the filters and hooks.
+			local real; real=$(command -v git)
+			printf '#!/bin/bash\nreal=%q\nwork="$SCRATCH/work"\n' "$real"
+			cat <<'STAND_IN_END'
+		at=${ROW##*-at-}
+		[[ $ROW != failed-listing || " $* " != *" --name-only "* ]] || exit 7
+		if [[ $ROW == *-at-* && " $* " == *" $at "* && ! -e $SCRATCH/named ]]; then
+			: > "$SCRATCH/named"
+			case $ROW in
+				smudge-*) "$real" -C "$work" config filter.x.smudge "$SCRATCH/work.sh" ;;
+				hook-*) "$real" -C "$work" config hook.planted.command "$SCRATCH/work.sh"
+					"$real" -C "$work" config hook.planted.event reference-transaction ;;
+			esac
+		fi
+		exec "$real" "$@"
+		STAND_IN_END
+		}
 		build() {
 			local name=$1 at="$SCRATCH/$1" program="$SCRATCH/$1.sh" job="$SCRATCH/$1/.worktrees/7" sign=()
 			planted "$name" "${BODY:-exit 0}"
@@ -8760,10 +9394,18 @@ public sealed class WorkshopSkillTests
 			case $ROW in
 				driver-committed | conflict*) echo 'a.txt merge=planted' > .gitattributes ;;
 				union) echo 'a.txt merge=union' > .gitattributes ;;
-				filter-*) echo '*.txt filter=x' > .gitattributes ;;
+				filter-with-equals) echo '*.txt filter=a=b' > .gitattributes ;;
+				filter-* | required-true | worktree-config-filter | smudge-at-*) echo '*.txt filter=x' > .gitattributes ;;
+				submodule)
+					git init -q -b main "$SCRATCH/$name-sub"; printf 'one\n' > "$SCRATCH/$name-sub/a.txt"
+					echo '*.txt filter=x' > "$SCRATCH/$name-sub/.gitattributes"
+					git -C "$SCRATCH/$name-sub" add -A; git -C "$SCRATCH/$name-sub" commit -q -m sub
+					git -c protocol.file.allow=always submodule --quiet add "$SCRATCH/$name-sub" sub
+					printf 'two\n' > "$SCRATCH/$name-sub/a.txt"; git -C "$SCRATCH/$name-sub" commit -q -am moved ;;
 			esac
 			git add -A && git commit -q -m base
 			git worktree add -q .worktrees/7 -b feature/7-job
+			[[ $ROW != submodule ]] || git -C "$job" -c protocol.file.allow=always submodule --quiet update --init
 			case $ROW in
 				union) printf '%s\n' 1 2 3 4 5 6 7 8 9 branch > "$job/a.txt" ;;
 				*) printf '%s\n' branch 2 3 4 5 6 7 8 9 > "$job/a.txt" ;;
@@ -8778,6 +9420,7 @@ public sealed class WorkshopSkillTests
 			case $ROW in
 				files) printf '#!/bin/sh\n' > run.sh; chmod +x run.sh; git rm -q c.txt ;;
 				verify-signatures) signer; sign=(-S) ;;
+				submodule) git -C sub -c protocol.file.allow=always pull -q origin main ;;
 			esac
 			if [[ $ROW == missing-main ]]; then
 				git clone -q "$at" "$SCRATCH/$name-far"
@@ -8805,10 +9448,36 @@ public sealed class WorkshopSkillTests
 				filter-smudge) git config filter.x.smudge "$program" ;;
 				filter-process) git config filter.x.process "$program" ;;
 				fsmonitor) git config core.fsmonitor "$program" ;;
-				hook-folder) cp "$program" .git/hooks/reference-transaction ;;
-				hook-path) mkdir "$SCRATCH/$name-hooks"; cp "$program" "$SCRATCH/$name-hooks/reference-transaction"
+				hook-folder-*) cp "$program" ".git/hooks/${ROW#hook-folder-}" ;;
+				hook-path-*) mkdir "$SCRATCH/$name-hooks"; cp "$program" "$SCRATCH/$name-hooks/${ROW#hook-path-}"
 					git config core.hooksPath "$SCRATCH/$name-hooks" ;;
 				hook-config) git config hook.planted.command "$program"; git config hook.planted.event reference-transaction ;;
+				hook-config-space) git config 'hook.a b.command' "$program"
+					git config 'hook.a b.event' reference-transaction ;;
+				hook-config-edges) git config 'hook. a .command' "$program"
+					git config 'hook. a .event' reference-transaction ;;
+				required-true) git config filter.x.clean "$program"; git config filter.x.smudge "$program"
+					git config filter.x.required true ;;
+				filter-with-equals) git config 'filter.a=b.smudge' "$program" ;;
+				worktree-config-filter) git config extensions.worktreeConfig true
+					git -C "$job" config --worktree filter.x.smudge "$program" ;;
+				worktree-config-hook) git config extensions.worktreeConfig true
+					git -C "$job" config --worktree hook.planted.command "$program"
+					git -C "$job" config --worktree hook.planted.event reference-transaction ;;
+				submodule) git -C "$job/sub" config filter.x.smudge "$program"; git config submodule.recurse true
+					git -C "$job/sub" rev-parse HEAD > "$SCRATCH/$name.sub" ;;
+				smudge-at-*) [[ $name != control ]] || git config filter.x.smudge "$program" ;;
+				hook-at-*) [[ $name != control ]] || { git config hook.planted.command "$program"
+					git config hook.planted.event reference-transaction; } ;;
+				failed-listing) touch -d '2001-01-01' "$job/a.txt" ;;
+				no-git) rm "$job/.git" ;;
+				no-git-core-worktree) rm "$job/.git"; git config core.worktree "$job" ;;
+				empty-git-folder) rm "$job/.git"; mkdir "$job/.git"; git config core.worktree "$job" ;;
+				core-worktree) mkdir "$SCRATCH/$name-other"; cp "$job"/*.txt "$SCRATCH/$name-other"
+					git config extensions.worktreeConfig true
+					git -C "$job" config --worktree core.worktree "$SCRATCH/$name-other" ;;
+				link) git worktree add -q "$SCRATCH/$name-other" -b feature/8-other feature/7-job
+					rm -rf "$job"; ln -s "$SCRATCH/$name-other" "$job" ;;
 				gpg-sign) git config commit.gpgSign true; git config gpg.program "$program" ;;
 				verify-signatures) git config merge.verifySignatures true; git config gpg.program "$program" ;;
 				placeholder) : > "$job/.mcp.json" ;;
@@ -8819,13 +9488,18 @@ public sealed class WorkshopSkillTests
 			cd "$SCRATCH"
 		}
 		case $ROW in
-			filter-clean | filter-smudge) BODY='cat' ;;
-			gpg-sign | verify-signatures) BODY='exit 1' ;;
+			filter-clean | filter-smudge | filter-with-equals | worktree-config-filter) BODY='cat' ;;
+			submodule | smudge-at-*) BODY='cat' ;;
+			gpg-sign | verify-signatures | required-true) BODY='exit 1' ;;
 		esac
 		build control
 		build work
 		echo "MAIN=$(cat "$SCRATCH/work.main")"
 		echo "BEFORE=$(cat "$SCRATCH/work.before")"
+		echo "SUB=$(cat "$SCRATCH/work.sub" 2>/dev/null)"
+		case $ROW in
+			*-at-* | failed-listing) mkdir "$SCRATCH/bin"; standin > "$SCRATCH/bin/git"; chmod +x "$SCRATCH/bin/git" ;;
+		esac
 		""";
 
 	// `gh` takes its repository from the checkout's git remotes, which a job's commands can write, so every call the
@@ -8953,45 +9627,108 @@ public sealed class WorkshopSkillTests
 		Regex.Count(skill, Regex.Escape("A go-ahead on a held job is recorded only at")).Should().Be(1);
 	}
 
-	// Each place that asks for a held job's go-ahead, or records one, points at the one rule and names no other commit.
+	// Each place that asks for a held job's go-ahead, or records one, points at the one rule and names no other commit:
+	// every sentence there that names `gate.json` or the Gate together with a head is one the rule allows, word for
+	// word, so no wording offers the Gate's head as the commit.
 	[Theory]
 	[InlineData(
 		"- **An escalated job**, after every",
 		"- send it back to Build with named changes",
 		"On a held job the question writes only the commit of the copy it shows, and none without a copy, as [the held "
 			+ "go-ahead rule](#workshop-with-anything-else) says.",
-		"or `gate.json`'s `head` on a held job")]
+		new string[0])]
 	[InlineData(
 		"8. When `gate.json` has `held`, a person reads the change before it's pushed.",
-		"The verdicts are advisory",
+		"9. Otherwise `job.cs move <n> approve`.",
 		"Write into the question's go-ahead the commit that copy was made at, never `gate.json`'s `head`, as [the held "
 			+ "go-ahead rule](#workshop-with-anything-else) says.",
-		"go-ahead `gate.json`'s `head`")]
+		new[]
+		{
+			"Write into the question's go-ahead the commit that copy was made at, never `gate.json`'s `head`, as [the "
+				+ "held go-ahead rule](#workshop-with-anything-else) says.",
+			"Show the person the full diff as the reviewers' copy, at the path step 6.1's review form printed at the "
+				+ "kept head, taken from your conversation and never from a file, and never "
+				+ "`factory/jobs/<n>/review.diff`, every reviewer's answer and `gate.json`'s `protectedChanged`, each "
+				+ "with its verdict from `gate.json`'s `tightening` (`tightens`, `loosens` or `cantJudge`) and that "
+				+ "verdict's reasons.",
+		})]
+	[InlineData(
+		"8. When `gate.json` has `held`, a person reads the change before it's pushed.",
+		"9. Otherwise `job.cs move <n> approve`.",
+		"Stop and ask the person ([Ask the person](#ask-the-person)): a go-ahead at the commit of the copy shown, "
+			+ "changes, or a drop.",
+		new[]
+		{
+			"Write into the question's go-ahead the commit that copy was made at, never `gate.json`'s `head`, as [the "
+				+ "held go-ahead rule](#workshop-with-anything-else) says.",
+			"Show the person the full diff as the reviewers' copy, at the path step 6.1's review form printed at the "
+				+ "kept head, taken from your conversation and never from a file, and never "
+				+ "`factory/jobs/<n>/review.diff`, every reviewer's answer and `gate.json`'s `protectedChanged`, each "
+				+ "with its verdict from `gate.json`'s `tightening` (`tightens`, `loosens` or `cantJudge`) and that "
+				+ "verdict's reasons.",
+		})]
 	[InlineData(
 		"3. `escalate`: `job.cs move <n> escalated --note '<reason>'`",
 		"4. `approve`: For every job",
 		"and write into the go-ahead the commit of the copy the question shows, never `gate.json`'s `head`, as [the held "
 			+ "go-ahead rule](#workshop-with-anything-else) says. With no copy to show, write none.",
-		"go-ahead `gate.json`'s `head`")]
+		new[]
+		{
+			"A held and unpushed job (step 7.1) may have no pull request, or one at an old head: mark none ready, put "
+				+ "the comment where step 6.8 puts it, on the issue, and write into the go-ahead the commit of the copy "
+				+ "the question shows, never `gate.json`'s `head`, as [the held go-ahead "
+				+ "rule](#workshop-with-anything-else) says.",
+		})]
 	[InlineData(
 		"- **A go-ahead on a held job**",
 		"**The held go-ahead rule.**",
 		"the person saw the local diff, so only the held go-ahead rule says whether it's recorded, and `<head>` is the "
 			+ "commit that rule names.",
-		"`<head>` is `gate.json`'s `head`")]
+		new[]
+		{
+			"- **A go-ahead on a held job** (`gate.json` has `held`, whether a pull request is open or not): the person "
+				+ "saw the local diff, so only the held go-ahead rule says whether it's recorded, and `<head>` is the "
+				+ "commit that rule names.",
+		})]
 	[InlineData(
 		"- **A go-ahead while the job's Gate runs**",
 		"- **A go-ahead taken back, changes or a drop**",
 		"On a held job there is none to keep then: the held go-ahead rule records nothing without a commit written in "
 			+ "a question.",
-		"on a held job, `gate.json`'s `head`")]
+		new[]
+		{
+			"It applies before the two bullets above, since the head the Gate ends at may not be the one the person saw.",
+			"Keep the commit they saw in your conversation only, fixed as you read their message and never read again "
+				+ "later: the head written in the question they answered, or with none, a head you noted in your "
+				+ "conversation when you showed them the job, before this Gate started.",
+			"Never read it back from `feedback.md` or any other file, which an agent or the branch's tests can write, "
+				+ "and never take it from `gate.json` or the pull request while the job's own Gate runs: that Gate "
+				+ "deletes the old `gate.json`, writes its own and can push before it exits, so either may already show "
+				+ "a head the person never read.",
+			"Once `gate.cs` exits, do what its step says with the result, then run `job.cs move <n> approve --go-ahead "
+				+ "<head> --note \"go-ahead from <person>\"` only when the Gate passed, the job is at Escalated and "
+				+ "`gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`.",
+		})]
 	[InlineData(
 		"- **A go-ahead while the job's Gate runs**",
 		"- **A go-ahead taken back, changes or a drop**",
 		"On a held job only the commit written in the question counts, as the held go-ahead rule says.",
-		"or, on a held job")]
+		new[]
+		{
+			"It applies before the two bullets above, since the head the Gate ends at may not be the one the person saw.",
+			"Keep the commit they saw in your conversation only, fixed as you read their message and never read again "
+				+ "later: the head written in the question they answered, or with none, a head you noted in your "
+				+ "conversation when you showed them the job, before this Gate started.",
+			"Never read it back from `feedback.md` or any other file, which an agent or the branch's tests can write, "
+				+ "and never take it from `gate.json` or the pull request while the job's own Gate runs: that Gate "
+				+ "deletes the old `gate.json`, writes its own and can push before it exits, so either may already show "
+				+ "a head the person never read.",
+			"Once `gate.cs` exits, do what its step says with the result, then run `job.cs move <n> approve --go-ahead "
+				+ "<head> --note \"go-ahead from <person>\"` only when the Gate passed, the job is at Escalated and "
+				+ "`gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`.",
+		})]
 	public void Body_HeldJobsGoAhead_EachPlaceUsesTheOneRule(
-		string start, string end, string usesRule, string otherSource)
+		string start, string end, string usesRule, string[] gateWithAHead)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(start);
@@ -9000,9 +9737,18 @@ public sealed class WorkshopSkillTests
 
 		// Act
 		string place = SkillText.Between(skill, start, end);
+		string[] found =
+		[
+			.. Regex.Split(place, @"(?<=[.:])\s+(?=[A-Z`\[(*])")
+				.Where(sentence => Regex.IsMatch(sentence, @"gate\.json|\bgate\b", RegexOptions.IgnoreCase)
+					&& Regex.IsMatch(sentence, @"(?<!go-a)head\b", RegexOptions.IgnoreCase))
+				.Select(sentence => sentence.Trim()),
+		];
 
 		// Assert
-		place.Should().Contain(usesRule).And.NotContain(otherSource);
+		place.Should().Contain(usesRule);
+		found.Should().Equal(
+			gateWithAHead, "no other sentence there may name `gate.json` or the Gate together with a head, in any wording");
 		place.Should().NotContain("latest run that passed when step 7.1 goes by that run");
 	}
 
@@ -9013,7 +9759,7 @@ public sealed class WorkshopSkillTests
 	// A script as a person's shell runs it, where each of the twelve names does its command's work and prints a line:
 	// as functions the shell defines (`defined`), as exported functions a new bash takes from its environment
 	// (`exported`), or as aliases, which bash expands in the lines it reads after them (`aliases`).
-	private static string InPersonsShell(string kind, string script)
+	internal static string InPersonsShell(string kind, string script)
 	{
 		return kind switch
 		{
@@ -9032,7 +9778,7 @@ public sealed class WorkshopSkillTests
 
 	// Calls each of the twelve by its plain name in such a shell, and gives the lines the stand-ins printed: all
 	// twelve, in order, only when every stand-in ran, did its command's work and printed.
-	private static async Task<string[]> PersonsShellControlAsync(string kind)
+	internal static async Task<string[]> PersonsShellControlAsync(string kind)
 	{
 		string scratch = Directory.CreateTempSubdirectory("persons-shell-test-").FullName;
 		const string calls = """
@@ -9055,7 +9801,7 @@ public sealed class WorkshopSkillTests
 		}
 	}
 
-	private static readonly string[] EveryStandInPrinted = [.. PersonsCommands.Select(name => name + " printed")];
+	internal static readonly string[] EveryStandInPrinted = [.. PersonsCommands.Select(name => name + " printed")];
 
 	// The trusted diff runs in the person's shell, whose functions and aliases can stand in for any command it calls
 	// by a plain name, and print. Its output is read as a hash, a path or a list of files, so no such line may reach

@@ -129,6 +129,9 @@ public sealed class BranchReviewSkillTests
 	[InlineData("hook-folder", 0, "", true)]
 	[InlineData("hook-path", 0, "", true)]
 	[InlineData("hook-config", 0, "", true)]
+	// A hook named `a b`, and one whose name starts and ends with a space: a name cut or trimmed leaves either on.
+	[InlineData("hook-config-space", 0, "", true)]
+	[InlineData("hook-config-edges", 0, "", true)]
 	// A filter in a populated submodule's own config, which git reads when it starts a status there.
 	[InlineData("submodule", 0, "", true)]
 	// A filter only the linked worktree's config.worktree names: the status is asked for that worktree.
@@ -139,11 +142,22 @@ public sealed class BranchReviewSkillTests
 	[InlineData("promisor", 128, "", true)]
 	// The listing of what to turn off fails though the status itself would work.
 	[InlineData("failed-listing", 1, "", false)]
+	// The person's shell, where each command the skills' scripts call by name is a function or an alias that prints.
+	[InlineData("clean", 0, "", false, "defined")]
+	[InlineData("clean", 0, "", false, "exported")]
+	[InlineData("clean", 0, "", false, "aliases")]
+	[InlineData("changes", 0, " M a.txt\nA  staged.txt\n?? dir/new.txt\n", false, "defined")]
+	[InlineData("changes", 0, " M a.txt\nA  staged.txt\n?? dir/new.txt\n", false, "exported")]
+	[InlineData("changes", 0, " M a.txt\nA  staged.txt\n?? dir/new.txt\n", false, "aliases")]
 	public async Task StatusCommand_FolderWithPlantedPrograms_ShowsTheChangesAndRunsNone(
-		string row, int exitCode, string printed, bool planted)
+		string row, int exitCode, string printed, bool planted, string shell = "")
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(shell);
 		string script = StatusCommand(WorkshopSkillPath);
+		string[] gitCalls = [.. Regex.Matches(script, @"\bgit\b[^\n]*").Select(call => call.Value)];
+		string[] shellControl = shell.Length == 0 ? [] : await WorkshopSkillTests.PersonsShellControlAsync(shell);
 		string scratch = Directory.CreateTempSubdirectory("status-command-test-").FullName;
 		string work = row == "worktree-config" ? "work-linked" : "work";
 		string control = row == "worktree-config" ? "control-linked" : "control";
@@ -155,14 +169,22 @@ public sealed class BranchReviewSkillTests
 
 			// Act
 			await RunBashAsync($"git -C \"$SCRATCH/{control}\" status --porcelain --untracked-files=all", scratch, row);
+			string command = script.Replace("<folder>", Path.Combine(scratch, work), StringComparison.Ordinal);
 			(int exit, string output, string error) = await RunBashAsync(
 				(row == "cdpath" ? "export CDPATH=\"$SCRATCH\"\n" : "")
-					+ script.Replace("<folder>", Path.Combine(scratch, work), StringComparison.Ordinal),
+					+ (shell.Length == 0 ? command : WorkshopSkillTests.InPersonsShell(shell, command)),
 				scratch,
 				row);
 
 			// Assert
-			if (planted && row == "hook-config" && !File.Exists(Path.Combine(scratch, "control.ran")))
+			shellControl.Should().Equal(
+				shell.Length == 0 ? [] : WorkshopSkillTests.EveryStandInPrinted,
+				"every stand-in has to run and print in such a shell, or a quiet run here proves nothing");
+			gitCalls.Should().HaveCount(2).And.OnlyContain(
+				call => call.StartsWith("git --no-pager -C \"$folder\" ", StringComparison.Ordinal),
+				"a pager starts only on a terminal, so the option is read from the text of every git call");
+			if (planted && row.StartsWith("hook-config", StringComparison.Ordinal)
+				&& !File.Exists(Path.Combine(scratch, "control.ran")))
 			{
 				Assert.Skip("This git doesn't know hooks a config names (hook.<name>.command), so the row proves nothing.");
 			}
@@ -188,7 +210,8 @@ public sealed class BranchReviewSkillTests
 		"the status command (Ground rules), run for `.`, may list only untracked files that are empty or links to "
 		+ "`/dev/null`, a sandbox's placeholders; otherwise stop and ask the person about the checkout")]
 	[InlineData("workshop", "### Have the orchestrator write a manual job", "### Hand a manual job back",
-		"Show the person the diff (`git -C .worktrees/<n> diff`, and the status command (Ground rules), run for "
+		"Show the person the diff (the worktree diff (Ground rules) in its full form, and the status command (Ground "
+		+ "rules), run for "
 		+ "`.worktrees/<n>`, for new files)")]
 	[InlineData("workshop", "### Hand a manual job back", "### End a manual job a reapply delivered",
 		"and the status command (Ground rules), run for `.worktrees/<n>`, must exit 0 and print nothing, with commits "
@@ -315,6 +338,10 @@ public sealed class BranchReviewSkillTests
 					git config core.hooksPath "$SCRATCH/$name-hooks"; touch -d '2001-01-01' a.txt ;;
 				hook-config) git config hook.planted.command "$program"; git config hook.planted.event post-index-change
 					touch -d '2001-01-01' a.txt ;;
+				hook-config-space) git config 'hook.a b.command' "$program"
+					git config 'hook.a b.event' post-index-change; touch -d '2001-01-01' a.txt ;;
+				hook-config-edges) git config 'hook. a .command' "$program"
+					git config 'hook. a .event' post-index-change; touch -d '2001-01-01' a.txt ;;
 				submodule)
 					git init -q -b main "$SCRATCH/$name-sub"; printf 'one\n' > "$SCRATCH/$name-sub/a.txt"
 					echo '*.txt filter=x' > "$SCRATCH/$name-sub/.gitattributes"
