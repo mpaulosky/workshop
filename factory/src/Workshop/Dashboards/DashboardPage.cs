@@ -441,7 +441,7 @@ public static class DashboardPage
 
 		html.Append(CultureInfo.InvariantCulture, $"""
 			<a class="card{state}" data-job="{job.Issue}" href="#job-{job.Issue}">
-			<span class="card-top"><span class="num">{Number(job)}</span>{PullText(job)}{track}{flag}</span>
+			<span class="card-top"><span class="num">{Number(dashboardJob)}</span>{PullText(job)}{track}{flag}</span>
 			<span class="feature">{Encode(job.Title)}</span>
 
 			""");
@@ -508,7 +508,7 @@ public static class DashboardPage
 			<section class="drawer" id="job-{job.Issue}" aria-label="Job {job.Issue}">
 			<a class="scrim" href="#" aria-label="Close"></a>
 			<div class="panel">
-			<p class="num">{Number(job)}{pull} · {job.Stage} · {Cost(dashboardJob)} · {Elapsed(job, now)}</p>
+			<p class="num">{Number(dashboardJob)}{pull} · {job.Stage} · {Cost(dashboardJob)} · {Elapsed(job, now)}</p>
 			<h3>{Encode(job.Title)}</h3>
 			<a class="close" href="#" aria-label="Close">×</a>
 
@@ -625,11 +625,19 @@ public static class DashboardPage
 		return run.Agent.StartsWith(AgentPrefix, StringComparison.Ordinal) ? run.Agent[AgentPrefix.Length..] : run.Agent;
 	}
 
-	private static string Number(Job job)
+	// The issue, its Round once it has one, and its Builds: more than its Rounds when one kept the Round.
+	private static string Number(DashboardJob dashboardJob)
 	{
-		return job.Round == 0
-			? string.Create(CultureInfo.InvariantCulture, $"#{job.Issue}")
-			: string.Create(CultureInfo.InvariantCulture, $"#{job.Issue} · round {job.Round}");
+		Job job = dashboardJob.Job;
+		if (job.Round == 0)
+		{
+			return string.Create(CultureInfo.InvariantCulture, $"#{job.Issue}");
+		}
+
+		string builds = dashboardJob.Builds > 0
+			? string.Create(CultureInfo.InvariantCulture, $", build {dashboardJob.Builds}")
+			: string.Empty;
+		return string.Create(CultureInfo.InvariantCulture, $"#{job.Issue} · round {job.Round}{builds}");
 	}
 
 	// The card's pull request, as text: the card is a link to the panel, and a link can't hold another.

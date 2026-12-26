@@ -59,7 +59,10 @@ script, prompt and config file here is written from scratch, and none of its fil
    `job.json` written before jobs kept it, the key is left out. The dashboard's card shows it as plain `PR #<n>` beside
    the issue and round, since the card is itself a link to the job's panel, and the panel links `PR #<n>` to
    `https://github.com/<repository>/pull/<n>`, from `repository` in `factory/config.json`. With no `repository`, the
-   panel shows it as plain text too. A job with no pull request shows neither.
+   panel shows it as plain text too. A job with no pull request shows neither. The card and the panel show the Round and
+   the number of Builds, such as `round 2, build 3`. That number is every move to Build in `job.json`'s history, whatever
+   sent the job there, so it goes up where the Round is kept: after a return to Spec, unless it gave the job its extra
+   Rounds, or a conflict with `main`. A job with no move to Build shows none.
 8. **Review** (routed, in parallel). Code always; security when intake flags `security`; UX and UI when it flags `ui`.
    The diff they read, `review.diff`, comes from a fresh bare repository made for that one diff and removed after it,
    filled from the worktree by full commit ids, against GitHub's own `main`, whose id is read from GitHub and never

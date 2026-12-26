@@ -409,6 +409,34 @@ public sealed class DashboardJobsTests : IDisposable
 	}
 
 	[Theory]
+	[InlineData("Spec", 0, 0)]
+	[InlineData("Spec Build", 1, 1)]
+	[InlineData("Spec Build Gate Review", 1, 1)]
+	[InlineData("Spec Build Gate Build", 2, 2)]
+	[InlineData("Spec Build Gate Review Build", 2, 2)]
+	[InlineData("Spec Build Gate Review Approve Build", 2, 2)]
+	[InlineData("Spec Build Gate Build Spec:tests Build", 3, 2)]
+	[InlineData("Spec Build Gate Review Approve Spec:widen Build", 2, 1)]
+	[InlineData("Spec Build Gate Build:conflict", 2, 1)]
+	[InlineData("Spec Build Gate Review Approve Build:end", 2, 2)]
+	[InlineData("Spec Build Gate Build Gate Build Gate Review Build:extra", 4, 4)]
+	[InlineData("Spec Build Escalated Build", 2, 2)]
+	public void Load_JobHistory_CountsEveryMoveToBuild(string moves, int builds, int round)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(moves);
+		Folders.For(42).WriteJob(MovedWithFlags(Job.Start(42, "Add User search"), moves));
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		DashboardJob job = jobs.Should().ContainSingle().Which;
+		job.Builds.Should().Be(builds);
+		job.Job.Round.Should().Be(round);
+	}
+
+	[Theory]
 	[MemberData(nameof(Stages))]
 	public void Load_JobAtAStage_ShowsOnlyThatStagesChips(
 		JobStage stage, JobIndicator[] indicators, JobAnswer[] answers)
@@ -686,11 +714,22 @@ public sealed class DashboardJobsTests : IDisposable
 
 	private static Job Moved(Job job, params JobStage[] stages)
 	{
+		return MovedWithFlags(job, string.Join(' ', stages));
+	}
+
+	// Moves the job through the Stages named, each with the flag after its colon, such as "Spec:tests".
+	private static Job MovedWithFlags(Job job, string moves)
+	{
 		DateTimeOffset at = s_start;
-		foreach (JobStage stage in stages)
+		foreach (string move in moves.Split(' '))
 		{
+			string[] parts = move.Split(':');
+			string? flag = parts.ElementAtOrDefault(1);
 			at = at.AddMinutes(5);
-			job = job.MoveTo(stage, 3, at, null).Value!;
+			job = job.MoveTo(
+				Enum.Parse<JobStage>(parts[0]), 3, at, null,
+				conflict: flag == "conflict", tests: flag == "tests", widen: flag == "widen",
+				extraRounds: flag == "extra", endGoAhead: flag == "end").Value!;
 		}
 
 		return job;
