@@ -28,6 +28,21 @@ public sealed class DashboardPageTests
 
 	private static readonly DateTimeOffset s_start = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
 
+	public static TheoryData<Job, string, string> Numbers => new()
+	{
+		{ Moved(Job.Start(42, "x"), JobStage.Spec), "#42", "Spec" },
+		{ new Job(42, "x", JobStage.Build, 1, []), "#42 · round 1", "Build" },
+		{ Moved(Job.Start(42, "x"), JobStage.Spec, JobStage.Build), "#42 · round 1, build 1", "Build" },
+		{
+			Moved(
+				Moved(Job.Start(42, "x"), JobStage.Spec, JobStage.Build, JobStage.Gate, JobStage.Build)
+					.MoveTo(JobStage.Spec, 3, s_start.AddMinutes(25), null, tests: true).Value!,
+				JobStage.Build),
+			"#42 · round 2, build 3",
+			"Build"
+		},
+	};
+
 	[Fact]
 	public void Render_IssueTitle_IsEncodedBecauseSomeoneElseWroteIt()
 	{
@@ -190,7 +205,7 @@ public sealed class DashboardPageTests
 		string html = DashboardPage.Render(Repository, [Dashboard(manual), Dashboard(workshop)], s_start, live: false);
 
 		// Assert
-		html.Should().Contain("""<span class="num">#42 · round 1</span><span class="track">manual</span>""");
+		html.Should().Contain("""<span class="num">#42 · round 1, build 1</span><span class="track">manual</span>""");
 		html.Split("class=\"track\"").Should().HaveCount(2, "only the manual job's card is tagged");
 	}
 
@@ -343,8 +358,24 @@ public sealed class DashboardPageTests
 			DashboardPage.Render(Repository, [Dashboard(job, Cost(42, ("workshop-builder", 1.25m)))], now, live: false);
 
 		// Assert
-		html.Should().Contain("#42 · round 1").And.Contain("""<span data-cost="42">$1.25</span>""")
+		html.Should().Contain("""<span class="num">#42 · round 1, build 1</span>""")
+			.And.Contain("""<span data-cost="42">$1.25</span>""")
 			.And.Contain("""<span data-elapsed="42">1h15m</span>""");
+	}
+
+	[Theory]
+	[MemberData(nameof(Numbers))]
+	public void Render_JobNumber_ShowsItsBuildsBesideItsRoundOnItsCardAndInItsPanel(
+		Job job, string number, string stage)
+	{
+		// Arrange
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(job)], s_start, live: false);
+
+		// Assert
+		html.Should().Contain($"<span class=\"num\">{number}</span>");
+		Drawer(html, 42).Should().Contain($"<p class=\"num\">{number} · {stage} · ");
 	}
 
 	[Fact]
