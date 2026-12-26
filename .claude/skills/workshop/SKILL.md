@@ -153,11 +153,11 @@ The request: $ARGUMENTS
 - **A dirty worktree at the Gate.** `gate.cs` refuses a worktree that isn't clean with `Gate.DirtyWorktree`, naming the
   files, in step 5.2 and in step 7.4.2. When the message starts with `The worktree has only empty untracked files`, the
   files are a sandbox's placeholders, which go once its commands have ended: wait 60 seconds in the background (`sleep
-  60`, a wait that calls no script), then run the same `gate.cs` command again, in step 7.4.2 with the same `--head
-  <head>`. Go by the start of the message alone, never by those words further on in it, where a file's name can hold
-  them. Run the command at most 30 times in one step: when the 30th run is refused the same way, the Job is refused,
-  never moved back to Build. Any other `Gate.DirtyWorktree` is refused at once, with no wait. Refused means: make no
-  move, no push and no merge, stop and tell the person, quoting the message. Never delete, commit or ignore a
+  60`, a wait that calls no script), then run the same `gate.cs` command again, in step 7.4.2 with the same
+  `--head <head>`. Go by the start of the message alone, never by those words further on in it, where a file's name
+  can hold them. Run the command at most 30 times in one step: when the 30th run is refused the same way, the Job is
+  refused, never moved back to Build. Any other `Gate.DirtyWorktree` is refused at once, with no wait. Refused means:
+  make no move, no push and no merge, stop and tell the person, quoting the message. Never delete, commit or ignore a
   placeholder yourself.
 - **No person's review.** `gate.cs` prints `NO PERSON REVIEW <issue>` on a line of its own when a Workshop Job's run
   passed and no person reviews its protected or `humanPaths` changes. Keep in your conversation, for each Job, whether
@@ -1802,9 +1802,8 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   job again: it goes on to step 7.4.
 - When step 7.4 would park a manual job whose go-ahead holds, the orchestrator may make these fixes itself, and only
   these, each as one commit in the repository's commit format, in `.worktrees/<n>`:
-  - a failed check: rerun it once (`gh run rerun <run> --repo <repository> --failed`), then `job.cs merge <n> --head
-    <head>` again, with
-    the head step 7.4.1 left; a second failure parks the job;
+  - a failed check: rerun it once (`gh run rerun <run> --repo <repository> --failed`), then
+    `job.cs merge <n> --head <head>` again, with the head step 7.4.1 left; a second failure parks the job;
   - `dotnet format` failures: run `dotnet format` on the solution the checks name;
   - `Gate.LongLine`: wrap each line it names, changing nothing else;
   - a conflict with `main`: merge it, keeping both sides of each conflict whole, only where each side only adds lines
