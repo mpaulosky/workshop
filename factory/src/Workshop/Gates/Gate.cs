@@ -10,6 +10,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -190,15 +191,20 @@ public sealed partial class Gate(
 		Outcome<JudgedRun> judged = await JudgeAsync(
 				folder.Worktree, baseline, job, lastChecks, folder.ReadBuildNotes(), folder.ReadSpec(), cancellationToken)
 			.ConfigureAwait(false);
-		if (judged.Value is not (GateResult result, var recordable))
+		if (judged.Value is not (GateResult result, var recordable, var configOnGitHub))
 		{
 			return Outcome<GateRun>.Fail(judged.ErrorCode ?? "Gate.Unknown", judged.Message ?? string.Empty);
 		}
 
+		// Sandboxed commands can write the config gate.cs read the setting from, so false counts only while the main
+		// checkout's file is the one GitHub's main holds and says so itself. Otherwise a person reviews.
+		bool personReviews = personReviewsProtected
+			|| !await ConfigLiftsPersonReviewAsync(configOnGitHub, cancellationToken).ConfigureAwait(false);
+
 		// A Workshop job's protected changes are pushed only once a person has seen them: CI runs the branch's own
 		// workflows with the repository's secrets. A go-ahead whose protected changes still match lets the push go on.
 		// A repository whose config says no person reviews them holds nothing.
-		bool needsPersonReview = personReviewsProtected && !manual && result.ProtectedChanged.Count > 0;
+		bool needsPersonReview = personReviews && !manual && result.ProtectedChanged.Count > 0;
 		// The go-ahead such a push rests on is the one the first read held, before the checks: a job another command
 		// moved while they ran is no longer the job its person gave it on, so nothing is pushed and nothing is held,
 		// whatever its go-ahead says now. When it was stopped too, the stop is the answer. A job only stopped, or one
@@ -213,7 +219,7 @@ public sealed partial class Gate(
 				.ConfigureAwait(false);
 		// It's said of every passing Workshop job there, pushed or not and whatever it changed, so /workshop and the
 		// approver skip a stop for a path only on the Gate's word. A manual job's person still decides its merge.
-		bool noPersonReview = result.Passed && !manual && !personReviewsProtected;
+		bool noPersonReview = result.Passed && !manual && !personReviews;
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
 				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held, result.Main, merge, intakeId,
@@ -227,7 +233,7 @@ public sealed partial class Gate(
 
 		GateRun run = new(
 			issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null, held,
-			result.ChecksFrom);
+			result.ChecksFrom, noPersonReview);
 		// A push of protected changes a person reviews, when it isn't held, got through on the person's go-ahead.
 		PushedJob pushing = new(
 			folder, read?.Stops?.Count ?? 0, OnGoAhead: needsPersonReview,
@@ -285,6 +291,34 @@ public sealed partial class Gate(
 		if (now.Value is { Clean: true } branch && branch.Head == result.Head)
 		{
 			TestedTree.Write(testedTreeFolder, new TestedTree(tree, result.Tests));
+		}
+	}
+
+	// Whether the main checkout's factory/config.json is a plain file with this blob's bytes, as they are or with LF
+	// endings, and those same bytes say personReviewsProtected is false. With no blob from GitHub, a missing file, a
+	// link, or bytes that are no config, a person reviews. It's judged before it's opened, as checks.sh is.
+	private async Task<bool> ConfigLiftsPersonReviewAsync(string? blob, CancellationToken cancellationToken)
+	{
+		if (blob is null)
+		{
+			return false;
+		}
+
+		try
+		{
+			FileInfo config = new(Path.Combine(folders.RepositoryRoot, ConfigFile));
+			if (config is not { Exists: true, LinkTarget: null, Length: > 0 })
+			{
+				return false;
+			}
+
+			byte[] bytes = await File.ReadAllBytesAsync(config.FullName, cancellationToken).ConfigureAwait(false);
+			return Matches(bytes, blob)
+				&& JsonSerializer.Deserialize(bytes, WorkshopJson.Default.WorkshopConfig) is { PersonReviewsProtected: false };
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+		{
+			return false;
 		}
 	}
 
@@ -390,7 +424,7 @@ public sealed partial class Gate(
 	private sealed record PushedJob(JobFolder Folder, int Stops, bool OnGoAhead, bool WasThere, Job? First);
 
 	// What one run of the rules found, and what a record of its count needs; null when its count may not be recorded.
-	private sealed record JudgedRun(GateResult Result, RecordableRun? Recordable);
+	private sealed record JudgedRun(GateResult Result, RecordableRun? Recordable, string? ConfigOnGitHub);
 
 	// A run in a fresh checkout whose files were the judged commit's tree before anything ran there: the id GitHub's
 	// main has for factory/checks.sh, which the main checkout's copy was before the checks started, and that tree's id.
@@ -568,7 +602,7 @@ public sealed partial class Gate(
 		if (!branch.Clean)
 		{
 			return Outcome<JudgedRun>.Fail(
-				"Gate.DirtyWorktree", "The worktree has uncommitted or untracked files; the gate judges commits only.");
+				"Gate.DirtyWorktree", await DirtyMessageAsync(worktree, cancellationToken).ConfigureAwait(false));
 		}
 
 		// Before any check runs: a run told which commit to judge judges no other.
@@ -685,7 +719,8 @@ public sealed partial class Gate(
 				branch.Head, failures, log, tests, forPerson, protectedChanged, seen, main.Commit, reused?.At, tightening),
 			freshRun is not null && mainsChecks is not null && tree is not null
 				? new RecordableRun(mainsChecks, tree)
-				: null));
+				: null,
+			main.RootBlobs.GetValueOrDefault(ConfigFile)));
 	}
 
 	// Each protected file the branch changed, from where the branch left main to its head: the base the changed-file
@@ -1025,6 +1060,9 @@ public sealed partial class Gate(
 	// The script the baseline runs from its own worktree, and a job's checks from the main checkout.
 	private const string SteeringScript = "factory/checks.sh";
 
+	// The config the main checkout's gate.cs reads, which says whether a person reviews protected changes.
+	private const string ConfigFile = "factory/config.json";
+
 	private static Outcome<T> NuGetConfigsAbove<T>(List<string> found)
 		where T : class
 	{
@@ -1277,6 +1315,53 @@ public sealed partial class Gate(
 	private static string BlobId(byte[] content, int idLength)
 	{
 		return Convert.ToHexStringLower(TestedTree.ObjectId("blob", content, idLength));
+	}
+
+	// Why a worktree that isn't clean is refused, naming every path its status lists, in the status's order. Only
+	// untracked placeholders get the message /workshop waits on: the Gate itself never ignores one. A status that
+	// fails or lists nothing names none, and is never taken for placeholders.
+	private async Task<string> DirtyMessageAsync(string worktree, CancellationToken cancellationToken)
+	{
+		const string commitsOnly = "the gate judges commits only.";
+		CommandResult status = await WorktreeGit.StatusAsync(git, worktree, cancellationToken).ConfigureAwait(false);
+		// Each line is two marks, a space and the path, as git prints it.
+		string[] lines = status.ExitCode == 0
+			? [.. status.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(line => line.Length > 3)]
+			: [];
+		if (lines.Length == 0)
+		{
+			return $"The worktree has uncommitted or untracked files; {commitsOnly}";
+		}
+
+		string paths = string.Join(", ", lines.Select(line => WorktreeGit.Shown(line[3..])));
+		return lines.All(line => IsPlaceholder(worktree, line))
+			? $"The worktree has only empty untracked files, such as a sandbox's placeholders: {paths}; {commitsOnly}"
+			: $"The worktree has uncommitted or untracked files: {paths}; {commitsOnly}";
+	}
+
+	// Whether a status line names what a sandbox leaves where a protected name is missing: an untracked path that is
+	// an empty plain file or a link to /dev/null. A path git prints in quotes isn't asked about, and neither is a
+	// folder, which git lists with a slash at its end.
+	private static bool IsPlaceholder(string worktree, string line)
+	{
+		string path = line[3..];
+		if (!line.StartsWith("?? ", StringComparison.Ordinal) || path[0] == '"' || path[^1] == '/')
+		{
+			return false;
+		}
+
+		try
+		{
+			FileInfo file = new(Path.Combine(worktree, path));
+			const FileAttributes notPlain = FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint;
+			return file.LinkTarget is string target
+				? target == "/dev/null"
+				: file is { Exists: true, Length: 0 } && (file.Attributes & notPlain) == 0;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return false;
+		}
 	}
 
 	private static Outcome<JudgedRun> BuildFilesAbove(List<string> found)
