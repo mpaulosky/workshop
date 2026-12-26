@@ -6112,8 +6112,9 @@ public sealed class WorkshopSkillTests
 		// Assert
 		bullet.Should().Contain(otherGate)
 			.And.Contain(
-				"While another kind of script runs, save the words at once and record the go-ahead by the bullets "
-				+ "above once that script exits.")
+				"While another kind of script runs and the job's own Gate doesn't, whether or not another job's gate "
+				+ "runs beside that script, save the words at once and record the go-ahead by the bullets above once "
+				+ "that script exits.")
 			.And.NotContain("no script runs beside the Gate");
 		ownGate.Should()
 			.Contain(
