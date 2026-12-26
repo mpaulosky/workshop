@@ -1555,7 +1555,8 @@ public sealed partial class AgentFilesTests
 
 	// A fix that needs a criterion or test the spec doesn't name is marked, so the orchestrator sends the job to the
 	// approver first and, on its `spec` ruling, the spec-writer adds it, instead of the builder adding behavior the spec
-	// never describes. The exception is a manual job, whose person changes its spec.
+	// never describes. The exception is a manual job whose `build.md` disputes no finding: its person changes its spec.
+	// Disputed findings go to the approver on every job, by the last rule of the workshop skill's step 6.7.
 	[Theory]
 	[InlineData("workshop-reviewer-code")]
 	[InlineData("workshop-reviewer-security")]
@@ -1576,13 +1577,19 @@ public sealed partial class AgentFilesTests
 			.And.Contain(
 				"The orchestrator then sends the job to the approver first: on its `spec` ruling the spec-writer adds it, "
 				+ "and the builder builds against that spec, so the spec stays what the job does. The exception is a "
-				+ "manual job with no go-ahead that holds and no finding marked `specForbidsFix`: it doesn't go to the "
-				+ "approver, and its person changes its spec.")
+				+ "manual job with no go-ahead that holds, no finding marked `specForbidsFix` and no `## Findings not "
+				+ "applied` section in its `build.md`: it doesn't go to the approver, and its person changes its spec.")
 			.And.NotContain("sends the job back to the spec-writer")
 			.And.Contain("`needsSpec` is `true` or `false`");
-		WorkshopReviewStep().Should().Contain(
-			"Unless it's a manual job, whose person changes its spec: `job.cs move <n> approve --note \"review findings "
-			+ "that need the spec\"`");
+		WorkshopReviewStep().Should()
+			.Contain(
+				"Unless it's a manual job, whose person changes its spec: `job.cs move <n> approve --note \"review "
+				+ "findings that need the spec\"`")
+			.And.Contain(
+				"and stop. But when `factory/jobs/<n>/build.md` has a `## Findings not applied` section, the builder disputed "
+				+ "findings: skip the rest of this step, and the approver rules on them and on every open finding. "
+				+ "8. When `gate.json` has `held`",
+				"the rule ends the step, with no exception around it");
 	}
 
 	// The approver rules on a disputed finding whether or not it's marked, and only then is a person asked.

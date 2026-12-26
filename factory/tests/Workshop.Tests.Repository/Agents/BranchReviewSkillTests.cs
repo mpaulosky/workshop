@@ -109,8 +109,9 @@ public sealed class BranchReviewSkillTests
 				+ "`\"needsSpec\": true`: say so, and let the person decide. Review makes two exceptions. When every such "
 				+ "finding has `\"specForbidsFix\": true` and is a missing test, the job goes to the spec-writer for those "
 				+ "tests, unless it's a manual job, its go-ahead holds or it has no send-back for tests left. A manual job "
-				+ "with no go-ahead that holds, a `\"needsSpec\": true` finding and none with `\"specForbidsFix\": true` "
-				+ "doesn't go to the approver: its person changes its spec.")
+				+ "with no go-ahead that holds, a `\"needsSpec\": true` finding, none with `\"specForbidsFix\": true` "
+				+ "and no `## Findings not applied` section in its `build.md` doesn't go to the approver: its person changes "
+				+ "its spec.")
 			.And.NotContain("or to a person when")
 			.And.NotContain("or to Spec when");
 	}

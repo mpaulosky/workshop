@@ -106,7 +106,8 @@ public sealed class QualityReviewSkillTests
 			+ "approver the issue too");
 	}
 
-	// Anyone on the machine could make a guessable folder first, and then swap the instructions a replay runs on.
+	// Whoever can write the folder can swap the instructions a replay runs on. Anyone on the machine could make a
+	// guessable one first, and a running job's commands can write `$TMPDIR` and not `~/.cache`.
 	[Fact]
 	public void Body_SavingTheReplayedVersions_UsesANewPrivateFolder()
 	{
@@ -121,9 +122,12 @@ public sealed class QualityReviewSkillTests
 
 		// Assert
 		save.Trim().Should().Be(
-			"1. Make a new private folder with `mktemp -d \"${TMPDIR:-/tmp}/replay.XXXXXX\"`, and use the path it prints in "
-			+ "every later command and prompt, never a folder at a fixed path, which another user of the machine could have "
-			+ "made first. Save each version of the agent's file, without its frontmatter, in it.");
-		skill.Should().NotContain("$TMPDIR/replay/");
+			"1. Make a new private folder with `mkdir -p ~/.cache && mktemp -d ~/.cache/workshop-replay.XXXXXX`, run outside "
+			+ "the sandbox, and use the path it prints in every later command and prompt. A job's commands can't write "
+			+ "`~/.cache`. Never use a folder in `$TMPDIR`, `/tmp` or the repository instead, where they could change the "
+			+ "instructions a replay runs on, or one at a fixed path, which another user of the machine could have made "
+			+ "first. Save each version of the agent's file, without its frontmatter, in it, outside the sandbox too. When "
+			+ "the review is done, remove the folder with `command rm -rf -- <its path>`, also outside the sandbox.");
+		skill.Should().NotContain("$TMPDIR/replay/").And.NotContain("${TMPDIR:-/tmp}");
 	}
 }
