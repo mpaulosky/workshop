@@ -258,11 +258,11 @@ The hook runs no program, git included: it runs outside the sandbox, and a sandb
 build files, `.gitattributes` and `.git/config`, through which git runs commands of the repository's choosing. It tells
 a worktree of the project's repository from its `.git` file and git's `commondir` file. A forged record or list, or a
 file overwritten by one with exactly the listed modification time and size, only lets Claude stop early, or sends it
-back at most 3 times: the pre-push hook and CI run the checks again. It leaves the main checkout alone, which is other sessions', and after 3
-times sending Claude back without a pass it lets Claude stop. It runs when a session stops, not when a subagent the
-session started does. It does run for a `/workshop run --team` builder, which is a teammate, and can send it back after
-it has sent its answer, so the builder has the checks pass before it sends `done`, and the lead ignores a later
-message.
+back at most 3 times: the pre-push hook and CI run the checks again. It leaves the main checkout alone, which is other
+sessions', and after 3 times sending Claude back without a pass it lets Claude stop. It runs when a session stops, not
+when a subagent the session started does. It does run for a `/workshop run --team` builder, which is a teammate, and can
+send it back after it has sent its answer, so the builder has the checks pass before it sends `done`, and the lead
+ignores a later message.
 
 A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a
 prompt asking for a compact answer. `/workshop run --team` still needs `SendMessage` between its lead and each job's

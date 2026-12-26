@@ -15,14 +15,15 @@ plain file in a real TestResults/ folder, a deleted file isn't seen; the pre-pus
 
 A passing factory/checks.sh writes TestResults/checks-passed, "full" or "docs" (a --docs run), timed at the moment the
 run started, and TestResults/checks-files, the files there as it passed, each with its modification time and size.
-Build output, packages, test results and git's own folder are skipped (SKIPPED). So is a git-ignored file the run wrote, such as a build's generated CSS, while
-it's as the run left it: the run lists them in TestResults/checks-ignored, since git, which this hook doesn't run,
-judges what's ignored. A file deleted while a passing run is still going isn't on that run's list, so it doesn't send
-Claude back. The session's start, which this hook notes at SessionStart, is the line with no record, so a session that
-changed nothing isn't sent back; a worktree made during the session looks changed, so its first stop asks for the
-checks. Then it exits 2 telling Claude to run the checks itself, in its own sandboxed shell. A "docs" record covers a
-session that changed only Markdown at the root or under docs/, and its list keeps the other files' entries of an
-earlier pass, so it never covers a code file deleted or overwritten; a "full" record covers everything before it.
+Build output, packages, test results and git's own folder are skipped (SKIPPED). So is a git-ignored file the run wrote,
+such as a build's generated CSS, while it's as the run left it: the run lists them in TestResults/checks-ignored, since
+git, which this hook doesn't run, judges what's ignored. A file deleted while a passing run is still going isn't on that
+run's list, so it doesn't send Claude back. The session's start, which this hook notes at SessionStart, is the line with
+no record, so a session that changed nothing isn't sent back; a worktree made during the session looks changed, so its
+first stop asks for the checks. Then it exits 2 telling Claude to run the checks itself, in its own sandboxed shell. A
+"docs" record covers a session that changed only Markdown at the root or under docs/, and its list keeps the other
+files' entries of an earlier pass, so it never covers a code file deleted or overwritten; a "full" record covers
+everything before it.
 
 The record and the lists are the worktree's to write, so a forged one, or a file overwritten by one with exactly the
 listed modification time and size, only lets Claude stop early, or sends it back at most 3 times; no path a list names

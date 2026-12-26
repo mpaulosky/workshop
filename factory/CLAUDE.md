@@ -967,8 +967,8 @@
   list doesn't name it and it was made, moved or renamed after that start. With no pass, the session's start takes the
   run's place. A sandbox's placeholder, which is an empty file no one may write or a link to `/dev/null`, is never on
   the list and is no change. With no list, one over 16 MiB or one that isn't a plain file in a real `TestResults/`
-  folder, a deleted file isn't seen; the pre-push hook and CI still run the checks. The folders the hook skips, what's a placeholder and what's a document are each written
-  in both files, so change them together.
+  folder, a deleted file isn't seen; the pre-push hook and CI still run the checks. The folders the hook skips, what's a
+  placeholder and what's a document are each written in both files, so change them together.
 - `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page (a card opens its panel
   through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the
   checkout's folder). It has no scripts but one, and that only while a job waits on its person with a question: above
