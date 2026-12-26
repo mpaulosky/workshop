@@ -236,21 +236,37 @@ largest entries, for them to choose what to delete. It only warns: it never dele
 
 When Claude stops in a worktree of the project's repository, the Stop hook sends it back to run `checks.sh --in
 <tree>` itself when the worktree changed since the checks last passed. A passing run writes `TestResults/checks-passed`
-(`full`, or `docs` under `--docs`), timed at the run's start so a change made during the run isn't covered. The hook
-compares that time with each file's and folder's in the worktree, skipping build output, packages, test results and
-`.git`; a folder stands in for what was removed from it. With no record, the session's start, which the hook notes at
-`SessionStart`, is the line, so a session that changed nothing isn't sent back, though a worktree made during the
-session is asked for the checks once. A `docs` pass covers a session that changed only Markdown at the root or under
-`docs/`.
+(`full`, or `docs` under `--docs`), timed at the run's start so a change made during the run isn't covered, and
+`TestResults/checks-files`, the files there as it passed, each with its modification time and size. The hook skips build
+output, packages, test results and `.git`, and notes the session's start at `SessionStart`. A session that changed
+nothing isn't sent back only while the last pass's list, if there is one, still matches the files: a run that fails
+removes the record and keeps that list. A worktree made during the session is asked for the checks once.
+
+The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after the
+passing run's start, when the list that run wrote, `TestResults/checks-files`, names it and it's gone or its
+modification time or size isn't the one listed, or when the list doesn't name it and it was made, moved or renamed
+after that start. With no pass, the session's start takes the run's place. A sandbox's placeholder, which is an empty
+file no one may write or a link to `/dev/null`, is never on the list and is no change. With no list, one over 16 MiB or
+one that isn't a plain file in a real `TestResults/` folder, a deleted file isn't seen; the pre-push hook and CI still
+run the checks.
+
+With a list, a file it doesn't name is new whatever its times, which shows a file in a folder that was moved in whole.
+With no list, a file made before that start in a folder moved in after it isn't seen either.
+
+A `docs` pass covers a session that changed only Markdown at the root or under `docs/`. Its list keeps an earlier
+pass's entries of the other files, so a code file deleted or overwritten still asks for every check. A run that fails or
+is killed leaves the last pass's list as it was. The list says what was there as the run passed, so the hook doesn't see
+a file deleted, or overwritten by one with an old modification time, while that run was still going.
 
 The hook runs no program, git included: it runs outside the sandbox, and a sandboxed command can write `checks.sh`, the
 build files, `.gitattributes` and `.git/config`, through which git runs commands of the repository's choosing. It tells
-a worktree of the project's repository from its `.git` file and git's `commondir` file. A forged record, or a change
-that keeps its old modification time, only lets Claude stop early: the pre-push hook and CI run the checks again. It
-leaves the main checkout alone, which is other sessions', and after 3 times sending Claude back without a pass it lets
-Claude stop. It runs when a session stops, not when a subagent the session started does. It does run for a
-`/workshop run --team` builder, which is a teammate, and can send it back after it has sent its answer, so the builder
-has the checks pass before it sends `done`, and the lead ignores a later message.
+a worktree of the project's repository from its `.git` file and git's `commondir` file. A forged record or list, or a
+file overwritten by one with exactly the listed modification time and size, only lets Claude stop early, or sends it
+back at most 3 times: the pre-push hook and CI run the checks again. It leaves the main checkout alone, which is other
+sessions', and after 3 times sending Claude back without a pass it lets Claude stop. It runs when a session stops, not
+when a subagent the session started does. It does run for a `/workshop run --team` builder, which is a teammate, and can
+send it back after it has sent its answer, so the builder has the checks pass before it sends `done`, and the lead
+ignores a later message.
 
 A session starts agents and never messages them afterwards: a reviewer whose answer is cut off is started again with a
 prompt asking for a compact answer. `/workshop run --team` still needs `SendMessage` between its lead and each job's

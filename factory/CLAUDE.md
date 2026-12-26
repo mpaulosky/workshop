@@ -978,7 +978,9 @@
   included. The sweep removes only an item that meets every condition: it's directly in that folder, the current user
   owns it, its own last-modified time is over 2 hours ago (a folder's own, not its contents'), it isn't a link, and it's
   a file named `CodeCoverage.*` or a folder named `workshop-tests-<32 lowercase hex digits>` or `workshop-run.*`. It
-  follows `${TMPDIR:-/tmp}` itself when that's a link.
+  follows `${TMPDIR:-/tmp}` itself when that's a link. From the person's cache folder (`.cache` in `HOME`), where the
+  run's own results folder goes, it removes only such old `workshop-run.*` folders, and nothing, without a word, when it
+  can't write there. A relative `TMPDIR` counts from the tree, and an exported `noglob` or `GLOBIGNORE` doesn't count.
   A folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
   the checks' result.
 - `checks.sh` starts every `dotnet test`, fast or slow and the reruns too, with `setsid`, in a session of its own that
@@ -987,6 +989,30 @@
   busybox) and without it fails before the build with `checks.sh: missing tool: setsid`. macOS doesn't come with it.
   `checks.sh` turns job control off for itself (`set +m`), since with a caller's `bash -m` or exported `SHELLOPTS`
   `setsid` would fork and exit 0, and a failed run would count as passed.
+- `checks.sh` writes three files to `TestResults/` when it passes, for the Stop hook (`.claude/hooks/on-stop.py`):
+  `checks-passed`, `checks-ignored` (the git-ignored files the run wrote) and `checks-files`, an entry for every regular
+  file and link in the tree: its own modification time in seconds with at least nine digits after the dot, its size in
+  bytes and its path, with a space between them and a NUL at the end. A `--docs` pass also keeps the earlier list's
+  entries whose paths aren't documents, and a run that fails or is killed leaves the last pass's list as it was. A
+  command a job left running can plant links there, or put a link or another folder in the place of `TestResults/`
+  itself. So each file is written under a new name and renamed into place. The steps, the reports, the reruns' logs and
+  the summary are written in a folder of the run's own first, another `workshop-run.<random>` that no test run gets as
+  its `TMPDIR`. The run's own results folder is made in the person's cache folder, where sandboxed commands can't write,
+  and in the temporary folder only when that can't be written. The results are brought over before a pass is recorded
+  and from the `EXIT` trap, which removes the folder, and each top-level one replaces what stands at its name whole, a
+  folder included. The script never goes by name alone into a folder in `TestResults/`: it copies the results into a new
+  one there, checks which folder it entered and holds it open, and renames each from there. A run whose `TestResults/`
+  isn't the folder it made any more writes and deletes nothing there, says so, and fails unless its pass was already
+  recorded. The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after
+  the passing run's start, when the list that run wrote, `TestResults/checks-files`, names it and it's gone or its
+  modification time or size isn't the one listed, or when the list doesn't name it and it was made, moved or renamed
+  after that start. With no pass, the session's start takes the run's place. A sandbox's placeholder, which is an empty
+  file no one may write or a link to `/dev/null`, is never on the list and is no change. With no list, one over 16 MiB
+  or one that isn't a plain file in a real `TestResults/` folder, a deleted file isn't seen; the pre-push hook and CI
+  still run the checks. With a list, a file it doesn't name is new whatever its times, which shows a file in a folder
+  that was moved in whole. With no list, a file made before that start in a folder moved in after it isn't seen either.
+  The folders the hook skips, what's a placeholder and what's a document are each written in both files, so change them
+  together.
 - `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page (a card opens its panel
   through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the
   checkout's folder). It has no scripts but one, and that only while a job waits on its person with a question: above

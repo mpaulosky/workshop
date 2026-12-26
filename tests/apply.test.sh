@@ -848,43 +848,22 @@ check "checks.sh needs no PowerShell" bash -c "! grep -qE '\\bpwsh\\b|playwright
 # --- checks.sh reruns a failed test once ---------------------------------------------------------------------------
 part "checks.sh reruns a failed test once"
 
-# A fake dotnet for these runs only: the solution lists one test project, which MSBuild says is a test project (or
-# can't read, while $work/msbuild-fails exists), and the steps before the tests pass. ReportGenerator logs its
-# arguments to $work/tool.log and writes an empty summary. A test run writes a TRX report in which one test of three
-# failed, a theory's two cases, and exits 2; a rerun (one with --filter-method) logs its arguments and exits with
-# $work/rerun-code. `run` is the real dotnet, which runs the summary.
-mkdir -p "$work/dotnet-bin"
-cat >"$work/dotnet-bin/dotnet" <<'FAKE'
-#!/usr/bin/env bash
-case "$1" in
-run) exec "$REAL_DOTNET" "$@" ;;
-sln) printf 'Project(s)\n----------\ntests/Fx.Tests/Fx.Tests.csproj\n' ;;
-msbuild)
-	[[ -e "$FAKE_WORK/msbuild-fails" ]] && { echo "error MSB4025: The project file could not be loaded."; exit 1; }
-	echo '{"Properties":{"IsTestProject":"","IsTestingPlatformApplication":"true"}}'
-	;;
-tool)
-	printf '%s\n' "$*" >>"$FAKE_WORK/tool.log"
-	for arg in "$@"; do
-		[[ "$arg" == -targetdir:* ]] && mkdir -p "${arg#-targetdir:}" && : >"${arg#-targetdir:}/Summary.txt"
-	done
-	;;
-test)
-	results="" trx=""
-	while (($# > 0)); do
-		case "$1" in
-		--results-directory) results="$2" ;;
-		--report-xunit-trx-filename) trx="$2" ;;
-		--filter-method)
-			printf '%s\n' "$*" >>"$FAKE_WORK/rerun.log"
-			exit "$(cat "$FAKE_WORK/rerun-code")"
-			;;
-		esac
-		shift
-	done
-	[[ -e "$FAKE_WORK/tests-pass" ]] && exit 0
-	mkdir -p "$results"
-	cat >"$results/$trx" <<'TRX'
+# A fake dotnet for these runs only: the solution lists one test project, or two while $work/two-projects exists,
+# which MSBuild says is a test project (or can't read, while $work/msbuild-fails exists), and the steps before the
+# tests pass. A test run writes a TRX report in which one test of three failed, a theory's two cases, and exits 2, or
+# one that passed while $work/tests-pass exists; it writes a coverage file and a file of its own too. A rerun (one
+# with --filter-method) logs its arguments, writes a report and exits with $work/rerun-code. ReportGenerator logs its
+# arguments to $work/tool.log and writes its three files, one made of the coverage files it was given. `run` is the
+# real dotnet, which runs the summary, with the person's own HOME, where its caches are, and a full path as its
+# TMPDIR. Each writes by name in the folder it's given, as a program that follows a link does. Before a program
+# writes, it runs $work/at-<restore, build, test, rerun, tool or summary> when that's there, and after it wrote, it
+# leaves $work/waiting and waits when $work/wait names it. A test run, a rerun, ReportGenerator and the summary each
+# note in $work/folders the run's folder they were told to write in, its mode and their TMPDIR, and a first test run
+# notes in $work/held what the temporary and the cache folder hold.
+mkdir -p "$work/dotnet-bin" "$work/reports" "$work/home"
+# Every run of checks.sh in this part gets a HOME of the test's own, so none touches the person's cache folder.
+export PERSON_HOME="${HOME:-}" HOME="$work/home"
+cat >"$work/reports/failed.trx" <<'TRX'
 <?xml version="1.0" encoding="utf-8"?>
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
 <Results>
@@ -899,6 +878,117 @@ test)
 </TestDefinitions>
 </TestRun>
 TRX
+cat >"$work/reports/passed.trx" <<'TRX'
+<?xml version="1.0" encoding="utf-8"?>
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+<Results>
+<UnitTestResult testId="1" testName="Fx.Tests.Outer.Passes" outcome="Passed" />
+</Results>
+<TestDefinitions>
+<UnitTest id="1"><TestMethod className="Fx.Tests.Outer" name="Passes" /></UnitTest>
+</TestDefinitions>
+</TestRun>
+TRX
+sed 's/Outer.Passes/Outer.Rerun/' "$work/reports/passed.trx" >"$work/reports/rerun.trx"
+cat >"$work/dotnet-bin/dotnet" <<'FAKE'
+#!/usr/bin/env bash
+# What a caller exported for bash reaches this one too.
+set +efu +o pipefail
+unset GLOBIGNORE
+at() { [[ ! -x "$FAKE_WORK/at-$1" ]] || "$FAKE_WORK/at-$1"; }
+note_folder() {
+	local folder="$2"
+	while [[ "$folder" == */* && "${folder##*/}" != workshop-run.* ]]; do folder="${folder%/*}"; done
+	printf '%s\t%s\t%s\t%s\n' "$1" "$(readlink -f "$folder")" "$(stat -c %a "$folder")" "$TMPDIR" >>"$FAKE_WORK/folders"
+}
+wait_at() {
+	[[ -e "$FAKE_WORK/wait" && "$(cat "$FAKE_WORK/wait")" == "$1" ]] || return 0
+	touch "$FAKE_WORK/waiting"
+	exec sleep 60
+}
+case "$1" in
+run)
+	if [[ "$*" == *summary.cs* && "$*" != *--failed* ]]; then
+		note_folder summary "${!#}"
+		at summary
+	fi
+	# A copy of checks.sh alone has no summary.cs beside it, so it gets the Workshop's.
+	args=()
+	for arg in "$@"; do args+=("${arg/#"$FAKE_WORK/limited/"/"$FAKE_SOURCE/"}"); done
+	HOME="$PERSON_HOME" TMPDIR="$FAKE_WORK" exec "$REAL_DOTNET" "${args[@]}"
+	;;
+restore) at restore ;;
+build)
+	printf '%s\n' "$*" >>"$FAKE_WORK/build.log"
+	at build
+	wait_at build
+	;;
+sln)
+	printf 'Project(s)\n----------\ntests/Fx.Tests/Fx.Tests.csproj\n'
+	[[ ! -e "$FAKE_WORK/two-projects" ]] || echo tests/Gx.Tests/Gx.Tests.csproj
+	;;
+msbuild)
+	[[ -e "$FAKE_WORK/msbuild-fails" ]] && { echo "error MSB4025: The project file could not be loaded."; exit 1; }
+	echo '{"Properties":{"IsTestProject":"","IsTestingPlatformApplication":"true"}}'
+	;;
+tool)
+	printf '%s\n' "$*" >>"$FAKE_WORK/tool.log"
+	at tool
+	for arg in "$@"; do
+		case "$arg" in
+		-reports:*) reports="${arg#-reports:}" ;;
+		-targetdir:*) target="${arg#-targetdir:}" ;;
+		esac
+	done
+	[[ -n "${target:-}" ]] || exit 0
+	note_folder tool "$target"
+	mkdir -p "$target"
+	{ echo merged && cat "${reports%/*}"/*.cobertura.xml; } >"$target/Cobertura.xml"
+	wait_at tool
+	echo "fake text summary" >"$target/Summary.txt"
+	echo "fake Markdown summary" >"$target/SummaryGithub.md"
+	;;
+test)
+	results="" trx="" coverage="" rerun=false
+	at_event=test
+	[[ "$*" == *--filter-method* ]] && at_event=rerun
+	while (($# > 0)); do
+		case "$1" in
+		--results-directory) results="$2" ;;
+		--report-xunit-trx-filename) trx="$2" ;;
+		--coverage-output) coverage="$2" ;;
+		--filter-method)
+			printf '%s\n' "$*" >>"$FAKE_WORK/rerun.log"
+			rerun=true
+			break
+			;;
+		esac
+		shift
+	done
+	note_folder "$at_event" "$results"
+	if [[ "$at_event" == test ]]; then
+		for folder in "$FAKE_WORK/row-tmp" "$FAKE_WORK/row-home/.cache"; do
+			for held in "$folder"/*; do [[ ! -e "$held" ]] || readlink -f "$held"; done
+		done >"$FAKE_WORK/held"
+	fi
+	at "$at_event"
+	mkdir -p "$results"
+	if [[ "$rerun" == true ]]; then
+		echo "the rerun's output"
+		cat "$FAKE_WORK/reports/rerun.trx" >"$results/$trx"
+		wait_at rerun
+		exit "$(cat "$FAKE_WORK/rerun-code")"
+	fi
+	name="${trx%.trx}" outcome=failed left=shot.txt
+	[[ ! -e "$FAKE_WORK/tests-pass" ]] || outcome=passed
+	[[ "$name" == Fx.Tests ]] || left=log.txt
+	cat "$FAKE_WORK/reports/$outcome.trx" >"$results/$trx"
+	[[ ! -e "$FAKE_WORK/wait-early" ]] || wait_at test
+	mkdir -p "$results/attachments"
+	echo "left by $name" >"$results/attachments/$left"
+	wait_at test
+	echo "coverage of $name" >"$results/$coverage"
+	[[ "$outcome" == failed ]] || exit 0
 	printf '  total: 3\n  failed: 2\n'
 	exit 2
 	;;
@@ -907,7 +997,7 @@ exit 0
 FAKE
 chmod +x "$work/dotnet-bin/dotnet"
 REAL_DOTNET="$(command -v dotnet)"
-export REAL_DOTNET FAKE_WORK="$work"
+export REAL_DOTNET FAKE_WORK="$work" FAKE_SOURCE="$source_dir"
 
 rerun_dir="$work/rerun"
 mkdir -p "$rerun_dir/tests/Fx.Tests"
@@ -961,6 +1051,480 @@ out="$(run_checks)" || code=$?
 check "a project MSBuild can't read fails the checks" test "$code" -ne 0
 contains "names the project MSBuild can't read" "MSBuild couldn't say whether tests/Fx.Tests/Fx.Tests.csproj is" "$out"
 rm "$work/msbuild-fails" "$work/tests-pass"
+
+# What a run writes in TestResults/, when a link is planted there, when the folder isn't the run's own any more, and when
+# nothing is planted. Outside the tree, a folder holds a file at each name a run writes, dated long ago.
+own="$rerun_dir/TestResults"
+outside="$work/outside-results"
+moved="$work/moved-results"
+row_tmp="$work/row-tmp"
+row_home="$work/row-home"
+# A path relative to the folder a run is started from leads elsewhere than one relative to the tree.
+started_from="$work/started/from"
+result_names=(steps.tsv .timed-out flaky.tsv summary.md Fx.Tests.trx Fx.Tests.cobertura.xml rerun/Fx.Tests.log
+	rerun/Fx.Tests.trx coverage/Cobertura.xml coverage/Summary.txt coverage/SummaryGithub.md attachments/shot.txt
+	checks-passed checks-ignored checks-files)
+mkdir -p "$work/limited/factory" "$rerun_dir/tests/Gx.Tests" "$started_from"
+cp "$source_dir/factory/checks.sh" "$work/limited/factory/checks.sh"
+echo '{ "checks": { "slowTestTimeoutSeconds": 2 } }' >"$work/limited/factory/config.json"
+printf '#!/bin/sh\nexit 0\n' >"$work/dotnet-bin/docker"
+# Right after the run makes TestResults/, swaps it once when $work/at-start is there, and notes that it did. Right after
+# the first folder is made in TestResults/, the same goes for that folder and $work/at-made.
+cat >"$work/dotnet-bin/mkdir" <<FAKE
+#!/bin/sh
+"$(command -v mkdir)" "\$@" || exit
+for made; do :; done
+case "\$made" in *TestResults)
+	if [ -x "$work/at-start" ]; then
+		rm "$work/at-start" && mv "$own" "$moved" && ln -s "$outside" "$own" && touch "$work/swapped"
+	fi
+	;;
+esac
+if [ -x "$work/at-made" ] && [ "\$(readlink -f "\$(dirname "\$made")")" = "$(readlink -f "$rerun_dir")/TestResults" ]; then
+	rm "$work/at-made" && mv "\$made" "$moved" && ln -s "$outside" "\$made" && touch "$work/swapped"
+fi
+FAKE
+# Right before the first of these that runs from inside TestResults/ does its work, runs $work/at-inside, once.
+for tool in rm mv; do
+	cat >"$work/dotnet-bin/$tool" <<FAKE
+#!/bin/sh
+if [ -x "$work/at-inside" ] && [ "\$(pwd -P)" = "$(readlink -f "$rerun_dir")/TestResults" ]; then
+	"$(command -v mv)" "$work/at-inside" "$work/inside-now" && "$work/inside-now" && touch "$work/swapped"
+fi
+exec "$(command -v "$tool")" "\$@"
+FAKE
+done
+# What can happen while a run goes on: each is a script a row puts at an event.
+cat >"$work/plant-links" <<FAKE
+#!/usr/bin/env bash
+mkdir -p "$own/rerun" "$own/coverage" "$own/attachments"
+for name in ${result_names[*]}; do ln -sfn "$outside/\$name" "$own/\$name"; done
+FAKE
+cat >"$work/plant-folders" <<FAKE
+#!/usr/bin/env bash
+for name in rerun coverage attachments; do rm -rf "$own/\$name" && ln -s "$outside/\$name" "$own/\$name"; done
+FAKE
+printf '#!/bin/sh\nln -s "%s/attachments" "%s/attachments"\n' "$outside" "$own" >"$work/plant-attachments"
+printf '#!/bin/sh\nmv "%s" "%s" && ln -s "%s" "%s"\n' "$own" "$moved" "$outside" "$own" >"$work/swap"
+printf '#!/bin/sh\nmv "%s" "%s" && cp -a "%s" "%s"\n' "$own" "$moved" "$outside" "$own" >"$work/replace"
+printf '#!/bin/sh\nrm -rf "%s"\n' "$own" >"$work/remove"
+cat >"$work/make-attachments" <<FAKE
+#!/bin/sh
+mkdir "$own/attachments"
+for name in shot.txt stray.txt; do echo "another text" >"$own/attachments/\$name"; done
+FAKE
+printf '#!/bin/sh\nmv "%s/attachments" "%s" && ln -s "%s/attachments" "%s/attachments"\n' "$own" "$moved" "$outside" "$own" \
+	>"$work/swap-attachments"
+# The folder the run made to copy its results into is the one there that has none of the results' names.
+cat >"$work/swap-new" <<FAKE
+#!/bin/sh
+new="\$(find "$own" -mindepth 1 -maxdepth 1 -type d ! -name rerun ! -name coverage ! -name attachments)"
+mv "\$new" "$moved" && ln -s "$outside" "\$new"
+FAKE
+# What arms a swap: the fakes above act only from then on.
+for event in inside made; do
+	printf '#!/bin/sh\ncp "%s" "%s"\n' "$work/to-arm" "$work/at-$event" >"$work/arm-$event"
+done
+chmod +x "$work/dotnet-bin/"* "$work/"{plant-links,plant-folders,plant-attachments,swap,replace,remove,make-attachments} \
+	"$work/"{swap-attachments,swap-new,arm-inside,arm-made}
+
+# happens ACTION EVENT...: what the row has happen as each of the events starts.
+happens() {
+	local action="$1" event
+	shift
+	for event in "$@"; do cp "$work/$action" "$work/at-$event"; done
+}
+new_row() {
+	local name
+	rm -rf "$own" "$moved" "$outside" "$row_tmp" "$row_home" "$work/"{at-*,inside-now,to-arm,swapped} \
+		"$work/"{wait,wait-early,waiting,tests-pass,two-projects,folders,held,build.log,seen}
+	mkdir -p "$outside/rerun" "$outside/coverage" "$outside/attachments" "$row_tmp" "$row_home"
+	for name in "${result_names[@]}" victim; do echo "kept: $name" >"$outside/$name"; done
+	find "$outside" -exec touch -d @1000000000 {} +
+	untouched="$(folder_state "$outside")"
+	project "$rerun_dir/tests/Fx.Tests/Fx.Tests.csproj" "" mtp
+	project "$rerun_dir/tests/Gx.Tests/Gx.Tests.csproj" "" mtp
+	echo 0 >"$work/rerun-code"
+	# A run that fails before its tests notes nothing, which the row's checks then say.
+	: >"$work/folders" && : >"$work/held"
+	runs="$source_dir"
+	row_env=(HOME="$row_home")
+	row_args=(--merge)
+}
+# The one test project is in the slow tier, and its run hangs past the limit of 2 seconds.
+slow_and_hangs() {
+	project "$rerun_dir/tests/Fx.Tests/Fx.Tests.csproj" Aspire.Hosting.Testing mtp
+	echo test >"$work/wait"
+	runs="$work/limited"
+}
+# Each entry's name, kind, time, size and text.
+folder_state() { (cd "$1" && find . -printf '%P %y %T@ %s\n' && grep -r '' .) | LC_ALL=C sort; }
+# Runs the checks for a row, leaving its exit code in code, and what it printed in out and errors. A caller's CDPATH
+# changes nothing.
+row_checks() {
+	code=0
+	(
+		cd "$started_from"
+		CDPATH="$outside" TMPDIR="$row_tmp" PATH="$work/dotnet-bin:$PATH" timeout 120 env "${row_env[@]}" \
+			"$runs/factory/checks.sh" "${row_args[@]}" --in "$rerun_dir"
+	) >"$work/row.out" 2>"$work/row.err" || code=$?
+	out="$(cat "$work/row.out")" errors="$(cat "$work/row.err")"
+}
+# The same, with TERM, or the signal given, to the run's whole process group once the program that $work/wait names has
+# written its files.
+interrupted_checks() {
+	local signal="${1:-TERM}" pid tries
+	code=0
+	TMPDIR="$row_tmp" HOME="$row_home" PATH="$work/dotnet-bin:$PATH" setsid "$runs/factory/checks.sh" --merge --in "$rerun_dir" \
+		>"$work/row.out" 2>"$work/row.err" &
+	pid=$!
+	for ((tries = 0; tries < 600; tries++)); do
+		[[ ! -e "$work/waiting" ]] || break
+		sleep 0.1
+	done
+	check "$name (the run reaches its wait)" test -e "$work/waiting"
+	kill -s "$signal" -- "-$pid" 2>/dev/null || true
+	wait "$pid" 2>/dev/null || code=$?
+	out="$(cat "$work/row.out")" errors="$(cat "$work/row.err")"
+}
+# A file in TestResults/ that is a plain one, with its text.
+own_text() { if [[ -f "$own/$1" && ! -L "$own/$1" ]]; then cat "$own/$1"; else echo "no plain file"; fi; }
+# Each step's outcome and name, one a line, from the tests on.
+own_steps() { own_text steps.tsv | awk -F'\t' '/dotnet test|Coverage|The checks after|no plain file/ { print $1 " " $3 }'; }
+not_zero() { check "$name (the exit code isn't 0)" test "$code" -ne 0; }
+
+for row in "links planted during the build" "links planted as each program starts" "links to folders" \
+	"a link where another file's folder goes" "links planted before a step that fails" "links planted before an interrupt" \
+	"links planted before a slow run's time limit" "a folder swapped for a link as the results are moved" \
+	"the new folder swapped for a link as the results are moved" "the new folder swapped for a link as it's made"; do
+	name="writes through no link planted in TestResults/: $row"
+	new_row
+	happens plant-links build
+	case "$row" in
+	*"each program starts") happens plant-links build "test" rerun tool summary ;;
+	*"to folders") happens plant-folders build "test" rerun tool ;;
+	*"file's folder goes") happens plant-attachments build ;;
+	*"step that fails") echo 2 >"$work/rerun-code" ;;
+	*interrupt) echo test >"$work/wait" ;;
+	*limit) slow_and_hangs ;;
+	"a folder swapped"*) happens make-attachments build && happens arm-inside tool && cp "$work/swap-attachments" "$work/to-arm" ;;
+	"the new folder"*moved) rm "$work/at-build" && happens arm-inside tool && cp "$work/swap-new" "$work/to-arm" ;;
+	"the new folder"*made) rm "$work/at-build" && happens arm-made tool && cp "$work/swap-new" "$work/to-arm" ;;
+	esac
+	if [[ "$row" == *interrupt ]]; then interrupted_checks; else row_checks; fi
+	equals "$name" "$untouched" "$(folder_state "$outside")"
+	case "$row" in
+	*swapped*)
+		check "$name (it was swapped)" test -e "$work/swapped"
+		if [[ "$row" == *made ]]; then
+			not_zero
+			check "$name (no record of a pass)" test ! -e "$own/checks-passed"
+		elif ((code == 0)); then
+			check "$name (attachments/ is a real folder)" test ! -L "$own/attachments"
+			equals "$name (attachments/shot.txt)" "left by Fx.Tests" "$(own_text attachments/shot.txt)"
+		fi
+		;;
+	*"step that fails")
+		equals "$name (the exit code)" 2 "$code"
+		equals "$name (steps.tsv)" $'failed dotnet test Fx.Tests\nnotrun The checks after dotnet test Fx.Tests' "$(own_steps)"
+		contains "$name (summary.md)" "dotnet test Fx.Tests" "$(own_text summary.md)"
+		;;
+	*interrupt) not_zero ;;
+	*limit)
+		not_zero
+		contains "$name (says so)" "checks.sh: Fx.Tests timed out after 2 seconds" "$errors"
+		;;
+	*)
+		equals "$name (the exit code)" 0 "$code"
+		contains "$name (steps.tsv)" "flaky dotnet test Fx.Tests" "$(own_steps)"
+		equals "$name (flaky.tsv)" "Fx.Tests"$'\t'"Fx.Tests.Outer+Inner.Flaky" "$(own_text flaky.tsv)"
+		contains "$name (summary.md)" "### Flaky tests" "$(own_text summary.md)"
+		equals "$name (Fx.Tests.trx)" "$(cat "$work/reports/failed.trx")" "$(own_text Fx.Tests.trx)"
+		equals "$name (Fx.Tests.cobertura.xml)" "coverage of Fx.Tests" "$(own_text Fx.Tests.cobertura.xml)"
+		equals "$name (rerun/Fx.Tests.log)" "the rerun's output" "$(own_text rerun/Fx.Tests.log)"
+		equals "$name (rerun/Fx.Tests.trx)" "$(cat "$work/reports/rerun.trx")" "$(own_text rerun/Fx.Tests.trx)"
+		equals "$name (coverage/Cobertura.xml)" $'merged\ncoverage of Fx.Tests' "$(own_text coverage/Cobertura.xml)"
+		equals "$name (coverage/Summary.txt)" "fake text summary" "$(own_text coverage/Summary.txt)"
+		equals "$name (coverage/SummaryGithub.md)" "fake Markdown summary" "$(own_text coverage/SummaryGithub.md)"
+		equals "$name (attachments/shot.txt)" "left by Fx.Tests" "$(own_text attachments/shot.txt)"
+		check "$name (attachments/ is a real folder)" test ! -L "$own/attachments"
+		# The plant at the summary's start replaces the files of the pass, which is recorded by then.
+		[[ "$row" != *"each program starts" ]] || continue
+		equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+		check "$name (checks-ignored is a plain file)" test -f "$own/checks-ignored" -a ! -L "$own/checks-ignored"
+		contains "$name (checks-files)" " Fx.slnx " "$(own_text checks-files | tr '\0' ' ')"
+		;;
+	esac
+done
+
+for row in "swapped as the run starts" "during the build" "during the test run" "during the merged report" \
+	"during a rerun that fails" "before an interrupt" "before a slow run's time limit" \
+	"during the summary of a run that passed" "another real folder during the build" "gone during the build" \
+	"a link there before the run"; do
+	name="leaves alone a TestResults/ that isn't the run's own: $row"
+	new_row
+	touch "$work/tests-pass"
+	expected="not 0"
+	left_alone="$outside"
+	case "$row" in
+	swapped*) happens swap start ;;
+	"during the build") happens swap build ;;
+	*"test run") happens swap "test" ;;
+	*"merged report") happens swap tool ;;
+	*"rerun that fails")
+		rm "$work/tests-pass"
+		happens swap rerun
+		echo 2 >"$work/rerun-code"
+		expected=2
+		;;
+	*interrupt) happens swap "test" && echo test >"$work/wait" ;;
+	*limit) happens swap "test" && slow_and_hangs ;;
+	*summary*)
+		# With a report there that isn't one, the summary would fail before it writes.
+		find "$outside" -name '*.trx' -delete
+		untouched="$(folder_state "$outside")"
+		happens swap summary
+		expected=0
+		;;
+	another*) happens replace build && left_alone="$own" ;;
+	gone*) happens remove build ;;
+	*"before the run") ln -s "$outside" "$own" && expected=0 ;;
+	esac
+	if [[ "$row" == *interrupt ]]; then interrupted_checks; else row_checks; fi
+	equals "$name" "$untouched" "$(folder_state "$left_alone")"
+	if [[ "$expected" == "not 0" ]]; then not_zero; else equals "$name (the exit code)" "$expected" "$code"; fi
+	if [[ "$row" == *"before the run" ]]; then
+		equals "$name (a folder of its own)" "directory" "$(stat -c %F "$own")"
+		contains "$name (summary.md)" "dotnet test Fx.Tests" "$(own_text summary.md)"
+		continue
+	fi
+	contains "$name (says why)" "TestResults isn't the folder this run made" "$errors"
+	equals "$name (no Summary: line)" "" "$(grep '^Summary:' <<<"$out$errors" || true)"
+	case "$row" in
+	swapped*) check "$name (it was swapped)" test -e "$work/swapped" ;;
+	gone*) check "$name (still none)" test ! -e "$own" -a ! -L "$own" ;;
+	esac
+done
+
+rerun_files=(Fx.Tests.trx Fx.Tests.cobertura.xml attachments/shot.txt rerun/Fx.Tests.log rerun/Fx.Tests.trx)
+merged_files=(coverage/Cobertura.xml coverage/Summary.txt coverage/SummaryGithub.md)
+# What a run with a flaky test leaves, which is what a row expects until it says otherwise.
+expect_flaky() {
+	files=("${rerun_files[@]}" "${merged_files[@]}" flaky.tsv)
+	steps=$'flaky dotnet test Fx.Tests\npassed Coverage (merged)'
+	trx=failed.trx merged=$'merged\ncoverage of Fx.Tests' expected=0
+}
+# The files a row expects, and no others, each with its text.
+results_kept() {
+	local file text there=("${files[@]}")
+	if [[ "$expected" == "not 0" ]]; then not_zero; else equals "$name (the exit code)" "$expected" "$code"; fi
+	# After a pass, the three files for the Stop hook are there too, and nothing else.
+	[[ "$expected" != 0 ]] || there+=(checks-passed checks-ignored checks-files)
+	equals "$name" "$(printf '%s f\n' .started steps.tsv summary.md "${there[@]}" | LC_ALL=C sort)" \
+		"$(cd "$own" && find . -mindepth 1 ! -type d -printf '%P %y\n' | LC_ALL=C sort)"
+	equals "$name (steps.tsv)" "$steps" "$(own_steps)"
+	for file in "${files[@]}"; do
+		case "$file" in
+		rerun/*.trx) text="$(cat "$work/reports/rerun.trx")" ;;
+		rerun/*.log) text="the rerun's output" ;;
+		*.trx) text="$(cat "$work/reports/$trx")" ;;
+		Fx.Tests.cobertura.xml) text="coverage of Fx.Tests" ;;
+		Gx.Tests.cobertura.xml) text="coverage of Gx.Tests" ;;
+		attachments/shot.txt) text="left by Fx.Tests" ;;
+		attachments/log.txt) text="left by Gx.Tests" ;;
+		coverage/Cobertura.xml) text="$merged" ;;
+		coverage/Summary.txt) text="fake text summary" ;;
+		coverage/SummaryGithub.md) text="fake Markdown summary" ;;
+		*) continue ;;
+		esac
+		equals "$name ($file)" "$text" "$(own_text "$file")"
+	done
+	nothing_left
+}
+nothing_left() {
+	equals "$name (nothing left in the temporary folder or the cache folder)" "" \
+		"$(find "$row_tmp" "$row_home" -name 'workshop-run.*')"
+}
+for row in "a flaky test" "a folder of the same name already there" "a test that fails again" \
+	"two test projects that leave a folder of the same name" "an interrupted test run" "an interrupted rerun" \
+	"an interrupted merged report" "a timed-out slow run"; do
+	name="keeps the run's results in TestResults/: $row"
+	new_row
+	expect_flaky
+	test_failed=$'failed dotnet test Fx.Tests\nnotrun The checks after dotnet test Fx.Tests'
+	case "$row" in
+	*flaky*) ;;
+	*"already there") happens make-attachments build ;;
+	*again) files=("${rerun_files[@]}") steps="$test_failed" expected=2 && echo 2 >"$work/rerun-code" ;;
+	two*)
+		touch "$work/tests-pass" "$work/two-projects"
+		files=({Fx,Gx}.Tests.{trx,cobertura.xml} attachments/{shot,log}.txt "${merged_files[@]}")
+		steps=$'passed dotnet test Fx.Tests\npassed dotnet test Gx.Tests\npassed Coverage (merged)'
+		trx=passed.trx merged=$'merged\ncoverage of Fx.Tests\ncoverage of Gx.Tests'
+		;;
+	*"test run")
+		files=(Fx.Tests.trx) steps="$test_failed" expected="not 0"
+		echo test >"$work/wait" && touch "$work/wait-early"
+		;;
+	*rerun) files=("${rerun_files[@]}") steps="$test_failed" expected="not 0" && echo rerun >"$work/wait" ;;
+	*"merged report")
+		touch "$work/tests-pass" && echo tool >"$work/wait"
+		files=(Fx.Tests.trx Fx.Tests.cobertura.xml attachments/shot.txt coverage/Cobertura.xml)
+		steps=$'passed dotnet test Fx.Tests\nfailed Coverage (merged)\nnotrun The checks after Coverage (merged)'
+		trx=passed.trx expected="not 0"
+		;;
+	*slow*) files=(Fx.Tests.trx attachments/shot.txt) steps="$test_failed" expected="not 0" && slow_and_hangs ;;
+	esac
+	if [[ "$row" == *interrupted* ]]; then interrupted_checks; else row_checks; fi
+	results_kept
+done
+
+# Where a run writes its results until it brings them over. Each run has a flaky test, so all four programs write.
+cache_target="$work/cache-target"
+for row in "the person's cache folder" "a cache folder that isn't there yet" "a cache folder that is a link to a folder" \
+	"no HOME" "an empty HOME" "a relative HOME" "a file where the cache folder goes" "a cache folder no one may write"; do
+	name="keeps its results where sandboxed commands can't write until they're done: $row"
+	new_row
+	rm -rf "$cache_target" && mkdir "$cache_target"
+	results_in="$row_home/.cache" fallback=false
+	case "$row" in
+	"the person's"*) mkdir "$row_home/.cache" && row_env+=(XDG_CACHE_HOME="$cache_target") ;;
+	*link*) ln -s "$cache_target" "$row_home/.cache" ;;
+	"no HOME") row_env=(-u HOME) fallback=true ;;
+	"an empty HOME") row_env=(HOME=) fallback=true ;;
+	"a relative HOME") row_env=(HOME=home-here) fallback=true ;;
+	"a file"*) echo "keep me" >"$row_home/.cache" && fallback=true ;;
+	*"may write")
+		# Root may write any folder.
+		((EUID != 0)) || continue
+		mkdir -m 500 "$row_home/.cache" && fallback=true
+		;;
+	esac
+	[[ "$fallback" == false ]] || results_in="$row_tmp"
+	row_checks
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (the programs that noted their folder)" "test rerun tool summary " "$(cut -f1 "$work/folders" | tr '\n' ' ')"
+	noted="$(cut -f2 "$work/folders" | sort -u)"
+	equals "$name" "$(readlink -f "$results_in")" "${noted%/workshop-run.*}"
+	equals "$name (one folder that only its user can open)" 700 "$(cut -f2,3 "$work/folders" | sort -u | cut -f2)"
+	test_tmp="$(awk -F'\t' '/^(test|rerun)/ { print $4 }' "$work/folders" | sort -u)"
+	equals "$name (the test runs' TMPDIR)" "$row_tmp" "${test_tmp%/workshop-run.*}"
+	check "$name (a folder apart from the test runs')" test "$noted" != "$test_tmp"
+	equals "$name (what the two folders hold as the tests start)" "$(printf '%s\n' "$noted" "$test_tmp" | sort)" \
+		"$(sort "$work/held")"
+	[[ "$fallback" == false ]] ||
+		equals "$name (says nothing about it)" "" "$(grep -E 'warning|\.cache' <<<"$out$errors" || true)"
+	nothing_left
+	case "$row" in
+	"the person's"*) equals "$name (nothing in XDG_CACHE_HOME)" "" "$(ls -A "$cache_target")" ;;
+	*relative*)
+		equals "$name (nothing made for it)" "" \
+			"$(find "$rerun_dir" "$started_from" "(" -name .cache -o -name home-here ")")"
+		;;
+	"a file"*) equals "$name (the file keeps its text)" "keep me" "$(cat "$row_home/.cache")" ;;
+	*"may write") chmod 700 "$row_home/.cache" ;;
+	esac
+done
+
+# A run clears the cache folder of what killed runs left there.
+long_ago() { touch -h -d "125 minutes ago" "$@"; }
+old_leftover() { mkdir -p "$1" && echo old >"$1/file" && long_ago "$1"; }
+cache_state() {
+	(cd "$row_home/.cache" && find . -mindepth 1 -printf '%P %y %l\n' && grep -r '' .) | LC_ALL=C sort
+}
+warnings() { grep -c 'warning' <<<"$out$errors" || true; }
+for row in "a killed run's folder" "under --docs" "through a cache folder that is a link" "what isn't one" \
+	"one that can't be removed" "a cache folder no one may write" "--list"; do
+	name="clears old leftovers from the cache folder: $row"
+	new_row
+	touch "$work/tests-pass"
+	cache="$row_home/.cache" old="$row_home/.cache/workshop-run.old" kept=""
+	[[ "$row" == *link ]] || mkdir "$cache"
+	case "$row" in
+	"a killed"*)
+		echo build >"$work/wait"
+		interrupted_checks KILL
+		equals "$name (the killed run leaves one)" 1 "$(find "$cache" -mindepth 1 -name 'workshop-run.*' -type d | wc -l)"
+		old="$(find "$cache" -mindepth 1 -name 'workshop-run.*')"
+		[[ -z "$old" ]] || long_ago "$old"
+		rm "$work/wait" "$work/waiting"
+		printf '#!/bin/sh\nif [ -e "%s" ]; then echo there; else echo gone; fi >"%s"\n' "$old" "$work/seen" >"$work/at-restore"
+		chmod +x "$work/at-restore"
+		;;
+	*--docs) row_args=(--docs) && old_leftover "$old" ;;
+	*link)
+		rm -rf "$cache_target" && mkdir "$cache_target" && ln -s "$cache_target" "$cache"
+		old_leftover "$old"
+		;;
+	what*)
+		mkdir "$cache/other" "$cache_target.folder" && echo "keep me" >"$cache_target.folder/victim"
+		for folder in workshop-runs.x my-workshop-run.x workshop-tests-0123456789abcdef0123456789abcdef other/workshop-run.x; do
+			old_leftover "$cache/$folder"
+		done
+		old_leftover "$cache/workshop-run.young" && touch -d "115 minutes ago" "$cache/workshop-run.young"
+		echo old | tee "$cache/workshop-run.file" >"$cache/CodeCoverage.x"
+		ln -s "$cache_target.folder" "$cache/workshop-run.link"
+		long_ago "$cache/workshop-run.file" "$cache/CodeCoverage.x" "$cache/workshop-run.link" "$cache/other"
+		kept="$(cache_state)"
+		old_leftover "$old"
+		;;
+	*removed)
+		((EUID != 0)) || continue
+		mkdir -p "$old/locked" && echo old >"$old/locked/file" && chmod 500 "$old/locked" && long_ago "$old"
+		;;
+	*"may write")
+		((EUID != 0)) || continue
+		old_leftover "$old" && kept="$(cache_state)" && chmod 500 "$cache"
+		;;
+	--list) row_args=(--list) && old_leftover "$old" && kept="$(cache_state)" ;;
+	esac
+	row_checks
+	equals "$name (the exit code)" 0 "$code"
+	case "$row" in
+	*removed)
+		equals "$name" 1 "$(grep -c 'checks.sh: warning:' <<<"$errors" || true)"
+		chmod 700 "$old/locked"
+		continue
+		;;
+	*"may write")
+		chmod 700 "$cache"
+		equals "$name" "$kept" "$(cache_state)"
+		;;
+	--list) equals "$name" "$kept" "$(cache_state)" ;;
+	*) check "$name" test ! -e "$old" ;;
+	esac
+	equals "$name (no warning)" 0 "$(warnings)"
+	case "$row" in
+	"a killed"*) equals "$name (before the first step)" gone "$(cat "$work/seen")" ;;
+	*link) check "$name (the link stays)" test -L "$cache" ;;
+	what*)
+		equals "$name (the rest stays)" "$kept" "$(cache_state)"
+		equals "$name (what a link leads to stays)" "keep me" "$(cat "$cache_target.folder/victim")"
+		;;
+	esac
+done
+
+# What the caller's environment holds. SHELLOPTS and GLOBIGNORE reach every bash the run starts. bash applies a
+# GLOBIGNORE only once it's assigned, so an exported one takes effect through a caller's BASH_ENV.
+# shellcheck disable=SC2016 # the file's own text
+echo 'GLOBIGNORE="$GLOBIGNORE"' >"$work/take-globignore"
+for row in "a relative TMPDIR and no cache folder" "a relative TMPDIR" "noglob" "GLOBIGNORE"; do
+	name="passes whatever the caller's environment holds: $row"
+	new_row
+	expect_flaky
+	case "$row" in
+	*"no cache folder") row_env=(-u HOME TMPDIR=../row-tmp) ;;
+	*TMPDIR) row_env+=(TMPDIR=../row-tmp) ;;
+	noglob) row_env+=(SHELLOPTS=noglob) ;;
+	GLOBIGNORE) row_env+=(GLOBIGNORE='*' BASH_ENV="$work/take-globignore") ;;
+	esac
+	row_checks
+	results_kept
+	equals "$name (records a pass)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+	equals "$name (the solution's name)" "build Fx.slnx" "$(cut -d' ' -f1,2 "$work/build.log")"
+done
+new_row
+export HOME="$PERSON_HOME"
 
 # --- tests/reapplied.sh: what makes CI build the targets --------------------------------------------------------------
 part "tests/reapplied.sh: what makes CI build the targets"
@@ -1562,7 +2126,10 @@ stop_hook="$source_dir/.claude/hooks/on-stop.py"
 stop_work="$work/stop"
 project="$stop_work/project"
 tree="$stop_work/tree"
-mkdir -p "$stop_work" && mkdir -m 700 "$stop_work/state"
+mkdir -p "$stop_work/home" && mkdir -m 700 "$stop_work/state"
+# Every run of checks.sh in this part gets a HOME of the test's own, so none touches the person's cache folder.
+persons_home="${HOME:-}"
+export HOME="$stop_work/home"
 git init -q -b main "$project"
 mkdir -p "$project/factory" "$project/sub/deep" "$project/docs" "$project/skills"
 # The project's checks note that they ran: the hook must never run them, since it runs outside the sandbox.
@@ -1588,6 +2155,15 @@ edit() { sleep 0.03 && mkdir -p "$(dirname "$tree/$1")" && echo "${2:-changed}" 
 # Each hook call runs under a time limit, so one that hangs fails its check (exit=124) instead of the suite.
 # A pass the checks would record, a moment after the worktree's last change.
 record() { sleep 0.03 && mkdir -p "$tree/TestResults" && echo "$1" >"$tree/TestResults/checks-passed"; }
+# The files a pass would list, written by hand: every file there, each with its own modification time and size, and the
+# ones named, which are gone, with a made-up time and size.
+files_listed() {
+	{
+		(cd "$tree" && find . -type d '(' -name TestResults -o -name obj -o -name bin -o -name node_modules ')' -prune \
+			-o '(' -type f -o -type l ')' -printf '%T@ %s %P\0')
+		(($# == 0)) || printf '1000000000.000000000 7 %s\0' "$@"
+	} >"$tree/TestResults/checks-files"
+}
 start a
 equals "lets Claude stop when the session changed nothing" " exit=0" "$(stop_run a)"
 edit lib.cs
@@ -1606,8 +2182,10 @@ edit "new folder/a b.cs" more
 contains "sees an edit in place to a new file in a name with spaces" "exit=2" "$(stop_run b)"
 start c
 record full
+files_listed
 sleep 0.03 && rm -r "$tree/sub/deep"
 contains "sees a deleted folder" "exit=2" "$(stop_run c)"
+command rm "$tree/TestResults/checks-files"
 began="$(date +%s.%N)"
 edit lib.cs
 record full
@@ -1639,7 +2217,7 @@ command rm "$tree/TestResults/checks-ignored"
 start m2
 record full
 sleep 0.03 && mkdir "$tree/wwwroot/cache"
-contains "counts a git-ignored folder the run made but didn't list (the control)" "exit=2" "$(stop_run m2)"
+equals "doesn't count a new empty folder, listed or not" " exit=0" "$(stop_run m2)"
 listed wwwroot/css/app.css wwwroot/cache/
 equals "leaves out a git-ignored folder the passing run listed, and its parent" " exit=0" "$(stop_run m2)"
 listed wwwroot/css/app.css
@@ -1647,15 +2225,13 @@ edit wwwroot/css/site.css
 contains "sees a file beside a listed one that isn't on the list" "exit=2" "$(stop_run m)"
 command rm -r "$tree/wwwroot"
 # A build step that creates and removes an entry during the run leaves its folder newer than the pass with nothing in
-# it to explain that. The list, written at the pass, marks the run's end, so a folder changed between the record and
-# the list is the run's own.
+# it to explain that. A folder's time is no change, whether or not the run listed what it wrote.
 mkdir -p "$tree/web" && echo "int w;" >"$tree/web/w.cs" && echo "int k;" >"$tree/web/kept.cs"
 start n
 command rm -f "$tree/TestResults/checks-ignored"
 record full
 sleep 0.03 && echo tmp >"$tree/web/.tmp-build" && command rm "$tree/web/.tmp-build"
-contains "counts a folder changed during the run when there's no list to mark its end (the control)" "exit=2" \
-	"$(stop_run n)"
+equals "doesn't count a folder changed during the run when there's no list to mark its end" " exit=0" "$(stop_run n)"
 listed
 equals "leaves out a folder the passing run created and removed a file in" " exit=0" "$(stop_run n)"
 start n1
@@ -1667,12 +2243,15 @@ command rm "$tree/web/new.cs"
 start n
 record full
 listed
+files_listed
 sleep 0.03 && command rm "$tree/web/w.cs"
 contains "sees a file deleted after the pass" "exit=2" "$(stop_run n)"
 start n2
 sleep 0.03 && command rm "$tree/web/kept.cs"
 record docs
 listed
+# What a documents' pass writes: the code file an earlier pass listed stays on the list.
+files_listed web/kept.cs
 contains "won't let a documents' pass excuse a code file deleted before the run" "exit=2" "$(stop_run n2)"
 command rm -r "$tree/web" "$tree/TestResults"
 start d
@@ -1782,6 +2361,690 @@ equals "timed at the run's start" "$(stat -c %Y.%y "$recorded/TestResults/.start
 printf 'x=1\necho $x\n' >"$recorded/bad.sh" && git -C "$recorded" add bad.sh
 "$source_dir/factory/checks.sh" --docs --in "$recorded" >"$stop_work/checks.log" 2>&1 && fail "a bad script fails the checks"
 check "a failing run leaves no record" test ! -e "$recorded/TestResults/checks-passed"
+# The rows below run this repository's own checks.sh on a worktree of the project with no .slnx, and then the hook. The
+# tools its steps start are fakes, so a run is quick and CHECKS_STEP makes its one lint fail, or wait until it's killed.
+judged="$stop_work/judged"
+passed_list="$judged/TestResults/checks-files"
+odd=$'sub/an odd\nname\xff.cs'
+mkdir -p "$stop_work/tools"
+printf '#!/bin/sh\nexit 0\n' | tee "$stop_work/tools/dotnet" >"$stop_work/tools/shfmt"
+cat >"$stop_work/tools/shellcheck" <<FAKE
+#!/bin/sh
+case "\${CHECKS_STEP:-}" in
+fail) exit 1 ;;
+wait) touch "$stop_work/waiting" && exec sleep 60 ;;
+link) ln -sfn "$stop_work/outside-folder" "$judged/TestResults/checks-files" ;;
+links)
+	for name in .checks-files checks-files checks-ignored checks-passed; do
+		ln -sfn "$stop_work/linked/\$name" "$judged/TestResults/\$name"
+	done
+	;;
+folders)
+	for name in checks-files checks-ignored checks-passed; do
+		rm -f "$judged/TestResults/\$name" && mkdir -p "$judged/TestResults/\$name/inside"
+	done
+	;;
+css) echo "a {}" >"$judged/made.css" ;;
+coverage) ln -s deep "$judged/sub/coverage" && touch -h -d "1 hour" "$judged/sub/coverage" ;;
+swap) mv "$judged/TestResults" "$stop_work/swapped-out" && ln -s "$stop_work/linked" "$judged/TestResults" ;;
+esac
+FAKE
+# With CHECKS_SWAP set, TestResults/ becomes a link right after the run made it.
+cat >"$stop_work/tools/mkdir" <<FAKE
+#!/bin/sh
+"$(command -v mkdir)" "\$@" || exit
+if [ -n "\${CHECKS_SWAP:-}" ]; then
+	mv "$judged/TestResults" "$stop_work/swapped-out" && ln -s "$stop_work/linked" "$judged/TestResults"
+fi
+FAKE
+chmod +x "$stop_work/tools/"*
+checks_on_judged() {
+	PATH="$stop_work/tools:$PATH" timeout 60 "$source_dir/factory/checks.sh" --in "$judged" "$@" \
+		>"$stop_work/checks.log" 2>&1
+}
+passes_on_judged() { checks_on_judged "$@" || fail "the checks pass on the judged worktree: $(tail -5 "$stop_work/checks.log")"; }
+stop_judged() { stop_run "$1" "$judged"; }
+placeholder() { : >"$1" && chmod 444 "$1"; }
+# Dates everything in the worktree long before any run, links and folders included.
+date_back() { find "$judged" -exec touch -h -d @1000000000 {} +; }
+# Moves a file made outside the worktree over one in it, with the text and the modification time given.
+overwrite() {
+	printf '%s\n' "$2" >"$stop_work/outside" && touch -d "$3" "$stop_work/outside" && mv -f "$stop_work/outside" "$judged/$1"
+}
+# The same for a link, with the target given.
+overwrite_link() {
+	ln -s "$2" "$stop_work/outside" && touch -h -d "$3" "$stop_work/outside" && mv -fT "$stop_work/outside" "$judged/$1"
+}
+# Puts the worktree back as one of the copies has it. A copy keeps each modification time, and only that.
+put_back() { rm -rf "$judged" && cp -a "$stop_work/$1" "$judged"; }
+# A list's paths in a fixed order, one a line, each odd byte escaped, so a line break in a name can't pass for two names.
+readable() { LC_ALL=C sort -z | while IFS= read -r -d '' path; do printf '%q\n' "$path"; done; }
+paths() { printf '%s\0' "$@" | readable; }
+# A list's whole entries in the same way. The digits of a time past the ninth have to be 0 and are left out, so an entry
+# of another form shows as it is.
+entries() { LC_ALL=C sed -zE 's/^([0-9]+\.[0-9]{9})0* /\1 /' | readable; }
+passed_entries() { [[ ! -f "$passed_list" ]] || entries <"$passed_list"; }
+passed_paths() { [[ ! -f "$passed_list" ]] || LC_ALL=C sed -zE 's/^[^ ]* [^ ]* //' "$passed_list" | readable; }
+
+git -C "$project" worktree add -q -b judged "$judged"
+git -C "$judged" rm -q factory/checks.sh
+mkdir -p "$judged/.claude" "$judged/docs/deep" "$judged/mydocs" "$judged/sub/deep"
+for file in lib.cs bin lint.sh sub/a sub/ab sub/kept.cs sub/deep/x.cs "$odd" .claude/settings.json .claude/x.md \
+	docs/guide.md docs/deep/a.md docs/data.json mydocs/a.md skills/notes.md README.md sub/precise.cs; do
+	echo "some text" >"$judged/$file"
+done
+ln -s lib.cs "$judged/link-to-file" && ln -s sub "$judged/link-to-folder" && ln -s nowhere "$judged/link-to-nothing"
+# Placeholders that are there during every run.
+placeholder "$judged/.profile" && placeholder "$judged/.claude/loop.md" && ln -s /dev/null "$judged/.claude/routines"
+date_back
+touch -d @1000000000.123456789 "$judged/sub/precise.cs" && touch -h -d @1000000001 "$judged/link-to-file"
+cp -a "$judged" "$stop_work/before-pass"
+rows=0
+# Each row is a session of its own, so no row meets the limit on how often Claude is sent back. It starts from a new copy
+# of the worktree, whose files are older than the session and the pass, change times too. A file a pass wrongly left off
+# its list still counts as new, so it can't go unseen.
+begin_session() {
+	rows=$((rows + 1))
+	put_back before-pass
+	sleep 0.03
+	start "row-$rows"
+}
+begin_row() {
+	begin_session
+	passes_on_judged
+}
+ask() { answer="$(stop_judged "row-$rows")"; }
+sub_link() { ln -s "$2" "$judged/$1" && touch -h -d @1000000000 "$judged/$1"; }
+
+# What else the worktree holds before the pass, and what a step makes during it, by the row's name.
+before_1970=("1938-04-24 22:13:20" "1969-12-31 23:59:58.5" "1969-12-31 23:59:59.5" "1969-12-31 23:59:58.123456789"
+	"1970-01-01 00:00:00")
+before_pass() {
+	local at
+	during=""
+	case "$1" in
+	"a link to a folder named coverage, made during the run") during=coverage ;;
+	"files dated before 1970 left alone")
+		for at in "${!before_1970[@]}"; do
+			echo "int old;" >"$judged/sub/old-$at.cs" && touch -d "${before_1970[at]} UTC" "$judged/sub/old-$at.cs"
+		done
+		;;
+	"a deleted file dated before 1970") echo x >"$judged/sub/dated.cs" && touch -d "${before_1970[1]} UTC" "$judged/sub/dated.cs" ;;
+	"a file dated before 1970")
+		echo "some text" >"$judged/sub/dated.cs" && touch -d "${before_1970[3]} UTC" "$judged/sub/dated.cs"
+		;;
+	*"git-ignored file the run wrote")
+		echo made.css >"$judged/.gitignore" && touch -d @1000000000 "$judged/.gitignore"
+		during=css
+		;;
+	"a folder moved in with a file made before the run")
+		rm -rf "$stop_work/early" && mkdir "$stop_work/early" && echo "int early;" >"$stop_work/early/early.cs"
+		sleep 0.03
+		;;
+	"a link named bin"*) sub_link sub/bin deep ;;
+	"a link named node_modules"*) mkdir "$judged/sub/peer" && sub_link sub/node_modules deep ;;
+	"a link at .claude/worktrees"*) sub_link .claude/worktrees ../sub ;;
+	esac
+}
+listed_as_a_file() { contains "$name (on the list of files)" $'\n'"$1"$'\n' $'\n'"$(passed_paths)"$'\n'; }
+listed_as_ignored() {
+	equals "$name (on the list of git-ignored files)" "$1" "$(tr '\0' '\n' <"$judged/TestResults/checks-ignored")"
+}
+
+# What happens in the worktree after the pass, by the row's name.
+after_pass() {
+	local cc="$judged/.claude/.cc-writes" outside="$stop_work/outside"
+	rm -rf "$outside"
+	case "$1" in
+	"a placeholder left at the root") placeholder "$judged/.mcp.json" ;;
+	"a placeholder left in .claude/") placeholder "$judged/.claude/launch.json" ;;
+	"a link to /dev/null left in .claude/") ln -s /dev/null "$judged/.claude/launch.json" ;;
+	"placeholders made and removed")
+		for file in .mcp.json .claude/launch.json sub/.mcp.json; do
+			placeholder "$judged/$file" && rm -f "$judged/$file"
+		done
+		;;
+	".claude/.cc-writes/ made") mkdir -m 700 "$cc" ;;
+	".claude/.cc-writes/ made and removed") mkdir -m 700 "$cc" && rmdir "$cc" ;;
+	"a file made and removed in .claude/.cc-writes/") mkdir -m 700 "$cc" && echo x >"$cc/x" && rm "$cc/x" ;;
+	".claude/ later than .claude/.cc-writes/")
+		mkdir -m 700 "$cc" && touch -d "@$(($(stat -c %Y "$cc") + 1))" "$judged/.claude"
+		;;
+	"a placeholder there during the run and gone after it") rm -f "$judged/.profile" "$judged/.claude/loop.md" "$judged/.claude/routines" ;;
+	"a listed file's mode changed and changed back") chmod 600 "$judged/lib.cs" && chmod 644 "$judged/lib.cs" ;;
+	"a link to a folder named coverage, made during the run") listed_as_a_file sub/coverage ;;
+	"files dated before 1970 left alone") listed_as_a_file sub/old-0.cs ;;
+	"nothing at all") ;;
+
+	"a file edited in sub/") echo more >>"$judged/sub/kept.cs" ;;
+	"a file edited in .claude/") echo more >>"$judged/.claude/settings.json" ;;
+	"a new file in sub/") echo new >"$judged/sub/new.cs" ;;
+	"a new file in .claude/") echo new >"$judged/.claude/new.md" ;;
+	"a new file in .claude/.cc-writes/") mkdir -m 700 "$cc" && echo new >"$cc/new" ;;
+	"a file moved in with an old time")
+		echo old >"$outside" && touch -d @1000000000 "$outside" && mv "$outside" "$judged/sub/moved.cs"
+		;;
+	"a folder moved in with a file made before the run")
+		mv "$stop_work/early" "$judged/sub/early"
+		check "$name (neither of its times shows the move)" test "$judged/TestResults/checks-passed" -nt "$judged/sub/early/early.cs"
+		check "$name (the change time)" test \
+			"$(find "$judged/sub/early/early.cs" -printf %C@)" \< "$(find "$judged/TestResults/checks-passed" -printf %T@)"
+		;;
+	"a new link to a folder") ln -s sub "$judged/new-link" ;;
+	"a file deleted from the root") rm "$judged/lib.cs" ;;
+	"a file deleted from sub/") rm "$judged/sub/kept.cs" ;;
+	"a file deleted from .claude/") rm "$judged/.claude/settings.json" ;;
+	"a file deleted from .claude/, then .claude/.cc-writes/ made") rm "$judged/.claude/settings.json" && mkdir -m 700 "$cc" ;;
+	"a deleted folder") rm -r "$judged/sub/deep" ;;
+	"a deleted file named bin") rm "$judged/bin" ;;
+	"a deleted file whose name starts another's") rm "$judged/sub/a" ;;
+	"a deleted file whose name isn't UTF-8") rm "$judged/$odd" ;;
+	"a deleted file dated before 1970") rm "$judged/sub/dated.cs" ;;
+	"a deleted git-ignored file the run wrote")
+		listed_as_a_file made.css
+		listed_as_ignored made.css
+		rm "$judged/made.css"
+		;;
+	"a deleted link to a folder") rm "$judged/link-to-folder" ;;
+	"a file renamed in sub/") mv "$judged/sub/kept.cs" "$judged/sub/renamed.cs" ;;
+	"a file renamed in .claude/") mv "$judged/.claude/settings.json" "$judged/.claude/renamed.json" ;;
+	"a file renamed to another letter case") mv "$judged/lib.cs" "$judged/Lib.cs" ;;
+	"a file replaced by a folder of its name") rm "$judged/lib.cs" && mkdir "$judged/lib.cs" ;;
+	"a folder replaced by a file of its name") rm -r "$judged/sub/deep" && echo text >"$judged/sub/deep" ;;
+	"a folder replaced by a placeholder of its name") rm -r "$judged/sub/deep" && placeholder "$judged/sub/deep" ;;
+
+	"a new empty file its owner may write") : >"$judged/empty" && chmod 644 "$judged/empty" ;;
+	"a new empty file only its group may write") : >"$judged/empty" && chmod 460 "$judged/empty" ;;
+	"a new empty file only others may write") : >"$judged/empty" && chmod 446 "$judged/empty" ;;
+	"a new read-only file that isn't empty") echo text >"$judged/text" && chmod 444 "$judged/text" ;;
+	"a new link to another file") ln -s lib.cs "$judged/new-link" ;;
+	"a placeholder in place of a listed file")
+		rm "$judged/lib.cs" && placeholder "$judged/lib.cs" && touch -d @1000000000 "$judged/lib.cs"
+		;;
+	"a link to /dev/null in place of a listed file")
+		rm "$judged/lib.cs" && ln -s /dev/null "$judged/lib.cs" && touch -h -d @1000000000 "$judged/lib.cs"
+		;;
+
+	"an older file of the same size") overwrite sub/kept.cs "same size" @900000000 ;;
+	"a file of the same time and another size") overwrite sub/kept.cs "another size" @1000000000 ;;
+	"a file dated between the listed time and the run") overwrite sub/kept.cs "same size" @1100000000 ;;
+	"a file of the same size whose time differs only after the dot")
+		overwrite sub/precise.cs "same size" @1000000000.123456788
+		;;
+	"a file in .claude/") overwrite .claude/settings.json "same size" @900000000 ;;
+	"a file whose name isn't UTF-8") overwrite "$odd" "same size" @900000000 ;;
+	"a link pointed elsewhere")
+		overwrite_link link-to-file sub/kept.cs @1000000001
+		;;
+	"a file dated before 1970") overwrite sub/dated.cs "same size" "1969-12-31 23:59:58.123456788 UTC" ;;
+	"a link named bin, pointed at a folder with a longer name") overwrite_link sub/bin ../mydocs @1000000000 ;;
+	"a link named node_modules, pointed at a folder with a name as long")
+		overwrite_link sub/node_modules peer @900000000
+		;;
+	"a link at .claude/worktrees, pointed at another folder") overwrite_link .claude/worktrees ../mydocs @1000000000 ;;
+	"a document") overwrite docs/guide.md "same size" @900000000 ;;
+	*) fail "no such row: $1" ;;
+	esac
+}
+ask_after_pass() {
+	begin_session
+	before_pass "$1"
+	CHECKS_STEP="$during" passes_on_judged
+	after_pass "$1"
+	ask
+}
+for row in "a placeholder left at the root" "a placeholder left in .claude/" "a link to /dev/null left in .claude/" \
+	"placeholders made and removed" ".claude/.cc-writes/ made" ".claude/.cc-writes/ made and removed" \
+	"a file made and removed in .claude/.cc-writes/" ".claude/ later than .claude/.cc-writes/" \
+	"a placeholder there during the run and gone after it" "a listed file's mode changed and changed back" \
+	"a link to a folder named coverage, made during the run" "files dated before 1970 left alone" "nothing at all"; do
+	name="lets Claude stop after a pass followed only by: $row"
+	ask_after_pass "$row"
+	equals "$name" " exit=0" "$answer"
+done
+for row in "a file edited in sub/" "a file edited in .claude/" "a new file in sub/" "a new file in .claude/" \
+	"a new file in .claude/.cc-writes/" "a file moved in with an old time" \
+	"a folder moved in with a file made before the run" "a new link to a folder" \
+	"a file deleted from the root" "a file deleted from sub/" "a file deleted from .claude/" \
+	"a file deleted from .claude/, then .claude/.cc-writes/ made" "a deleted folder" "a deleted file named bin" \
+	"a deleted file whose name starts another's" "a deleted file whose name isn't UTF-8" "a deleted file dated before 1970" \
+	"a deleted git-ignored file the run wrote" "a deleted link to a folder" \
+	"a file renamed in sub/" "a file renamed in .claude/" "a file renamed to another letter case" \
+	"a file replaced by a folder of its name" "a folder replaced by a file of its name" \
+	"a folder replaced by a placeholder of its name"; do
+	name="sends Claude back after a pass followed by: $row"
+	ask_after_pass "$row"
+	contains "$name" "exit=2" "$answer"
+done
+for row in "a new empty file its owner may write" "a new empty file only its group may write" \
+	"a new empty file only others may write" "a new read-only file that isn't empty" "a new link to another file" \
+	"a placeholder in place of a listed file" "a link to /dev/null in place of a listed file"; do
+	ask_after_pass "$row"
+	contains "takes for no placeholder: $row" "exit=2" "$answer"
+done
+
+# What a passing run lists: every kind of file, and a file in a folder of each name the hook skips.
+put_back before-pass
+rm -rf "${judged:?}/"{lib.cs,bin,lint.sh,README.md,sub,docs,mydocs,skills,factory,.claude,link-to-file,link-to-folder,link-to-nothing}
+mkdir -p "$judged/sub/jobs" "$judged/sub/empty-folder" "$judged/.claude"
+printf 'ignored.css\n' >"$judged/.gitignore"
+echo text | tee "$judged/tracked.cs" "$judged/untracked.cs" "$judged/ignored.css" "$judged/bin" "$judged/$odd" \
+	>"$judged/sub/jobs/kept.cs"
+git -C "$judged" add tracked.cs .gitignore
+for mode in 644 460 446; do : >"$judged/empty-$mode" && chmod "$mode" "$judged/empty-$mode"; done
+ln -s tracked.cs "$judged/link-to-file" && ln -s sub "$judged/link-to-folder"
+placeholder "$judged/.claude/launch.json" && ln -s /dev/null "$judged/.claude/workflows" && mkfifo "$judged/pipe"
+for folder in obj sub/bin sub/node_modules sub/TestResults sub/.git .worktrees .vs .idea .pnpm-store __pycache__ coverage \
+	.claude/worktrees factory/jobs; do
+	mkdir -p "$judged/$folder" && echo text >"$judged/$folder/inside.txt"
+done
+echo "a longer text" >"$judged/untracked.cs"
+date_back
+touch -d @1000000000.123456789 "$judged/tracked.cs"
+touch -h -d @1000000001 "$judged/link-to-file" && touch -h -d @1000000002 "$judged/link-to-folder"
+rm -rf "$stop_work/every-kind" && cp -a "$judged" "$stop_work/every-kind"
+# The size of the worktree's own .git depends on where the tests run.
+git_entry="1000000000.000000000 $(stat -c %s "$judged/.git") .git"
+every_kind="$(paths "$git_entry" "1000000000.000000000 12 .gitignore" "1000000000.123456789 5 tracked.cs" \
+	"1000000000.000000000 14 untracked.cs" "1000000000.000000000 5 ignored.css" "1000000000.000000000 0 empty-644" \
+	"1000000000.000000000 0 empty-460" "1000000000.000000000 0 empty-446" "1000000000.000000000 5 $odd" \
+	"1000000000.000000000 5 bin" "1000000001.000000000 10 link-to-file" "1000000002.000000000 3 link-to-folder" \
+	"1000000000.000000000 5 sub/jobs/kept.cs")"
+for row in "a full pass" "a documents' pass" "a pass with a folder no one may read"; do
+	name="a passing run lists the worktree's files: $row"
+	put_back every-kind
+	case "$row" in
+	"a full pass") passes_on_judged ;;
+	"a documents' pass") passes_on_judged --docs ;;
+	*)
+		# Root reads any folder.
+		((EUID != 0)) || continue
+		mkdir "$judged/locked" && echo text >"$judged/locked/inside.txt" && chmod 000 "$judged/locked"
+		code=0
+		checks_on_judged || code=$?
+		chmod 755 "$judged/locked"
+		equals "$name (the checks' exit code)" 0 "$code"
+		;;
+	esac
+	equals "$name" "$every_kind" "$(passed_entries)"
+done
+
+# What the list holds after the runs that follow a full pass. Each row starts from a full pass in a session the hook saw
+# start.
+keeps() { printf "keeps what the last pass listed: %s" "$row"; }
+sent_for_every_check() {
+	ask
+	contains "$(keeps)" "exit=2" "$answer"
+	equals "$(keeps) (asks for every check)" 0 "$(grep -c -- '--docs' <<<"$answer" || true)"
+}
+for deleted in lib.cs skills/notes.md .claude/x.md mydocs/a.md docs/data.json; do
+	row="$deleted deleted, then a documents' pass"
+	[[ "$deleted" != lib.cs ]] || row="a code file deleted, then a documents' pass"
+	begin_row
+	rm "$judged/$deleted"
+	passes_on_judged --docs
+	sent_for_every_check
+done
+row="a code file with an odd name deleted, then a documents' pass"
+begin_row
+rm "$judged/$odd"
+passes_on_judged --docs
+sent_for_every_check
+# A caller's shell options don't change which names are documents, as the hook reads them.
+row="a file ending in .MD deleted, then a documents' pass, with nocasematch from the caller"
+begin_session
+echo "int big;" >"$judged/BIG.MD"
+passes_on_judged
+rm "$judged/BIG.MD"
+PATH="$stop_work/tools:$PATH" env BASHOPTS=nocasematch "$source_dir/factory/checks.sh" --docs --in "$judged" \
+	>"$stop_work/checks.log" 2>&1 || fail "$(keeps) (the run passes)"
+sent_for_every_check
+row="a code file deleted, then two documents' passes"
+begin_row
+rm "$judged/lib.cs"
+for file in new.cs docs/new.md; do echo "new text" >"$judged/$file" && touch -d @1100000000 "$judged/$file"; done
+passes_on_judged --docs
+passes_on_judged --docs
+sent_for_every_check
+judged_files=(.git README.md bin lint.sh sub/a sub/ab sub/kept.cs sub/deep/x.cs "$odd" .claude/settings.json
+	.claude/x.md docs/guide.md docs/deep/a.md docs/data.json mydocs/a.md skills/notes.md sub/precise.cs link-to-file
+	link-to-folder link-to-nothing)
+all_judged=(lib.cs "${judged_files[@]}")
+judged_entries=("1000000000.000000000 $(stat -c %s "$judged/.git") .git" "1000000000.123456789 10 sub/precise.cs"
+"1000000001.000000000 6 link-to-file" "1000000000.000000000 3 link-to-folder"
+"1000000000.000000000 7 link-to-nothing" "1100000000.000000000 9 new.cs" "1100000000.000000000 9 docs/new.md")
+for file in lib.cs README.md bin lint.sh sub/a sub/ab sub/kept.cs sub/deep/x.cs "$odd" .claude/settings.json .claude/x.md \
+	docs/guide.md docs/deep/a.md docs/data.json mydocs/a.md skills/notes.md; do
+	judged_entries+=("1000000000.000000000 10 $file")
+done
+equals "$(keeps) (the whole list)" "$(paths "${judged_entries[@]}")" "$(passed_entries)"
+row="a code file deleted, then a failing run"
+begin_row
+cp "$passed_list" "$stop_work/last-list" || fail "$(keeps) (the full pass writes a list)"
+rm "$judged/lib.cs"
+CHECKS_STEP=fail checks_on_judged && fail "$(keeps) (the run fails)"
+sent_for_every_check
+check "$(keeps) (no record)" test ! -e "$judged/TestResults/checks-passed"
+check "$(keeps) (the list as it was)" cmp -s "$stop_work/last-list" "$passed_list"
+row="a code file deleted, then a run killed during a step"
+begin_row
+cp "$passed_list" "$stop_work/last-list" || fail "$(keeps) (the full pass writes a list)"
+rm "$judged/lib.cs"
+# In a group of its own, all of which gets KILL, so no trap of the script runs and its own folder stays behind.
+mkdir "$stop_work/killed-tmp"
+CHECKS_STEP=wait TMPDIR="$stop_work/killed-tmp" PATH="$stop_work/tools:$PATH" setsid "$source_dir/factory/checks.sh" --in "$judged" \
+	>"$stop_work/checks.log" 2>&1 &
+killed=$!
+for ((tries = 0; tries < 300; tries++)); do
+	[[ ! -e "$stop_work/waiting" ]] || break
+	sleep 0.1
+done
+check "$(keeps) (the run reaches its step)" test -e "$stop_work/waiting"
+kill -KILL -- "-$killed"
+wait "$killed" 2>/dev/null || true
+sent_for_every_check
+check "$(keeps) (no record)" test ! -e "$judged/TestResults/checks-passed"
+check "$(keeps) (the list as it was)" cmp -s "$stop_work/last-list" "$passed_list"
+contains "$(keeps) (the list names the file)" $'\nlib.cs\n' "$(passed_paths)"
+row="a code file deleted, a failing documents' run, then a passing one"
+begin_row
+rm "$judged/lib.cs"
+CHECKS_STEP=fail checks_on_judged --docs && fail "$(keeps) (the run fails)"
+passes_on_judged --docs
+sent_for_every_check
+row="a code file deleted, a documents' pass, then a full pass"
+begin_row
+rm "$judged/lib.cs"
+passes_on_judged --docs
+passes_on_judged
+ask
+equals "$(keeps)" " exit=0" "$answer"
+row="a document deleted"
+begin_row
+rm "$judged/docs/guide.md"
+ask
+contains "$(keeps)" "exit=2" "$answer"
+contains "$(keeps) (asks for the documents' checks)" "--docs\`" "$answer"
+row="a document deleted, then a documents' pass"
+begin_row
+rm "$judged/docs/guide.md" "$judged/docs/deep/a.md" "$judged/README.md"
+passes_on_judged --docs
+ask
+equals "$(keeps)" " exit=0" "$answer"
+row="a link where the list goes, then a documents' pass"
+begin_row
+printf '1000000000.000000000 10 gone.cs\0' >"$stop_work/outside-list" && cp "$stop_work/outside-list" "$stop_work/outside-copy"
+rm -f "$passed_list" && ln -s "$stop_work/outside-list" "$passed_list"
+passes_on_judged --docs
+ask
+equals "$(keeps)" " exit=0" "$answer"
+check "$(keeps) (writes nothing through the link)" cmp -s "$stop_work/outside-copy" "$stop_work/outside-list"
+equals "$(keeps) (writes a plain file)" "regular file" "$(stat -c %F "$passed_list" 2>&1)"
+equals "$(keeps) (lists only the files there)" "$(paths "${all_judged[@]}")" "$(passed_paths)"
+row="a pipe where the list goes, then a documents' pass"
+begin_row
+rm -f "$passed_list" && mkfifo "$passed_list"
+code=0
+checks_on_judged --docs || code=$?
+equals "$(keeps)" 0 "$code"
+
+# A link made during the run, to a folder: the new list replaces it, and nothing goes into the folder.
+row="a link to a folder made where the list goes, during the run"
+begin_row
+mkdir -p "$stop_work/outside-folder"
+CHECKS_STEP="link" passes_on_judged --docs
+equals "$(keeps) (nothing goes through it)" "" "$(ls -A "$stop_work/outside-folder")"
+equals "$(keeps) (a plain file)" "regular file" "$(stat -c %F "$passed_list" 2>&1)"
+# Links made during the run, to files: each is replaced, and none is read or written through. The fixed name
+# .checks-files is one a script could keep its new list under.
+row="links to files made where the run writes, during the run"
+begin_row
+linked_results() {
+	rm -rf "$stop_work/linked" "$stop_work/swapped-out" && mkdir "$stop_work/linked"
+	for name in .checks-files checks-files checks-ignored checks-passed victim; do
+		printf '1000000000.000000000 10 gone.cs\0' >"$stop_work/linked/$name"
+	done
+	find "$stop_work/linked" -exec touch -d @1000000000 {} +
+}
+plain_file() { [[ -f "$1" && ! -L "$1" ]]; }
+# Each file there, with its time, its size and its text.
+linked_there() { (cd "$stop_work/linked" && find . -type f -printf '%P %T@ %s ' -exec sh -c 'tr "\0" "\n" <"$1"' - {} \; | sort); }
+linked_results
+before="$(linked_there)"
+CHECKS_STEP="links" passes_on_judged --docs
+equals "$(keeps) (the linked files are untouched)" "$before" "$(linked_there)"
+for name in checks-files checks-ignored checks-passed; do
+	check "$(keeps) ($name is a plain file)" plain_file "$judged/TestResults/$name"
+done
+equals "$(keeps) (lists only the files there)" "$(paths "${all_judged[@]}")" "$(passed_paths)"
+row="folders made where the run writes, during the run"
+begin_row
+CHECKS_STEP="folders" passes_on_judged
+for name in checks-files checks-ignored checks-passed; do
+	check "$(keeps) ($name is a plain file)" plain_file "$judged/TestResults/$name"
+done
+equals "$(keeps) (lists the files there)" "$(paths "${all_judged[@]}")" "$(passed_paths)"
+# A link put in TestResults/'s place while the run goes on: the run stops, and what the link leads to keeps its files.
+row="a link put in TestResults/'s place as the run starts"
+begin_row
+linked_results
+before="$(linked_there)"
+CHECKS_SWAP=yes checks_on_judged --docs && fail "$(keeps) (the run fails)"
+equals "$(keeps) (the linked folder is untouched)" "$before" "$(linked_there)"
+contains "$(keeps) (says why)" "TestResults isn't the folder this run made" "$(cat "$stop_work/checks.log")"
+row="a link put in TestResults/'s place during the run"
+begin_row
+linked_results
+before="$(linked_there)"
+CHECKS_STEP="swap" checks_on_judged --docs && fail "$(keeps) (the run fails)"
+equals "$(keeps) (the linked folder's files are untouched)" "$before" "$(linked_there)"
+# TestResults/ itself may be a link: it goes, and what it leads to stays as it was.
+row="a link where TestResults/ goes"
+begin_row
+rm -rf "$stop_work/outside-results" && mkdir "$stop_work/outside-results"
+echo "keep me" >"$stop_work/outside-results/victim"
+rm -rf "$judged/TestResults" && ln -s "$stop_work/outside-results" "$judged/TestResults"
+passes_on_judged --docs
+equals "$(keeps) (the linked folder is untouched)" "victim: keep me" \
+	"$(cd "$stop_work/outside-results" && grep -r . . | sed 's|^\./||; s|:|: |')"
+equals "$(keeps) (a folder of its own)" "directory" "$(stat -c %F "$judged/TestResults")"
+
+# With no usable list, files are judged by their times alone.
+for source in "no pass in the session" "a full record with no list" "a list that is a link" "a list that is a named pipe"; do
+	for change in edited new renamed "moved in" deleted placeholder; do
+		begin_session
+		if [[ "$source" != "no pass in the session" ]]; then
+			passes_on_judged
+			mv "$passed_list" "$stop_work/real-list" || fail "the pass writes a list"
+		fi
+		# The link leads to the list the pass wrote, which names the deleted file: a hook that follows it sends Claude back.
+		case "$source" in
+		*link) ln -s "$stop_work/real-list" "$passed_list" ;;
+		*pipe) mkfifo "$passed_list" ;;
+		esac
+		expected=2
+		case "$change" in
+		edited) after_pass "a file edited in sub/" ;;
+		new) after_pass "a new file in sub/" ;;
+		renamed) after_pass "a file renamed in sub/" ;;
+		"moved in") after_pass "a file moved in with an old time" ;;
+		deleted) after_pass "a file deleted from sub/" && expected=0 ;;
+		placeholder) after_pass "a placeholder left at the root" && expected=0 ;;
+		esac
+		ask
+		name="with no usable list, judges files by their times: $source, $change"
+		if ((expected == 0)); then
+			equals "$name" " exit=0" "$answer"
+		else
+			contains "$name" "exit=2" "$answer"
+		fi
+	done
+done
+
+# Each list's size limit. The padding is NULs, which name nothing.
+for row in "checks-files at 16,777,216 bytes" "checks-files at 16,777,217 bytes" \
+	"checks-files at 16,777,217 bytes, with an edit" "checks-ignored at 1,048,576 bytes" \
+	"checks-ignored at 1,048,577 bytes"; do
+	begin_row
+	size="${row#* at }" && size="${size%% bytes*}" && size="${size//,/}"
+	if [[ "$row" == checks-files* ]]; then
+		truncate -s "$size" "$passed_list"
+		if [[ "$row" == *edit ]]; then after_pass "a file edited in sub/"; else after_pass "a file deleted from sub/"; fi
+	else
+		# A git-ignored file the run wrote: later than its start and earlier than the list.
+		echo css >"$judged/made.css" && touch -d "5 seconds ago" "$judged/made.css"
+		touch -d "10 seconds ago" "$judged/TestResults/checks-passed"
+		# find writes the entry, as in checks.sh: stat rounds the nanoseconds of %.9Y where it's the uutils one.
+		find "$judged/made.css" -printf '%T@ %s made.css\0' >>"$passed_list"
+		printf 'made.css\0' >"$judged/TestResults/checks-ignored"
+		truncate -s "$size" "$judged/TestResults/checks-ignored"
+	fi
+	ask
+	case "$row" in
+	"checks-files at 16,777,217 bytes" | "checks-ignored at 1,048,576 bytes")
+		equals "keeps each list's size limit: $row" " exit=0" "$answer"
+		;;
+	*) contains "keeps each list's size limit: $row" "exit=2" "$answer" ;;
+	esac
+done
+
+# A listed file with another file moved over it that has an old modification time.
+overwritten() { printf "judges a listed file that was overwritten: %s" "$row"; }
+no_docs() { equals "$(overwritten) (asks for every check)" 0 "$(grep -c -- '--docs' <<<"$answer" || true)"; }
+for row in "an older file of the same size" "a file of the same time and another size" \
+	"a file dated between the listed time and the run" "a file of the same size whose time differs only after the dot" \
+	"a file dated before 1970" "a file in .claude/" "a file whose name isn't UTF-8" "a link pointed elsewhere" \
+	"a link named bin, pointed at a folder with a longer name" \
+	"a link named node_modules, pointed at a folder with a name as long" \
+	"a link at .claude/worktrees, pointed at another folder"; do
+	name="$(overwritten)"
+	ask_after_pass "$row"
+	contains "$(overwritten)" "exit=2" "$answer"
+done
+row="a git-ignored file the run wrote"
+name="$(overwritten)"
+begin_session
+before_pass "$row"
+CHECKS_STEP="$during" passes_on_judged
+listed_as_a_file made.css
+listed_as_ignored made.css
+ask
+equals "$(overwritten) (as the run left it)" " exit=0" "$answer"
+overwrite made.css "b {}" @900000000
+ask
+contains "$(overwritten)" "exit=2" "$answer"
+for row in "a code file, then a documents' pass" "a code file, then two documents' passes"; do
+	begin_row
+	after_pass "an older file of the same size"
+	passes_on_judged --docs
+	[[ "$row" != *two* ]] || passes_on_judged --docs
+	ask
+	contains "$(overwritten)" "exit=2" "$answer"
+	no_docs
+done
+row="a document"
+ask_after_pass "$row"
+contains "$(overwritten)" "exit=2" "$answer"
+contains "$(overwritten) (asks for the documents' checks)" "--docs\`" "$answer"
+row="a document, then a documents' pass"
+begin_row
+after_pass "a document"
+passes_on_judged --docs
+ask
+equals "$(overwritten)" " exit=0" "$answer"
+row="a code file, then a full pass"
+begin_row
+after_pass "an older file of the same size"
+passes_on_judged
+ask
+equals "$(overwritten)" " exit=0" "$answer"
+row="an entry that isn't well formed"
+begin_row
+digits="$(printf '9%.0s' {1..5000})"
+printf '%s\0' gone.cs "x 5 gone.cs" "1000000000.000000000 x gone.cs" "1000000000.000000000 5" \
+	"$digits.000000000 5 gone.cs" "-$digits.000000000 5 gone.cs" "1000000000.000000000 $digits gone.cs" >>"$passed_list"
+ask
+equals "$(overwritten)" " exit=0" "$answer"
+# The other entries still count beside it.
+rm "$judged/lib.cs"
+ask
+contains "$(overwritten) (the rest of the list counts)" "exit=2" "$answer"
+
+# A TestResults/ that isn't a real folder. The linked one holds what a pass wrote, with a record that would cover the
+# change if the hook read it.
+for row in "the record behind a link" "the list of files behind a link" "the git-ignored files behind a link" \
+	"a named pipe"; do
+	name="reads nothing through a TestResults/ that isn't a folder: $row"
+	begin_row
+	results_there="$stop_work/results-there"
+	rm -rf "$results_there" && mv "$judged/TestResults" "$results_there"
+	touch -d "@$(($(date +%s) + 3600))" "$results_there/checks-passed"
+	if [[ "$row" == *pipe ]]; then mkfifo "$judged/TestResults"; else ln -s "$results_there" "$judged/TestResults"; fi
+	case "$row" in
+	*files\ behind*)
+		if [[ "$row" == *ignored* ]]; then
+			echo new >"$judged/made.css"
+			printf 'made.css\0' >"$results_there/checks-ignored"
+			touch -d "@$(($(date +%s) + 3600))" "$results_there/checks-ignored"
+		else
+			after_pass "a file deleted from sub/"
+		fi
+		;;
+	*) after_pass "a file edited in sub/" ;;
+	esac
+	ask
+	if [[ "$row" == "the list of files"* ]]; then
+		equals "$name" " exit=0" "$answer"
+	else
+		contains "$name" "exit=2" "$answer"
+	fi
+done
+
+rm -f "$stop_work/git-ran" "$stop_work/checks-ran"
+name="runs no program to judge a listed file that's gone"
+begin_row
+after_pass "a file deleted from sub/"
+PATH="$stop_work/fakebin:$PATH" ask
+contains "$name" "exit=2" "$answer"
+check "$name (git)" test ! -e "$stop_work/git-ran"
+check "$name (the project's checks)" test ! -e "$stop_work/checks-ran"
+
+how_judged="The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after\
+ the passing run's start, when the list that run wrote, TestResults/checks-files, names it and it's gone or its\
+ modification time or size isn't the one listed, or when the list doesn't name it and it was made, moved or renamed\
+ after that start. With no pass, the session's start takes the run's place. A sandbox's placeholder, which is an empty\
+ file no one may write or a link to /dev/null, is never on the list and is no change. With no list, one over 16 MiB or\
+ one that isn't a plain file in a real TestResults/ folder, a deleted file isn't seen; the pre-push hook and CI still\
+ run the checks."
+changed_nothing="A session that changed nothing isn't sent back only while the last pass's list, if there is one, still\
+ matches the files: a run that fails removes the record and keeps that list."
+results_folder="The run's own results folder is made in the person's cache folder, where sandboxed commands can't write,\
+ and in the temporary folder only when that can't be written."
+unlisted_judged="With a list, a file it doesn't name is new whatever its times, which shows a file in a folder that was\
+ moved in whole. With no list, a file made before that start in a folder moved in after it isn't seen either."
+follows_paragraph() { [[ "$text" == *"$how_judged"*"$unlisted_judged"* ]]; }
+lacks() { [[ "$text" != *"$1"* ]]; }
+for file in .claude/hooks/on-stop.py factory/checks.sh factory/docs/workshop.md factory/CLAUDE.md; do
+	# Without backticks and a comment's leading #, and with every line break and run of spaces as one space.
+	text="$(tr -d '`' <"$source_dir/$file" | sed 's/^[[:space:]]*#*//' | tr -s '[:space:]' ' ')"
+	check "$file says how a file the list doesn't name is judged" follows_paragraph
+	name="$file says what the last widening changed"
+	case "$file" in
+	*on-stop.py | *workshop.md)
+		check "$name" grep -qF -- "$changed_nothing" <<<"$text"
+		check "$name (and no longer the old sentence)" lacks "so a session that changed nothing isn't sent back"
+		;;
+	*)
+		check "$name" grep -qF -- "$results_folder" <<<"$text"
+		check "$name (and no longer the old sentence)" lacks "a second workshop-run.<random> in the temporary folder"
+		;;
+	esac
+	name="$file says how the Stop hook judges a change"
+	check "$name" grep -qF -- "$how_judged" <<<"$text"
+	check "$name (and no longer by folders)" \
+		test 0 = "$(grep -cF 'a folder stands in for what was removed from it' <<<"$text" || true)"
+done
+export HOME="$persons_home"
 rm -rf "$stop_work"
 # shellcheck disable=SC2016 # the command as the settings hold it
 stop_command='python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py"'
