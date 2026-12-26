@@ -590,8 +590,8 @@ public static class DashboardPage
 	}
 
 	// One series, so one hue and no legend: each bar is labelled with its role and value. A job's cost names the models
-	// it couldn't price but not whose runs they were, and a link to a missing agent record can't say whose run is missing,
-	// so every role that ran in an incomplete job is marked.
+	// it couldn't price but not whose runs they were, and a link to a missing agent record can't say whose run is
+	// missing, so every role that ran in an incomplete job is marked.
 	private static void AppendRoles(StringBuilder html, IReadOnlyList<DashboardJob> jobs)
 	{
 		html.Append("<section class=\"costs\">\n<h2>Cost by agent role</h2>\n");

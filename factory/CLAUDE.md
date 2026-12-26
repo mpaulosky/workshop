@@ -1063,7 +1063,8 @@
   A merged job's cost shows from the `cost.json` its merge wrote; run `cost.cs` for any other job's. A cost
   whose `unpriced` names a model, or whose `mayBeTooLow` is true, is marked `incomplete` on the card and in the panel,
   which lists those models and says when a link to an agent record leads to nothing. So is every total it's part of: the
-  total cost, the average when the job merged, and each role that ran in the job, since both are known only per job. An escalated job's
+  total cost, the average when the job merged, and each role that ran in the job, since both are known only per job.
+  An escalated job's
   card counts the `risks` in its `approval.json`, and its panel lists them. Each Stage shows its own chips, and a card
   only its current Stage's (`DashboardJobs`), so moving on clears the last Stage's: an escalated job, or one waiting on
   its issue's author, shows the Stage its last move left, and a rejected or delivered one none; a cost that can't be
