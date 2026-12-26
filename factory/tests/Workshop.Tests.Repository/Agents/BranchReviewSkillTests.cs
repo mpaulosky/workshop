@@ -212,7 +212,7 @@ public sealed class BranchReviewSkillTests
 		// Assert
 		place.Should().Contain(names);
 		place.Should().NotContain("git status").And.NotMatchRegex(@"git -C \S+ status");
-		Regex.Matches(text, Regex.Escape("GIT_CONFIG_COUNT=$count")).Should().ContainSingle(
+		Regex.Matches(text, Regex.Escape(" status --porcelain --untracked-files=all ")).Should().ContainSingle(
 			"the skill states the command once");
 		outside.Should().NotMatchRegex(@"git -C \S+ status").And.NotContain("status --short").And.NotContain(
 			"status --porcelain`");

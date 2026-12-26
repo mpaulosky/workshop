@@ -1414,7 +1414,7 @@ public sealed class WorkshopSkillTests
 		const string beforeTheMerge =
 			"First read the worktree's head (`git -C .worktrees/<n> rev-parse HEAD`): it must be the kept head or, when "
 			+ "step 7.4.3 sent the job back here, the head the earlier step 7.4.1 left.";
-		const string mergeOfMain = "`git -C .worktrees/<n> merge --no-edit <main>`";
+		const string mergeOfMain = "- Merge it with step 5.1's merge script and no other command, with that `<main>`";
 		const string afterTheMerge =
 			"Read the worktree's head again and keep it as `<after>`, the head this step leaves. It must be `<before>`, "
 			+ "when the merge brought nothing in, or have `<before>` as its first parent and `<main>` as its second, and "
@@ -1624,9 +1624,10 @@ public sealed class WorkshopSkillTests
 			"It is what \"the fetched `origin/main`\" means in the looks of step 7.4 and in the `--team` section's rule "
 			+ "on the reviewed head. A step 7.4.1 that step 7.4.3 sent the job back to reads a new one.";
 		const string mergeById =
-			"- `git -C .worktrees/<n> merge --no-edit <main>`, never the name `origin/main`, so an `origin/main` that "
-			+ "moves after the read changes neither the merge nor the check below.";
-		const string conflict = "A conflict in the merge: `git -C .worktrees/<n> merge --abort`";
+			"- Merge it with step 5.1's merge script and no other command, with that `<main>`, never the name "
+			+ "`origin/main`, so an `origin/main` that moves after the read changes neither the merge nor the check "
+			+ "below.";
+		const string conflict = "A conflict in the merge: the script prints exactly `CONFLICT`";
 		const string check =
 			"After the merge and before the merge gate, check that the head is what git makes of the two sides, whether "
 			+ "or not the merge brought anything in.";
@@ -1666,7 +1667,7 @@ public sealed class WorkshopSkillTests
 			step.IndexOf(baseline, StringComparison.Ordinal),
 			step.IndexOf(readMain, StringComparison.Ordinal),
 			step.IndexOf(whatItMeans, StringComparison.Ordinal),
-			step.IndexOf("merge --no-edit <main>", StringComparison.Ordinal),
+			step.IndexOf(mergeById, StringComparison.Ordinal),
 			step.IndexOf(conflict, StringComparison.Ordinal),
 			step.IndexOf(check, StringComparison.Ordinal),
 			step.IndexOf(ids, StringComparison.Ordinal),
@@ -1677,7 +1678,7 @@ public sealed class WorkshopSkillTests
 		];
 		order.Should().BeInAscendingOrder("the session reads each id, merges and checks in the order the step says");
 		order.Should().NotContain(-1);
-		Regex.Matches(step, Regex.Escape("merge --no-edit <main>")).Should()
+		Regex.Matches(step, Regex.Escape("step 5.1's merge script")).Should()
 			.ContainSingle("the one merge names the id the script gets as `main=<main>`");
 		step.Should().NotContain("merge --no-edit origin/main", "no job merges the name, which can move")
 			.And.NotContain("Any other job").And.NotContain("noPersonReview").And.NotContain("such a job");
@@ -1805,7 +1806,7 @@ public sealed class WorkshopSkillTests
 		const string stops =
 			"Any other number, any other output or a failed call: merge nothing, never run the merge gate, and stop and "
 			+ "tell the person, quoting the answer.";
-		const string mergeById = "- `git -C .worktrees/<n> merge --no-edit <main>`";
+		const string mergeById = "- Merge it with step 5.1's merge script and no other command, with that `<main>`";
 
 		// Act
 		string step = SkillText.Between(
@@ -2960,9 +2961,9 @@ public sealed class WorkshopSkillTests
 		inOrder.Select(sentence => step.IndexOf(sentence, StringComparison.Ordinal)).Should().BeInAscendingOrder();
 		Regex.Matches(skill, Regex.Escape("**The trusted diff**")).Should().ContainSingle("it's stated in step 6.1 alone");
 		Regex.Matches(file, Regex.Escape("mktemp -d ~/.cache/")).Should().HaveCount(
-			4,
-			"only the merge check, the trusted diff and the fetch of a missing main make a repository, so no read has a "
-			+ "copy of its own, and the fourth folder is the one of the reviewers' copy");
+			5,
+			"only the merge script, the merge check, the trusted diff and the fetch of a missing main make a repository, "
+			+ "so no read has a copy of its own, and the fifth folder is the one of the reviewers' copy");
 		FetchMainScript().Should().NotContain(" diff ", "the repository that fetched main from GitHub makes no diff");
 		Regex.Matches(file, @"\bdiff --no-ext-diff\b").Should()
 			.ContainSingle("one command makes every diff of two commits");
@@ -8425,6 +8426,388 @@ public sealed class WorkshopSkillTests
 			.Select(block => block.Groups[1].Value)
 			.Should().ContainSingle(block => block.Contains(marker, StringComparison.Ordinal)).Subject;
 	}
+
+	// A plain `git merge` in a Job's worktree runs what its git config and attributes name, which the Job's commands can
+	// write. Each planted row shows that it does, and that the merge script of step 5.1 makes the same merge and runs none.
+	[Theory]
+	[InlineData("changes", false, "")]
+	[InlineData("nothing", false, "")]
+	[InlineData("second", false, "")]
+	[InlineData("union", false, "")]
+	[InlineData("files", false, "")]
+	[InlineData("placeholder", false, "?? .mcp.json\n")]
+	[InlineData("cdpath", false, "")]
+	[InlineData("functions", false, "")]
+	[InlineData("driver-committed", true, "")]
+	[InlineData("driver-uncommitted", true, "?? .gitattributes\n")]
+	[InlineData("driver-info", true, "")]
+	[InlineData("driver-attributes-file", true, "")]
+	[InlineData("driver-default", true, "")]
+	[InlineData("filter-clean", true, "")]
+	[InlineData("filter-smudge", true, "")]
+	[InlineData("filter-process", true, "")]
+	[InlineData("fsmonitor", true, "")]
+	[InlineData("hook-folder", true, "")]
+	[InlineData("hook-path", true, "")]
+	[InlineData("hook-config", true, "")]
+	[InlineData("gpg-sign", true, "")]
+	[InlineData("verify-signatures", true, "")]
+	public async Task MergeMainScript_WorktreeWithPlantedPrograms_MergesAndRunsNone(
+		string row, bool planted, string status)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		string script = BashBlock("workshop-merge-main");
+
+		// Act
+		MergeMain result = await RunMergeMainAsync(script, row);
+
+		// Assert
+		if (row == "hook-config" && !result.ControlRan)
+		{
+			Assert.Skip("This git doesn't know hooks a config names (hook.<name>.command), so the row proves nothing.");
+		}
+
+		result.ControlRan.Should().Be(
+			planted, "plain `git merge` has to run the planted program, or a quiet run here proves nothing");
+		result.WorkRan.Should().BeFalse("the script runs no planted program");
+		result.ExitCode.Should().Be(0, result.Error);
+		result.Output.Should().BeEmpty();
+		(row == "nothing" ? result.Head : result.Parents).Should().Be(
+			row == "nothing" ? result.Before : $"{result.Head} {result.Before} {result.Main}",
+			"the head has the earlier head and then main as its parents, or stays when main brought nothing in");
+		result.Branch.Should().Be("refs/heads/feature/7-job");
+		result.Status.Should().Be(status);
+		result.Check.Should().Be("MATCHES\n", "its tree is the one step 7.4.1's check computes");
+		result.LeftInCache.Should().BeEmpty("the script removes its own folder");
+		result.Files.Should().Be(row switch
+		{
+			"nothing" => "a.txt=branch 2 3 4 5 6 7 8 9;c.txt=gone;",
+			"union" => "a.txt=1 2 3 4 5 6 7 8 9 branch main;c.txt=gone;",
+			"files" => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;run.sh=#!/bin/sh;run.sh is executable;",
+			"second" => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;d.txt=more;",
+			"placeholder" => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;.mcp.json=;",
+			_ => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;",
+		});
+	}
+
+	// A merge that can't be made changes nothing, so nothing is left to abort, and only a conflict prints CONFLICT:
+	// any other failure would otherwise send the Job back to Build for a conflict it doesn't have.
+	[Theory]
+	[InlineData("conflict", 1, "CONFLICT\n", true, "", "a.txt=branch 2 3 4 5 6 7 8 9;c.txt=gone;")]
+	[InlineData("conflict-functions", 1, "CONFLICT\n", true, "", "a.txt=branch 2 3 4 5 6 7 8 9;c.txt=gone;")]
+	[InlineData("conflict-cdpath", 1, "CONFLICT\n", true, "", "a.txt=branch 2 3 4 5 6 7 8 9;c.txt=gone;")]
+	// main is a commit the worktree lacks, and a promisor remote names a program that would fetch it.
+	[InlineData("missing-main", 2, "", true, "", "a.txt=branch 2 3 4 5 6 7 8 9;c.txt=gone;")]
+	[InlineData("edited", 2, "", false, " M a.txt\n", "a.txt=branch 2 3 4 5 6 7 8 edited;c.txt=gone;")]
+	[InlineData("in-the-way", 2, "", false, "?? b.txt\n", "a.txt=branch 2 3 4 5 6 7 8 9;b.txt=mine;c.txt=gone;")]
+	[InlineData("cache-is-a-file", 2, "", false, "", "a.txt=branch 2 3 4 5 6 7 8 9;c.txt=gone;")]
+	public async Task MergeMainScript_MergeThatCantBeMade_LeavesTheWorktreeAsItWas(
+		string row, int exitCode, string printed, bool planted, string status, string files)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		string script = BashBlock("workshop-merge-main");
+
+		// Act
+		MergeMain result = await RunMergeMainAsync(script, row);
+
+		// Assert
+		result.ControlRan.Should().Be(
+			planted, "plain `git merge` has to run the planted program, or a quiet run here proves nothing");
+		result.WorkRan.Should().BeFalse("the script runs no planted program");
+		result.ExitCode.Should().Be(exitCode, result.Error);
+		result.Output.Should().Be(printed);
+		result.Head.Should().Be(result.Before, "the branch is where it was");
+		result.Branch.Should().Be("refs/heads/feature/7-job");
+		result.MergeState.Should().BeEmpty("no merge is left open, so nothing is left to abort");
+		result.Status.Should().Be(status);
+		result.Files.Should().Be(files);
+		result.LeftInCache.Should().BeEmpty("the script removes its own folder");
+	}
+
+	// Both steps that bring main into a Job's branch use the one script, with main as a full id, and tell a conflict
+	// from any other failure.
+	[Fact]
+	public void Body_BringingMainIn_BothStepsUseTheOneMergeScript()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string gate = SkillText.Between(skill, "1. Bring in `main`, which another job's merge may have moved", "2. `gate.cs <n> --push`.");
+		string merge = SkillText.Between(
+			skill, "1. Bring the branch up to date", "2. `gate.cs <n> --merge --push --head <head>`");
+
+		// Assert
+		foreach (string step in new[] { gate, merge })
+		{
+			step.Should().NotContain("worktrees/<n> merge").And.NotContain("merge --no-edit");
+			step.Should().NotMatchRegex("merge --abort`[,;] then");
+		}
+
+		Regex.Count(skill, "workshop-merge-main").Should().Be(1, "the script stands in the skill once");
+		Regex.Count(skill, "merge-tree --write-tree").Should().Be(2, "once in the script and once in the check");
+		gate.Should().Contain("workshop-merge-main")
+			.And.Contain(
+				"Then read `<main>`, `git rev-parse origin/main`, once: after the fetch, the pull and the baseline "
+				+ "refresh, and before the merge, as step 7.4.1 does. Keep that full commit id in your conversation and "
+				+ "never read it again for this merge.")
+			.And.Contain(
+				"**The merge script** is the one command that merges `main` into a Job's branch, stated here alone, for "
+				+ "this step and for step 7.4.1.")
+			.And.Contain("with `<main>` the full commit id you kept, never the name `origin/main`:")
+			.And.Contain(
+				"Any other exit code means no merge was made, and the branch, the index, the files and the merge state "
+				+ "are as they were before it, so never run `merge --abort` after it.")
+			.And.Contain(
+				"- Exactly `CONFLICT`: the two sides conflict. `job.cs move <n> build --conflict --note \"conflicts with "
+				+ "main\"` and go to step 4, telling the builder to merge `origin/main` and resolve it.")
+			.And.Contain(
+				"- Anything else, with the step that failed named on stderr: this is no conflict, so never make the "
+				+ "`--conflict` move for it. Stop and tell the person, quoting what the script wrote, and never go on to "
+				+ "the Gate.");
+		merge.Should().Contain(
+				"- Merge it with step 5.1's merge script and no other command, with that `<main>`, never the name "
+				+ "`origin/main`, so an `origin/main` that moves after the read changes neither the merge nor the check "
+				+ "below.")
+			.And.Contain(
+				"A conflict in the merge: the script prints exactly `CONFLICT`, and nothing was merged, so nothing is left "
+				+ "to abort. Then `job.cs move <n> build --conflict --note \"conflicts with main\"` and go to step 4, as in "
+				+ "step 5.1 (escalate on `Job.ConflictsExhausted`).")
+			.And.Contain(
+				"Any other failure of the script is no conflict: never make the `--conflict` move for it, never run the "
+				+ "merge gate, and stop and tell the person, quoting what the script wrote.")
+			.And.Contain("- Ask GitHub whether its own `main` contains it:")
+			.And.Contain(
+				"After the merge and before the merge gate, check that the head is what git makes of the two sides, "
+				+ "whether or not the merge brought anything in.");
+	}
+
+	private sealed record MergeMain(
+		int ExitCode,
+		string Output,
+		string Error,
+		bool ControlRan,
+		bool WorkRan,
+		string Before,
+		string Main,
+		string Head,
+		string Parents,
+		string Branch,
+		string MergeState,
+		string Status,
+		string Files,
+		string Check,
+		string[] LeftInCache);
+
+	// Builds the row's checkout, runs plain `git merge` in the control and the skill's script in the other, and reads
+	// what the script left: the head, the branch, the status, the files, step 7.4.1's check and the cache folder.
+	private static async Task<MergeMain> RunMergeMainAsync(string script, string row)
+	{
+		string scratch = Directory.CreateTempSubdirectory("merge-main-test-").FullName;
+		string work = Path.Combine(scratch, "work");
+		string prefix =
+			(row.EndsWith("functions", StringComparison.Ordinal) ? EveryPersonsFunction : "")
+			+ (row.EndsWith("cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH:$SCRATCH/work\"\n" : "");
+
+		try
+		{
+			(int setupExit, string setup, string setupError) = await RunBashAsync(MergeMainSetup, scratch, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkout should be set up:\n{setup}{setupError}");
+			string[] lines = setup.Split('\n');
+			string before = Value(lines, "BEFORE=");
+			string main = Value(lines, "MAIN=");
+			await RunBashAsync(
+				"git -C \"$SCRATCH/control/.worktrees/7\" merge --no-edit \"$(cat \"$SCRATCH/control.main\")\"",
+				scratch,
+				scratch,
+				row);
+
+			(int exitCode, string output, string error) = await RunBashAsync(
+				prefix + script.Replace("<main>", main, StringComparison.Ordinal)
+					.Replace("<n>", "7", StringComparison.Ordinal),
+				work,
+				scratch,
+				row);
+			if (row == "second" && exitCode == 0)
+			{
+				(_, string moved, _) = await RunBashAsync(MergeMainMovesOn, work, scratch, row);
+				lines = moved.Split('\n');
+				before = Value(lines, "BEFORE=");
+				main = Value(lines, "MAIN=");
+				(exitCode, output, error) = await RunBashAsync(
+					script.Replace("<main>", main, StringComparison.Ordinal).Replace("<n>", "7", StringComparison.Ordinal),
+					work,
+					scratch,
+					row);
+			}
+
+			string cache = Path.Combine(scratch, "home", ".cache");
+			string[] left = Directory.Exists(cache) ? [.. Directory.EnumerateFileSystemEntries(cache)] : [];
+			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
+			(_, string read, string readError) = await RunBashAsync(MergeMainRead, work, scratch, row);
+			string[] found = read.Split('\n');
+			string head = Value(found, "HEAD=");
+			(_, string status, _) = await RunBashAsync(
+				BashBlock(" status --porcelain").Replace("<folder>", ".worktrees/7", StringComparison.Ordinal),
+				work,
+				scratch,
+				row);
+			(_, string check, _) = row == "cache-is-a-file"
+				? (0, "", "")
+				: await RunBashAsync(
+					MergeCheckScript()
+						.Replace("<before>", before, StringComparison.Ordinal)
+						.Replace("<main>", main, StringComparison.Ordinal)
+						.Replace("<after>", head, StringComparison.Ordinal)
+						.Replace("<n>", "7", StringComparison.Ordinal),
+					work,
+					scratch,
+					row);
+
+			return new MergeMain(
+				exitCode,
+				output,
+				error + readError,
+				File.Exists(Path.Combine(scratch, "control.ran")),
+				workRan,
+				before,
+				main,
+				head,
+				Value(found, "PARENTS="),
+				Value(found, "BRANCH="),
+				Value(found, "MERGE="),
+				status,
+				Value(found, "FILES="),
+				check,
+				left);
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// Reads what the worktree holds after the script, with commands that run no program its git config names.
+	private const string MergeMainRead = """
+		cd .worktrees/7
+		git=(git --no-lazy-fetch -c core.fsmonitor=false --no-optional-locks)
+		echo "HEAD=$("${git[@]}" rev-parse HEAD)"
+		echo "PARENTS=$("${git[@]}" rev-list --parents -n 1 HEAD)"
+		echo "BRANCH=$("${git[@]}" symbolic-ref -q HEAD)"
+		echo "MERGE=$(ls "$("${git[@]}" rev-parse --git-dir)" | grep -E '^(MERGE_|AUTO_MERGE)' | tr '\n' ' ')"
+		files=
+		for file in a.txt b.txt c.txt d.txt run.sh .mcp.json; do
+			[[ -e $file ]] || continue
+			files+="$file=$(tr '\n' ' ' < "$file" | sed 's/ $//');"
+			[[ $file != run.sh || ! -x $file ]] || files+="$file is executable;"
+		done
+		echo "FILES=$files"
+		""";
+
+	// main moves on after the first merge, for a second merge on top of it.
+	private const string MergeMainMovesOn = """
+		export GIT_AUTHOR_DATE='2026-01-02T00:00:00Z' GIT_COMMITTER_DATE='2026-01-02T00:00:00Z'
+		printf 'more\n' > d.txt
+		git add d.txt
+		git commit -q -m more
+		echo "MAIN=$(git rev-parse HEAD)"
+		echo "BEFORE=$(git -C .worktrees/7 rev-parse HEAD)"
+		""";
+
+	private const string MergeMainSetup = """
+		# Builds the row's checkout twice, as $SCRATCH/control and $SCRATCH/work, each with the job's worktree at
+		# .worktrees/7 and a planted program of its own that notes that it ran.
+		set -e
+		export GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z'
+		planted() { # <name> <what it does after noting that it ran>
+			printf '#!/bin/bash\necho ran >> "%s"\n%s\n' "$SCRATCH/$1.ran" "$2" > "$SCRATCH/$1.sh"
+			chmod +x "$SCRATCH/$1.sh"
+		}
+		signer() { # a stand-in for gpg that signs anything, so that main's commit is a signed one
+			printf '#!/bin/bash\necho "[GNUPG:] SIG_CREATED " >&2\necho "-----BEGIN PGP SIGNATURE-----"\n' > "$SCRATCH/signer.sh"
+			printf 'echo; echo made-up; echo "-----END PGP SIGNATURE-----"\n' >> "$SCRATCH/signer.sh"
+			chmod +x "$SCRATCH/signer.sh"
+		}
+		build() {
+			local name=$1 at="$SCRATCH/$1" program="$SCRATCH/$1.sh" job="$SCRATCH/$1/.worktrees/7" sign=()
+			planted "$name" "${BODY:-exit 0}"
+			git init -q -b main "$at"
+			cd "$at"
+			echo '.worktrees/' > .gitignore
+			printf '%s\n' 1 2 3 4 5 6 7 8 9 > a.txt
+			printf 'gone\n' > c.txt
+			case $ROW in
+				driver-committed | conflict*) echo 'a.txt merge=planted' > .gitattributes ;;
+				union) echo 'a.txt merge=union' > .gitattributes ;;
+				filter-*) echo '*.txt filter=x' > .gitattributes ;;
+			esac
+			git add -A && git commit -q -m base
+			git worktree add -q .worktrees/7 -b feature/7-job
+			case $ROW in
+				union) printf '%s\n' 1 2 3 4 5 6 7 8 9 branch > "$job/a.txt" ;;
+				*) printf '%s\n' branch 2 3 4 5 6 7 8 9 > "$job/a.txt" ;;
+			esac
+			git -C "$job" commit -q -am job
+			case $ROW in
+				nothing) ;;
+				conflict*) printf '%s\n' main 2 3 4 5 6 7 8 9 > a.txt ;;
+				union) printf '%s\n' 1 2 3 4 5 6 7 8 9 main > a.txt ;;
+				*) printf '%s\n' 1 2 3 4 5 6 7 8 main > a.txt; printf 'new\n' > b.txt ;;
+			esac
+			case $ROW in
+				files) printf '#!/bin/sh\n' > run.sh; chmod +x run.sh; git rm -q c.txt ;;
+				verify-signatures) signer; sign=(-S) ;;
+			esac
+			if [[ $ROW == missing-main ]]; then
+				git clone -q "$at" "$SCRATCH/$name-far"
+				git -C "$SCRATCH/$name-far" commit -q --allow-empty -m far
+				git -C "$SCRATCH/$name-far" rev-parse HEAD > "$SCRATCH/$name.main"
+				git config remote.far.url "$SCRATCH/$name-far"; git config remote.far.promisor true
+				git config remote.far.partialclonefilter blob:none; git config extensions.partialClone far
+				git config remote.far.uploadpack "$program"
+			else
+				[[ $ROW == nothing ]] || { git add -A; git -c gpg.program="$SCRATCH/signer.sh" commit "${sign[@]}" -q -m main; }
+				git rev-parse HEAD > "$SCRATCH/$name.main"
+			fi
+			git -C "$job" rev-parse HEAD > "$SCRATCH/$name.before"
+			case $ROW in
+				driver-committed | conflict*) git config merge.planted.driver "$program %A %O %B" ;;
+				driver-uncommitted) echo 'a.txt merge=planted' > "$job/.gitattributes"
+					git config merge.planted.driver "$program %A %O %B" ;;
+				driver-info) mkdir -p .git/info; echo 'a.txt merge=planted' > .git/info/attributes
+					git config merge.planted.driver "$program %A %O %B" ;;
+				driver-attributes-file) echo 'a.txt merge=planted' > "$SCRATCH/$name.attributes"
+					git config core.attributesFile "$SCRATCH/$name.attributes"
+					git config merge.planted.driver "$program %A %O %B" ;;
+				driver-default) git config merge.default planted; git config merge.planted.driver "$program %A %O %B" ;;
+				filter-clean) git config filter.x.clean "$program"; touch -d '2001-01-01' "$job/a.txt" ;;
+				filter-smudge) git config filter.x.smudge "$program" ;;
+				filter-process) git config filter.x.process "$program" ;;
+				fsmonitor) git config core.fsmonitor "$program" ;;
+				hook-folder) cp "$program" .git/hooks/post-merge ;;
+				hook-path) mkdir "$SCRATCH/$name-hooks"; cp "$program" "$SCRATCH/$name-hooks/post-merge"
+					git config core.hooksPath "$SCRATCH/$name-hooks" ;;
+				hook-config) git config hook.planted.command "$program"; git config hook.planted.event post-merge ;;
+				gpg-sign) git config commit.gpgSign true; git config gpg.program "$program" ;;
+				verify-signatures) git config merge.verifySignatures true; git config gpg.program "$program" ;;
+				placeholder) : > "$job/.mcp.json" ;;
+				edited) printf '%s\n' branch 2 3 4 5 6 7 8 edited > "$job/a.txt" ;;
+				in-the-way) printf 'mine\n' > "$job/b.txt" ;;
+				cache-is-a-file) mkdir -p "$SCRATCH/home"; : > "$SCRATCH/home/.cache" ;;
+			esac
+			cd "$SCRATCH"
+		}
+		case $ROW in
+			filter-clean | filter-smudge) BODY='cat' ;;
+			gpg-sign | verify-signatures) BODY='exit 1' ;;
+		esac
+		build control
+		build work
+		echo "MAIN=$(cat "$SCRATCH/work.main")"
+		echo "BEFORE=$(cat "$SCRATCH/work.before")"
+		""";
 
 	private static string ReadSkill()
 	{
