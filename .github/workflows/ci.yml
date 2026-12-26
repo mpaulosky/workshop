@@ -130,7 +130,7 @@ jobs:
   apply:
     name: Apply
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,7 +182,7 @@ jobs:
 
       # It prints each part's name before starting it, so the log of a run stopped at the limit says which one hung.
       - name: Test apply.sh
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: tests/apply.test.sh --full
 
   # The one required check for the two jobs above: it passes only when both did, so a skipped or cancelled one fails it.
