@@ -207,12 +207,12 @@ public sealed class BranchReviewSkillTests
 		// Act
 		string collapsed = Regex.Replace(text, @"\s+", " ");
 		string place = SkillText.Between(collapsed, start, end);
-		string outside = text.Replace(StatusCommand(path), "", StringComparison.Ordinal);
+		string outside = text.Replace(StatusBlock(path), "", StringComparison.Ordinal);
 
 		// Assert
 		place.Should().Contain(names);
 		place.Should().NotContain("git status").And.NotMatchRegex(@"git -C \S+ status");
-		Regex.Matches(text, Regex.Escape("--ignore-submodules=dirty")).Should().ContainSingle(
+		Regex.Matches(text, Regex.Escape("GIT_CONFIG_COUNT=$count")).Should().ContainSingle(
 			"the skill states the command once");
 		outside.Should().NotMatchRegex(@"git -C \S+ status").And.NotContain("status --short").And.NotContain(
 			"status --porcelain`");
@@ -264,13 +264,17 @@ public sealed class BranchReviewSkillTests
 	private static readonly string WorkshopSkillPath =
 		Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md");
 
-	// The one fenced bash block of a skill that is the status command, without the indentation it's written with.
-	private static string StatusCommand(string path)
-	{
-		string block = Regex.Matches(
+	// The one fenced bash block of a skill that is the status command, as the skill's file holds it.
+	private static string StatusBlock(string path) =>
+		Regex.Matches(
 				File.ReadAllText(path), @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline)
 			.Select(match => match.Groups[1].Value)
-			.Should().ContainSingle(text => text.Contains("--ignore-submodules=dirty", StringComparison.Ordinal)).Subject;
+			.Should().ContainSingle(text => text.Contains(" status --porcelain", StringComparison.Ordinal)).Subject;
+
+	// That block without the indentation it's written with, as a session runs it.
+	private static string StatusCommand(string path)
+	{
+		string block = StatusBlock(path);
 		int indent = block.Length - block.TrimStart(' ').Length;
 		return string.Join('\n', block.Split('\n').Select(line => line.Length >= indent ? line[indent..] : line));
 	}
@@ -312,9 +316,11 @@ public sealed class BranchReviewSkillTests
 				hook-config) git config hook.planted.command "$program"; git config hook.planted.event post-index-change
 					touch -d '2001-01-01' a.txt ;;
 				submodule)
-					git init -q -b main "$SCRATCH/$name-sub"; git -C "$SCRATCH/$name-sub" commit -q --allow-empty -m sub
+					git init -q -b main "$SCRATCH/$name-sub"; printf 'one\n' > "$SCRATCH/$name-sub/a.txt"
+					echo '*.txt filter=x' > "$SCRATCH/$name-sub/.gitattributes"
+					git -C "$SCRATCH/$name-sub" add -A; git -C "$SCRATCH/$name-sub" commit -q -m sub
 					git -c protocol.file.allow=always submodule --quiet add "$SCRATCH/$name-sub" sub; git commit -q -m sub
-					git -C sub config core.fsmonitor "$program" ;;
+					git -C sub config filter.x.clean "$program"; printf 'two\n' > sub/a.txt ;;
 				worktree-config)
 					git config extensions.worktreeConfig true
 					git worktree add -q "$SCRATCH/$name-linked" -b linked
@@ -330,7 +336,7 @@ public sealed class BranchReviewSkillTests
 			cd "$SCRATCH"
 		}
 		case $ROW in
-			clean-filter | filter-with-equals | worktree-config) BODY='cat' ;;
+			clean-filter | filter-with-equals | worktree-config | submodule) BODY='cat' ;;
 			required-true) BODY='exit 1' ;;
 		esac
 		build control
