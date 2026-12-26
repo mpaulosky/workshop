@@ -9,6 +9,7 @@
 
 using System.Globalization;
 using System.Runtime.Versioning;
+using System.Text.Json;
 using System.Xml.Linq;
 
 using Workshop.Config;
@@ -2873,6 +2874,257 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
 	}
 
+	// The tightening check gives the reason "not a file the check judges" only once git read the file from its commit.
+	// git can't be asked for a name that isn't UTF-8, so that file gets git's own error, which differs between versions.
+	[Theory]
+	[MemberData(nameof(AwkwardFileNames.All), MemberType = typeof(AwkwardFileNames))]
+	public async Task GateJobAsync_ProtectedFileWithAnAwkwardName_ReportsItUnderItsRealName(string name)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		using TempDirectory folder = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		real.Job.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		await File.WriteAllTextAsync(
+			Path.Combine(real.Job.Path, "intake.json"),
+			$$"""{ "kind": "change", "protectedFiles": ["{{JsonEncodedText.Encode(name)}}"] }""",
+			TestContext.Current.CancellationToken);
+		try
+		{
+			await AwkwardFileNames.WriteAsync(real.Job.Worktree, name, "notes\n");
+			await RealGit(real.Git, real.Job.Worktree, "add", "-A");
+			await RealGit(real.Git, real.Job.Worktree, "commit", "-m", "awkward");
+			Gate sut = new(
+				real.Git, new GitBranchChanges(real.Git), PassingChecks(), ["*.log"], [], real.Folders,
+				new FixedTime(FixedTime.Noon), FixedOrigin.At(real.Main));
+
+			// Act
+			Outcome<GateRun> outcome = await sut.GateJobAsync(
+				Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.ErrorCode.Should().BeNull(outcome.Message);
+			GateReport report = real.Job.ReadGate().Value!;
+			report.ProtectedChanged.Should().Equal(name);
+			TighteningVerdict verdict = report.Tightening.Should().ContainSingle().Which;
+			verdict.Path.Should().Be(name);
+			verdict.Verdict.Should().Be("cantJudge");
+			string reason = verdict.Reasons.Should().ContainSingle().Which;
+			if (AwkwardFileNames.IsUtf8(name))
+			{
+				reason.Should().Be("not a file the check judges");
+			}
+			else
+			{
+				reason.Should().NotBeNullOrWhiteSpace().And.NotBe("not a file the check judges");
+			}
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(folder.Path);
+		}
+	}
+
+	// A line break or a terminal escape in a name would forge a line of the Gate's output. Each row's message is whole.
+	// "{0}" is the folder the checkout lies in, and "{1}" a name's 200 letters, more than a reason of the tightening
+	// check keeps.
+	[Theory]
+	[InlineData(
+		"Gate.ProtectedPath",
+		"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: factory/a b.log, "
+			+ "factory/c  [31md{1}.log.")]
+	[InlineData(
+		"Gate.KindViolation",
+		"A refactor job changes no tests, but this one changed: tests/UI.Tests.Unit/a  [31mb{1}.cs.")]
+	[InlineData(
+		"Gate.ReceivedSnapshot",
+		"The job committed snapshots that were never accepted: tests/UI.Tests.E2E/a  [31mb{1}.received.png.")]
+	[InlineData(
+		"Gate.SnapshotChanged",
+		"Intake didn't flag ui, but the job changed snapshot baselines: tests/UI.Tests.E2E/a  [31mb{1}.verified.png.")]
+	[InlineData(
+		"Gate.LongLine",
+		"These added lines are over 120 columns, counting a tab as 2: src/UI/a  [31mb{1}.cs:7 (121).")]
+	[InlineData(
+		"Gate.NotMeasured",
+		"These changed files' projects have no file in the merged coverage, so no test measured them: "
+			+ "src/Lib/a  [31mb{1}.cs. Test the project, or rename it if its assembly's name contains .Tests, which the "
+			+ "coverage leaves out.")]
+	[InlineData(
+		"Gate.NotMeasured",
+		"These changed files aren't in the merged coverage, and the branch changes build files that move compile items "
+			+ "(src/UI/c  [31md{1}.csproj.user), so they may be compiled into an assembly the coverage leaves out: "
+			+ "src/UI/a  [31mb{1}.cs.",
+		"a build file")]
+	[InlineData("Gate.LowCoverage", "Line coverage of these changed files is under 80%: src/UI/a  b{1}.cs (25%).")]
+	[InlineData(
+		"Gate.BuildFileAbove",
+		"A build in the job's worktree would read these, which no diff shows: {0}/nuget.config. Inside the repository, "
+			+ "delete each, or restore it to the job's merge base and GitHub's main: pull main when the checkout is behind, "
+			+ "or merge origin/main into the job's branch when the branch is. One above the repository that you keep can be "
+			+ "named in WORKSHOP_TRUSTED_BUILD_FILES instead. Then gate again.")]
+	[InlineData("Gate.NoWorktree", "There's no worktree at {0}/repo/.worktrees/42.")]
+	[InlineData(
+		"Gate.NotJobBranch",
+		"{0}/repo/.worktrees/42 is on main, not a branch of job 42 (feature/42-* or fix/42-*).", "on main")]
+	[InlineData("Gate.NotJobBranch", "{0}/repo/.worktrees/42 is on no branch.", "on no branch")]
+	public async Task GateJobAsync_FailureNamingAPathWithHiddenCharacters_ShowsThemAsSpaces(
+		string code, string message, string how = "")
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(code);
+		using TempDirectory outer = new();
+		string name = new('x', 200);
+		string expected = string.Format(
+			CultureInfo.InvariantCulture, message, $"{outer.Path}/odd  [31mfolder/{name}", name);
+		Gate gate = _sut;
+		bool push = code == "Gate.NotJobBranch";
+		switch (code)
+		{
+			case "Gate.ProtectedPath":
+				await ProtectedFilesAsync("factory/a b.log");
+				Diff($"M\0factory/a\nb.log\0M\0factory/c\n\u001b[31md{name}.log\0");
+				break;
+			case "Gate.KindViolation":
+				await IntakeAsync(JobKind.Refactor);
+				Diff($"A\0tests/UI.Tests.Unit/a\n\u001b[31mb{name}.cs\0");
+				gate = new Gate(
+					_git, _branches, _checks, [], ["tests/**"], _folders, new FixedTime(FixedTime.Noon), _origin,
+					uiPaths: ["tests/**"]);
+				break;
+			case "Gate.ReceivedSnapshot":
+				Diff($"A\0tests/UI.Tests.E2E/a\n\u001b[31mb{name}.received.png\0");
+				break;
+			case "Gate.SnapshotChanged":
+				await IntakeAsync("""{ "kind": "feature", "surfaces": [] }""");
+				Diff($"M\0tests/UI.Tests.E2E/a\n\u001b[31mb{name}.verified.png\0");
+				break;
+			case "Gate.LongLine":
+				Added(new AddedLine($"src/UI/a\n\u001b[31mb{name}.cs", 7, new string('x', 121)));
+				break;
+			case "Gate.NotMeasured":
+				Project("src/UI/UI.csproj");
+				Project("src/Lib/Lib.csproj");
+				Diff(how == "a build file"
+					? $"A\0src/UI/c\n\u001b[31md{name}.csproj.user\0A\0src/UI/a\n\u001b[31mb{name}.cs\0"
+					: $"A\0src/Lib/a\n\u001b[31mb{name}.cs\0");
+				break;
+			case "Gate.LowCoverage":
+				// The report is XML, which holds no escape character and reads a bare line break in a name as a space.
+				Diff($"A\0src/UI/a\n\u202Eb{name}.cs\0");
+				Coverage(($"src/UI/a&#10;\u202Eb{name}.cs", [1, 0, 0, 0]));
+				break;
+			case "Gate.BuildFileAbove":
+				string above = Path.Combine(AwkwardFileNames.MakeHiddenFolder(outer.Path), name);
+				await WriteAsync(Path.Combine(above, "nuget.config"), "<configuration />");
+				gate = GateOf(new JobFolders(Path.Combine(above, "repo")), makeWorktree: true);
+				break;
+			default:
+				JobFolders folders = new(Path.Combine(AwkwardFileNames.MakeHiddenFolder(outer.Path), name, "repo"));
+				gate = GateOf(folders, makeWorktree: push);
+				Diff("M\0docs/notes.md\0");
+				Commits(("d1", "docs/notes.md\0"));
+				Branch(
+					how == "on main"
+						? new CommandResult(0, "refs/heads/main\n", string.Empty)
+						: new CommandResult(1, string.Empty, string.Empty),
+					folders.For(Issue).Worktree);
+				break;
+		}
+
+		// Act
+		Outcome<GateRun> outcome =
+			await gate.GateJobAsync(Issue, merge: false, push, TestContext.Current.CancellationToken);
+
+		// Assert
+		if (outcome.Value is not { } run)
+		{
+			outcome.Should().BeEquivalentTo(new { ErrorCode = code, Message = expected });
+		}
+		else if (push)
+		{
+			run.Should().BeEquivalentTo(new { Passed = true, Pushed = false, ErrorCode = code, Message = expected });
+			Recorded("push").Should().BeEmpty();
+		}
+		else
+		{
+			run.Failures.Should().Equal(new GateFailure(code, expected));
+		}
+
+		if (code == "Gate.KindViolation")
+		{
+			GateReport report = Folder.ReadGate().Value!;
+			report.HumanPaths.Should().Equal($"tests/UI.Tests.Unit/a\n\u001b[31mb{name}.cs");
+			report.UiPaths.Should().Equal($"tests/UI.Tests.Unit/a\n\u001b[31mb{name}.cs");
+		}
+	}
+
+	[Fact]
+	public async Task BaselineAsync_NuGetConfigAboveInAFolderWithHiddenCharacters_ShowsThemAsSpaces()
+	{
+		// Arrange
+		MainCheckout();
+		string scratch = AwkwardFileNames.MakeHiddenFolder(_scratch.Path);
+		await WriteAsync(Path.Combine(scratch, "nuget.config"), "<configuration />");
+
+		// Act
+		Outcome<TestBaseline> outcome = await GateIn(scratch).BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			ErrorCode = "Gate.BuildFileAbove",
+			Message = "NuGet would read these above the baseline's folder, and could restore other packages: "
+				+ $"{_scratch.Path}/odd  [31mfolder/nuget.config. Remove each, then count again.",
+		});
+		await _scripts.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task ReleaseAsync_NoWorktreeInAFolderWithHiddenCharacters_ShowsThemAsSpaces()
+	{
+		// Arrange
+		JobFolders folders = new(Path.Combine(AwkwardFileNames.MakeHiddenFolder(_scratch.Path), "repo"));
+
+		// Act
+		Outcome<GateRun> outcome = await GateOf(folders, makeWorktree: false)
+			.ReleaseAsync(Issue, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			Value = (GateRun?)null,
+			ErrorCode = "Gate.NoWorktree",
+			Message = $"There's no worktree at {_scratch.Path}/odd  [31mfolder/repo/.worktrees/42.",
+		});
+		Recorded("push").Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task BaselineAsync_ChecksFailInAFolderWithHiddenCharacters_ShowsTheLogsPathWithSpaces()
+	{
+		// Arrange
+		MainCheckout();
+		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(3, "Test run summary: Failed!\n", "error CS1002: ; expected\n"));
+		string folder = AwkwardFileNames.MakeHiddenFolder(_pushes.Path);
+		Gate gate = GateOf(new JobFolders(Path.Combine(folder, "repo")), makeWorktree: false);
+
+		// Act
+		Outcome<TestBaseline> outcome = await gate.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			ErrorCode = "Gate.ChecksFailed",
+			Message = "factory/checks.sh exited with 3 on main, as "
+				+ $"{_pushes.Path}/odd  [31mfolder/repo/factory/jobs/main-tests.log shows; fix main first.",
+		});
+		string log = Path.Combine(folder, "repo", "factory", "jobs", "main-tests.log");
+		(await File.ReadAllTextAsync(log, TestContext.Current.CancellationToken))
+			.Should().Be("Test run summary: Failed!\nerror CS1002: ; expected\n");
+	}
+
 	// The gate runs outside the sandbox, and git fetches an object the worktree lacks from a promisor remote by itself,
 	// with the program the config names: the read of a protected file's text fails instead.
 	[Fact]
@@ -4203,6 +4455,24 @@ public sealed class GateTests : IDisposable
 		return await gate.GateJobAsync(Issue, merge: false, push: false, TestContext.Current.CancellationToken);
 	}
 
+	// A gate whose checkout is another folder than the tests' own, with a count for main and job 42's spec, and with the
+	// job's worktree when it's asked for.
+	private Gate GateOf(JobFolders folders, bool makeWorktree)
+	{
+		JobFolder job = folders.For(Issue);
+		Directory.CreateDirectory(job.Path);
+		File.WriteAllText(Path.Combine(job.Path, "spec.md"), UnprovenSpec);
+		folders.WriteBaseline(new TestBaseline(Base, 10));
+		if (makeWorktree)
+		{
+			Directory.CreateDirectory(job.Worktree);
+		}
+
+		return new Gate(
+			_git, _branches, _checks, [], [], folders, new FixedTime(FixedTime.Noon), _origin, scripts: _scripts,
+			scratchFolder: _scratch.Path, branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path));
+	}
+
 	// A gate that counts the baseline in a folder of this one.
 	private Gate GateIn(string scratchFolder)
 	{
@@ -4498,11 +4768,11 @@ public sealed class GateTests : IDisposable
 
 	// What git answers when the Gate reads the worktree's branch as a full ref, and only then: a read of the short name
 	// gets no branch.
-	private void Branch(CommandResult result)
+	private void Branch(CommandResult result, string? worktree = null)
 	{
 		_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args =>
-					args.SequenceEqual(Protected(Worktree, "symbolic-ref", "-q", "HEAD"))),
+					args.SequenceEqual(Protected(worktree ?? Worktree, "symbolic-ref", "-q", "HEAD"))),
 				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 				Arg.Any<CancellationToken>())
 			.Returns(result);

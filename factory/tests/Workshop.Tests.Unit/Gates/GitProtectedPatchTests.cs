@@ -2027,6 +2027,159 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().NotBeEmpty().And.NotBe(before);
 	}
 
+	[Theory]
+	[MemberData(nameof(AwkwardFileNames.Utf8), MemberType = typeof(AwkwardFileNames))]
+	public async Task ReadAsync_FileWithAnAwkwardName_ReadsItsChange(string name)
+	{
+		// Arrange: ab.log is what the name "a[b].log" names when it's read as a pattern.
+		await GitAsync("init", "-q", "-b", "main");
+		await CommitAsync("main", (name, "first\n"), ("ab.log", "first\n"));
+		string main = await CommitOfAsync("main");
+		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
+		await CommitAsync("branch", (name, "second\n"), ("ab.log", "second\n"));
+		Outcome<string> before = await ReadNamedAsync(main, name);
+		await CommitAsync("the other file", ("ab.log", "third\n"));
+		Outcome<string> otherChanged = await ReadNamedAsync(main, name);
+		await CommitAsync("the file", (name, "third\n"));
+
+		// Act
+		Outcome<string> changed = await ReadNamedAsync(main, name);
+
+		// Assert
+		before.Value.Should().NotBeNullOrEmpty(before.Message);
+		otherChanged.Value.Should().Be(before.Value, "only another file changed");
+		changed.Value.Should().NotBeNullOrEmpty(changed.Message).And.NotBe(before.Value);
+	}
+
+	[Theory]
+	[InlineData("li\uFFFDb.log")]
+	[InlineData("li\uFFFDb.log", Workflow)]
+	[InlineData(Workflow, "li\uFFFDb.log")]
+	public async Task ReadAsync_FileWhoseNameIsNotUtf8_IsRefusedByName(params string[] files)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no name that isn't UTF-8.");
+		string main = await BranchWithAProtectedChangeAsync();
+		try
+		{
+			await AwkwardFileNames.WriteAsync(Tree, "li\uFFFDb.log", "added\n");
+			await GitAsync("add", "-A");
+			await GitAsync("commit", "-q", "-m", "a name that isn't UTF-8");
+
+			// Act
+			Outcome<string> outcome =
+				await _sut.ReadAsync(Tree, main, "HEAD", files, TestContext.Current.CancellationToken);
+
+			// Assert
+			outcome.Should().BeEquivalentTo(new
+			{
+				Value = (string?)null,
+				ErrorCode = "Gate.GitFailed",
+				Message = "li\uFFFDb.log isn't UTF-8, so its changes can't be read.",
+			});
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(Tree);
+		}
+	}
+
+	// A space for each character that breaks a line or hides, one outside the BMP too, which is two chars. The last
+	// row's name is longer than the 200 characters a reason of the tightening check is cut at.
+	[Theory]
+	[InlineData("li\uFFFDb\n\u001b[31mPASS.log", "li\uFFFDb  [31mPASS.log")]
+	[InlineData("li\uFFFDb\u2028PASS.log", "li\uFFFDb PASS.log")]
+	[InlineData("li\uFFFDb\u202EPASS.log", "li\uFFFDb PASS.log")]
+	[InlineData("li\uFFFDb\U000E0001PASS.log", "li\uFFFDb PASS.log")]
+	[InlineData("li\uFFFDb\U0001F600PASS.log", "li\uFFFDb\U0001F600PASS.log")]
+	[InlineData("li\uFFFDb\nPASS.log", "li\uFFFDb PASS.log", 250)]
+	public async Task ReadAsync_NameThatIsNotUtf8WithHiddenCharacters_ShowsThemAsSpaces(
+		string name, string shown, int length = 0)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		ArgumentNullException.ThrowIfNull(shown);
+
+		// Act
+		Outcome<string> outcome = await ReadNamedAsync("main", name.PadRight(length, 'x'));
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			Value = (string?)null,
+			ErrorCode = "Gate.GitFailed",
+			Message = $"{shown.PadRight(length, 'x')} isn't UTF-8, so its changes can't be read.",
+		});
+	}
+
+	[Theory]
+	[InlineData("a planted entry")]
+	[InlineData("a grafts file")]
+	[InlineData("an object git fsck refuses")]
+	public async Task ReadAsync_FoundFileWithHiddenCharactersInItsPath_ShowsThemAsSpaces(string found)
+	{
+		// Arrange
+		using TempDirectory outside = new();
+		string odd = AwkwardFileNames.MakeHiddenFolder(outside.Path);
+		string shown = $"{outside.Path}/odd  [31mfolder";
+		string main = await BranchWithAProtectedChangeAsync();
+		string mains = await ObjectOfAsync($"{main}:{Workflow}");
+		string heads = await ObjectOfAsync($"HEAD:{Workflow}");
+		string tree = Tree;
+		string scratch = _checked.Path;
+		string? folder = null;
+		CommandResult? check = null;
+		if (found == "a grafts file")
+		{
+			tree = odd;
+			Directory.Move(Path.Combine(Tree, ".git"), Path.Combine(odd, ".git"));
+			Plant(Path.Combine(odd, ".git", "info", "grafts"), main + "\n");
+		}
+		else if (found == "an object git fsck refuses")
+		{
+			scratch = odd;
+		}
+
+		WatchedGit git = new((_, _) => { }, (args, made, result) =>
+		{
+			folder = made;
+			if (args.Contains("init") && found == "a planted entry")
+			{
+				Plant(Path.Combine(made!, "planted\n\u001b[31mPASS"), "planted\n");
+			}
+			else if (args.Contains("fetch") && found == "an object git fsck refuses")
+			{
+				ReplaceByLooseObjects(made!, heads, mains);
+			}
+			else if (args.Contains("fsck"))
+			{
+				check = result;
+			}
+		});
+		GitProtectedPatch sut = new(git, scratch);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			Value = (string?)null,
+			ErrorCode = "Gate.GitFailed",
+			Message = found switch
+			{
+				"a planted entry" =>
+					$"{folder}/planted  [31mPASS isn't as git init made it, so the diff can't be trusted.",
+				"a grafts file" =>
+					$"{shown}/.git/info/grafts gives commits other parents than their own, so the diff can't be trusted.",
+				// What git wrote is passed on as it is, the folder's real name and line breaks included.
+				_ => $"git fsck refused {shown}/{Path.GetFileName(folder)} with exit code {check!.ExitCode}, so the diff can't "
+					+ $"be trusted. {check.Error.Trim()}",
+			},
+		});
+	}
+
 	[Fact]
 	public async Task ReadAsync_ChangeOutsideTheProtectedFiles_KeepsTheId()
 	{
@@ -2801,6 +2954,11 @@ public sealed class GitProtectedPatchTests : IDisposable
 		await GitAsync("checkout", "-q", "-b", "feature/1-ci");
 		await CommitAsync("branch", (Workflow, "on: [push, pull_request]\n"), ("src/App.cs", "class App { }\n"));
 		return await CommitOfAsync("main");
+	}
+
+	private Task<Outcome<string>> ReadNamedAsync(string main, string name)
+	{
+		return _sut.ReadAsync(Tree, main, "HEAD", [name], TestContext.Current.CancellationToken);
 	}
 
 	private Task<Outcome<string>> ReadScriptAsync(string main)

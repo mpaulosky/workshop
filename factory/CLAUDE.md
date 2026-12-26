@@ -330,6 +330,13 @@
   and runs no promisor remote's program. The commands that read git's objects on the bare repository (the fetch, the
   two diffs, the `ls-tree` and the check of its objects) start with the same options and run with the same
   variables; its `init` carries neither.
+  A file whose name isn't UTF-8, which .NET reads with U+FFFD in it, fails the read with `Gate.GitFailed` before any git
+  command (`<file> isn't UTF-8, so its changes can't be read.`): git can't be asked for that name, and would leave the
+  file out of the id without a word.
+  A file's or folder's path in a refusal or a Gate failure's message, this read's and the worktree status's too, goes
+  through `WorktreeGit.Shown`: each character `HiddenText.BreaksOrHides` names, such as a line break or a terminal
+  escape, is one space, U+FFFD stays, and the path is never cut. A new message that names one calls it too, on the name
+  alone and never on git's own error. `gate.json`'s own path fields and the status's output keep the real names.
   Then it makes a new bare repository in a folder only its user can open, made in the person's cache folder
   (`GateFolder.Cache()`, as the push's is, below, and removed the same way), fills it by fetching those two ids from the
   worktree with `transfer.fsckObjects=true`
@@ -855,7 +862,8 @@
   it does build output, the file stays hidden whatever its name, also when the first answer for the folder is
   `info/exclude`'s, since the folder gets the second look above. With no such folder, or one no committed rule
   ignores, even where a committed rule names the file itself, the status fails with exit code 128 (`<worktree> has an
-  untracked file whose path isn't UTF-8, so its changes can't be read.`). One case of a folder a committed rule does
+  untracked file whose path isn't UTF-8 (<path>), so its changes can't be read.`, with the file's own path and not the
+  folder's, as `WorktreeGit.Shown` gives it). One case of a folder a committed rule does
   ignore still fails that way: such a name in an ignored folder that holds a tracked file, where the only rule that
   ignores the folder is in a `.gitignore` marked skip-worktree and gone from disk, which the listing against no
   index can't read. That keeps a worktree and never loses one. So does a `check-ignore` that answers
@@ -983,6 +991,21 @@
   can't write there. A relative `TMPDIR` counts from the tree, and an exported `noglob` or `GLOBIGNORE` doesn't count.
   A folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
   the checks' result.
+- `checks.sh` reads the files it lints with `git ls-files -z` and hands each to its linter as `./<path>`, so a name that
+  starts with `-`, holds a space or a line break, or that git would quote arrives whole. actionlint alone gets `--` and
+  then the bare paths, since the settings by path in its own config don't match `./<path>`. Each kind's files are listed
+  right before its lint, and a `git ls-files` that fails fails the run there, with git's own error, a failed step
+  `Listing the <kind> files` and no later lint, whether or not the repository has that kind's linter. Every git command
+  it runs in the tree goes through `tree_git`, which turns off `core.fsmonitor` and, with `GIT_NO_LAZY_FETCH=1`, the
+  fetch of a missing object, so none runs a program the tree's git config names. For a promisor remote's program that
+  takes a git that knows `GIT_NO_LAZY_FETCH`: an older one ignores the variable. Both are set for that one command and
+  never exported. A caller's exported `noclobber` doesn't count (`set +o noclobber`), so each list replaces the last.
+- `AwkwardFileNames` (`Workshop.Tests.Unit`) is the one list of file names a program can misread: an option, a pathspec,
+  a pattern, a quoted name, one with a space at its start, one with a line break and one that isn't UTF-8. A test of new
+  code that hands file names on takes its rows from it, so add a name there and not in one test. `TempDirectory`, which
+  the tests make their folders with, fails at once and names the file when a build file the Gate looks for stands in the
+  system's temporary folder or above it, following links to the physical folder: every build under there would read it,
+  and the Gate's tests would fail with `Gate.BuildFileAbove`.
 - `checks.sh` starts every `dotnet test`, fast or slow and the reruns too, with `setsid`, in a session of its own that
   has no terminal, as on CI. What the run prints still reaches the caller, but a program in it that opens `/dev/tty`,
   such as a password prompt, gets an error and never waits. So a run with tests to start needs `setsid` (util-linux or

@@ -165,7 +165,7 @@ public sealed partial class Gate(
 		folder.DeleteGate();
 		if (!Directory.Exists(folder.Worktree))
 		{
-			return Outcome<GateRun>.Fail("Gate.NoWorktree", $"There's no worktree at {folder.Worktree}.");
+			return Outcome<GateRun>.Fail("Gate.NoWorktree", $"There's no worktree at {WorktreeGit.Shown(folder.Worktree)}.");
 		}
 
 		// No intake leaves the kind unknown and no surfaces flagged: the job is then held to test-first and to the snapshot
@@ -426,7 +426,7 @@ public sealed partial class Gate(
 		JobFolder folder = folders.For(issue);
 		if (!Directory.Exists(folder.Worktree))
 		{
-			return Outcome<GateRun>.Fail("Gate.NoWorktree", $"There's no worktree at {folder.Worktree}.");
+			return Outcome<GateRun>.Fail("Gate.NoWorktree", $"There's no worktree at {WorktreeGit.Shown(folder.Worktree)}.");
 		}
 
 		// The mark comes first: a stop ends the go-ahead too, and the person is told what they did, not what's missing.
@@ -600,7 +600,7 @@ public sealed partial class Gate(
 			failures.Add(new GateFailure(
 				"Gate.ProtectedPath",
 				"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: "
-				+ $"{string.Join(", ", refused)}."));
+				+ $"{NamesOf(refused)}."));
 		}
 
 		if (CheckKind(kind, changed) is GateFailure kindViolation)
@@ -799,7 +799,7 @@ public sealed partial class Gate(
 			.ConfigureAwait(false);
 		return Outcome<TestBaseline>.Fail(
 			"Gate.ChecksFailed",
-			$"factory/checks.sh exited with {checkRun.ExitCode} on main, as {log} shows; fix main first.");
+			$"factory/checks.sh exited with {checkRun.ExitCode} on main, as {WorktreeGit.Shown(log)} shows; fix main first.");
 	}
 
 	// Does this in a new checkout of a commit, given its folder, and removes the checkout however that ends. The
@@ -1031,7 +1031,7 @@ public sealed partial class Gate(
 		return Outcome<T>.Fail(
 			"Gate.BuildFileAbove",
 			$"NuGet would read these above the baseline's folder, and could restore other packages: "
-				+ $"{string.Join(", ", found)}. Remove each, then count again.");
+				+ $"{NamesOf(found)}. Remove each, then count again.");
 	}
 
 	// The files MSBuild, the SDK, dotnet tool restore and pnpm look for on the way up from a project, each stopping at
@@ -1283,7 +1283,7 @@ public sealed partial class Gate(
 	{
 		return Outcome<JudgedRun>.Fail(
 			"Gate.BuildFileAbove",
-			$"A build in the job's worktree would read these, which no diff shows: {string.Join(", ", found)}. Inside "
+			$"A build in the job's worktree would read these, which no diff shows: {NamesOf(found)}. Inside "
 				+ "the repository, delete each, or restore it to the job's merge base and GitHub's main: pull main when "
 				+ "the checkout is behind, or merge origin/main into the job's branch when the branch is. One above the "
 				+ $"repository that you keep can be named in {TrustedBuildFiles.Variable} instead. Then gate again.");
@@ -1351,7 +1351,8 @@ public sealed partial class Gate(
 				"Gate.NotJobBranch",
 				string.Create(
 					CultureInfo.InvariantCulture,
-					$"{worktree} is on {branch}, not a branch of job {issue} (feature/{issue}-* or fix/{issue}-*)."));
+					$"{WorktreeGit.Shown(worktree)} is on {branch}, not a branch of job {issue} (feature/{issue}-* or "
+					+ $"fix/{issue}-*)."));
 		}
 
 		if (branchPush is null)
@@ -1432,7 +1433,8 @@ public sealed partial class Gate(
 		}
 
 		string error = read.Error.Trim();
-		return Outcome<string>.Fail("Gate.NotJobBranch", error.Length > 0 ? error : $"{worktree} is on no branch.");
+		return Outcome<string>.Fail(
+			"Gate.NotJobBranch", error.Length > 0 ? error : $"{WorktreeGit.Shown(worktree)} is on no branch.");
 	}
 
 	// Whether the branch is the job's own: feature/<issue>-* or fix/<issue>-*, as job.cs pr and merge take it. The "-"
@@ -1472,6 +1474,12 @@ public sealed partial class Gate(
 			: null;
 	}
 
+	// The files or folders a message names, each with its hidden characters shown as spaces.
+	private static string NamesOf(IEnumerable<string> paths)
+	{
+		return string.Join(", ", paths.Select(WorktreeGit.Shown));
+	}
+
 	private GateFailure? CheckKind(JobKind? kind, IReadOnlyList<ChangedFile> changed)
 	{
 		(IReadOnlyList<string> Folders, string Rule)? forbidden = kind switch
@@ -1490,7 +1498,7 @@ public sealed partial class Gate(
 		string[] paths = [.. changed.Select(file => file.Path).Where(path => GateSettings.Under(folders, path))];
 		return paths.Length == 0
 			? null
-			: new GateFailure("Gate.KindViolation", $"{rule}, but this one changed: {string.Join(", ", paths)}.");
+			: new GateFailure("Gate.KindViolation", $"{rule}, but this one changed: {NamesOf(paths)}.");
 	}
 
 	// Verify writes a .received. file where a snapshot differs and never accepts it in checks.sh, so one in the diff was
@@ -1503,7 +1511,7 @@ public sealed partial class Gate(
 		{
 			yield return new GateFailure(
 				"Gate.ReceivedSnapshot",
-				$"The job committed snapshots that were never accepted: {string.Join(", ", received)}.");
+				$"The job committed snapshots that were never accepted: {NamesOf(received)}.");
 		}
 
 		string[] baselines = [.. changed.Where(file => IsSnapshot(file.Path, ".verified.")).Select(file => file.Path)];
@@ -1511,7 +1519,7 @@ public sealed partial class Gate(
 		{
 			yield return new GateFailure(
 				"Gate.SnapshotChanged",
-				$"Intake didn't flag ui, but the job changed snapshot baselines: {string.Join(", ", baselines)}.");
+				$"Intake didn't flag ui, but the job changed snapshot baselines: {NamesOf(baselines)}.");
 		}
 	}
 
@@ -1530,7 +1538,7 @@ public sealed partial class Gate(
 			.Where(line => IsCSharp(line.Path) && !OwnedFiles.Contains(owned, line.Path))
 			.Select(line => (Line: line, Width: line.Text.Sum(character => character == '\t' ? TabWidth : 1)))
 			.Where(measured => measured.Width > maxLineWidth)
-			.Select(measured => $"{measured.Line.Path}:{measured.Line.Line} ({measured.Width})")];
+			.Select(measured => $"{WorktreeGit.Shown(measured.Line.Path)}:{measured.Line.Line} ({measured.Width})")];
 		return tooLong.Length == 0
 			? null
 			: new GateFailure(
@@ -1602,10 +1610,10 @@ public sealed partial class Gate(
 				"Gate.NotMeasured",
 				moving.Length > 0
 					? "These changed files aren't in the merged coverage, and the branch changes build files that move "
-						+ $"compile items ({string.Join(", ", moving)}), so they may be compiled into an assembly the "
-						+ $"coverage leaves out: {string.Join(", ", unmeasured)}."
+						+ $"compile items ({NamesOf(moving)}), so they may be compiled into an assembly the "
+						+ $"coverage leaves out: {NamesOf(unmeasured)}."
 					: "These changed files' projects have no file in the merged coverage, so no test measured them: "
-						+ $"{string.Join(", ", unmeasured)}. Test the project, or rename it if its assembly's name "
+						+ $"{NamesOf(unmeasured)}. Test the project, or rename it if its assembly's name "
 						+ "contains .Tests, which the coverage leaves out.");
 		}
 
@@ -1615,7 +1623,8 @@ public sealed partial class Gate(
 				.Where(path => coverage.TryGetValue(path, out (int Covered, int Total) lines)
 					&& lines.Total > 0
 					&& (double)lines.Covered / lines.Total < MinimumLineCoverage)
-				.Select(path => string.Create(CultureInfo.InvariantCulture, $"{path} ({FlooredPercent(coverage[path])}%)")),
+				.Select(path => string.Create(
+					CultureInfo.InvariantCulture, $"{WorktreeGit.Shown(path)} ({FlooredPercent(coverage[path])}%)")),
 		];
 		return low.Length == 0
 			? null

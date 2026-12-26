@@ -275,7 +275,7 @@ internal static class WorktreeGit
 			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
 		}
 
-		return Refusal($"{worktree} holds no {OwnGit} of its own, so its changes can't be read.");
+		return Refusal($"{Shown(worktree)} holds no {OwnGit} of its own, so its changes can't be read.");
 	}
 
 	// What a folder's .git is on disk: a file, as a linked worktree and a submodule have, a folder, or none.
@@ -357,7 +357,7 @@ internal static class WorktreeGit
 		List<string> submodules = [.. SubmodulesIn(index.Output)];
 		if (submodules.Exists(path => path.Contains(NotUtf8, StringComparison.Ordinal)))
 		{
-			return Refusal($"{worktree} has a submodule whose path isn't UTF-8, so its changes can't be read.");
+			return Refusal($"{Shown(worktree)} has a submodule whose path isn't UTF-8, so its changes can't be read.");
 		}
 
 		// git adds no such entry, but a job's commands can write the index: such a path leads out of the submodule's
@@ -365,14 +365,16 @@ internal static class WorktreeGit
 		if (submodules.Exists(path => path.Split('/').Any(part => part is "" or "." or "..")))
 		{
 			return Refusal(
-				$"{worktree} has a submodule whose path has an empty, \".\" or \"..\" part, so its changes can't be read.");
+				$"{Shown(worktree)} has a submodule whose path has an empty, \".\" or \"..\" part, so its changes "
+				+ "can't be read.");
 		}
 
 		// Windows parts folders at a backslash too and reads a colon as a drive's, so such a path leads out as well.
 		if (submodules.Exists(path => HoldsBackslashOrColon(path, windows)))
 		{
 			return Refusal(
-				$"{worktree} has a submodule whose path has a part with a backslash or a colon, so its changes can't be read.");
+				$"{Shown(worktree)} has a submodule whose path has a part with a backslash or a colon, so its "
+				+ "changes can't be read.");
 		}
 
 		List<(string Path, string Folder)> populated = [];
@@ -577,6 +579,20 @@ internal static class WorktreeGit
 		return windows && path.AsSpan().IndexOfAny('\\', ':') >= 0;
 	}
 
+	/// <summary>
+	///   A file's or folder's path as a refusal or a Gate failure's message shows it: on one line and whole, however
+	///   long it is. A person reads the message in a terminal and in the issue's comment, where a line break or a
+	///   terminal escape in a name would pass for the Workshop's own words. Only a message gets this form: git, the
+	///   disk, the rules and <c>gate.json</c>'s own fields keep the real path.
+	/// </summary>
+	/// <param name="path">The path, with U+FFFD in the place of each byte that isn't UTF-8.</param>
+	/// <returns>The path with a space for each character <see cref="HiddenText.BreaksOrHides" /> names.</returns>
+	internal static string Shown(string path)
+	{
+		return string.Concat(path.EnumerateRunes()
+			.Select(rune => HiddenText.BreaksOrHides(rune) ? " " : rune.ToString()));
+	}
+
 	// -C and the folder, the options, then the command.
 	private static string[] In(string folder, IReadOnlyList<string> command)
 	{
@@ -612,7 +628,7 @@ internal static class WorktreeGit
 		if (filters.Exists(filter => filter.Contains(NotUtf8, StringComparison.Ordinal)))
 		{
 			return (
-				Refusal($"{worktree}'s git config names a filter whose name isn't UTF-8, so it can't be turned off."),
+				Refusal($"{Shown(worktree)}'s git config names a filter whose name isn't UTF-8, so it can't be turned off."),
 				variables);
 		}
 
@@ -661,14 +677,14 @@ internal static class WorktreeGit
 			&& include.Name.StartsWith(ConditionalSection, StringComparison.OrdinalIgnoreCase)))
 		{
 			return Refusal(
-				$"{checkout}'s git config holds a conditional include, which can name a program only the new worktree's "
+				$"{Shown(checkout)}'s git config holds a conditional include, which can name a program only the new worktree's "
 				+ "git would run, so nothing was added. Remove the include, then try again.");
 		}
 
 		// Any other name the pattern lists is a plain include's.
 		return includes.Exists(include => include.Scope == WorktreeScope)
 			? Refusal(
-				$"{checkout}'s config.worktree holds an include, which can name a program only the new worktree's "
+				$"{Shown(checkout)}'s config.worktree holds an include, which can name a program only the new worktree's "
 				+ "git would run, so nothing was added. Remove the include, then try again.")
 			: null;
 	}
@@ -696,7 +712,7 @@ internal static class WorktreeGit
 			.Select(HookOf).OfType<string>().Distinct(StringComparer.Ordinal)];
 		if (hooks.Exists(hook => hook.Contains(NotUtf8, StringComparison.Ordinal)))
 		{
-			return Refusal($"{folder}'s git config names a hook whose name isn't UTF-8, so it can't be turned off.");
+			return Refusal($"{Shown(folder)}'s git config names a hook whose name isn't UTF-8, so it can't be turned off.");
 		}
 
 		Override(variables, hooks.Select(hook => ($"{HookSection}{hook}.enabled", "false")));
@@ -782,7 +798,7 @@ internal static class WorktreeGit
 
 		return string.IsNullOrWhiteSpace(top.Output)
 			? null
-			: Refusal($"{worktree}'s top-level folder is another one ({TopSetting}), so its changes can't be read.");
+			: Refusal($"{Shown(worktree)}'s top-level folder is another one ({TopSetting}), so its changes can't be read.");
 	}
 
 	// The paths the index lists as submodules, from "<mode> <id> <stage>\t<path>" entries that each end in NUL.
@@ -826,7 +842,7 @@ internal static class WorktreeGit
 			.ConfigureAwait(false);
 		return top.ExitCode == 0 && string.IsNullOrWhiteSpace(top.Output)
 			? (folder, null)
-			: (null, Refusal($"{folder} is no repository of its own, so its changes can't be read."));
+			: (null, Refusal($"{Shown(folder)} is no repository of its own, so its changes can't be read."));
 	}
 
 	// A refusal of the helper's own, as a command that failed.
@@ -871,10 +887,17 @@ internal static class WorktreeGit
 		// A path that isn't UTF-8 can't be handed back to git as it was, so what git answered about it would be about
 		// another. The nearest folder above it whose own path is UTF-8 is asked about in its place: a file inside a
 		// folder a committed rule ignores is ignored whatever its name. Those folders are kept apart, since a path
-		// that ends in a slash can be a repository git listed too.
-		string unreadable = $"{worktree} has an untracked file whose path isn't UTF-8, so its changes can't be read.";
+		// that ends in a slash can be a repository git listed too, each with the first file it stands in for, which a
+		// refusal names.
 		List<string> ignored = [];
-		HashSet<string> standIns = new(StringComparer.Ordinal);
+		Dictionary<string, string> standIns = new(StringComparer.Ordinal);
+		CommandResult Unreadable(string path)
+		{
+			return Refusal(
+				$"{Shown(worktree)} has an untracked file whose path isn't UTF-8 ({Shown(path)}), so its "
+				+ "changes can't be read.");
+		}
+
 		foreach (string path in others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
 		{
 			int bad = path.IndexOf(NotUtf8, StringComparison.Ordinal);
@@ -887,10 +910,10 @@ internal static class WorktreeGit
 			int slash = path.LastIndexOf('/', bad, StringComparison.Ordinal);
 			if (slash <= 0)
 			{
-				return (Refusal(unreadable), [], marks);
+				return (Unreadable(path), [], marks);
 			}
 
-			if (standIns.Add(path[..(slash + 1)]))
+			if (standIns.TryAdd(path[..(slash + 1)], path))
 			{
 				ignored.Add(path[..(slash + 1)]);
 			}
@@ -936,7 +959,7 @@ internal static class WorktreeGit
 				if (answers.Length != batch.Count)
 				{
 					return (
-						Refusal($"{worktree}'s ignore rules weren't answered for every file, so its changes can't be read."),
+						Refusal($"{Shown(worktree)}'s ignore rules weren't answered for every file, so its changes can't be read."),
 						[], marks);
 				}
 
@@ -954,9 +977,9 @@ internal static class WorktreeGit
 
 				// A folder that stands in for a file whose name can't be read, and that no committed rule ignores:
 				// nothing vouches for that file.
-				if (open.Exists(path => standIns.Contains(path) && !vouched.Contains(path)))
+				if (open.Find(path => standIns.ContainsKey(path) && !vouched.Contains(path)) is { } standIn)
 				{
-					return (Refusal(unreadable), [], marks);
+					return (Unreadable(standIns[standIn]), [], marks);
 				}
 
 				foreach (string hidden in open.Where(path => !vouched.Contains(path)))

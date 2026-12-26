@@ -1570,15 +1570,21 @@ public sealed class WorktreeGitTests : IDisposable
 	// answer about the name it gets instead says nothing about the file. Only a folder above it with a UTF-8 path
 	// that a committed .gitignore ignores can vouch for it, and none does here.
 	[Theory]
-	[InlineData("at the root, where info/exclude names it")]
-	[InlineData("in bin/, which only info/exclude names")]
-	[InlineData("in bin/, which only an untracked root .gitignore names")]
-	[InlineData("in sub/, where the committed root .gitignore names the file itself")]
-	[InlineData("in src/bin/, which only an untracked src/.gitignore names, with info/exclude naming src/")]
-	[InlineData("in src/, where the committed root .gitignore names the file itself, with info/exclude naming src/")]
-	[InlineData("in src/bin/ beside a tracked file, which only an untracked src/.gitignore names")]
-	[InlineData("in src/ beside a tracked file, where the committed root .gitignore names every file in it")]
-	public async Task StatusAsync_HiddenFileWithANameThatIsNotUtf8_IsNotClean(string place)
+	[InlineData("at the root, where info/exclude names it", "li\uFFFDb")]
+	[InlineData("in bin/, which only info/exclude names", "bin/li\uFFFDb")]
+	[InlineData("in bin/, which only an untracked root .gitignore names", "bin/li\uFFFDb")]
+	[InlineData("in sub/, where the committed root .gitignore names the file itself", "sub/li\uFFFDb")]
+	[InlineData(
+		"in src/bin/, which only an untracked src/.gitignore names, with info/exclude naming src/", "src/bin/li\uFFFDb")]
+	[InlineData(
+		"in src/, where the committed root .gitignore names the file itself, with info/exclude naming src/",
+		"src/li\uFFFDb")]
+	[InlineData("in src/bin/ beside a tracked file, which only an untracked src/.gitignore names", "src/bin/li\uFFFDb")]
+	[InlineData(
+		"in src/ beside a tracked file, where the committed root .gitignore names every file in it", "src/li\uFFFDb")]
+	[InlineData(
+		"in sub/, which info/exclude names, and in bin/, which the committed root .gitignore ignores", "sub/li\uFFFDb")]
+	public async Task StatusAsync_HiddenFileWithANameThatIsNotUtf8_IsNotClean(string place, string path)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(place);
@@ -1629,6 +1635,14 @@ public sealed class WorktreeGitTests : IDisposable
 				await GitAsync(git, root, "commit", "-m", "src/li-kept.txt");
 				await ExcludeAsync(git, root, "src/");
 				break;
+			case "in sub/, which info/exclude names, and in bin/, which the committed root .gitignore ignores":
+				// git lists the file in bin/ first, and the committed rule on that folder vouches for it alone.
+				folder = "sub";
+				await CommitFileAsync(git, root, "sub/kept.txt", "kept\n");
+				await CommitFileAsync(git, root, ".gitignore", "bin/\n");
+				await ExcludeAsync(git, root, "sub/li*");
+				await NotUtf8Async(root, "bin", "printf 'out\\n' > \"$0/$1/$(printf 'li\\377b')\"");
+				break;
 			default:
 				// The rule is a commit's, but it's on the file's own name, which can't be asked about.
 				folder = "sub";
@@ -1653,11 +1667,179 @@ public sealed class WorktreeGitTests : IDisposable
 			// Assert
 			status.Should().Be(new CommandResult(
 				128, string.Empty,
-				$"{root} has an untracked file whose path isn't UTF-8, so its changes can't be read.\n"));
+				$"{root} has an untracked file whose path isn't UTF-8 ({path}), so its changes can't be read.\n"));
 		}
 		finally
 		{
 			await RemoveNotUtf8Async(root);
+		}
+	}
+
+	// ab.log is what the name "a[b].log" names when it's read as a pattern.
+	[Theory]
+	[MemberData(nameof(AwkwardFileNames.All), MemberType = typeof(AwkwardFileNames))]
+	public async Task StatusAsync_HiddenFileWithAnAwkwardName_ReportsOrRefusesItByName(string name)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, Path.Combine(_folder.Path, "repo"), "ab.log");
+		await ExcludeAsync(git, root, "*.log");
+		try
+		{
+			await AwkwardFileNames.WriteAsync(root, name, "notes\n");
+			(await PlainStatusAsync(git, root)).Should().BeEmpty("info/exclude hides the file from a plain status");
+
+			RecordingGit recorded = new(git);
+
+			// Act
+			CommandResult status = await WorktreeGit.StatusAsync(recorded, root, TestContext.Current.CancellationToken);
+
+			// Assert
+			status.Should().Be(AwkwardFileNames.IsUtf8(name)
+				? new CommandResult(0, $"?? {name}\n", string.Empty)
+				: new CommandResult(
+					128, string.Empty,
+					$"{root} has an untracked file whose path isn't UTF-8 (li\uFFFDb.log), so its changes can't be read."
+						+ "\n"));
+
+			// A file git finds no rule for is reported too, so the status alone doesn't show that git was asked about the
+			// file itself. The same question, asked again, names the rule that hides it.
+			recorded.Of("check-ignore").Should().HaveCount(AwkwardFileNames.IsUtf8(name) ? 1 : 0);
+			foreach ((string line, _) in recorded.Of("check-ignore"))
+			{
+				(await git.RunAsync(line.Split('|'), TestContext.Current.CancellationToken))
+					.Output.Should().Contain(":*.log\t", "info/exclude's rule hides the file");
+			}
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(root);
+		}
+	}
+
+	// A line break or a terminal escape in a name would forge a line of the refusal. In the rows for the asked worktree's
+	// own path it lies in a folder with such a name, and in the others only the name in it is odd.
+	[Theory]
+	[InlineData(
+		"a file at the root",
+		"/repo has an untracked file whose path isn't UTF-8 (li\uFFFDb  [31mPASS.log), so its changes can't be read.")]
+	[InlineData(
+		"a file beside a tracked one",
+		"/repo has an untracked file whose path isn't UTF-8 (sub/li\uFFFDb  [31mPASS.log), so its changes can't be read.")]
+	[InlineData(
+		"a submodule that is no repository",
+		"/repo/lib  [31mPASS is no repository of its own, so its changes can't be read.")]
+	[InlineData(
+		"a file in a submodule",
+		"/repo/lib  [31mPASS has an untracked file whose path isn't UTF-8 (li\uFFFDb  [31mPASS.log), so its changes can't "
+			+ "be read.")]
+	[InlineData(
+		"asked: no .git of its own",
+		"/odd  [31mfolder/repo/inner holds no .git of its own, so its changes can't be read.")]
+	[InlineData(
+		"asked: core.worktree",
+		"/odd  [31mfolder/repo's top-level folder is another one (core.worktree), so its changes can't be read.")]
+	[InlineData(
+		"asked: a submodule's path with a .. part",
+		"/odd  [31mfolder/repo has a submodule whose path has an empty, \".\" or \"..\" part, so its changes can't be "
+			+ "read.")]
+	[InlineData(
+		"asked: a submodule's path that isn't UTF-8",
+		"/odd  [31mfolder/repo has a submodule whose path isn't UTF-8, so its changes can't be read.")]
+	[InlineData(
+		"asked: a submodule's path with a backslash",
+		"/odd  [31mfolder/repo has a submodule whose path has a part with a backslash or a colon, so its changes can't be "
+			+ "read.")]
+	[InlineData(
+		"asked: a filter's name",
+		"/odd  [31mfolder/repo's git config names a filter whose name isn't UTF-8, so it can't be turned off.")]
+	[InlineData(
+		"asked: too few answers of check-ignore",
+		"/odd  [31mfolder/repo's ignore rules weren't answered for every file, so its changes can't be read.")]
+	public async Task StatusAsync_RefusalNamingAPathWithHiddenCharacters_ShowsThemAsSpaces(string row, string shown)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no name with a line break.");
+		const string OddFile = "li\uFFFDb\n\u001b[31mPASS.log";
+		const string Submodule = "lib\n\u001b[31mPASS";
+		const string Id = "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6";
+		ProcessCommandRunner real = new("git");
+		string above = row.StartsWith("asked: ", StringComparison.Ordinal)
+			? AwkwardFileNames.MakeHiddenFolder(_folder.Path)
+			: _folder.Path;
+		string root = await NewRepositoryAsync(real, Path.Combine(above, "repo"), "one.txt");
+		string asked = root;
+		bool windows = false;
+		Func<IReadOnlyList<string>, CommandResult?> answer = _ => null;
+		try
+		{
+			switch (row)
+			{
+				case "a file at the root":
+					await ExcludeAsync(real, root, "li*");
+					await AwkwardFileNames.WriteAsync(root, OddFile, "notes\n");
+					break;
+				case "a file beside a tracked one":
+					await CommitFileAsync(real, root, "sub/kept.txt", "kept\n");
+					await ExcludeAsync(real, root, "sub/li*");
+					await AwkwardFileNames.WriteAsync(Path.Combine(root, "sub"), OddFile, "notes\n");
+					break;
+				case "a submodule that is no repository":
+					await GitAsync(real, root, "update-index", "--add", "--cacheinfo", $"160000,{Id},{Submodule}");
+					Directory.CreateDirectory(Path.Combine(root, Submodule, ".git"));
+					break;
+				case "a file in a submodule":
+					string lib = await NewRepositoryAsync(real, Path.Combine(root, Submodule), "one.txt");
+					string head = (await GitAsync(real, lib, "rev-parse", "HEAD")).Trim();
+					await GitAsync(real, root, "update-index", "--add", "--cacheinfo", $"160000,{head},{Submodule}");
+					await ExcludeAsync(real, lib, "li*");
+					await AwkwardFileNames.WriteAsync(lib, OddFile, "notes\n");
+					break;
+				case "asked: no .git of its own":
+					asked = Directory.CreateDirectory(Path.Combine(root, "inner")).FullName;
+					break;
+				case "asked: core.worktree":
+					string copy = Directory.CreateDirectory(Path.Combine(_outside.Path, "copy")).FullName;
+					await GitAsync(real, root, "config", "core.worktree", copy);
+					break;
+				case "asked: a submodule's path with a .. part":
+					answer = args => args.Contains("--stage")
+						? new CommandResult(0, $"160000 {Id} 0\tlib/../..\0", string.Empty)
+						: null;
+					break;
+				case "asked: a submodule's path that isn't UTF-8":
+					await IndexEntryNotUtf8Async(root, "160000", Id);
+					break;
+				case "asked: a submodule's path with a backslash":
+					windows = true;
+					await GitAsync(real, root, "update-index", "--add", "--cacheinfo", $"160000,{Id},lib\\inner");
+					break;
+				case "asked: a filter's name":
+					await _planted.FilterNotUtf8Async(real, root, "one.txt");
+					break;
+				default:
+					await ExcludeAsync(real, root, "hidden.txt");
+					await WriteAsync(root, "hidden.txt", "notes\n");
+					answer = args => args.Contains("check-ignore")
+						? new CommandResult(0, string.Empty, string.Empty)
+						: null;
+					break;
+			}
+
+			RecordingGit git = new(real) { Always = Utf8Locale, Answer = answer };
+
+			// Act
+			CommandResult status = await WorktreeGit.StatusAsync(
+				git, asked, windows, TestContext.Current.CancellationToken);
+
+			// Assert
+			status.Should().Be(new CommandResult(128, string.Empty, $"{_folder.Path}{shown}\n"));
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(root);
 		}
 	}
 
@@ -3430,6 +3612,50 @@ public sealed class WorktreeGitTests : IDisposable
 
 		// Assert
 		added.Should().Be(new CommandResult(128, string.Empty, ConditionalInclude(root)));
+		git.Calls.Should().NotBeEmpty()
+			.And.NotContain(call => call.Line.Contains("|worktree|add|", StringComparison.Ordinal));
+		Directory.Exists(worktree).Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData("a conditional include")]
+	[InlineData("an include in config.worktree")]
+	[InlineData("a hook's name")]
+	public async Task AddAsync_RefusedCheckoutInAFolderWithHiddenCharacters_ShowsThemAsSpaces(string why)
+	{
+		// Arrange
+		PersonsGit real = OwnGit();
+		string folder = AwkwardFileNames.MakeHiddenFolder(_folder.Path);
+		string root = await NewRepositoryAsync(real, Path.Combine(folder, "repo"), "one.txt");
+		string commit = (await GitAsync(real, root, "rev-parse", "HEAD")).Trim();
+		string shown = $"{_folder.Path}/odd  [31mfolder/repo";
+		string expected;
+		switch (why)
+		{
+			case "a conditional include":
+				await GitAsync(real, root, "config", "includeIf.onbranch:never.path", "../x.inc");
+				expected = ConditionalInclude(shown);
+				break;
+			case "an include in config.worktree":
+				await GitAsync(real, root, "config", "extensions.worktreeConfig", "true");
+				await GitAsync(real, root, "config", "--worktree", "include.path", "../x.inc");
+				expected = IncludeInConfigWorktree(shown);
+				break;
+			default:
+				await Planted.HookNotUtf8Async(real, root, "config");
+				expected = $"{shown}'s git config names a hook whose name isn't UTF-8, so it can't be turned off.\n";
+				break;
+		}
+
+		string worktree = Path.Combine(_folder.Path, "added");
+		RecordingGit git = new(real) { Always = Utf8Locale };
+
+		// Act
+		CommandResult added = await WorktreeGit.AddAsync(
+			git, root, worktree, commit, TestContext.Current.CancellationToken);
+
+		// Assert
+		added.Should().Be(new CommandResult(128, string.Empty, expected));
 		git.Calls.Should().NotBeEmpty()
 			.And.NotContain(call => call.Line.Contains("|worktree|add|", StringComparison.Ordinal));
 		Directory.Exists(worktree).Should().BeFalse();
