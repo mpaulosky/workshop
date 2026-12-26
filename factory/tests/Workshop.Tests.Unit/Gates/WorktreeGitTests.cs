@@ -3111,11 +3111,13 @@ public sealed class WorktreeGitTests : IDisposable
 				await AddThroughAFilterAsync(real, root, true, "edited\n", HeadsContents, "-q.txt");
 				break;
 			case "a file git already lists as staged":
-				// The index holds a staged edit, and the filter prints that one: git lists the file as staged, and the
-				// second edit, which only the worktree holds, shows nowhere.
-				await WriteAsync(root, "one.txt", "staged\n");
-				await GitAsync(real, root, "add", "one.txt");
-				await AddThroughAFilterAsync(real, root, true, "edited\n", "cat > /dev/null\nprintf 'staged\\n'", "one.txt");
+				// The filter prints other contents than the commit's for this file, so the index holds a staged change
+				// that git lists, and the edit, which only the worktree holds, shows nowhere.
+				await AddThroughAFilterAsync(
+					real, root, true, "edited\n",
+					"cat > /dev/null\nif [ \"$1\" = one.txt ]; then printf 'staged\\n'; else git cat-file -p \"HEAD:$1\"; fi",
+					"one.txt");
+				(await GitAsync(real, root, "cat-file", "-p", ":one.txt")).Should().Be("staged\n");
 				listedByGit = true;
 				break;
 			case "an edited executable file":
@@ -3141,14 +3143,14 @@ public sealed class WorktreeGitTests : IDisposable
 				break;
 			case "more tracked files than one command takes, the last one edited":
 				string[] many = [.. Enumerable.Range(0, 500)
-					.Select(place => $"d/{new string('n', 200)}{place:D3}.txt")];
+					.Select(place => $"z/{new string('n', 200)}{place:D3}.txt")];
 				many.Sum(Encoding.UTF8.GetByteCount).Should().Be(104_500, "one batch holds 100,000 bytes of paths");
 				foreach (string file in many)
 				{
 					await WriteAsync(root, file, "kept\n");
 				}
 
-				await GitAsync(real, root, "add", "d");
+				await GitAsync(real, root, "add", "z");
 				await GitAsync(real, root, "commit", "-m", "many files");
 				await AddThroughAFilterAsync(real, root, true, "edited\n", HeadsContents, many[^1]);
 				(await GitAsync(real, root, "ls-files")).Should()
@@ -3474,7 +3476,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("a dangling link in lib", true)]
 	[InlineData("an empty lib", false)]
 	[InlineData("lib with only an empty folder in it", false)]
-	[InlineData("no lib at all", false)]
+	[InlineData("no lib at all, which git lists as deleted", false)]
 	[InlineData("a nested submodule's folder inside a populated lib", true)]
 	[InlineData("a lib that can't be listed", true)]
 	public async Task StatusAsync_SubmodulesFolderWithNoGit_IsRefusedOnlyWhenItHoldsAFile(string row, bool refused)
@@ -3536,7 +3538,9 @@ public sealed class WorktreeGitTests : IDisposable
 				break;
 		}
 
-		(await PlainStatusAsync(real, root)).Should().BeEmpty("git lists nothing inside a submodule's place");
+		// git lists nothing inside a submodule's place: only a place that isn't there at all is its own line.
+		string gits = row.StartsWith("no lib at all", StringComparison.Ordinal) ? " D lib\n" : string.Empty;
+		(await PlainStatusAsync(real, root)).Should().Be(gits);
 		RecordingGit git = new(real);
 		if (locked)
 		{
@@ -3552,7 +3556,7 @@ public sealed class WorktreeGitTests : IDisposable
 			status.Should().Be(refused
 				? new CommandResult(
 					128, string.Empty, $"{named} is no repository of its own, so its changes can't be read.\n")
-				: new CommandResult(0, string.Empty, string.Empty));
+				: new CommandResult(0, gits, string.Empty));
 			if (refused)
 			{
 				git.Calls.Should().NotContain(call => call.Line.EndsWith("|" + Status, StringComparison.Ordinal));
