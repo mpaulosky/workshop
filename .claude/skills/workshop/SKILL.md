@@ -736,7 +736,7 @@ again before the next gate or baseline.
        || fail "NO FOLDER"
      trap 'command rm -rf -- "$own"' EXIT
      export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
-     safe=(command git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
+     safe=(command git --no-pager --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
        -c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null -c core.fsmonitor=false
        -c submodule.recurse=false)
      mine=("${safe[@]}" --git-dir="$own/git" -C "$own")
