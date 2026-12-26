@@ -819,6 +819,67 @@ public sealed class ChecksScriptTests : IDisposable
 		output.Should().NotContain(ignored);
 	}
 
+	// A broken index fails the first list alone, with real git. For each other list a stand-in git fails that one's
+	// ls-files, after it has printed a name, and hands every other command on.
+	[Theory]
+	[InlineData("Markdown", "", "", "")]
+	[InlineData("Markdown", "", "", "", "--docs")]
+	[InlineData("Markdown", "*.md", "", "pnpm install")]
+	[InlineData("HTML", "*.html", "markdownlint-cli2", "pnpm install|Markdown")]
+	[InlineData("YAML", "*.yml", "markdownlint-cli2|html-validate", "pnpm install|Markdown|HTML")]
+	[InlineData(
+		"workflow", ".github/workflows/*.yml", "markdownlint-cli2|html-validate|yamllint",
+		"pnpm install|Markdown|HTML|YAML")]
+	[InlineData(
+		"shell", "*.sh", "markdownlint-cli2|html-validate|yamllint|actionlint",
+		"pnpm install|Markdown|HTML|YAML|Workflows")]
+	[InlineData("HTML", "*.html", "markdownlint-cli2", "pnpm install|Markdown", "", "html-validate")]
+	[InlineData("YAML", "*.yml", "markdownlint-cli2|html-validate", "pnpm install|Markdown|HTML", "", "yamllint")]
+	public async Task Checks_GitCannotListTheFiles_FailsNamingTheList(
+		string kind, string pattern, string started, string passed, string option = "", string withoutSettings = "")
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(pattern);
+		ArgumentNullException.ThrowIfNull(started);
+		ArgumentNullException.ThrowIfNull(passed);
+		ArgumentNullException.ThrowIfNull(option);
+		await EmptyTreeAsync();
+		await LinterStandInsAsync();
+		await CommitAsync("shell", [("bad.sh", "#!/usr/bin/env bash\nunused=1\n")]);
+		if (pattern.Length == 0)
+		{
+			await File.WriteAllTextAsync(
+				Path.Combine(Tree, ".git", "index"), "no index\n", TestContext.Current.CancellationToken);
+		}
+		else
+		{
+			await FileForEveryListAsync(withoutSettings);
+			await GitFailingToListAsync(pattern);
+		}
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync(option.Length == 0 ? [] : [option]);
+
+		// Assert
+		exitCode.Should().Be(1, output);
+		string[] lines = output.Split('\n');
+		lines.Should().Contain($"checks.sh: git ls-files failed, so the {kind} files can't be checked");
+		lines.Should().NotContain("All checks passed.");
+		if (pattern.Length > 0)
+		{
+			lines.Should().Contain("stand-in git: no listing");
+		}
+
+		Handed.Keys.Should().BeEquivalentTo(started.Split('|', StringSplitOptions.RemoveEmptyEntries));
+		(await StepsAsync()).Should().Equal(
+		[
+			.. passed.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(step => ("passed", step)),
+			("failed", $"Listing the {kind} files"),
+			("notrun", $"The checks after Listing the {kind} files"),
+		]);
+		Directory.GetFiles(Path.Combine(Tree, "TestResults"), "checks-*").Should().BeEmpty();
+	}
+
 	// One column over the width.
 	private string Long => new('x', _width + 1);
 
@@ -940,6 +1001,56 @@ public sealed class ChecksScriptTests : IDisposable
 
 		await StandInAsync("zizmor", "exit 0");
 		await StandInAsync("pnpm", "[[ \"$1\" == exec ]] || exit 0\nshift\nexec \"$@\"");
+	}
+
+	// One file for each of the five lists, and every linter's settings but this one's.
+	private async Task FileForEveryListAsync(string withoutSettings)
+	{
+		Dictionary<string, string> packages = new() { ["markdownlint-cli2"] = "1.0.0", ["html-validate"] = "1.0.0" };
+		packages.Remove(withoutSettings);
+		List<(string, string)> files =
+		[
+			("page.md", "text\n"), ("page.html", "text\n"), ("data.yml", "text\n"),
+			(".github/workflows/ci.yml", "text\n"),
+			("package.json", JsonSerializer.Serialize(new { devDependencies = packages })),
+		];
+		if (withoutSettings != "yamllint")
+		{
+			files.Add((".yamllint.yml", "extends: default\n"));
+		}
+
+		await CommitAsync("files", [.. files]);
+	}
+
+	// A git that prints one file's name and fails when it's asked to list the files of one pattern, and is the real git
+	// for everything else.
+	private async Task GitFailingToListAsync(string pattern)
+	{
+		string real = (Environment.GetEnvironmentVariable("PATH") ?? "")
+			.Split(':', StringSplitOptions.RemoveEmptyEntries)
+			.Select(folder => Path.Combine(folder, "git")).First(File.Exists);
+		string file = pattern switch
+		{
+			"*.md" => "page.md",
+			"*.html" => "page.html",
+			"*.yml" => "data.yml",
+			"*.sh" => "bad.sh",
+			_ => ".github/workflows/ci.yml",
+		};
+		await StandInAsync(
+			"git",
+			$$"""
+			lists=false
+			for argument in "$@"; do
+				[[ "$argument" != ls-files ]] || lists=true
+				if [[ "$lists" == true && "$argument" == '{{pattern}}' ]]; then
+					printf '%s\0' '{{file}}'
+					echo "stand-in git: no listing" >&2
+					exit 128
+				fi
+			done
+			exec '{{real}}' "$@"
+			""");
 	}
 
 	// Files for one linter: the awkward names and any other extension's, tracked, a new one and an ignored one. Answers

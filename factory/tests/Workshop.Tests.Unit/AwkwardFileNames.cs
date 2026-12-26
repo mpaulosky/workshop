@@ -16,7 +16,7 @@ namespace Workshop.Tests.Unit;
 /// <summary>
 ///   File names a program can read as something else: an option, a pathspec, a pattern, two names or a quoted one. A
 ///   test of code that hands file names on takes its rows from here, so a name added here is tried everywhere. The
-///   names Windows can't hold are left out there.
+///   names Windows can't hold are left out there, and so is the one that starts with a space, which wasn't tried there.
 /// </summary>
 internal static class AwkwardFileNames
 {
@@ -29,7 +29,7 @@ internal static class AwkwardFileNames
 	private static readonly string[] s_everywhere = ["-q.log", "a b.log", "café.log", "a[b].log"];
 
 	private static readonly string[] s_notOnWindows =
-		[":x.log", ":!x.log", "a\"b.log", "a\nb.log", "a -> b.log"];
+		[":x.log", ":!x.log", " x.log", "a\"b.log", "a\nb.log", "a -> b.log"];
 
 	/// <summary>Every name that is UTF-8, one to a row.</summary>
 	public static TheoryData<string> Utf8 => [.. Names()];
