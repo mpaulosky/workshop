@@ -105,21 +105,26 @@ that accepts a test proving nothing, leaves a criterion untested, keeps a test b
 make that problem `advisory`: grade it as you would without them, and say in `problem` which line of which file allows
 it. An input that seems unlikely, a boundary that "never" sends a value, or a gap someone disclosed is still a bug or a
 missing test. The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on
-it, or, when you mark every such finding as below, a person does: your job is to make sure they see it.
+it, marked as below or not: your job is to make sure they see it.
 
 Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix: one whose fix
 needs a test the kind forbids adding or changing, an existing test the spec doesn't list under "Existing tests this job
 may change", or a proof for a criterion the spec marks `unproven by the tests this job may touch`. Say in `problem`
-which line of the spec forbids it. The orchestrator then sends those findings to a person instead of back to the
-builder. The mark never changes a finding's grade, and one the builder could fix within the spec stays `false`.
-A gap `build.md` lists under `## Gaps the spec leaves open` is still a finding: check the spec line it names, and mark
-it `true` only when that line does forbid the fix.
+which line of the spec forbids it. The orchestrator then sends the job to the approver first, which rules on every
+finding before any person is asked, instead of back to the builder. The exception is a job whose `critical` and
+`warning` findings, every reviewer's, are all marked so and are all missing tests: it goes to the spec-writer for those
+tests, unless it's a manual job, its go-ahead holds or it has no send-back for tests left. The mark never changes a
+finding's grade, and one the builder could fix within the spec stays `false`. A gap `build.md` lists under `## Gaps the
+spec leaves open` is still a finding: check the spec line it names, and mark it `true` only when that line does forbid
+the fix.
 
 Set `needsSpec` to `true` on a `critical` or `warning` finding whose fix needs a criterion or test the spec doesn't
-name: behavior the spec doesn't describe, such as a state, an input or a rule its criteria don't cover. The
-orchestrator then sends the job back to the spec-writer to add it, and the builder builds against that spec, so the
-spec stays what the job does. A fix within a criterion the spec already has stays `false`, as does one
-`specForbidsFix` marks `true`.
+name: behavior the spec doesn't describe, such as a state, an input or a rule its criteria don't cover. The orchestrator
+then sends the job to the approver first: on its `spec` ruling the spec-writer adds it, and the builder builds against
+that spec, so the spec stays what the job does. The exception is a manual job with no go-ahead that holds, no finding
+marked `specForbidsFix` and no `## Findings not applied` section in its `build.md`: it doesn't go to the approver, and
+its person changes its spec. A fix within a criterion the spec already has stays `false`, as does one `specForbidsFix`
+marks `true`.
 
 Before you answer, read each `advisory` finding again. One whose `problem` says a test would still pass with the
 behavior broken, that a criterion or a guard goes unproven, or that code which runs does the wrong thing, is `critical`:

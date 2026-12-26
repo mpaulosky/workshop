@@ -30,6 +30,26 @@ public sealed class TriageSkillTests
 		frontmatter.Should().ContainKey("description").And.ContainKey("argument-hint");
 	}
 
+	// GitHub gives the oldest comments first, 30 a page, so a read of one page misses the ones that changed the issue.
+	[Fact]
+	public void Gather_IssuesComments_ReadsEveryPageAndSaysWhenOneCantBeRead()
+	{
+		// Arrange
+		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+
+		// Act
+		string gather = SkillText.Between(skill, "## 1. Gather", "## 2. Decide");
+
+		// Assert
+		gather.Should()
+			.Contain(
+				"- the body (`repos/{owner}/{repo}/issues/<n>`) and every page of the comments, with `gh api --paginate "
+				+ "'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so the newest ones count too. When any page "
+				+ "can't be read, say so in the proposal, naming the issue: its newest comments may be missing; - ")
+			.And.NotContain("`.../comments`", "the old read of one page is gone")
+			.And.NotContain("the body and comments");
+	}
+
 	// A read-only member's comment looks like anyone else's, so the proposal names whose comment a point came from.
 	[Fact]
 	public void Proposal_CommentFromAnAuthorWithoutWriteAccess_IsMarkedWithTheirLogin()
