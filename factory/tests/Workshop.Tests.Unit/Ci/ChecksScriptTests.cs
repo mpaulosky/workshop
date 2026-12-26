@@ -968,6 +968,36 @@ public sealed class ChecksScriptTests : IDisposable
 		File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 	}
 
+	// bash takes the caller's exported options over, and with noclobber a plain ">" fails on a file that's there. Each run
+	// writes its lists to the same file, one after the other.
+	[Theory]
+	[InlineData()]
+	[InlineData("--docs")]
+	public async Task Checks_CallerExportsNoclobber_HandsEachListToItsLinter(params string[] options)
+	{
+		// Arrange
+		await EmptyTreeAsync();
+		await LinterStandInsAsync();
+		await CommitAsync("shell", [("ok.sh", "#!/usr/bin/env bash\necho ok\n")]);
+		await FileForEveryListAsync(withoutSettings: "");
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync(new() { ["SHELLOPTS"] = "noclobber" }, options);
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		Handed.Should().BeEquivalentTo(new Dictionary<string, string[]>
+		{
+			["markdownlint-cli2"] = ["./page.md"],
+			["html-validate"] = ["./page.html"],
+			["yamllint"] = ["./data.yml", "./.github/workflows/ci.yml", "./.yamllint.yml"],
+			["actionlint"] = [".github/workflows/ci.yml"],
+			["shellcheck"] = ["./ok.sh"],
+			["shfmt"] = ["./ok.sh"],
+		});
+		File.Exists(Path.Combine(Tree, "TestResults", "checks-passed")).Should().BeTrue(output);
+	}
+
 	// The files each stand-in linter was handed, by its name. A name's bytes are read as Latin-1, one character each, so
 	// one that isn't UTF-8 compares by its bytes.
 	private Dictionary<string, string[]> Handed =>
@@ -1098,8 +1128,15 @@ public sealed class ChecksScriptTests : IDisposable
 	// A run with these options in a UTF-8 locale and with CDPATH exported, as a person's shell can have it.
 	private Task<(int ExitCode, string Output)> ChecksWithCdPathAsync(params string[] options)
 	{
+		return ChecksWithCdPathAsync([], options);
+	}
+
+	// The same run with these variables exported too.
+	private Task<(int ExitCode, string Output)> ChecksWithCdPathAsync(
+		Dictionary<string, string> exported, string[] options)
+	{
 		Directory.CreateDirectory(Temporary);
-		Dictionary<string, string> environment = new()
+		Dictionary<string, string> environment = new(exported)
 		{
 			["TMPDIR"] = Temporary,
 			["LC_ALL"] = "C.UTF-8",

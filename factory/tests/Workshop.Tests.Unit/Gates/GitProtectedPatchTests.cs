@@ -2084,6 +2084,102 @@ public sealed class GitProtectedPatchTests : IDisposable
 		}
 	}
 
+	// A space for each character that breaks a line or hides, one outside the BMP too, which is two chars. The last row is
+	// longer than the 200 characters a reason of the tightening check is cut at.
+	[Theory]
+	[InlineData("li\uFFFDb\n\u001b[31mPASS.log", "li\uFFFDb  [31mPASS.log")]
+	[InlineData("li\uFFFDb\u2028PASS.log", "li\uFFFDb PASS.log")]
+	[InlineData("li\uFFFDb\u202EPASS.log", "li\uFFFDb PASS.log")]
+	[InlineData("li\uFFFDb\U000E0001PASS.log", "li\uFFFDb PASS.log")]
+	[InlineData("li\uFFFDb\U0001F600PASS.log", "li\uFFFDb\U0001F600PASS.log")]
+	[InlineData("li\uFFFDb\nPASS.log", "li\uFFFDb PASS.log", 250)]
+	public async Task ReadAsync_NameThatIsNotUtf8WithHiddenCharacters_ShowsThemAsSpaces(
+		string name, string shown, int length = 0)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		ArgumentNullException.ThrowIfNull(shown);
+
+		// Act
+		Outcome<string> outcome = await ReadNamedAsync("main", name.PadRight(length, 'x'));
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			Value = (string?)null,
+			ErrorCode = "Gate.GitFailed",
+			Message = $"{shown.PadRight(length, 'x')} isn't UTF-8, so its changes can't be read.",
+		});
+	}
+
+	[Theory]
+	[InlineData("a planted entry")]
+	[InlineData("a grafts file")]
+	[InlineData("an object git fsck refuses")]
+	public async Task ReadAsync_FoundFileWithHiddenCharactersInItsPath_ShowsThemAsSpaces(string found)
+	{
+		// Arrange
+		using TempDirectory outside = new();
+		string odd = AwkwardFileNames.MakeHiddenFolder(outside.Path);
+		string shown = $"{outside.Path}/odd  [31mfolder";
+		string main = await BranchWithAProtectedChangeAsync();
+		string mains = await ObjectOfAsync($"{main}:{Workflow}");
+		string heads = await ObjectOfAsync($"HEAD:{Workflow}");
+		string tree = Tree;
+		string scratch = _checked.Path;
+		string? folder = null;
+		CommandResult? check = null;
+		if (found == "a grafts file")
+		{
+			tree = odd;
+			Directory.Move(Path.Combine(Tree, ".git"), Path.Combine(odd, ".git"));
+			Plant(Path.Combine(odd, ".git", "info", "grafts"), main + "\n");
+		}
+		else if (found == "an object git fsck refuses")
+		{
+			scratch = odd;
+		}
+
+		WatchedGit git = new((_, _) => { }, (args, made, result) =>
+		{
+			folder = made;
+			if (args.Contains("init") && found == "a planted entry")
+			{
+				Plant(Path.Combine(made!, "planted\n\u001b[31mPASS"), "planted\n");
+			}
+			else if (args.Contains("fetch") && found == "an object git fsck refuses")
+			{
+				ReplaceByLooseObjects(made!, heads, mains);
+			}
+			else if (args.Contains("fsck"))
+			{
+				check = result;
+			}
+		});
+		GitProtectedPatch sut = new(git, scratch);
+
+		// Act
+		Outcome<string> outcome =
+			await sut.ReadAsync(tree, main, "HEAD", [Workflow], TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Should().BeEquivalentTo(new
+		{
+			Value = (string?)null,
+			ErrorCode = "Gate.GitFailed",
+			Message = found switch
+			{
+				"a planted entry" =>
+					$"{folder}/planted  [31mPASS isn't as git init made it, so the diff can't be trusted.",
+				"a grafts file" =>
+					$"{shown}/.git/info/grafts gives commits other parents than their own, so the diff can't be trusted.",
+				// What git wrote is passed on as it is, the folder's real name and line breaks included.
+				_ => $"git fsck refused {shown}/{Path.GetFileName(folder)} with exit code {check!.ExitCode}, so the diff can't "
+					+ $"be trusted. {check.Error.Trim()}",
+			},
+		});
+	}
+
 	[Fact]
 	public async Task ReadAsync_ChangeOutsideTheProtectedFiles_KeepsTheId()
 	{

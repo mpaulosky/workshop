@@ -43,6 +43,19 @@ internal static class AwkwardFileNames
 		return [.. All.Select(row => row.Data[..^Extension.Length] + extension)];
 	}
 
+	/// <summary>
+	///   A folder's name that holds a line break and a terminal escape, which a message shows as
+	///   <c>odd  [31mfolder</c>, with a space for each. Windows can't hold it.
+	/// </summary>
+	public const string HiddenFolder = "odd\n\u001b[31mfolder";
+
+	/// <summary>A new folder with that name in this one, skipping the test on Windows.</summary>
+	public static string MakeHiddenFolder(string parent)
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no name with a line break.");
+		return Directory.CreateDirectory(Path.Combine(parent, HiddenFolder)).FullName;
+	}
+
 	/// <summary>Whether the name is UTF-8.</summary>
 	public static bool IsUtf8(string name)
 	{
