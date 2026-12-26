@@ -336,6 +336,115 @@ public sealed class GateCliTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
 	}
 
+	private const string PassLine = "PASS 42 at " + Head + "\n";
+	private const string NoPersonLine = "NO PERSON REVIEW 42\n";
+
+	// The line is the only word /workshop takes on whether a person reviews, so it's printed on every passed run of a
+	// Workshop job where none does, pushed or not, and on no other run.
+	[Theory]
+	[InlineData("passed", PassLine + NoPersonLine, 0)]
+	[InlineData(
+		"passed again", PassLine + "REUSED 42 checks from 2026-12-06T12:00:00Z: same head and main\n" + NoPersonLine, 0)]
+	[InlineData("pushed", PassLine + NoPersonLine + "PUSHED 42\n", 0)]
+	[InlineData("push refused", PassLine + NoPersonLine, 1)]
+	[InlineData(
+		"failed", "FAIL 42 at " + Head + "\nGate.ChecksFailed: factory/checks.sh exited with 2; see gate.log.\n", 1)]
+	[InlineData("held", PassLine + "HELD 42\n", 0)]
+	[InlineData("manual", PassLine + "PUSHED 42\n", 0)]
+	[InlineData("a config that isn't GitHub's", PassLine + "PUSHED 42\n", 0)]
+	[InlineData("a person reviews", PassLine + "PUSHED 42\n", 0)]
+	public async Task RunAsync_NoPersonReviewsTheJob_PrintsItOnlyOnAPassedWorkshopRun(
+		string run, string expectedOutput, int expectedExit)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(expectedOutput);
+		const string config = "{ \"personReviewsProtected\": false }\n";
+		JobFolders folders = new(_root.Path);
+		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
+		Directory.CreateDirectory(Path.Combine(_root.Path, "factory"));
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, "factory", "config.json"), config, TestContext.Current.CancellationToken);
+		folders.WriteBaseline(new TestBaseline(Head, 5));
+		// The held run has a protected change, which only a config that isn't GitHub's still holds.
+		bool isGitHubs = run is not ("held" or "a config that isn't GitHub's");
+		FixedOrigin origin = FixedOrigin.At(Head, new Dictionary<string, string>
+		{
+			["factory/config.json"] = isGitHubs ? BlobId(config) : BlobId("{}\n"),
+		});
+		IBranchChanges branches = new GitBranchChanges(_git);
+		if (run == "held")
+		{
+			branches = Substitute.For<IBranchChanges>();
+			branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+				.Returns(Outcome<BranchChanges>.Ok(new BranchChanges(
+					Head, Head, Clean: true, GitDiff.ParseNameStatus("M\0factory/ci.yml\0"),
+					[new BranchCommit("c1", ["factory/ci.yml"])], [])));
+			Job started = Job.Start(42, "Pin the CI image");
+			JobEvent spec = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon, null, ProtectedFiles: ["factory/ci.yml"]);
+			folders.For(42).WriteJob(started with { History = [.. started.History, spec] });
+			await File.WriteAllTextAsync(
+				Path.Combine(JobFolder, "intake.json"),
+				"""{ "kind": "change", "protectedFiles": ["factory/ci.yml"] }""",
+				TestContext.Current.CancellationToken);
+		}
+
+		if (run == "manual")
+		{
+			folders.For(42).WriteJob(Job.Start(42, "Rotate the release token", JobTrack.Manual));
+		}
+
+		if (run == "failed")
+		{
+			_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+				.Returns(new CommandResult(2, string.Empty, string.Empty));
+		}
+
+		if (run == "push refused")
+		{
+			_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>())
+				.Returns(new CommandResult(1, string.Empty, "rejected\n"));
+		}
+
+		GateCli cli = new(
+			new Gate(
+				_git, branches, _checks, ["factory/**"], [], folders, new FixedTime(FixedTime.Noon), origin,
+				scripts: _checks, scratchFolder: _scratch.Path, branchPush: TrustedPush(),
+				personReviewsProtected: run == "a person reviews"),
+			_output,
+			_error);
+		string[] args = run is "passed" or "passed again" or "failed" ? ["42"] : ["42", "--push"];
+		if (run == "passed again")
+		{
+			await cli.RunAsync(args, TestContext.Current.CancellationToken);
+			_output.GetStringBuilder().Clear();
+		}
+
+		// Act
+		int exitCode = await cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		_output.ToString().Should().Be(expectedOutput.Replace("\n", Environment.NewLine, StringComparison.Ordinal));
+		exitCode.Should().Be(expectedExit);
+		if (run == "push refused")
+		{
+			_error.ToString().Should().StartWith("Gate.PushFailed: rejected");
+		}
+		else
+		{
+			_error.ToString().Should().BeEmpty();
+		}
+	}
+
+	// git's SHA-1 blob id for this text.
+	private static string BlobId(string content)
+	{
+		byte[] bytes = System.Text.Encoding.UTF8.GetBytes(content);
+		byte[] header = System.Text.Encoding.ASCII.GetBytes($"blob {bytes.Length}\0");
+#pragma warning disable CA5350 // git's object id, not a security hash.
+		return Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData([.. header, .. bytes]));
+#pragma warning restore CA5350
+	}
+
 	[Fact]
 	public async Task RunAsync_ReleaseAfterAGoAhead_PushesTheApprovedHead()
 	{
