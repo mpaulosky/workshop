@@ -877,7 +877,8 @@ internal static class WorktreeGit
 		Dictionary<string, string> standIns = new(StringComparer.Ordinal);
 		CommandResult Unreadable(string path)
 		{
-			return Refusal($"{worktree} has an untracked file whose path isn't UTF-8 ({path}), so its changes can't be read.");
+			return Refusal(
+				$"{worktree} has an untracked file whose path isn't UTF-8 ({path}), so its changes can't be read.");
 		}
 
 		foreach (string path in others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
