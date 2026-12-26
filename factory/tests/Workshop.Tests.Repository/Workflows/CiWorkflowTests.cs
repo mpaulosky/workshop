@@ -136,6 +136,10 @@ public sealed partial class CiWorkflowTests
 			      - name: Enable pnpm
 			        run: corepack enable pnpm
 			""",
+		["Install packages"] = """
+			      - name: Install packages
+			        run: pnpm install --frozen-lockfile
+			""",
 		["Install linters"] = """
 			      - name: Install linters
 			        run: |
@@ -151,16 +155,6 @@ public sealed partial class CiWorkflowTests
 			            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
 			          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
 			          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" actionlint
-			          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-			""",
-		["Install shfmt"] = """
-			      - name: Install shfmt
-			        run: |
-			          mkdir -p "$RUNNER_TEMP/bin"
-			          curl -sSfL -o "$RUNNER_TEMP/bin/shfmt" \
-			            "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64"
-			          echo "${SHFMT_SHA256}  $RUNNER_TEMP/bin/shfmt" | sha256sum -c -
-			          chmod +x "$RUNNER_TEMP/bin/shfmt"
 			          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 			""",
 	};
@@ -274,8 +268,9 @@ public sealed partial class CiWorkflowTests
 	[Theory]
 	[InlineData(
 		"build",
-		"Checkout code, Setup .NET, Cache NuGet packages, Restore, Build, Check format, Test, Setup Node.js, Enable pnpm, "
-		+ "Lint Markdown, Install shfmt, Lint shell scripts, Test the release cadence, Test the personal install")]
+		"Checkout code, Setup .NET, Cache NuGet packages, Restore, Build, Check format, Setup Node.js, Enable pnpm, "
+		+ "Install packages, Install linters, Test, Lint Markdown, Lint shell scripts, Test the release cadence, "
+		+ "Test the personal install")]
 	[InlineData(
 		"apply",
 		"Checkout code, Setup .NET, Cache NuGet packages, Restore, Setup Node.js, Enable pnpm, Install linters, "
@@ -526,7 +521,8 @@ public sealed partial class CiWorkflowTests
 	[InlineData("build", "Restore")]
 	[InlineData("build", "Setup Node.js")]
 	[InlineData("build", "Enable pnpm")]
-	[InlineData("build", "Install shfmt")]
+	[InlineData("build", "Install packages")]
+	[InlineData("build", "Install linters")]
 	[InlineData("apply", "Checkout code")]
 	[InlineData("apply", "Setup .NET")]
 	[InlineData("apply", "Cache NuGet packages")]
@@ -557,6 +553,32 @@ public sealed partial class CiWorkflowTests
 			refs.Should().OnlyContain(reference => CommitId().IsMatch(reference), $"{action} is pinned to a commit");
 			refs.Distinct().Should().ContainSingle($"every use of {action} is the same commit");
 		}
+	}
+
+	// The rows of ChecksScriptTests that run a real linter skip without it, so a Test step that can't find one would pass
+	// with those rows never run. Each program is looked for where they look for it.
+	[Theory]
+	[InlineData("shellcheck")]
+	[InlineData("shfmt")]
+	[InlineData("actionlint")]
+	[InlineData("yamllint")]
+	[InlineData("node")]
+	[InlineData("markdownlint-cli2")]
+	public void Workflow_TestStepOnGitHubActions_FindsEachLinter(string program)
+	{
+		// Arrange
+		Assert.SkipUnless(
+			Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true",
+			"Only the Test step on GitHub Actions must have every linter.");
+		string[] folders = program == "markdownlint-cli2"
+			? [Path.Combine(RepositoryRoot.Find(), "node_modules", ".bin")]
+			: (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries);
+
+		// Act
+		bool found = folders.Any(folder => File.Exists(Path.Combine(folder, program)));
+
+		// Assert
+		found.Should().BeTrue($"the Test step needs {program}, in one of: {string.Join(", ", folders)}");
 	}
 
 	// The workflow's text. An alias, a tag or a `{ ... }` with keys in it could name or run something that the helpers
