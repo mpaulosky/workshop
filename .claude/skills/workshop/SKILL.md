@@ -1715,13 +1715,13 @@ under `factory/jobs/`, which git ignores.
   it: say why, and ask them again when the job next waits on a person. While only another job's gate runs, save the
   words at once too, and record the go-ahead by the bullets above at once, without waiting for that gate. While another
   kind of script runs, save the words at once and record the go-ahead by the bullets above once that script exits. What
-  those bullets run after the record keeps its own waits. Only there, with no head written in the question, the commit
-  to keep is the pull request's head (`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job,
-  `gate.json`'s `head`, read as you read their message: no script of that job runs to change them. There too, record it
-  only when the head that bullet reads is still the commit you kept; when it isn't, don't record it, and ask again with
-  the new head. Never record a go-ahead the person gave before they stopped the job: the stop cancelled it, whatever the
-  Gate's result. Once the go-ahead is recorded, the job goes on as the bullet above that fits it says: step 7.4, or
-  `gate.cs <n> --release` on a held job.
+  those bullets run after the record keeps its own waits. Those are the two cases where the job's own Gate isn't
+  running. Only there, with no head written in the question, the commit to keep is the pull request's head
+  (`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read as you read
+  their message: no script of that job runs to change them. There too, record it only when the head that bullet reads
+  is still the commit you kept; when it isn't, don't record it, and ask again with the new head. Never record a go-ahead
+  the person gave before they stopped the job: the stop cancelled it, whatever the Gate's result. Once the go-ahead is
+  recorded, the job goes on as the bullet above that fits it says: step 7.4, or `gate.cs <n> --release` on a held job.
 - **A go-ahead taken back, changes or a drop**, on a job in any Stage ("stop #42", "don't merge it", "#42: use a
   Theory there", "drop #42"): Save the person's words, with the time, to `factory/jobs/<n>/feedback.md` at once, stop
   the job's agents (`TaskStop` each one; in [/workshop run --team](#workshop-run---team) ask its teammate `job-<n>` to
