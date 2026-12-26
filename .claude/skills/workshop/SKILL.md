@@ -653,10 +653,83 @@ runs waits for that gate before its own step 5.1. After a pull that brought anyt
 again before the next gate or baseline.
 
 1. Bring in `main`, which another job's merge may have moved: `git fetch origin main`,
-   `WORKSHOP_PULL=1 git pull --ff-only`, refresh the baseline as in step 0, then
-   `git -C .worktrees/<n> merge --no-edit origin/main`. A conflict:
-   `git -C .worktrees/<n> merge --abort`, then `job.cs move <n> build --conflict --note "conflicts with main"` and go
-   to step 4, telling the builder to merge `origin/main` and resolve it. `--conflict` keeps the job's Round, since
+   `WORKSHOP_PULL=1 git pull --ff-only`, refresh the baseline as in step 0. Then read `<main>`, `git rev-parse
+   origin/main`, once: after the fetch, the pull and the baseline refresh, and before the merge, as step 7.4.1 does.
+   Keep that full commit id in your conversation and never read it again for this merge.
+
+   **The merge script** is the one command that merges `main` into a Job's branch, stated here alone, for this step and
+   for step 7.4.1. A job's commands can write the worktree's git config and attributes, and a plain `git merge` there
+   runs what they name: a merge driver, a filter, a hook, a file monitor or a signing program. Run the script from the
+   repository's root as one command, outside the sandbox, with `<main>` the full commit id you kept, never the name
+   `origin/main`:
+
+   ```bash
+   (
+     main=<main>; root=$(builtin pwd -P); from="$root/.worktrees/<n>"
+     fail() { builtin echo "$1" >&2; exit 2; }
+     command mkdir -p ~/.cache 2>/dev/null && own=$(command mktemp -d ~/.cache/workshop-merge-main.XXXXXX 2>/dev/null) \
+       || fail "NO FOLDER"
+     trap 'command rm -rf -- "$own"' EXIT
+     export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
+     safe=(command git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
+       -c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+     mine=("${safe[@]}" --git-dir="$own/git" -C "$own")
+     before=$("${safe[@]}" -C "$from" rev-parse --verify 'HEAD^{commit}') || fail "NO HEAD"
+     "${safe[@]}" -C "$from" symbolic-ref -q HEAD > /dev/null || fail "NO BRANCH"
+     list=$("${safe[@]}" -C "$from" config --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] || fail "NO CONFIG"
+     "${mine[@]}" -c core.sharedRepository=false init --bare --quiet --template= "$own/git" || fail "NO FOLDER"
+     "${mine[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
+       -c protocol.version=2 -c protocol.file.allow=always \
+       fetch --no-tags --quiet -- "$from" "$before" "$main" || fail "NO FETCH"
+     "${mine[@]}" merge-base --is-ancestor "$main" "$before"
+     case $? in 0) exit 0 ;; 1) ;; *) fail "NO MERGE" ;; esac
+     tree=$("${mine[@]}" --attr-source="$before" merge-tree --write-tree "$before" "$main")
+     case $? in 0) ;; 1) builtin echo CONFLICT; exit 1 ;; *) fail "NO MERGE" ;; esac
+     commit=$("${mine[@]}" commit-tree "$tree" -p "$before" -p "$main" -m "Merge main into the job's branch") \
+       || fail "NO COMMIT"
+     pack=$(builtin printf '%s\n' "$commit" "^$before" "^$main" | "${mine[@]}" pack-objects --revs -q "$own/pack") \
+       || fail "NO IMPORT"
+     builtin cd ./.git/objects/pack 2>/dev/null && [ "$(builtin pwd -P)" = "$root/.git/objects/pack" ] \
+       || fail "NO IMPORT"
+     for end in pack idx; do
+       command mv -fT -- "$own/pack-$pack.$end" "pack-$pack.$end" || fail "NO IMPORT"
+     done
+     count=${GIT_CONFIG_COUNT:-0}
+     off() {
+       export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+       count=$((count + 1))
+     }
+     while IFS= read -r line; do
+       key=${line%% *}
+       case $key in
+         filter.*.clean | filter.*.smudge | filter.*.process) off "$key" '' ;;
+         filter.*.required) off "$key" false ;;
+         hook.*.command) off "${key%.command}.enabled" false ;;
+       esac
+     done <<< "$list"
+     export GIT_CONFIG_COUNT=$count
+     "${safe[@]}" -C "$from" update-index -q --refresh > /dev/null
+     "${safe[@]}" -C "$from" read-tree -m -u "$before" "$commit" || fail "NO CHECKOUT"
+     "${safe[@]}" -C "$from" update-ref -m "merge main" HEAD "$commit" "$before" && exit 0
+     "${safe[@]}" -C "$from" read-tree -m -u "$commit" "$before"
+     fail "NO BRANCH"
+   )
+   ```
+
+   It computes the merge of `<main>` into the worktree's head in a bare repository of its own, a new folder under
+   `~/.cache` that it removes however it ends, where no setting or attributes file of the worktree counts but the
+   attributes the head itself commits, as in step 7.4.1's check. Only then does it move the worktree, with every filter
+   and hook its config names turned off. Exit 0, with nothing printed, means the merge is made: the branch and the
+   worktree are at a commit whose parents are the earlier head and `<main>`, in that order, or still at the earlier head
+   when `<main>` brought nothing in. Any other exit code means no merge was made, and the branch, the index, the files
+   and the merge state are as they were before it, so never run `merge --abort` after it. There are two such ends, told
+   apart by what the script prints:
+   - Exactly `CONFLICT`: the two sides conflict. `job.cs move <n> build --conflict --note "conflicts with main"` and go
+     to step 4, telling the builder to merge `origin/main` and resolve it.
+   - Anything else, with the step that failed named on stderr: this is no conflict, so never make the `--conflict` move
+     for it. Stop and tell the person, quoting what the script wrote, and never go on to the Gate.
+
+   On the conflict's move: `--conflict` keeps the job's Round, since
    `main` moved under it. When that move is refused with `Job.ConflictsExhausted`, `job.cs move <n> escalated --note
    "conflicts with main again"` and stop.
 2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass. At a
@@ -1289,13 +1362,15 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
         it back before the merge gate checks it. Only exit 0 with exactly `0` lets the merge run, so a GitHub `main`
         that has moved on since the fetch passes. Any other number, any other output or a failed call: merge
         nothing, never run the merge gate, and stop and tell the person, quoting the answer.
-      - `git -C .worktrees/<n> merge --no-edit <main>`, never the name `origin/main`, so an `origin/main` that moves
-        after the read changes neither the merge nor the check below.
+      - Merge it with step 5.1's merge script and no other command, with that `<main>`, never the name `origin/main`, so
+        an `origin/main` that moves after the read changes neither the merge nor the check below.
 
-      A conflict in the merge: `git -C .worktrees/<n> merge --abort`, then
-      `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1 (escalate on
-      `Job.ConflictsExhausted`). On a job whose go-ahead ended, the move takes the option step 7.2 names:
-      `job.cs move <n> build --conflict --end-go-ahead --note "conflicts with main"`.
+      A conflict in the merge: the script prints exactly `CONFLICT`, and nothing was merged, so nothing is left to
+      abort. Then `job.cs move <n> build --conflict --note "conflicts with main"` and go to step 4, as in step 5.1
+      (escalate on `Job.ConflictsExhausted`). On a job whose go-ahead ended, the move takes the option step 7.2 names:
+      `job.cs move <n> build --conflict --end-go-ahead --note "conflicts with main"`. Any other failure of the script is
+      no conflict: never make the `--conflict` move for it, never run the merge gate, and stop and tell the person,
+      quoting what the script wrote.
       After the merge and before the merge gate, check that the head is what git makes of the two
       sides, whether or not the merge brought anything in. Read the worktree's head again and keep it as `<after>`,
       the head this step leaves. It must be `<before>`, when the merge brought nothing in, or have `<before>` as its
