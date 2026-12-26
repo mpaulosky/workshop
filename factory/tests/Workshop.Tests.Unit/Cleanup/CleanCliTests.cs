@@ -516,11 +516,11 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		WorktreeGitTests.Planted planted = new(outside.Path);
 		string worktree = Path.Combine(_clone, ".worktrees", "7");
 		string file = Path.Combine(worktree, "work.txt");
-		string head = await BranchWithAFile("feature/7-hidden", "7");
+		await BranchWithAFile("feature/7-hidden", "7");
+		string head = await CommitAttribute("feature/7-hidden", worktree, "work.txt filter=planted");
 		Pull("feature/7-hidden", new BranchPull(20, Open: false, Merged: true, head));
 		await GitIn(
 			worktree, "config", "filter.planted.clean", planted.Program("planted", "cat > /dev/null\nprintf 'work\\n'"));
-		await WorktreeGitTests.Planted.AttributeAsync(_git, worktree, "work.txt filter=planted");
 		bool before = changed == "before the status";
 		if (before)
 		{
@@ -569,7 +569,8 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		using TempDirectory outside = new();
 		WorktreeGitTests.Planted planted = new(outside.Path);
 		string worktree = Path.Combine(_clone, ".worktrees", "8");
-		string head = await BranchWithAFile("feature/8-done", "8");
+		await BranchWithAFile("feature/8-done", "8");
+		string head = await CommitAttribute("feature/8-done", worktree, "work.txt filter=planted");
 		Pull("feature/8-done", new BranchPull(21, Open: false, Merged: true, head));
 		string marker = program switch { "fsmonitor" or "hook" => program, _ => "planted" };
 
@@ -581,7 +582,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 				touched = [];
 				break;
 			case "clean filter":
-				await planted.FilterAsync(_git, worktree, "work.txt");
+				await planted.FilterProgramAsync(_git, worktree, "work.txt");
 				break;
 			case "hook":
 				await planted.HookAsync(_git, worktree);
@@ -589,7 +590,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 				break;
 			default:
 				await Git("config", "extensions.worktreeConfig", "true");
-				await planted.FilterAsync(_git, worktree, "work.txt", worktreeConfig: true);
+				await planted.FilterProgramAsync(_git, worktree, "work.txt", worktreeConfig: true);
 				break;
 		}
 
@@ -612,13 +613,14 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		using TempDirectory outside = new();
 		WorktreeGitTests.Planted planted = new(outside.Path);
 		string worktree = Path.Combine(_clone, ".worktrees", "8");
-		string head = await BranchWithAFile("feature/8-done", "8");
+		await BranchWithAFile("feature/8-done", "8");
+		string head = await CommitAttribute("feature/8-done", worktree, "work.txt filter=");
 		Pull("feature/8-done", new BranchPull(21, Open: false, Merged: true, head));
 
 		// Planted once the trusted repository's branches are listed, before anything in the checkout is looked at.
 		WhenAskedFor("feature/8-done", async () =>
 		{
-			await planted.FilterAsync(_git, worktree, "work.txt", filter: string.Empty, marker: "empty");
+			await planted.FilterProgramAsync(_git, worktree, "work.txt", filter: string.Empty, marker: "empty");
 			await planted.ControlAsync(_git, worktree, ["empty"], ["work.txt"]);
 		});
 		WorktreeGitTests.RecordingGit git = new(_git);
@@ -1862,6 +1864,15 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		await Git("switch", "main");
 		await Git("worktree", "add", Path.Combine(".worktrees", worktree), name);
 		return head;
+	}
+
+	// Commits an attribute on a branch, in its worktree's .gitattributes, and pushes it: a status refuses an attribute
+	// no commit holds, and the branch's new head is the one its pull request merged.
+	private async Task<string> CommitAttribute(string branch, string worktree, string line)
+	{
+		await WorktreeGitTests.Planted.AttributeAsync(_git, worktree, line, committed: true);
+		await Git("push", "origin", branch);
+		return (await GitIn(worktree, "rev-parse", "HEAD")).Trim();
 	}
 
 	private Task<int> Clean(params string[] args)

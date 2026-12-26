@@ -5435,9 +5435,18 @@ public sealed class WorktreeGitTests : IDisposable
 			ICommandRunner git, string folder, string file, string kind = "clean", string filter = "planted",
 			bool worktreeConfig = false, string? marker = null, bool committed = false)
 		{
+			await AttributeAsync(git, folder, $"{file} filter={filter}", committed);
+			await FilterProgramAsync(git, folder, file, kind, filter, worktreeConfig, marker);
+		}
+
+		// Names a filter's program in the folder's config, as a job's commands can, for a file whose attribute a
+		// commit already holds, and touches the file.
+		public async Task FilterProgramAsync(
+			ICommandRunner git, string folder, string file, string kind = "clean", string filter = "planted",
+			bool worktreeConfig = false, string? marker = null)
+		{
 			string[] scope = worktreeConfig ? ["--worktree"] : [];
 			string program = Program(marker ?? filter, kind == "clean" ? "cat" : "exit 1");
-			await AttributeAsync(git, folder, $"{file} filter={filter}", committed);
 			await GitAsync(git, folder, ["config", .. scope, $"filter.{filter}.{kind}", program]);
 			Touch(Path.Combine(folder, file));
 		}
