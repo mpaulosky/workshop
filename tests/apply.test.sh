@@ -1059,7 +1059,8 @@ outside="$work/outside-results"
 moved="$work/moved-results"
 row_tmp="$work/row-tmp"
 row_home="$work/row-home"
-started_from="$work/started-from"
+# A path relative to the folder a run is started from leads elsewhere than one relative to the tree.
+started_from="$work/started/from"
 result_names=(steps.tsv .timed-out flaky.tsv summary.md Fx.Tests.trx Fx.Tests.cobertura.xml rerun/Fx.Tests.log
 	rerun/Fx.Tests.trx coverage/Cobertura.xml coverage/Summary.txt coverage/SummaryGithub.md attachments/shot.txt
 	checks-passed checks-ignored checks-files)
@@ -1144,6 +1145,8 @@ new_row() {
 	project "$rerun_dir/tests/Fx.Tests/Fx.Tests.csproj" "" mtp
 	project "$rerun_dir/tests/Gx.Tests/Gx.Tests.csproj" "" mtp
 	echo 0 >"$work/rerun-code"
+	# A run that fails before its tests notes nothing, which the row's checks then say.
+	: >"$work/folders" && : >"$work/held"
 	runs="$source_dir"
 	row_env=(HOME="$row_home")
 	row_args=(--merge)
@@ -1180,7 +1183,7 @@ interrupted_checks() {
 		sleep 0.1
 	done
 	check "$name (the run reaches its wait)" test -e "$work/waiting"
-	kill -s "$signal" -- "-$pid"
+	kill -s "$signal" -- "-$pid" 2>/dev/null || true
 	wait "$pid" 2>/dev/null || code=$?
 	out="$(cat "$work/row.out")" errors="$(cat "$work/row.err")"
 }
@@ -1404,7 +1407,7 @@ for row in "the person's cache folder" "a cache folder that isn't there yet" "a 
 	noted="$(cut -f2 "$work/folders" | sort -u)"
 	equals "$name" "$(readlink -f "$results_in")" "${noted%/workshop-run.*}"
 	equals "$name (one folder that only its user can open)" 700 "$(cut -f2,3 "$work/folders" | sort -u | cut -f2)"
-	test_tmp="$(grep -E '^(test|rerun)' "$work/folders" | cut -f4 | sort -u)"
+	test_tmp="$(awk -F'\t' '/^(test|rerun)/ { print $4 }' "$work/folders" | sort -u)"
 	equals "$name (the test runs' TMPDIR)" "$row_tmp" "${test_tmp%/workshop-run.*}"
 	check "$name (a folder apart from the test runs')" test "$noted" != "$test_tmp"
 	equals "$name (what the two folders hold as the tests start)" "$(printf '%s\n' "$noted" "$test_tmp" | sort)" \
