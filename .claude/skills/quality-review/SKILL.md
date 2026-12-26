@@ -55,7 +55,10 @@ and once with the changed ones, on the model the job used:
    `review.diff` and the job's files, and needs no checkout.
 3. Spawn one agent per job and version. Tell it to read the saved file as its whole instructions, where its inputs are,
    and which files it may not read: any written after its step, such as later reviews, `approval.json`, `feedback.md`
-   and `rounds/`.
+   and `rounds/`. Give a replayed approver the issue too, as step 7.1 of `/workshop` does: the line
+   `Opened by <login>, permission <value>` before `<issue>`, then the issue's number, title, body and trusted comments
+   between `<issue>` and `</issue>`, leaving out the comments the Workshop posted itself, by that step's rule. Without
+   them it can't tell what the issue asks for, and may escalate where the real run wouldn't.
 4. Compare each pair against the problem: did the change fix it, and did it break something the old rules got right?
 
 Say how many runs back each claim. One run per version shows a direction, not a measurement: when the two versions

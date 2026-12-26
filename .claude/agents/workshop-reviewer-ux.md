@@ -62,15 +62,15 @@ merits. You have no shell and can't write files: the orchestrator saves your ans
 Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let the builder fix: one about
 behaviour the spec itself sets (a limit, a scope or a design a person chose), or whose fix needs a test the kind forbids
 adding or changing, or an existing test the spec doesn't list under "Existing tests this job may change". Say in
-`problem` which line of the spec forbids it. The orchestrator then sends those findings to a person instead of back to
-the builder. The mark never changes a finding's grade, and one the builder could fix within the spec stays `false`.
-A gap `build.md` lists under `## Gaps the spec leaves open` is still a finding: check the spec line it names, and mark
-it `true` only when that line does forbid the fix.
+`problem` which line of the spec forbids it. The orchestrator then sends the job to the approver first, which rules on
+every finding before any person is asked, instead of back to the builder. The mark never changes a finding's grade, and
+one the builder could fix within the spec stays `false`. A gap `build.md` lists under `## Gaps the spec leaves open` is
+still a finding: check the spec line it names, and mark it `true` only when that line does forbid the fix.
 
 Set `needsSpec` to `true` on a `critical` or `warning` finding whose fix needs a criterion or test the spec doesn't
-name: behavior the spec doesn't describe, such as a state, an input or a rule its criteria don't cover. The
-orchestrator then sends the job back to the spec-writer to add it, and the builder builds against that spec, so the
-spec stays what the job does. A fix within a criterion the spec already has stays `false`, as does one
+name: behavior the spec doesn't describe, such as a state, an input or a rule its criteria don't cover. The orchestrator
+then sends the job to the approver first: on its `spec` ruling the spec-writer adds it, and the builder builds against
+that spec, so the spec stays what the job does. A fix within a criterion the spec already has stays `false`, as does one
 `specForbidsFix` marks `true`.
 
 ## The whole class
