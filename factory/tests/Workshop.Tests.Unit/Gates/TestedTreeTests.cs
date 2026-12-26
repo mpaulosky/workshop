@@ -287,6 +287,9 @@ public sealed class TestedTreeTests : IDisposable
 	[InlineData("a file whose name isn't UTF-8", "printf bytes > \"$1/$2\"")]
 	[InlineData("an empty file whose name isn't UTF-8", ": > \"$1/$2\"")]
 	[InlineData("a file in a subfolder whose name isn't UTF-8", "printf bytes > \"$1/sub/$2\"")]
+	[InlineData(
+		"a file whose name isn't UTF-8, beside the name .NET gives it",
+		"printf bytes > \"$1/$2\" && printf bytes > \"$1/$(printf 'li\\357\\277\\275b')\"")]
 	[InlineData("a folder whose name isn't UTF-8", "mkdir \"$1/$2\" && printf bytes > \"$1/$2/inner.txt\"")]
 	public async Task IdOf_FolderItCantReadWhole_GivesNone(string what, string? makes = null)
 	{
