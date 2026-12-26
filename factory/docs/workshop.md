@@ -1042,9 +1042,9 @@ hidden character in any of the texts, since the Copy button would copy what the 
 record as `factory/jobs/<n>/question.json`. It also limits the size, so one question can't fill the board: a `question`
 takes at most 2000 characters, a `why` and each `say` 1000, and each `label` 200 (`Question.TooLong`), and a question
 has at most 10 options (`Question.TooManyOptions`). A question asked again in the same words leaves the file untouched,
-so it keeps its age; changed words make it a new question. Every move of the job deletes the file, and so does a `job.cs
-resume` that lifts its stop, and a `job.cs merge` or a `job.cs sync` that ends the job, so no question outlives its
-wait: a refused move, a refused resume, a refused merge and a sync that leaves the job waiting keep it.
+so it keeps its age; changed words make it a new question. Every move of the job deletes the file, and so does a
+`job.cs resume` that lifts its stop, and a `job.cs merge` or a `job.cs sync` that ends the job, so no question outlives
+its wait: a refused move, a refused resume, a refused merge and a sync that leaves the job waiting keep it.
 
 A damaged `question.json`, a folder in its place or a file that can't be opened, never stops a job. A read of it is
 `JobFile.Unreadable`, so the board shows the job without a question. `job.cs ask` refuses to write over it with
