@@ -1043,10 +1043,18 @@ The terminal scrolls, so a question about a job is also saved for the board: aft
 Write tool and never put in a shell command. `job.cs ask` checks it (it has text, at least one option, a `say` for each
 option, which is the exact words that choose it, and a `suggested` that names one of them), refuses a line break or a
 hidden character in any of the texts, since the Copy button would copy what the person can't see, and saves the typed
-record as `factory/jobs/<n>/question.json`. A question asked again in the same words leaves the file untouched, so it
-keeps its age; changed words make it a new question. Every move of the job deletes the file, and so does a
-`job.cs resume` that lifts its stop, and a `job.cs merge` or a `job.cs sync` that ends the job, so no question
-outlives its wait: a refused move, a refused resume, a refused merge and a sync that leaves the job waiting keep it.
+record as `factory/jobs/<n>/question.json`. It also limits the size, so one question can't fill the board: a `question`
+takes at most 2000 characters, a `why` and each `say` 1000, and each `label` 200 (`Question.TooLong`), and a question
+has at most 10 options (`Question.TooManyOptions`). A question asked again in the same words leaves the file untouched,
+so it keeps its age; changed words make it a new question. Every move of the job deletes the file, and so does a
+`job.cs resume` that lifts its stop, and a `job.cs merge` or a `job.cs sync` that ends the job, so no question outlives
+its wait: a refused move, a refused resume, a refused merge and a sync that leaves the job waiting keep it.
+
+A damaged `question.json`, a folder in its place or a file that can't be opened, never stops a job. A read of it is
+`JobFile.Unreadable`, so the board shows the job without a question. `job.cs ask` refuses to write over it with
+`JobFile.Unwritable` and leaves it as it was, though it replaces a file that opens but isn't a valid question. A move, a
+resume, a merge or a sync that can't delete it finishes all the same and warns in one line that names the file, which
+the person then removes by hand.
 
 The dashboard shows those questions in a **Needs you** panel above the board, the one that has waited longest first:
 the job, the question, and each option with its `say` text and a Copy button for it, the suggested one marked with its

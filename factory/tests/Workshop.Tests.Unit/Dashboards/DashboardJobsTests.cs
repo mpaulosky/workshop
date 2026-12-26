@@ -15,6 +15,7 @@ using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
 using Workshop.Routing;
+using Workshop.Tests.Unit.Jobs;
 
 namespace Workshop.Tests.Unit.Dashboards;
 
@@ -643,6 +644,31 @@ public sealed class DashboardJobsTests : IDisposable
 		loaded.Job.Stage.Should().Be(stage);
 		loaded.Question.Should().BeNull();
 		loaded.AskedAt.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData(UnopenableFile.Folder)]
+	[InlineData(UnopenableFile.NoPermission)]
+	[InlineData(UnopenableFile.Held)]
+	public void Load_QuestionFileThatCantBeOpened_ShowsTheJobWithoutAQuestion(string fault)
+	{
+		// Arrange
+		Folders.For(42).WriteJob(Moved(Job.Start(42, "Add User search"), JobStage.Spec, JobStage.Escalated));
+		Write("build.md", "# Build", 5);
+		Write("spec.md", "# Spec", 5);
+		Ask(42, "Merge #42 now?", s_start.AddHours(3));
+		Folders.For(43).WriteJob(Moved(Job.Start(43, "Sign out"), JobStage.Spec, JobStage.Escalated));
+		Ask(43, "Merge #43 now?", s_start.AddHours(3));
+		using UnopenableFile unopenable = new(Path.Combine(Folder, "question.json"), fault);
+
+		// Act
+		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
+
+		// Assert
+		(int Issue, string? Question, DateTimeOffset? AskedAt)[] loaded =
+			[(42, null, null), (43, "Merge #43 now?", s_start.AddHours(3))];
+		jobs.Select(job => (job.Job.Issue, job.Question?.Question, job.AskedAt)).Should().Equal(loaded);
+		jobs[0].Files.Should().Equal(new JobFile("build.md", "# Build"), new JobFile("spec.md", "# Spec"));
 	}
 
 	private static JobRoute Route(params Reviewer[] reviewers)

@@ -3416,6 +3416,89 @@ public sealed class PipelineTests : IDisposable
 		return MovedMeanwhile(how == "stopped and dropped" ? "dropped" : "moved to Build");
 	}
 
+	[Theory]
+	[InlineData(JobStage.Build, false)]
+	[InlineData(JobStage.Rejected, false)]
+	[InlineData(JobStage.Build, true)]
+	public async Task MoveAsync_QuestionThatCantBeDeleted_FinishesTheMoveAndWarnsOnce(JobStage to, bool commentRefused)
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		string kept = QuestionAsAFolder(42);
+		if (commentRefused)
+		{
+			_issues.CommentAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		}
+
+		// Act
+		Outcome<Job> moved = await _pipeline.MoveAsync(42, to, "why", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(to);
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(to);
+		await _issues.Received(1).CommentAsync(
+			42, Arg.Is<string>(comment => comment.StartsWith($"Workshop: Escalated → {to}, ")), Arg.Any<CancellationToken>());
+		await _issues.Received(to == JobStage.Rejected ? 1 : 0)
+			.CloseAsync(42, "not_planned", Arg.Any<CancellationToken>());
+		string[] warnings = _pipeline.CommentWarning!.Split(Environment.NewLine);
+		warnings.Should().HaveCount(commentRefused ? 2 : 1);
+		warnings[0].Should().StartWith($"Job 42 is at {to}, but its question.json wasn't deleted: ")
+			.And.Contain(QuestionPath(42));
+		warnings.Skip(1).Should().OnlyContain(
+			line => line == $"Job 42 is at {to}, but its issue wasn't commented: GitHub.Failed: HTTP 502");
+		(await File.ReadAllTextAsync(kept, TestContext.Current.CancellationToken)).Should().Be("kept");
+	}
+
+	[Fact]
+	public async Task ResumeAsync_QuestionThatCantBeDeleted_ResumesAndWarnsOnce()
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", JobStage.Build, 1, []).Stop(FixedTime.Noon, "hold on").Value!);
+		string kept = QuestionAsAFolder(42);
+
+		// Act
+		Outcome<Job> resumed = await _pipeline.ResumeAsync(42, "go on", TestContext.Current.CancellationToken);
+
+		// Assert
+		resumed.Value!.IsStopped.Should().BeFalse();
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, IsStopped = false });
+		_pipeline.CommentWarning!.Split(Environment.NewLine).Should().ContainSingle()
+			.Which.Should().StartWith("Job 42 is at Build, but its question.json wasn't deleted: ")
+			.And.Contain(QuestionPath(42));
+		(await File.ReadAllTextAsync(kept, TestContext.Current.CancellationToken)).Should().Be("kept");
+	}
+
+	[Fact]
+	public async Task CommentWarning_AfterAWarnedMoveThenAResume_IsCleared()
+	{
+		// Arrange
+		Save(new Job(42, "Add User search", JobStage.Spec, 0, []));
+		_issues.CommentAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		await _pipeline.MoveAsync(42, JobStage.Build, "why", TestContext.Current.CancellationToken);
+		string? afterTheMove = _pipeline.CommentWarning;
+		Save(_jobs.For(42).ReadJob().Value!.Stop(FixedTime.Noon, "hold on").Value!);
+
+		// Act
+		Outcome<Job> resumed = await _pipeline.ResumeAsync(42, "go on", TestContext.Current.CancellationToken);
+
+		// Assert
+		afterTheMove.Should().Be("Job 42 is at Build, but its issue wasn't commented: GitHub.Failed: HTTP 502");
+		resumed.ErrorCode.Should().BeNull();
+		_pipeline.CommentWarning.Should().BeNull();
+	}
+
+	// Puts a folder with a file in it where the job's question.json goes, which no delete of a file removes, and gives
+	// that file's path.
+	private string QuestionAsAFolder(int issue)
+	{
+		Directory.CreateDirectory(QuestionPath(issue));
+		string kept = Path.Combine(QuestionPath(issue), "kept.txt");
+		File.WriteAllText(kept, "kept");
+		return kept;
+	}
+
 	private string QuestionPath(int issue)
 	{
 		return Path.Combine(_jobs.For(issue).Path, "question.json");

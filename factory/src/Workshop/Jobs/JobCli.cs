@@ -154,7 +154,7 @@ public sealed class JobCli(
 					await pipeline.StopAsync(number, note, cancellationToken).ConfigureAwait(false),
 					job => string.Create(CultureInfo.InvariantCulture, $"STOPPED {job.Issue} at {job.Stage}")),
 			["resume", string issue, "--note", string note] when TryParseIssue(issue, out int number) =>
-				Print(
+				PrintJob(
 					await pipeline.ResumeAsync(number, note, cancellationToken).ConfigureAwait(false),
 					job => string.Create(CultureInfo.InvariantCulture, $"RESUMED {job.Issue} at {job.Stage}")),
 			["show", string issue] when TryParseIssue(issue, out int number) =>
@@ -381,7 +381,8 @@ public sealed class JobCli(
 	}
 
 	// A start, move, merge or sync whose comment GitHub refused still stands, and so does a rejection whose issue or pull
-	// request GitHub wouldn't close or whose links it wouldn't move, so it's a warning and the exit code doesn't change.
+	// request GitHub wouldn't close or whose links it wouldn't move, and any move, resume, merge or sync that couldn't
+	// delete the job's question, so it's a warning and the exit code doesn't change.
 	private void PrintCommentWarning()
 	{
 		if (pipeline.CommentWarning is string warning)
