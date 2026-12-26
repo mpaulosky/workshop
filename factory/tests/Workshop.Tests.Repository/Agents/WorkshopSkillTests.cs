@@ -8427,11 +8427,30 @@ public sealed class WorkshopSkillTests
 		+ "brought up to, when the checks finish or after 30 minutes; it never fetches.")]
 	public void Docs_ReusedCountAndMergeWait_SayWhatHappens(string file, string sentence)
 	{
+		// Arrange
 		// Act
 		string text = ReadCollapsed(file);
 
 		// Assert
 		text.Should().Contain(sentence);
+	}
+
+	[Theory]
+	[InlineData("factory/CLAUDE.md")]
+	[InlineData("factory/docs/workshop.md")]
+	public void Docs_PassedMergeRunsThatRecordNothing_NameAllFourCases(string file)
+	{
+		// Arrange
+		// Act
+		string text = ReadCollapsed(file);
+
+		// Assert
+		text.Should().Contain(
+			"A passed `--merge` run records nothing, and leaves the earlier record, in four cases: its tree has a slow test "
+			+ "project; it reused an earlier run's checks; its commit's `factory/checks.sh`, or the main checkout's copy that "
+			+ "ran, isn't the one GitHub's `main` holds; or the worktree, read again right before the record, isn't clean at "
+			+ "the judged commit. What the Gate can't tell counts as such a case.");
+		text.Should().NotContain("but for two");
 	}
 
 	private const string ReusedCount =

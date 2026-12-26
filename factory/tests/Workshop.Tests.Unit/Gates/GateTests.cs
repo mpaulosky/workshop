@@ -4098,13 +4098,13 @@ public sealed class GateTests : IDisposable
 		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
 	}
 
-	// A gate.json naming the head, GitHub's main and intake.json as a pass with no protected change would.
-	private void Forge()
+	// A gate.json naming the head, GitHub's main and intake.json as a pass with no protected change would, with this log.
+	private void Forge(string? log = null)
 	{
 		Folder.WriteGate(
 			new GateReport(
 				Issue, Head, true, FixedTime.Noon, [], [], [], Main: Head, Merge: true, Intake: Folder.IntakeFingerprint()),
-			PassingChecks(6, 4),
+			log ?? PassingChecks(6, 4),
 			null);
 	}
 
@@ -5459,6 +5459,16 @@ public sealed class GateTests : IDisposable
 	private const string Tree = "0123456789abcdef0123456789abcdef01234567";
 	private const string EarlierRecord = "fedcba9876543210fedcba9876543210fedcba98 3\n";
 
+	// GitHub's factory/checks.sh and another one, each with the id git hash-object gives it.
+	private const string ChecksPath = "factory/checks.sh";
+	private const string GitHubsChecks = "#!/usr/bin/env bash\necho the checks\n";
+	private const string GitHubsChecksId = "6b4ba9e28dc6460d1b642d92639133da0ae78b34";
+	private const string OtherChecks = "#!/usr/bin/env bash\necho other checks\n";
+	private const string OtherChecksId = "db151a8bd7857434d0c080995905d0d349850eb1";
+
+	// How long a run may take before it counts as waiting on a named pipe for ever.
+	private static readonly TimeSpan PipeWait = TimeSpan.FromSeconds(30);
+
 	// What checks.sh --list prints before the test projects.
 	private const string ListHead = "solution\tApp.slnx\nrestore\tlocked\nslowTestTimeout\t1800\n";
 
@@ -5468,6 +5478,8 @@ public sealed class GateTests : IDisposable
 		+ "fast\t-\ttests/UI.Tests.Unit/UI.Tests.Unit.csproj\n";
 
 	private string RecordPath => Path.Combine(_tested.Path, "workshop-tested-tree");
+
+	private string RunningChecks => Path.Combine(_root.Path, "factory", "checks.sh");
 
 	[Fact]
 	public async Task BaselineAsync_RecordOfGitHubsTree_SavesItsCountAtMainsCommitWithoutTheChecks()
@@ -5499,6 +5511,7 @@ public sealed class GateTests : IDisposable
 	[InlineData("no record", null)]
 	[InlineData("a malformed record", Tree)]
 	[InlineData("a folder in its place", Tree)]
+	[InlineData("a named pipe in its place", Tree)]
 	[InlineData("a tree that differs in its last digit", Tree)]
 	public async Task BaselineAsync_NoRecordOfGitHubsTree_CountsWithTheChecks(string recorded, string? tree)
 	{
@@ -5513,14 +5526,17 @@ public sealed class GateTests : IDisposable
 			case "a folder in its place":
 				Directory.CreateDirectory(RecordPath);
 				break;
+			case "a named pipe in its place":
+				await PipeAsync(RecordPath);
+				break;
 			case "a tree that differs in its last digit":
 				await RecordAsync($"{Tree[..^1]}8 57\n");
 				break;
 		}
 
 		// Act
-		Outcome<TestBaseline> outcome =
-			await GateRecording(_tested.Path).BaselineAsync(TestContext.Current.CancellationToken);
+		Outcome<TestBaseline> outcome = await WithinPipeWaitAsync(
+			() => GateRecording(_tested.Path).BaselineAsync(TestContext.Current.CancellationToken));
 
 		// Assert
 		outcome.Value.Should().Be(new TestBaseline(Head, 10, Reused: false), outcome.Message);
@@ -5567,7 +5583,7 @@ public sealed class GateTests : IDisposable
 			("factory/jobs/workshop-tested-tree", $"{Tree} 62\n"),
 			($"factory/jobs/{Issue}/workshop-tested-tree", $"{Tree} 63\n"));
 		GitHubsMain(Head, Tree);
-		PassedMergeReport(PassingChecks(60, 4));
+		Forge(PassingChecks(60, 4));
 
 		// Act
 		Outcome<TestBaseline> outcome =
@@ -5580,19 +5596,18 @@ public sealed class GateTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData(FastProjects, "no push asked for")]
-	[InlineData("", "no push asked for")]
-	[InlineData(FastProjects, "pushed")]
-	[InlineData(FastProjects, "held for a person")]
-	public async Task GateJobAsync_MergePassWithNoSlowProject_RecordsItsTreeAndCount(string projects, string push)
+	[InlineData(FastProjects, "no push asked for", "\n")]
+	[InlineData("", "no push asked for", "\n")]
+	[InlineData(FastProjects, "pushed", "\n")]
+	[InlineData(FastProjects, "held for a person", "\n")]
+	[InlineData(FastProjects, "pushed", "\r\n")]
+	public async Task GateJobAsync_MergePassWithNoSlowProject_RecordsItsTreeAndCount(
+		string projects, string push, string lineEnding)
 	{
 		// Arrange
 		await RecordableRunAsync(ListHead + projects);
-		if (push == "held for a person")
-		{
-			await ProtectedFilesAsync(CiPath);
-			Diff($"M\0{CiPath}\0M\0src/UI/Program.cs\0");
-		}
+		await PushedOrHeldAsync(push);
+		await WriteAsync(RunningChecks, GitHubsChecks.Replace("\n", lineEnding, StringComparison.Ordinal));
 
 		// Act
 		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: push != "no push asked for");
@@ -5653,7 +5668,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		await RecordableRunAsync(ListHead + FastProjects);
-		PassedMergeReport(PassingChecks(40, 2));
+		Forge(PassingChecks(40, 2));
 
 		// Act
 		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: false);
@@ -5709,26 +5724,199 @@ public sealed class GateTests : IDisposable
 		}
 	}
 
+	// A baseline of the judged tree would run that tree's own factory/checks.sh: the count is that baseline's only when
+	// the script that ran is the same one, by GitHub's word.
+	[Theory]
+	[InlineData("the judged commit's differs", "pushed")]
+	[InlineData("the running copy differs", "pushed")]
+	[InlineData("both are the same, and not GitHub's", "pushed")]
+	[InlineData("GitHub names none", "pushed")]
+	[InlineData("GitHub names only one at the root", "pushed")]
+	[InlineData("a rev-parse that fails after it printed GitHub's id", "pushed")]
+	[InlineData("a rev-parse that answers the id without its last digit", "pushed")]
+	[InlineData("no running copy", "pushed")]
+	[InlineData("a folder in the running copy's place", "pushed")]
+	[InlineData("a link to a file with the right bytes", "pushed")]
+	[InlineData("a named pipe in the running copy's place", "pushed")]
+	[InlineData("a running copy made GitHub's while the checks ran", "pushed")]
+	[InlineData("a running copy changed while the list was read", "pushed")]
+	[InlineData("the judged commit's differs", "no push asked for")]
+	[InlineData("the running copy differs", "no push asked for")]
+	[InlineData("the judged commit's differs", "held for a person")]
+	[InlineData("the running copy differs", "held for a person")]
+	public async Task GateJobAsync_ChecksThatRanArentMainsAndTheJobs_RecordsNothing(string what, string push)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		await PushedOrHeldAsync(push);
+		IOriginCheck origin = await ChecksDifferAsync(what);
+
+		// Act
+		Outcome<GateRun> outcome = await WithinPipeWaitAsync(
+			() => MergeGateAsync(_tested.Path, push: push != "no push asked for", origin));
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Passed = true,
+			Pushed = push == "pushed",
+			Held = push == "held for a person",
+			ErrorCode = (string?)null,
+		});
+		(await ReadRecordAsync()).Should().Be(EarlierRecord);
+	}
+
+	// A process a job's commands left running can change the worktree up to the last read the record needs.
+	[Theory]
+	[InlineData("another head", "pushed", "Gate.HeadMoved")]
+	[InlineData("another head", "no push asked for", null)]
+	[InlineData("another head", "held for a person", null)]
+	[InlineData("a head that differs in its last digit", "no push asked for", null)]
+	[InlineData("changed files", "pushed", null)]
+	[InlineData("changed files", "no push asked for", null)]
+	[InlineData("changed files", "held for a person", null)]
+	[InlineData("a failed read", "pushed", null)]
+	[InlineData("a failed read", "no push asked for", null)]
+	[InlineData("a failed read", "held for a person", null)]
+	public async Task GateJobAsync_WorktreeNoLongerCleanAtTheJudgedCommit_RecordsNothing(
+		string now, string push, string? errorCode)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		await PushedOrHeldAsync(push);
+		bool listed = false;
+		bool treeRead = false;
+		bool scriptRead = false;
+		ChecksAnswer(
+			["--list", "--in", Worktree], new CommandResult(0, ListHead + FastProjects, string.Empty), () => listed = true);
+		TreeRead(new CommandResult(0, Tree + "\n", string.Empty), () => treeRead = true);
+		ScriptRead(new CommandResult(0, GitHubsChecksId + "\n", string.Empty), () => scriptRead = true);
+		Outcome<BranchChanges> changed = now switch
+		{
+			"another head" => Outcome<BranchChanges>.Ok(_changes with { Head = Verified }),
+			"a head that differs in its last digit" => Outcome<BranchChanges>.Ok(_changes with { Head = Head[..^1] + "f" }),
+			"changed files" => Outcome<BranchChanges>.Ok(_changes with { Clean = false }),
+			_ => Outcome<BranchChanges>.Fail("Git.Failed", "fatal: index file corrupt"),
+		};
+		BranchChanges judged = _changes;
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(_ => listed && treeRead && scriptRead ? changed : Outcome<BranchChanges>.Ok(judged));
+		WorktreeHead(changed.Value?.Head ?? Head);
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: push != "no push asked for");
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Passed = true,
+			Pushed = push == "pushed" && errorCode is null,
+			Held = push == "held for a person",
+			ErrorCode = errorCode,
+		});
+		treeRead.Should().BeTrue("the changed answer comes only after it");
+		scriptRead.Should().BeTrue("the changed answer comes only after it");
+		(await ReadRecordAsync()).Should().Be(EarlierRecord);
+	}
+
+	// Makes the one difference that row is about, and gives the origin check to run with.
+	private async Task<IOriginCheck> ChecksDifferAsync(string what)
+	{
+		switch (what)
+		{
+			case "the judged commit's differs":
+				// Any other read of the path, as at HEAD or with plain git, answers GitHub's.
+				OtherReadsOf(ChecksPath, new CommandResult(0, GitHubsChecksId + "\n", string.Empty));
+				ScriptRead(new CommandResult(0, OtherChecksId + "\n", string.Empty));
+				break;
+			case "the running copy differs":
+				await WriteAsync(RunningChecks, OtherChecks);
+				await WriteAsync(Path.Combine(Worktree, "factory", "checks.sh"), GitHubsChecks);
+				break;
+			case "both are the same, and not GitHub's":
+				await WriteAsync(RunningChecks, OtherChecks);
+				ScriptRead(new CommandResult(0, OtherChecksId + "\n", string.Empty));
+				IOriginCheck origin = Substitute.For<IOriginCheck>();
+				origin.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(
+					GitHubNames((ChecksPath, GitHubsChecksId)), GitHubNames((ChecksPath, OtherChecksId)));
+				return origin;
+			case "GitHub names none":
+				_origin.Answer = GitHubNames();
+				break;
+			case "GitHub names only one at the root":
+				_origin.Answer = GitHubNames(("checks.sh", GitHubsChecksId));
+				break;
+			case "a rev-parse that fails after it printed GitHub's id":
+				ScriptRead(new CommandResult(128, GitHubsChecksId + "\n", "fatal: bad object"));
+				break;
+			case "a rev-parse that answers the id without its last digit":
+				ScriptRead(new CommandResult(0, GitHubsChecksId[..^1] + "\n", string.Empty));
+				break;
+			case "a running copy made GitHub's while the checks ran":
+				await WriteAsync(RunningChecks, OtherChecks);
+				ChecksAnswer(
+					["--merge", "--in", Worktree], new CommandResult(0, PassingChecks(7, 5), string.Empty),
+					() => File.WriteAllText(RunningChecks, GitHubsChecks));
+				break;
+			case "a running copy changed while the list was read":
+				ChecksAnswer(
+					["--list", "--in", Worktree], new CommandResult(0, ListHead + FastProjects, string.Empty),
+					() => File.WriteAllText(RunningChecks, OtherChecks));
+				break;
+			default:
+				await ReplaceRunningChecksAsync(what);
+				break;
+		}
+
+		return _origin;
+	}
+
+	// Takes the running copy away, or puts something in its place that isn't a plain file.
+	private async Task ReplaceRunningChecksAsync(string what)
+	{
+		File.Delete(RunningChecks);
+		switch (what)
+		{
+			case "no running copy":
+				break;
+			case "a folder in the running copy's place":
+				Directory.CreateDirectory(RunningChecks);
+				break;
+			case "a link to a file with the right bytes":
+				Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows makes a link only for some users.");
+				string target = Path.Combine(_scratch.Path, "checks.sh");
+				await WriteAsync(target, GitHubsChecks);
+				File.CreateSymbolicLink(RunningChecks, target);
+				break;
+			case "a named pipe in the running copy's place":
+				await PipeAsync(RunningChecks);
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(what), what, "No such row.");
+		}
+	}
+
 	// The tests' Gate, keeping its record of the tested tree in this folder.
-	private Gate GateRecording(string testedTreeFolder)
+	private Gate GateRecording(string testedTreeFolder, IOriginCheck? origin = null)
 	{
 		return new Gate(
 			_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
-			new FixedTime(FixedTime.Noon), _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts,
-			scratchFolder: _scratch.Path, branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
+			new FixedTime(FixedTime.Noon), origin ?? _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch,
+			scripts: _scripts, scratchFolder: _scratch.Path, branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
 			testedTreeFolder: testedTreeFolder);
 	}
 
 	// gate.cs <issue> --merge, with --push --head <head> when it pushes.
-	private Task<Outcome<GateRun>> MergeGateAsync(string testedTreeFolder, bool push)
+	private Task<Outcome<GateRun>> MergeGateAsync(string testedTreeFolder, bool push, IOriginCheck? origin = null)
 	{
-		return GateRecording(testedTreeFolder).GateJobAsync(
+		return GateRecording(testedTreeFolder, origin).GateJobAsync(
 			Issue, merge: true, push, TestContext.Current.CancellationToken, push ? Head : null);
 	}
 
 	// Everything a passing --merge run needs to record, over an earlier record: 12 tests where the baseline has 10,
-	// this list of the worktree's tiers, and the judged commit's tree. Any other call of the checks, and any other
-	// read of a tree, fails.
+	// this list of the worktree's tiers, the judged commit's tree, and one factory/checks.sh in GitHub's main, the
+	// judged commit and the main checkout. Any other call of the checks, and any other read of a tree or of that path,
+	// fails.
 	private async Task RecordableRunAsync(string list)
 	{
 		await RecordAsync(EarlierRecord);
@@ -5737,53 +5925,112 @@ public sealed class GateTests : IDisposable
 		ChecksAnswer(["--merge", "--in", Worktree], new CommandResult(0, PassingChecks(7, 5), string.Empty));
 		ChecksAnswer(["--list", "--in", Worktree], new CommandResult(0, list, string.Empty));
 		CommandResult refused = new(128, string.Empty, "fatal: not the read this test answers");
-		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => ReadsATree(args)), Arg.Any<CancellationToken>())
-			.Returns(refused);
-		_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args => ReadsATree(args)),
-				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
-			.Returns(refused);
+		OtherReadsOf("^{tree}", refused);
+		OtherReadsOf(ChecksPath, refused);
+		_origin.Answer = GitHubNames((ChecksPath, GitHubsChecksId));
+		ScriptRead(new CommandResult(0, GitHubsChecksId + "\n", string.Empty));
+		await WriteAsync(RunningChecks, GitHubsChecks);
 		TreeRead(new CommandResult(0, Tree + "\n", string.Empty));
 		WorktreeHead(Head);
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
 	}
 
-	private static bool ReadsATree(IReadOnlyList<string> args)
+	// A run that pushes answers as set up; a held one changes a protected file its intake names.
+	private async Task PushedOrHeldAsync(string push)
 	{
-		return args[^1].EndsWith("^{tree}", StringComparison.Ordinal);
+		if (push == "held for a person")
+		{
+			await ProtectedFilesAsync(CiPath);
+			Diff($"M\0{CiPath}\0M\0src/UI/Program.cs\0");
+		}
+	}
+
+	// What git answers every read of an object whose name ends in this, until a test answers one of them by itself.
+	private void OtherReadsOf(string ending, CommandResult result)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => ReadsOneOf(args, ending)),
+				Arg.Any<CancellationToken>())
+			.Returns(result);
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => ReadsOneOf(args, ending)),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(result);
+	}
+
+	private static bool ReadsOneOf(IReadOnlyList<string> args, string ending)
+	{
+		return args[^1].EndsWith(ending, StringComparison.Ordinal);
 	}
 
 	// What git answers the read of the judged commit's tree by its id, with a worktree read's options and variables.
-	private void TreeRead(CommandResult result)
+	private void TreeRead(CommandResult result, Action? then = null)
+	{
+		JudgedCommitRead("^{tree}", result, then);
+	}
+
+	// What git answers the read of the judged commit's factory/checks.sh, asked the same way.
+	private void ScriptRead(CommandResult result, Action? then = null)
+	{
+		JudgedCommitRead(":" + ChecksPath, result, then);
+	}
+
+	private void JudgedCommitRead(string what, CommandResult result, Action? then)
 	{
 		_git.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args =>
-					args.SequenceEqual(Protected(Worktree, "rev-parse", "--verify", Head + "^{tree}"))),
+					args.SequenceEqual(Protected(Worktree, "rev-parse", "--verify", Head + what))),
 				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 				Arg.Any<CancellationToken>())
-			.Returns(result);
+			.Returns(_ =>
+			{
+				then?.Invoke();
+				return result;
+			});
 	}
 
-	private void ChecksAnswer(string[] call, CommandResult result)
+	private void ChecksAnswer(string[] call, CommandResult result, Action? then = null)
 	{
 		_checks.RunAsync(
 				Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(call)), Arg.Any<CancellationToken>())
-			.Returns(result);
+			.Returns(_ =>
+			{
+				then?.Invoke();
+				return result;
+			});
+	}
+
+	// GitHub's main at the head, with these files' blob ids.
+	private static Outcome<OriginMain> GitHubNames(params (string Path, string Id)[] blobs)
+	{
+		return Outcome<OriginMain>.Ok(new OriginMain(Head, blobs.ToDictionary(blob => blob.Path, blob => blob.Id)));
+	}
+
+	// Runs it on a thread of its own, so a read that waits on a named pipe for ever fails the test and doesn't hang it.
+	private static Task<T> WithinPipeWaitAsync<T>(Func<Task<T>> run)
+	{
+		return Task.Run(run, TestContext.Current.CancellationToken)
+			.WaitAsync(PipeWait, TestContext.Current.CancellationToken);
+	}
+
+	// A named pipe nobody writes to, so a reader that opens it waits for ever.
+	private static async Task PipeAsync(string path)
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
+		CommandResult made = await new ProcessCommandRunner("mkfifo").RunAsync(
+			[path], TestContext.Current.CancellationToken);
+		made.ExitCode.Should().Be(0, made.Error);
+	}
+
+	private static Task WriteAsync(string file, string content)
+	{
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		return File.WriteAllTextAsync(file, content, TestContext.Current.CancellationToken);
 	}
 
 	private void GitHubsMain(string commit, string? tree)
 	{
 		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(commit, new Dictionary<string, string>(), tree));
-	}
-
-	// The report and log of a --merge run that passed at the head, as an agent could write them.
-	private void PassedMergeReport(string log)
-	{
-		Folder.WriteGate(
-			new GateReport(
-				Issue, Head, true, FixedTime.Noon, [], [], [], Main: Head, Merge: true, Intake: Folder.IntakeFingerprint()),
-			log,
-			null);
 	}
 
 	private Task RecordAsync(string content)
