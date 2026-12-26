@@ -1190,7 +1190,8 @@ public sealed class PipelineMergeTests : IDisposable
 		// Arrange
 		AtApprove();
 		Green();
-		_jobs.For(42).WriteQuestion(new JobQuestion("Merge it now?", [new QuestionOption("Go ahead", "go ahead")], 0, null));
+		_jobs.For(42).WriteQuestion(
+			new JobQuestion("Merge it now?", [new QuestionOption("Go ahead", "go ahead")], 0, null));
 		string question = Path.Combine(_jobs.For(42).Path, "question.json");
 		byte[] asked = await File.ReadAllBytesAsync(question, TestContext.Current.CancellationToken);
 		_pulls.SquashMergeAsync(7, Head, Arg.Any<CancellationToken>())
