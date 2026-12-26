@@ -5606,7 +5606,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		await RecordableRunAsync(ListHead + projects);
-		await PushedOrHeldAsync(push);
+		await HeldWhenAskedAsync(push);
 		await WriteAsync(RunningChecks, GitHubsChecks.Replace("\n", lineEnding, StringComparison.Ordinal));
 
 		// Act
@@ -5748,7 +5748,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		await RecordableRunAsync(ListHead + FastProjects);
-		await PushedOrHeldAsync(push);
+		await HeldWhenAskedAsync(push);
 		IOriginCheck origin = await ChecksDifferAsync(what);
 
 		// Act
@@ -5783,7 +5783,7 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		await RecordableRunAsync(ListHead + FastProjects);
-		await PushedOrHeldAsync(push);
+		await HeldWhenAskedAsync(push);
 		bool listed = false;
 		bool treeRead = false;
 		bool scriptRead = false;
@@ -5902,7 +5902,8 @@ public sealed class GateTests : IDisposable
 		return new Gate(
 			_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
 			new FixedTime(FixedTime.Noon), origin ?? _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch,
-			scripts: _scripts, scratchFolder: _scratch.Path, branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
+			scripts: _scripts, scratchFolder: _scratch.Path,
+			branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
 			testedTreeFolder: testedTreeFolder);
 	}
 
@@ -5935,8 +5936,8 @@ public sealed class GateTests : IDisposable
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
 	}
 
-	// A run that pushes answers as set up; a held one changes a protected file its intake names.
-	private async Task PushedOrHeldAsync(string push)
+	// A held run changes a protected file its intake names; any other needs nothing more than what's set up.
+	private async Task HeldWhenAskedAsync(string push)
 	{
 		if (push == "held for a person")
 		{

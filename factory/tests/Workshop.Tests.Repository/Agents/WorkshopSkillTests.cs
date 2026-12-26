@@ -8446,10 +8446,10 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		text.Should().Contain(
-			"A passed `--merge` run records nothing, and leaves the earlier record, in four cases: its tree has a slow test "
-			+ "project; it reused an earlier run's checks; its commit's `factory/checks.sh`, or the main checkout's copy that "
-			+ "ran, isn't the one GitHub's `main` holds; or the worktree, read again right before the record, isn't clean at "
-			+ "the judged commit. What the Gate can't tell counts as such a case.");
+			"A passed `--merge` run records nothing, and leaves the earlier record, in four cases: its tree has a slow "
+			+ "test project; it reused an earlier run's checks; its commit's `factory/checks.sh`, or the main checkout's "
+			+ "copy that ran, isn't the one GitHub's `main` holds; or the worktree, read again right before the record, "
+			+ "isn't clean at the judged commit. What the Gate can't tell counts as such a case.");
 		text.Should().NotContain("but for two");
 	}
 
