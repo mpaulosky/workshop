@@ -71,6 +71,8 @@ Gate gate = new(
 		TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable)),
 		GateFolder.Cache()),
 	// Whether a person reviews a job's protected changes is this checkout's to say, never the job's worktree's.
-	personReviewsProtected: settings?.PersonReviewsProtected ?? true);
+	personReviewsProtected: settings?.PersonReviewsProtected ?? true,
+	// A count a job's commands could write would lower the bar for every later job, so it's kept in that folder too.
+	testedTreeFolder: GateFolder.Cache());
 return await new GateCli(gate, Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

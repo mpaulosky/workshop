@@ -160,6 +160,12 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 			output,
 			string.Create(CultureInfo.InvariantCulture, $"BASELINE {baseline.Tests} tests at {baseline.Head}"),
 			cancellationToken).ConfigureAwait(false);
+		if (baseline.Reused)
+		{
+			await WriteAsync(output, "REUSED the count a merge gate recorded for the same files", cancellationToken)
+				.ConfigureAwait(false);
+		}
+
 		return Passed;
 	}
 

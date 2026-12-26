@@ -9,6 +9,7 @@
 
 using System.Globalization;
 using System.Runtime.Versioning;
+using System.Xml.Linq;
 
 using Workshop.Config;
 using Workshop.Gates;
@@ -36,6 +37,7 @@ public sealed class GateTests : IDisposable
 	private readonly TempDirectory _root = new();
 	private readonly TempDirectory _scratch = new();
 	private readonly TempDirectory _pushes = new();
+	private readonly TempDirectory _tested = new();
 	private readonly ICommandRunner _git = Substitute.For<ICommandRunner>();
 	private readonly ICommandRunner _checks = Substitute.For<ICommandRunner>();
 	private readonly FixedOrigin _origin = FixedOrigin.At(Head);
@@ -94,6 +96,7 @@ public sealed class GateTests : IDisposable
 		_root.Dispose();
 		_scratch.Dispose();
 		_pushes.Dispose();
+		_tested.Dispose();
 	}
 
 	[Fact]
@@ -4096,13 +4099,13 @@ public sealed class GateTests : IDisposable
 		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
 	}
 
-	// A gate.json naming the head, GitHub's main and intake.json as a pass with no protected change would.
-	private void Forge()
+	// A gate.json naming the head, GitHub's main and intake.json as a pass with no protected change would, with this log.
+	private void Forge(string? log = null)
 	{
 		Folder.WriteGate(
 			new GateReport(
 				Issue, Head, true, FixedTime.Noon, [], [], [], Main: Head, Merge: true, Intake: Folder.IntakeFingerprint()),
-			PassingChecks(6, 4),
+			log ?? PassingChecks(6, 4),
 			null);
 	}
 
@@ -5451,5 +5454,1657 @@ public sealed class GateTests : IDisposable
 		_patch.ReadAsync(
 				Worktree, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
 			.Returns(Outcome<string>.Ok(id));
+	}
+
+	// The tree of the judged commit, or of GitHub's main: the id real git's write-tree gives the files JudgedFiles
+	// holds, with the script executable, and the one it gives them in a SHA-256 repository. Then an earlier record of
+	// another tree and count.
+	private const string Tree = "92fa7a7911ab6a55268777fb3d760935e6a14094";
+	private const string Sha256Tree = "f3c01903ddb3389a7c517bb140c8933f14d459dd1c8b44e424f8f7e0751bd758";
+	private const string EarlierRecord = "fedcba9876543210fedcba9876543210fedcba98 3\n";
+
+	// GitHub's factory/checks.sh and another one, each with the id git hash-object gives it.
+	private const string ChecksPath = "factory/checks.sh";
+	private const string GitHubsChecks = "#!/usr/bin/env bash\necho the checks\n";
+	private const string GitHubsChecksId = "6b4ba9e28dc6460d1b642d92639133da0ae78b34";
+	private const string OtherChecks = "#!/usr/bin/env bash\necho other checks\n";
+	private const string OtherChecksId = "db151a8bd7857434d0c080995905d0d349850eb1";
+
+	// How long a run may take before it counts as waiting on a named pipe for ever.
+	private static readonly TimeSpan PipeWait = TimeSpan.FromSeconds(30);
+
+	// What checks.sh --list prints before the test projects.
+	private const string ListHead = "solution\tApp.slnx\nrestore\tlocked\nslowTestTimeout\t1800\n";
+
+	private const string ProjectFile = "tests/A.Tests/A.Tests.csproj";
+	private const string TestFile = "tests/A.Tests/ATests.cs";
+	private const string ScriptFile = "scripts/run.sh";
+
+	// The judged commit's files, which git's worktree add checks out.
+	private static readonly (string Path, string Content)[] JudgedFiles =
+	[
+		(".gitignore", "obj/\n"),
+		(ScriptFile, "#!/bin/sh\necho run\n"),
+		(ProjectFile, "<Project />\n"),
+		(TestFile, "namespace A.Tests;\n\npublic sealed class ATests\n{\n}\n"),
+	];
+
+	private const string FastProjects =
+		"fast\t-\ttests/Domain.Tests.Unit/Domain.Tests.Unit.csproj\n"
+		+ "fast\tdocker\ttests/slow/Slow.Tests.csproj\n"
+		+ "fast\t-\ttests/UI.Tests.Unit/UI.Tests.Unit.csproj\n";
+
+	private string RecordPath => Path.Combine(_tested.Path, "workshop-tested-tree");
+
+	private string RunningChecks => Path.Combine(_root.Path, "factory", "checks.sh");
+
+	[Fact]
+	public async Task BaselineAsync_RecordOfGitHubsTree_SavesItsCountAtMainsCommitWithoutTheChecks()
+	{
+		// Arrange
+		MainCheckout();
+		_git.ClearReceivedCalls();
+		GitHubsMain(Verified, Tree);
+		await RecordAsync($"{Tree} 57\n");
+		Gate sut = GateRecording(_tested.Path);
+
+		// Act
+		Outcome<TestBaseline> first = await sut.BaselineAsync(TestContext.Current.CancellationToken);
+		Outcome<TestBaseline> second = await sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		first.Value.Should().Be(new TestBaseline(Verified, 57, Reused: true), first.Message);
+		second.Value.Should().Be(new TestBaseline(Verified, 57, Reused: true), "a reuse keeps the record");
+		string saved = await File.ReadAllTextAsync(_folders.BaselinePath, TestContext.Current.CancellationToken);
+		saved.ReplaceLineEndings("\n").Should().Be(
+			$"{{\n  \"head\": \"{Verified}\",\n  \"tests\": 57\n}}", "a reused count is saved as a counted one");
+		_git.ReceivedCalls().Should().BeEmpty();
+		_scripts.ReceivedCalls().Should().BeEmpty();
+		_checks.ReceivedCalls().Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("no record", Tree)]
+	[InlineData("no record", null)]
+	[InlineData("a malformed record", Tree)]
+	[InlineData("a folder in its place", Tree)]
+	[InlineData("a named pipe in its place", Tree)]
+	[InlineData("a tree that differs in its last digit", Tree)]
+	public async Task BaselineAsync_NoRecordOfGitHubsTree_CountsWithTheChecks(string recorded, string? tree)
+	{
+		// Arrange
+		MainCheckout();
+		GitHubsMain(Head, tree);
+		switch (recorded)
+		{
+			case "a malformed record":
+				await RecordAsync($"{Tree} 57 tests\n");
+				break;
+			case "a folder in its place":
+				Directory.CreateDirectory(RecordPath);
+				break;
+			case "a named pipe in its place":
+				await PipeAsync(RecordPath);
+				break;
+			case "a tree that differs in its last digit":
+				await RecordAsync($"{Tree[..^1]}8 57\n");
+				break;
+		}
+
+		// Act
+		Outcome<TestBaseline> outcome = await WithinPipeWaitAsync(
+			() => GateRecording(_tested.Path).BaselineAsync(TestContext.Current.CancellationToken));
+
+		// Assert
+		outcome.Value.Should().Be(new TestBaseline(Head, 10, Reused: false), outcome.Message);
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Head, 10));
+		string worktree = AddedWorktrees().Should().ContainSingle().Subject;
+		await _scripts.Received(1).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args =>
+				args.SequenceEqual(new[] { Path.Combine(worktree, "factory", "checks.sh") })),
+			Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData("Gate.OriginMismatch")]
+	[InlineData("Gate.OriginUnverified")]
+	public async Task BaselineAsync_OriginRefusedWithARecord_IsRefusedAndReusesNothing(string code)
+	{
+		// Arrange
+		MainCheckout();
+		_git.ClearReceivedCalls();
+		_origin.Answer = Outcome<OriginMain>.Fail(code, "not GitHub's main");
+		await RecordAsync($"{Tree} 57\n");
+
+		// Act
+		Outcome<TestBaseline> outcome =
+			await GateRecording(_tested.Path).BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be(code);
+		outcome.Message.Should().Be("not GitHub's main");
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Base, 10), "a refused baseline keeps the earlier one");
+		(await ReadRecordAsync()).Should().Be($"{Tree} 57\n");
+		_git.ReceivedCalls().Should().BeEmpty();
+		_scripts.ReceivedCalls().Should().BeEmpty();
+	}
+
+	// Agents write factory/jobs/, and a job's commands the repository's root: a count kept there could be forged.
+	[Fact]
+	public async Task BaselineAsync_CountsInTheJobsFolders_AreNeverReused()
+	{
+		// Arrange
+		MainCheckout(
+			("workshop-tested-tree", $"{Tree} 61\n"),
+			("factory/jobs/workshop-tested-tree", $"{Tree} 62\n"),
+			($"factory/jobs/{Issue}/workshop-tested-tree", $"{Tree} 63\n"));
+		GitHubsMain(Head, Tree);
+		Forge(PassingChecks(60, 4));
+
+		// Act
+		Outcome<TestBaseline> outcome =
+			await GateRecording(_tested.Path).BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new TestBaseline(Head, 10, Reused: false), outcome.Message);
+		_folders.ReadBaseline().Value.Should().Be(new TestBaseline(Head, 10));
+		await _scripts.ReceivedWithAnyArgs(1).RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(FastProjects, "no push asked for", "\n", Tree)]
+	[InlineData("", "no push asked for", "\n", Tree)]
+	[InlineData(FastProjects, "pushed", "\n", Tree)]
+	[InlineData(FastProjects, "held for a person", "\n", Tree)]
+	[InlineData(FastProjects, "pushed", "\r\n", Tree)]
+	[InlineData(FastProjects, "pushed", "\n", Sha256Tree)]
+	public async Task GateJobAsync_MergePassWithNoSlowProject_RecordsItsTreeAndCount(
+		string projects, string push, string lineEnding, string tree)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + projects);
+		TreeRead(new CommandResult(0, tree + "\n", string.Empty));
+		await HeldWhenAskedAsync(push);
+		await WriteAsync(RunningChecks, GitHubsChecks.Replace("\n", lineEnding, StringComparison.Ordinal));
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: push != "no push asked for");
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Passed = true,
+			Pushed = push == "pushed",
+			Held = push == "held for a person",
+			ErrorCode = (string?)null,
+			Tests = 12,
+		});
+		(await ReadRecordAsync()).Should().Be($"{tree} 12\n");
+		string fresh = AddedWorktrees().Should().ContainSingle().Subject;
+		_checkCalls.Should().Equal($"--list --in {fresh}", $"--merge --in {fresh}");
+		Directory.EnumerateFiles(_root.Path, "*", SearchOption.AllDirectories)
+			.Where(file => Path.GetFileName(file).Contains("tested-tree", StringComparison.Ordinal)
+				|| File.ReadAllText(file).Contains(tree, StringComparison.Ordinal))
+			.Should().BeEmpty("a job's commands can write what is under the repository");
+	}
+
+	[Theory]
+	[InlineData("checks that fail in both folders", FastProjects)]
+	[InlineData("another rule fails", FastProjects)]
+	[InlineData("no --merge", FastProjects)]
+	[InlineData("a passing merge gate", "slow\tchromium\ttests/Browser.Tests/Browser.Tests.csproj\n")]
+	[InlineData("a passing merge gate", "slow\tdocker\ttests/AppHost.Tests/AppHost.Tests.csproj\n")]
+	[InlineData("a passing merge gate", "slow\tchromium,docker\ttests/Mixed.Tests/Mixed.Tests.csproj\n")]
+	[InlineData("a passing merge gate", FastProjects + "slow\tdocker\ttests/AppHost.Tests/AppHost.Tests.csproj\n")]
+	public async Task GateJobAsync_RunThatMayNotBeReused_RecordsNothing(string run, string projects)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + projects);
+		bool merge = run != "no --merge";
+		switch (run)
+		{
+			case "checks that fail in both folders":
+				_freshRun = fresh => FreshRun(fresh) with { ExitCode = 1 };
+				_worktreeRun = () => new CommandResult(1, WorktreeLog, string.Empty);
+				break;
+			case "another rule fails":
+				Added(new AddedLine("src/UI/A.cs", 7, new string('x', 300)));
+				break;
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await GateRecording(_tested.Path)
+			.GateJobAsync(Issue, merge, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Passed.Should().Be(run is "no --merge" or "a passing merge gate");
+		(await ReadRecordAsync()).Should().Be(EarlierRecord);
+		string? fresh = AddedWorktrees().SingleOrDefault();
+		string[] calls = run switch
+		{
+			"no --merge" => [$"--in {Worktree}"],
+			"another rule fails" => [$"--list --in {fresh}", $"--merge --in {fresh}"],
+			"a passing merge gate" => [$"--list --in {fresh}", $"--merge --in {Worktree}"],
+			_ => [$"--list --in {fresh}", $"--merge --in {fresh}", $"--merge --in {Worktree}"],
+		};
+		_checkCalls.Should().Equal(calls);
+		(fresh is null).Should().Be(run == "no --merge", "only a run that may record makes a fresh checkout");
+	}
+
+	// gate.json and gate.log are in a folder agents write: a pass one forged would plant its count for main.
+	[Fact]
+	public async Task GateJobAsync_MergePassOnReusedChecks_RecordsNothing()
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		Forge(PassingChecks(40, 2));
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: false);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Tests = 42, ReusedFrom = (DateTimeOffset?)FixedTime.Noon });
+		(await ReadRecordAsync()).Should().Be(EarlierRecord);
+		AddedWorktrees().Should().BeEmpty();
+		_checkCalls.Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("a rev-parse that fails after it printed the tree")]
+	[InlineData("a rev-parse that answers no full id")]
+	[InlineData("a list that fails after it printed fast projects")]
+	[InlineData("a list that says nothing")]
+	[InlineData("a plain file as the folder")]
+	public async Task GateJobAsync_RecordCantBeMade_KeepsThePassAndThePush(string why)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		File.Delete(RecordPath);
+		string folder = _tested.Path;
+		switch (why)
+		{
+			case "a rev-parse that fails after it printed the tree":
+				TreeRead(new CommandResult(128, Tree + "\n", "fatal: bad object"));
+				break;
+			case "a rev-parse that answers no full id":
+				TreeRead(new CommandResult(0, Tree[..^1] + "\n", string.Empty));
+				break;
+			case "a list that fails after it printed fast projects":
+				_list = _ => new CommandResult(1, ListHead + FastProjects, "no restore");
+				break;
+			case "a list that says nothing":
+				_list = _ => new CommandResult(0, string.Empty, string.Empty);
+				break;
+			case "a plain file as the folder":
+				folder = Path.Combine(_tested.Path, "file");
+				await File.WriteAllTextAsync(folder, "a file", TestContext.Current.CancellationToken);
+				break;
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(folder, push: true);
+
+		// Assert
+		bool standsIn = why == "a plain file as the folder";
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = true, ErrorCode = (string?)null, Tests = standsIn ? 12 : 13 });
+		(await GateLogAsync()).Should().Be(standsIn ? FreshLog : WorktreeLog);
+		string? fresh = AddedWorktrees().SingleOrDefault();
+		bool treeUnread = why is "a rev-parse that fails after it printed the tree"
+			or "a rev-parse that answers no full id";
+		_checkCalls.Should().Equal(treeUnread
+			? [$"--merge --in {Worktree}"]
+			: [$"--list --in {fresh}", $"--merge --in {(standsIn ? fresh : Worktree)}"]);
+		Directory.EnumerateFileSystemEntries(_tested.Path).Where(entry => entry != folder)
+			.Should().BeEmpty("nothing is recorded");
+		if (folder != _tested.Path)
+		{
+			(await File.ReadAllTextAsync(folder, TestContext.Current.CancellationToken)).Should().Be("a file");
+		}
+	}
+
+	// A baseline of the judged tree would run that tree's own factory/checks.sh: the count is that baseline's only when
+	// the script that ran is the same one, by GitHub's word.
+	[Theory]
+	[InlineData("the judged commit's differs", "pushed")]
+	[InlineData("the running copy differs", "pushed")]
+	[InlineData("both are the same, and not GitHub's", "pushed")]
+	[InlineData("GitHub names none", "pushed")]
+	[InlineData("GitHub names only one at the root", "pushed")]
+	[InlineData("a rev-parse that fails after it printed GitHub's id", "pushed")]
+	[InlineData("a rev-parse that answers the id without its last digit", "pushed")]
+	[InlineData("no running copy", "pushed")]
+	[InlineData("a folder in the running copy's place", "pushed")]
+	[InlineData("a link to a file with the right bytes", "pushed")]
+	[InlineData("a named pipe in the running copy's place", "pushed")]
+	[InlineData("a running copy made GitHub's while the checks ran", "pushed")]
+	[InlineData("a running copy changed while the list was read", "pushed")]
+	[InlineData("a running copy changed during the fresh run", "pushed")]
+	[InlineData("the judged commit's differs", "no push asked for")]
+	[InlineData("the running copy differs", "no push asked for")]
+	[InlineData("the judged commit's differs", "held for a person")]
+	[InlineData("the running copy differs", "held for a person")]
+	public async Task GateJobAsync_ChecksThatRanArentMainsAndTheJobs_RecordsNothing(string what, string push)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		await HeldWhenAskedAsync(push);
+		IOriginCheck origin = await ChecksDifferAsync(what);
+
+		// Act
+		Outcome<GateRun> outcome = await WithinPipeWaitAsync(
+			() => MergeGateAsync(_tested.Path, push: push != "no push asked for", origin));
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Passed = true,
+			Pushed = push == "pushed",
+			Held = push == "held for a person",
+			ErrorCode = (string?)null,
+		});
+		(await ReadRecordAsync()).Should().Be(EarlierRecord);
+		if (!SameAtTheFirstLook.Contains(what))
+		{
+			AddedWorktrees().Should().BeEmpty("a run that can't record needs no fresh checkout");
+			_checkCalls.Should().Equal($"--merge --in {Worktree}");
+		}
+	}
+
+	// The rows whose running copy is GitHub's before the checks, so only something after that look differs.
+	private static readonly string[] SameAtTheFirstLook =
+	[
+		"the judged commit's differs", "a rev-parse that fails after it printed GitHub's id",
+		"a rev-parse that answers the id without its last digit", "a running copy changed while the list was read",
+		"a running copy changed during the fresh run",
+	];
+
+	// A process a job's commands left running can change the worktree up to the last read the record needs.
+	[Theory]
+	[InlineData("another head", "pushed", "Gate.HeadMoved")]
+	[InlineData("another head", "no push asked for", null)]
+	[InlineData("another head", "held for a person", null)]
+	[InlineData("a head that differs in its last digit", "no push asked for", null)]
+	[InlineData("changed files", "pushed", null)]
+	[InlineData("changed files", "no push asked for", null)]
+	[InlineData("changed files", "held for a person", null)]
+	[InlineData("a failed read", "pushed", null)]
+	[InlineData("a failed read", "no push asked for", null)]
+	[InlineData("a failed read", "held for a person", null)]
+	public async Task GateJobAsync_WorktreeNoLongerCleanAtTheJudgedCommit_RecordsNothing(
+		string now, string push, string? errorCode)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		await HeldWhenAskedAsync(push);
+		bool listed = false;
+		bool freshRan = false;
+		bool treeRead = false;
+		bool scriptRead = false;
+		_list = _ =>
+		{
+			listed = true;
+			return new CommandResult(0, ListHead + FastProjects, string.Empty);
+		};
+		_freshRun = fresh =>
+		{
+			freshRan = true;
+			return FreshRun(fresh);
+		};
+		TreeRead(new CommandResult(0, Tree + "\n", string.Empty), () => treeRead = true);
+		ScriptRead(new CommandResult(0, GitHubsChecksId + "\n", string.Empty), () => scriptRead = true);
+		Outcome<BranchChanges> changed = now switch
+		{
+			"another head" => Outcome<BranchChanges>.Ok(_changes with { Head = Verified }),
+			"a head that differs in its last digit" => Outcome<BranchChanges>.Ok(_changes with { Head = Head[..^1] + "f" }),
+			"changed files" => Outcome<BranchChanges>.Ok(_changes with { Clean = false }),
+			_ => Outcome<BranchChanges>.Fail("Git.Failed", "fatal: index file corrupt"),
+		};
+		BranchChanges judged = _changes;
+		BranchRead(() => listed && freshRan && treeRead && scriptRead ? changed : Outcome<BranchChanges>.Ok(judged));
+		WorktreeHead(changed.Value?.Head ?? Head);
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: push != "no push asked for");
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Passed = true,
+			Pushed = push == "pushed" && errorCode is null,
+			Held = push == "held for a person",
+			ErrorCode = errorCode,
+		});
+		freshRan.Should().BeTrue("the changed answer comes only after it");
+		treeRead.Should().BeTrue("the changed answer comes only after it");
+		scriptRead.Should().BeTrue("the changed answer comes only after it");
+		(await ReadRecordAsync()).Should().Be(EarlierRecord);
+	}
+
+	// A committed .gitignore can hide a file that steers a build, or one an earlier build left, so the worktree still
+	// counts as clean. The checks count one test fewer in a folder that holds such a file.
+	[Theory]
+	[InlineData("tests/A.Tests/A.Tests.csproj.user", "before the checks")]
+	[InlineData("Directory.Build.rsp", "before the checks")]
+	[InlineData("tests/A.Tests/obj/A.Tests.csproj.extra.props", "before the checks")]
+	[InlineData("tests/A.Tests/obj/A.Tests.csproj.extra.targets", "before the checks")]
+	[InlineData("tests/A.Tests/obj/A.Tests.csproj.nuget.g.props", "before the checks")]
+	[InlineData("tests/A.Tests/Generated_Code/More.cs", "before the checks")]
+	[InlineData("tests/A.Tests/obj/Release/net11.0/A.Tests.dll", "before the checks")]
+	[InlineData("tests/A.Tests/A.Tests.csproj.user", "during --list")]
+	[InlineData("tests/A.Tests/A.Tests.csproj.user", "during the fresh run")]
+	[InlineData(null, "never")]
+	public async Task GateJobAsync_IgnoredFilesInTheJobsWorktree_NeverChangeTheRecordedCount(string? planted, string when)
+	{
+		// Arrange
+		const string Restored = "written by the restore";
+		const string Planted = "planted";
+		await RecordableRunAsync(ListHead + FastProjects);
+		Dictionary<string, string> ignored = new()
+		{
+			["tests/A.Tests/obj/A.Tests.csproj.nuget.g.props"] = Restored,
+			["tests/A.Tests/obj/A.Tests.csproj.nuget.g.targets"] = Restored,
+			["tests/A.Tests/obj/project.assets.json"] = Restored,
+		};
+		void Plant(string at)
+		{
+			if (planted is not null && at == when)
+			{
+				ignored[planted] = Planted;
+				string file = Path.Combine(Worktree, planted);
+				Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+				File.WriteAllText(file, Planted);
+			}
+		}
+
+		string Count(string folder)
+		{
+			bool steered = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+				.Any(file => File.ReadAllText(file) == Planted);
+			return steered ? PassingChecks(7, 4) : PassingChecks(7, 5);
+		}
+
+		foreach ((string path, string content) in ignored)
+		{
+			await WriteAsync(Path.Combine(Worktree, path), content);
+		}
+
+		Plant("before the checks");
+		_list = _ =>
+		{
+			Plant("during --list");
+			return new CommandResult(0, ListHead + FastProjects, string.Empty);
+		};
+		_freshRun = fresh =>
+		{
+			Plant("during the fresh run");
+			return FreshRun(fresh) with { Output = Count(fresh) };
+		};
+		_worktreeRun = () => new CommandResult(0, Count(Worktree), string.Empty);
+
+		// Act
+		Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: false);
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Passed = true, ErrorCode = (string?)null, Tests = 12 });
+		(await ReadRecordAsync()).Should().Be($"{Tree} 12\n");
+		foreach ((string path, string content) in ignored)
+		{
+			(await File.ReadAllTextAsync(Path.Combine(Worktree, path), TestContext.Current.CancellationToken))
+				.Should().Be(content, path);
+		}
+	}
+
+	[Theory]
+	[InlineData("a blank scratch folder", "pushed", 0)]
+	[InlineData("a plain file as the scratch folder", "pushed", 0)]
+	[InlineData("a worktree add that fails", "pushed", 1)]
+	[InlineData("a worktree add that fails", "no push asked for", 1)]
+	[InlineData("a worktree add that fails", "held for a person", 1)]
+	[InlineData("a nuget.config above from the start", "pushed", 0)]
+	[InlineData("a nuget.config above since the fresh run", "pushed", 1)]
+	[InlineData("a fresh run that fails", "pushed", 1)]
+	[InlineData("a fresh run that leaves no results", "pushed", 1)]
+	[InlineData("results that can't be put in place", "pushed", 1)]
+	[UnsupportedOSPlatform("windows")]
+	public async Task GateJobAsync_FreshRunCantStandIn_JudgesTheJobsWorktreeAndRecordsNothing(
+		string why, string push, int checkouts)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		await HeldWhenAskedAsync(push);
+		string config = Path.Combine(_scratch.Path, "nuget.config");
+		string earlier = Path.Combine(Worktree, "TestResults", "earlier");
+		switch (why)
+		{
+			case "a blank scratch folder":
+				_freshIn = " ";
+				break;
+			case "a plain file as the scratch folder":
+				_freshIn = Path.Combine(_scratch.Path, "file");
+				await WriteAsync(_freshIn, "a file");
+				break;
+			case "a worktree add that fails":
+				FreshCheckoutsAreMade(addExitCode: 128);
+				break;
+			case "a nuget.config above from the start":
+				await WriteAsync(config, "<configuration />");
+				break;
+			case "a nuget.config above since the fresh run":
+				_freshRun = fresh =>
+				{
+					File.WriteAllText(config, "<configuration />");
+					return FreshRun(fresh);
+				};
+				break;
+			case "a fresh run that fails":
+				_freshRun = fresh => FreshRun(fresh) with { ExitCode = 1 };
+				break;
+			case "a fresh run that leaves no results":
+				_freshRun = _ => new CommandResult(0, FreshLog, string.Empty);
+				break;
+			case "results that can't be put in place":
+				Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+				Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root changes a folder without write permission too.");
+				Diff("M\0docs/notes.md\0");
+				await WriteAsync(Path.Combine(earlier, "kept.txt"), "kept");
+				Writable(earlier, false);
+				Writable(Worktree, false);
+				break;
+		}
+
+		try
+		{
+			// Act
+			Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: push != "no push asked for");
+
+			// Assert
+			outcome.Value.Should().BeEquivalentTo(new
+			{
+				Passed = true,
+				Pushed = push == "pushed",
+				Held = push == "held for a person",
+				ErrorCode = (string?)null,
+				Tests = 13,
+			});
+			(await GateLogAsync()).Should().Be(WorktreeLog);
+			(await ReadRecordAsync()).Should().Be(EarlierRecord);
+			AddedWorktrees().Should().HaveCount(checkouts);
+			_checkCalls.Where(call => call.EndsWith(" " + Worktree, StringComparison.Ordinal))
+				.Should().Equal($"--merge --in {Worktree}");
+		}
+		finally
+		{
+			if (Directory.Exists(earlier))
+			{
+				Writable(Worktree, true);
+				Writable(earlier, true);
+			}
+		}
+	}
+
+	[UnsupportedOSPlatform("windows")]
+	private static void Writable(string folder, bool writable)
+	{
+		UnixFileMode readable = UnixFileMode.UserRead | UnixFileMode.UserExecute;
+		File.SetUnixFileMode(folder, writable ? readable | UnixFileMode.UserWrite : readable);
+	}
+
+	[Theory]
+	[InlineData("over an earlier run's")]
+	[InlineData("over a link")]
+	[InlineData("no report, and no code changed")]
+	[InlineData("no report, and code changed")]
+	[InlineData("from another filesystem")]
+	[InlineData("from a scratch folder behind a link")]
+	public async Task GateJobAsync_FreshRunStandsIn_PutsItsResultsInTheJobsWorktree(string how)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		string results = Path.Combine(Worktree, "TestResults");
+		bool reports = how is not ("no report, and no code changed" or "no report, and code changed");
+		EarlierResults(results, reports ? 0 : 1);
+		using TempDirectory outside = new();
+		string linked = Path.Combine(outside.Path, "linked");
+		string? shared = null;
+		switch (how)
+		{
+			case "over a link":
+				Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows makes a link only for some users.");
+				await WriteAsync(Path.Combine(linked, "kept.txt"), "kept");
+				Directory.Delete(results, recursive: true);
+				Directory.CreateSymbolicLink(results, linked);
+				break;
+			case "no report, and no code changed":
+				Diff("M\0docs/notes.md\0");
+				break;
+			case "from another filesystem":
+				_freshIn = shared = InSharedMemory();
+				break;
+			case "from a scratch folder behind a link":
+				// The checks run at the folder's physical path, so the report names that one.
+				Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows makes a link only for some users.");
+				_freshIn = Path.Combine(outside.Path, "scratch");
+				Directory.CreateSymbolicLink(_freshIn, _scratch.Path);
+				break;
+		}
+
+		_freshRun = fresh => FreshResults(fresh, how == "from a scratch folder behind a link"
+			? fresh.Replace(_freshIn!, _scratch.Path, StringComparison.Ordinal)
+			: fresh, reports);
+
+		try
+		{
+			// Act
+			Outcome<GateRun> first = await MergeGateAsync(_tested.Path, push: false);
+			int calls = _checkCalls.Count;
+			Outcome<GateRun> second = await MergeGateAsync(_tested.Path, push: false);
+
+			// Assert
+			bool passes = how != "no report, and code changed";
+			first.Value!.Failures.Select(failure => failure.Code)
+				.Should().Equal(passes ? Array.Empty<string>() : ["Gate.NoCoverage"]);
+			_checkCalls.Should().NotContain($"--merge --in {Worktree}");
+			(await ReadRecordAsync()).Should().Be(passes ? $"{Tree} 12\n" : EarlierRecord);
+			string[] files = reports
+				? [".started", "coverage/Cobertura.xml", "flaky.tsv", "summary.md"]
+				: [".started", "flaky.tsv", "summary.md"];
+			FilesIn(results).Should().Equal(files);
+			new DirectoryInfo(results).LinkTarget.Should().BeNull();
+			Folder.ReadGate().Value!.FlakyTests.Should().Equal("UI.Tests.Unit: UI.Tests.Unit.PageTests.Loads");
+			(await File.ReadAllTextAsync(Folder.GateSummaryPath, TestContext.Current.CancellationToken))
+				.Should().Be("## The fresh run\n");
+			if (reports)
+			{
+				XDocument.Load(CoveragePath).Descendants("class").Select(file => (string?)file.Attribute("filename"))
+					.Should().Equal([$"{Worktree}/src/UI/Program.cs"], "the fresh checkout its paths named is gone");
+			}
+
+			if (passes)
+			{
+				second.Value.Should().BeEquivalentTo(
+					new { Passed = true, Tests = 12, ReusedFrom = (DateTimeOffset?)FixedTime.Noon });
+				_checkCalls.Should().HaveCount(calls, "the second run reuses the first one's checks");
+			}
+
+			if (how == "over a link")
+			{
+				FilesIn(linked).Should().Equal("kept.txt");
+				(await File.ReadAllTextAsync(Path.Combine(linked, "kept.txt"), TestContext.Current.CancellationToken))
+					.Should().Be("kept");
+			}
+		}
+		finally
+		{
+			if (shared is not null)
+			{
+				Directory.Delete(shared, recursive: true);
+			}
+		}
+	}
+
+	// The job's own tests write in the fresh checkout: a copy that followed a link would bring over a file from anywhere,
+	// so one there is a copy that fails, and one that opened a named pipe would wait for ever. A report that can't be
+	// read can't be put in place either: the run in the job's worktree then clears the results and writes its own.
+	[Theory]
+	[InlineData("a link to a file", 13)]
+	[InlineData("a link to a folder", 13)]
+	[InlineData("a link to a folder in the results' own place", 13)]
+	[InlineData("a named pipe", 12)]
+	[InlineData("a report of 0 bytes", 13)]
+	[InlineData("a report cut off in its first element", 13)]
+	public async Task GateJobAsync_FreshResultsHoldWhatCantBeCopied_BringsNoneOfItOver(string what, int tests)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
+		await RecordableRunAsync(ListHead + FastProjects);
+		bool report = what is "a report of 0 bytes" or "a report cut off in its first element";
+		if (report)
+		{
+			_worktreeRun = WorktreeResults;
+		}
+		else
+		{
+			Diff("M\0docs/notes.md\0");
+		}
+
+		await WriteAsync(Path.Combine(_pushes.Path, "secret.txt"), "secret");
+		string pipe = Path.Combine(_scratch.Path, "pipe");
+		await PipeAsync(pipe);
+		_freshRun = fresh =>
+		{
+			CommandResult run = FreshRun(fresh);
+			string planted = Path.Combine(fresh, "TestResults", "planted");
+			switch (what)
+			{
+				case "a link to a file":
+					File.CreateSymbolicLink(planted, Path.Combine(_pushes.Path, "secret.txt"));
+					break;
+				case "a link to a folder":
+					Directory.CreateSymbolicLink(planted, _pushes.Path);
+					break;
+				case "a link to a folder in the results' own place":
+					string results = Path.Combine(fresh, "TestResults");
+					Directory.Delete(results, recursive: true);
+					Directory.CreateSymbolicLink(results, _pushes.Path);
+					break;
+				case "a report of 0 bytes":
+				case "a report cut off in its first element":
+					File.WriteAllText(
+						Path.Combine(fresh, "TestResults", "coverage", "Cobertura.xml"),
+						what == "a report of 0 bytes" ? string.Empty : "<coverage");
+					break;
+				default:
+					File.Move(pipe, planted);
+					break;
+			}
+
+			return run;
+		};
+
+		// Act
+		Outcome<GateRun> outcome = await WithinPipeWaitAsync(() => MergeGateAsync(_tested.Path, push: report));
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, Pushed = report, Held = false, ErrorCode = (string?)null, Tests = tests });
+		(await ReadRecordAsync()).Should().Be(tests == 12 ? $"{Tree} 12\n" : EarlierRecord);
+		File.Exists(Path.Combine(Worktree, "TestResults", "planted", "secret.txt")).Should().BeFalse();
+		File.Exists(Path.Combine(Worktree, "TestResults", "secret.txt")).Should().BeFalse();
+		FileInfo copied = new(Path.Combine(Worktree, "TestResults", "planted"));
+		(copied.Exists ? copied.Length : 0).Should().Be(0, "no byte of what a link leads to is brought over");
+		if (report)
+		{
+			FilesIn(Path.Combine(Worktree, "TestResults")).Should().Equal("coverage/Cobertura.xml", "own.txt");
+		}
+
+		if (tests == 13)
+		{
+			(await GateLogAsync()).Should().Be(WorktreeLog);
+			string fresh = AddedWorktrees().Should().ContainSingle().Subject;
+			_checkCalls.Should().Equal(
+				$"--list --in {fresh}", $"--merge --in {fresh}", $"--merge --in {Worktree}");
+		}
+	}
+
+	// A passing run in the job's worktree that clears the results there and leaves its own, as checks.sh does: its
+	// report has the changed file at 80%, the lowest that passes.
+	private CommandResult WorktreeResults()
+	{
+		string results = Path.Combine(Worktree, "TestResults");
+		if (Directory.Exists(results))
+		{
+			Directory.Delete(results, recursive: true);
+		}
+
+		WriteReport(Worktree, Worktree, 1, 1, 1, 1, 0);
+		File.WriteAllText(Path.Combine(results, "own.txt"), "own");
+		return new CommandResult(0, WorktreeLog, string.Empty);
+	}
+
+	// Whatever git says about the fresh checkout, its files are what counts: its config and its objects are a job's
+	// commands' to write. Each row differs from a run that records in one thing.
+	[Theory]
+	[InlineData("one byte of a file changed", "pushed")]
+	[InlineData("a file missing", "pushed")]
+	[InlineData("a file missing", "no push asked for")]
+	[InlineData("a file missing", "held for a person")]
+	[InlineData("a missing file the checks would write back", "pushed")]
+	[InlineData("an extra test file", "pushed")]
+	[InlineData("an extra file in an obj folder", "pushed")]
+	[InlineData("an extra file named .git in a subfolder", "pushed")]
+	[InlineData("a file made executable", "pushed")]
+	[InlineData("the script no longer executable", "pushed")]
+	[InlineData("a link to the right bytes", "pushed")]
+	[InlineData("a file moved to another folder", "pushed")]
+	[InlineData("a name in another letter case", "pushed")]
+	[InlineData("a file with CRLF for LF", "pushed")]
+	[InlineData("a named pipe in a file's place", "pushed")]
+	[InlineData("a file without read permission", "pushed")]
+	[InlineData("a judged tree that differs in its last digit", "pushed")]
+	public async Task GateJobAsync_FreshCheckoutIsntTheJudgedTree_JudgesTheJobsWorktreeAndRecordsNothing(
+		string what, string push)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		await HeldWhenAskedAsync(push);
+		GitSaysTheFreshCheckoutIsUntouched();
+		string pipe = Path.Combine(_pushes.Path, "pipe");
+		switch (what)
+		{
+			case "a judged tree that differs in its last digit":
+				TreeRead(new CommandResult(0, Tree[..^1] + "5\n", string.Empty));
+				break;
+			case "a named pipe in a file's place":
+				await PipeAsync(pipe);
+				break;
+			case "a file without read permission":
+				Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root reads a file without the permission too.");
+				break;
+			case "a name in another letter case":
+				Assert.SkipWhen(
+					Directory.Exists(_scratch.Path.ToUpperInvariant()), "The file system ignores letter case.");
+				break;
+			case "a missing file the checks would write back":
+				_list = fresh =>
+				{
+					WriteBack(fresh);
+					return new CommandResult(0, ListHead + FastProjects, string.Empty);
+				};
+				_freshRun = fresh =>
+				{
+					WriteBack(fresh);
+					return FreshRun(fresh);
+				};
+				break;
+		}
+
+		_checkedOut = fresh => ChangeCheckout(what, fresh, pipe);
+
+		// Act
+		Outcome<GateRun> outcome = await WithinPipeWaitAsync(
+			() => MergeGateAsync(_tested.Path, push: push != "no push asked for"));
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new
+		{
+			Passed = true,
+			Pushed = push == "pushed",
+			Held = push == "held for a person",
+			ErrorCode = (string?)null,
+			Tests = 13,
+		});
+		(await GateLogAsync()).Should().Be(WorktreeLog);
+		(await ReadRecordAsync()).Should().Be(EarlierRecord);
+		AddedWorktrees().Should().ContainSingle();
+		_checkCalls.Should().Equal($"--merge --in {Worktree}");
+	}
+
+	private static void WriteBack(string fresh)
+	{
+		File.WriteAllText(Path.Combine(fresh, TestFile), JudgedFiles.Single(file => file.Path == TestFile).Content);
+	}
+
+	// Makes the one difference that row is about in the files git's worktree add wrote.
+	private void ChangeCheckout(string what, string fresh, string pipe)
+	{
+		string tests = Path.Combine(fresh, "tests", "A.Tests");
+		string test = Path.Combine(fresh, TestFile);
+		string content = File.ReadAllText(test);
+		switch (what)
+		{
+			case "one byte of a file changed":
+				File.WriteAllText(test, content.Replace("ATests", "BTests", StringComparison.Ordinal));
+				break;
+			case "a file missing":
+			case "a missing file the checks would write back":
+				File.Delete(test);
+				break;
+			case "an extra test file":
+				File.WriteAllText(Path.Combine(tests, "BTests.cs"), "class BTests;\n");
+				break;
+			case "an extra file in an obj folder":
+				Directory.CreateDirectory(Path.Combine(tests, "obj"));
+				File.WriteAllText(Path.Combine(tests, "obj", "A.Tests.csproj.extra.props"), "<Project />\n");
+				break;
+			case "an extra file named .git in a subfolder":
+				File.WriteAllText(Path.Combine(tests, ".git"), "gitdir: /elsewhere\n");
+				break;
+			case "a file made executable":
+				SetExecutable(test, true);
+				break;
+			case "the script no longer executable":
+				SetExecutable(Path.Combine(fresh, ScriptFile), false);
+				break;
+			case "a link to the right bytes":
+				string target = Path.Combine(_pushes.Path, "ATests.cs");
+				File.Move(test, target);
+				File.CreateSymbolicLink(test, target);
+				break;
+			case "a file moved to another folder":
+				File.Move(test, Path.Combine(fresh, "tests", "ATests.cs"));
+				break;
+			case "a name in another letter case":
+				File.Move(test, Path.Combine(tests, "atests.cs"));
+				break;
+			case "a file with CRLF for LF":
+				File.WriteAllText(test, content.Replace("\n", "\r\n", StringComparison.Ordinal));
+				break;
+			case "a named pipe in a file's place":
+				File.Delete(test);
+				File.Move(pipe, test);
+				break;
+			case "a file without read permission":
+				if (!OperatingSystem.IsWindows())
+				{
+					File.SetUnixFileMode(test, UnixFileMode.None);
+				}
+
+				break;
+			case "a judged tree that differs in its last digit":
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(what), what, "No such row.");
+		}
+	}
+
+	private static void SetExecutable(string file, bool executable)
+	{
+		if (!OperatingSystem.IsWindows())
+		{
+			UnixFileMode mode = File.GetUnixFileMode(file);
+			File.SetUnixFileMode(
+				file, executable ? mode | UnixFileMode.UserExecute : mode & ~UnixFileMode.UserExecute);
+		}
+	}
+
+	// What git answers every command run in the fresh checkout: a clean status, no difference, and the judged tree.
+	private void GitSaysTheFreshCheckoutIsUntouched()
+	{
+		static CommandResult Answer(IReadOnlyList<string> args)
+		{
+			bool asksTheTree = CommandOf(args) is "rev-parse" or "write-tree";
+			return new CommandResult(0, asksTheTree ? Tree + "\n" : string.Empty, string.Empty);
+		}
+
+		_git.RunAsync(Arg.Is<IReadOnlyList<string>>(args => RunsInAFreshCheckout(args)), Arg.Any<CancellationToken>())
+			.Returns(call => Answer(call.Arg<IReadOnlyList<string>>()));
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => RunsInAFreshCheckout(args)),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(call => Answer(call.Arg<IReadOnlyList<string>>()));
+	}
+
+	private bool RunsInAFreshCheckout(IReadOnlyList<string> args)
+	{
+		const string GitDir = "--git-dir=";
+		return (args[0] == "-C" && IsFresh(args[1]))
+			|| args.Any(arg => arg.StartsWith(GitDir, StringComparison.Ordinal)
+				&& IsFresh(Path.GetDirectoryName(arg[GitDir.Length..]) ?? string.Empty));
+	}
+
+	// With real git, which checks out what the main checkout's .git says, and a job's commands can write that.
+	[Theory]
+	[InlineData("nothing")]
+	[InlineData("sparse patterns that leave out a test file")]
+	[InlineData("attributes that give a file CRLF line endings")]
+	[InlineData("a loose object with other contents")]
+	public async Task GateJobAsync_FilesChangedThroughTheCheckoutsGit_RecordsNothing(string planted)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows keeps no executable file and makes few links.");
+		using TempDirectory folder = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		string judged = await CommitJudgedFilesAsync(real);
+		string tree = (await RealGit(real.Git, real.Job.Worktree, "rev-parse", judged + "^{tree}")).Trim();
+		await WriteAsync(Path.Combine(real.Root, ChecksPath), GitHubsChecks);
+		await RecordAsync(EarlierRecord);
+		await PlantAsync(real, planted);
+
+		string plain = Path.Combine(folder.Path, "plain");
+		await RealGit(real.Git, real.Root, "worktree", "add", "--detach", plain, judged);
+		string? checkedOut = File.Exists(Path.Combine(plain, TestFile))
+			? await File.ReadAllTextAsync(Path.Combine(plain, TestFile), TestContext.Current.CancellationToken)
+			: null;
+		checkedOut.Should().Be(
+			planted switch
+			{
+				"nothing" => RealTest,
+				"sparse patterns that leave out a test file" => null,
+				"attributes that give a file CRLF line endings" => RealTest.Replace("\n", "\r\n", StringComparison.Ordinal),
+				_ => OtherTest,
+			},
+			"a plain git worktree add shows what the plant does");
+
+		_branches.ReadAsync(real.Job.Worktree, real.Main, Arg.Any<CancellationToken>()).Returns(
+			Outcome<BranchChanges>.Ok(new BranchChanges(
+				judged, real.Main, Clean: true, GitDiff.ParseNameStatus("A\0docs/notes.md\0"), [], [])));
+		List<string> calls = [];
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>()).Returns(call =>
+		{
+			IReadOnlyList<string> args = call.Arg<IReadOnlyList<string>>();
+			calls.Add(string.Join(' ', args));
+			if (args[^1] == real.Job.Worktree)
+			{
+				return new CommandResult(0, WorktreeLog, string.Empty);
+			}
+
+			return args[0] == "--list" ? ListedAfterItsRestore(args[^1], _list) : FreshRun(args[^1]);
+		});
+		Gate sut = new(
+			real.Git, _branches, _checks, ["factory/**"], [], real.Folders, new FixedTime(FixedTime.Noon),
+			FixedOrigin.At(real.Main, new Dictionary<string, string> { [ChecksPath] = GitHubsChecksId }),
+			scratchFolder: _scratch.Path, testedTreeFolder: _tested.Path);
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(
+			Issue, merge: true, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		bool records = planted == "nothing";
+		outcome.Value.Should().BeEquivalentTo(
+			new { Passed = true, ErrorCode = (string?)null, Tests = records ? 12 : 13 });
+		(await ReadRecordAsync()).Should().Be(records ? $"{tree} 12\n" : EarlierRecord);
+		calls.Should().HaveCount(records ? 2 : 1);
+	}
+
+	// A test file of a real judged commit, and one of the same length a job's commands could plant.
+	private const string RealTest = "public sealed class ATests\n{\n}\n";
+	private const string OtherTest = "public sealed class BTests\n{\n}\n";
+
+	// Adds a commit to a real job's worktree with nested folders, an executable file, a link and GitHub's checks.sh.
+	private static async Task<string> CommitJudgedFilesAsync(RealJob real)
+	{
+		string worktree = real.Job.Worktree;
+		await WriteAsync(Path.Combine(worktree, ProjectFile), "<Project />\n");
+		await WriteAsync(Path.Combine(worktree, TestFile), RealTest);
+		await WriteAsync(Path.Combine(worktree, "docs", "guide", "deep", "notes.txt"), "deep\n");
+		await WriteAsync(Path.Combine(worktree, ScriptFile), "#!/bin/sh\necho run\n");
+		SetExecutable(Path.Combine(worktree, ScriptFile), true);
+		await WriteAsync(Path.Combine(worktree, ChecksPath), GitHubsChecks);
+		File.CreateSymbolicLink(Path.Combine(worktree, "docs", "latest"), "guide/deep/notes.txt");
+		await RealGit(real.Git, worktree, "add", "tests", "docs", "scripts", "factory");
+		await RealGit(real.Git, worktree, "commit", "-m", "judged");
+		return (await RealGit(real.Git, worktree, "rev-parse", "HEAD")).Trim();
+	}
+
+	// Writes that into the main checkout's .git, as a job's sandboxed commands could.
+	private static async Task PlantAsync(RealJob real, string planted)
+	{
+		string info = Path.Combine(real.Root, ".git", "info");
+		switch (planted)
+		{
+			case "nothing":
+				break;
+			case "sparse patterns that leave out a test file":
+				await RealGit(real.Git, real.Root, "config", "core.sparseCheckout", "true");
+				await WriteAsync(Path.Combine(info, "sparse-checkout"), $"/*\n!/{TestFile}\n");
+				break;
+			case "attributes that give a file CRLF line endings":
+				await WriteAsync(Path.Combine(info, "attributes"), $"/{TestFile} text eol=crlf\n");
+				break;
+			case "a loose object with other contents":
+				await WriteAsync(Path.Combine(real.Root, "other.cs"), OtherTest);
+				string other = (await RealGit(real.Git, real.Root, "hash-object", "-w", "other.cs")).Trim();
+				File.Delete(Path.Combine(real.Root, "other.cs"));
+				string id = (await RealGit(real.Git, real.Job.Worktree, "rev-parse", $"HEAD:{TestFile}")).Trim();
+				string Loose(string blob) => Path.Combine(real.Root, ".git", "objects", blob[..2], blob[2..]);
+				File.Delete(Loose(id));
+				File.Copy(Loose(other), Loose(id));
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(planted), planted, "No such row.");
+		}
+	}
+
+	[Theory]
+	[InlineData("a remove that fails")]
+	[InlineData("a prune that fails")]
+	[InlineData("a folder that can't be deleted")]
+	[UnsupportedOSPlatform("windows")]
+	public async Task GateJobAsync_FreshCheckoutCantBeRemoved_ChangesNothingAboutTheRun(string why)
+	{
+		// Arrange
+		bool stays = why == "a folder that can't be deleted";
+		Assert.SkipWhen(
+			stays && Environment.IsPrivilegedProcess, "Root changes a folder without write permission too.");
+		await RecordableRunAsync(ListHead + FastProjects);
+		_failingWorktreeCommand = why == "a prune that fails" ? "prune" : "remove";
+		_freshRun = fresh =>
+		{
+			if (stays)
+			{
+				string locked = Directory.CreateDirectory(Path.Combine(fresh, "locked")).FullName;
+				File.WriteAllText(Path.Combine(locked, "kept.txt"), "kept");
+				Writable(locked, false);
+			}
+
+			return FreshResults(fresh, fresh, reports: true);
+		};
+
+		try
+		{
+			// Act
+			Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: true);
+
+			// Assert
+			outcome.Value.Should().BeEquivalentTo(
+				new { Passed = true, Pushed = true, Held = false, ErrorCode = (string?)null, Tests = 12 });
+			(await GateLogAsync()).Should().Be(FreshLog);
+			(await ReadRecordAsync()).Should().Be($"{Tree} 12\n");
+			FilesIn(Path.Combine(Worktree, "TestResults")).Should().Equal(
+				".started", "coverage/Cobertura.xml", "flaky.tsv", "summary.md");
+			string fresh = AddedWorktrees().Should().ContainSingle().Subject;
+			_checkCalls.Should().Equal($"--list --in {fresh}", $"--merge --in {fresh}");
+			Recorded("remove").Should().ContainSingle();
+			Recorded("prune").Should().ContainSingle();
+			Directory.EnumerateDirectories(_scratch.Path)
+				.Should().Equal(stays ? [Path.GetDirectoryName(fresh)!] : []);
+		}
+		finally
+		{
+			foreach (string folder in Directory.EnumerateDirectories(_scratch.Path))
+			{
+				Writable(Path.Combine(folder, "main", "locked"), true);
+			}
+		}
+	}
+
+	// What an earlier run left in the worktree: its report, with every line of the changed file hit this often, another
+	// flaky test, another summary and a file no run writes now.
+	private void EarlierResults(string results, int hits)
+	{
+		WriteReport(Worktree, Worktree, hits, hits);
+		File.WriteAllText(Path.Combine(results, "flaky.tsv"), "Domain.Tests.Unit\tDomain.Tests.Unit.ClockTests.Ticks\n");
+		File.WriteAllText(Path.Combine(results, "summary.md"), "## An earlier run\n");
+		File.WriteAllText(Path.Combine(results, "leftover.txt"), "leftover");
+	}
+
+	// A passing fresh run with everything checks.sh leaves, its report naming files under this root, or with no report.
+	private static CommandResult FreshResults(string fresh, string root, bool reports)
+	{
+		string results = Directory.CreateDirectory(Path.Combine(fresh, "TestResults")).FullName;
+		if (reports)
+		{
+			WriteReport(fresh, root, 1, 1, 1, 1, 0);
+		}
+
+		File.WriteAllText(Path.Combine(results, ".started"), string.Empty);
+		File.WriteAllText(Path.Combine(results, "flaky.tsv"), "UI.Tests.Unit\tUI.Tests.Unit.PageTests.Loads\n");
+		File.WriteAllText(Path.Combine(results, "summary.md"), "## The fresh run\n");
+		File.WriteAllText(Path.Combine(results, "checks-passed"), $"full {Head}\n");
+		File.WriteAllText(Path.Combine(results, "checks-ignored"), string.Empty);
+		return new CommandResult(0, FreshLog, string.Empty);
+	}
+
+	// A new folder in /dev/shm, which is a filesystem of its own.
+	private static string InSharedMemory()
+	{
+		string folder = $"/dev/shm/workshop-tests-{Guid.NewGuid():N}";
+		try
+		{
+			Assert.SkipUnless(Directory.Exists("/dev/shm"), "There's no /dev/shm here.");
+			return Directory.CreateDirectory(folder).FullName;
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+		{
+			Assert.Skip("/dev/shm can't be written here.");
+			throw;
+		}
+	}
+
+	// The files in a folder and below it, as paths relative to it.
+	private static string[] FilesIn(string folder)
+	{
+		return [.. Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+			.Select(file => Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/'))
+			.Order(StringComparer.Ordinal)];
+	}
+
+	[Theory]
+	[InlineData("passes")]
+	[InlineData("a fresh run that fails")]
+	[InlineData("cancelled during the fresh run")]
+	[InlineData("a worktree add that fails")]
+	[InlineData("a checkout with one file missing")]
+	[InlineData("a nuget.config above from the start")]
+	[InlineData("a nuget.config above since the fresh run")]
+	[InlineData("a slow test project")]
+	[InlineData("a list that fails")]
+	public async Task GateJobAsync_FreshCheckout_IsMadeAsTheBaselinesAndRemoved(string end)
+	{
+		// Arrange
+		await RecordableRunAsync(ListHead + FastProjects);
+		_origin.Answer = Outcome<OriginMain>.Ok(
+			new OriginMain(Verified, new Dictionary<string, string> { [ChecksPath] = GitHubsChecksId }));
+		using CancellationTokenSource stop = new();
+		string config = Path.Combine(_scratch.Path, "nuget.config");
+		List<string[]> beside = [];
+		Func<string, CommandResult> run = FreshRun;
+		_freshRun = fresh =>
+		{
+			beside.Add([.. Directory.EnumerateFiles(Path.GetDirectoryName(fresh)!)
+				.Select(file => Path.GetFileName(file)).Order(StringComparer.Ordinal)]);
+			return run(fresh);
+		};
+		switch (end)
+		{
+			case "a fresh run that fails":
+				run = fresh => FreshRun(fresh) with { ExitCode = 1 };
+				break;
+			case "cancelled during the fresh run":
+				run = _ =>
+				{
+					stop.Cancel();
+					throw new OperationCanceledException(stop.Token);
+				};
+				break;
+			case "a nuget.config above since the fresh run":
+				run = fresh =>
+				{
+					File.WriteAllText(config, "<configuration />");
+					return FreshRun(fresh);
+				};
+				break;
+			case "a worktree add that fails":
+				FreshCheckoutsAreMade(addExitCode: 128);
+				break;
+			case "a checkout with one file missing":
+				_checkedOut = fresh => File.Delete(Path.Combine(fresh, TestFile));
+				break;
+			case "a nuget.config above from the start":
+				await WriteAsync(config, "<configuration />");
+				break;
+			case "a slow test project":
+				_list = _ => new CommandResult(
+					0, ListHead + "slow\tdocker\ttests/AppHost.Tests/AppHost.Tests.csproj\n", string.Empty);
+				break;
+			case "a list that fails":
+				_list = _ => new CommandResult(1, ListHead + FastProjects, "no restore");
+				break;
+		}
+
+		Gate sut = GateRecording(_tested.Path);
+		Task<Outcome<GateRun>> GateOnceAsync() => sut.GateJobAsync(Issue, merge: true, push: false, stop.Token);
+
+		// Act
+		Exception? thrown = await Record.ExceptionAsync(GateOnceAsync);
+
+		// Assert
+		bool cancelled = end == "cancelled during the fresh run";
+		(thrown is OperationCanceledException).Should().Be(cancelled, thrown?.ToString());
+		Directory.EnumerateFileSystemEntries(_scratch.Path).Select(entry => Path.GetFileName(entry))
+			.Should().Equal(
+				end is "a nuget.config above from the start" or "a nuget.config above since the fresh run"
+					? ["nuget.config"]
+					: []);
+		bool ran = end is "passes" or "a fresh run that fails" || cancelled;
+		if (ran)
+		{
+			beside.Should().ContainSingle().Which.Should().Equal(
+				"Directory.Build.props", "Directory.Build.rsp", "Directory.Build.targets", "Directory.Packages.props",
+				"Directory.Solution.props", "Directory.Solution.targets", "dotnet-tools.json", "global.json",
+				"pnpm-workspace.yaml");
+		}
+
+		if (ran || end == "a checkout with one file missing")
+		{
+			string fresh = AddedWorktrees().Should().ContainSingle().Subject;
+			string git = $"-C|{_root.Path}|{WorktreeGitTests.Options}-c|core.hooksPath=/dev/null|worktree|";
+			Recorded("worktree").Should().Equal(
+				($"{git}add|--detach|{fresh}|{Head}", WorktreeGitTests.Variables),
+				($"{git}remove|--force|--force|{fresh}", WorktreeGitTests.Variables),
+				($"{git}prune", WorktreeGitTests.Variables));
+		}
+
+		if (end == "passes")
+		{
+			File.Delete(Path.Combine(Folder.Path, "gate.json"));
+			(await GateOnceAsync()).Value!.Passed.Should().BeTrue();
+			AddedWorktrees().Select(added => Path.GetDirectoryName(added)).Should().HaveCount(2)
+				.And.OnlyHaveUniqueItems();
+		}
+	}
+
+	// Makes the one difference that row is about, and gives the origin check to run with.
+	private async Task<IOriginCheck> ChecksDifferAsync(string what)
+	{
+		switch (what)
+		{
+			case "the judged commit's differs":
+				// Any other read of the path, as at HEAD or with plain git, answers GitHub's.
+				OtherReadsOf(ChecksPath, new CommandResult(0, GitHubsChecksId + "\n", string.Empty));
+				ScriptRead(new CommandResult(0, OtherChecksId + "\n", string.Empty));
+				break;
+			case "the running copy differs":
+				await WriteAsync(RunningChecks, OtherChecks);
+				await WriteAsync(Path.Combine(Worktree, "factory", "checks.sh"), GitHubsChecks);
+				break;
+			case "both are the same, and not GitHub's":
+				await WriteAsync(RunningChecks, OtherChecks);
+				ScriptRead(new CommandResult(0, OtherChecksId + "\n", string.Empty));
+				IOriginCheck origin = Substitute.For<IOriginCheck>();
+				origin.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(
+					GitHubNames((ChecksPath, GitHubsChecksId)), GitHubNames((ChecksPath, OtherChecksId)));
+				return origin;
+			case "GitHub names none":
+				_origin.Answer = GitHubNames();
+				break;
+			case "GitHub names only one at the root":
+				_origin.Answer = GitHubNames(("checks.sh", GitHubsChecksId));
+				break;
+			case "a rev-parse that fails after it printed GitHub's id":
+				ScriptRead(new CommandResult(128, GitHubsChecksId + "\n", "fatal: bad object"));
+				break;
+			case "a rev-parse that answers the id without its last digit":
+				ScriptRead(new CommandResult(0, GitHubsChecksId[..^1] + "\n", string.Empty));
+				break;
+			case "a running copy made GitHub's while the checks ran":
+				await WriteAsync(RunningChecks, OtherChecks);
+				_freshRun = fresh =>
+				{
+					File.WriteAllText(RunningChecks, GitHubsChecks);
+					return FreshRun(fresh);
+				};
+				_worktreeRun = () =>
+				{
+					File.WriteAllText(RunningChecks, GitHubsChecks);
+					return new CommandResult(0, WorktreeLog, string.Empty);
+				};
+				break;
+			case "a running copy changed while the list was read":
+				_list = _ =>
+				{
+					File.WriteAllText(RunningChecks, OtherChecks);
+					return new CommandResult(0, ListHead + FastProjects, string.Empty);
+				};
+				break;
+			case "a running copy changed during the fresh run":
+				_freshRun = fresh =>
+				{
+					File.WriteAllText(RunningChecks, OtherChecks);
+					return FreshRun(fresh);
+				};
+				break;
+			default:
+				await ReplaceRunningChecksAsync(what);
+				break;
+		}
+
+		return _origin;
+	}
+
+	// Takes the running copy away, or puts something in its place that isn't a plain file.
+	private async Task ReplaceRunningChecksAsync(string what)
+	{
+		File.Delete(RunningChecks);
+		switch (what)
+		{
+			case "no running copy":
+				break;
+			case "a folder in the running copy's place":
+				Directory.CreateDirectory(RunningChecks);
+				break;
+			case "a link to a file with the right bytes":
+				Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows makes a link only for some users.");
+				string target = Path.Combine(_scratch.Path, "checks.sh");
+				await WriteAsync(target, GitHubsChecks);
+				File.CreateSymbolicLink(RunningChecks, target);
+				break;
+			case "a named pipe in the running copy's place":
+				await PipeAsync(RunningChecks);
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(what), what, "No such row.");
+		}
+	}
+
+	// The tests' Gate, keeping its record of the tested tree in this folder.
+	private Gate GateRecording(string testedTreeFolder, IOriginCheck? origin = null)
+	{
+		return new Gate(
+			_git, _branches, _checks, ["factory/**", "global.json", ".github/**"], ["src/UI/Security/**"], _folders,
+			new FixedTime(FixedTime.Noon), origin ?? _origin, ownedFiles: ["factory/bin/"], protectedPatch: _patch,
+			scripts: _scripts, scratchFolder: _freshIn ?? _scratch.Path,
+			branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
+			testedTreeFolder: testedTreeFolder);
+	}
+
+	// gate.cs <issue> --merge, with --push --head <head> when it pushes.
+	private Task<Outcome<GateRun>> MergeGateAsync(string testedTreeFolder, bool push, IOriginCheck? origin = null)
+	{
+		return GateRecording(testedTreeFolder, origin).GateJobAsync(
+			Issue, merge: true, push, TestContext.Current.CancellationToken, push ? Head : null);
+	}
+
+	// What the checks print in the fresh checkout, 12 tests, and in the job's worktree, 13, where the baseline has 10:
+	// both pass, so only the count tells which run was judged.
+	private static readonly string FreshLog = PassingChecks(7, 5);
+	private static readonly string WorktreeLog = PassingChecks(8, 5);
+
+	// How the checks answer each call a recording run may make, given the fresh checkout where it's in one; a test
+	// replaces the one it's about.
+	private readonly List<string> _checkCalls = [];
+	private Func<string, CommandResult> _list = _ => new CommandResult(0, ListHead + FastProjects, string.Empty);
+	private Func<string, CommandResult> _freshRun = FreshRun;
+	private Func<CommandResult> _worktreeRun = () => new CommandResult(0, WorktreeLog, string.Empty);
+
+	// The scratch folder of a recording run, when it isn't the tests' own.
+	private string? _freshIn;
+
+	// What a test does to the files git's worktree add wrote, right after it, and the git worktree command that fails.
+	private Action<string> _checkedOut = _ => { };
+	private string? _failingWorktreeCommand;
+
+	// Everything a passing --merge run needs to record, over an earlier record: a git that makes the fresh checkout,
+	// checks that pass there with this list of its tiers, the judged commit's tree, and one factory/checks.sh in
+	// GitHub's main, the judged commit and the main checkout. Any other call of the checks, any other read of a tree or
+	// of that path, and a read of any other folder's branch, fails.
+	private async Task RecordableRunAsync(string list)
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows keeps no executable file, so no checkout of one records.");
+		await RecordAsync(EarlierRecord);
+		_list = _ => new CommandResult(0, list, string.Empty);
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call => ChecksOf(call.Arg<IReadOnlyList<string>>()));
+		FreshCheckoutsAreMade();
+		BranchRead(() => Outcome<BranchChanges>.Ok(_changes));
+		CommandResult refused = new(128, string.Empty, "fatal: not the read this test answers");
+		OtherReadsOf("^{tree}", refused);
+		OtherReadsOf(ChecksPath, refused);
+		_origin.Answer = GitHubNames((ChecksPath, GitHubsChecksId));
+		ScriptRead(new CommandResult(0, GitHubsChecksId + "\n", string.Empty));
+		await WriteAsync(RunningChecks, GitHubsChecks);
+		TreeRead(new CommandResult(0, Tree + "\n", string.Empty));
+		WorktreeHead(Head);
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+	}
+
+	private CommandResult ChecksOf(IReadOnlyList<string> args)
+	{
+		_checkCalls.Add(string.Join(' ', args));
+		string folder = args[^1];
+		return args.SkipLast(1).ToArray() switch
+		{
+			["--list", "--in"] when IsFresh(folder) => ListedAfterItsRestore(folder, _list),
+			["--merge", "--in"] when IsFresh(folder) => _freshRun(folder),
+			["--merge", "--in"] or ["--in"] when folder == Worktree => _worktreeRun(),
+			_ => new CommandResult(2, string.Empty, "checks.sh: not a call this test answers"),
+		};
+	}
+
+	// checks.sh --list restores first, so it leaves files in an obj folder of the checkout it's asked about.
+	private static CommandResult ListedAfterItsRestore(string fresh, Func<string, CommandResult> list)
+	{
+		string obj = Directory.CreateDirectory(Path.Combine(fresh, "tests", "A.Tests", "obj")).FullName;
+		File.WriteAllText(Path.Combine(obj, "project.assets.json"), "{}\n");
+		return list(fresh);
+	}
+
+	// Whether this is a checkout in a workshop-merge-tests- folder directly in the scratch folder.
+	private bool IsFresh(string checkout)
+	{
+		string? folder = Path.GetDirectoryName(checkout);
+		return folder is not null
+			&& Path.GetFileName(folder).StartsWith("workshop-merge-tests-", StringComparison.Ordinal)
+			&& Path.GetDirectoryName(folder) == (_freshIn ?? _scratch.Path);
+	}
+
+	// git's worktree commands and the lookups before them, each stopped by a cancelled token, as a real git is. The add
+	// writes the judged commit's files, whatever its exit code, and then the test changes them.
+	private void FreshCheckoutsAreMade(int addExitCode = 0)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "config" || CommandOf(args) == "worktree"),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				call.Arg<CancellationToken>().ThrowIfCancellationRequested();
+				IReadOnlyList<string> args = call.Arg<IReadOnlyList<string>>();
+				if (CommandOf(args) == "config")
+				{
+					return new CommandResult(1, string.Empty, string.Empty);
+				}
+
+				if (IsWorktreeAdd(args))
+				{
+					CheckOutJudgedFiles(args[^2]);
+					_checkedOut(args[^2]);
+					return new CommandResult(addExitCode, string.Empty, addExitCode == 0 ? string.Empty : "fatal: no space");
+				}
+
+				return _failingWorktreeCommand is string failing && args.Contains(failing)
+					? new CommandResult(128, string.Empty, "fatal: not now")
+					: new CommandResult(0, string.Empty, string.Empty);
+			});
+	}
+
+	private static void CheckOutJudgedFiles(string checkout)
+	{
+		foreach ((string path, string content) in JudgedFiles)
+		{
+			string file = Path.Combine(checkout, path);
+			Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+			File.WriteAllText(file, content);
+		}
+
+		SetExecutable(Path.Combine(checkout, ScriptFile), true);
+	}
+
+	// A passing run in the fresh checkout, which leaves its coverage there.
+	private static CommandResult FreshRun(string fresh)
+	{
+		WriteReport(fresh, fresh, 1, 1, 1, 1, 0);
+		return new CommandResult(0, FreshLog, string.Empty);
+	}
+
+	// Writes the merged coverage of src/UI/Program.cs into a tree's TestResults.
+	private static void WriteReport(string tree, string root, params int[] hits)
+	{
+		string file = Path.Combine(tree, "TestResults", "coverage", "Cobertura.xml");
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		File.WriteAllText(file, Report(root, hits));
+	}
+
+	// The merged coverage as a run in this folder names the file it measured.
+	private static string Report(string root, params int[] hits)
+	{
+		IEnumerable<string> lines = hits.Select((hit, line) => $"<line number=\"{line + 1}\" hits=\"{hit}\" />");
+		return "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<coverage><packages><package name=\"UI\"><classes>"
+			+ $"<class name=\"C\" filename=\"{root}/src/UI/Program.cs\"><lines>{string.Concat(lines)}</lines></class>"
+			+ "</classes></package></packages></coverage>\n";
+	}
+
+	// What a read of the job's worktree answers; one of any other folder fails.
+	private void BranchRead(Func<Outcome<BranchChanges>> answer)
+	{
+		_branches.ReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns(call => call.ArgAt<string>(0) == Worktree
+				? answer()
+				: Outcome<BranchChanges>.Fail("Git.Failed", "not the job's worktree"));
+	}
+
+	private Task<string> GateLogAsync()
+	{
+		return File.ReadAllTextAsync(Folder.GateLogPath, TestContext.Current.CancellationToken);
+	}
+
+	// A held run changes a protected file its intake names; any other needs nothing more than what's set up.
+	private async Task HeldWhenAskedAsync(string push)
+	{
+		if (push == "held for a person")
+		{
+			await ProtectedFilesAsync(CiPath);
+			Diff($"M\0{CiPath}\0M\0src/UI/Program.cs\0");
+		}
+	}
+
+	// What git answers every read of an object whose name ends in this, until a test answers one of them by itself.
+	private void OtherReadsOf(string ending, CommandResult result)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => ReadsOneOf(args, ending)),
+				Arg.Any<CancellationToken>())
+			.Returns(result);
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => ReadsOneOf(args, ending)),
+				Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<CancellationToken>())
+			.Returns(result);
+	}
+
+	private static bool ReadsOneOf(IReadOnlyList<string> args, string ending)
+	{
+		return args[^1].EndsWith(ending, StringComparison.Ordinal);
+	}
+
+	// What git answers the read of the judged commit's tree by its id, with a worktree read's options and variables.
+	private void TreeRead(CommandResult result, Action? then = null)
+	{
+		JudgedCommitRead("^{tree}", result, then);
+	}
+
+	// What git answers the read of the judged commit's factory/checks.sh, asked the same way.
+	private void ScriptRead(CommandResult result, Action? then = null)
+	{
+		JudgedCommitRead(":" + ChecksPath, result, then);
+	}
+
+	private void JudgedCommitRead(string what, CommandResult result, Action? then)
+	{
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args.SequenceEqual(Protected(Worktree, "rev-parse", "--verify", Head + what))),
+				Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
+				Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				then?.Invoke();
+				return result;
+			});
+	}
+
+	// GitHub's main at the head, with these files' blob ids.
+	private static Outcome<OriginMain> GitHubNames(params (string Path, string Id)[] blobs)
+	{
+		return Outcome<OriginMain>.Ok(new OriginMain(Head, blobs.ToDictionary(blob => blob.Path, blob => blob.Id)));
+	}
+
+	// Runs it on a thread of its own, so a read that waits on a named pipe for ever fails the test and doesn't hang it.
+	private static Task<T> WithinPipeWaitAsync<T>(Func<Task<T>> run)
+	{
+		return Task.Run(run, TestContext.Current.CancellationToken)
+			.WaitAsync(PipeWait, TestContext.Current.CancellationToken);
+	}
+
+	// A named pipe nobody writes to, so a reader that opens it waits for ever.
+	private static async Task PipeAsync(string path)
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
+		CommandResult made = await new ProcessCommandRunner("mkfifo").RunAsync(
+			[path], TestContext.Current.CancellationToken);
+		made.ExitCode.Should().Be(0, made.Error);
+	}
+
+	private static Task WriteAsync(string file, string content)
+	{
+		Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+		return File.WriteAllTextAsync(file, content, TestContext.Current.CancellationToken);
+	}
+
+	private void GitHubsMain(string commit, string? tree)
+	{
+		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(commit, new Dictionary<string, string>(), tree));
+	}
+
+	private Task RecordAsync(string content)
+	{
+		return File.WriteAllTextAsync(RecordPath, content, TestContext.Current.CancellationToken);
+	}
+
+	private Task<string> ReadRecordAsync()
+	{
+		return File.ReadAllTextAsync(RecordPath, TestContext.Current.CancellationToken);
 	}
 }
