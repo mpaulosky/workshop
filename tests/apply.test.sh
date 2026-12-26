@@ -1999,6 +1999,15 @@ begin_row
 rm "$judged/$odd"
 passes_on_judged --docs
 sent_for_every_check
+# A caller's shell options don't change which names are documents, as the hook reads them.
+row="a file ending in .MD deleted, then a documents' pass, with nocasematch from the caller"
+begin_session
+echo "int big;" >"$judged/BIG.MD"
+passes_on_judged
+rm "$judged/BIG.MD"
+PATH="$stop_work/tools:$PATH" env BASHOPTS=nocasematch "$source_dir/factory/checks.sh" --docs --in "$judged" \
+	>"$stop_work/checks.log" 2>&1 || fail "$(keeps) (the run passes)"
+sent_for_every_check
 row="a code file deleted, then two documents' passes"
 begin_row
 rm "$judged/lib.cs"
