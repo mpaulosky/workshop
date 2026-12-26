@@ -938,6 +938,17 @@
   busybox) and without it fails before the build with `checks.sh: missing tool: setsid`. macOS doesn't come with it.
   `checks.sh` turns job control off for itself (`set +m`), since with a caller's `bash -m` or exported `SHELLOPTS`
   `setsid` would fork and exit 0, and a failed run would count as passed.
+- `checks.sh` writes three files to `TestResults/` when it passes, for the Stop hook (`.claude/hooks/on-stop.py`):
+  `checks-passed`, `checks-ignored` (the git-ignored files the run wrote) and `checks-files`, the path of every
+  regular file and link in the tree, each ending in a NUL. A `--docs` pass also keeps the paths of the earlier list
+  that aren't documents, and a run that fails or is killed leaves the last pass's list as it was. The Stop hook judges
+  a change by files, never by a folder's time. A file changed when it was modified after the passing run's start, when
+  the list that run wrote, `TestResults/checks-files`, names it and it's gone, or when the list doesn't name it and it
+  was made, moved or renamed after that start. With no pass, the session's start takes the run's place. A sandbox's
+  placeholder, which is an empty file no one may write or a link to `/dev/null`, is never on the list and is no
+  change. With no list, one over 16 MiB or one that isn't a plain file, a deleted file isn't seen; the pre-push hook
+  and CI still run the checks. The folders the hook skips, what's a placeholder and what's a document are each written
+  in both files, so change them together.
 - `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page (a card opens its panel
   through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the
   checkout's folder). It has no scripts but one, and that only while a job waits on its person with a question: above

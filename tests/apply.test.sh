@@ -1799,6 +1799,7 @@ cat >"$stop_work/tools/shellcheck" <<FAKE
 case "\${CHECKS_STEP:-}" in
 fail) exit 1 ;;
 wait) touch "$stop_work/waiting" && exec sleep 60 ;;
+link) ln -sfn "$stop_work/outside-folder" "$judged/TestResults/checks-files" ;;
 esac
 FAKE
 chmod +x "$stop_work/tools/"*
@@ -1830,8 +1831,21 @@ ln -s lib.cs "$judged/link-to-file" && ln -s sub "$judged/link-to-folder" && ln 
 placeholder "$judged/.profile" && placeholder "$judged/.claude/loop.md" && ln -s /dev/null "$judged/.claude/routines"
 date_back
 cp -a "$judged" "$stop_work/before-pass"
-passes_on_judged
-cp -a "$judged" "$stop_work/after-pass"
+rows=0
+# Each row is a session of its own, so no row meets the limit on how often Claude is sent back. It starts from a new copy
+# of the worktree, whose files are older than the session and the pass, change times too: a file a pass wrongly left off
+# its list then stays unseen, instead of looking new.
+begin_session() {
+	rows=$((rows + 1))
+	put_back before-pass
+	sleep 0.03
+	start "row-$rows"
+}
+begin_row() {
+	begin_session
+	passes_on_judged
+}
+ask() { answer="$(stop_judged "row-$rows")"; }
 
 # What happens in the worktree after the pass, by the row's name.
 after_pass() {
@@ -1895,12 +1909,8 @@ after_pass() {
 	*) fail "no such row: $1" ;;
 	esac
 }
-# Each row is a session of its own, so no row meets the limit on how often Claude is sent back.
-rows=0
-ask() { answer="$(stop_judged "row-$rows")"; }
 ask_after_pass() {
-	rows=$((rows + 1))
-	put_back after-pass
+	begin_row
 	after_pass "$1"
 	ask
 }
@@ -1969,15 +1979,8 @@ for row in "a full pass" "a documents' pass" "a pass with a folder no one may re
 done
 
 # What the list holds after the runs that follow a full pass. Each row starts from a full pass in a session the hook saw
-# start, and ends with the hook's answer in $answer.
+# start.
 keeps() { printf "keeps what the last pass listed: %s" "$row"; }
-begin_row() {
-	rows=$((rows + 1))
-	put_back before-pass
-	sleep 0.03
-	start "row-$rows"
-	passes_on_judged
-}
 sent_for_every_check() {
 	ask
 	contains "$(keeps)" "exit=2" "$answer"
@@ -2075,14 +2078,28 @@ code=0
 checks_on_judged --docs || code=$?
 equals "$(keeps)" 0 "$code"
 
-# With no usable list, files are judged by their times alone, so each row's files are older than the pass or the
-# session, change times too: a new copy of the worktree each time.
+# A link made during the run, to a folder: the new list replaces it, and nothing goes into the folder.
+row="a link to a folder made where the list goes, during the run"
+begin_row
+mkdir -p "$stop_work/outside-folder"
+CHECKS_STEP="link" passes_on_judged --docs
+equals "$(keeps) (nothing goes through it)" "" "$(ls -A "$stop_work/outside-folder")"
+equals "$(keeps) (a plain file)" "regular file" "$(stat -c %F "$passed_list" 2>&1)"
+# TestResults/ itself may be a link: it goes, and what it leads to stays as it was.
+row="a link where TestResults/ goes"
+begin_row
+rm -rf "$stop_work/outside-results" && mkdir "$stop_work/outside-results"
+echo "keep me" >"$stop_work/outside-results/victim"
+rm -rf "$judged/TestResults" && ln -s "$stop_work/outside-results" "$judged/TestResults"
+passes_on_judged --docs
+equals "$(keeps) (the linked folder is untouched)" "victim: keep me" \
+	"$(cd "$stop_work/outside-results" && grep -r . . | sed 's|^\./||; s|:|: |')"
+equals "$(keeps) (a folder of its own)" "directory" "$(stat -c %F "$judged/TestResults")"
+
+# With no usable list, files are judged by their times alone.
 for source in "no pass in the session" "a full record with no list" "a list that is a link" "a list that is a named pipe"; do
 	for change in edited new renamed "moved in" deleted placeholder; do
-		rows=$((rows + 1))
-		put_back before-pass
-		sleep 0.03
-		start "row-$rows"
+		begin_session
 		if [[ "$source" != "no pass in the session" ]]; then
 			passes_on_judged
 			mv "$passed_list" "$stop_work/real-list" || fail "the pass writes a list"
@@ -2115,10 +2132,7 @@ done
 for row in "checks-files at 16,777,216 bytes" "checks-files at 16,777,217 bytes" \
 	"checks-files at 16,777,217 bytes, with an edit" "checks-ignored at 1,048,576 bytes" \
 	"checks-ignored at 1,048,577 bytes"; do
-	rows=$((rows + 1))
-	put_back before-pass
-	sleep 0.03
-	passes_on_judged
+	begin_row
 	size="${row#* at }" && size="${size%% bytes*}" && size="${size//,/}"
 	if [[ "$row" == checks-files* ]]; then
 		truncate -s "$size" "$passed_list"
@@ -2142,7 +2156,9 @@ done
 
 rm -f "$stop_work/git-ran" "$stop_work/checks-ran"
 name="runs no program to judge a listed file that's gone"
-PATH="$stop_work/fakebin:$PATH" ask_after_pass "a file deleted from sub/"
+begin_row
+after_pass "a file deleted from sub/"
+PATH="$stop_work/fakebin:$PATH" ask
 contains "$name" "exit=2" "$answer"
 check "$name (git)" test ! -e "$stop_work/git-ran"
 check "$name (the project's checks)" test ! -e "$stop_work/checks-ran"

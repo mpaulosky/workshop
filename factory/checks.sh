@@ -52,8 +52,17 @@
 # skipped and say so.
 #
 # A run that passes writes TestResults/checks-passed: "full" or "docs", and the commit it started on, timed at the
-# run's start, and TestResults/checks-ignored, the git-ignored files the run wrote. The Stop hook
-# (.claude/hooks/on-stop.py) reads them to let Claude stop; a new run removes them first.
+# run's start, TestResults/checks-ignored, the git-ignored files the run wrote, and TestResults/checks-files, the files
+# there as it passed. The Stop hook (.claude/hooks/on-stop.py) reads them to let Claude stop. A new run removes the
+# first two at its start and keeps the last pass's checks-files until it passes itself, so a run that fails or is
+# killed never hides a deleted file.
+#
+# The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after the
+# passing run's start, when the list that run wrote, TestResults/checks-files, names it and it's gone, or when the
+# list doesn't name it and it was made, moved or renamed after that start. With no pass, the session's start takes the
+# run's place. A sandbox's placeholder, which is an empty file no one may write or a link to /dev/null, is never on
+# the list and is no change. With no list, one over 16 MiB or one that isn't a plain file, a deleted file isn't seen;
+# the pre-push hook and CI still run the checks.
 #
 # Each step's outcome and time go to TestResults/steps.tsv, and each test project writes a TRX report there. As it
 # exits, it runs factory/bin/summary.cs, which turns them into TestResults/summary.md; CI shows that on the run's page.
@@ -245,33 +254,70 @@ need() {
 }
 need git
 
-# TestResults/ is gitignored and holds only this run's output.
+# TestResults/ is gitignored and holds only this run's output, and the last pass's list of files until this run passes.
 results="$PWD/TestResults"
 steps_file="$results/steps.tsv"
-rm -rf "$results"
+passed_files="$results/checks-files"
+# Removes whatever is where the list goes when it isn't a plain file, so nothing is read or written through a link and
+# nothing waits on a pipe.
+only_plain_list() { [[ -f "$passed_files" && ! -L "$passed_files" ]] || rm -rf "$passed_files"; }
+# A link in the folder's place goes by itself, with nothing behind it touched.
+[[ -d "$results" && ! -L "$results" ]] || rm -rf "$results"
 mkdir -p "$results"
+find "$results" -mindepth 1 -maxdepth 1 ! -name checks-files -exec rm -rf -- {} +
+only_plain_list
 # The run's start, which a pass records as its time: a change made while the checks ran isn't covered by them.
 touch "$results/.started"
 started_commit="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 
+# The names of the folders the Stop hook skips (SKIPPED and SKIPPED_PATHS in .claude/hooks/on-stop.py), as find's tests.
+hook_skips=(\( -name .git -o -name bin -o -name obj -o -name node_modules -o -name TestResults
+	-o -name .worktrees -o -name .vs -o -name .idea -o -name .pnpm-store -o -name __pycache__ -o -name coverage
+	-o -path ./.claude/worktrees -o -path ./factory/jobs \))
+
 # The git-ignored files and folders the run wrote, such as a build's generated CSS, NUL-separated and relative to the
-# tree, a folder ending in /, for the Stop hook to leave out of what changed after the pass. It prunes the folders the hook skips anyway
-# (SKIPPED and SKIPPED_PATHS in .claude/hooks/on-stop.py), so build output doesn't swell the list. Git judges what's
-# ignored here, since the hook runs no programs. An incomplete list only means the hook asks for the checks again.
+# tree, a folder ending in /, for the Stop hook to leave out of what changed after the pass. It prunes what the hook
+# skips anyway, so build output doesn't swell the list. Git judges what's ignored here, since the hook runs no programs.
+# An incomplete list only means the hook asks for the checks again.
 list_ignored() {
-	find . -mindepth 1 \( -name .git -o -name bin -o -name obj -o -name node_modules -o -name TestResults \
-		-o -name .worktrees -o -name .vs -o -name .idea -o -name .pnpm-store -o -name __pycache__ -o -name coverage \
-		-o -path ./.claude/worktrees -o -path ./factory/jobs \) -prune -o -newer "$results/.started" \
+	find . -mindepth 1 "${hook_skips[@]}" -prune -o -newer "$results/.started" \
 		\( -type d -printf '%P/\0' -o -printf '%P\0' \) |
 		git check-ignore -z --stdin | sort -z || true
 }
 
+# Every regular file and link in the tree, git-ignored ones too, each path relative to the tree and ending in a NUL. It
+# leaves out the folders the hook skips, and a sandbox's placeholders, as is_placeholder in the hook tells them. A folder
+# no one may read is left out with a word from find, and fails nothing.
+list_files_there() {
+	find . -mindepth 1 -type d "${hook_skips[@]}" -prune -o \( -type f -empty ! -perm /222 \) -o \
+		\( -type l -lname /dev/null \) -o \( -type f -o -type l \) -printf '%P\0' || true
+}
+
+# The paths the last pass listed that aren't documents, as is_doc in the hook tells them.
+list_earlier_code() {
+	local path LC_ALL=C
+	[[ -f "$passed_files" && ! -L "$passed_files" ]] || return 0
+	while IFS= read -r -d '' path; do
+		[[ -z "$path" || "$path" == *.md && ("$path" != */* || "$path" == docs/*) ]] || printf '%s\0' "$path"
+	done <"$passed_files"
+}
+
 # A pass: the record the Stop hook reads, with the commit and the time the run started on, after the list of the
-# git-ignored files the run wrote.
+# git-ignored files the run wrote. The list of the files there replaces the last pass's in one step, and last, so a run
+# killed here leaves the old one. The documents' checks judged no code, so their list keeps the code files an earlier
+# pass listed: one that's gone still asks for every check.
 record_pass() {
+	local new_files
+	new_files="$(mktemp "$results/.checks-files.XXXXXX")"
+	{
+		list_files_there
+		[[ "$1" != docs ]] || list_earlier_code
+	} | LC_ALL=C sort -zu >"$new_files"
 	list_ignored >"$results/checks-ignored"
 	printf '%s %s\n' "$1" "$started_commit" >"$results/checks-passed"
 	touch -r "$results/.started" "$results/checks-passed"
+	only_plain_list
+	mv -f "$new_files" "$passed_files"
 }
 
 # Microseconds since the epoch, from bash's own clock; EPOCHREALTIME's separator follows the locale.

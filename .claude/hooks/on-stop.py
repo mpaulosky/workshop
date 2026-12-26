@@ -4,28 +4,33 @@
 A SessionStart and Stop hook (.claude/settings.json wires both; apply.sh merges them into a target's). It runs no
 program at all, git included. Hooks run outside the sandbox, and a sandboxed command can write factory/checks.sh, the
 build files, .gitattributes and .git/config, through which git runs commands of the repository's choosing (filters,
-fsmonitor, a promisor remote's fetch). So it reads files and their modification times itself, and nothing else.
+fsmonitor, a promisor remote's fetch). So it reads files and their times itself, and nothing else.
+
+The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after the
+passing run's start, when the list that run wrote, TestResults/checks-files, names it and it's gone, or when the list
+doesn't name it and it was made, moved or renamed after that start. With no pass, the session's start takes the run's
+place. A sandbox's placeholder, which is an empty file no one may write or a link to /dev/null, is never on the list
+and is no change. With no list, one over 16 MiB or one that isn't a plain file, a deleted file isn't seen; the
+pre-push hook and CI still run the checks.
 
 A passing factory/checks.sh writes TestResults/checks-passed, "full" or "docs" (a --docs run), timed at the moment the
-run started. The worktree changed after it when a file or folder in it was modified later; a folder stands in for what
-was removed from it. Build output, packages, test results and git's own folder are skipped (SKIPPED), and so is a folder
-change that their own creation explains. So is a git-ignored file or folder the run wrote, such as a build's generated
-CSS, while it's as the run left it: the run lists them in TestResults/checks-ignored, since git, which this hook doesn't
-run, judges what's ignored. That list is written as the run passes, so its time marks the run's end: a folder last
-changed between the run's start and its end is the run's own, such as one a build step created and removed a temporary
-file in, and isn't counted, though the files in it still are. So a file deleted during a passing run doesn't send Claude
-back; the pre-push hook and CI still run the checks. With no record, the session's start, which this hook notes at
-SessionStart, is the line, so a session that changed nothing isn't sent back; a worktree made during the session looks
-changed, so its first stop asks for the checks. Then it exits 2 telling Claude to run the checks itself, in its own
-sandboxed shell. A "docs" record covers a session that changed only Markdown at the root or under docs/; a "full" record
-covers everything before it.
+run started, and TestResults/checks-files, the files there as it passed. Build output, packages, test results and
+git's own folder are skipped (SKIPPED). So is a git-ignored file the run wrote, such as a build's generated CSS, while
+it's as the run left it: the run lists them in TestResults/checks-ignored, since git, which this hook doesn't run,
+judges what's ignored. A file deleted while a passing run is still going isn't on that run's list, so it doesn't send
+Claude back. The session's start, which this hook notes at SessionStart, is the line with no record, so a session that
+changed nothing isn't sent back; a worktree made during the session looks changed, so its first stop asks for the
+checks. Then it exits 2 telling Claude to run the checks itself, in its own sandboxed shell. A "docs" record covers a
+session that changed only Markdown at the root or under docs/, and its list keeps the other files an earlier pass
+listed, so it never covers a deleted code file; a "full" record covers everything before it.
 
-The record is the worktree's to write, so a forged one, or a change made with its old modification time kept, only lets
-Claude stop early: the pre-push hook and CI run the checks again, and they decide. It acts only in a linked worktree of
-the project's own repository, which it tells from git's own records (the worktree's .git file, and the commondir and
-gitdir files in the repository's worktrees/ folder); the main checkout is other sessions'. A worktree whose path holds a
-quote, a backtick, a $ or a backslash is left alone, since its path goes into the command Claude is told to run. The
-hook itself runs from the project's .claude/hooks, which the project's settings keep sandboxed commands from writing
+The record and the lists are the worktree's to write, so a forged one, or a change made with its old modification time
+kept, only lets Claude stop early, or sends it back at most 3 times; no path a list names is opened or printed. The
+pre-push hook and CI run the checks again, and they decide. It acts only in a linked worktree of the project's own
+repository, which it tells from git's own records (the worktree's .git file, and the commondir and gitdir files in the
+repository's worktrees/ folder); the main checkout is other sessions'. A worktree whose path holds a quote, a backtick,
+a $ or a backslash is left alone, since its path goes into the command Claude is told to run. The hook itself runs from
+the project's .claude/hooks, which the project's settings keep sandboxed commands from writing
 (sandbox.filesystem.denyWrite): otherwise a sandboxed command could rewrite the hook. After 3 times sending Claude back
 in a session without a pass between, it lets Claude stop and says so. Anything that goes wrong, or a worktree too large
 to look through in time, lets Claude stop: a check that can't run isn't a failure.
@@ -47,6 +52,8 @@ TRIES = 3
 RECORD = os.path.join("TestResults", "checks-passed")
 IGNORED = os.path.join("TestResults", "checks-ignored")
 IGNORED_LIMIT = 1 << 20
+FILES = os.path.join("TestResults", "checks-files")
+FILES_LIMIT = 16 << 20
 SKIPPED = {".git", "bin", "obj", "node_modules", "TestResults", ".worktrees", ".vs", ".idea", ".pnpm-store",
            "__pycache__", "coverage"}
 SKIPPED_PATHS = {os.path.join(".claude", "worktrees"), os.path.join("factory", "jobs")}
@@ -106,72 +113,71 @@ def worktree(cwd, project):
     return folder if linked and common and common == own else None
 
 
-def read_ignored(tree):
-    """The git-ignored paths the passing run listed, and the list's time, or an empty set; a folder's path ends in /."""
+def read_list(tree, name, limit):
+    """The paths a passing run listed in the worktree's file at name, and the list's time. No paths when there's no
+    such plain file or it's larger than limit bytes."""
     try:
-        fd = os.open(os.path.join(tree, IGNORED), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(os.path.join(tree, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return set(), 0
     with os.fdopen(fd, "rb") as file:
         info = os.fstat(file.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > IGNORED_LIMIT:
+        if not stat.S_ISREG(info.st_mode):
             return set(), 0
-        text = file.read(IGNORED_LIMIT).decode("utf-8", "surrogateescape")
-    return {path for path in text.split("\0") if path}, info.st_mtime_ns
+        data = file.read(limit + 1)
+    if len(data) > limit:
+        return set(), 0
+    # Decoded as os.walk decodes the names it finds, so a name that isn't UTF-8 matches too.
+    return {path for path in os.fsdecode(data).split("\0") if path}, info.st_mtime_ns
 
 
-def changed_after(tree, line, since_pass=False):
-    """The paths in the worktree modified after line (nanoseconds); a folder's path ends in /. None past the budget.
-    A git-ignored path the passing run listed is left out while it's no newer than the list. With since_pass, line is
-    the passing run's start, and the list, written as the run passed, marks its end: a folder last changed between
-    them is the run's own and is left out too, while the files in it are still judged on their own."""
-    deadline, seen, changed = time.monotonic() + BUDGET_SECONDS, 0, []
-    ignored, listed_at = read_ignored(tree)
-    run_end = listed_at if since_pass else 0
+def is_placeholder(path, info):
+    """Whether it's what a sandbox puts at a name it protects: an empty file no one may write, or a link to /dev/null.
+    list_files_there in factory/checks.sh leaves out the same."""
+    if stat.S_ISLNK(info.st_mode):
+        return os.readlink(path) == os.devnull
+    return info.st_size == 0 and not info.st_mode & 0o222
 
-    def as_listed(path, info):
-        return path in ignored and info.st_mtime_ns <= listed_at
+
+def changed_after(tree, line):
+    """The files in the worktree changed after line (nanoseconds), or None past the budget: the ones modified later, the
+    ones the passing run's list names that are gone, and the ones it doesn't name that were made, moved in or renamed
+    later, which only the change time shows for a file that kept its old modification time. A file on the list isn't
+    judged by its change time, which a mode changed and changed back moves too. A git-ignored file the run wrote is left
+    out while it's no newer than the list that names it."""
+    deadline, seen, changed, there = time.monotonic() + BUDGET_SECONDS, 0, [], set()
+    listed, _ = read_list(tree, FILES, FILES_LIMIT)
+    ignored, ignored_at = read_list(tree, IGNORED, IGNORED_LIMIT)
     for folder, folders, files in os.walk(tree, followlinks=False):
         relative = os.path.relpath(folder, tree)
         relative = "" if relative == "." else relative
-        skipped = [name for name in folders if name in SKIPPED or os.path.join(relative, name) in SKIPPED_PATHS]
-        folders[:] = [name for name in folders if name not in skipped]
-        try:
-            folder_info = os.lstat(folder)
-        except OSError:
-            continue
-        folder_time = folder_info.st_mtime_ns
-        if folder_time > line and folder_time > run_end and not as_listed(relative + "/", folder_info):
-            # Creating a skipped folder (obj/, TestResults/), or a listed file or folder, touches its parent; that's no
-            # change to the code.
-            explained = 0
-            for name in skipped + [name for name in folders + files if os.path.join(relative, name) in ignored or
-                                   os.path.join(relative, name) + "/" in ignored]:
-                try:
-                    info = os.lstat(os.path.join(folder, name))
-                except OSError:
-                    continue
-                if name in skipped or info.st_mtime_ns <= listed_at:
-                    explained = max(explained, info.st_ctime_ns)
-            if explained < folder_time:
-                changed.append(relative + "/")
-        for name in files:
+        # os.walk calls a link to a folder a folder, and it's a file here.
+        links = [name for name in folders if os.path.islink(os.path.join(folder, name))]
+        skipped = {name for name in folders if name in SKIPPED or os.path.join(relative, name) in SKIPPED_PATHS}
+        folders[:] = [name for name in folders if name not in skipped and name not in links]
+        for name in files + links:
             seen += 1
-            path = os.path.join(relative, name)
+            path, full = os.path.join(relative, name), os.path.join(folder, name)
             try:
-                info = os.lstat(os.path.join(folder, name))
+                info = os.lstat(full)
+                if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)) or is_placeholder(full, info):
+                    continue
             except OSError:
                 continue
-            if info.st_mtime_ns > line and not as_listed(path, info):
+            there.add(path)
+            if name in skipped or (path in ignored and info.st_mtime_ns <= ignored_at):
+                continue
+            changed_at = info.st_mtime_ns if path in listed else max(info.st_mtime_ns, info.st_ctime_ns)
+            if changed_at > line:
                 changed.append(path)
         if seen > BUDGET_ENTRIES or time.monotonic() > deadline:
             return None
-    return changed
+    return changed + list(listed - there)
 
 
 def is_doc(path):
-    if path.startswith("docs/") and path.endswith("/"):
-        return True
+    """Whether a pass of the documents covers a change of the file; list_earlier_code in factory/checks.sh
+    tells documents the same way."""
     return path.endswith(".md") and ("/" not in path or path.startswith("docs/"))
 
 
@@ -264,7 +270,7 @@ def main():
     session_docs = all(is_doc(p) for p in session)
     if record is not None:
         kind, line = record
-        after = changed_after(tree, line, since_pass=True)
+        after = changed_after(tree, line)
         if after is None:
             return 0
         if not after and (kind == "full" or session_docs):
