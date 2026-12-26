@@ -1006,13 +1006,12 @@ public sealed class ChecksScriptTests : IDisposable
 	// One file for each of the five lists, and every linter's settings but this one's.
 	private async Task FileForEveryListAsync(string withoutSettings)
 	{
-		Dictionary<string, string> packages = new() { ["markdownlint-cli2"] = "1.0.0", ["html-validate"] = "1.0.0" };
-		packages.Remove(withoutSettings);
+		string htmlValidate = withoutSettings == "html-validate" ? "" : """, "html-validate": "1.0.0" """;
 		List<(string, string)> files =
 		[
 			("page.md", "text\n"), ("page.html", "text\n"), ("data.yml", "text\n"),
 			(".github/workflows/ci.yml", "text\n"),
-			("package.json", JsonSerializer.Serialize(new { devDependencies = packages })),
+			("package.json", $$"""{ "devDependencies": { "markdownlint-cli2": "1.0.0"{{htmlValidate}} } }"""),
 		];
 		if (withoutSettings != "yamllint")
 		{
