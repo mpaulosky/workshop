@@ -8786,10 +8786,10 @@ public sealed class WorkshopSkillTests
 				filter-smudge) git config filter.x.smudge "$program" ;;
 				filter-process) git config filter.x.process "$program" ;;
 				fsmonitor) git config core.fsmonitor "$program" ;;
-				hook-folder) cp "$program" .git/hooks/post-merge ;;
-				hook-path) mkdir "$SCRATCH/$name-hooks"; cp "$program" "$SCRATCH/$name-hooks/post-merge"
+				hook-folder) cp "$program" .git/hooks/reference-transaction ;;
+				hook-path) mkdir "$SCRATCH/$name-hooks"; cp "$program" "$SCRATCH/$name-hooks/reference-transaction"
 					git config core.hooksPath "$SCRATCH/$name-hooks" ;;
-				hook-config) git config hook.planted.command "$program"; git config hook.planted.event post-merge ;;
+				hook-config) git config hook.planted.command "$program"; git config hook.planted.event reference-transaction ;;
 				gpg-sign) git config commit.gpgSign true; git config gpg.program "$program" ;;
 				verify-signatures) git config merge.verifySignatures true; git config gpg.program "$program" ;;
 				placeholder) : > "$job/.mcp.json" ;;
