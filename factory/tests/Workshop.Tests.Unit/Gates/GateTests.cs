@@ -2926,35 +2926,37 @@ public sealed class GateTests : IDisposable
 	}
 
 	// A line break or a terminal escape in a name would forge a line of the Gate's output. Each row's message is whole.
+	// "{0}" is the folder the checkout lies in, and "{1}" a name's 200 letters, more than a reason of the tightening
+	// check keeps.
 	[Theory]
 	[InlineData(
 		"Gate.ProtectedPath",
 		"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: factory/a b.log, "
-			+ "factory/c  [31md.log.")]
+			+ "factory/c  [31md{1}.log.")]
 	[InlineData(
 		"Gate.KindViolation",
-		"A refactor job changes no tests, but this one changed: tests/UI.Tests.Unit/a  [31mb.cs.")]
+		"A refactor job changes no tests, but this one changed: tests/UI.Tests.Unit/a  [31mb{1}.cs.")]
 	[InlineData(
 		"Gate.ReceivedSnapshot",
-		"The job committed snapshots that were never accepted: tests/UI.Tests.E2E/a  [31mb.received.png.")]
+		"The job committed snapshots that were never accepted: tests/UI.Tests.E2E/a  [31mb{1}.received.png.")]
 	[InlineData(
 		"Gate.SnapshotChanged",
-		"Intake didn't flag ui, but the job changed snapshot baselines: tests/UI.Tests.E2E/a  [31mb.verified.png.")]
+		"Intake didn't flag ui, but the job changed snapshot baselines: tests/UI.Tests.E2E/a  [31mb{1}.verified.png.")]
 	[InlineData(
 		"Gate.LongLine",
-		"These added lines are over 120 columns, counting a tab as 2: src/UI/a  [31mb.cs:7 (121).")]
+		"These added lines are over 120 columns, counting a tab as 2: src/UI/a  [31mb{1}.cs:7 (121).")]
 	[InlineData(
 		"Gate.NotMeasured",
 		"These changed files' projects have no file in the merged coverage, so no test measured them: "
-			+ "src/Lib/a  [31mb.cs. Test the project, or rename it if its assembly's name contains .Tests, which the "
+			+ "src/Lib/a  [31mb{1}.cs. Test the project, or rename it if its assembly's name contains .Tests, which the "
 			+ "coverage leaves out.")]
 	[InlineData(
 		"Gate.NotMeasured",
 		"These changed files aren't in the merged coverage, and the branch changes build files that move compile items "
-			+ "(src/UI/c  [31md.csproj.user), so they may be compiled into an assembly the coverage leaves out: "
-			+ "src/UI/a  [31mb.cs.",
+			+ "(src/UI/c  [31md{1}.csproj.user), so they may be compiled into an assembly the coverage leaves out: "
+			+ "src/UI/a  [31mb{1}.cs.",
 		"a build file")]
-	[InlineData("Gate.LowCoverage", "Line coverage of these changed files is under 80%: src/UI/a  b.cs (25%).")]
+	[InlineData("Gate.LowCoverage", "Line coverage of these changed files is under 80%: src/UI/a  b{1}.cs (25%).")]
 	[InlineData(
 		"Gate.BuildFileAbove",
 		"A build in the job's worktree would read these, which no diff shows: {0}/nuget.config. Inside the repository, "
@@ -2972,51 +2974,53 @@ public sealed class GateTests : IDisposable
 		// Arrange
 		ArgumentNullException.ThrowIfNull(code);
 		using TempDirectory outer = new();
-		string expected = string.Format(CultureInfo.InvariantCulture, message, $"{outer.Path}/odd  [31mfolder");
+		string name = new('x', 200);
+		string expected = string.Format(
+			CultureInfo.InvariantCulture, message, $"{outer.Path}/odd  [31mfolder/{name}", name);
 		Gate gate = _sut;
 		bool push = code == "Gate.NotJobBranch";
 		switch (code)
 		{
 			case "Gate.ProtectedPath":
 				await ProtectedFilesAsync("factory/a b.log");
-				Diff("M\0factory/a\nb.log\0M\0factory/c\n\u001b[31md.log\0");
+				Diff($"M\0factory/a\nb.log\0M\0factory/c\n\u001b[31md{name}.log\0");
 				break;
 			case "Gate.KindViolation":
 				await IntakeAsync(JobKind.Refactor);
-				Diff("A\0tests/UI.Tests.Unit/a\n\u001b[31mb.cs\0");
+				Diff($"A\0tests/UI.Tests.Unit/a\n\u001b[31mb{name}.cs\0");
 				gate = new Gate(
 					_git, _branches, _checks, [], ["tests/**"], _folders, new FixedTime(FixedTime.Noon), _origin,
 					uiPaths: ["tests/**"]);
 				break;
 			case "Gate.ReceivedSnapshot":
-				Diff("A\0tests/UI.Tests.E2E/a\n\u001b[31mb.received.png\0");
+				Diff($"A\0tests/UI.Tests.E2E/a\n\u001b[31mb{name}.received.png\0");
 				break;
 			case "Gate.SnapshotChanged":
 				await IntakeAsync("""{ "kind": "feature", "surfaces": [] }""");
-				Diff("M\0tests/UI.Tests.E2E/a\n\u001b[31mb.verified.png\0");
+				Diff($"M\0tests/UI.Tests.E2E/a\n\u001b[31mb{name}.verified.png\0");
 				break;
 			case "Gate.LongLine":
-				Added(new AddedLine("src/UI/a\n\u001b[31mb.cs", 7, new string('x', 121)));
+				Added(new AddedLine($"src/UI/a\n\u001b[31mb{name}.cs", 7, new string('x', 121)));
 				break;
 			case "Gate.NotMeasured":
 				Project("src/UI/UI.csproj");
 				Project("src/Lib/Lib.csproj");
 				Diff(how == "a build file"
-					? "A\0src/UI/c\n\u001b[31md.csproj.user\0A\0src/UI/a\n\u001b[31mb.cs\0"
-					: "A\0src/Lib/a\n\u001b[31mb.cs\0");
+					? $"A\0src/UI/c\n\u001b[31md{name}.csproj.user\0A\0src/UI/a\n\u001b[31mb{name}.cs\0"
+					: $"A\0src/Lib/a\n\u001b[31mb{name}.cs\0");
 				break;
 			case "Gate.LowCoverage":
 				// The report is XML, which holds no escape character and reads a bare line break in a name as a space.
-				Diff("A\0src/UI/a\n\u202Eb.cs\0");
-				Coverage(("src/UI/a&#10;\u202Eb.cs", [1, 0, 0, 0]));
+				Diff($"A\0src/UI/a\n\u202Eb{name}.cs\0");
+				Coverage(($"src/UI/a&#10;\u202Eb{name}.cs", [1, 0, 0, 0]));
 				break;
 			case "Gate.BuildFileAbove":
-				string above = AwkwardFileNames.MakeHiddenFolder(outer.Path);
+				string above = Path.Combine(AwkwardFileNames.MakeHiddenFolder(outer.Path), name);
 				await WriteAsync(Path.Combine(above, "nuget.config"), "<configuration />");
 				gate = GateOf(new JobFolders(Path.Combine(above, "repo")), makeWorktree: true);
 				break;
 			default:
-				JobFolders folders = new(Path.Combine(AwkwardFileNames.MakeHiddenFolder(outer.Path), "repo"));
+				JobFolders folders = new(Path.Combine(AwkwardFileNames.MakeHiddenFolder(outer.Path), name, "repo"));
 				gate = GateOf(folders, makeWorktree: push);
 				Diff("M\0docs/notes.md\0");
 				Commits(("d1", "docs/notes.md\0"));
@@ -3050,8 +3054,8 @@ public sealed class GateTests : IDisposable
 		if (code == "Gate.KindViolation")
 		{
 			GateReport report = Folder.ReadGate().Value!;
-			report.HumanPaths.Should().Equal("tests/UI.Tests.Unit/a\n\u001b[31mb.cs");
-			report.UiPaths.Should().Equal("tests/UI.Tests.Unit/a\n\u001b[31mb.cs");
+			report.HumanPaths.Should().Equal($"tests/UI.Tests.Unit/a\n\u001b[31mb{name}.cs");
+			report.UiPaths.Should().Equal($"tests/UI.Tests.Unit/a\n\u001b[31mb{name}.cs");
 		}
 	}
 

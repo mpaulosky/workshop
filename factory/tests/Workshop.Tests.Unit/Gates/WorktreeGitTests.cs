@@ -1742,7 +1742,8 @@ public sealed class WorktreeGitTests : IDisposable
 		"/odd  [31mfolder/repo's top-level folder is another one (core.worktree), so its changes can't be read.")]
 	[InlineData(
 		"asked: a submodule's path with a .. part",
-		"/odd  [31mfolder/repo has a submodule whose path has an empty, \".\" or \"..\" part, so its changes can't be read.")]
+		"/odd  [31mfolder/repo has a submodule whose path has an empty, \".\" or \"..\" part, so its changes can't be "
+			+ "read.")]
 	[InlineData(
 		"asked: a submodule's path that isn't UTF-8",
 		"/odd  [31mfolder/repo has a submodule whose path isn't UTF-8, so its changes can't be read.")]

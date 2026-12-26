@@ -999,7 +999,7 @@
   it runs in the tree goes through `tree_git`, which turns off `core.fsmonitor` and, with `GIT_NO_LAZY_FETCH=1`, the
   fetch of a missing object, so none runs a program the tree's git config names. For a promisor remote's program that
   takes a git that knows `GIT_NO_LAZY_FETCH`: an older one ignores the variable. Both are set for that one command and
-  never exported. A caller's exported `noclobber` doesn't count (`set +o noclobber`), so each list replaces the last one.
+  never exported. A caller's exported `noclobber` doesn't count (`set +o noclobber`), so each list replaces the last.
 - `AwkwardFileNames` (`Workshop.Tests.Unit`) is the one list of file names a program can misread: an option, a pathspec,
   a pattern, a quoted name, one with a space at its start, one with a line break and one that isn't UTF-8. A test of new
   code that hands file names on takes its rows from it, so add a name there and not in one test. `TempDirectory`, which

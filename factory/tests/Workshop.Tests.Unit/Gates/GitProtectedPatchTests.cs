@@ -2084,8 +2084,8 @@ public sealed class GitProtectedPatchTests : IDisposable
 		}
 	}
 
-	// A space for each character that breaks a line or hides, one outside the BMP too, which is two chars. The last row is
-	// longer than the 200 characters a reason of the tightening check is cut at.
+	// A space for each character that breaks a line or hides, one outside the BMP too, which is two chars. The last
+	// row's name is longer than the 200 characters a reason of the tightening check is cut at.
 	[Theory]
 	[InlineData("li\uFFFDb\n\u001b[31mPASS.log", "li\uFFFDb  [31mPASS.log")]
 	[InlineData("li\uFFFDb\u2028PASS.log", "li\uFFFDb PASS.log")]

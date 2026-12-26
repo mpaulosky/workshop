@@ -968,8 +968,8 @@ public sealed class ChecksScriptTests : IDisposable
 		File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 	}
 
-	// bash takes the caller's exported options over, and with noclobber a plain ">" fails on a file that's there. Each run
-	// writes its lists to the same file, one after the other.
+	// bash takes the caller's exported options over, and with noclobber a plain ">" fails on a file that's there. Each
+	// run writes its lists to the same file, one after the other.
 	[Theory]
 	[InlineData()]
 	[InlineData("--docs")]
