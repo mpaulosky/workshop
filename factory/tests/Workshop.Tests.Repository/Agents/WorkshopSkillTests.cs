@@ -1136,7 +1136,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		goAhead.Should().Contain("(`gate.json` has `held`, whether a pull request is open or not)")
-			.And.Contain("`<head>` is `gate.json`'s `head`").And.Contain("`gate.cs <n> --release`")
+			.And.Contain("`<head>` is the commit that rule names").And.Contain("`gate.cs <n> --release`")
 			.And.Contain("when the branch has none, and go on from step 7.1");
 		generic.Should().Contain("A held job takes the next bullet instead.");
 	}
@@ -6451,9 +6451,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain(otherJob)
 			.And.Contain(
 				"Only there, with no head written in the question, the commit to keep is the pull request's head "
-				+ "(`gh pr view <pr> --repo <repository> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s "
-				+ "`head`, read "
-				+ "as you read their message: no script of that job runs to change them.")
+				+ "(`gh pr view <pr> --repo <repository> --json headRefOid --jq .headRefOid`), read as you read their "
+				+ "message: no script of that job runs to change it.")
 			.And.Contain(
 				"There too, record it only when the head that bullet reads is still the commit you kept; when it "
 				+ "isn't, don't record it, and ask again with the new head.")
@@ -7530,8 +7529,9 @@ public sealed class WorkshopSkillTests
 				+ "list under \"Rulings\".");
 		escalate.Should().Contain(
 			"A held and unpushed job (step 7.1) may have no pull request, or one at an old head: mark none ready, put "
-			+ "the comment where step 6.8 puts it, on the issue, and write into the go-ahead `gate.json`'s `head`, or "
-			+ "the head of the latest run that passed when step 7.1 goes by that run.",
+			+ "the comment where step 6.8 puts it, on the issue, and write into the go-ahead the commit of the copy "
+			+ "the question shows, never `gate.json`'s `head`, as [the held go-ahead "
+			+ "rule](#workshop-with-anything-else) says.",
 			"the step can't mark, comment on or take a head from a pull request such a job doesn't have");
 		skill.Should().Contain(
 			"`escalate`: `job.cs move <n> escalated --note '<reason>'`, mark the pull request ready and comment the "
@@ -8869,6 +8869,129 @@ public sealed class WorkshopSkillTests
 			"no call names an actual repository, or any but the trusted one and the one a retro's `source` names");
 		Regex.Matches(skill, @"--repo (?!<repository>)").Should().BeEmpty();
 		Regex.Matches(skill, @"github\.com/(?!<repository>\.git)").Should().BeEmpty();
+	}
+
+	// A session that ends between step 7.4.1's merge of main and its push leaves a merge commit nobody pushed. A
+	// go-ahead recovers the job, but only for that one merge, proven by its parents, GitHub's main and the merge check.
+	[Fact]
+	public void Body_GoAheadAfterAnUnpushedMergeOfMain_RecoversOnlyThatOneVerifiedMerge()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = SkillText.Between(skill, "**The unpushed merge.**", "Then `git fetch origin main`,");
+		string team = SkillText.Between(skill, "4. Only the head the reviewers saw merges.", "5. The lead asks the person");
+
+		// Assert
+		rule.Should().Contain(
+				"When a go-ahead typed in this session makes the kept head the pull request's head (`gh pr view <pr> --repo "
+				+ "<repository> --json headRefOid --jq .headRefOid` prints the kept head), and the worktree's head is "
+				+ "another commit, take the worktree's head as `<before>` only when all three of these hold:")
+			.And.Contain(
+				"- Its parents, read with `<git> -C .worktrees/<n> rev-list --parents -n 1 <the worktree's head>` (`<git>` "
+				+ "as step 6.1 states it), are exactly two: the kept head first, and then one other commit. The other "
+				+ "order, one parent or three don't pass.")
+			.And.Contain(
+				"- GitHub's `main` contains that other commit: `gh api 'repos/<repository>/compare/main...<that commit>' "
+				+ "--jq .ahead_by` exits 0 and prints exactly `0`. Any other number, any other output or a failed call "
+				+ "doesn't pass, and the local `origin/main` is never asked in its place.")
+			.And.Contain(
+				"- This step's check below, run with the kept head as `<before>`, that commit as `<main>` and the "
+				+ "worktree's head as `<after>`, prints exactly `MATCHES`.")
+			.And.Contain(
+				"The go-ahead stays recorded at the head the person saw, never at the merge commit: record none for the "
+				+ "worktree's head. The step then goes on as usual.")
+			.And.Contain(
+				"Anything else, a pull request at another head included, or a job with no go-ahead typed in this "
+				+ "session, gets `job.cs move <n> escalated --note \"head moved after review\"`, as any other head does.");
+		Regex.Count(rule, @"^\s+- ", RegexOptions.Multiline).Should().Be(0, "the text is read with its lines joined");
+		Regex.Count(rule, @" - (Its parents|GitHub's `main`|This step's check)").Should().Be(3);
+		rule.Should().NotContain("rev-parse origin/main").And.NotContain("--go-ahead").And.NotContain("either order");
+		Regex.Count(skill, Regex.Escape("**The unpushed merge.**")).Should().Be(1);
+		team.Should().Contain(
+			"It reads the worktree's head again before step 7.4.1 merges `main`, where it must be the reviewed head, or "
+			+ "the head an earlier step 7.4.1 left when step 7.4.3 sent it back, or the unpushed merge that step 7.4.1 "
+			+ "takes after a go-ahead typed in this lead's session, by that step's three looks and no others; after "
+			+ "step 7.4.1,");
+	}
+
+	// A held job's go-ahead lets protected changes be pushed, so it's recorded only at the commit the person was
+	// shown: three equalities, each of which a job's commands could otherwise break unseen.
+	[Fact]
+	public void Body_GoAheadOnAHeldJob_IsRecordedOnlyAtTheCommitThePersonWasShown()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = SkillText.Between(skill, "**The held go-ahead rule.**", "When the rule records it,");
+
+		// Assert
+		rule.Should().Be(
+			"**The held go-ahead rule.** A go-ahead on a held job is recorded only at the commit written in the question "
+			+ "the person answered, kept in your conversation and never read back from a file. That commit must equal "
+			+ "the commit of the copy the person was shown, and `gate.json`'s `head` and the worktree's `HEAD` (`git -C "
+			+ ".worktrees/<n> rev-parse HEAD`) must both still equal it. Otherwise nothing is recorded, never at a new "
+			+ "head: ask the person again, with a copy made at the commit the new question names. With no commit "
+			+ "written in a question, or no copy shown, nothing is recorded either, neither at `gate.json`'s `head` nor "
+			+ "at the copy's commit: ask again the same way. The rule matters only where a person reviews protected "
+			+ "changes, since no push is held elsewhere. ");
+		Regex.Count(skill, Regex.Escape("**The held go-ahead rule.**")).Should().Be(1, "the rule is stated once");
+		Regex.Count(skill, Regex.Escape("must both still equal it")).Should().Be(1);
+		Regex.Count(skill, Regex.Escape("A go-ahead on a held job is recorded only at")).Should().Be(1);
+	}
+
+	// Each place that asks for a held job's go-ahead, or records one, points at the one rule and names no other commit.
+	[Theory]
+	[InlineData(
+		"- **An escalated job**, after every",
+		"- send it back to Build with named changes",
+		"On a held job the question writes only the commit of the copy it shows, and none without a copy, as [the held "
+			+ "go-ahead rule](#workshop-with-anything-else) says.",
+		"or `gate.json`'s `head` on a held job")]
+	[InlineData(
+		"8. When `gate.json` has `held`, a person reads the change before it's pushed.",
+		"The verdicts are advisory",
+		"Write into the question's go-ahead the commit that copy was made at, never `gate.json`'s `head`, as [the held "
+			+ "go-ahead rule](#workshop-with-anything-else) says.",
+		"go-ahead `gate.json`'s `head`")]
+	[InlineData(
+		"3. `escalate`: `job.cs move <n> escalated --note '<reason>'`",
+		"4. `approve`: For every job",
+		"and write into the go-ahead the commit of the copy the question shows, never `gate.json`'s `head`, as [the held "
+			+ "go-ahead rule](#workshop-with-anything-else) says. With no copy to show, write none.",
+		"go-ahead `gate.json`'s `head`")]
+	[InlineData(
+		"- **A go-ahead on a held job**",
+		"**The held go-ahead rule.**",
+		"the person saw the local diff, so only the held go-ahead rule says whether it's recorded, and `<head>` is the "
+			+ "commit that rule names.",
+		"`<head>` is `gate.json`'s `head`")]
+	[InlineData(
+		"- **A go-ahead while the job's Gate runs**",
+		"- **A go-ahead taken back, changes or a drop**",
+		"On a held job there is none to keep then: the held go-ahead rule records nothing without a commit written in "
+			+ "a question.",
+		"on a held job, `gate.json`'s `head`")]
+	[InlineData(
+		"- **A go-ahead while the job's Gate runs**",
+		"- **A go-ahead taken back, changes or a drop**",
+		"On a held job only the commit written in the question counts, as the held go-ahead rule says.",
+		"or, on a held job")]
+	public void Body_HeldJobsGoAhead_EachPlaceUsesTheOneRule(string start, string end, string usesRule, string otherSource)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(start);
+		ArgumentNullException.ThrowIfNull(end);
+		string skill = ReadSkill();
+
+		// Act
+		string place = SkillText.Between(skill, start, end);
+
+		// Assert
+		place.Should().Contain(usesRule).And.NotContain(otherSource);
+		place.Should().NotContain("latest run that passed when step 7.1 goes by that run");
 	}
 
 	private static string ReadSkill()
