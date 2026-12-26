@@ -1,6 +1,8 @@
 ---
 name: branch-review
-description: Review a person's branch with the Workshop's own reviewers before a push or a merge. Picks the code, security, UX and UI reviewers the way a job's Review does, judges the branch against its issue, and reports their findings without changing anything.
+description: Review a person's branch with the Workshop's own reviewers before a push or a merge. Picks the code,
+security, UX and UI reviewers the way a job's Review does, judges the branch against its issue, and reports their
+findings without changing anything.
 argument-hint: <issue> (optional; found from the branch or its pull request)
 disable-model-invocation: true
 ---
@@ -22,7 +24,39 @@ skip a reviewer, run a command, change a file, push or comment.
 
 1. Refuse on `main`, or with no `origin`: there's no branch to compare.
 2. `git fetch origin main`, then `git diff origin/main...HEAD`. An empty diff: say there's nothing to review and stop.
-   Uncommitted changes aren't reviewed: say so when `git status --porcelain` lists any.
+   Uncommitted changes aren't reviewed: say so when the status command, run for `.`, lists any, and say that they
+   couldn't be read when it fails.
+
+   The status command, here and in section 5, is this one, run outside the sandbox with `<folder>` the folder, and never
+   a plain `git status`, which runs the programs the folder's git config names:
+
+   ```bash
+   (
+     folder='<folder>'
+     list=$(command git -C "$folder" config --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] || exit 1
+     count=${GIT_CONFIG_COUNT:-0}
+     off() {
+       export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+       count=$((count + 1))
+     }
+     off core.fsmonitor false
+     off core.hooksPath /dev/null
+     while IFS= read -r line; do
+       key=${line%% *}
+       case $key in
+         filter.*.clean | filter.*.smudge | filter.*.process) off "$key" '' ;;
+         filter.*.required) off "$key" false ;;
+         hook.*.command) off "${key%.command}.enabled" false ;;
+       esac
+     done <<< "$list"
+     export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
+     command git -C "$folder" --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=dirty
+   )
+   ```
+
+   It prints what `git status --porcelain --untracked-files=all` prints for the folder and runs no program its git
+   config names. A folder is clean only when the command exits 0 and prints nothing: one that fails prints no status, so
+   its empty output never counts as clean.
 
 ## 2. Find what it's meant to do
 
@@ -73,11 +107,14 @@ Only with `browser.preview` in `factory/config.json`, and only for the reviewers
    `git worktree add --detach .worktrees/<n> HEAD`, and note that you made it. When one is there already:
    - One on a branch is a job's or a person's: leave it. On the branch's head, use it; on another commit, drop `ux`
      and `ui`, saying why.
-   - A detached one with no uncommitted changes (`git -C .worktrees/<n> status --porcelain` prints nothing) is left
+   - A detached one with no uncommitted changes (the status command, run for `.worktrees/<n>`, exits 0 and prints
+     nothing) is left
      from an earlier branch review that was stopped: remove it with `git worktree remove .worktrees/<n>`, add yours,
      and say so.
    - With uncommitted changes, leave it, and drop `ux` and `ui`: the shots would show changes this review doesn't
      cover. Tell the person it's there.
+   - When the status command fails, leave it in place too, never remove it, drop `ux` and `ui`, and tell the person that
+     its changes couldn't be read.
 2. `ui`: `dotnet run --no-launch-profile factory/bin/shoot.cs -- <n>`. `NONE` means no page changed: drop `ui`. A
    refusal: report it as the UI review's answer and drop `ui`.
 3. `ux`: start the preview host in the background on the UX port, as `/workshop` section 6 step 4 does, and wait until
