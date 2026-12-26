@@ -35,6 +35,7 @@ public sealed class JobCostsTests : IDisposable
 
 	private const string BuilderOf42 = """{"agentType":"workshop-builder","description":"#42 builder round 1"}""";
 	private const string BuilderOf7 = """{"agentType":"workshop-builder","description":"#7 builder round 1"}""";
+	private const string ExploreOf42 = """{"agentType":"Explore","description":"#42 look around"}""";
 
 	private static readonly string s_fourDollars = Reply("claude-opus-5-5", 1_000_000, 0);
 
@@ -356,7 +357,7 @@ public sealed class JobCostsTests : IDisposable
 	[InlineData("link", true, false)]
 	[InlineData(BuilderOf42, true, false)]
 	[InlineData(BuilderOf7, true, false)]
-	[InlineData("""{"agentType":"Explore","description":"#42 look around"}""", true, false)]
+	[InlineData(ExploreOf42, true, false)]
 	[InlineData(null, true, false)]
 	[InlineData(null, true, true)]
 	[InlineData("link", true, true)]
@@ -467,6 +468,7 @@ public sealed class JobCostsTests : IDisposable
 	[InlineData("both dangling", true, 1)]
 	[InlineData("both dangling", false, 1)]
 	[InlineData("dangling meta whose copy is another job's", true, 0)]
+	[InlineData("dangling meta whose copy names agent type Explore", true, 0)]
 	[InlineData("missing transcript with no link", true, 0)]
 	[InlineData("dangling link to a session's own transcript", true, 0)]
 	[InlineData("working relative link in a linked folder", true, 1)]
@@ -499,6 +501,10 @@ public sealed class JobCostsTests : IDisposable
 			case "dangling meta whose copy is another job's":
 				LinkToNothing(linking, "agent-a1.meta.json");
 				Record(copy, "a1", BuilderOf7);
+				break;
+			case "dangling meta whose copy names agent type Explore":
+				LinkToNothing(linking, "agent-a1.meta.json");
+				Record(copy, "a1", ExploreOf42);
 				break;
 			case "missing transcript with no link":
 				Place(linking, "agent-a1.meta.json", BuilderOf42);
