@@ -2888,8 +2888,10 @@ public sealed class GateTests : IDisposable
 		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
 
-		// Act: under a time limit, which only a Gate that opens the named pipe runs into
-		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken)
+		// Act: on another thread and under a time limit, which only a Gate that opens the named pipe runs into, since
+		// the open itself is what waits
+		Outcome<GateRun> outcome = await Task
+			.Run(() => sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken))
 			.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
 
 		// Assert
