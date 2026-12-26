@@ -567,7 +567,8 @@ public sealed class JobCostsTests : IDisposable
 		File.Exists(CostPath).Should().BeFalse();
 	}
 
-	// With a meta beside the link the record is its own readable copy, so only the row with none shows the scan's verdict.
+	// With a meta beside the link the record is its own readable copy, so only the row with none shows the scan's
+	// verdict.
 	[Theory]
 	[InlineData(true)]
 	[InlineData(false)]
