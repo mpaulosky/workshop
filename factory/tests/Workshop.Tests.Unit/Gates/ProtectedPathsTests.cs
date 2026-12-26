@@ -83,4 +83,69 @@ public sealed class ProtectedPathsTests
 		// Assert
 		touched.Should().BeEmpty();
 	}
+
+	// Git allows a line break in a file name, so a path that holds one mustn't escape the pattern that protects it.
+	[Theory]
+	[InlineData("factory/**", "factory/a\nb.sh")]
+	[InlineData("factory/**", "factory/a.sh\n")]
+	[InlineData("factory/**", "factory/a\r\nb/c\nd.sh")]
+	[InlineData("**/AGENTS.md", "a\nb/AGENTS.md")]
+	[InlineData("**.snk", "src/a\nb.snk")]
+	[InlineData("src/**/x.props", "src/a\nb/x.props")]
+	[InlineData("docs/a**z.md", "docs/a/b\nc/z.md")]
+	public void Touched_LineBreakWhereDoubleStarMatches_IsReturned(string pattern, string path)
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<string> touched = ProtectedPaths.Touched([pattern], [path]);
+
+		// Assert
+		touched.Should().Equal(path);
+	}
+
+	[Theory]
+	[InlineData("src/*.props", "src/a\nb.props")]
+	[InlineData("docs/*", "docs/a.md\n")]
+	public void Touched_LineBreakWhereSingleStarMatches_IsReturned(string pattern, string path)
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<string> touched = ProtectedPaths.Touched([pattern], [path]);
+
+		// Assert
+		touched.Should().Equal(path);
+	}
+
+	[Theory]
+	[InlineData("src/*.props", "src/a\nb/c.props")]
+	[InlineData("src/*.props", "src/a\n/c.props")]
+	[InlineData("src/*.props", "src/a/\nc.props")]
+	public void Touched_LineBreakAndSlashWhereSingleStarMatches_IsNotReturned(string pattern, string path)
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<string> touched = ProtectedPaths.Touched([pattern], [path]);
+
+		// Assert
+		touched.Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("global.json", "global.json\n")]
+	[InlineData("src/*.props", "src/Directory.props\n")]
+	[InlineData("global.json", "global.json\nx")]
+	[InlineData("global.json", "x\nglobal.json")]
+	public void Touched_OwnPathBesideALineBreak_IsNotReturned(string pattern, string path)
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<string> touched = ProtectedPaths.Touched([pattern], [path]);
+
+		// Assert
+		touched.Should().BeEmpty();
+	}
 }
