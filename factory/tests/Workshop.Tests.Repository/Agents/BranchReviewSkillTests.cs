@@ -161,6 +161,13 @@ public sealed class BranchReviewSkillTests
 		string scratch = Directory.CreateTempSubdirectory("status-command-test-").FullName;
 		string work = row == "worktree-config" ? "work-linked" : "work";
 		string control = row == "worktree-config" ? "control-linked" : "control";
+		string? turnedOff = row switch
+		{
+			"hook-config" => "hook.planted.enabled=false",
+			"hook-config-space" => "hook.a b.enabled=false",
+			"hook-config-edges" => "hook. a .enabled=false",
+			_ => null,
+		};
 
 		try
 		{
@@ -172,9 +179,14 @@ public sealed class BranchReviewSkillTests
 			string command = script.Replace("<folder>", Path.Combine(scratch, work), StringComparison.Ordinal);
 			(int exit, string output, string error) = await RunBashAsync(
 				(row == "cdpath" ? "export CDPATH=\"$SCRATCH\"\n" : "")
+					+ (turnedOff is null ? "" : OverridesOfTheStatus)
 					+ (shell.Length == 0 ? command : WorkshopSkillTests.InPersonsShell(shell, command)),
 				scratch,
 				row);
+			string overridesPath = Path.Combine(scratch, "overrides");
+			string[] overrides = File.Exists(overridesPath)
+				? await File.ReadAllLinesAsync(overridesPath, TestContext.Current.CancellationToken)
+				: [];
 
 			// Assert
 			shellControl.Should().Equal(
@@ -192,6 +204,13 @@ public sealed class BranchReviewSkillTests
 			File.Exists(Path.Combine(scratch, "control.ran")).Should().Be(
 				planted, "plain `git status` has to run the planted program, or a quiet run here proves nothing");
 			File.Exists(Path.Combine(scratch, "work.ran")).Should().BeFalse("the command runs no planted program");
+			if (turnedOff is not null)
+			{
+				overrides.Should().Contain(
+					turnedOff,
+					"the status refreshes no index, so only the override it hands git shows the hook's whole name is off");
+			}
+
 			exit.Should().Be(exitCode, error);
 			output.Should().Be(printed);
 			StatusCommand(SkillPath).Should().Be(script, "both skills state the same command");
@@ -201,6 +220,29 @@ public sealed class BranchReviewSkillTests
 			Directory.Delete(scratch, recursive: true);
 		}
 	}
+
+	// Puts a `git` first in the script's PATH that writes the overrides a `status` call gets, one `name=value` a line,
+	// to `$SCRATCH/overrides`, and then runs the real git.
+	private const string OverridesOfTheStatus = """
+		real=$(command -v git)
+		mkdir -p "$SCRATCH/bin"
+		cat > "$SCRATCH/bin/git" <<STANDIN
+		#!/bin/bash
+		case " \$* " in
+			*" status "*)
+				i=0
+				while [ "\$i" -lt "\${GIT_CONFIG_COUNT:-0}" ]; do
+					key=GIT_CONFIG_KEY_\$i; value=GIT_CONFIG_VALUE_\$i
+					printf '%s=%s\n' "\${!key}" "\${!value}" >> "\$SCRATCH/overrides"
+					i=\$((i + 1))
+				done ;;
+		esac
+		exec "$real" "\$@"
+		STANDIN
+		chmod +x "$SCRATCH/bin/git"
+		export PATH="$SCRATCH/bin:$PATH"
+
+		""";
 
 	// Each place that reads a status names the one command, which each skill states once, and no plain `git status`.
 	[Theory]

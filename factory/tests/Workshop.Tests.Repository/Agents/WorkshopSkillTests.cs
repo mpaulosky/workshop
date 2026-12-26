@@ -8662,6 +8662,10 @@ public sealed class WorkshopSkillTests
 		}
 	}
 
+	private const string DiffOfAMovedSubmodule =
+		"diff --git a/sub b/sub\nindex <id>..<id> 160000\n--- a/sub\n+++ b/sub\n@@ -1 +1 @@\n"
+		+ "-Subproject commit <id>\n+Subproject commit <id>\n";
+
 	private const string DiffOfOne =
 		"diff --git a/a.txt b/a.txt\nindex 5626abf..f719efd 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n";
 
@@ -8704,6 +8708,7 @@ public sealed class WorkshopSkillTests
 	[InlineData("hook-path", "", "", true, 0, "")]
 	[InlineData("hook-config", "", "", true, 0, "")]
 	[InlineData("hook-config-space", "", "", true, 0, "")]
+	[InlineData("hook-config-edges", "", "", true, 0, "")]
 	// A required filter that fails: plain git refuses the diff, and the command still makes it.
 	[InlineData("required-true", "", "", true, 0, DiffOfOne)]
 	[InlineData("filter-with-equals", "", "", true, 0, DiffOfOne)]
@@ -8711,6 +8716,9 @@ public sealed class WorkshopSkillTests
 	// A populated submodule with a changed file, a filter its own config names and `diff.submodule` set to `diff`:
 	// plain git starts a diff inside it, and the command reports no change of the worktree's own.
 	[InlineData("submodule", "", "", true, 0, "")]
+	// The same submodule at another commit than the index names, with an external diff its own config names: plain
+	// git starts a diff inside it, and the command prints only the two commits.
+	[InlineData("submodule-moved", "", "", true, 0, DiffOfAMovedSubmodule)]
 	[InlineData("promisor", "", "", true, 128, "")]
 	[InlineData("failed-listing", "", "", false, 1, "")]
 	[InlineData("clean-filter", "--name-only", "", true, 0, "a.txt\n")]
@@ -8747,7 +8755,8 @@ public sealed class WorkshopSkillTests
 		result.ShellControl.Should().Equal(result.ShellExpected, "every stand-in has to run and print in such a shell");
 		result.WorkRan.Should().BeFalse("the command runs no planted program");
 		result.ExitCode.Should().Be(exitCode, result.Error);
-		result.Output.Should().Be(output);
+		(row == "submodule-moved" ? Regex.Replace(result.Output, "[0-9a-f]{7,64}", "<id>") : result.Output)
+			.Should().Be(output);
 		gitCalls.Should().HaveCount(2).And.OnlyContain(
 			call => call.StartsWith("command git --no-pager -C \"$folder\" ", StringComparison.Ordinal),
 			"a pager starts only on a terminal, so the option is read from the text");
@@ -8773,6 +8782,7 @@ public sealed class WorkshopSkillTests
 	[InlineData("hook-path", "", true, "")]
 	[InlineData("hook-config", "", true, "")]
 	[InlineData("hook-config-space", "", true, "")]
+	[InlineData("hook-config-edges", "", true, "")]
 	// A required filter that fails: plain git leaves the merge open, and the command still undoes it.
 	[InlineData("required-true", "", true, "")]
 	[InlineData("filter-with-equals", "", true, "")]
@@ -8976,7 +8986,7 @@ public sealed class WorkshopSkillTests
 				filter-with-equals) echo '*.txt filter=a=b' > .gitattributes ;;
 				*-filter | required-true | worktree-config) echo '*.txt filter=x' > .gitattributes ;;
 				driver-command | textconv) echo '*.txt diff=planted' > .gitattributes ;;
-				submodule)
+				submodule | submodule-moved)
 					git init -q -b main "$SCRATCH/$name-sub"; printf 'one\n' > "$SCRATCH/$name-sub/a.txt"
 					echo '*.txt filter=x' > "$SCRATCH/$name-sub/.gitattributes"
 					git -C "$SCRATCH/$name-sub" add -A; git -C "$SCRATCH/$name-sub" commit -q -m sub
@@ -8985,7 +8995,7 @@ public sealed class WorkshopSkillTests
 			esac
 			git add -A && git commit -q -m base
 			git worktree add -q .worktrees/7 -b feature/7-job
-			[[ $ROW != submodule ]] || git -C "$job" -c protocol.file.allow=always submodule --quiet update --init
+			[[ $ROW != submodule* ]] || git -C "$job" -c protocol.file.allow=always submodule --quiet update --init
 			if [[ $KIND == abort || $ROW == conflict ]]; then
 				printf 'branch\n' > "$job/a.txt"; git -C "$job" commit -q -am job
 				printf 'main\n' > a.txt; printf 'new\n' > c.txt
@@ -9000,6 +9010,7 @@ public sealed class WorkshopSkillTests
 					several) printf 'two\n' > "$job/a.txt"; printf 'three\n' > "$job/b.txt" ;;
 					hook-*) touch -d '2001-01-01' "$job/a.txt" ;;
 					submodule) printf 'two\n' > "$job/sub/a.txt" ;;
+					submodule-moved) git -C "$job/sub" -c protocol.file.allow=always pull -q origin main ;;
 					*) printf 'two\n' > "$job/a.txt" ;;
 				esac
 			fi
@@ -9023,6 +9034,8 @@ public sealed class WorkshopSkillTests
 					git config core.hooksPath "$SCRATCH/$name-hooks" ;;
 				hook-config) git config hook.planted.command "$program"; git config hook.planted.event post-index-change ;;
 				hook-config-space) git config 'hook.a b.command' "$program"; git config 'hook.a b.event' post-index-change ;;
+				hook-config-edges) git config 'hook. a .command' "$program"; git config 'hook. a .event' post-index-change ;;
+				submodule-moved) git -C "$job/sub" config diff.external "$program"; git config diff.submodule diff ;;
 				submodule)
 					if [[ $KIND == abort ]]; then
 						git -C "$job/sub" config filter.x.smudge "$program"; git config submodule.recurse true
