@@ -2874,8 +2874,8 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
 	}
 
-	// The tightening check gives the reason "not a file the check judges" only once git read the file from its commit. git
-	// can't be asked for a name that isn't UTF-8, so that file gets git's own error, which differs between versions.
+	// The tightening check gives the reason "not a file the check judges" only once git read the file from its commit.
+	// git can't be asked for a name that isn't UTF-8, so that file gets git's own error, which differs between versions.
 	[Theory]
 	[MemberData(nameof(AwkwardFileNames.All), MemberType = typeof(AwkwardFileNames))]
 	public async Task GateJobAsync_ProtectedFileWithAnAwkwardName_ReportsItUnderItsRealName(string name)

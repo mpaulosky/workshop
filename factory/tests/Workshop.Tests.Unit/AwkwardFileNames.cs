@@ -52,8 +52,8 @@ internal static class AwkwardFileNames
 	/// <summary>The name's own bytes, as a file system or a program that isn't .NET holds them.</summary>
 	public static byte[] BytesOf(string name)
 	{
-		return [.. name.Split('\uFFFD')
-			.SelectMany((part, place) => place == 0 ? Encoding.UTF8.GetBytes(part) : [0xFF, .. Encoding.UTF8.GetBytes(part)])];
+		return [.. name.Split('\uFFFD').Select(Encoding.UTF8.GetBytes)
+			.SelectMany((part, place) => place == 0 ? part : [0xFF, .. part])];
 	}
 
 	/// <summary>
