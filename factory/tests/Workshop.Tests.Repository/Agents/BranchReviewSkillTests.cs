@@ -6,6 +6,7 @@
 // Solution Name : Workshop
 // Project Name :  Workshop.Tests.Repository
 // =============================================
+using System.Text.RegularExpressions;
 
 namespace Workshop.Tests.Repository.Agents;
 
@@ -85,5 +86,28 @@ public sealed class BranchReviewSkillTests
 
 		// Assert
 		skill.Should().Contain("`branch-review <n> <reviewer>`").And.Contain("so `cost.cs` never counts it");
+	}
+
+	// A job's Review has the approver rule on every finding once one is marked, so a report that names a person or Spec
+	// tells the person the wrong next step.
+	[Fact]
+	public void Report_MarkedFindings_GoToTheApproverFirst()
+	{
+		// Arrange
+		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+
+		// Act
+		int from = skill.IndexOf("## 7. Report and clean up", StringComparison.Ordinal);
+		from.Should().BeGreaterThanOrEqualTo(0, "the skill should end with its report");
+		string report = skill[from..];
+
+		// Assert
+		report.Should()
+			.Contain(
+				"A `critical` or `warning` finding is what a job's Review would send back to Build, or to the approver "
+				+ "first, before any person or the spec-writer, when any has `\"specForbidsFix\": true` or "
+				+ "`\"needsSpec\": true`: say so, and let the person decide.")
+			.And.NotContain("or to a person when")
+			.And.NotContain("or to Spec when");
 	}
 }

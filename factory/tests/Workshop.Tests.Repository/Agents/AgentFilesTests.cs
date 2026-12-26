@@ -315,6 +315,24 @@ public sealed partial class AgentFilesTests
 		tests.Should().BeGreaterThan(lineWidth, "the tests should come last");
 	}
 
+	// Builders run side by side with one $TMPDIR between them, so two that save a test's output under one name overwrite
+	// each other's.
+	[Fact]
+	public void Instructions_Builder_PutsItsScratchFilesInAFolderNamedForItsJob()
+	{
+		// Arrange
+		string text = Regex.Replace(File.ReadAllText(AgentPath("workshop-builder")), @"\s+", " ");
+
+		// Act
+		string worktree = SkillText.Between(text, "## The worktree", "## Test-first");
+
+		// Assert
+		worktree.Should().Contain(
+			"Put every scratch file you write outside the worktree, such as a saved test output, in your own job's folder, "
+			+ "`${TMPDIR:-/tmp}/job-<issue>/`, made first with `mkdir -p`, and never directly in `$TMPDIR`: builders "
+			+ "running side by side share it, and one job's file would overwrite another's.");
+	}
+
 	// Step 4 has every builder run the line-width check, which is gate.cs; every other form of it judges or pushes a job,
 	// which only the lead does.
 	[Fact]
@@ -1531,8 +1549,9 @@ public sealed partial class AgentFilesTests
 			.And.NotContain("files the missing tests as an issue for a person");
 	}
 
-	// A fix that needs a criterion or test the spec doesn't name is marked, so the orchestrator sends the job back to
-	// Spec and the spec-writer adds it, instead of the builder adding behavior the spec never describes.
+	// A fix that needs a criterion or test the spec doesn't name is marked, so the orchestrator sends the job to the
+	// approver first and, on its `spec` ruling, the spec-writer adds it, instead of the builder adding behavior the spec
+	// never describes.
 	[Theory]
 	[InlineData("workshop-reviewer-code")]
 	[InlineData("workshop-reviewer-security")]
@@ -1550,7 +1569,31 @@ public sealed partial class AgentFilesTests
 		text.Should().Contain("\"needsSpec\": false")
 			.And.Contain("Set `needsSpec` to `true` on a `critical` or `warning` finding whose fix needs a criterion or "
 				+ "test the spec doesn't name")
+			.And.Contain(
+				"The orchestrator then sends the job to the approver first: on its `spec` ruling the spec-writer adds it, "
+				+ "and the builder builds against that spec, so the spec stays what the job does.")
+			.And.NotContain("sends the job back to the spec-writer")
 			.And.Contain("`needsSpec` is `true` or `false`");
+	}
+
+	// The approver rules on a disputed finding whether or not it's marked, and only then is a person asked.
+	[Theory]
+	[InlineData("workshop-reviewer-code")]
+	[InlineData("workshop-reviewer-security")]
+	public void Instructions_Reviewer_SaysTheApproverRulesOnADisputedFinding(string name)
+	{
+		// Arrange
+		string path = AgentPath(name);
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+
+		// Assert
+		text.Should()
+			.Contain(
+				"The builder can't change the spec, so it disputes such a finding in `build.md` and the approver rules on "
+				+ "it, marked as below or not: your job is to make sure they see it.")
+			.And.NotContain("when you mark every such finding as below, a person does");
 	}
 
 	// A case found while building that needs a test the spec doesn't name goes back to the spec-writer, so the spec
@@ -1586,8 +1629,8 @@ public sealed partial class AgentFilesTests
 			.And.Contain("behavior the issue doesn't ask for");
 	}
 
-	// A finding the spec doesn't let the builder fix is marked, so the orchestrator can send it to a person instead of
-	// spending a round on it; the mark never lowers its grade.
+	// A finding the spec doesn't let the builder fix is marked, so the orchestrator can send it to the approver first
+	// instead of spending a round on it; the mark never lowers its grade.
 	[Theory]
 	[InlineData("workshop-reviewer-code")]
 	[InlineData("workshop-reviewer-security")]
@@ -1604,6 +1647,10 @@ public sealed partial class AgentFilesTests
 		// Assert
 		text.Should().Contain("\"specForbidsFix\": false")
 			.And.Contain("Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let")
+			.And.Contain(
+				"The orchestrator then sends the job to the approver first, which rules on every finding before any person "
+				+ "is asked, instead of back to the builder.")
+			.And.NotContain("sends those findings to a person")
 			.And.Contain("The mark never changes a finding's grade")
 			.And.Contain("A gap `build.md` lists under `## Gaps the spec leaves open` is still a finding")
 			.And.Contain("mark it `true` only when that line does forbid the fix");
