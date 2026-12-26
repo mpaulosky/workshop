@@ -1588,6 +1588,8 @@ edit() { sleep 0.03 && mkdir -p "$(dirname "$tree/$1")" && echo "${2:-changed}" 
 # Each hook call runs under a time limit, so one that hangs fails its check (exit=124) instead of the suite.
 # A pass the checks would record, a moment after the worktree's last change.
 record() { sleep 0.03 && mkdir -p "$tree/TestResults" && echo "$1" >"$tree/TestResults/checks-passed"; }
+# The files a pass would list, written by hand.
+files_listed() { printf '%s\0' "$@" >"$tree/TestResults/checks-files"; }
 start a
 equals "lets Claude stop when the session changed nothing" " exit=0" "$(stop_run a)"
 edit lib.cs
@@ -1606,8 +1608,10 @@ edit "new folder/a b.cs" more
 contains "sees an edit in place to a new file in a name with spaces" "exit=2" "$(stop_run b)"
 start c
 record full
+files_listed sub/deep/x.cs
 sleep 0.03 && rm -r "$tree/sub/deep"
 contains "sees a deleted folder" "exit=2" "$(stop_run c)"
+command rm "$tree/TestResults/checks-files"
 began="$(date +%s.%N)"
 edit lib.cs
 record full
@@ -1639,7 +1643,7 @@ command rm "$tree/TestResults/checks-ignored"
 start m2
 record full
 sleep 0.03 && mkdir "$tree/wwwroot/cache"
-contains "counts a git-ignored folder the run made but didn't list (the control)" "exit=2" "$(stop_run m2)"
+equals "doesn't count a new empty folder, listed or not" " exit=0" "$(stop_run m2)"
 listed wwwroot/css/app.css wwwroot/cache/
 equals "leaves out a git-ignored folder the passing run listed, and its parent" " exit=0" "$(stop_run m2)"
 listed wwwroot/css/app.css
@@ -1647,15 +1651,13 @@ edit wwwroot/css/site.css
 contains "sees a file beside a listed one that isn't on the list" "exit=2" "$(stop_run m)"
 command rm -r "$tree/wwwroot"
 # A build step that creates and removes an entry during the run leaves its folder newer than the pass with nothing in
-# it to explain that. The list, written at the pass, marks the run's end, so a folder changed between the record and
-# the list is the run's own.
+# it to explain that. A folder's time is no change, whether or not the run listed what it wrote.
 mkdir -p "$tree/web" && echo "int w;" >"$tree/web/w.cs" && echo "int k;" >"$tree/web/kept.cs"
 start n
 command rm -f "$tree/TestResults/checks-ignored"
 record full
 sleep 0.03 && echo tmp >"$tree/web/.tmp-build" && command rm "$tree/web/.tmp-build"
-contains "counts a folder changed during the run when there's no list to mark its end (the control)" "exit=2" \
-	"$(stop_run n)"
+equals "doesn't count a folder changed during the run when there's no list to mark its end" " exit=0" "$(stop_run n)"
 listed
 equals "leaves out a folder the passing run created and removed a file in" " exit=0" "$(stop_run n)"
 start n1
@@ -1667,12 +1669,15 @@ command rm "$tree/web/new.cs"
 start n
 record full
 listed
+files_listed web/w.cs
 sleep 0.03 && command rm "$tree/web/w.cs"
 contains "sees a file deleted after the pass" "exit=2" "$(stop_run n)"
 start n2
 sleep 0.03 && command rm "$tree/web/kept.cs"
 record docs
 listed
+# What a documents' pass writes: the code file an earlier pass listed stays on the list.
+files_listed web/kept.cs
 contains "won't let a documents' pass excuse a code file deleted before the run" "exit=2" "$(stop_run n2)"
 command rm -r "$tree/web" "$tree/TestResults"
 start d
@@ -1782,6 +1787,380 @@ equals "timed at the run's start" "$(stat -c %Y.%y "$recorded/TestResults/.start
 printf 'x=1\necho $x\n' >"$recorded/bad.sh" && git -C "$recorded" add bad.sh
 "$source_dir/factory/checks.sh" --docs --in "$recorded" >"$stop_work/checks.log" 2>&1 && fail "a bad script fails the checks"
 check "a failing run leaves no record" test ! -e "$recorded/TestResults/checks-passed"
+# The rows below run this repository's own checks.sh on a worktree of the project with no .slnx, and then the hook. The
+# tools its steps start are fakes, so a run is quick and CHECKS_STEP makes its one lint fail, or wait until it's killed.
+judged="$stop_work/judged"
+passed_list="$judged/TestResults/checks-files"
+odd=$'sub/an odd\nname\xff.cs'
+mkdir -p "$stop_work/tools"
+printf '#!/bin/sh\nexit 0\n' | tee "$stop_work/tools/dotnet" >"$stop_work/tools/shfmt"
+cat >"$stop_work/tools/shellcheck" <<FAKE
+#!/bin/sh
+case "\${CHECKS_STEP:-}" in
+fail) exit 1 ;;
+wait) touch "$stop_work/waiting" && exec sleep 60 ;;
+esac
+FAKE
+chmod +x "$stop_work/tools/"*
+checks_on_judged() {
+	PATH="$stop_work/tools:$PATH" timeout 60 "$source_dir/factory/checks.sh" --in "$judged" "$@" \
+		>"$stop_work/checks.log" 2>&1
+}
+passes_on_judged() { checks_on_judged "$@" || fail "the checks pass on the judged worktree: $(tail -5 "$stop_work/checks.log")"; }
+stop_judged() { stop_run "$1" "$judged"; }
+placeholder() { : >"$1" && chmod 444 "$1"; }
+# Dates everything in the worktree long before any run, links and folders included.
+date_back() { find "$judged" -exec touch -h -d @1000000000 {} +; }
+# Puts the worktree back as one of the copies has it. A copy keeps each modification time, and only that.
+put_back() { rm -rf "$judged" && cp -a "$stop_work/$1" "$judged"; }
+# A list's paths in a fixed order, one a line, each odd byte escaped, so a line break in a name can't pass for two names.
+readable() { LC_ALL=C sort -z | while IFS= read -r -d '' path; do printf '%q\n' "$path"; done; }
+paths() { printf '%s\0' "$@" | readable; }
+passed_paths() { [[ ! -f "$passed_list" ]] || readable <"$passed_list"; }
+
+git -C "$project" worktree add -q -b judged "$judged"
+git -C "$judged" rm -q factory/checks.sh
+mkdir -p "$judged/.claude" "$judged/docs/deep" "$judged/mydocs" "$judged/sub/deep"
+for file in lib.cs bin lint.sh sub/a sub/ab sub/kept.cs sub/deep/x.cs "$odd" .claude/settings.json .claude/x.md \
+	docs/guide.md docs/deep/a.md docs/data.json mydocs/a.md skills/notes.md; do
+	echo "some text" >"$judged/$file"
+done
+ln -s lib.cs "$judged/link-to-file" && ln -s sub "$judged/link-to-folder" && ln -s nowhere "$judged/link-to-nothing"
+# Placeholders that are there during every run.
+placeholder "$judged/.profile" && placeholder "$judged/.claude/loop.md" && ln -s /dev/null "$judged/.claude/routines"
+date_back
+cp -a "$judged" "$stop_work/before-pass"
+passes_on_judged
+cp -a "$judged" "$stop_work/after-pass"
+
+# What happens in the worktree after the pass, by the row's name.
+after_pass() {
+	local cc="$judged/.claude/.cc-writes" outside="$stop_work/outside"
+	rm -rf "$outside"
+	case "$1" in
+	"a placeholder left at the root") placeholder "$judged/.mcp.json" ;;
+	"a placeholder left in .claude/") placeholder "$judged/.claude/launch.json" ;;
+	"a link to /dev/null left in .claude/") ln -s /dev/null "$judged/.claude/launch.json" ;;
+	"placeholders made and removed")
+		for file in .mcp.json .claude/launch.json sub/.mcp.json; do
+			placeholder "$judged/$file" && rm -f "$judged/$file"
+		done
+		;;
+	".claude/.cc-writes/ made") mkdir -m 700 "$cc" ;;
+	".claude/.cc-writes/ made and removed") mkdir -m 700 "$cc" && rmdir "$cc" ;;
+	"a file made and removed in .claude/.cc-writes/") mkdir -m 700 "$cc" && echo x >"$cc/x" && rm "$cc/x" ;;
+	".claude/ later than .claude/.cc-writes/")
+		mkdir -m 700 "$cc" && touch -d "@$(($(stat -c %Y "$cc") + 1))" "$judged/.claude"
+		;;
+	"a placeholder there during the run and gone after it") rm -f "$judged/.profile" "$judged/.claude/loop.md" "$judged/.claude/routines" ;;
+	"a listed file's mode changed and changed back") chmod 600 "$judged/lib.cs" && chmod 644 "$judged/lib.cs" ;;
+	"nothing at all") ;;
+
+	"a file edited in sub/") echo more >>"$judged/sub/kept.cs" ;;
+	"a file edited in .claude/") echo more >>"$judged/.claude/settings.json" ;;
+	"a new file in sub/") echo new >"$judged/sub/new.cs" ;;
+	"a new file in .claude/") echo new >"$judged/.claude/new.md" ;;
+	"a new file in .claude/.cc-writes/") mkdir -m 700 "$cc" && echo new >"$cc/new" ;;
+	"a file moved in with an old time")
+		echo old >"$outside" && touch -d @1000000000 "$outside" && mv "$outside" "$judged/sub/moved.cs"
+		;;
+	"a new link to a folder") ln -s sub "$judged/new-link" ;;
+	"a file deleted from the root") rm "$judged/lib.cs" ;;
+	"a file deleted from sub/") rm "$judged/sub/kept.cs" ;;
+	"a file deleted from .claude/") rm "$judged/.claude/settings.json" ;;
+	"a file deleted from .claude/, then .claude/.cc-writes/ made") rm "$judged/.claude/settings.json" && mkdir -m 700 "$cc" ;;
+	"a deleted folder") rm -r "$judged/sub/deep" ;;
+	"a deleted file named bin") rm "$judged/bin" ;;
+	"a deleted file whose name starts another's") rm "$judged/sub/a" ;;
+	"a deleted file whose name isn't UTF-8") rm "$judged/$odd" ;;
+	"a deleted link to a folder") rm "$judged/link-to-folder" ;;
+	"a file renamed in sub/") mv "$judged/sub/kept.cs" "$judged/sub/renamed.cs" ;;
+	"a file renamed in .claude/") mv "$judged/.claude/settings.json" "$judged/.claude/renamed.json" ;;
+	"a file renamed to another letter case") mv "$judged/lib.cs" "$judged/Lib.cs" ;;
+	"a file replaced by a folder of its name") rm "$judged/lib.cs" && mkdir "$judged/lib.cs" ;;
+	"a folder replaced by a file of its name") rm -r "$judged/sub/deep" && echo text >"$judged/sub/deep" ;;
+	"a folder replaced by a placeholder of its name") rm -r "$judged/sub/deep" && placeholder "$judged/sub/deep" ;;
+
+	"a new empty file its owner may write") : >"$judged/empty" && chmod 644 "$judged/empty" ;;
+	"a new empty file only its group may write") : >"$judged/empty" && chmod 460 "$judged/empty" ;;
+	"a new empty file only others may write") : >"$judged/empty" && chmod 446 "$judged/empty" ;;
+	"a new read-only file that isn't empty") echo text >"$judged/text" && chmod 444 "$judged/text" ;;
+	"a new link to another file") ln -s lib.cs "$judged/new-link" ;;
+	"a placeholder in place of a listed file")
+		rm "$judged/lib.cs" && placeholder "$judged/lib.cs" && touch -d @1000000000 "$judged/lib.cs"
+		;;
+	"a link to /dev/null in place of a listed file")
+		rm "$judged/lib.cs" && ln -s /dev/null "$judged/lib.cs" && touch -h -d @1000000000 "$judged/lib.cs"
+		;;
+	*) fail "no such row: $1" ;;
+	esac
+}
+# Each row is a session of its own, so no row meets the limit on how often Claude is sent back.
+rows=0
+ask() { answer="$(stop_judged "row-$rows")"; }
+ask_after_pass() {
+	rows=$((rows + 1))
+	put_back after-pass
+	after_pass "$1"
+	ask
+}
+for row in "a placeholder left at the root" "a placeholder left in .claude/" "a link to /dev/null left in .claude/" \
+	"placeholders made and removed" ".claude/.cc-writes/ made" ".claude/.cc-writes/ made and removed" \
+	"a file made and removed in .claude/.cc-writes/" ".claude/ later than .claude/.cc-writes/" \
+	"a placeholder there during the run and gone after it" "a listed file's mode changed and changed back" \
+	"nothing at all"; do
+	ask_after_pass "$row"
+	equals "lets Claude stop after a pass followed only by: $row" " exit=0" "$answer"
+done
+for row in "a file edited in sub/" "a file edited in .claude/" "a new file in sub/" "a new file in .claude/" \
+	"a new file in .claude/.cc-writes/" "a file moved in with an old time" "a new link to a folder" \
+	"a file deleted from the root" "a file deleted from sub/" "a file deleted from .claude/" \
+	"a file deleted from .claude/, then .claude/.cc-writes/ made" "a deleted folder" "a deleted file named bin" \
+	"a deleted file whose name starts another's" "a deleted file whose name isn't UTF-8" "a deleted link to a folder" \
+	"a file renamed in sub/" "a file renamed in .claude/" "a file renamed to another letter case" \
+	"a file replaced by a folder of its name" "a folder replaced by a file of its name" \
+	"a folder replaced by a placeholder of its name"; do
+	ask_after_pass "$row"
+	contains "sends Claude back after a pass followed by: $row" "exit=2" "$answer"
+done
+for row in "a new empty file its owner may write" "a new empty file only its group may write" \
+	"a new empty file only others may write" "a new read-only file that isn't empty" "a new link to another file" \
+	"a placeholder in place of a listed file" "a link to /dev/null in place of a listed file"; do
+	ask_after_pass "$row"
+	contains "takes for no placeholder: $row" "exit=2" "$answer"
+done
+
+# What a passing run lists: every kind of file, and a file in a folder of each name the hook skips.
+put_back before-pass
+rm -rf "${judged:?}/"{lib.cs,bin,lint.sh,README.md,sub,docs,mydocs,skills,factory,.claude,link-to-file,link-to-folder,link-to-nothing}
+mkdir -p "$judged/sub/jobs" "$judged/sub/empty-folder" "$judged/.claude"
+printf 'ignored.css\n' >"$judged/.gitignore"
+echo text | tee "$judged/tracked.cs" "$judged/untracked.cs" "$judged/ignored.css" "$judged/bin" "$judged/$odd" \
+	>"$judged/sub/jobs/kept.cs"
+git -C "$judged" add tracked.cs .gitignore
+for mode in 644 460 446; do : >"$judged/empty-$mode" && chmod "$mode" "$judged/empty-$mode"; done
+ln -s tracked.cs "$judged/link-to-file" && ln -s sub "$judged/link-to-folder"
+placeholder "$judged/.claude/launch.json" && ln -s /dev/null "$judged/.claude/workflows" && mkfifo "$judged/pipe"
+for folder in obj sub/bin sub/node_modules sub/TestResults sub/.git .worktrees .vs .idea .pnpm-store __pycache__ coverage \
+	.claude/worktrees factory/jobs; do
+	mkdir -p "$judged/$folder" && echo text >"$judged/$folder/inside.txt"
+done
+date_back
+rm -rf "$stop_work/every-kind" && cp -a "$judged" "$stop_work/every-kind"
+every_kind="$(paths .git .gitignore tracked.cs untracked.cs ignored.css empty-644 empty-460 empty-446 "$odd" bin \
+	link-to-file link-to-folder sub/jobs/kept.cs)"
+for row in "a full pass" "a documents' pass" "a pass with a folder no one may read"; do
+	name="a passing run lists the worktree's files: $row"
+	put_back every-kind
+	case "$row" in
+	"a full pass") passes_on_judged ;;
+	"a documents' pass") passes_on_judged --docs ;;
+	*)
+		# Root reads any folder.
+		((EUID != 0)) || continue
+		mkdir "$judged/locked" && echo text >"$judged/locked/inside.txt" && chmod 000 "$judged/locked"
+		code=0
+		checks_on_judged || code=$?
+		chmod 755 "$judged/locked"
+		equals "$name (the checks' exit code)" 0 "$code"
+		;;
+	esac
+	equals "$name" "$every_kind" "$(passed_paths)"
+done
+
+# What the list holds after the runs that follow a full pass. Each row starts from a full pass in a session the hook saw
+# start, and ends with the hook's answer in $answer.
+keeps() { printf "keeps what the last pass listed: %s" "$row"; }
+begin_row() {
+	rows=$((rows + 1))
+	put_back before-pass
+	sleep 0.03
+	start "row-$rows"
+	passes_on_judged
+}
+sent_for_every_check() {
+	ask
+	contains "$(keeps)" "exit=2" "$answer"
+	equals "$(keeps) (asks for every check)" 0 "$(grep -c -- '--docs' <<<"$answer" || true)"
+}
+for deleted in lib.cs skills/notes.md .claude/x.md mydocs/a.md docs/data.json; do
+	row="$deleted deleted, then a documents' pass"
+	[[ "$deleted" != lib.cs ]] || row="a code file deleted, then a documents' pass"
+	begin_row
+	rm "$judged/$deleted"
+	passes_on_judged --docs
+	sent_for_every_check
+done
+row="a code file with an odd name deleted, then a documents' pass"
+begin_row
+rm "$judged/$odd"
+passes_on_judged --docs
+sent_for_every_check
+row="a code file deleted, then two documents' passes"
+begin_row
+rm "$judged/lib.cs"
+passes_on_judged --docs
+passes_on_judged --docs
+sent_for_every_check
+judged_files=(.git README.md bin lint.sh sub/a sub/ab sub/kept.cs sub/deep/x.cs "$odd" .claude/settings.json
+	.claude/x.md docs/guide.md docs/deep/a.md docs/data.json mydocs/a.md skills/notes.md link-to-file link-to-folder
+	link-to-nothing)
+equals "$(keeps) (the whole list)" "$(paths lib.cs "${judged_files[@]}")" "$(passed_paths)"
+row="a code file deleted, then a failing run"
+begin_row
+cp "$passed_list" "$stop_work/last-list" || fail "$(keeps) (the full pass writes a list)"
+rm "$judged/lib.cs"
+CHECKS_STEP=fail checks_on_judged && fail "$(keeps) (the run fails)"
+sent_for_every_check
+check "$(keeps) (no record)" test ! -e "$judged/TestResults/checks-passed"
+check "$(keeps) (the list as it was)" cmp -s "$stop_work/last-list" "$passed_list"
+row="a code file deleted, then a run killed during a step"
+begin_row
+cp "$passed_list" "$stop_work/last-list" || fail "$(keeps) (the full pass writes a list)"
+rm "$judged/lib.cs"
+# In a group of its own, all of which gets KILL, so no trap of the script runs.
+CHECKS_STEP=wait PATH="$stop_work/tools:$PATH" setsid "$source_dir/factory/checks.sh" --in "$judged" \
+	>"$stop_work/checks.log" 2>&1 &
+killed=$!
+for ((tries = 0; tries < 300; tries++)); do
+	[[ ! -e "$stop_work/waiting" ]] || break
+	sleep 0.1
+done
+check "$(keeps) (the run reaches its step)" test -e "$stop_work/waiting"
+kill -KILL -- "-$killed"
+wait "$killed" 2>/dev/null || true
+sent_for_every_check
+check "$(keeps) (no record)" test ! -e "$judged/TestResults/checks-passed"
+check "$(keeps) (the list as it was)" cmp -s "$stop_work/last-list" "$passed_list"
+contains "$(keeps) (the list names the file)" $'\nlib.cs\n' "$(passed_paths)"
+row="a code file deleted, a failing documents' run, then a passing one"
+begin_row
+rm "$judged/lib.cs"
+CHECKS_STEP=fail checks_on_judged --docs && fail "$(keeps) (the run fails)"
+passes_on_judged --docs
+sent_for_every_check
+row="a code file deleted, a documents' pass, then a full pass"
+begin_row
+rm "$judged/lib.cs"
+passes_on_judged --docs
+passes_on_judged
+ask
+equals "$(keeps)" " exit=0" "$answer"
+row="a document deleted"
+begin_row
+rm "$judged/docs/guide.md"
+ask
+contains "$(keeps)" "exit=2" "$answer"
+contains "$(keeps) (asks for the documents' checks)" "--docs\`" "$answer"
+row="a document deleted, then a documents' pass"
+begin_row
+rm "$judged/docs/guide.md" "$judged/docs/deep/a.md" "$judged/README.md"
+passes_on_judged --docs
+ask
+equals "$(keeps)" " exit=0" "$answer"
+row="a link where the list goes, then a documents' pass"
+begin_row
+printf 'gone.cs\0' >"$stop_work/outside-list" && cp "$stop_work/outside-list" "$stop_work/outside-copy"
+rm -f "$passed_list" && ln -s "$stop_work/outside-list" "$passed_list"
+passes_on_judged --docs
+ask
+equals "$(keeps)" " exit=0" "$answer"
+check "$(keeps) (writes nothing through the link)" cmp -s "$stop_work/outside-copy" "$stop_work/outside-list"
+equals "$(keeps) (writes a plain file)" "regular file" "$(stat -c %F "$passed_list" 2>&1)"
+equals "$(keeps) (lists only the files there)" "$(paths lib.cs "${judged_files[@]}")" "$(passed_paths)"
+row="a pipe where the list goes, then a documents' pass"
+begin_row
+rm -f "$passed_list" && mkfifo "$passed_list"
+code=0
+checks_on_judged --docs || code=$?
+equals "$(keeps)" 0 "$code"
+
+# With no usable list, files are judged by their times alone, so each row's files are older than the pass or the
+# session, change times too: a new copy of the worktree each time.
+for source in "no pass in the session" "a full record with no list" "a list that is a link" "a list that is a named pipe"; do
+	for change in edited new renamed "moved in" deleted placeholder; do
+		rows=$((rows + 1))
+		put_back before-pass
+		sleep 0.03
+		start "row-$rows"
+		if [[ "$source" != "no pass in the session" ]]; then
+			passes_on_judged
+			mv "$passed_list" "$stop_work/real-list" || fail "the pass writes a list"
+		fi
+		# The link leads to the list the pass wrote, which names the deleted file: a hook that follows it sends Claude back.
+		case "$source" in
+		*link) ln -s "$stop_work/real-list" "$passed_list" ;;
+		*pipe) mkfifo "$passed_list" ;;
+		esac
+		expected=2
+		case "$change" in
+		edited) after_pass "a file edited in sub/" ;;
+		new) after_pass "a new file in sub/" ;;
+		renamed) after_pass "a file renamed in sub/" ;;
+		"moved in") after_pass "a file moved in with an old time" ;;
+		deleted) after_pass "a file deleted from sub/" && expected=0 ;;
+		placeholder) after_pass "a placeholder left at the root" && expected=0 ;;
+		esac
+		ask
+		name="with no usable list, judges files by their times: $source, $change"
+		if ((expected == 0)); then
+			equals "$name" " exit=0" "$answer"
+		else
+			contains "$name" "exit=2" "$answer"
+		fi
+	done
+done
+
+# Each list's size limit. The padding is NULs, which name nothing.
+for row in "checks-files at 16,777,216 bytes" "checks-files at 16,777,217 bytes" \
+	"checks-files at 16,777,217 bytes, with an edit" "checks-ignored at 1,048,576 bytes" \
+	"checks-ignored at 1,048,577 bytes"; do
+	rows=$((rows + 1))
+	put_back before-pass
+	sleep 0.03
+	passes_on_judged
+	size="${row#* at }" && size="${size%% bytes*}" && size="${size//,/}"
+	if [[ "$row" == checks-files* ]]; then
+		truncate -s "$size" "$passed_list"
+		if [[ "$row" == *edit ]]; then after_pass "a file edited in sub/"; else after_pass "a file deleted from sub/"; fi
+	else
+		# A git-ignored file the run wrote: later than its start and earlier than the list.
+		echo css >"$judged/made.css" && touch -d "5 seconds ago" "$judged/made.css"
+		touch -d "10 seconds ago" "$judged/TestResults/checks-passed"
+		printf 'made.css\0' >>"$passed_list"
+		printf 'made.css\0' >"$judged/TestResults/checks-ignored"
+		truncate -s "$size" "$judged/TestResults/checks-ignored"
+	fi
+	ask
+	case "$row" in
+	"checks-files at 16,777,217 bytes" | "checks-ignored at 1,048,576 bytes")
+		equals "keeps each list's size limit: $row" " exit=0" "$answer"
+		;;
+	*) contains "keeps each list's size limit: $row" "exit=2" "$answer" ;;
+	esac
+done
+
+rm -f "$stop_work/git-ran" "$stop_work/checks-ran"
+name="runs no program to judge a listed file that's gone"
+PATH="$stop_work/fakebin:$PATH" ask_after_pass "a file deleted from sub/"
+contains "$name" "exit=2" "$answer"
+check "$name (git)" test ! -e "$stop_work/git-ran"
+check "$name (the project's checks)" test ! -e "$stop_work/checks-ran"
+
+how_judged="The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after\
+ the passing run's start, when the list that run wrote, TestResults/checks-files, names it and it's gone, or when the\
+ list doesn't name it and it was made, moved or renamed after that start. With no pass, the session's start takes the\
+ run's place. A sandbox's placeholder, which is an empty file no one may write or a link to /dev/null, is never on the\
+ list and is no change. With no list, one over 16 MiB or one that isn't a plain file, a deleted file isn't seen; the\
+ pre-push hook and CI still run the checks."
+for file in .claude/hooks/on-stop.py factory/checks.sh factory/docs/workshop.md factory/CLAUDE.md; do
+	# Without backticks and a comment's leading #, and with every line break and run of spaces as one space.
+	text="$(tr -d '`' <"$source_dir/$file" | sed 's/^[[:space:]]*#*//' | tr -s '[:space:]' ' ')"
+	name="$file says how the Stop hook judges a change"
+	check "$name" grep -qF -- "$how_judged" <<<"$text"
+	check "$name (and no longer by folders)" \
+		test 0 = "$(grep -cF 'a folder stands in for what was removed from it' <<<"$text" || true)"
+done
 rm -rf "$stop_work"
 # shellcheck disable=SC2016 # the command as the settings hold it
 stop_command='python3 -I "$CLAUDE_PROJECT_DIR/.claude/hooks/on-stop.py"'
