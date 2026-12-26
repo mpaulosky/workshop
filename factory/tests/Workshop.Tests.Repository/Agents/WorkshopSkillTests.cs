@@ -5779,20 +5779,20 @@ public sealed class WorkshopSkillTests
 		turn.Should().Contain("job.cs turn take <n>").And.Contain("job.cs turn release <n>").And.Contain("`Turn.Busy`")
 			.And.Contain("job.cs turn release <n> --force");
 		SkillText.Between(turn, "- Over steps 5.1 and 5.2", "- Over steps 7.4.1 and 7.4.2")
-			.Should().Contain("until the background `gate.cs <n> --push` exits");
+			.Should().Contain("until the last running gate has exited and its output is read");
 		SkillText.Between(turn, "- Over steps 7.4.1 and 7.4.2", "`job.cs turn show`")
 			.Should().Contain("step 7.4.4's pull, `clean.cs` and baseline").And.Contain("never while it waits");
 		turn.Should().Contain("Step 0 and step 8 change it too");
 		turn.Should()
 			.Contain(
-				"A `gate.cs` running in the background keeps the turn: release it only once that run has exited and "
-				+ "you have read its output.");
+				"Release the turn, by the number of the Job that took it, only once the last running gate has exited "
+				+ "and you have read its output.");
 	}
 
 	// A person's message is read only between the orchestrator's steps, so the long ones run in the background; a
-	// script that started isn't done, so the next one waits for its exit.
+	// script that started isn't done, so the next one waits for its exit, unless the rules allow it beside a gate.
 	[Fact]
-	public void GroundRules_GateAndAgents_RunInTheBackgroundAndTheNextScriptWaits()
+	public void GroundRules_GateAndAgents_RunInTheBackgroundAndTheNextScriptWaitsUnlessAllowedBesideAGate()
 	{
 		// Arrange
 		string skill = ReadSkill();
@@ -5807,9 +5807,10 @@ public sealed class WorkshopSkillTests
 				+ "every agent as a background agent, and run `gate.cs` with `run_in_background` whenever it runs the "
 				+ "checks (`--push`, `--merge --push` and `--baseline`).")
 			.And.Contain(
-				"A background script counts as running until it exits: the next script waits for it, and so does any "
-				+ "step that changes the main checkout, its `origin/main` or the worktree the script works on, such "
-				+ "as a fetch, a pull or a merge of `main`.");
+				"A background script counts as running until it exits: the next script waits for it, except one the "
+				+ "rule on gates side by side allows beside a gate, and so does any step that changes the main "
+				+ "checkout, its `origin/main` or the worktree the script works on, such as a fetch, a pull or a "
+				+ "merge of `main`.");
 		skill.Should().NotContain("only ever call `gh`, never a script").And.NotContain("never call a script");
 	}
 
@@ -5826,7 +5827,354 @@ public sealed class WorkshopSkillTests
 		// Assert
 		rules.Should()
 			.Contain(
-				"The board (step 0.4) is the one exception: it runs for the whole run, and nothing waits for it.");
+				"The board (step 0.4) holds up nothing: it runs for the whole run, and nothing waits for it.");
+	}
+
+	// The engine has no lock on the gates: the limit of two is the skill's rule, and so is the wait of every script the
+	// rule doesn't allow beside one.
+	[Fact]
+	public void GroundRules_Gates_UpToTwoRunAtOnceAndOtherScriptsWait()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = GatesRule(skill);
+
+		// Assert
+		rule.Should().Contain("Up to two gates run at once, never three.")
+			.And.Contain(
+				"Every script this rule doesn't name as allowed beside a gate still waits for a running gate to exit.");
+		skill.Should().NotContain("Run the scripts one at a time").And.NotContain("scripts one at a time");
+	}
+
+	// A gate runs the main checkout's scripts and compares its build files, so nothing may change what gates share
+	// while one runs, whatever command it is.
+	[Theory]
+	[InlineData("any fetch")]
+	[InlineData("any pull")]
+	[InlineData("the merge of `main` into a branch in step 5.1")]
+	[InlineData("the one in step 7.4.1")]
+	[InlineData("step 7.4.4's pull, `clean.cs` and baseline")]
+	public void GroundRules_StepThatChangesWhatGatesShare_WaitsForEveryGate(string step)
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string steps =
+			"Among the steps it covers are any fetch, any pull, the merge of `main` into a branch in step 5.1, the one "
+			+ "in step 7.4.1, and step 7.4.4's pull, `clean.cs` and baseline.";
+
+		// Act
+		string rule = GatesRule(skill);
+		string listed = SentenceFrom(rule, "Among the steps it covers");
+
+		// Assert
+		rule.Should()
+			.Contain(
+				"Anything that changes the main checkout, `origin/main` or a worktree being gated waits until no gate "
+				+ "is running, and no gate starts while it runs.")
+			.And.Contain(
+				"That holds for any command, not only for a script or for the steps named here: a commit or a "
+				+ "`merge --abort` in a gated worktree waits too, and so does step 8's `clean.cs`.");
+		listed.Should().Be(steps);
+		listed.Should().Contain(step);
+	}
+
+	// Two runs that both build the shared library would write the same files, so the scripts are built while no gate
+	// runs, and again whenever a pull may have changed their sources.
+	[Fact]
+	public void GroundRules_SharedScripts_AreBuiltOnceBeforeGatesAndAfterTheCheckoutChanges()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = GatesRule(skill);
+
+		// Assert
+		rule.Should()
+			.Contain(
+				"Build `gate.cs`, `summary.cs` and `job.cs` once from the main checkout, never from a job's worktree, "
+				+ "with no gate running (`dotnet build factory/bin/<script>.cs` for each, one after another): before "
+				+ "the run's first gate, step 0.3's baseline included, and again after each change to the main "
+				+ "checkout, before the next gate or baseline.");
+	}
+
+	// A baseline runs the checks as a gate does, and one for a new main changes the count the gates are judged by.
+	[Fact]
+	public void GroundRules_Baseline_CountsAsOneOfTheTwoGates()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = GatesRule(skill);
+
+		// Assert
+		rule.Should()
+			.Contain(
+				"A `gate.cs --baseline` run counts as one of the two gates, and no gate starts while a baseline that "
+				+ "refreshes the count for a new `main` runs.");
+	}
+
+	// Only what leaves the main checkout, origin/main and the gated worktree alone runs beside a gate.
+	[Fact]
+	public void GroundRules_JobCommandsBesideAGate_NamesTheAllowedAndTheForbidden()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = GatesRule(skill);
+
+		// Assert
+		rule.Should()
+			.Contain(
+				"Beside a gate, these `job.cs` commands may run, and no other but a person's stop: `move`, `ask`, "
+				+ "`show`, `list`, and `merge` of another Job.")
+			.And.Contain(
+				"`job.cs sync` may not run beside a gate, and neither may anything that fetches, pulls or changes the "
+				+ "main checkout.");
+	}
+
+	// The Gate compares the job with the one it first read, so a move during its run would only make it refuse.
+	[Fact]
+	public void GroundRules_JobWhoseGateRuns_IsNeverMovedUntilItExits()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = GatesRule(skill);
+
+		// Assert
+		rule.Should().Contain("A Job whose gate is running is never moved, whatever the move, until that gate exits.")
+			.And.Contain("A person's stop on it (`job.cs stop <n>`) still runs at once, without waiting for the gate.");
+	}
+
+	// A merge changes only GitHub and its own job's folder, so it needn't wait for a gate, but only a job that is
+	// ready on all three counts is merged.
+	[Theory]
+	[InlineData("the approver approved it, or a person's go-ahead on it holds")]
+	[InlineData("its merge gate passed")]
+	[InlineData("every required check on GitHub passed, on the head the merge gate passed and pushed")]
+	public void Body_ReadyJob_MergesBesideAnotherJobsGateOnlyWhenEveryConditionHolds(string condition)
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string ready =
+			"A Job is ready only when all three of these hold: the approver approved it, or a person's go-ahead on it "
+			+ "holds; its merge gate passed; and every required check on GitHub passed, on the head the merge gate "
+			+ "passed and pushed.";
+
+		// Act
+		string step = MergeStep(skill);
+		string conditions = SentenceFrom(step, "A Job is ready only when");
+
+		// Assert
+		step.Should().Contain("A ready Job is merged without waiting for another Job's gate or for a baseline.");
+		conditions.Should().Be(ready);
+		conditions.Should().Contain(condition);
+	}
+
+	// A gate started ahead of a ready merge would hold up that merge's pull, and one that waited for GitHub's checks
+	// would leave the machine idle.
+	[Fact]
+	public void Body_NextGate_WaitsForAReadyMergeAndForNoOther()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = MergeStep(skill);
+
+		// Assert
+		step.Should().Contain("A ready Job is merged before another gate starts.")
+			.And.Contain(
+				"When a Job isn't ready, its GitHub checks still running included, the next gate starts at once, "
+				+ "without waiting for it.");
+	}
+
+	// Until the pull, origin/main is behind GitHub's main, which a gate refuses; the pull changes the main checkout,
+	// so it waits for every gate.
+	[Fact]
+	public void Body_AfterAMergeBesideAGate_HoldsThePullAndStartsNoGateBeforeIt()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string hold =
+			"After a merge made beside a gate, hold the pull, `clean.cs` and the baseline until no gate runs: none of "
+			+ "the three runs beside a gate.";
+		const string order =
+			"Then `WORKSHOP_PULL=1 git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and "
+			+ "`gate.cs --baseline`, in that order.";
+
+		// Act
+		string step = SkillText.Between(skill, "4. `MERGED`:", "### 8. Next");
+
+		// Assert
+		step.Should().Contain(hold).And.Contain(order)
+			.And.Contain(
+				"Start no gate and no baseline between the merge and that pull: `origin/main` is behind GitHub's "
+				+ "`main` until the pull, so a gate would be refused with `Gate.OriginMismatch`.");
+		step.IndexOf(hold, StringComparison.Ordinal).Should().BeLessThan(step.IndexOf(order, StringComparison.Ordinal));
+	}
+
+	// Step 5.1 changes the main checkout, so it waits for every gate: two gates overlap only when both jobs took it
+	// before either gate started.
+	[Fact]
+	public void Body_JobsReadyForTheirGateTogether_AllBringInMainBeforeTheFirstGate()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string step = SkillText.Between(skill, "### 5. Gate and push (stage Gate)", "2. `gate.cs <n> --push`.");
+
+		// Assert
+		step.Should()
+			.Contain(
+				"When several Jobs are ready for their Gate together, take each of them through step 5.1 before the "
+				+ "first of their gates starts, so that two of the gates can overlap.");
+	}
+
+	// job.cs turn holds one job's number, so a second gate runs under the turn the first job took, and the turn is
+	// given back only when no gate is left that another run could disturb.
+	[Fact]
+	public void Body_RunTeam_KeepsTheTurnUntilTheLastRunningGateExits()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string overTheGate =
+			"- Over steps 5.1 and 5.2: from step 5.1's fetch, the first one when several Jobs take it together, until "
+			+ "the last running gate has exited and its output is read.";
+		const string overTheMerge =
+			"- Over steps 7.4.1 and 7.4.2, until the last running gate has exited and its output is read, and again "
+			+ "over step 7.4.4's pull, `clean.cs` and baseline, never while it waits on GitHub in steps 7.4.3 and "
+			+ "7.4.4 with no gate running.";
+
+		// Act
+		string turn = SkillText.Between(skill, "### The checkout turn", "### The lead");
+		string gateBullet = SkillText.Between(turn, "- Over steps 5.1 and 5.2", "- Over steps 7.4.1 and 7.4.2");
+		string mergeBullet = SkillText.Between(turn, "- Over steps 7.4.1 and 7.4.2", "- Step 0 and step 8");
+
+		// Assert
+		turn.Should().Contain("The lead takes the turn for one Job and keeps it while any gate it started runs.")
+			.And.Contain(
+				"A second gate runs under that same turn, with no `job.cs turn take` for the second Job, which "
+				+ "`Turn.Busy` would refuse.")
+			.And.Contain(
+				"Release the turn, by the number of the Job that took it, only once the last running gate has exited "
+				+ "and you have read its output.");
+		gateBullet.Trim().Should().Be(overTheGate, "an exception added to the bullet would release the turn early");
+		mergeBullet.Trim().Should().Be(overTheMerge, "an exception added to the bullet would release the turn early");
+		turn.Should().NotContain("until the background `gate.cs <n> --push` exits")
+			.And.NotContain("release it only once that run has exited");
+	}
+
+	// The turn covers every running gate, so stopping one job's gate frees it only when that was the last.
+	[Fact]
+	public void GroundRules_RefusedStopWithAnotherGateRunning_KeepsTheTurn()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string rule = UnsavedStopRule(skill);
+
+		// Assert
+		rule.Should()
+			.Contain(
+				"A stop `job.cs stop` refused also stops a `gate.cs` running for the job: `TaskStop` its background "
+				+ "task, since the script would find no mark and push, and, in "
+				+ "[/workshop run --team](#workshop-run---team), release the checkout turn once the task has ended, "
+				+ "and only when no other gate runs.")
+			.And.Contain("Otherwise the turn stays until the last running gate exits.")
+			.And.NotContain("release the checkout turn it held once the task has ended.");
+	}
+
+	// Recording a go-ahead is a move of a job no gate is judging, so another job's gate doesn't hold it up.
+	[Fact]
+	public void Body_GoAheadWhileOnlyAnotherJobsGateRuns_IsRecordedAtOnce()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string otherGate =
+			"While only another job's gate runs, save the words at once too, and record the go-ahead by the bullets "
+			+ "above at once, without waiting for that gate.";
+
+		// Act
+		string afterHeld = SkillText.Between(skill, "- **A go-ahead on a held job**", "### A go-ahead that holds");
+		string bullet = SkillText.Between(
+			afterHeld, "- **A go-ahead while the job's Gate runs**", "- **A go-ahead taken back, changes or a drop**");
+		string ownGate = SkillText.Between(bullet, "- **A go-ahead while the job's Gate runs**", otherGate);
+
+		// Assert
+		bullet.Should().Contain(otherGate)
+			.And.Contain(
+				"While another kind of script runs and the job's own Gate doesn't, whether or not another job's gate "
+				+ "runs beside that script, save the words at once and record the go-ahead by the bullets above once "
+				+ "that script exits.")
+			.And.NotContain("no script runs beside the Gate");
+		ownGate.Should()
+			.Contain(
+				"Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead waits "
+				+ "for the Gate.")
+			.And.Contain(
+				"Once `gate.cs` exits, do what its step says with the result, then run `job.cs move <n> approve "
+				+ "--go-ahead <head> --note \"go-ahead from <person>\"` only when the Gate passed, the job is at "
+				+ "Escalated and `gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`.")
+			.And.NotContain("record the go-ahead by the bullets above at once");
+	}
+
+	// The skill's limit and the design's must be the same, and the design says why a pull waits and a merge doesn't.
+	[Fact]
+	public void Docs_GatesSideBySide_SaysWhyAPullWaitsAndAMergeDoesNot()
+	{
+		// Arrange
+		string docs = ReadCollapsed("factory/docs/workshop.md");
+		string skill = ReadSkill();
+
+		// Act
+		string rule = GatesRule(skill);
+
+		// Assert
+		docs.Should()
+			.Contain(
+				"Jobs share the scripts this way: up to two gates run at once, a `gate.cs --baseline` run counted as "
+				+ "one of them, and Jobs are merged one at a time.")
+			.And.Contain(
+				"A pull waits for every gate, because gates run the main checkout's scripts and compare its build "
+				+ "files.")
+			.And.Contain(
+				"A merge on GitHub doesn't wait for a gate, because it changes only GitHub and its own Job's folder, "
+				+ "and a gate reads GitHub's `main` once, first, and judges by that commit to the end.");
+		rule.Should().Contain("Up to two gates run at once, never three.")
+			.And.Contain(
+				"A `gate.cs --baseline` run counts as one of the two gates, and no gate starts while a baseline that "
+				+ "refreshes the count for a new `main` runs.");
+	}
+
+	// The ground rule on gates side by side, up to the next ground rule.
+	private static string GatesRule(string skill)
+	{
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+		return SkillText.Between(rules, "- **Gates side by side.**", " - For each job, keep in your conversation");
+	}
+
+	// Step 7.4.3, the merge, up to step 7.4.4.
+	private static string MergeStep(string skill)
+	{
+		return SkillText.Between(skill, "3. `job.cs merge <n> --head <head>`.", "4. `MERGED`:");
+	}
+
+	// The sentence that starts with these words, up to its full stop.
+	private static string SentenceFrom(string text, string start)
+	{
+		int from = text.IndexOf(start, StringComparison.Ordinal);
+		from.Should().BeGreaterThanOrEqualTo(0, $"the skill should have {start}");
+		int end = text.IndexOf(". ", from, StringComparison.Ordinal);
+		return end < 0 ? text[from..] : text[from..(end + 1)];
 	}
 
 	// Two builders in one worktree would commit over each other, so a stalled job's task is stopped before its agent
@@ -5943,7 +6291,8 @@ public sealed class WorkshopSkillTests
 				+ "says, since the answers arrive one at a time.");
 	}
 
-	// Scripts run one at a time, so a wake-up during a Gate run can't run job.cs next, but it can read the person.
+	// job.cs next isn't among the commands allowed beside a gate, so a wake-up during a Gate run can't run it, but it
+	// can read the person.
 	[Fact]
 	public void Body_RunWakesWhileAScriptRuns_ReadsThePersonFirstAndDoesStep14OnceItExits()
 	{
@@ -5981,8 +6330,8 @@ public sealed class WorkshopSkillTests
 			+ "--go-ahead <head> --note \"go-ahead from <person>\"` only when the Gate passed, the job is at Escalated "
 			+ "and `gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`.";
 		const string otherJob =
-			"While only another job's script runs, save the words at once too, and record the go-ahead by the "
-			+ "bullets above once that script exits.";
+			"While only another job's gate runs, save the words at once too, and record the go-ahead by the bullets "
+			+ "above at once, without waiting for that gate.";
 
 		// Act
 		string afterHeld = SkillText.Between(skill, "- **A go-ahead on a held job**", "### A go-ahead that holds");
@@ -6280,7 +6629,7 @@ public sealed class WorkshopSkillTests
 		const string stopGate =
 			"A stop `job.cs stop` refused also stops a `gate.cs` running for the job: `TaskStop` its background task, "
 			+ "since the script would find no mark and push, and, in [/workshop run --team](#workshop-run---team), "
-			+ "release the checkout turn it held once the task has ended.";
+			+ "release the checkout turn once the task has ended, and only when no other gate runs.";
 		const string saved = "With the mark saved, a running `gate.cs` refuses by itself and needs no `TaskStop`.";
 		const string anyOther = "Any other refusal: run it once more, then tell the person.";
 		const string bulletStopsGate = "so `TaskStop` a `gate.cs` still running for it, as that rule says.";

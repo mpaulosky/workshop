@@ -1088,6 +1088,12 @@ Each step is one small issue and PR, in this order:
   2026-12-07, a trial that held, and 1 before that. Up to four jobs are built and reviewed side by side and merged one
   at a time. Each later one brings in `main` before its next gate, and goes back to the builder if their changes
   conflict. Change it only by a decision recorded here.
+- **Gates side by side: two**, decided 2026-12-25, after a trial that ran two gates side by side. Jobs share the
+  scripts this way: up to two gates run at once, a `gate.cs --baseline` run counted as one of them, and Jobs are
+  merged one at a time. A pull waits for every gate, because gates run the main checkout's scripts and compare its
+  build files. A merge on GitHub doesn't wait for a gate, because it changes only GitHub and its own Job's folder,
+  and a gate reads GitHub's `main` once, first, and judges by that commit to the end. The limit is the `/workshop`
+  skill's rule, which no lock enforces; the trial only tried two.
 - **A pane per job, as a trial**, decided 2026-12-21 and changed 2026-12-22: `/workshop run --team` runs each active
   job's builder in an agent-team teammate's tmux pane, so a person can watch one job's longest work. The teammate is
   `workshop-builder` itself: a go-between that started it as a subagent showed only that one was running. Teammates read
