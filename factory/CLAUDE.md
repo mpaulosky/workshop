@@ -952,17 +952,22 @@
   `checks.sh` turns job control off for itself (`set +m`), since with a caller's `bash -m` or exported `SHELLOPTS`
   `setsid` would fork and exit 0, and a failed run would count as passed.
 - `checks.sh` writes three files to `TestResults/` when it passes, for the Stop hook (`.claude/hooks/on-stop.py`):
-  `checks-passed`, `checks-ignored` (the git-ignored files the run wrote) and `checks-files`, the path of every
-  regular file and link in the tree, each ending in a NUL. A `--docs` pass also keeps the paths of the earlier list
-  that aren't documents, and a run that fails or is killed leaves the last pass's list as it was. A command a job left
-  running can plant links there, so each file is written under a new name and renamed into place, and a run whose
-  `TestResults/` turned into a link stops before it deletes or records anything there. The Stop hook judges
-  a change by files, never by a folder's time. A file changed when it was modified after the passing run's start, when
-  the list that run wrote, `TestResults/checks-files`, names it and it's gone, or when the list doesn't name it and it
-  was made, moved or renamed after that start. With no pass, the session's start takes the run's place. A sandbox's
-  placeholder, which is an empty file no one may write or a link to `/dev/null`, is never on the list and is no
-  change. With no list, one over 16 MiB or one that isn't a plain file, a deleted file isn't seen; the pre-push hook
-  and CI still run the checks. The folders the hook skips, what's a placeholder and what's a document are each written
+  `checks-passed`, `checks-ignored` (the git-ignored files the run wrote) and `checks-files`, an entry for every
+  regular file and link in the tree: its own modification time in seconds with at least nine digits after the dot, its
+  size in bytes and its path, with a space between them and a NUL at the end. A `--docs` pass also keeps the earlier
+  list's entries whose paths aren't documents, and a run that fails or is killed leaves the last pass's list as it was.
+  A command a job left running can plant links there, or put a link or another folder in the place of `TestResults/`
+  itself. So each file is written under a new name and renamed into place. The steps, the reports, the reruns' logs and
+  the summary are written in a folder of the run's own first, a second `workshop-run.<random>` in the temporary folder
+  that no test run gets as its `TMPDIR`, and are brought over before a pass is recorded and from the `EXIT` trap, which
+  removes the folder. A run whose `TestResults/` isn't the folder it made any more writes and deletes nothing there,
+  says so, and fails unless its pass was already recorded. The Stop hook judges a change by files, never by a folder's
+  time. A file changed when it was modified after the passing run's start, when the list that run wrote,
+  `TestResults/checks-files`, names it and it's gone or its modification time or size isn't the one listed, or when the
+  list doesn't name it and it was made, moved or renamed after that start. With no pass, the session's start takes the
+  run's place. A sandbox's placeholder, which is an empty file no one may write or a link to `/dev/null`, is never on
+  the list and is no change. With no list, one over 16 MiB or one that isn't a plain file in a real `TestResults/`
+  folder, a deleted file isn't seen; the pre-push hook and CI still run the checks. The folders the hook skips, what's a placeholder and what's a document are each written
   in both files, so change them together.
 - `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page (a card opens its panel
   through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the

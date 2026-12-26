@@ -53,19 +53,22 @@
 #
 # A run that passes writes TestResults/checks-passed: "full" or "docs", and the commit it started on, timed at the
 # run's start, TestResults/checks-ignored, the git-ignored files the run wrote, and TestResults/checks-files, the files
-# there as it passed. The Stop hook (.claude/hooks/on-stop.py) reads them to let Claude stop. A new run removes the
+# there as it passed, each with its modification time and size. The Stop hook (.claude/hooks/on-stop.py) reads them to let Claude stop. A new run removes the
 # first two at its start and keeps the last pass's checks-files until it passes itself, so a run that fails or is
 # killed never hides a deleted file.
 #
 # The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after the
-# passing run's start, when the list that run wrote, TestResults/checks-files, names it and it's gone, or when the
-# list doesn't name it and it was made, moved or renamed after that start. With no pass, the session's start takes the
-# run's place. A sandbox's placeholder, which is an empty file no one may write or a link to /dev/null, is never on
-# the list and is no change. With no list, one over 16 MiB or one that isn't a plain file, a deleted file isn't seen;
-# the pre-push hook and CI still run the checks.
+# passing run's start, when the list that run wrote, TestResults/checks-files, names it and it's gone or its
+# modification time or size isn't the one listed, or when the list doesn't name it and it was made, moved or renamed
+# after that start. With no pass, the session's start takes the run's place. A sandbox's placeholder, which is an empty
+# file no one may write or a link to /dev/null, is never on the list and is no change. With no list, one over 16 MiB or
+# one that isn't a plain file in a real TestResults/ folder, a deleted file isn't seen; the pre-push hook and CI still
+# run the checks.
 #
-# Each step's outcome and time go to TestResults/steps.tsv, and each test project writes a TRX report there. As it
-# exits, it runs factory/bin/summary.cs, which turns them into TestResults/summary.md; CI shows that on the run's page.
+# Each step's outcome and time go to steps.tsv, and each test project writes a TRX report. As it exits, it runs
+# factory/bin/summary.cs, which turns them into summary.md; CI shows that on the run's page. A command a job left running
+# can plant links in TestResults/, so the run and its programs write these in a new folder of the run's own in the
+# temporary folder. The script brings them into TestResults/ before a pass is recorded and as it exits.
 # See factory/docs/workshop.md, "Checks".
 set -euo pipefail
 # A caller can hand its job control on (bash -m, or an exported SHELLOPTS). With it, every background job leads a group
@@ -258,15 +261,16 @@ need git
 
 # TestResults/ is gitignored and holds only this run's output, and the last pass's list of files until this run passes.
 results="$PWD/TestResults"
-steps_file="$results/steps.tsv"
 passed_files="$results/checks-files"
-# Goes into TestResults/, and stops the run unless it's then in the tree's own. A process an earlier step left running
+# Goes into TestResults/, and stops its caller unless it's then in the folder this run made. A process an earlier step left running
 # can put a link in the folder's place at any moment, and what follows deletes and writes there by name. exec runs the
 # pwd program, which asks the system where it is: bash's own resolves the path again, which may lead elsewhere by then.
 tree_path="$(exec pwd -P)"
 enter_results() {
-	cd "$results"
-	[[ "$(exec pwd -P)" == "$tree_path/TestResults" ]] || {
+	{
+		cd "$results" 2>/dev/null &&
+			[[ "$(exec pwd -P)" == "$tree_path/TestResults" && . -ef "/dev/fd/$results_fd" ]]
+	} || {
 		echo "checks.sh: $results isn't the folder this run made, so nothing is written there" >&2
 		exit 1
 	}
@@ -274,6 +278,8 @@ enter_results() {
 # A link in the folder's place goes by itself, with nothing behind it touched.
 [[ -d "$results" && ! -L "$results" ]] || rm -rf "$results"
 mkdir -p "$results"
+# Held open for the whole run, so another folder at the same path is told apart, whatever number it gets.
+exec {results_fd}<"$results/."
 (
 	enter_results
 	find . -mindepth 1 -maxdepth 1 ! -name checks-files -exec rm -rf -- {} +
@@ -298,21 +304,25 @@ list_ignored() {
 		git check-ignore -z --stdin | sort -z || true
 }
 
-# Every regular file and link in the tree, git-ignored ones too, each path relative to the tree and ending in a NUL. It
-# leaves out the folders the hook skips, and a sandbox's placeholders, as is_placeholder in the hook tells them. A folder
-# no one may read is left out with a word from find, and fails nothing.
+# Every regular file and link in the tree, git-ignored ones too: its own modification time, its size and its path
+# relative to the tree, with a space between them and a NUL at the end. It leaves out the folders the hook skips, and a
+# sandbox's placeholders, as is_placeholder in the hook tells them. A folder no one may read is left out with a word from
+# find, and fails nothing.
 list_files_there() {
 	find . -mindepth 1 -type d "${hook_skips[@]}" -prune -o \( -type f -empty ! -perm /222 \) -o \
-		\( -type l -lname /dev/null \) -o \( -type f -o -type l \) -printf '%P\0' || true
+		\( -type l -lname /dev/null \) -o \( -type f -o -type l \) -printf '%T@ %s %P\0' || true
 }
 
-# The paths the last pass listed that aren't documents, as is_doc in the hook tells them. Only a plain file is read, so
+# The last pass's entries, as they are, whose paths aren't documents, as is_doc in the hook tells them. Only a plain file is read, so
 # nothing is read through a link and nothing waits on a pipe.
 list_earlier_code() {
-	local path LC_ALL=C
+	local entry path LC_ALL=C
 	[[ -f "$passed_files" && ! -L "$passed_files" ]] || return 0
-	while IFS= read -r -d '' path; do
-		[[ -z "$path" || "$path" == *.md && ("$path" != */* || "$path" == docs/*) ]] || printf '%s\0' "$path"
+	while IFS= read -r -d '' entry; do
+		[[ "$entry" == *" "*" "?* ]] || continue
+		path="${entry#* }"
+		path="${path#* }"
+		[[ "$path" == *.md && ("$path" != */* || "$path" == docs/*) ]] || printf '%s\0' "$entry"
 	done <"$passed_files"
 }
 
@@ -327,14 +337,15 @@ write_new() (
 # A pass: the record the Stop hook reads, with the commit and the time the run started on, the list of the git-ignored
 # files the run wrote, and the list of the files there. Each is written under a name no one can guess and then renamed
 # into its place, which replaces a link there instead of following it. The list of the files there goes last, in one
-# step, so a run killed here leaves the last pass's. The documents' checks judged no code, so their list keeps the code
-# files an earlier pass listed: one that's gone still asks for every check.
+# step, so a run killed here leaves the last pass's. The documents' checks judged no code, so their list keeps an earlier
+# pass's entries of the code files: one that's gone or was overwritten still asks for every check. They come first, since
+# sort keeps the first of the entries with one path.
 record_pass() {
 	local name new="new-$BASHPID-$RANDOM$RANDOM$RANDOM"
 	{
-		list_files_there
 		[[ "$1" != docs ]] || list_earlier_code
-	} | LC_ALL=C sort -zu | write_new "checks-files.$new"
+		list_files_there
+	} | LC_ALL=C sort -zsu -t ' ' -k 3 | write_new "checks-files.$new"
 	list_ignored | write_new "checks-ignored.$new"
 	printf '%s %s\n' "$1" "$started_commit" | write_new "checks-passed.$new"
 	(
@@ -346,7 +357,35 @@ record_pass() {
 			mv -fT "$name.$new" "$name"
 		done
 	)
+	passed=true
 }
+
+# Moves what one folder holds into another, both in TestResults/. A real folder there keeps what else it holds. Anything
+# else at a name is replaced, so a link goes by itself, with nothing behind it touched.
+move_into() {
+	local entry there
+	for entry in "$1"/*; do
+		there="$2/${entry##*/}"
+		if [[ -d "$entry" && ! -L "$entry" && -d "$there" && ! -L "$there" ]]; then
+			move_into "$entry" "$there" || return
+			continue
+		fi
+		# A rename replaces a file or a link with a file, and nothing with a folder.
+		if [[ -d "$entry" || -d "$there" ]]; then
+			rm -rf -- "$there" || return
+		fi
+		mv -fT -- "$entry" "$there" || return
+	done
+}
+
+# Brings the run's own results into TestResults/. The two can be on different file systems, so they're copied under a
+# name no one can guess and renamed into place from there.
+bring_results() (
+	new="new-$BASHPID-$RANDOM$RANDOM$RANDOM"
+	enter_results
+	shopt -s dotglob nullglob
+	mkdir "$new" && cp -a -- "$own_results/." "$new/" && move_into "./$new" . && rm -rf "$new"
+)
 
 # Microseconds since the epoch, from bash's own clock; EPOCHREALTIME's separator follows the locale.
 now_us() {
@@ -362,7 +401,7 @@ in_group=false
 
 end_step() {
 	[[ -n "$current" ]] || return 0
-	printf '%s\t%s\t%s\n' "$1" "$((($(now_us) - started) / 1000))" "$current" >>"$steps_file"
+	printf '%s\t%s\t%s\n' "$1" "$((($(now_us) - started) / 1000))" "$current" >>"$own_results/steps.tsv"
 	current=""
 	if [[ "$in_group" == true ]]; then
 		echo "::endgroup::"
@@ -373,6 +412,8 @@ end_step() {
 # Under GitHub Actions each step is a group, so the run's log folds into one line per step.
 step() {
 	end_step passed
+	# Another run's sweep takes a folder that hasn't changed for hours for a leftover.
+	touch "$own_folder"
 	current="$*"
 	started="$(now_us)"
 	if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
@@ -385,22 +426,26 @@ step() {
 
 skip() {
 	end_step passed
-	printf 'skipped\t\t%s\n' "$*" >>"$steps_file"
+	printf 'skipped\t\t%s\n' "$*" >>"$own_results/steps.tsv"
 	printf '\n--> skipped: %s\n' "$*"
 }
 
 # Where the test runs' own temporary folder goes and old leftovers are swept from.
 temporary="${TMPDIR:-/tmp}"
-# finish removes the folder run_folder names and stops the processes the other two name, so they start empty here,
-# before it can run: a caller's variables of the same names never count.
+# finish removes the two folders and stops the two processes these name, and asks whether the run passed, so they're set
+# here, before it can run: a caller's variables of the same names never count.
+own_folder=""
+passed=false
 run_folder=""
 test_group=""
 limited_watchdog=""
 
-# Removes the test runs' temporary folder and writes the summary whatever happened, and never changes the checks' exit
-# code.
+make_folder() { mktemp -d "$temporary/workshop-run.XXXXXX"; }
+
+# Writes the summary, brings the results into TestResults/ and removes the temporary folders whatever happened, and never
+# changes the checks' exit code.
 finish() {
-	local code=$?
+	local code=$? output summarized=true
 	set +e
 	# A test run, fast or slow, is in its own process group, which an interrupt to the checks doesn't reach, and a slow
 	# one's watchdog would otherwise outlive the checks.
@@ -410,26 +455,32 @@ finish() {
 	if [[ -n "$test_group" ]]; then
 		stop_group "$test_group"
 	fi
-	rm -f "$results/.timed-out"
 	# After the group is stopped, so nothing in it makes the folder again.
 	if [[ -n "$run_folder" ]] && ! rm -rf -- "$run_folder" 2>/dev/null; then
 		echo "checks.sh: warning: couldn't remove $run_folder, the test runs' temporary folder; the checks' result" \
 			"stands" >&2
 	fi
-	if ((code == 0)); then
+	[[ -n "$own_folder" ]] || exit "$code"
+	# The code can be 0 on an interrupt, so it doesn't say by itself that the run passed.
+	if ((code == 0)) && [[ "$passed" == true ]]; then
 		end_step passed
 	elif [[ -n "$current" ]]; then
 		local failed="$current"
 		end_step failed
-		printf 'notrun\t\tThe checks after %s\n' "$failed" >>"$steps_file"
+		printf 'notrun\t\tThe checks after %s\n' "$failed" >>"$own_results/steps.tsv"
 	fi
-	local output
-	if output="$(dotnet run --no-launch-profile "$summary_app" -- "$results" 2>&1)"; then
-		printf '\nSummary: %s\n' "$results/summary.md"
-	else
+	if ! output="$(dotnet run --no-launch-profile "$summary_app" -- "$own_results" 2>&1)"; then
+		summarized=false
 		printf '%s\n' "$output" >&2
 		echo "checks.sh: warning: couldn't write the summary; the checks' result stands" >&2
 	fi
+	if ! bring_results; then
+		echo "checks.sh: warning: couldn't bring the results into $results; the checks' result stands" >&2
+	elif [[ "$summarized" == true ]]; then
+		printf '\nSummary: %s\n' "$results/summary.md"
+	fi
+	rm -rf -- "$own_folder" 2>/dev/null ||
+		echo "checks.sh: warning: couldn't remove $own_folder, the results' temporary folder; the checks' result stands" >&2
 	exit "$code"
 }
 trap finish EXIT
@@ -447,6 +498,11 @@ sweep_leftovers() {
 		echo "checks.sh: warning: couldn't remove every old test leftover in $temporary; the checks' result stands" >&2
 }
 sweep_leftovers
+
+# What goes to TestResults/ is written in here first, and beside it what the script notes for itself.
+own_folder="$(make_folder)"
+own_results="$own_folder/results"
+mkdir "$own_results"
 
 # Tracked and new (not ignored) files, so a check run before a commit sees new files too.
 list_files() { git ls-files --cached --others --exclude-standard -- "$@" 2>/dev/null; }
@@ -629,7 +685,7 @@ signal_group() { kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" -- "$2" 2>/de
 # stopped the run, whatever the run's exit code.
 timed_out=false
 run_tests() {
-	local tier="$1" log="$2" code=0 flag="$results/.timed-out"
+	local tier="$1" log="$2" code=0 flag="$own_folder/timed-out"
 	shift 2
 	timed_out=false
 	rm -f "$flag"
@@ -689,8 +745,8 @@ fail_timed_out() {
 # its output to a log, printed only when a test fails again, so the summary and the gate's test count stay the first
 # run's. Either way a failure exits with the test run's own code.
 rerun_failed() {
-	local project="$1" name="$2" code="$3" tier="$4" rerun="$results/rerun" methods method
-	if ! methods="$(dotnet run --no-launch-profile "$summary_app" -- --failed "$results/$name.trx")" || [[ -z "$methods" ]]; then
+	local project="$1" name="$2" code="$3" tier="$4" rerun="$own_results/rerun" methods method
+	if ! methods="$(dotnet run --no-launch-profile "$summary_app" -- --failed "$own_results/$name.trx")" || [[ -z "$methods" ]]; then
 		echo "checks.sh: $name failed, and its TRX report names no failed test to rerun" >&2
 		exit "$code"
 	fi
@@ -713,7 +769,7 @@ rerun_failed() {
 		exit "$code"
 	fi
 	while IFS= read -r method; do
-		printf '%s\t%s\n' "$name" "$method" >>"$results/flaky.tsv"
+		printf '%s\t%s\n' "$name" "$method" >>"$own_results/flaky.tsv"
 	done <<<"$methods"
 	printf 'Flaky: they passed when rerun. Fix them:\n%s\n' "$methods"
 	end_step flaky
@@ -726,9 +782,9 @@ for line in "${runs[@]}"; do
 	IFS=$'\t' read -r tier needs project <<<"$line"
 	name="$(basename "$project" .csproj)"
 	step "dotnet test $name"
-	[[ -n "$run_folder" ]] || run_folder="$(mktemp -d "$temporary/workshop-run.XXXXXX")"
+	[[ -n "$run_folder" ]] || run_folder="$(make_folder)"
 	code=0
-	run_tests "$tier" "" dotnet test --project "$project" -c Release --no-build --results-directory "$results" \
+	run_tests "$tier" "" dotnet test --project "$project" -c Release --no-build --results-directory "$own_results" \
 		--coverage --coverage-output-format cobertura --coverage-output "$name.cobertura.xml" \
 		--report-xunit-trx --report-xunit-trx-filename "$name.trx" || code=$?
 	if [[ "$timed_out" == true ]]; then
@@ -749,18 +805,19 @@ elif grep -qs reportgenerator dotnet-tools.json .config/dotnet-tools.json; then
 	# from the Gate's coverage rule. A test project not named .Tests only adds its own lines to the summary, since
 	# the Gate judges each changed file under the code folders.
 	dotnet tool run reportgenerator -- \
-		"-reports:$results/*.cobertura.xml" \
-		"-targetdir:$results/coverage" \
+		"-reports:$own_results/*.cobertura.xml" \
+		"-targetdir:$own_results/coverage" \
 		"-reporttypes:Cobertura;TextSummary;MarkdownSummaryGithub" \
 		"-assemblyfilters:-*.Tests*;-AppHost" \
 		"-filefilters:-**/obj/**" \
 		-verbosity:Warning
-	sed -n '1,/^$/p' "$results/coverage/Summary.txt"
+	sed -n '1,/^$/p' "$own_results/coverage/Summary.txt"
 else
 	skip "merged coverage (no reportgenerator in the tool manifest)"
 fi
 
 line_width
 
+bring_results
 record_pass full
 printf '\nAll checks passed.\n'
