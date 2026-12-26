@@ -954,8 +954,8 @@
   An `agent-<id>.meta.json` or `agent-<id>.jsonl` that is a link whose target is gone (its session was deleted) is
   skipped. Unless another session's folder has a complete, readable copy of that agent's record, nothing says whose run
   it was, so every job priced from that projects folder gets `mayBeTooLow` in its `cost.json`, and `cost.cs <issue>`
-  prints an `INCOMPLETE` line before its `TOTAL` or `NONE`. A file that is there but can't be opened still fails the
-  cost.
+  prints an `INCOMPLETE` line before its `TOTAL` or `NONE`. Only a meta file, or a transcript of the priced job, that
+  is there but can't be opened still fails the cost.
   `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
   of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
   `isSidechain`, so no agent run is counted twice.
