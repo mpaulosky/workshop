@@ -1192,7 +1192,13 @@ for row in "swapped as the run starts" "during the build" "during the test run" 
 		;;
 	*interrupt) happens swap "test" && echo test >"$work/wait" ;;
 	*limit) happens swap "test" && slow_and_hangs ;;
-	*summary*) happens swap summary && expected=0 ;;
+	*summary*)
+		# With a report there that isn't one, the summary would fail before it writes.
+		find "$outside" -name '*.trx' -delete
+		untouched="$(folder_state "$outside")"
+		happens swap summary
+		expected=0
+		;;
 	another*) happens replace build && left_alone="$own" ;;
 	gone*) happens remove build ;;
 	*"before the run") ln -s "$outside" "$own" && expected=0 ;;
