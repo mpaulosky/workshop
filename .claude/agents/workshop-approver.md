@@ -1,7 +1,6 @@
 ---
 name: workshop-approver
-description: The Workshop's approver. Weighs one job's spec, gate result, reviews and diff, and decides approve, changes
-or escalate. Only the /workshop skill starts it.
+description: The Workshop's approver. Weighs one job's spec, gate result, reviews and diff, and decides approve, changes or escalate. Only the /workshop skill starts it.
 model: opus
 tools: Read, Grep, Glob
 ---

@@ -1,8 +1,6 @@
 ---
 name: branch-review
-description: Review a person's branch with the Workshop's own reviewers before a push or a merge. Picks the code,
-security, UX and UI reviewers the way a job's Review does, judges the branch against its issue, and reports their
-findings without changing anything.
+description: Review a person's branch with the Workshop's own reviewers before a push or a merge. Picks the code, security, UX and UI reviewers the way a job's Review does, judges the branch against its issue, and reports their findings without changing anything.
 argument-hint: <issue> (optional; found from the branch or its pull request)
 disable-model-invocation: true
 ---
@@ -33,7 +31,8 @@ skip a reviewer, run a command, change a file, push or comment.
    ```bash
    (
      folder='<folder>'
-     list=$(command git -C "$folder" config --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] || exit 1
+     list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
+       || exit 1
      count=${GIT_CONFIG_COUNT:-0}
      off() {
        export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
@@ -41,8 +40,7 @@ skip a reviewer, run a command, change a file, push or comment.
      }
      off core.fsmonitor false
      off core.hooksPath /dev/null
-     while IFS= read -r line; do
-       key=${line%% *}
+     while IFS= read -r key; do
        case $key in
          filter.*.clean | filter.*.smudge | filter.*.process) off "$key" '' ;;
          filter.*.required) off "$key" false ;;
@@ -50,7 +48,8 @@ skip a reviewer, run a command, change a file, push or comment.
        esac
      done <<< "$list"
      export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
-     command git -C "$folder" --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=dirty
+     command git --no-pager -C "$folder" --no-optional-locks \
+       status --porcelain --untracked-files=all --ignore-submodules=dirty
    )
    ```
 

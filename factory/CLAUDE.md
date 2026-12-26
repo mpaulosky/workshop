@@ -686,8 +686,7 @@
   judges the commits, writes the report through `JobFolder` and pushes only after a pass, answering with an `Outcome`
   and its stable code. `GateCli` only parses the arguments and prints. Test the rules through `Gate`, and only parsing
   and output through `GateCli`.
-- `JobFolders` (`factory/src/Workshop/Jobs/`) owns every path and file of a job: `factory/jobs/<issue>/`,
-  `.worktrees/<issue>`
+- `JobFolders` (`factory/src/Workshop/Jobs/`) owns every path and file of a job: `factory/jobs/<issue>/`, `.worktrees/<issue>`
   and each JSON file the scripts read back, which comes back as `JobFile.Missing` or `JobFile.Unreadable` naming it,
   shoot's `shots/` and `shots.json` included. No script builds a job's path itself.
 - `job.cs move <issue> build` from a later Round moves the ending Round's `review-*.json` and `approval.json` into
