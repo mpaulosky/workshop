@@ -59,6 +59,23 @@ public sealed class TestedTreeTests : IDisposable
 		read.Should().BeNull();
 	}
 
+	[Fact]
+	public void Read_LinkToAWholeRecord_GivesNone()
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows makes a link only for some users.");
+		string elsewhere = Directory.CreateDirectory(Path.Combine(_folder.Path, "elsewhere")).FullName;
+		TestedTree.Write(elsewhere, new TestedTree(Sha1, 57));
+		File.CreateSymbolicLink(Record, Path.Combine(elsewhere, FileName));
+		File.ReadAllText(Record).Should().Be(Sha1 + " 57\n", "the link leads to a whole record");
+
+		// Act
+		TestedTree? read = TestedTree.Read(_folder.Path);
+
+		// Assert
+		read.Should().BeNull();
+	}
+
 	[Theory]
 	[InlineData(Sha1 + " 1234", Sha1, 1234)]
 	[InlineData(Sha256 + " 1234", Sha256, 1234)]
@@ -278,7 +295,7 @@ public sealed class TestedTreeTests : IDisposable
 	}
 
 	// Each beside a file that can be read, so an entry that is skipped would leave an id. Only a shell can make a name
-	// that isn't UTF-8, or remove it: the byte 0xFF between "li" and "b".
+	// or a link's target that isn't UTF-8, or remove such a name: the byte 0xFF between "li" and "b".
 	[Theory]
 	[InlineData("no folder")]
 	[InlineData("an unreadable file")]
@@ -290,6 +307,7 @@ public sealed class TestedTreeTests : IDisposable
 	[InlineData(
 		"a file whose name isn't UTF-8, beside the name .NET gives it",
 		"printf bytes > \"$1/$2\" && printf bytes > \"$1/$(printf 'li\\357\\277\\275b')\"")]
+	[InlineData("a link whose target isn't UTF-8", "ln -s \"$2\" \"$1/link\"")]
 	[InlineData("a folder whose name isn't UTF-8", "mkdir \"$1/$2\" && printf bytes > \"$1/$2/inner.txt\"")]
 	public async Task IdOf_FolderItCantReadWhole_GivesNone(string what, string? makes = null)
 	{

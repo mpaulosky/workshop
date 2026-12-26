@@ -6151,6 +6151,7 @@ public sealed class GateTests : IDisposable
 	[Theory]
 	[InlineData("a link to a file", 13)]
 	[InlineData("a link to a folder", 13)]
+	[InlineData("a link to a folder in the results' own place", 13)]
 	[InlineData("a named pipe", 12)]
 	[InlineData("a report of 0 bytes", 13)]
 	[InlineData("a report cut off in its first element", 13)]
@@ -6184,6 +6185,11 @@ public sealed class GateTests : IDisposable
 				case "a link to a folder":
 					Directory.CreateSymbolicLink(planted, _pushes.Path);
 					break;
+				case "a link to a folder in the results' own place":
+					string results = Path.Combine(fresh, "TestResults");
+					Directory.Delete(results, recursive: true);
+					Directory.CreateSymbolicLink(results, _pushes.Path);
+					break;
 				case "a report of 0 bytes":
 				case "a report cut off in its first element":
 					File.WriteAllText(
@@ -6206,12 +6212,17 @@ public sealed class GateTests : IDisposable
 			new { Passed = true, Pushed = report, Held = false, ErrorCode = (string?)null, Tests = tests });
 		(await ReadRecordAsync()).Should().Be(tests == 12 ? $"{Tree} 12\n" : EarlierRecord);
 		File.Exists(Path.Combine(Worktree, "TestResults", "planted", "secret.txt")).Should().BeFalse();
+		File.Exists(Path.Combine(Worktree, "TestResults", "secret.txt")).Should().BeFalse();
 		FileInfo copied = new(Path.Combine(Worktree, "TestResults", "planted"));
 		(copied.Exists ? copied.Length : 0).Should().Be(0, "no byte of what a link leads to is brought over");
 		if (report)
 		{
-			(await GateLogAsync()).Should().Be(WorktreeLog);
 			FilesIn(Path.Combine(Worktree, "TestResults")).Should().Equal("coverage/Cobertura.xml", "own.txt");
+		}
+
+		if (tests == 13)
+		{
+			(await GateLogAsync()).Should().Be(WorktreeLog);
 			string fresh = AddedWorktrees().Should().ContainSingle().Subject;
 			_checkCalls.Should().Equal(
 				$"--list --in {fresh}", $"--merge --in {fresh}", $"--merge --in {Worktree}");
