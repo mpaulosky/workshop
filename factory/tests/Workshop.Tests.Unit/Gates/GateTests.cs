@@ -2802,30 +2802,37 @@ public sealed class GateTests : IDisposable
 	[InlineData("malformed", true)]
 	[InlineData("differs", true)]
 	[InlineData("a link to the right bytes", true)]
+	[InlineData("a named pipe", true)]
 	[InlineData("no blob on GitHub", true)]
 	[InlineData("only the worktree's copy matches", true)]
 	[InlineData("GitHub's, and says true", true)]
 	[InlineData("GitHub's, and says nothing", true)]
 	[InlineData("CRLF of GitHub's LF", false)]
+	[InlineData("GitHub's own, with a byte order mark", false)]
+	[InlineData("a byte order mark GitHub's lacks", true)]
 	public async Task GateJobAsync_PersonReviewsProtectedFalse_CountsOnlyWhenTheCheckoutsConfigIsGitHubs(
 		string config, bool held)
 	{
 		// Arrange
-		Assert.SkipWhen(OperatingSystem.IsWindows(), "One row puts a link in the file's place.");
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Rows put a link and a named pipe in the file's place.");
 		Gate sut = GateReviewing(false);
 		const string saysTrue = "\"personReviewsProtected\": true,";
 		const string saysFalse = "\"personReviewsProtected\": false,";
+		const string mark = "\uFEFF";
 		ConfigWithoutAPersonsReview.Should().Contain(saysFalse);
+		// Where the checkout's file isn't GitHub's, git answers GitHub's good config by its id, in the main checkout only:
+		// the lists come from there, and only the person's review is in question.
 		switch (config)
 		{
 			case "missing":
 				File.Delete(MainCheckoutsConfig);
+				GitAnswersBlob(ConfigWithoutAPersonsReview);
 				break;
 			case "empty":
-				MainCheckoutHas(string.Empty, onGitHub: string.Empty);
+				MainCheckoutHas(string.Empty, onGitHub: ConfigWithoutAPersonsReview);
 				break;
 			case "malformed":
-				MainCheckoutHas("{ \"personReviewsProtected\": false", onGitHub: "{ \"personReviewsProtected\": false");
+				MainCheckoutHas("{ \"personReviewsProtected\": false", onGitHub: ConfigWithoutAPersonsReview);
 				break;
 			case "differs":
 				MainCheckoutHas(ConfigWithoutAPersonsReview + "\n", onGitHub: ConfigWithoutAPersonsReview);
@@ -2834,6 +2841,15 @@ public sealed class GateTests : IDisposable
 				string elsewhere = Path.Combine(_tested.Path, "config.json");
 				File.Move(MainCheckoutsConfig, elsewhere);
 				File.CreateSymbolicLink(MainCheckoutsConfig, elsewhere);
+				GitAnswersBlob(ConfigWithoutAPersonsReview);
+				break;
+			case "a named pipe":
+				// Nothing ever writes to it, so a Gate that opens it waits for ever.
+				File.Delete(MainCheckoutsConfig);
+				CommandResult pipe = await new ProcessCommandRunner("mkfifo").RunAsync(
+					[MainCheckoutsConfig], TestContext.Current.CancellationToken);
+				pipe.ExitCode.Should().Be(0, pipe.Error);
+				GitAnswersBlob(ConfigWithoutAPersonsReview);
 				break;
 			case "no blob on GitHub":
 				_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(Head, new Dictionary<string, string>()));
@@ -2852,6 +2868,14 @@ public sealed class GateTests : IDisposable
 				string silent = ConfigWithoutAPersonsReview.Replace(saysFalse, string.Empty, StringComparison.Ordinal);
 				MainCheckoutHas(silent, onGitHub: silent);
 				break;
+			case "GitHub's own, with a byte order mark":
+				MainCheckoutHas(mark + ConfigWithoutAPersonsReview, onGitHub: mark + ConfigWithoutAPersonsReview);
+				(await File.ReadAllBytesAsync(MainCheckoutsConfig, TestContext.Current.CancellationToken))
+					.Should().StartWith(new byte[] { 0xEF, 0xBB, 0xBF });
+				break;
+			case "a byte order mark GitHub's lacks":
+				MainCheckoutHas(mark + ConfigWithoutAPersonsReview, onGitHub: ConfigWithoutAPersonsReview);
+				break;
 			default:
 				ConfigWithoutAPersonsReview.Should().Contain("\n").And.NotContain("\r");
 				MainCheckoutHas(
@@ -2864,10 +2888,12 @@ public sealed class GateTests : IDisposable
 		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
 		Git("push", new CommandResult(0, string.Empty, string.Empty));
 
-		// Act
-		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+		// Act: under a time limit, which only a Gate that opens the named pipe runs into
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken)
+			.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
 
 		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
 		outcome.Value.Should().BeEquivalentTo(
 			new { Passed = true, Pushed = !held, Held = held, NoPersonReview = !held, ErrorCode = (string?)null });
 		string report = await GateJsonAsync();
@@ -2882,6 +2908,192 @@ public sealed class GateTests : IDisposable
 
 		await _git.Received(held ? 0 : 1).RunAsync(
 			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	// Sandboxed commands can write the main checkout's config, and gate.cs hands the Gate the lists it read there: the
+	// Gate adds the ones in the config GitHub's main holds, so that file can add a path and never take one away.
+	[Theory]
+	[InlineData("protectedPaths emptied", "", HumanOnGitHub, false, CiPath, SecurityFile, true)]
+	[InlineData("humanPaths emptied", ProtectedOnGitHub, "", false, CiPath, SecurityFile, true)]
+	[InlineData("both emptied", "", "", false, CiPath, SecurityFile, true)]
+	[InlineData("one entry taken out of each", "global.json", "src/UI/Auth/**", false, CiPath, SecurityFile, true)]
+	[InlineData("a protected file intake didn't name", "", "", false, CiPath, SecurityFile, false)]
+	[InlineData(
+		"an entry more than GitHub's", ProtectedOnGitHub + ",docs/**", HumanOnGitHub + ",src/UI/Program.cs", false,
+		CiPath + ",docs/notes.md", "src/UI/Program.cs," + SecurityFile, true)]
+	[InlineData("a path both name", ProtectedOnGitHub, HumanOnGitHub, false, CiPath, SecurityFile, true)]
+	[InlineData("a person reviews, and both emptied", "", "", true, CiPath, SecurityFile, true)]
+	[InlineData("GitHub's blob has a byte order mark", "", "", false, CiPath, SecurityFile, true)]
+	[InlineData("no such file on GitHub", "", "", false, "", "", false)]
+	public async Task GateJobAsync_MainCheckoutsConfigIsNotGitHubs_NeverShortensTheProtectedOrHumanPaths(
+		string row, string handedProtected, string handedHuman, bool personReviews, string expectedProtected,
+		string expectedHuman, bool held)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(handedProtected);
+		ArgumentNullException.ThrowIfNull(handedHuman);
+		ArgumentNullException.ThrowIfNull(expectedProtected);
+		ArgumentNullException.ThrowIfNull(expectedHuman);
+		Gate sut = GateHanded(Listed(handedProtected), Listed(handedHuman), personReviews);
+		// The checkout's own config, with both lists emptied, is in the job's worktree too: neither is GitHub's.
+		const string shortened = "{ \"personReviewsProtected\": false, \"protectedPaths\": [], \"humanPaths\": [] }\n";
+		Directory.CreateDirectory(Path.Combine(Worktree, "factory"));
+		await File.WriteAllTextAsync(
+			Path.Combine(Worktree, "factory", "config.json"), shortened, TestContext.Current.CancellationToken);
+		switch (row)
+		{
+			case "no such file on GitHub":
+				Directory.CreateDirectory(Path.GetDirectoryName(MainCheckoutsConfig)!);
+				await File.WriteAllTextAsync(MainCheckoutsConfig, shortened, TestContext.Current.CancellationToken);
+				break;
+			case "GitHub's blob has a byte order mark":
+				// The runner reads git's output as text, which drops the mark the id was made with.
+				MainCheckoutHas(shortened, onGitHub: "\uFEFF" + ConfigOnGitHub, answered: ConfigOnGitHub);
+				break;
+			default:
+				MainCheckoutHas(shortened, onGitHub: ConfigOnGitHub);
+				break;
+		}
+
+		string unnamed = row == "a protected file intake didn't name" ? "M\0.github/workflows/release.yml\0" : string.Empty;
+		string local = row == "an entry more than GitHub's" ? "A\0docs/notes.md\0" : string.Empty;
+		await ProtectedFilesAsync(Listed(expectedProtected));
+		Diff(
+			$"M\0{CiPath}\0{unnamed}M\0src/UI/Program.cs\0A\0{SecurityFile}\0{local}"
+			+ "A\0tests/UI.Tests.Unit/ProgramTests.cs\0");
+		Commit("c1", "src/UI/Program.cs\0" + SecurityFile);
+		Coverage(("src/UI/Program.cs", [1, 1, 1, 1, 0]), (SecurityFile, [1, 1]));
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		if (unnamed.Length > 0)
+		{
+			outcome.Value!.Failures.Should().Equal(new GateFailure(
+				"Gate.ProtectedPath",
+				"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: "
+				+ ".github/workflows/release.yml."));
+		}
+		else
+		{
+			outcome.Value!.Failures.Should().BeEmpty();
+		}
+
+		bool pushed = row == "no such file on GitHub";
+		outcome.Value.Should().BeEquivalentTo(new { Passed = unnamed.Length == 0, Pushed = pushed, Held = held });
+		GateReport report = Folder.ReadGate().Value!;
+		report.ProtectedChanged.Should().Equal(Listed(expectedProtected));
+		report.HumanPaths.Should().Equal(Listed(expectedHuman));
+		report.Held.Should().Be(held);
+		report.NoPersonReview.Should().BeFalse();
+		await _git.Received(pushed ? 1 : 0).RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
+	}
+
+	// The runner hands the Gate a blob as text, so this row goes through the real runner and real git: GitHub's config
+	// starts with a byte order mark, and the Gate still takes it for the blob GitHub named and reads its lists.
+	[Fact]
+	public async Task GateJobAsync_GitHubsConfigWithAByteOrderMarkReadByRealGit_GivesItsLists()
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		real.Job.WriteJob(Job.Start(Issue, "Rotate the release token", JobTrack.Manual));
+		string onGitHub = Path.Combine(folder.Path, "config.json");
+		await File.WriteAllBytesAsync(
+			onGitHub,
+			[0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes(
+				"{ \"protectedPaths\": [ \"docs/**\" ], \"humanPaths\": [ \"docs/notes.md\" ] }\n")],
+			TestContext.Current.CancellationToken);
+		string blob = (await RealGit(real.Git, real.Root, "hash-object", "-w", onGitHub)).Trim();
+		blob.Should().Be("32877384f48c64a091ff30c08693fb4158a22730", "the id git gives the bytes with their mark");
+		Gate sut = new(
+			real.Git, new GitBranchChanges(real.Git), PassingChecks(), [], [], real.Folders,
+			new FixedTime(FixedTime.Noon),
+			FixedOrigin.At(real.Main, new Dictionary<string, string> { ["factory/config.json"] = blob }));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(
+			Issue, merge: false, push: false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		GateReport report = real.Job.ReadGate().Value!;
+		report.ProtectedChanged.Should().Equal("docs/notes.md");
+		report.HumanPaths.Should().Equal("docs/notes.md");
+	}
+
+	// With a config in the checkout that isn't GitHub's, the lists GitHub's main holds are the only ones to trust: when
+	// they can't be read, the run is refused as for a main that can't be verified, before any check runs.
+	[Theory]
+	[InlineData("a failed read", false)]
+	[InlineData("a failed read", true)]
+	[InlineData("another file's bytes under the id", false)]
+	[InlineData("an empty blob", false)]
+	[InlineData("not JSON", false)]
+	[InlineData("no JSON object", false)]
+	[InlineData("without protectedPaths", false)]
+	[InlineData("without humanPaths", false)]
+	[InlineData("a list that isn't a list of text", false)]
+	public async Task GateJobAsync_GitHubsConfigCantBeRead_IsRefusedBeforeTheChecks(string blob, bool personReviews)
+	{
+		// Arrange
+		Gate sut = GateHanded([], [], personReviews);
+		await EarlierReportAsync();
+		const string shortened = "{ \"personReviewsProtected\": false, \"protectedPaths\": [], \"humanPaths\": [] }\n";
+		string? onGitHub = blob switch
+		{
+			"an empty blob" => string.Empty,
+			"not JSON" => "{ \"protectedPaths\": [",
+			"no JSON object" => "[]\n",
+			"without protectedPaths" => "{ \"humanPaths\": [] }\n",
+			"without humanPaths" => "{ \"protectedPaths\": [] }\n",
+			"a list that isn't a list of text" => "{ \"protectedPaths\": [ 1 ], \"humanPaths\": [] }\n",
+			_ => null,
+		};
+		switch (blob)
+		{
+			case "a failed read":
+				// git has no such object, and answers as the constructor says.
+				MainCheckoutHas(shortened, onGitHub: ConfigOnGitHub, answered: null);
+				break;
+			case "another file's bytes under the id":
+				MainCheckoutHas(shortened, onGitHub: ConfigOnGitHub, answered: shortened);
+				break;
+			default:
+				// These bytes are the blob GitHub named, so only the look at what they say refuses them.
+				MainCheckoutHas(shortened, onGitHub: onGitHub!);
+				break;
+		}
+
+		await ProtectedFilesAsync(CiPath);
+		Diff($"M\0{CiPath}\0M\0src/UI/Program.cs\0");
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, true, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.OriginUnverified");
+		outcome.Message.Should().Be(
+			"The main checkout's factory/config.json isn't the one GitHub's main holds, and GitHub's couldn't be read "
+			+ "there, so the protected and human paths can't be trusted. Pull the main checkout, then run the gate "
+			+ "again.");
+		outcome.Value.Should().BeNull();
+		File.Exists(Path.Combine(Folder.Path, "gate.json")).Should().BeFalse();
+		File.Exists(Folder.GateSummaryPath).Should().BeFalse();
+		await _checks.DidNotReceive().RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>());
+		await _git.DidNotReceive().RunAsync(
+			Arg.Is<IReadOnlyList<string>>(args => args.Contains("push")), Arg.Any<CancellationToken>());
+		// The one read, in the main checkout, which fetches no object it lacks.
+		(string line, string? variables) = Recorded("cat-file").Should().ContainSingle().Subject;
+		line.Should().StartWith($"-C|{_root.Path}|").And.Contain("|--no-lazy-fetch|")
+			.And.EndWith($"|cat-file|blob|{_origin.Answer.Value!.RootBlobs["factory/config.json"]}");
+		variables.Should().Contain("GIT_NO_LAZY_FETCH=1");
 	}
 
 	// The verdict compares where the branch left main with its head, as the changed-file list does, so a main that
@@ -4557,7 +4769,7 @@ public sealed class GateTests : IDisposable
 	}
 
 	// git's SHA-1 blob id for this text.
-	private static string BlobId(string content)
+	internal static string BlobId(string content)
 	{
 		byte[] bytes = System.Text.Encoding.UTF8.GetBytes(content);
 		byte[] header = System.Text.Encoding.ASCII.GetBytes($"blob {bytes.Length}\0");
@@ -4896,15 +5108,68 @@ public sealed class GateTests : IDisposable
 				scripts: _scripts, scratchFolder: _scratch.Path, branchPush: push, personReviewsProtected: reviews);
 	}
 
+	// That Gate where a person doesn't review, or does, handed these lists as gate.cs read them in the main checkout.
+	private Gate GateHanded(string[] protectedPaths, string[] humanPaths, bool personReviewsProtected)
+	{
+		return new Gate(
+			_git, _branches, _checks, protectedPaths, humanPaths, _folders, new FixedTime(FixedTime.Noon), _origin,
+			ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts, scratchFolder: _scratch.Path,
+			branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
+			personReviewsProtected: personReviewsProtected);
+	}
+
+	// The entries of a list written with commas between them, none for an empty one.
+	private static string[] Listed(string entries)
+	{
+		return entries.Split(',', StringSplitOptions.RemoveEmptyEntries);
+	}
+
+	// The lists of the config GitHub's main holds in the tests of a checkout whose own config isn't that one.
+	private const string ProtectedOnGitHub = ".github/**,global.json";
+	private const string HumanOnGitHub = "src/UI/Security/**,src/UI/Auth/**";
+	private const string SecurityFile = "src/UI/Security/LocalReturnUrl.cs";
+	private const string ConfigOnGitHub = """
+		{
+			"personReviewsProtected": false,
+			"protectedPaths": [ ".github/**", "global.json" ],
+			"humanPaths": [ "src/UI/Security/**", "src/UI/Auth/**" ]
+		}
+
+		""";
+
 	private string MainCheckoutsConfig => Path.Combine(_root.Path, "factory", "config.json");
 
 	// The main checkout's factory/config.json with this text, and GitHub's main holding the blob of that other text.
+	// Where the file isn't that blob, as it is or with LF endings, git answers the blob by its id: with GitHub's text,
+	// or with what the test says, null being no answer.
 	private void MainCheckoutHas(string config, string onGitHub)
+	{
+		MainCheckoutHas(config, onGitHub, answered: onGitHub);
+	}
+
+	private void MainCheckoutHas(string config, string onGitHub, string? answered)
 	{
 		Directory.CreateDirectory(Path.GetDirectoryName(MainCheckoutsConfig)!);
 		File.WriteAllText(MainCheckoutsConfig, config);
 		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(
 			Head, new Dictionary<string, string> { ["factory/config.json"] = BlobId(onGitHub) }));
+		if (answered is not null && config.Replace("\r\n", "\n", StringComparison.Ordinal) != onGitHub)
+		{
+			GitAnswersBlob(onGitHub, answered);
+		}
+	}
+
+	// git's answer for the blob of this text, asked by its exact id in the main checkout and nowhere else: the text
+	// itself, or another one planted under that id.
+	private void GitAnswersBlob(string content, string? answered = null)
+	{
+		string id = BlobId(content);
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args[1] == _root.Path && args.Contains("cat-file") && args[args.Count - 1] == id),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, answered ?? content, string.Empty));
 	}
 
 	// The branch's read calls the worktree dirty, and its status then answers this: the config names no filter and no

@@ -358,7 +358,10 @@ public sealed class GateCliTests : IDisposable
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(expectedOutput);
-		const string config = "{ \"personReviewsProtected\": false }\n";
+		const string lists = "\"protectedPaths\": [ \"factory/**\" ], \"humanPaths\": []";
+		const string config = "{ \"personReviewsProtected\": false, " + lists + " }\n";
+		// What GitHub's main holds where the checkout's config isn't it, which git answers by its id in the checkout.
+		const string onGitHub = "{ " + lists + " }\n";
 		JobFolders folders = new(_root.Path);
 		Directory.CreateDirectory(Path.Combine(_root.Path, ".worktrees", "42"));
 		Directory.CreateDirectory(Path.Combine(_root.Path, "factory"));
@@ -369,8 +372,14 @@ public sealed class GateCliTests : IDisposable
 		bool isGitHubs = run is not ("held" or "a config that isn't GitHub's");
 		FixedOrigin origin = FixedOrigin.At(Head, new Dictionary<string, string>
 		{
-			["factory/config.json"] = isGitHubs ? BlobId(config) : BlobId("{}\n"),
+			["factory/config.json"] = GateTests.BlobId(isGitHubs ? config : onGitHub),
 		});
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args[1] == _root.Path && args.Contains("cat-file") && args[args.Count - 1] == GateTests.BlobId(onGitHub)),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, onGitHub, string.Empty));
 		IBranchChanges branches = new GitBranchChanges(_git);
 		if (run == "held")
 		{
@@ -433,16 +442,6 @@ public sealed class GateCliTests : IDisposable
 		{
 			_error.ToString().Should().BeEmpty();
 		}
-	}
-
-	// git's SHA-1 blob id for this text.
-	private static string BlobId(string content)
-	{
-		byte[] bytes = System.Text.Encoding.UTF8.GetBytes(content);
-		byte[] header = System.Text.Encoding.ASCII.GetBytes($"blob {bytes.Length}\0");
-#pragma warning disable CA5350 // git's object id, not a security hash.
-		return Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData([.. header, .. bytes]));
-#pragma warning restore CA5350
 	}
 
 	[Fact]
