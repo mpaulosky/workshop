@@ -278,6 +278,25 @@ internal static class WorktreeGit
 		return Refusal($"{Shown(worktree)} holds no {OwnGit} of its own, so its changes can't be read.");
 	}
 
+	/// <summary>
+	///   The status as <see cref="StatusAsync(ICommandRunner, string, bool, CancellationToken)" /> gives it, with the
+	///   time limit of each command, the clock that times it and the person's cache folder handed in.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="worktree">The worktree.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="limit">How long each command may take, or null for the usual limit.</param>
+	/// <param name="time">The clock the limit is timed with.</param>
+	/// <param name="cacheFolder">The person's cache folder.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>The status, empty for a clean worktree, or the command that failed, or the refusal.</returns>
+	internal static Task<CommandResult> StatusAsync(
+		ICommandRunner git, string worktree, bool windows, TimeSpan? limit, TimeProvider time, string cacheFolder,
+		CancellationToken cancellationToken)
+	{
+		throw new NotImplementedException();
+	}
+
 	// What a folder's .git is on disk: a file, as a linked worktree and a submodule have, a folder, or none.
 	private enum OwnGitKind
 	{
