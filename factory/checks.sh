@@ -264,7 +264,10 @@ only_plain_list() { [[ -f "$passed_files" && ! -L "$passed_files" ]] || rm -rf "
 # A link in the folder's place goes by itself, with nothing behind it touched.
 [[ -d "$results" && ! -L "$results" ]] || rm -rf "$results"
 mkdir -p "$results"
-find "$results" -mindepth 1 -maxdepth 1 ! -name checks-files -exec rm -rf -- {} +
+(
+	cd "$results"
+	find . -mindepth 1 -maxdepth 1 ! -name checks-files -exec rm -rf -- {} +
+)
 only_plain_list
 # The run's start, which a pass records as its time: a change made while the checks ran isn't covered by them.
 touch "$results/.started"
@@ -307,8 +310,8 @@ list_earlier_code() {
 # killed here leaves the old one. The documents' checks judged no code, so their list keeps the code files an earlier
 # pass listed: one that's gone still asks for every check.
 record_pass() {
-	local new_files
-	new_files="$(mktemp "$results/.checks-files.XXXXXX")"
+	local new_files="$results/.checks-files"
+	rm -rf "$new_files"
 	{
 		list_files_there
 		[[ "$1" != docs ]] || list_earlier_code
