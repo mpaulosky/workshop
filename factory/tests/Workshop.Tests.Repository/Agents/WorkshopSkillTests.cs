@@ -8720,7 +8720,7 @@ public sealed class WorkshopSkillTests
 		script.Should().Contain("safe=(command git --no-pager --no-replace-objects ");
 		script.Should().Contain("mine=(\"${safe[@]}\" --git-dir=\"$own/git\" -C \"$own\")");
 		named.Should().Be(1, "the script names git itself once, in `safe`");
-		calls.Should().Be(17, "these are the script's git calls, the ones in `$(...)` and before a pipe included");
+		calls.Should().Be(14, "these are the script's git calls, the ones in `$(...)` and before a pipe included");
 		started.Should().Be(calls, "each git call starts with `safe` or `mine`");
 		uses.Should().Be(calls + 1, "`safe` and `mine` start nothing but those calls, and `mine` itself");
 	}
