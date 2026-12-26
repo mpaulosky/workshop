@@ -313,8 +313,8 @@ list_files_there() {
 		\( -type l -lname /dev/null \) -o \( -type f -o -type l \) -printf '%T@ %s %P\0' || true
 }
 
-# The last pass's entries, as they are, whose paths aren't documents, as is_doc in the hook tells them. Only a plain file is read, so
-# nothing is read through a link and nothing waits on a pipe.
+# The last pass's entries, as they are, whose paths aren't documents, as is_doc in the hook tells them. Only a plain
+# file is read, so nothing is read through a link and nothing waits on a pipe.
 list_earlier_code() {
 	local entry path LC_ALL=C
 	[[ -f "$passed_files" && ! -L "$passed_files" ]] || return 0
