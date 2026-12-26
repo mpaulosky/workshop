@@ -122,6 +122,7 @@ public sealed class GitDiffTests
 	[InlineData("\"b/a\\\\tb.cs\"", "a\\tb.cs")]
 	[InlineData("\"b/\\a\\b\\t\\n\\v\\f\\r.cs\"", "\a\b\t\n\v\f\r.cs")]
 	[InlineData("\"b/a\\001b.cs\"", "a\u0001b.cs")]
+	[InlineData("\"b/caf\\303\\251\"", "café")]
 	[InlineData("\"b/é\U0001F600\\t.cs\"", "é\U0001F600\t.cs")]
 	public void ParseAddedLines_QuotedPath_ReturnsTheRealName(string header, string expected)
 	{
