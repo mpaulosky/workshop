@@ -8438,7 +8438,7 @@ public sealed class WorkshopSkillTests
 	[Theory]
 	[InlineData("factory/CLAUDE.md")]
 	[InlineData("factory/docs/workshop.md")]
-	public void Docs_PassedMergeRunsThatRecordNothing_NameAllFourCases(string file)
+	public void Docs_PassedMergeRunsThatRecordNothing_NameAllFiveCases(string file)
 	{
 		// Arrange
 		// Act
@@ -8446,11 +8446,15 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		text.Should().Contain(
-			"A passed `--merge` run records nothing, and leaves the earlier record, in four cases: its tree has a slow "
-			+ "test project; it reused an earlier run's checks; its commit's `factory/checks.sh`, or the main checkout's "
-			+ "copy that ran, isn't the one GitHub's `main` holds; or the worktree, read again right before the record, "
-			+ "isn't clean at the judged commit. What the Gate can't tell counts as such a case.");
+			"A `--merge` run that may record runs its checks in a fresh checkout of the judged commit, made as the "
+			+ "baseline's is, so no file git ignores in the job's worktree changes the count. A passed `--merge` run "
+			+ "records nothing, and leaves the earlier record, in five cases: its tree has a slow test project; it reused "
+			+ "an earlier run's checks; its checks couldn't run, or didn't pass, in that fresh checkout, or their results "
+			+ "couldn't be put in the job's worktree, so they ran in the job's worktree; its commit's `factory/checks.sh`, "
+			+ "or the main checkout's copy that ran, isn't the one GitHub's `main` holds; or the worktree, read again right "
+			+ "before the record, isn't clean at the judged commit. What the Gate can't tell counts as such a case.");
 		text.Should().NotContain("but for two");
+		text.Should().NotContain("in four cases");
 	}
 
 	private const string ReusedCount =
