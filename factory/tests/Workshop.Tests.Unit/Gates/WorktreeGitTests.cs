@@ -4101,6 +4101,8 @@ public sealed class WorktreeGitTests : IDisposable
 		time.Made.Select(timer => timer.Due).Should().OnlyContain(due => due == TimeSpan.FromMinutes(2));
 		time.Made.Select(timer => timer.CallsBefore).Should().Equal(
 			Enumerable.Range(0, git.Calls.Count), "each command has a timer of its own, made right before it");
+		git.Tokens.Should().HaveCount(git.Calls.Count).And.OnlyHaveUniqueItems("each command runs under its own limit")
+			.And.NotContain(TestContext.Current.CancellationToken, "none runs on the caller's token alone");
 	}
 
 	// A cancel of the caller's own is no time-out: it ends the status with the exception, as it does everywhere.
@@ -4127,7 +4129,10 @@ public sealed class WorktreeGitTests : IDisposable
 		};
 
 		// Act
-		Func<Task> act = () => WorktreeGit.StatusAsync(git, "/repo/.worktrees/42", caller.Token);
+		// Under a limit far below the status's own, so a command the cancel doesn't reach fails the test: the time
+		// limit would end it two minutes later, with the same exception.
+		Func<Task> act = () => WorktreeGit.StatusAsync(git, "/repo/.worktrees/42", caller.Token)
+			.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
 		// Assert
 		await act.Should().ThrowAsync<OperationCanceledException>();
@@ -4144,6 +4149,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("an untracked folder of mode 000 in a populated submodule")]
 	[InlineData("an untracked folder of mode 000, with git status's warning withheld")]
 	[InlineData("an untracked folder of mode 000, with the listing's warning withheld")]
+	[InlineData("an untracked folder of mode 000, with both warnings withheld")]
 	[InlineData("an unrelated warning scripted for git status")]
 	[InlineData("an unrelated warning scripted for the listing")]
 	[InlineData("the folder's warning scripted after an unrelated one")]
@@ -4189,6 +4195,8 @@ public sealed class WorktreeGitTests : IDisposable
 					=> result with { Error = string.Empty },
 				"an untracked folder of mode 000, with the listing's warning withheld" when IsListing(args)
 					=> result with { Error = string.Empty },
+				"an untracked folder of mode 000, with both warnings withheld" when IsStatus(args) || IsListing(args)
+					=> result with { Error = string.Empty },
 				"an unrelated warning scripted for git status" when IsStatus(args) => result with { Error = Unrelated },
 				"an unrelated warning scripted for the listing" when IsListing(args) => result with { Error = Unrelated },
 				"the folder's warning scripted after an unrelated one" when IsStatus(args)
@@ -4216,6 +4224,11 @@ public sealed class WorktreeGitTests : IDisposable
 				"an unrelated warning scripted for the listing" => new CommandResult(0, string.Empty, string.Empty),
 				"the folder's warning scripted after an unrelated one"
 					=> new CommandResult(128, string.Empty, Unrelated + Warning),
+
+				// With no warning to refuse it, the status goes on to its look at the disk, which passes the folder
+				// over. git lists nothing for a folder it can't open, so the answer is a clean one.
+				"an untracked folder of mode 000, with both warnings withheld"
+					=> new CommandResult(0, string.Empty, string.Empty),
 				_ => new CommandResult(128, string.Empty, Warning),
 			});
 			List<(string Line, string? Variables)> warners =
