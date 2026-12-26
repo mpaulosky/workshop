@@ -559,6 +559,108 @@ public sealed class DashboardPageTests
 				+ "<span>$0.50</span>");
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Render_JobWhoseCostMayBeTooLow_MarksItIncompleteOnItsCardAndInItsPanel(bool withoutTheList)
+	{
+		// Arrange
+		// A cost.json from before the list was written reads as null.
+		JobCost cost = Cost(42, ("workshop-builder", 9.6m)) with
+		{
+			Unpriced = withoutTheList ? null! : [],
+			MayBeTooLow = true,
+		};
+
+		// Act
+		string html = DashboardPage.Render(Repository, [Dashboard(Job.Start(42, "x"), cost)], s_start, live: false);
+
+		// Assert
+		html.Should().Contain("<span data-cost=\"42\">$9.60 <span class=\"incomplete\">incomplete</span></span>");
+		Drawer(html, 42).Should().Contain(
+			"<p class=\"num\">#42 · Intake · $9.60 <span class=\"incomplete\">incomplete</span> · —</p>");
+	}
+
+	// The models with no price are none, one or not listed at all (null).
+	[Theory]
+	[InlineData(true, "", true, false)]
+	[InlineData(true, null, true, false)]
+	[InlineData(true, "claude-mystery-9", true, true)]
+	[InlineData(false, "claude-mystery-9", false, true)]
+	[InlineData(false, "", false, false)]
+	public void Render_IncompleteCost_GivesOnlyTheReasonsThatHoldInItsPanel(
+		bool mayBeTooLow, string? unpriced, bool showsTheNote, bool showsTheModels)
+	{
+		// Arrange
+		const string Note = "<p data-cost-note=\"links\">A link to an agent record leads to nothing, so this cost may be "
+			+ "too low.</p>";
+		const string Models = "<h4>Models with no price, counted as $0</h4>\n<ul class=\"unpriced\">\n"
+			+ "<li>claude-mystery-9</li>\n</ul>";
+		JobCost cost = Cost(42, ("workshop-builder", 3m)) with
+		{
+			Unpriced = unpriced is null ? null! : unpriced.Length == 0 ? [] : [unpriced],
+			MayBeTooLow = mayBeTooLow,
+		};
+		DashboardJob complete = Dashboard(Job.Start(7, "y"), Cost(7, ("workshop-builder", 1m)));
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository, [complete, Dashboard(Job.Start(42, "x"), cost)], s_start, live: false);
+
+		// Assert
+		string panel = Drawer(html, 42);
+		panel.Split(Note).Should().HaveCount(showsTheNote ? 2 : 1);
+		panel.Split("data-cost-note").Should().HaveCount(showsTheNote ? 2 : 1);
+		panel.Split(Models).Should().HaveCount(showsTheModels ? 2 : 1);
+		panel.Split("Models with no price").Should().HaveCount(showsTheModels ? 2 : 1);
+		panel.Split("class=\"unpriced\"").Should().HaveCount(showsTheModels ? 2 : 1);
+		Drawer(html, 7).Should().NotContain("data-cost-note")
+			.And.NotContain("Models with no price")
+			.And.NotContain("class=\"unpriced\"");
+	}
+
+	[Theory]
+	[InlineData(JobStage.Merged, "$2.00 <span class=\"incomplete\">incomplete</span>")]
+	[InlineData(JobStage.Escalated, "$1.00")]
+	public void Render_TotalsWithACostThatMayBeTooLow_MarksOnlyTheTotalsThatIncludeIt(JobStage stage, string average)
+	{
+		// Arrange
+		DashboardJob complete =
+			Dashboard(Reached(Job.Start(1, "one"), JobStage.Merged), Cost(1, ("workshop-builder", 1m)));
+		DashboardJob marked = Dashboard(
+			Reached(Job.Start(2, "two"), stage), Cost(2, ("workshop-builder", 3m)) with { MayBeTooLow = true });
+
+		// Act
+		string html = DashboardPage.Render(Repository, [complete, marked], s_start, live: false);
+
+		// Assert
+		html.Should().Contain("<dd data-total=\"cost\">$4.00 <span class=\"incomplete\">incomplete</span></dd>")
+			.And.Contain($"<dd data-total=\"average\">{average}</dd>");
+	}
+
+	[Fact]
+	public void Render_RolesInAJobWhoseCostMayBeTooLow_MarksOnlyThoseRoles()
+	{
+		// Arrange
+		JobCost complete = Cost(1, ("workshop-builder", 1m), ("workshop-reviewer-code", 0.5m));
+		JobCost marked = Cost(2, ("workshop-builder", 3m)) with { MayBeTooLow = true };
+
+		// Act
+		string html = DashboardPage.Render(
+			Repository,
+			[Dashboard(Job.Start(1, "one"), complete), Dashboard(Job.Start(2, "two"), marked)],
+			s_start,
+			live: false);
+
+		// Assert
+		html.Should().Contain(
+			"data-role=\"builder\" style=\"width: 100.0%\" title=\"builder: $4.00 incomplete\"></div></div>"
+			+ "<span>$4.00 <span class=\"incomplete\">incomplete</span></span>")
+			.And.Contain(
+				"data-role=\"reviewer-code\" style=\"width: 12.5%\" title=\"reviewer-code: $0.50\"></div></div>"
+				+ "<span>$0.50</span>");
+	}
+
 	[Fact]
 	public void Render_OnlyIncompleteCostsOfZero_ListsTheRolesMarkedInsteadOfNoCostsYet()
 	{

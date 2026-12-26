@@ -33,6 +33,11 @@ public sealed class JobCostsTests : IDisposable
 		}
 		""";
 
+	private const string BuilderOf42 = """{"agentType":"workshop-builder","description":"#42 builder round 1"}""";
+	private const string BuilderOf7 = """{"agentType":"workshop-builder","description":"#7 builder round 1"}""";
+
+	private static readonly string s_fourDollars = Reply("claude-opus-5-5", 1_000_000, 0);
+
 	private readonly TempDirectory _root = new();
 	private readonly TempDirectory _projects = new();
 	private readonly JobCosts _costs;
@@ -321,6 +326,261 @@ public sealed class JobCostsTests : IDisposable
 		written.Value.TotalUsd.Should().Be(4m);
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task WriteAsync_MetaLinkWhoseTargetIsGone_SkipsItAndMarksTheCost(bool folderIsGone)
+	{
+		// Arrange
+		LinkToNothing("session-1", "agent-a1.meta.json", folderIsGone);
+		Record("session-2", "a2", BuilderOf42);
+		AgentRunCost run = new("workshop-builder", "#42 builder round 1", 1_000_000, 0, 4m);
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().BeNull(written.Message);
+		written.Value!.Runs.Should().Equal(run);
+		written.Value.TotalUsd.Should().Be(4m);
+		written.Value.MayBeTooLow.Should().BeTrue();
+		JobCost saved = new JobFolders(_root.Path).For(42).ReadCost().Value!;
+		saved.Runs.Should().Equal(run);
+		saved.TotalUsd.Should().Be(4m);
+		saved.MayBeTooLow.Should().BeTrue();
+	}
+
+	// The meta is a link to nothing, a real file with this text, or not there at all (null).
+	[Theory]
+	[InlineData("link", false, false)]
+	[InlineData("link", true, false)]
+	[InlineData(BuilderOf42, true, false)]
+	[InlineData(BuilderOf7, true, false)]
+	[InlineData("""{"agentType":"Explore","description":"#42 look around"}""", true, false)]
+	[InlineData(null, true, false)]
+	[InlineData(null, true, true)]
+	[InlineData("link", true, true)]
+	public async Task WriteAsync_DanglingLinkWithNoReadableCopy_MarksEveryJobPricedFromTheFolder(
+		string? meta, bool linkedTranscript, bool folderIsGone)
+	{
+		// Arrange
+		if (meta == "link")
+		{
+			LinkToNothing("session-1", "agent-a1.meta.json", folderIsGone);
+		}
+		else if (meta is not null)
+		{
+			Place("session-1", "agent-a1.meta.json", meta);
+		}
+
+		if (linkedTranscript)
+		{
+			LinkToNothing("session-1", "agent-a1.jsonl", folderIsGone);
+		}
+		else
+		{
+			Place("session-1", "agent-a1.jsonl", s_fourDollars);
+		}
+
+		Record("session-2", "a2", BuilderOf42);
+
+		// Act
+		Outcome<JobCost> withARun = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+		Outcome<JobCost> withNone = await _costs.WriteAsync(8, TestContext.Current.CancellationToken);
+
+		// Assert
+		withARun.ErrorCode.Should().BeNull(withARun.Message);
+		withARun.Value!.TotalUsd.Should().Be(4m);
+		withARun.Value.MayBeTooLow.Should().BeTrue();
+		withNone.ErrorCode.Should().BeNull(withNone.Message);
+		withNone.Value!.TotalUsd.Should().Be(0m);
+		withNone.Value.MayBeTooLow.Should().BeTrue();
+	}
+
+	[Theory]
+	[InlineData("a complete record of a12")]
+	[InlineData("a complete record of A1")]
+	[InlineData("a meta with no transcript")]
+	[InlineData("a transcript with no meta")]
+	[InlineData("a meta that isn't JSON")]
+	[InlineData("a meta whose description is a number")]
+	[InlineData("a meta with no agent type")]
+	[InlineData("a meta beside a dangling transcript link")]
+	[InlineData("a meta and a transcript in two sessions")]
+	[InlineData("a complete copy of only one of two")]
+	public async Task WriteAsync_NoCompleteCopyOfTheDanglingRecord_StillMarksTheCost(string elsewhere)
+	{
+		// Arrange
+		LinkToNothing("session-1", "agent-a1.meta.json");
+		switch (elsewhere)
+		{
+			case "a complete record of a12":
+				Record("session-2", "a12", BuilderOf42);
+				break;
+			case "a complete record of A1":
+				Record("session-2", "A1", BuilderOf42);
+				break;
+			case "a meta with no transcript":
+				Place("session-2", "agent-a1.meta.json", BuilderOf42);
+				break;
+			case "a transcript with no meta":
+				Place("session-2", "agent-a1.jsonl", s_fourDollars);
+				break;
+			case "a meta that isn't JSON":
+				Record("session-2", "a1", "not JSON");
+				break;
+			case "a meta whose description is a number":
+				Record("session-2", "a1", """{"agentType":"workshop-builder","description":42}""");
+				break;
+			case "a meta with no agent type":
+				Record("session-2", "a1", """{"description":"#42 builder round 1"}""");
+				break;
+			case "a meta beside a dangling transcript link":
+				Place("session-2", "agent-a1.meta.json", BuilderOf42);
+				LinkToNothing("session-2", "agent-a1.jsonl");
+				break;
+			case "a meta and a transcript in two sessions":
+				Place("session-2", "agent-a1.meta.json", BuilderOf42);
+				Place("session-3", "agent-a1.jsonl", s_fourDollars);
+				break;
+			case "a complete copy of only one of two":
+				LinkToNothing("session-1", "agent-a2.meta.json");
+				Record("session-2", "a1", BuilderOf42);
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(elsewhere), elsewhere, "No such row.");
+		}
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().BeNull(written.Message);
+		written.Value!.MayBeTooLow.Should().BeTrue();
+	}
+
+	[Theory]
+	[InlineData("dangling meta", true, 1)]
+	[InlineData("dangling meta", false, 1)]
+	[InlineData("dangling transcript", true, 1)]
+	[InlineData("dangling transcript", false, 1)]
+	[InlineData("both dangling", true, 1)]
+	[InlineData("both dangling", false, 1)]
+	[InlineData("dangling meta whose copy is another job's", true, 0)]
+	[InlineData("missing transcript with no link", true, 0)]
+	[InlineData("dangling link to a session's own transcript", true, 0)]
+	[InlineData("working relative link in a linked folder", true, 1)]
+	[InlineData("empty projects folder", true, 0)]
+	[InlineData("missing projects folder", true, 0)]
+	public async Task WriteAsync_NoRecordLostToADanglingLink_LeavesTheCostUnmarked(
+		string folder, bool linkSortsFirst, int runs)
+	{
+		// Arrange
+		string projects = _projects.Path;
+		(string linking, string copy) = linkSortsFirst ? ("session-1", "session-2") : ("session-2", "session-1");
+		switch (folder)
+		{
+			case "dangling meta":
+				LinkToNothing(linking, "agent-a1.meta.json");
+				Place(linking, "agent-a1.jsonl", s_fourDollars);
+				Record(copy, "a1", BuilderOf42);
+				break;
+			case "dangling transcript":
+				Place(linking, "agent-a1.meta.json", BuilderOf42);
+				LinkToNothing(linking, "agent-a1.jsonl");
+				Record(copy, "a1", BuilderOf42);
+				break;
+			case "both dangling":
+				LinkToNothing(linking, "agent-a1.meta.json");
+				LinkToNothing(linking, "agent-a1.jsonl");
+				Record(copy, "a1", BuilderOf42);
+				break;
+			case "dangling meta whose copy is another job's":
+				LinkToNothing(linking, "agent-a1.meta.json");
+				Record(copy, "a1", BuilderOf7);
+				break;
+			case "missing transcript with no link":
+				Place(linking, "agent-a1.meta.json", BuilderOf42);
+				break;
+			case "dangling link to a session's own transcript":
+				File.CreateSymbolicLink(
+					Path.Combine(projects, "session-9.jsonl"), Path.Combine(_root.Path, "gone.jsonl"));
+				break;
+			case "working relative link in a linked folder":
+				LinkFolderWithARelativeTranscriptLink(linking);
+				break;
+			case "empty projects folder":
+				break;
+			case "missing projects folder":
+				projects = Path.Combine(projects, "missing");
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(folder), folder, "No such row.");
+		}
+
+		JobCosts costs = new(_root.Path, projects, PriceList.Load(Path.Combine(_root.Path, "config.json")).Value!);
+
+		// Act
+		Outcome<JobCost> written = await costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().BeNull(written.Message);
+		written.Value!.Runs.Select(run => run.Usd).Should().Equal(Enumerable.Repeat(4m, runs));
+		written.Value.TotalUsd.Should().Be(runs == 1 ? 4m : 0m);
+		written.Value.MayBeTooLow.Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task WriteAsync_WhenAMetaFileCantBeOpened_FailsWithCostUnreadableAndWritesNothing(bool linked)
+	{
+		// Arrange
+		Record("session-1", "a1", BuilderOf42);
+		string meta = Path.Combine(_projects.Path, "session-1", "subagents", "agent-a1.meta.json");
+		string closed = meta;
+		if (linked)
+		{
+			closed = Path.Combine(_root.Path, "closed.json");
+			File.Move(meta, closed);
+			File.CreateSymbolicLink(meta, closed);
+		}
+
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(closed, UnixFileMode.None);
+		}
+
+		Assert.SkipWhen(
+			CanRead(meta), "Unix file modes make the meta file unreadable, unless the user reads any file.");
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().Be("Cost.Unreadable");
+		File.Exists(CostPath).Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task ReadCost_CostJsonFromBeforeTheMark_ReadsAsUnmarked()
+	{
+		// Arrange
+		Directory.CreateDirectory(Path.GetDirectoryName(CostPath)!);
+		await File.WriteAllTextAsync(
+			CostPath,
+			"""{ "issue": 42, "totalUsd": 1.25, "runs": [], "unpriced": [] }""",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		Outcome<JobCost> read = new JobFolders(_root.Path).For(42).ReadCost();
+
+		// Assert
+		read.ErrorCode.Should().BeNull(read.Message);
+		read.Value!.TotalUsd.Should().Be(1.25m);
+		read.Value.MayBeTooLow.Should().BeFalse();
+	}
+
 	private static bool CanRead(string path)
 	{
 		try
@@ -364,6 +624,48 @@ public sealed class JobCostsTests : IDisposable
 			Path.Combine(folder, $"agent-{agentId}.meta.json"),
 			$$"""{"agentType":"workshop-builder","description":"{{description}}","toolUseId":"toolu_1"}""");
 		return Path.Combine(folder, $"agent-{agentId}.jsonl");
+	}
+
+	private void Place(string session, string name, string text)
+	{
+		File.WriteAllText(Path.Combine(Subagents(session), name), text);
+	}
+
+	// An agent's meta file and a transcript worth $4.
+	private void Record(string session, string agentId, string meta)
+	{
+		Place(session, $"agent-{agentId}.meta.json", meta);
+		Place(session, $"agent-{agentId}.jsonl", s_fourDollars);
+	}
+
+	// A link whose target file, or the target's whole folder, is gone.
+	private void LinkToNothing(string session, string name, bool folderIsGone = false)
+	{
+		string folder = folderIsGone ? Path.Combine(_root.Path, "deleted-session") : _root.Path;
+		File.CreateSymbolicLink(Path.Combine(Subagents(session), name), Path.Combine(folder, name));
+	}
+
+	// Agent a1's record of job 42 in a linked folder. Its transcript link's ".." climbs from the folder's real place.
+	private void LinkFolderWithARelativeTranscriptLink(string session)
+	{
+		string real = Path.Combine(_root.Path, "elsewhere", "subagents");
+		string transcripts = Path.Combine(_root.Path, "elsewhere", "transcripts");
+		Directory.CreateDirectory(real);
+		Directory.CreateDirectory(transcripts);
+		File.WriteAllText(Path.Combine(real, "agent-a1.meta.json"), BuilderOf42);
+		File.WriteAllText(Path.Combine(transcripts, "agent-a1.jsonl"), s_fourDollars);
+		File.CreateSymbolicLink(
+			Path.Combine(real, "agent-a1.jsonl"), Path.Combine("..", "transcripts", "agent-a1.jsonl"));
+		string linking = Path.Combine(_projects.Path, session);
+		Directory.CreateDirectory(linking);
+		Directory.CreateSymbolicLink(Path.Combine(linking, "subagents"), real);
+	}
+
+	private string Subagents(string session)
+	{
+		string folder = Path.Combine(_projects.Path, session, "subagents");
+		Directory.CreateDirectory(folder);
+		return folder;
 	}
 
 	// Links agent a1's transcript and meta file, which are in the folder from, into a session's folder.
