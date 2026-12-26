@@ -817,7 +817,8 @@ public sealed class GitBranchChangesTests
 		const string Files = "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv";
 
 		// What a command that reads the index or the worktree runs with: the seven shared overrides, beside the two of
-		// every read, and LC_ALL=C too where its warning about a folder it couldn't open is read. The first one's place is 0 unless this process inherited settings of its own, as in a sandbox.
+		// every read, and LC_ALL=C too where its warning about a folder it couldn't open is read. The first one's place
+		// is 0 unless this process inherited settings of its own, as in a sandbox.
 		_ = int.TryParse(Environment.GetEnvironmentVariable("GIT_CONFIG_COUNT"), out int place);
 		bool windows = OperatingSystem.IsWindows();
 		(string Key, string Value)[] overrides =
