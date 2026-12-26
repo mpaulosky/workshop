@@ -425,7 +425,7 @@ public sealed class DashboardJobsTests : IDisposable
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(moves);
-		Folders.For(42).WriteJob(Flagged(Job.Start(42, "Add User search"), moves));
+		Folders.For(42).WriteJob(MovedWithFlags(Job.Start(42, "Add User search"), moves));
 
 		// Act
 		IReadOnlyList<DashboardJob> jobs = DashboardJobs.Load(Folders);
@@ -714,11 +714,11 @@ public sealed class DashboardJobsTests : IDisposable
 
 	private static Job Moved(Job job, params JobStage[] stages)
 	{
-		return Flagged(job, string.Join(' ', stages));
+		return MovedWithFlags(job, string.Join(' ', stages));
 	}
 
 	// Moves the job through the Stages named, each with the flag after its colon, such as "Spec:tests".
-	private static Job Flagged(Job job, string moves)
+	private static Job MovedWithFlags(Job job, string moves)
 	{
 		DateTimeOffset at = s_start;
 		foreach (string move in moves.Split(' '))
