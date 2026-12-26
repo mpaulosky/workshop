@@ -3502,6 +3502,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("only lib/.hidden.cs", true)]
 	[InlineData("only lib/.hidden/new.cs", true)]
 	[InlineData("a dangling link in lib", true)]
+	[InlineData("a link in lib to an empty folder", true)]
 	[InlineData("an empty lib", false)]
 	[InlineData("lib with only an empty folder in it", false)]
 	[InlineData("no lib at all, which git lists as deleted", false)]
@@ -3511,7 +3512,7 @@ public sealed class WorktreeGitTests : IDisposable
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(row);
-		bool link = row == "a dangling link in lib";
+		bool link = row.Contains("link in lib", StringComparison.Ordinal);
 		bool locked = row == "a lib that can't be listed";
 		Assert.SkipWhen(link && OperatingSystem.IsWindows(), "A link needs a privilege there.");
 		Assert.SkipWhen(locked && OperatingSystem.IsWindows(), "Windows keeps no such mode.");
@@ -3555,6 +3556,12 @@ public sealed class WorktreeGitTests : IDisposable
 			case "a dangling link in lib":
 				Directory.CreateDirectory(lib);
 				File.CreateSymbolicLink(Path.Combine(lib, "link"), Path.Combine(_outside.Path, "missing"));
+				break;
+			case "a link in lib to an empty folder":
+				// A link counts as it is: entered, it would hold nothing, and the place would pass as unpopulated.
+				Directory.CreateDirectory(lib);
+				Directory.CreateSymbolicLink(
+					Path.Combine(lib, "link"), Directory.CreateDirectory(Path.Combine(_outside.Path, "empty")).FullName);
 				break;
 			case "an empty lib":
 				Directory.CreateDirectory(lib);
@@ -3613,6 +3620,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("a/notes/.git/new.cs", "?? a/")]
 	[InlineData("notes/a/.git/new.cs and notes/b/.git/new.cs", "?? notes/")]
 	[InlineData("src/.git/new.cs where src/ holds a tracked file", "?? src/.git/")]
+	[InlineData("notes/new.cs beside notes/.git/new.cs, which git lists already", "?? notes/")]
 	[InlineData("notes/new.cs beside an empty .git folder", "?? notes/")]
 	[InlineData("notes/new.cs beside a .git file that names no folder", "?? notes/")]
 	[InlineData("notes/new.cs beside an empty .git file", "?? notes/")]
@@ -3654,6 +3662,10 @@ public sealed class WorktreeGitTests : IDisposable
 			case "src/.git/new.cs where src/ holds a tracked file":
 				await CommitFileAsync(git, root, "src/kept.txt", "kept\n");
 				await WriteAsync(root, "src/.git/new.cs", "new\n");
+				break;
+			case "notes/new.cs beside notes/.git/new.cs, which git lists already":
+				await WriteAsync(root, "notes/new.cs", "new\n");
+				await WriteAsync(root, "notes/.git/new.cs", "new\n");
 				break;
 			case "notes/new.cs beside an empty .git folder":
 				await WriteAsync(root, "notes/new.cs", "new\n");
