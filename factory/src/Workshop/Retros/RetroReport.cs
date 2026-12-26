@@ -160,6 +160,18 @@ public static partial class RetroReport
 		report.AppendLine(Invariant(
 			$"{Usd(costed.Sum(job => job.Cost!.TotalUsd))} over the {Plural(costed.Length, "job")} with a cost.json."));
 
+		// A cost.json from before the list was written has none.
+		string[] unpriced =
+		[
+			.. costed.SelectMany(job => job.Cost!.Unpriced ?? []).Distinct(StringComparer.Ordinal)
+				.Order(StringComparer.Ordinal),
+		];
+		if (unpriced.Length > 0)
+		{
+			report.AppendLine(Invariant(
+				$"The total is incomplete. Models with no price, counted as $0: {string.Join(", ", unpriced)}."));
+		}
+
 		Heading(report, "### By role");
 		foreach (IGrouping<string, AgentRunCost> role in costed.SelectMany(job => job.Cost!.Runs).GroupBy(run => Role(run.Description))
 			.OrderByDescending(group => group.Sum(run => run.Usd)).ThenBy(group => group.Key, StringComparer.Ordinal))

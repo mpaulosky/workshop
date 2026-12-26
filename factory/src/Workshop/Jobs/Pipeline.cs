@@ -130,9 +130,10 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Gets the warning the last <see cref="StartAsync" />, <see cref="NextAsync" />, <see cref="MoveAsync" />,
-	///   <see cref="MergeAsync" /> or <see cref="SyncAsync" /> left: the job is where the call put it, but GitHub refused
-	///   the comment on its issue. A sync leaves one line for each job it ended whose comment was refused, in issue
-	///   order. It's <see langword="null" /> when every comment was posted, or the call started, moved or ended nothing.
+	///   <see cref="ResumeAsync" />, <see cref="MergeAsync" /> or <see cref="SyncAsync" /> left: the job is where the
+	///   call put it, but GitHub refused the comment on its issue, or its <c>question.json</c> couldn't be deleted. A
+	///   sync leaves such lines for each job it ended, in issue order. It's <see langword="null" /> when nothing went
+	///   wrong, or the call started, moved, resumed or ended nothing.
 	///   A move to Rejected also leaves here, one line each, what GitHub refused after the job was saved: the close of
 	///   its issue, the list of open pull requests, the comment on one of the job's or its close, and the move of its
 	///   "blocked by" links to the issue replacing it, which leaves the issue open.
@@ -333,8 +334,8 @@ public sealed class Pipeline(
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="question">The question's JSON, as the lead gave it.</param>
 	/// <returns>
-	///   The saved file's name, <c>question.json</c>, or the read job's or the question's failure, with nothing
-	///   written.
+	///   The saved file's name, <c>question.json</c>, or the read job's or the question's failure, or
+	///   <c>JobFile.Unwritable</c> when the file can't be opened or written, with nothing written.
 	/// </returns>
 	public Outcome<string> SaveQuestion(int issue, string question)
 	{
@@ -351,8 +352,10 @@ public sealed class Pipeline(
 			return Outcome<string>.Fail(read.ErrorCode!, read.Message!);
 		}
 
-		folder.WriteQuestion(asked);
-		return Outcome<string>.Ok(JobFolder.QuestionFile);
+		Outcome<bool> written = folder.WriteQuestion(asked);
+		return written.ErrorCode is null
+			? Outcome<string>.Ok(JobFolder.QuestionFile)
+			: Outcome<string>.Fail(written.ErrorCode, written.Message!);
 	}
 
 	/// <summary>
@@ -540,7 +543,8 @@ public sealed class Pipeline(
 
 	/// <summary>
 	///   Lifts a person's stop, leaving the job at its Stage, and deletes the question it waited with. The go-aheads
-	///   given before the stop stay ended. It calls nothing on GitHub.
+	///   given before the stop stay ended. It calls nothing on GitHub. A question that can't be deleted leaves the job
+	///   resumed, with <see cref="CommentWarning" /> set.
 	/// </summary>
 	/// <param name="issue">The job's issue.</param>
 	/// <param name="note">What the person wants.</param>
@@ -551,8 +555,8 @@ public sealed class Pipeline(
 	/// </returns>
 	public async Task<Outcome<Job>> ResumeAsync(int issue, string? note, CancellationToken cancellationToken)
 	{
-		JobFolder folder = folders.For(issue);
-		Outcome<Job> loaded = folder.ReadJob();
+		CommentWarning = null;
+		Outcome<Job> loaded = folders.For(issue).ReadJob();
 		if (loaded.Value is null)
 		{
 			return loaded;
@@ -560,9 +564,9 @@ public sealed class Pipeline(
 
 		Outcome<Job> resumed = await SaveUnderLockAsync(
 			issue, current => current.Resume(time.GetUtcNow(), note), cancellationToken).ConfigureAwait(false);
-		if (resumed.Value is not null)
+		if (resumed.Value is Job job)
 		{
-			folder.DeleteQuestion();
+			DeleteQuestion(job);
 		}
 
 		return resumed;
@@ -807,7 +811,7 @@ public sealed class Pipeline(
 
 		next = saved.Value;
 		moved = saved;
-		folder.DeleteQuestion();
+		DeleteQuestion(next);
 		string comment = MoveComment(job, next, note, conflict, goAhead, tests, widen, extraRounds)
 			+ (replacement is int replacedWith
 				? string.Create(CultureInfo.InvariantCulture, $" Replaced by #{replacedWith}.")
@@ -967,6 +971,16 @@ public sealed class Pipeline(
 		}
 
 		return Outcome<bool>.Ok(true);
+	}
+
+	// The job is where it was put whatever happens to its question, so one that can't be deleted is only a warning.
+	private void DeleteQuestion(Job job)
+	{
+		Outcome<bool> deleted = folders.For(job.Issue).DeleteQuestion();
+		if (deleted.ErrorCode is not null)
+		{
+			Warn(job, "its question.json wasn't deleted", deleted);
+		}
 	}
 
 	// A sync comments each job it ends, and a rejection makes several calls, so a warning joins the earlier ones of the
@@ -1195,7 +1209,7 @@ public sealed class Pipeline(
 					+ $"run job.cs sync to end job {issue}."));
 		}
 
-		folders.For(issue).DeleteQuestion();
+		DeleteQuestion(done);
 		await CommentAsync(done, MergedComment(job, done, pull.Number), cancellationToken).ConfigureAwait(false);
 
 		// The pull request is merged whatever happens to the label, so a failure here is only reported.
@@ -1428,7 +1442,7 @@ public sealed class Pipeline(
 				return Stopped(ended, saved.ErrorCode, saved.Message);
 			}
 
-			folders.For(job.Issue).DeleteQuestion();
+			DeleteQuestion(recorded);
 			await CommentAsync(recorded, MergedComment(job, recorded, done.Number), cancellationToken).ConfigureAwait(false);
 			string? costWarning = await WriteCostAsync(job.Issue, cancellationToken).ConfigureAwait(false);
 			ended.Add(new EndedJob(recorded, done.Number, costWarning));

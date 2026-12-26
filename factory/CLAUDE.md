@@ -89,7 +89,8 @@
   move comments nothing. A
   comment that fails is only a warning: `Pipeline.CommentWarning` holds it, `JobCli` prints it on stderr
   (`Job <issue> is at <stage>, but its issue wasn't commented: <code>: <message>`) and still exits 0, and it isn't
-  retried. The moves to Merged that `merge` and `sync` make comment `Workshop: <from> → Merged, Round <n>: PR #<pr>.`
+  retried. A `question.json` that can't be deleted (below) leaves its own line there, from a `resume` too, before the
+  comment's. The moves to Merged that `merge` and `sync` make comment `Workshop: <from> → Merged, Round <n>: PR #<pr>.`
   after `job.json` is saved, with a failed comment only a warning, as for a move; `sync` keeps one warning for each
   job it ended. Steps 1.2 and 7.1 of `/workshop` recognize these comments by how they start, `Workshop: <Stage> (Round`
   or `Workshop: <Stage> →`, so a change to the comments' format in `factory/src/Workshop/Jobs/Pipeline.cs` changes that
@@ -170,7 +171,9 @@
   `Question.NoText` (no `question`),
   `Question.NoOptions` (no `options`, or none in it), `Question.NoSay`
   (an option without `say`, named by its place from 1) and `Question.SuggestedOutOfRange` (`suggested` missing or not
-  an option's place from 0). Text that is missing, `null` or blank counts as missing, and `label` and `why` may be. It
+  an option's place from 0). `Question.TooLong` refuses a `question` over 2000 characters, a `why` or a `say` over
+  1000, or a `label` over 200, never cutting it, and `Question.TooManyOptions` more than 10 options. Text that is
+  missing, `null` or blank counts as missing, and `label` and `why` may be. It
   writes the typed record (`JobFolder.WriteQuestion`), not the text it read, so any other field is dropped. A repeat
   with every field the same leaves the file untouched, so the question keeps its age, the file's last write
   (`JobFolder.QuestionWrittenAt`); any changed field replaces it and starts the age again. Every `job.cs move` that
@@ -178,7 +181,15 @@
   `sync` that end the job, each once `job.json` is saved (`Pipeline.SaveUnderLockAsync`); a refused move, resume or
   merge, and a sync that leaves the job, keep it.
   Agents can write the job's folder, so `JobFolder.ReadQuestion` runs the same check again and gives
-  `JobFile.Unreadable` for a file that fails it, and nothing reads the file as an answer or a go-ahead.
+  `JobFile.Unreadable` for a file that fails it, and nothing reads the file as an answer or a go-ahead. A
+  `question.json` that is a folder or can't be opened ends no command: a read gives `JobFile.Unreadable`, so the board
+  shows the job without a question and leaves the file out of the job's files; `job.cs ask` is refused with
+  `JobFile.Unwritable` (`<path> can't be written: <why>`) and leaves it as it was, while a file that opens but isn't a
+  valid question is replaced; and a move, resume, merge or sync that can't delete it still finishes and exits 0, with
+  one line in `Pipeline.CommentWarning` (`Job <issue> is at <stage>, but its question.json wasn't deleted:
+  JobFile.Unwritable: <path> can't be deleted: <why>`), so the person removes it by hand. Every file `JobJson.Write` and
+  `JobFolder.WriteAnswer` save goes first to a new file beside it with an unpredictable name ending in `.tmp`
+  (`JobJson.WriteText`), so a link an agent plants is never written through, and a save that fails removes that file.
 - `job.cs lessons` shows the test gaps reviews found, kept over all jobs in `factory/jobs/test-lessons.json`
   (`TestLessons`, through `Pipeline`): `{ "lessons": [ { "text", "jobs", "lastAdded" } ] }`, where `jobs` holds each
   job's issue once and `lastAdded` is when the last one was added. A finding in the `code` reviewer's answer may carry a
@@ -902,7 +913,9 @@
 - `retro.cs [--since <issue> | --since <yyyy-mm-dd>]` counts what happened to the jobs (every one, or those from an
   issue on, or started on a day or later) from their folders and prints Markdown for `/workshop retro`: how they ended,
   Rounds and send-backs (to the builder, and under `### Sent back for tests` the ones `JobEvent.Tests` marks),
-  escalations, the `risks` each escalating approval listed and why a person dropped one, cost by role and Kind, every
+  escalations, the `risks` each escalating approval listed and why a person dropped one, cost by role and Kind, with a
+  line right after the total that says it's incomplete and names the models with no price when a job in it has any
+  (`unpriced` in its `cost.json`), every
   Round's findings (`JobFolder.ReadAnswers` reads `rounds/` too), per job how many findings repeat an earlier Round's
   rule (`### Repeated rules`, from each finding's `repeats`) and follow-ups. It only reads; an answer it can't read is
   listed under "Not counted".
@@ -948,7 +961,9 @@
   that isn't valid gives its job none, and every value is HTML-encoded. The script is inline, fetches nothing, holds
   no value from a job, and writes a clicked button's `data-copy` to the clipboard where the browser has one. The panel
   only shows and copies: the served dashboard answers any method but `GET` and `HEAD` with 405 and `Allow: GET, HEAD`,
-  whatever the address, and a `HEAD` with the headers and no body.
+  whatever the address, and a `HEAD` with the headers and no body. An answer to a request with a body says
+  `Connection: close`, since `HttpListener` closes that connection whether or not the body was read, and a client that
+  isn't told can lose its next request.
   `dashboard.cs -- --serve [port]` serves it on `http://127.0.0.1:<port>/`, by
   default `dashboard.port` in `factory/config.json` (5090 without one), read afresh on each request and reloading every
   5 seconds; `--open` also opens it in the default browser, and `/workshop run` starts it that way. Every response names

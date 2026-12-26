@@ -10,6 +10,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 
 using Workshop.Config;
@@ -604,6 +605,107 @@ public sealed class DashboardCliTests : IDisposable
 		exitCode.Should().Be(0);
 		first.Should().Contain(Chip);
 		(await File.ReadAllTextAsync(page, TestContext.Current.CancellationToken)).Should().NotContain(Chip);
+	}
+
+	[Fact]
+	public async Task RunAsync_ServeViewingAfterAHeadThenAGet_CountsOnlyTheGetAsATab()
+	{
+		// Arrange
+		int port = FreePort();
+		DashboardCli cli = Cli(port);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve"], stop.Token);
+		using HttpClient client = new() { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+		Uri page = new("/", UriKind.Relative);
+		Uri viewing = new("/viewing", UriKind.Relative);
+
+		// Act
+		using HttpRequestMessage head = new(HttpMethod.Head, page);
+		using HttpResponseMessage headers = await client.SendAsync(head, TestContext.Current.CancellationToken);
+		string afterTheHead = await client.GetStringAsync(viewing, TestContext.Current.CancellationToken);
+		await client.GetStringAsync(page, TestContext.Current.CancellationToken);
+		string afterTheGet = await client.GetStringAsync(viewing, TestContext.Current.CancellationToken);
+		await stop.CancelAsync();
+		await serving;
+
+		// Assert
+		headers.StatusCode.Should().Be(HttpStatusCode.OK);
+		afterTheHead.Should().Be("no");
+		afterTheGet.Should().Be("yes");
+	}
+
+	// Asks as an HTTP client does, over one connection until an answer says it closes. The server closes a connection
+	// after a request with a body, so an answer that doesn't say so has the client send its next request into nothing.
+	[Fact]
+	public async Task RunAsync_ServeARefusedRequestWithABody_SendsItsWholeAnswer()
+	{
+		// Arrange
+		int port = FreePort();
+		DashboardCli cli = Cli(port);
+		using CancellationTokenSource stop =
+			CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		Task<int> serving = cli.RunAsync(["--serve"], stop.Token);
+		byte[] request = Encoding.ASCII.GetBytes(
+			$"POST /ask HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 9\r\n\r\ngo ahead!");
+		List<string> answers = [];
+
+		// Act
+		TcpClient? connection = null;
+		try
+		{
+			for (int asked = 0; asked < 2; asked++)
+			{
+				if (connection is null)
+				{
+					connection = new TcpClient();
+					await connection.ConnectAsync(IPAddress.Loopback, port, TestContext.Current.CancellationToken);
+				}
+
+				string answer = await AskAsync(connection.GetStream(), request);
+				answers.Add(answer);
+				if (answer.Contains("\r\nConnection: close\r\n", StringComparison.OrdinalIgnoreCase))
+				{
+					connection.Dispose();
+					connection = null;
+				}
+			}
+		}
+		finally
+		{
+			connection?.Dispose();
+		}
+
+		await stop.CancelAsync();
+		await serving;
+
+		// Assert
+		answers.Should().HaveCount(2).And.OnlyContain(answer =>
+			answer.StartsWith("HTTP/1.1 405 ") && answer.EndsWith("\r\n\r\nMethod not allowed"));
+	}
+
+	// Sends the request and gives the answer as far as it came: to the end of the refusal's text, or to where the server
+	// closed the connection.
+	private static async Task<string> AskAsync(NetworkStream stream, byte[] request)
+	{
+		StringBuilder answer = new();
+		byte[] buffer = new byte[4096];
+		try
+		{
+			await stream.WriteAsync(request, TestContext.Current.CancellationToken);
+			int read;
+			while (!answer.ToString().EndsWith("Method not allowed", StringComparison.Ordinal)
+				&& (read = await stream.ReadAsync(buffer, TestContext.Current.CancellationToken)) > 0)
+			{
+				answer.Append(Encoding.ASCII.GetString(buffer, 0, read));
+			}
+		}
+		catch (IOException)
+		{
+			// A closed connection refuses the write or the read, so what came is the answer.
+		}
+
+		return answer.ToString();
 	}
 
 	// Saves a Workshop job moved to Build at the given time, then on to Gate when given one, with its job.json last
