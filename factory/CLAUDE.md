@@ -596,8 +596,13 @@
   `--push` isn't held: it pushes the named protected changes, resting on no go-ahead, so a job stopped and resumed
   during the run still pushes, and a file intake didn't name still fails with `Gate.ProtectedPath`. Every passing run
   of a Workshop job then writes `noPersonReview` to `gate.json` (`GateReport.NoPersonReview`), pushed or not and
-  whatever it changed; a manual job's run never does, and the field is left out when it's `false`. `/workshop` and
-  the approver skip a stop made only for a path on that field alone.
+  whatever it changed; a manual job's run never does, and the field is left out when it's `false`.
+  `personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the file GitHub's
+  `main` holds: otherwise a person reviews, and the push is held. `gate.cs` prints `NO PERSON REVIEW <issue>` on such a
+  run, and `/workshop` and the approver go by that line, never by `gate.json`'s `noPersonReview`, which stays only as a
+  record. A worktree that isn't clean is refused with `Gate.DirtyWorktree`, which names the files, and `/workshop` waits
+  only when all of them are a sandbox's placeholders, untracked empty files or links to `/dev/null`: it runs the gate
+  again a minute apart, at most 30 runs, and stops for the person otherwise.
   `gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at another one is
   refused with `Gate.HeadMoved` before the checks run, and one that left it while they ran keeps its pass and pushes
   nothing, with the same code. So does one whose head git can't give after the checks, whatever it printed. The
@@ -667,8 +672,8 @@
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
-  failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver, and
-  not when `gate.json` has `noPersonReview`, where the approver judges them: a held
+  failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver, and not
+  when the Gate's line says no person reviews, where the approver judges them: a held
   push's go-ahead decides them too. The one exception is a job at Approve for rulings, where the approver answers
   first, told so by `/workshop`'s own line. The ones that match
   `uiPaths` go into `gate.json` as `uiPaths`, also without failing.
@@ -681,7 +686,8 @@
   judges the commits, writes the report through `JobFolder` and pushes only after a pass, answering with an `Outcome`
   and its stable code. `GateCli` only parses the arguments and prints. Test the rules through `Gate`, and only parsing
   and output through `GateCli`.
-- `JobFolders` (`factory/src/Workshop/Jobs/`) owns every path and file of a job: `factory/jobs/<issue>/`, `.worktrees/<issue>`
+- `JobFolders` (`factory/src/Workshop/Jobs/`) owns every path and file of a job: `factory/jobs/<issue>/`,
+  `.worktrees/<issue>`
   and each JSON file the scripts read back, which comes back as `JobFile.Missing` or `JobFile.Unreadable` naming it,
   shoot's `shots/` and `shots.json` included. No script builds a job's path itself.
 - `job.cs move <issue> build` from a later Round moves the ending Round's `review-*.json` and `approval.json` into
@@ -1124,7 +1130,8 @@
   default), the spec reviewer's (`specReviewer`, from `routing.specReview`: its `model`, or its `alternate` when `model`
   is the spec-writer's; `sonnet` and `opus` when it's left out), the builder's (`builder`, from `routing.builder` by
   risk, left out with no `routing.builder`) and the reviewers with theirs. Once `gate.json` exists, a protected path the
-  branch changed or a `humanPaths` file it touched adds the security reviewer, whatever `noPersonReview` says, and a
+  branch changed or a `humanPaths` file it touched adds the security reviewer, whatever `noPersonReview` line says, and
+  a
   `uiPaths` file adds the UX and UI
   reviewers, so `/workshop` runs it again at Review. `Router` makes every choice; `RouteCli`
   refuses an intake without all three with `Route.BadIntake`.

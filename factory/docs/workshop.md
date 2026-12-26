@@ -1,7 +1,8 @@
 # Plan: the Workshop
 
 The Workshop is the software factory in `factory/` that builds the Auth0 Management App from GitHub issues. This plan
-records what it does, the decisions behind it, and the order to build it in. Status: approved direction, nothing built yet.
+records what it does, the decisions behind it, and the order to build it in. Status: approved direction, nothing built
+yet.
 
 ## Where the design comes from
 
@@ -60,7 +61,8 @@ script, prompt and config file here is written from scratch, and none of its fil
    the issue and round, since the card is itself a link to the job's panel, and the panel links `PR #<n>` to
    `https://github.com/<repository>/pull/<n>`, from `repository` in `factory/config.json`. With no `repository`, the
    panel shows it as plain text too. A job with no pull request shows neither. The card and the panel show the Round and
-   the number of Builds, such as `round 2, build 3`. That number is every move to Build in `job.json`'s history, whatever
+   the number of Builds, such as `round 2, build 3`. That number is every move to Build in `job.json`'s history,
+   whatever
    sent the job there, so it goes up where the Round is kept: after a return to Spec, unless it gave the job its extra
    Rounds, or a conflict with `main`. A job with no move to Build shows none.
 8. **Review** (routed, in parallel). Code always; security when intake flags `security`; UX and UI when it flags `ui`.
@@ -561,7 +563,8 @@ Every job has a **kind**. Intake sets it, the spec repeats it, and it decides wh
    builder updates those first so they fail, then changes the code to pass them.
 2. **A bug** is a `fix` job. It starts with a test that reproduces the bug, then fixes the code.
 3. **A wrong test** is a `test-fix` job. The test is corrected to match what the code does, and no app code changes.
-4. **Any other existing test that fails** during a job is a regression the job caused: the builder fixes its own code and
+4. **Any other existing test that fails** during a job is a regression the job caused: the builder fixes its own code
+   and
    leaves the test alone. If it can't tell, it stops with `STATUS: BLOCKED` and asks a human.
    One exception: a job that raises an analyzer rule's severity, or turns a rule on, is a `change` whose first test
    reads the rule's severity, and the builder may make the analyzer's own code fix in any file the rule flags, tests
@@ -581,7 +584,8 @@ More tests aren't better tests. Each test must prove a behavior no other test pr
    `[Theory]` with `[InlineData]`.
 3. **The gate flags empty tests.** A test with no assertion, or whose only assertion is that a result isn't null, fails
    the gate.
-4. **The code reviewer checks overlap.** For each new test it looks for an existing test of the same method and scenario,
+4. **The code reviewer checks overlap.** For each new test it looks for an existing test of the same method and
+   scenario,
    at any level: a behavior proven by a unit test doesn't also need its own integration or E2E test unless the wiring is
    what's being proven.
 5. **Tests that test the framework go.** No tests of records' equality, auto-properties, DI registering what it was told
@@ -600,7 +604,12 @@ branch, so a job can't turn its own review off. With `false`, steps 1 to 3 below
 didn't name included, but the Gate holds no push and steps 4 and 5 don't happen: a passing run's `gate.json` has
 `noPersonReview` instead, on every Workshop job, whatever it changed, and the reviewers, always with the security
 reviewer, and the approver judge the protected changes. A manual job's `gate.json` never has it, since its person
-decides its merge. With `true`:
+decides its merge. `personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the
+file GitHub's `main` holds: otherwise a person reviews, and the push is held. `gate.cs` prints `NO PERSON REVIEW
+<issue>` on such a run, and `/workshop` and the approver go by that line, never by `gate.json`'s `noPersonReview`, which
+stays only as a record. A worktree that isn't clean is refused with `Gate.DirtyWorktree`, which names the files, and
+`/workshop` waits only when all of them are a sandbox's placeholders, untracked empty files or links to `/dev/null`: it
+runs the gate again a minute apart, at most 30 runs, and stops for the person otherwise. With `true`:
 
 1. **The issue names them.** Only the issue body names protected files, each as an exact path, new files included, and
    marked as protected; a comment can't add one. Intake accepts such an issue only when its author has write access
@@ -625,7 +634,7 @@ decides its merge. With `true`:
    On a pass the job escalates with the note "protected paths: held for a person": the orchestrator shows the person
    the full diff, the reviews and the protected files, each with its tightening verdict (below), and comments a
    summary on the issue (the files, each with its tightening verdict and reasons, and the reviewers' verdicts, with
-   no diff). A job whose `gate.json` has `noPersonReview` isn't held, so it goes from Review to Approve like any
+   no diff). A job the Gate's line says no person reviews isn't held, so it goes from Review to Approve like any
    other, and the approver doesn't escalate a file `gate.json` lists in `protectedChanged` for its path alone.
 5. **The go-ahead.** `job.cs move <n> approve --go-ahead <head>` on a held job also records the `git patch-id
    --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with 3 lines of context and with 10, joined
@@ -649,8 +658,8 @@ decides its merge. With `true`:
    merging.
 
 A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` escalate at Approve only when no
-go-ahead holds and `gate.json` doesn't have `noPersonReview`, since the go-ahead on a held push is also the person's
-decision on them and, with `noPersonReview`, the approver judges them (the one exception is a job at Approve for
+go-ahead holds and the Gate's line doesn't say no person reviews, since the go-ahead on a held push is also the person's
+decision on them and, where it does, the approver judges them (the one exception is a job at Approve for
 rulings, where the approver answers first), and the owned files stay out
 of every job's reach. The Gate pushes outside the sandbox, and sandboxed commands can write the git config of the
 job's worktree and of its checkout: an SSH command, a credential helper, a remote's address, a hooks folder. So no
@@ -894,7 +903,8 @@ declaration). Baselines aren't protected, since real UI changes need new ones, b
 ## Browser
 
 - **UI reviewer:** `factory/bin/shoot.cs` starts the app on the job's port and captures each changed page, and each page
-  that uses a changed component, in Light, Dark and two Palettes, saving PNGs to the job folder. Deterministic, all .NET.
+  that uses a changed component, in Light, Dark and two Palettes, saving PNGs to the job folder. Deterministic, all
+  .NET.
 - **UX reviewer:** [Playwright MCP](https://playwright.dev/dotnet/docs/getting-started-mcp) with `--isolated`, so jobs
   never share a browser, to click through flows.
 - **Ports:** the builder gets `5100 + 10n`, UX `5101 + 10n` and UI `5102 + 10n`, where `n` is the job number.
@@ -907,7 +917,8 @@ declaration). Baselines aren't protected, since real UI changes need new ones, b
 
 Every repository runs the same `.github/workflows/ci.yml`, which `apply.sh` copies from `templates/` on each apply: one
 `Checks` job that installs the SDK and linters, loads `TEST_ENV` and runs `checks.sh --merge`. It lives in `templates/`
-and not beside the owned files because the Workshop's own repository runs a different `ci.yml`. What one repository needs
+and not beside the owned files because the Workshop's own repository runs a different `ci.yml`. What one repository
+needs
 beyond it goes into the `ci` section of its `factory/config.json`, which `ci.cs` reads before `Run checks`:
 
 ```json
@@ -935,7 +946,8 @@ beyond it goes into the `ci` section of its `factory/config.json`, which `ci.cs`
   names `TEST_ENV` in every repository, so with a `ci` section the doctor goes by this and not by the workflow.
 
 A repository whose own `ci.yml` differs from the template keeps it until its config has a `ci` section, even `{}`:
-`apply.sh` refuses before then, printing how the two differ, so what that copy did is moved into the config and not lost.
+`apply.sh` refuses before then, printing how the two differ, so what that copy did is moved into the config and not
+lost.
 It prints the difference again when it does replace that copy, for whoever reads the reapply.
 Once `factory/workshop.json` lists the file, it's the Workshop's, and every apply overwrites it.
 
@@ -1038,8 +1050,8 @@ A manual job never takes the extra Rounds: its person gets the rulings and decid
 ## Escalate to a human
 
 A job whose branch changes a file matching `humanPaths` in `factory/config.json` (the sign-in, Admin access and
-Management API token files) escalates at Approve, without running the approver, only when no go-ahead holds and
-`gate.json` doesn't have `noPersonReview`: the Gate
+Management API token files) escalates at Approve, without running the approver, only when no go-ahead holds and the
+Gate's line doesn't say no person reviews: the Gate
 lists those files in `gate.json`, so the rule is the same for every job. The one exception is a job at Approve for
 rulings, where the approver answers first: review findings sent it there before a person is asked, and the files the
 Gate listed are then no reason for the approver to escalate on a `changes` answer. A held job's go-ahead on its push

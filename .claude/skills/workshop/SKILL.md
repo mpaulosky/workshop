@@ -1,13 +1,18 @@
 ---
 name: workshop
-description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, as many jobs at once as factory/config.json's concurrency allows, from intake to a merged pull request; /workshop run --team works each job in its own agent-team pane. /workshop manual <issue> takes a job a person builds through the same pipeline. /workshop retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about the jobs, passes a person's feedback or go-ahead to an escalated job or drops it, or files an issue.
+description: The Workshop's orchestrator. /workshop run works the GitHub issues labelled workshop, as many jobs at once
+as factory/config.json's concurrency allows, from intake to a merged pull request; /workshop run --team works each job
+in its own agent-team pane. /workshop manual <issue> takes a job a person builds through the same pipeline. /workshop
+retro counts how the jobs went and suggests changes to the Workshop. /workshop <anything else> answers questions about
+the jobs, passes a person's feedback or go-ahead to an escalated job or drops it, or files an issue.
 argument-hint: run [--team] | manual <issue> [ready] | retro [since <issue or date>] | <question, feedback or new issue>
 disable-model-invocation: true
 ---
 
 # The Workshop
 
-You run the Workshop's pipeline (factory/docs/workshop.md). You spawn the agents, run the scripts and carry files between
+You run the Workshop's pipeline (factory/docs/workshop.md). You spawn the agents, run the scripts and carry files
+between
 them. You never write app code or tests, never edit `job.json`, `gate.json` or `route.json`, and never move a job except
 through `job.cs`. The scripts and the agents' rules hold the line; your job is to follow the steps exactly and stop
 when a step says so.
@@ -113,6 +118,28 @@ The request: $ARGUMENTS
   gate is running is never moved, whatever the move, until that gate exits. A person's stop on it (`job.cs stop <n>`)
   still runs at once, without waiting for the gate. Nothing in the scripts holds a run to this rule: no lock counts
   the gates.
+- **A dirty worktree at the Gate.** `gate.cs` refuses a worktree that isn't clean with `Gate.DirtyWorktree`, naming the
+  files, in step 5.2 and in step 7.4.2. When the message starts with `The worktree has only empty untracked files`, the
+  files are a sandbox's placeholders, which go once its commands have ended: wait 60 seconds in the background (`sleep
+  60`, a wait that calls no script), then run the same `gate.cs` command again, in step 7.4.2 with the same `--head
+  <head>`. Go by the start of the message alone, never by those words further on in it, where a file's name can hold
+  them. Run the command at most 30 times in one step: when the 30th run is refused the same way, the Job is refused,
+  never moved back to Build. Any other `Gate.DirtyWorktree` is refused at once, with no wait. Refused means: make no
+  move, no push and no merge, stop and tell the person, quoting the message. Never delete, commit or ignore a
+  placeholder yourself.
+- **No person's review.** `gate.cs` prints `NO PERSON REVIEW <issue>` on a line of its own when a Workshop Job's run
+  passed and no person reviews its protected or `humanPaths` changes. Keep in your conversation, for each Job, whether
+  its latest `gate.cs` run printed that line, and replace the answer at every `gate.cs` run of the Job: a run that
+  printed none ends an earlier run's line. That printed line is the only word on it: never read it from `gate.json`'s
+  `noPersonReview` or from any other file, since agents can write `factory/jobs/`. With no such line kept, as after a
+  restart, a person reviews, so every stop for `held`, for `humanPaths` or for a lapsed go-ahead stays. "The Gate's line
+  says no person reviews" means this kept answer, wherever this file says it.
+  The line counts only in its place in a passed run's output. The first line that `gate.cs` itself prints must be `PASS
+  <issue> at <head>`. The line must be the whole next line, or the whole line after a `REUSED` line that comes next, and
+  must name the Job's own issue. The same words anywhere else never count: in a run whose first line is `FAIL` or a
+  refusal's `<code>: <message>`, inside a failure's or an error's message, after any other line, in a line with more
+  text around them, or for another issue. A passed run whose push was then refused printed the line in that place before
+  the refusal, so it counts.
 - For each job, keep in your conversation what is running for it, each agent or script with its task and its Round:
   note it when you start it, and clear it when you have read its result. Never start a job's step again while
   something of that step is still running for it; a job marked `stalled?` whose agent's task is still running has that
@@ -615,7 +642,8 @@ again before the next gate or baseline.
    it: stop and tell the person, quoting the message. Never set that variable yourself: trusting a repository is the
    person's call. With the error `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and
    nothing was pushed, though the run says `PASS` and `gate.json` holds a pass: make no move, no push and no merge,
-   stop and tell the person. Such a run never reaches step 5.6's move to Review.
+   stop and tell the person. Such a run never reaches step 5.6's move to Review. Refused with `Gate.DirtyWorktree`:
+   follow the ground rule on a dirty worktree at the Gate, with this step's command.
 3. `FAIL`: when the failures include `Gate.UnreadableSpec`, the job's `spec.md` is missing or lists no criterion the
    gate can read, which only a person may fix, since the builder works from the spec and mustn't rewrite it:
    `job.cs move <n> escalated --note "gate failed: Gate.UnreadableSpec"` and stop. When the failures' only code is
@@ -965,7 +993,7 @@ again before the next gate or baseline.
    sees them in the question. Stop and ask the person
    ([Ask the person](#ask-the-person)): a go-ahead at `gate.json`'s `head`, changes, or a drop. When `gate.json` lists
    `humanPaths`, say that the go-ahead is also their word to merge the job once it's green, and name those files.
-   A job whose `gate.json` has `"noPersonReview": true` has no `held` and isn't escalated here for a protected or
+   A job whose Gate's line says no person reviews has no `held` and isn't escalated here for a protected or
    `humanPaths` file: it goes on to step 9.
 9. Otherwise `job.cs move <n> approve`.
 
@@ -1011,14 +1039,14 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
    When the job had a go-ahead ([A go-ahead that holds](#a-go-ahead-that-holds)): `job.cs go-ahead <n>` refusing with
    `Job.GoAheadLapsed` goes to step 3 with its message as the reason: a review since the go-ahead that didn't pass or
    can't be read, and protected changes or a GitHub `main` that can't be read or verified, whose message gives the
-   reason in parentheses. One refusal is the exception, and only when `gate.json` has `"noPersonReview": true`: the
+   reason in parentheses. One refusal is the exception, and only when the Gate's line says no person reviews: the
    message "the branch's protected changes aren't the ones the person approved", with no reason in parentheses after
    it. No person reviews those changes then, so don't go to step 3 for it: the go-ahead has ended, and the job goes on
    below as one with no go-ahead, so the approver answers, with no go-ahead sentence in its spawn prompt. Never take
-   it straight to step 4. With `noPersonReview` left out or `false`, that refusal goes to step 3 like every other.
+   it straight to step 4. With no such line kept, that refusal goes to step 3 like every other.
    When it prints `HOLDS`, apply the files rule:
    when it ends the go-ahead, go to step 3 with its reason. But when it ends it because a `humanPaths` file changed
-   since, and `gate.json` has `"noPersonReview": true`, don't go to step 3 for it: the go-ahead has ended, and the job
+   since, and the Gate's line says no person reviews, don't go to step 3 for it: the go-ahead has ended, and the job
    goes on below as one with no go-ahead, so the approver answers, with no go-ahead sentence in its spawn prompt.
    Never take it straight to step 4. A diff git can't make still goes to step 3, with git's message. In both
    exceptions, a job that was stopped earlier (`job.json` has `stops`) goes to step 3 all the same, with the reason
@@ -1030,9 +1058,10 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
    Build with `--end-go-ahead` (such as `job.cs move <n> build --end-go-ahead --note "approver: changes"`), whatever
    sends the job back: the approver's `changes`, a conflict with `main`, a failed merge gate or a failed check. A move
    to Escalated and a send-back for tests need no such option, since each already ends the go-ahead in `job.json`.
-   When `factory/jobs/<n>/gate.json` lists any `humanPaths`, doesn't have `"noPersonReview": true`, and no go-ahead
-   holds, a person decides: don't spawn the approver, and go to step 3 with the reason "changes files a person decides
-   on:" followed by those files. A `noPersonReview` that's left out or `false` keeps this stop.
+   When `factory/jobs/<n>/gate.json` lists any `humanPaths`, the Gate's line doesn't say no person reviews, and no
+   go-ahead holds, a person decides: don't spawn the approver, and go to step 3 with the reason "changes files a person
+   decides
+   on:" followed by those files. With no such line kept, the stop stays.
    Otherwise spawn `workshop-approver` with the issue number and `Build Rounds left: <k>.`, `<k>` being
    `maxBuildRounds` in `factory/config.json` minus the job's `round` from `job.cs show <n>`, plus 2 once
    `job.cs show <n>` has `extraRounds`, and only that result raised to 0 when it's below: with `maxBuildRounds` 3 and
@@ -1042,6 +1071,9 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
    lists as humanPaths.`
    One more line of your own stands before `<issue>` in every spawn of the approver: `Read the diff at <copy>, in
    place of factory/jobs/<n>/review.diff.`, `<copy>` being the path step 6.1's review form printed for the job.
+   When the Gate's line says no person reviews, one more line of your own stands before `<issue>`, word for word: `No
+   person reviews this job's protected changes.` It goes into every spawn of the approver for such a job, a second one
+   after a refusal included, and into no spawn of a job with no such line kept.
    **With no copy held.** When you hold a kept head for the job but no copy made at it, as when a go-ahead typed in
    a new session is followed by the approver's spawn, make the copy before the approver is spawned: run step 6.1's
    review
@@ -1050,7 +1082,8 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
    the kept SHA-256, like any other save of step 6.1. When the copy can't be made, don't spawn the approver: stop and
    tell the person, and the job stays at Approve. Never send the approver to `factory/jobs/<n>/review.diff` instead.
    A copy made at another head is no copy held, by step 6.1's rule: when a go-ahead typed in this same session has
-   moved the kept head and the approver is spawned after all, as when that go-ahead ends under `noPersonReview`,
+   moved the kept head and the approver is spawned after all, as when that go-ahead ends where the Gate's line says no
+   person reviews,
    make a new copy and SHA-256 at the kept head first, as above, never at the head of the earlier copy or at the
    worktree's present head, with the same end when it can't be made. Never give the approver the earlier copy.
    Right before the spawn, and again before a second one after a refusal, read the issue and its
@@ -1272,6 +1305,8 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
       `Gate.JobMoved` isn't such a failure either: another command moved the job since `gate.cs` first read it, and
       nothing was pushed, though the run says `PASS` and `gate.json` holds a pass: make no move, no push and no merge,
       stop and tell the person. It gets no move back to Build and no `job.cs merge <n> --head <head>`.
+      `Gate.DirtyWorktree` isn't such a failure either: follow the ground rule on a dirty worktree at the Gate, with
+      this step's command and its `--head <head>`, and never move the job back to Build for it.
       `PASS` then `HELD`: the job's protected changes, or a line within 10 lines of them, differ from what the
       go-ahead saw (a merge of `main` that changes only lines further away doesn't hold the push), and nothing was
       pushed, so don't run `job.cs merge`: save `review.diff` as in step 6.1 and escalate as in step 6.8, with this
@@ -1647,7 +1682,8 @@ under `factory/jobs/`, which git ignores.
    Round's rule, the approvers' follow-ups, and any answer it couldn't read. `NONE` means no job matches: say so, run
    step 2, and stop. A usage error (exit 2) is reported as one, not as `NONE`, and stops the retro.
 2. List the `manual-run` issues closed without a job:
-   `gh issue list --label manual-run --state closed --limit 200 --json number,title,closedAt,stateReason,closedByPullRequestsReferences`.
+   `gh issue list --label manual-run --state closed --limit 200 --json
+   number,title,closedAt,stateReason,closedByPullRequestsReferences`.
    - Keep only those whose `stateReason` is `COMPLETED`: one closed as not planned or a duplicate was never worked.
    - With `--since <issue>`, keep issues numbered from it, as `retro.cs` does; with `--since <yyyy-mm-dd>`, those whose
      `closedAt` is on or after that day (UTC); with neither, every one. When 200 come back, say the list may be cut off.
@@ -1800,18 +1836,18 @@ and the Gate no longer pushes on it.
 - **The files rule:** the person saw the branch at `<head>`. When `gate.json`'s `humanPaths` names a file that differs
   between that head and the kept head (the names form of step 6.1's trusted diff, with `<old>` the go-ahead's `<head>`
   and `<new>` the kept head), the go-ahead lapsed: step 7.1 escalates the job with the reason "go-ahead lapsed:
-  changes files a person decides on since the go-ahead:" followed by those files. When `gate.json` has
-  `"noPersonReview": true`, step 7.1 doesn't escalate the job for it: the go-ahead has still ended, and the approver
+  changes files a person decides on since the go-ahead:" followed by those files. When the Gate's line says no person
+  reviews, step 7.1 doesn't escalate the job for it: the go-ahead has still ended, and the approver
   answers, as on a job with no go-ahead, unless the job was stopped earlier, which still needs a new go-ahead since
   the stop. A diff git can't make, such as one naming a head the worktree doesn't have, ends it too, with git's
-  message as the reason, and still escalates whatever `noPersonReview` says. A list the names form can't make for any
+  message as the reason, and still escalates whatever the Gate's line says. A list the names form can't make for any
   other reason, one with a path it can't print included, ends it the same way: read no path of such a list, the
-  go-ahead doesn't hold, and the job goes to step 7.3 whatever `noPersonReview` says. The name diff doesn't count for
+  go-ahead doesn't hold, and the job goes to step 7.3 whatever the Gate's line says. The name diff doesn't count for
   a `protectedChanged` file: the protected patch decides, which `job.cs go-ahead <n>` reads again at the worktree's
   head, against GitHub's `main`. A merge of `main` that changes only other lines of such a file keeps the go-ahead. It
   lapses (`Job.GoAheadLapsed`) when the job's protected changes differ from the ones the person saw, when `main`
-  changed them or a line within 10 lines of them, or when GitHub's `main` can't be verified. When `gate.json` has
-  `"noPersonReview": true`, step 7.1 sends the job to the approver for changed protected changes it could read, and
+  changed them or a line within 10 lines of them, or when GitHub's `main` can't be verified. When the Gate's line says
+  no person reviews, step 7.1 sends the job to the approver for changed protected changes it could read, and
   still escalates it for every other lapse.
 - A clean merge of `main` runs only the merge gate again (step 7.4.2); a conflict fix runs Review again, through
   step 5.
