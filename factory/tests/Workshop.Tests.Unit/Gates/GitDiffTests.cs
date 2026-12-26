@@ -111,6 +111,53 @@ public sealed class GitDiffTests
 		lines.Should().Equal(new AddedLine("src/A.cs", 1, "y"));
 	}
 
+	// Git writes an unusual name in quotes, with C's escapes and each byte outside ASCII as three octal digits.
+	[Theory]
+	[InlineData("\"b/src/caf\\303\\251.cs\"", "src/café.cs")]
+	[InlineData("\"b/src/\\360\\237\\230\\200.cs\"", "src/\U0001F600.cs")]
+	[InlineData("\"b/\\303\\251/\\303\\257\\t.cs\"", "é/ï\t.cs")]
+	[InlineData("\"b/caf\\303\\2512.cs\"", "café2.cs")]
+	[InlineData("\"b/a\\\"b.cs\"", "a\"b.cs")]
+	[InlineData("\"b/a\\\\303b.cs\"", "a\\303b.cs")]
+	[InlineData("\"b/a\\\\tb.cs\"", "a\\tb.cs")]
+	[InlineData("\"b/\\a\\b\\t\\n\\v\\f\\r.cs\"", "\a\b\t\n\v\f\r.cs")]
+	[InlineData("\"b/a\\001b.cs\"", "a\u0001b.cs")]
+	[InlineData("\"b/caf\\303\\251\"", "café")]
+	[InlineData("\"b/é\U0001F600\\t.cs\"", "é\U0001F600\t.cs")]
+	public void ParseAddedLines_QuotedPath_ReturnsTheRealName(string header, string expected)
+	{
+		// Arrange
+		const string text = """var x = "caf\303\251";""";
+		string output = $"--- /dev/null\n+++ {header}\n@@ -0,0 +1 @@\n+{text}\n";
+
+		// Act
+		IReadOnlyList<AddedLine> lines = GitDiff.ParseAddedLines(output);
+
+		// Assert
+		lines.Should().Equal(new AddedLine(expected, 1, text));
+	}
+
+	// Git ends the header with a tab when the name holds a space, after the closing quote of a quoted name.
+	[Theory]
+	[InlineData("b/src/a b.cs\t", "src/a b.cs")]
+	[InlineData("b/ a.cs\t", " a.cs")]
+	[InlineData("b/a b \t", "a b ")]
+	[InlineData("\"b/src/caf\\303\\251 b.cs\"\t", "src/café b.cs")]
+	[InlineData("\"b/src/caf\\303\\251 b.cs\"", "src/café b.cs")]
+	[InlineData("\"b/a b\\t\"\t", "a b\t")]
+	[InlineData("b/src/a b.cs\t\r", "src/a b.cs")]
+	public void ParseAddedLines_PathHoldsASpace_ReturnsItWithoutGitsTab(string header, string expected)
+	{
+		// Arrange
+		string output = $"--- /dev/null\n+++ {header}\n@@ -0,0 +1 @@\n+x\t\n";
+
+		// Act
+		IReadOnlyList<AddedLine> lines = GitDiff.ParseAddedLines(output);
+
+		// Assert
+		lines.Should().Equal(new AddedLine(expected, 1, "x\t"));
+	}
+
 	[Fact]
 	public void ParseAddedLines_DeletedFileOrNoChanges_ReturnsNothing()
 	{
