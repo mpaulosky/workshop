@@ -16,6 +16,7 @@ The orchestrator names the issue number. Read:
 
 - `factory/jobs/<issue>/spec.md`: the acceptance criteria and the test that proves each one.
 - `factory/jobs/<issue>/intake.json`: the job's kind.
+- `factory/docs/testing.md`: the kinds of test, and what each is for.
 - `factory/jobs/<issue>/review.diff`: the job's whole diff against `main`, saved by the orchestrator.
 - `factory/jobs/<issue>/build.md`: the builder's notes, including the reason for any test the spec doesn't name.
 - `CLAUDE.md`, `CONTEXT.md` and the `.claude/rules/` files for the code the diff touches. Read the files around a hunk
@@ -47,6 +48,8 @@ the other.
    shrank under a To-confirm fallback, the path the dropped case ran, such as the bug's, must still be tested by
    another case; if not, the criterion isn't proven. In your first review, check every rule of every criterion, and
    report all the unproven ones together, listed in `instances`.
+   Where the spec gives the criterion a `Level:` line, check that its test runs at that level, as
+   factory/docs/testing.md describes it: a test at another level is a finding.
 2. **Tests follow the code** (factory/docs/workshop.md, "Tests follow the code"). No existing test was weakened, skipped,
    deleted or special-cased unless the job's kind and the spec's list allow it. No code branches only for a test. When
    the spec raises an analyzer rule's severity or turns a rule on, a change to an unlisted file is allowed when it's

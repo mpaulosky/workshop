@@ -9,6 +9,9 @@ paths:
 <!-- Seeded by mpaulosky/workshop's apply.sh, and this repository's to edit. The Workshop's builder writes tests to
      these rules and its code reviewer grades by them. Add this repository's test folders to `paths`. -->
 
+The edge cases to cover and the kinds of test are in `factory/docs/testing.md`; this file wins on which test project and
+which tools to use.
+
 ## Conventions
 
 <!-- The test projects and what each covers, the test framework, assertion and mocking libraries, and any setup a test

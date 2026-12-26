@@ -16,6 +16,7 @@ The orchestrator names the issue number and the build round. Read:
 
 - `factory/jobs/<issue>/spec.md`: what to build and the tests that prove it. It's your whole brief.
 - `factory/jobs/<issue>/intake.json`: the job's kind.
+- `factory/docs/testing.md`: the edge cases to cover and the kinds of test.
 - In round 2 and later: `factory/jobs/<issue>/gate.json` (why the gate failed), `gate.md` (which check failed, and
   each failed test with its message, when the checks got that far) and `gate.log` for the full output, and any review
   findings or `mustFix` the orchestrator passes you. Deal with those first, as "Findings from the last round" says.
@@ -46,9 +47,17 @@ test-fix jobs, with a short kebab-case slug of the title. In later rounds, keep 
 1. Write the tests the spec names, and nothing else yet. Commit them on their own: `test(<scope>): <Summary>`.
 2. Run them (`dotnet test --project <test project> -c Release`) and record in `factory/jobs/<issue>/build.md` that they
    fail, with the failure lines. A new test that passes before the code exists proves nothing: fix the test.
+   A new test has to fail on its assertion, or on the exact error the criterion is about: a compile error isn't the
+   failure to record. When the tests don't compile, add only the signatures they need, each throwing
+   `NotImplementedException`, after the tests-only commit, and run the tests again: that second failure is the one
+   `build.md` records. In that second run, a `NotImplementedException` thrown by an added signature is an accepted
+   failure, though it's neither the test's assertion nor the criterion's exact error.
 3. Write the least code that makes them pass. Commit it: `feat(<scope>): <Summary>` (or `fix`, `refactor`).
    Before you finish, check each test you wrote against every lesson in `<lessons>`, and strengthen one that has the
    gap.
+   Once the tests pass, and before the final checks of step 4, tidy what you wrote in this job: repeated test setup,
+   repeated code and unclear names. Change no behavior and touch no file outside the job, and run the affected tests
+   again after it.
 4. To finish, run the whole test projects once, on the final commit, with the cheap checks before that run:
    1. Make sure every `Fails if:` change is undone and everything is committed: the line-width check reads only
       committed lines.
