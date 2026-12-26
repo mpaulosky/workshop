@@ -9,6 +9,7 @@
 
 using System.Globalization;
 using System.Runtime.Versioning;
+using System.Xml.Linq;
 
 using Workshop.Config;
 using Workshop.Gates;
@@ -6088,8 +6089,8 @@ public sealed class GateTests : IDisposable
 				.Should().Be("## The fresh run\n");
 			if (reports)
 			{
-				(await File.ReadAllTextAsync(CoveragePath, TestContext.Current.CancellationToken))
-					.Should().Be(Report(Worktree, 1, 1, 1, 1, 0), "the fresh checkout its paths named is gone");
+				XDocument.Load(CoveragePath).Descendants("class").Select(file => (string?)file.Attribute("filename"))
+					.Should().Equal([$"{Worktree}/src/UI/Program.cs"], "the fresh checkout its paths named is gone");
 			}
 
 			if (passes)
@@ -6116,16 +6117,19 @@ public sealed class GateTests : IDisposable
 	}
 
 	// The job's own tests write in the fresh checkout: a copy that followed a link would bring over a file from anywhere,
-	// so one there is a copy that fails, and one that opened a named pipe would wait for ever.
+	// so one there is a copy that fails, and one that opened a named pipe would wait for ever. A report that can't be
+	// read can't be put in place either.
 	[Theory]
 	[InlineData("a link to a file", 13)]
 	[InlineData("a link to a folder", 13)]
 	[InlineData("a named pipe", 12)]
-	public async Task GateJobAsync_FreshResultsHoldNoPlainFile_NeverOpensIt(string what, int tests)
+	[InlineData("a report that isn't XML", 13)]
+	public async Task GateJobAsync_FreshResultsHoldWhatCantBeCopied_BringsNoneOfItOver(string what, int tests)
 	{
 		// Arrange
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
 		await RecordableRunAsync(ListHead + FastProjects);
+		Diff("M\0docs/notes.md\0");
 		await WriteAsync(Path.Combine(_pushes.Path, "secret.txt"), "secret");
 		string pipe = Path.Combine(_scratch.Path, "pipe");
 		await PipeAsync(pipe);
@@ -6140,6 +6144,9 @@ public sealed class GateTests : IDisposable
 					break;
 				case "a link to a folder":
 					Directory.CreateSymbolicLink(planted, _pushes.Path);
+					break;
+				case "a report that isn't XML":
+					File.WriteAllText(Path.Combine(fresh, "TestResults", "coverage", "Cobertura.xml"), "<coverage");
 					break;
 				default:
 					File.Move(pipe, planted);
