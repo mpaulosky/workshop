@@ -23,7 +23,8 @@ public static class ProtectedPaths
 	///   Returns the paths that match any pattern, in their given order. In a pattern, <c>**/</c> matches any number of
 	///   folders, none included, as in a <c>.gitignore</c>, so <c>**/.npmrc</c> matches the root's too; any other
 	///   <c>**</c> matches anything, <c>*</c> anything but <c>/</c>, and every other character itself, case-sensitively, as
-	///   git compares paths.
+	///   git compares paths. Both wildcards match a line break too, which git allows in a file name, and a pattern matches
+	///   only the whole path.
 	/// </summary>
 	/// <param name="patterns">The protected patterns, such as <c>factory/**</c>.</param>
 	/// <param name="paths">Repository-relative paths with <c>/</c> separators.</param>
@@ -62,6 +63,10 @@ public static class ProtectedPaths
 			}
 		}
 
-		return new Regex(regex.Append('$').ToString(), RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+		// Singleline makes . match a line break; \z is the very end, where $ also matches before a final line break.
+		return new Regex(
+			regex.Append(@"\z").ToString(),
+			RegexOptions.CultureInvariant | RegexOptions.Singleline,
+			TimeSpan.FromSeconds(1));
 	}
 }
