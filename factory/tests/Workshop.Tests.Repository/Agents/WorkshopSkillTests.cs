@@ -8070,7 +8070,7 @@ public sealed class WorkshopSkillTests
 		];
 
 		// Act
-		string rule = SkillText.Between(skill, "**A dirty worktree at the Gate.**", "- For each job, keep in your");
+		string rule = SkillText.Between(skill, "**A dirty worktree at the Gate.**", "- **No person's review.**");
 		string push = SkillText.Between(skill, "2. `gate.cs <n> --push`.", "3. `FAIL`:");
 		string merge = SkillText.Between(
 			skill, "2. `gate.cs <n> --merge --push --head <head>`", "3. `job.cs merge <n> --head <head>`.");
@@ -8126,7 +8126,7 @@ public sealed class WorkshopSkillTests
 		Regex.Matches(skill, "noPersonReview").Should().ContainSingle("only the rule names the field, to rule it out");
 		skill.Should().NotContain("has `\"noPersonReview\"").And.NotContain("have `\"noPersonReview\"");
 		review.Should().Contain("A job whose Gate's line says no person reviews has no `held`");
-		Regex.Matches(approve, "the Gate's line says no person reviews").Should().HaveCount(5);
+		Regex.Matches(approve, "the Gate's line says no person reviews").Should().HaveCount(4);
 		approve.Should().Contain("the Gate's line doesn't say no person reviews, and no go-ahead holds")
 			.And.Contain("With no such line kept, that refusal goes to step 3 like every other.")
 			.And.Contain("With no such line kept, the stop stays.");
