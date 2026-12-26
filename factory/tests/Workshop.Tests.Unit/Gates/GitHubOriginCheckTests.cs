@@ -79,6 +79,21 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 		_gh.Calls.Should().OnlyContain(call => call.StartsWith($"api repos/{Repo}/", StringComparison.Ordinal));
 	}
 
+	// The checkout's own tree for that commit is another one here, so a tree read with git would show.
+	[Fact]
+	public async Task ReadAsync_LocalOriginMainIsGitHubs_GivesTheTreeGitHubNames()
+	{
+		// Arrange
+		string local = (await Git("-C", Root, "rev-parse", "origin/main^{tree}")).Trim();
+
+		// Act
+		Outcome<OriginMain> outcome = await ReadAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Tree.Should().Be("1111111111111111111111111111111111111111").And.NotBe(local);
+	}
+
 	[Fact]
 	public async Task ReadAsync_LocalOriginMainMoved_FailsWithOriginMismatchNamingBoth()
 	{

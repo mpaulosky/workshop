@@ -126,7 +126,7 @@ public sealed class GitHubOriginCheck(
 			}
 		}
 
-		return Outcome<OriginMain>.Ok(new OriginMain(commit, blobs));
+		return Outcome<OriginMain>.Ok(new OriginMain(commit, blobs, tree));
 	}
 
 	// Each entry of the tree as its type, id and path.
