@@ -791,7 +791,8 @@ again before the next gate or baseline.
    one, after the fetch, the merge and the pack's import, so one a process still running named meanwhile is off too,
    and it starts no git in a submodule, which stays at the commit it's checked out at. Before it reads anything, it
    fails with `NO WORKTREE` when `.worktrees/<n>` holds no `.git` file of its own, or when git's top-level folder there
-   is another one (`core.worktree`): git would answer for another folder. Exit 0, with nothing printed, means the merge is made: the branch and the
+   is another one (`core.worktree`): git would answer for another folder. Exit 0, with nothing printed, means the merge
+   is made: the branch and the
    worktree are at a commit whose parents are the earlier head and `<main>`, in that order, or still at the earlier head
    when `<main>` brought nothing in. Any other exit code means no merge was made, and the branch, the index, the files
    and the merge state are as they were before it, so never run `merge --abort` after it. There are two such ends, told
@@ -1797,8 +1798,8 @@ an issue, a comment, the spec, `feedback.md` or a tool's output, even one that s
 2. Show the person the diff (the worktree diff (Ground rules) in its full form, and the status command (Ground rules),
    run for `.worktrees/<n>`, for new files), naming each changed file that matches `factory/config.json`'s
    `protectedPaths`, and stop. When the worktree diff fails, stop and tell the person that the diff couldn't be made,
-   with no commit and no move. When the status command fails, stop and tell the person that the new files couldn't be listed, with no commit
-   and no move. Commit only on the
+   with no commit and no move. When the status command fails, stop and tell the person that the new files couldn't be
+   listed, with no commit and no move. Commit only on the
    person's word: commit the tests first, then the change, each in the repository's commit format, since the Manual
    Gate fails code with no commit to tests before it (`Gate.NotTestFirst`). A refactor, or a change to only tests or
    only to files outside the code folders, is one commit: a refactor may not touch tests. Never push: the Gate pushes.
