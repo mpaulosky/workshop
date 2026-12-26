@@ -23,7 +23,11 @@
 #
 # The lints run where the repository has them: Markdown and HTML when package.json lists markdownlint-cli2 and
 # html-validate, YAML when there's a .yamllint.yml, workflows when .github/workflows/ has any, and shell scripts when
-# git tracks any.
+# git tracks any. Each file goes to its linter as ./<path>, whatever its name holds, but to actionlint, whose settings by
+# path don't match that form: it gets -- and then the bare paths.
+#
+# The tree's git config can name programs, and any command run there can write it. So each git command here turns the
+# file monitor and the fetch of missing objects off, and none runs a program that config names.
 #
 # The last step fails a C# or Razor line the branch adds (origin/main...HEAD) over gate.maxLineWidth, outside the files
 # factory/workshop.json's owned lists, as the Gate's Gate.LongLine does, through this copy's factory/bin/gate.cs run
@@ -138,10 +142,15 @@ fi
 
 cd "$tree"
 
+# git in the tree, which runs no program the tree's git config names: neither core.fsmonitor's nor a promisor remote's,
+# which would fetch an object the repository lacks. Both are set for the one command, so the build and the tests keep
+# the caller's environment, and the fetch goes off by a variable, since a git too old to know it only ignores it.
+tree_git() { GIT_NO_LAZY_FETCH=1 git -c core.fsmonitor=false "$@"; }
+
 # Under a git hook, git sets GIT_DIR (and GIT_INDEX_FILE in a linked worktree). A test that runs git in a temp folder
 # would inherit them and change this repository instead. From the tree, git finds the repository without them.
 # shellcheck disable=SC2046 # one variable name per word, on purpose
-unset $(git rev-parse --local-env-vars)
+unset $(tree_git rev-parse --local-env-vars)
 
 # The solution: the one .slnx at the tree's root. None means there's no .NET code yet; several is a mistake.
 shopt -s nullglob
@@ -294,7 +303,7 @@ exec {results_fd}<"$results/."
 	# The run's start, which a pass records as its time: a change made while the checks ran isn't covered by them.
 	touch .started
 )
-started_commit="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
+started_commit="$(tree_git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 
 # The names of the folders the Stop hook skips (SKIPPED and SKIPPED_PATHS in .claude/hooks/on-stop.py), as find's tests.
 hook_skips=(\( -name .git -o -name bin -o -name obj -o -name node_modules -o -name TestResults
@@ -309,7 +318,7 @@ hook_skips=(\( -name .git -o -name bin -o -name obj -o -name node_modules -o -na
 list_ignored() {
 	find . -mindepth 1 "${hook_skips[@]}" -prune -o -newer "$results/.started" \
 		\( -type d -printf '%P/\0' -o -printf '%P\0' \) |
-		git check-ignore -z --stdin | sort -z || true
+		tree_git check-ignore -z --stdin | sort -z || true
 }
 
 # Every regular file and link in the tree, git-ignored ones too: its own modification time, its size and its path
@@ -547,19 +556,20 @@ own_folder="$(make_own_folder)"
 own_results="$own_folder/results"
 mkdir "$own_results"
 
-# Tracked and new (not ignored) files, so a check run before a commit sees new files too.
-list_files() { git ls-files --cached --others --exclude-standard -- "$@" 2>/dev/null; }
+# Tracked and new (not ignored) files, so a check run before a commit sees new files too. NUL-separated, since git quotes
+# an odd name otherwise and a name can hold a line break.
+list_files() { tree_git ls-files -z --cached --others --exclude-standard -- "$@" 2>/dev/null; }
 
 # Added C# and Razor lines over the width fail, as the Gate's Gate.LongLine does. It runs last, so a long line never
 # hides a build or test failure.
 line_width() {
-	if ! git rev-parse -q --verify 'origin/main^{commit}' >/dev/null; then
+	if ! tree_git rev-parse -q --verify 'origin/main^{commit}' >/dev/null; then
 		skip "Line width (no origin/main to compare the branch with)"
 		return 0
 	fi
 	# A shallow checkout can fetch origin/main later, as a build that runs git fetch does, and still share no commit with
 	# it, so there's nothing to diff from.
-	if ! git merge-base origin/main HEAD >/dev/null 2>&1; then
+	if ! tree_git merge-base origin/main HEAD >/dev/null 2>&1; then
 		skip "Line width (the branch shares no history with origin/main, as in a shallow checkout)"
 		return 0
 	fi
@@ -580,48 +590,49 @@ fi
 
 # Lint the repository's own files only: a glob would also reach gitignored output, such as the
 # coverage report's Markdown in TestResults/.
-mapfile -t markdown_files < <(list_files '*.md')
+mapfile -d '' markdown_files < <(list_files '*.md')
 if dev_dependency markdownlint-cli2 && ((${#markdown_files[@]} > 0)); then
 	step "Markdown"
-	pnpm exec markdownlint-cli2 "${markdown_files[@]}"
+	pnpm exec markdownlint-cli2 "${markdown_files[@]/#/./}"
 else
 	skip "Markdown (no markdownlint-cli2 in package.json, or no Markdown)"
 fi
 
-mapfile -t html_files < <(list_files '*.html')
+mapfile -d '' html_files < <(list_files '*.html')
 if dev_dependency html-validate && ((${#html_files[@]} > 0)); then
 	step "HTML"
-	pnpm exec html-validate "${html_files[@]}"
+	pnpm exec html-validate "${html_files[@]/#/./}"
 else
 	skip "HTML (no html-validate in package.json, or no HTML)"
 fi
 
-mapfile -t yaml_files < <(list_files '*.yml' '*.yaml')
+mapfile -d '' yaml_files < <(list_files '*.yml' '*.yaml')
 if [[ -f .yamllint.yml ]] && ((${#yaml_files[@]} > 0)); then
 	need yamllint
 	step "YAML"
-	yamllint -c .yamllint.yml --strict "${yaml_files[@]}"
+	yamllint -c .yamllint.yml --strict "${yaml_files[@]/#/./}"
 else
 	skip "YAML (no .yamllint.yml, or no YAML)"
 fi
 
-mapfile -t workflows < <(list_files '.github/workflows/*.yml' '.github/workflows/*.yaml')
+mapfile -d '' workflows < <(list_files '.github/workflows/*.yml' '.github/workflows/*.yaml')
 if ((${#workflows[@]} > 0)); then
 	need actionlint zizmor
 	step "Workflows"
-	actionlint "${workflows[@]}"
+	# The bare paths, since the settings by path in actionlint's own config don't match ./<path>.
+	actionlint -- "${workflows[@]}"
 	zizmor --offline --min-severity medium .github/
 else
 	skip "workflows (none in .github/workflows/)"
 fi
 
 # Shell scripts: *.sh files and the git hooks, which have no extension.
-mapfile -t shell_files < <(list_files '*.sh' '.github/hooks/*')
+mapfile -d '' shell_files < <(list_files '*.sh' '.github/hooks/*')
 if ((${#shell_files[@]} > 0)); then
 	need shellcheck shfmt
 	step "Shell"
-	shellcheck "${shell_files[@]}"
-	shfmt -d "${shell_files[@]}"
+	shellcheck "${shell_files[@]/#/./}"
+	shfmt -d "${shell_files[@]/#/./}"
 else
 	skip "shell scripts (none)"
 fi
