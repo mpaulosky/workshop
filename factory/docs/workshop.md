@@ -678,6 +678,11 @@ call without running `gh`, which would ask the repository `origin` names, and th
 `SKIPPED origin:` line and a `KEPT local` line for each local branch, asks for no pull request and deletes nothing,
 since only the repository the checkout's `origin` names could say what merged. Its `git branch -D`, `git worktree
 remove` and `git worktree prune` run in the checkout with no hook, from a hooks folder or named by the config itself.
+The prune, `clean.cs`'s and the Gate's after it removes its own worktree, is skipped while any worktree git lists,
+other than the main checkout, still has its folder on disk with no `.git` in it, wherever that folder is: git would
+drop that worktree's record too, and a later run would delete the branch kept for it. The worktrees are listed
+afresh right before the prune (`git worktree list --porcelain -z`), and a listing that fails skips it as well. A
+worktree whose folder is gone still loses its record.
 Every other command it runs there goes through `WorktreeGit` too, on every path: the `git for-each-ref` and `git
 worktree list` each run starts with, and the `merge-base`.
 A job's commands can also hide uncommitted work from `git status`, so the status the Gate and `clean.cs` ask
@@ -696,6 +701,34 @@ an ignored folder holds, and never the folder alone, once the index names a file
 is asked about again against an index that holds nothing, where an ignored folder is listed alone. A repository
 inside the worktree that no committed rule ignores is reported as `?? <path>/`. A marked `.gitignore` that is no
 plain file on disk (a named pipe, a link, a folder) counts as changed and is never hashed.
+git's status trusts the size and times the index holds for a file, which a job's commands can make equal to an
+edited file's, so the status compares contents itself: every tracked plain file git's status didn't list and no mark
+covers is hashed with every filter off (`hash-object --no-filters`, and once more as git would store it only when
+that id isn't the index's, since a committed `.gitattributes` can convert it), and one whose contents aren't the
+index's is ` M <path>`. A file a committed `.gitattributes` converts, such as a CRLF checkout, isn't reported. A
+tracked path that is on disk and is no plain file is reported the same way and never opened or hashed. Filters stay
+off, so a file whose committed contents only a filter program makes (Git LFS, for example) now always counts as
+changed, where the index's cached entry used to make it look clean. A tracked file whose name isn't UTF-8 can't be
+asked about by name and fails the status, as an untracked one does (`<worktree> has a tracked file whose path isn't
+UTF-8 (<path>), so its changes can't be read.`), so the Gate refuses a job whose branch holds one with
+`Gate.GitFailed`, where it used to judge it. A git conversion set outside a committed `.gitattributes`, in the
+worktree's or a populated submodule's own config or files, is refused before its `git status` runs (`<folder> sets a
+git conversion outside a committed .gitattributes (<setting>), so its changes can't be read.`): `info/attributes`,
+`core.attributesFile`, `core.autocrlf` or `core.eol`, the first of them in that order, in the scopes `local` and
+`worktree` whatever the value; the person's own config refuses nothing. An `info/attributes` counts when anything
+is in its place but an empty plain file, and it is never read: one its user may not open for writing is refused even
+when it's empty, since it can't be looked at. Files git lists nowhere are found by a look at the disk: a submodule's
+folder that holds no `.git` but holds a file or a link, at any depth, is refused (`<folder> is no repository of its
+own, so its changes can't be read.`), and a folder named `.git` below the worktree that holds a file, which is no
+repository's, is reported as `?? <path>/` for the topmost folder that holds no tracked file, unless a committed
+`.gitignore` ignores it. A folder git only warns it could not open (`warning: could not open directory`, from `git
+status` or the listing of ignored files, both run with `LC_ALL=C`) fails the status with that warning, even when a
+committed rule ignores the folder. Every git command of a status has a time limit of 2 minutes: one that doesn't
+answer, as git doesn't on a named pipe in the place of a `.gitignore` or of a `HEAD`, is stopped and fails the
+status (`git didn't answer in time in <folder>, so its changes can't be read.`), and nothing else of it runs. The
+index that must not exist is named in the person's cache folder, never in `$TMPDIR`, which a job's commands can
+write, and with no cache folder the status fails before any git command (`The person's cache folder is missing (no
+home folder), so <worktree>'s changes can't be read.`).
 The settings that make git compare less are set too, as one set of shared overrides on every command of the status
 that reads the index or the worktree: `core.excludesFile` (nothing), `core.fileMode` and `core.symlinks` (`true`,
 `false` on Windows), `core.trustctime` (`true`), `core.checkStat` (`default`), `core.untrackedCache` (`false`) and
@@ -713,9 +746,11 @@ for a repository is refused the same way. The Gate then fails the read, and `cle
 right before `git worktree remove`, does it list the filters and the hooks it turns off, so one written while that
 status ran is off too; a status lists its filters again the same way right before its own `git status` and right
 before `hash-object`, the commands of it that would run one, in a populated submodule's status as well. The
-removal then carries the shared overrides and `status.showUntrackedFiles=normal` for git's own check. Between that
-second status and the removal one gap remains: a file hidden in that moment by `info/exclude`, by an uncommitted
-`.gitignore` or by an index mark, which git's own check doesn't see. A filter or a hook written after the last
+removal then carries the shared overrides and `status.showUntrackedFiles=normal` for git's own check. The moment
+between the last status and `git worktree remove` is accepted: work hidden in it is deleted with the worktree, and
+`clean.cs` doesn't change how it removes one. That is a file hidden in that moment by `info/exclude`, by an
+uncommitted `.gitignore`, by an index mark or by an edit the index's cached entry covers, which git's own check
+doesn't see. A filter or a hook written after the last
 listing and before the command it guards (right before `git status`, `hash-object` or `git worktree remove`) isn't
 turned off either: no listing can close that moment.
 The baseline counts in a folder made in the same cache folder (`gate.cs` passes it; without one the count is refused
