@@ -76,6 +76,11 @@ namespace Workshop.Gates;
 ///   <see langword="false" />, a passing push isn't held and rests on no go-ahead, and the report says that no person
 ///   reviews (<see cref="GateReport.NoPersonReview" />). A protected file intake didn't name fails the job either way.
 /// </param>
+/// <param name="testedTreeFolder">
+///   Where a passed <c>--merge</c> run records the files it tested and their test count (<see cref="TestedTree" />), for
+///   a baseline of the same files: the person's cache folder (<see cref="GateFolder.Cache" />), or a test's own. Left
+///   out or blank, nothing is recorded or reused.
+/// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
 	IBranchChanges branches,
@@ -93,7 +98,8 @@ public sealed partial class Gate(
 	string? scratchFolder = null,
 	IReadOnlyList<string>? trustedBuildFiles = null,
 	GitBranchPush? branchPush = null,
-	bool personReviewsProtected = true)
+	bool personReviewsProtected = true,
+	string? testedTreeFolder = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
@@ -201,6 +207,11 @@ public sealed partial class Gate(
 				result.ChecksFrom, result.Tightening ?? [], noPersonReview),
 			result.Log,
 			folder.ReadChecksSummary());
+		if (merge && result.Passed)
+		{
+			await RecordTestedTreeAsync(folder.Worktree, result, cancellationToken).ConfigureAwait(false);
+		}
+
 		GateRun run = new(
 			issue, result.Head, result.Failures, result.Tests, Pushed: false, ErrorCode: null, Message: null, held,
 			result.ChecksFrom);
@@ -229,6 +240,40 @@ public sealed partial class Gate(
 		}
 
 		return await PushIfAskedAsync(pushing, run, push, cancellationToken).ConfigureAwait(false);
+	}
+
+	// Records the files a passed merge gate tested and their count, for a baseline of the same files, whatever the push
+	// does. A baseline runs no slow tier, so a tree with a slow test project has no count to give it; and reused checks
+	// have their count from gate.log, which a job's commands can write. What can't be told records nothing.
+	private async Task RecordTestedTreeAsync(string worktree, GateResult result, CancellationToken cancellationToken)
+	{
+		if (string.IsNullOrWhiteSpace(testedTreeFolder) || result.ChecksFrom is not null)
+		{
+			return;
+		}
+
+		CommandResult list = await checks.RunAsync(["--list", "--in", worktree], cancellationToken).ConfigureAwait(false);
+		if (list.ExitCode != 0 || !ListsNoSlowProject(list.Output))
+		{
+			return;
+		}
+
+		// The judged commit by its id: the worktree's HEAD can have moved while the checks ran.
+		CommandResult read = await WorktreeGit
+			.ReadAsync(git, worktree, ["rev-parse", "--verify", $"{result.Head}^{{tree}}"], cancellationToken)
+			.ConfigureAwait(false);
+		string tree = read.Output.Trim();
+		if (read.ExitCode == 0 && Job.IsCommit(tree))
+		{
+			TestedTree.Write(testedTreeFolder, new TestedTree(tree, result.Tests));
+		}
+	}
+
+	// Whether this is a whole answer of checks.sh --list, which starts with the solution, and no line's tier is slow.
+	private static bool ListsNoSlowProject(string list)
+	{
+		string[] keys = [.. list.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split('\t')[0])];
+		return keys is ["solution", ..] && !keys.Contains("slow", StringComparer.Ordinal);
 	}
 
 	// Why the worktree is no longer at the commit the run was given, or null while it is. A head git can't name is no
@@ -416,11 +461,13 @@ public sealed partial class Gate(
 	///   Counts the tests <c>checks.sh</c> runs on <c>origin/main</c> and records the count for the test-count rule of
 	///   later jobs. It counts in a worktree of <c>origin/main</c> in a new folder in the scratch folder, outside the
 	///   repository, with that worktree's own <c>checks.sh</c>, so nothing in the main checkout, its branch, its
-	///   untracked or ignored files, nor another count running, changes it. A refused count keeps the earlier one.
+	///   untracked or ignored files, nor another count running, changes it. A refused count keeps the earlier one. When
+	///   a passed <c>--merge</c> run recorded the tree GitHub names for <c>main</c> (<see cref="TestedTree" />), that
+	///   run's count is recorded instead and nothing runs.
 	/// </summary>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
-	///   The count, or <c>Gate.OriginMismatch</c> or <c>Gate.OriginUnverified</c> as for a job, <c>Gate.ChecksFailed</c>,
+	///   The count, and whether it was reused, or <c>Gate.OriginMismatch</c> or <c>Gate.OriginUnverified</c> as for a job, <c>Gate.ChecksFailed</c>,
 	///   <c>Gate.GitFailed</c> when the folder can't be made, as for a <c>Gate</c> built without a scratch folder, or
 	///   the worktree can't be added, as in a checkout whose own config holds a conditional include or whose own
 	///   <c>config.worktree</c> holds any include (a plain one in <c>.git/config</c> stops nothing), or
@@ -633,6 +680,13 @@ public sealed partial class Gate(
 		}
 
 		string head = main.Commit;
+		// The same tree is the same files, so the count a merge gate just recorded for them is main's too.
+		if (TestedTree.Read(testedTreeFolder) is TestedTree tested
+			&& string.Equals(tested.Tree, main.Tree, StringComparison.OrdinalIgnoreCase))
+		{
+			return Outcome<TestBaseline>.Ok(new TestBaseline(head, tested.Tests, Reused: true));
+		}
+
 		// A folder of its own outside the repository, which only this user can open: no file in the main checkout,
 		// ignored ones included, sits above it for the build to pick up, and two counts never share one. The stubs
 		// beside the worktree end the build's search upward there. It's made in the scratch folder and nowhere else:

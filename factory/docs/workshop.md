@@ -441,6 +441,10 @@ visual snapshots.
 - `--locked-mode` needs `RestorePackagesWithLockFile` in `Directory.Build.props`.
 - The E2E tests' browser runs in Playwright's Docker image, so no machine installs browsers.
 - The gate fails when the number of tests that ran drops below `main`'s.
+- When a passed `--merge` run recorded the tree GitHub names for `main`, `gate.cs --baseline` saves that run's count for
+  `main`'s commit without running the checks and prints `REUSED`; in every other case it counts. The record is in the
+  person's cache folder, which sandboxed commands can't write, and a run with a slow test project, or one that reused
+  earlier checks, leaves none.
 - A test project whose tests fail reruns only those tests, once, without coverage. A test that passes then is flaky:
   `checks.sh` names it, lists it in `TestResults/flaky.tsv` and the summary, and doesn't fail over it, so a flaky test
   doesn't cost a job a Round. The gate lists it in `gate.json` as `flakyTests`, for a person to fix. A test that fails
@@ -1121,6 +1125,9 @@ one definition:
   keeping its own setup steps (SDK, pnpm, Playwright browsers, secrets) and coverage upload.
 - The gate keeps running `checks.sh` locally before reviewers start: minutes on this machine instead of a round trip
   through GitHub Actions on every build round.
+- The merge step's wait looks once a minute and ends when GitHub's `main` is no longer the commit the branch was
+  brought up to, when the checks finish or after 30 minutes; it never fetches. After a move of `main` the job goes back
+  to bring its branch up again, since its checks can no longer lead to a merge.
 - Before merging, `job.cs merge` also requires the PR's CI checks to be green, so a merge never rests on the local run
   alone.
 - CI stays one job rather than one job per test project, which would restore and build again in each job. The run's

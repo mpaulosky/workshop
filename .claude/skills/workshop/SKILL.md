@@ -1298,19 +1298,37 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
       After those looks, once they let the job go on and right before `job.cs merge <n> --head <head>`, make step
       7.4's review diff check: it comes between the looks and the merge, never before a wait.
    3. `job.cs merge <n> --head <head>`. `<head>` is again the head step 7.4.1 left. While it refuses with
-      `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait
-      in the background for the pull request's checks, and run it again once the wait exits, for up to 30 minutes
-      from the first try:
+      `Merge.HeadNotCurrent`, `Merge.ChecksPending` or `Merge.NoChecks`, wait in the background for the pull request's
+      checks, for up to 30 minutes from the first try:
 
       ```bash
-      sleep 60; timeout 1800 gh pr checks <pr> --watch --interval 60
+      (
+        # The full commit id of main that step 7.4.1 kept.
+        main=<main>; end="TIMED OUT"
+        for look in $(seq 30); do
+          sleep 60
+          # A failed call, or an answer that isn't a full id or a list of checks, is tried again at the next look.
+          now=$(timeout 30 gh api 'repos/{owner}/{repo}/git/ref/heads/main' --jq .object.sha 2>/dev/null) || continue
+          [[ "$now" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || continue
+          if [ "$now" != "$main" ]; then end="MAIN MOVED"; break; fi
+          # How many checks there are, and how many of them haven't finished.
+          checks=$(timeout 30 gh pr checks <pr> --json bucket --jq '"\(length) \([.[]
+            | select(.bucket | IN("pass", "fail", "skipping", "cancel") | not)] | length)"' 2>/dev/null) || continue
+          if [[ "$checks" =~ ^[1-9][0-9]*\ 0$ ]]; then end="CHECKS FINISHED"; break; fi
+        done
+        echo "$end"
+      )
       ```
 
+      `MAIN MOVED`: these checks can no longer lead to a merge, so go back to step 7.4.1 at once and bring the branch
+      up again, without running `job.cs merge` first.
+      `CHECKS FINISHED` or `TIMED OUT`: run `job.cs merge` again, after the looks and the review diff check below.
       `Merge.ChecksFailed` sends the job to the builder with the failed checks' logs. On a job whose go-ahead
       ended, that move takes `--end-go-ahead`, as step 7.2 says. `main` takes only up-to-date
       branches, so when another merge moved it meanwhile, GitHub refuses the merge as out of date (`GitHub.Failed`
-      naming the base branch): go back to step 7.4.1 and bring the branch up again, at most 3 times for the job. A
-      fourth such refusal: `job.cs move <n> escalated --note "main keeps moving"` and stop.
+      naming the base branch): go back to step 7.4.1 and bring the branch up again.
+      Each `MAIN MOVED` and each merge GitHub refuses as out of date counts: together they send the job back to step
+      7.4.1 at most 3 times. The fourth of either: `job.cs move <n> escalated --note "main keeps moving"` and stop.
       `Merge.HeadMoved` says the pull request or `gate.json` isn't at `<head>`, so take the looks below before any
       rerun: wait and run the merge again only while the pull request shows the head from before the push, which
       differs from `<head>`, within this step's 30 minutes. Any other head there, a `gate.json` at another head, and

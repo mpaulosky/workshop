@@ -534,6 +534,15 @@
   the checks and after them. One planted and removed between those looks isn't caught: give `main`'s own a
   `<clear />` in its sources and its own `globalPackagesFolder`.
   A failed count writes the checks' output to `factory/jobs/main-tests.log`.
+  When a passed `--merge` run recorded the tree GitHub names for `main`, `gate.cs --baseline` saves that run's count
+  for `main`'s commit without running the checks and prints `REUSED`; in every other case it counts. The origin check
+  above still comes first, and refuses as before. The record is one line, `<tree> <count>`, in
+  `workshop-tested-tree` in the person's cache folder (`TestedTree`), which `gate.cs` passes as `testedTreeFolder`:
+  sandboxed commands can't write there, so no count under the repository is ever reused, and a `Gate` without that
+  folder records and reuses nothing. Each passed `--merge` run replaces it, whether or not it pushes, with the tree of
+  the commit it judged, but for two: a run whose `checks.sh --list --in <worktree>` lists a slow test project, since a
+  baseline runs only the fast tier, and one that reused an earlier run's checks, whose count comes from `gate.log`. A
+  record that can't be made changes nothing about the run, and one that can't be read counts as none.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same

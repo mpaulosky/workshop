@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using System.Text.Json.Serialization;
+
 namespace Workshop.Gates;
 
 /// <summary>
@@ -15,4 +17,8 @@ namespace Workshop.Gates;
 /// </summary>
 /// <param name="Head">The <c>main</c> commit that was counted.</param>
 /// <param name="Tests">The tests that ran there.</param>
-public sealed record TestBaseline(string Head, int Tests);
+/// <param name="Reused">
+///   Whether the count is one a merge gate recorded for the same files (<see cref="TestedTree" />) rather than a run on
+///   <c>main</c>. It's only for the answer: the file never holds it.
+/// </param>
+public sealed record TestBaseline(string Head, int Tests, [property: JsonIgnore] bool Reused = false);

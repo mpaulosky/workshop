@@ -18,4 +18,9 @@ namespace Workshop.Gates;
 ///   The blob ids at the root of its tree, <c>.config/dotnet-tools.json</c>'s and <c>factory/checks.sh</c>'s, by path
 ///   as GitHub lists them.
 /// </param>
-public sealed record OriginMain(string Commit, IReadOnlyDictionary<string, string> RootBlobs);
+/// <param name="Tree">
+///   The id GitHub names for that commit's tree, which is the same for two commits with the same files; none when it
+///   isn't known.
+/// </param>
+public sealed record OriginMain(
+	string Commit, IReadOnlyDictionary<string, string> RootBlobs, string? Tree = null);
