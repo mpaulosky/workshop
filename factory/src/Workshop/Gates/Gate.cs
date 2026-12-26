@@ -296,7 +296,7 @@ public sealed partial class Gate(
 
 	// Whether the main checkout's factory/config.json is a plain file with this blob's bytes, as they are or with LF
 	// endings, and those same bytes say personReviewsProtected is false. With no blob from GitHub, a missing file, a
-	// link, or bytes that are no config, a person reviews. It's judged before it's opened, as checks.sh is.
+	// link, or bytes that are no config, a person reviews. A byte order mark at their start is skipped for reading.
 	private async Task<bool> ConfigLiftsPersonReviewAsync(string? blob, CancellationToken cancellationToken)
 	{
 		if (blob is null)
@@ -306,19 +306,101 @@ public sealed partial class Gate(
 
 		try
 		{
+			return await ReadCheckoutsConfigAsync(blob, cancellationToken).ConfigureAwait(false) is byte[] bytes
+				&& JsonSerializer.Deserialize(WithoutMark(bytes), WorkshopJson.Default.WorkshopConfig)
+					is { PersonReviewsProtected: false };
+		}
+		catch (JsonException)
+		{
+			return false;
+		}
+	}
+
+	// The bytes of the main checkout's factory/config.json when it's a plain file that is this blob, as it is or with
+	// LF endings, and null otherwise. It's judged before it's opened: a named pipe, which says its length is 0, would
+	// hold the read for ever. A byte order mark is part of what is hashed.
+	private async Task<byte[]?> ReadCheckoutsConfigAsync(string blob, CancellationToken cancellationToken)
+	{
+		try
+		{
 			FileInfo config = new(Path.Combine(folders.RepositoryRoot, ConfigFile));
 			if (config is not { Exists: true, LinkTarget: null, Length: > 0 })
 			{
-				return false;
+				return null;
 			}
 
 			byte[] bytes = await File.ReadAllBytesAsync(config.FullName, cancellationToken).ConfigureAwait(false);
-			return Matches(bytes, blob)
-				&& JsonSerializer.Deserialize(bytes, WorkshopJson.Default.WorkshopConfig) is { PersonReviewsProtected: false };
+			return Matches(bytes, blob) ? bytes : null;
 		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 		{
-			return false;
+			return null;
+		}
+	}
+
+	// The protected and human paths of the config GitHub's main holds, or null when they can't be read. They come
+	// from the main checkout's file when that is the blob, and otherwise from the object with that id in the main
+	// checkout, which is never fetched and counts only once its bytes hash to the id: sandboxed commands can write
+	// the checkout's .git as they can the file.
+	private async Task<PathLists?> ReadGitHubsListsAsync(string blob, CancellationToken cancellationToken)
+	{
+		if (await ReadCheckoutsConfigAsync(blob, cancellationToken).ConfigureAwait(false) is byte[] own
+			&& PathLists.Read(WithoutMark(own)) is PathLists lists)
+		{
+			return lists;
+		}
+
+		CommandResult read = await WorktreeGit
+			.ReadAsync(git, folders.RepositoryRoot, ["cat-file", "blob", blob], cancellationToken).ConfigureAwait(false);
+		if (read.ExitCode != 0)
+		{
+			return null;
+		}
+
+		// The runner hands the blob over as text, without a byte order mark it started with, so the text is the blob
+		// with the mark put back too. Bytes that aren't UTF-8 don't come back as they were, and hash to another id.
+		byte[] text = Encoding.UTF8.GetBytes(read.Output);
+		bool isTheBlob = string.Equals(BlobId(text, blob.Length), blob, StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(BlobId([.. s_mark, .. text], blob.Length), blob, StringComparison.OrdinalIgnoreCase);
+		return isTheBlob ? PathLists.Read(WithoutMark(text)) : null;
+	}
+
+	// The bytes after a leading UTF-8 byte order mark, which a JSON reader refuses: for reading them, never for
+	// hashing them.
+	private static ReadOnlySpan<byte> WithoutMark(byte[] bytes)
+	{
+		return bytes.AsSpan().StartsWith(s_mark) ? bytes.AsSpan(s_mark.Length) : bytes;
+	}
+
+	// A config's protectedPaths and humanPaths.
+	private sealed record PathLists(IReadOnlyList<string> Protected, IReadOnlyList<string> Human)
+	{
+		// The two lists of a config that is a JSON object with both, each a list of text, or null for any other bytes.
+		public static PathLists? Read(ReadOnlySpan<byte> config)
+		{
+			try
+			{
+				Utf8JsonReader reader = new(config);
+				using JsonDocument document = JsonDocument.ParseValue(ref reader);
+				// Anything after the object makes the bytes no config.
+				return !reader.Read() && document.RootElement.ValueKind == JsonValueKind.Object
+					&& ListOf(document.RootElement, "protectedPaths") is string[] protectedPaths
+					&& ListOf(document.RootElement, "humanPaths") is string[] humanPaths
+						? new PathLists(protectedPaths, humanPaths)
+						: null;
+			}
+			catch (JsonException)
+			{
+				return null;
+			}
+		}
+
+		private static string[]? ListOf(JsonElement config, string name)
+		{
+			return config.TryGetProperty(name, out JsonElement list) && list.ValueKind == JsonValueKind.Array
+				&& list.EnumerateArray().All(entry => entry.ValueKind == JsonValueKind.String)
+					? [.. list.EnumerateArray().Select(entry => entry.GetString()!)]
+					: null;
 		}
 	}
 
@@ -592,6 +674,26 @@ public sealed partial class Gate(
 			return Outcome<JudgedRun>.Fail(github.ErrorCode!, github.Message!);
 		}
 
+		// Sandboxed commands can write the config gate.cs read the lists from, so the ones GitHub's main holds are added
+		// to them: the checkout's file can name another path, and never take one away.
+		string? configOnGitHub = main.RootBlobs.GetValueOrDefault(ConfigFile);
+		IReadOnlyList<string> protectedByEither = protectedPaths;
+		IReadOnlyList<string> humanByEither = humanPaths;
+		if (configOnGitHub is not null)
+		{
+			if (await ReadGitHubsListsAsync(configOnGitHub, cancellationToken).ConfigureAwait(false) is not PathLists lists)
+			{
+				return Outcome<JudgedRun>.Fail(
+					"Gate.OriginUnverified",
+					$"The main checkout's {ConfigFile} isn't the one GitHub's main holds, and GitHub's couldn't be read "
+					+ "there, so the protected and human paths can't be trusted. Pull the main checkout, then run the gate "
+					+ "again.");
+			}
+
+			protectedByEither = [.. protectedPaths.Union(lists.Protected, StringComparer.Ordinal)];
+			humanByEither = [.. humanPaths.Union(lists.Human, StringComparer.Ordinal)];
+		}
+
 		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, main.Commit, cancellationToken)
 			.ConfigureAwait(false);
 		if (read.Value is not BranchChanges branch)
@@ -621,7 +723,7 @@ public sealed partial class Gate(
 
 		List<GateFailure> failures = [];
 		IReadOnlyList<ChangedFile> changed = branch.Changed;
-		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedPaths, changed.Select(file => file.Path));
+		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedByEither, changed.Select(file => file.Path));
 		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead. A
 		// Workshop job may change the ones intake listed, exactly, and never a file the Workshop owns.
 		IReadOnlyList<string> protectedChanged = job.Manual
@@ -709,7 +811,7 @@ public sealed partial class Gate(
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
 		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve
 		// where a person reviews such changes.
-		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanPaths, changed.Select(file => file.Path));
+		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanByEither, changed.Select(file => file.Path));
 		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], changed.Select(file => file.Path));
 		// Advisory, for whoever reads the protected changes: no verdict changes a failure, the hold or the push.
 		IReadOnlyList<TighteningVerdict> tightening = await JudgeTighteningAsync(
@@ -720,7 +822,7 @@ public sealed partial class Gate(
 			freshRun is not null && mainsChecks is not null && tree is not null
 				? new RecordableRun(mainsChecks, tree)
 				: null,
-			main.RootBlobs.GetValueOrDefault(ConfigFile)));
+			configOnGitHub));
 	}
 
 	// Each protected file the branch changed, from where the branch left main to its head: the base the changed-file
@@ -1062,6 +1164,9 @@ public sealed partial class Gate(
 
 	// The config the main checkout's gate.cs reads, which says whether a person reviews protected changes.
 	private const string ConfigFile = "factory/config.json";
+
+	// The UTF-8 byte order mark.
+	private static readonly byte[] s_mark = [0xEF, 0xBB, 0xBF];
 
 	private static Outcome<T> NuGetConfigsAbove<T>(List<string> found)
 		where T : class
