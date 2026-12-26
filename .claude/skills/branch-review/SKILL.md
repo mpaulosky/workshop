@@ -109,4 +109,7 @@ answered.
      copies picked and ran its reviewers, where a job's Review would use `main`'s.
 3. Don't fix anything. A `critical` or `warning` finding is what a job's Review would send back to Build, or to the
    approver first, before any person or the spec-writer, when any has `"specForbidsFix": true` or `"needsSpec": true`:
-   say so, and let the person decide.
+   say so, and let the person decide. Review makes two exceptions. When every such finding has `"specForbidsFix": true`
+   and is a missing test, the job goes to the spec-writer for those tests, unless it's a manual job, its go-ahead holds
+   or it has no send-back for tests left. A manual job with no go-ahead that holds, a `"needsSpec": true` finding and
+   none with `"specForbidsFix": true` doesn't go to the approver: its person changes its spec.

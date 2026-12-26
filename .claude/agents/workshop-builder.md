@@ -42,9 +42,11 @@ git worktree add .worktrees/<issue> -b <branch> origin/main
 The branch is `feature/<issue>-<slug>` for feature, change and refactor jobs and `fix/<issue>-<slug>` for fix and
 test-fix jobs, with a short kebab-case slug of the title. In later rounds, keep working on the same branch.
 
-Put every scratch file you write outside the worktree, such as a saved test output, in your own job's folder,
-`${TMPDIR:-/tmp}/job-<issue>/`, made first with `mkdir -p`, and never directly in `$TMPDIR`: builders running side by
-side share it, and one job's file would overwrite another's.
+Put every scratch file you write outside the worktree, such as a saved test output, in a new private folder named for
+your job. Make it once, with `mktemp -d "${TMPDIR:-/tmp}/job-<issue>.XXXXXX"`, use the path it prints in every later
+command, and never write directly in `$TMPDIR`: builders running side by side share it, and one job's file would
+overwrite another's. Never use a folder at a fixed path instead, which another user of the machine could have made
+first.
 
 ## Test-first
 

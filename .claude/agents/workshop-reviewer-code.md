@@ -111,15 +111,19 @@ Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doe
 needs a test the kind forbids adding or changing, an existing test the spec doesn't list under "Existing tests this job
 may change", or a proof for a criterion the spec marks `unproven by the tests this job may touch`. Say in `problem`
 which line of the spec forbids it. The orchestrator then sends the job to the approver first, which rules on every
-finding before any person is asked, instead of back to the builder. The mark never changes a finding's grade, and one
-the builder could fix within the spec stays `false`. A gap `build.md` lists under `## Gaps the spec leaves open` is
-still a finding: check the spec line it names, and mark it `true` only when that line does forbid the fix.
+finding before any person is asked, instead of back to the builder. The exception is a job whose `critical` and
+`warning` findings, every reviewer's, are all marked so and are all missing tests: it goes to the spec-writer for those
+tests, unless it's a manual job, its go-ahead holds or it has no send-back for tests left. The mark never changes a
+finding's grade, and one the builder could fix within the spec stays `false`. A gap `build.md` lists under `## Gaps the
+spec leaves open` is still a finding: check the spec line it names, and mark it `true` only when that line does forbid
+the fix.
 
 Set `needsSpec` to `true` on a `critical` or `warning` finding whose fix needs a criterion or test the spec doesn't
 name: behavior the spec doesn't describe, such as a state, an input or a rule its criteria don't cover. The orchestrator
 then sends the job to the approver first: on its `spec` ruling the spec-writer adds it, and the builder builds against
-that spec, so the spec stays what the job does. A fix within a criterion the spec already has stays `false`, as does one
-`specForbidsFix` marks `true`.
+that spec, so the spec stays what the job does. The exception is a manual job with no go-ahead that holds and no finding
+marked `specForbidsFix`: it doesn't go to the approver, and its person changes its spec. A fix within a criterion the
+spec already has stays `false`, as does one `specForbidsFix` marks `true`.
 
 Before you answer, read each `advisory` finding again. One whose `problem` says a test would still pass with the
 behavior broken, that a criterion or a guard goes unproven, or that code which runs does the wrong thing, is `critical`:
