@@ -1509,6 +1509,9 @@ public sealed class GateTests : IDisposable
 		listed.Should().NotContain(worktree, "the Gate's own worktree is removed whatever the guard says");
 		Directory.Exists(worktree).Should().BeFalse();
 		git.Of("remove").Should().ContainSingle();
+		int removed = git.Calls.FindIndex(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal));
+		git.Calls.FindLastIndex(call => call.Line.Contains("|worktree|list|", StringComparison.Ordinal)).Should()
+			.BeGreaterThan(removed, "the guard asks once the Gate's own worktree is gone");
 		if (kept)
 		{
 			listed.Should().Contain(record, "its record is what says its branch is checked out");
