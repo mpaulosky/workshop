@@ -96,7 +96,7 @@ public static class DashboardPage
 		.ask button { font: inherit; font-size: 0.75rem; color: var(--text); background: var(--card);
 		  border: 1px solid var(--muted); border-radius: 6px; padding: 0.15rem 0.6rem; cursor: pointer; }
 		.ask button:hover { border-color: var(--active); }
-		.ask button:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+		.ask h3 a:focus-visible, .ask button:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
 		.ask button:active { background: var(--line); }
 		.ask [data-ask="suggested"] { font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
 		  text-transform: uppercase; color: var(--good); }

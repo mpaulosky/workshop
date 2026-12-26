@@ -238,6 +238,13 @@ public sealed class DashboardCli(
 		response.Headers["Cache-Control"] = "no-store";
 		response.Headers[RepositoryHeader] = Uri.EscapeDataString(repository);
 
+		// HttpListener closes the connection after a request with a body, read or not, without saying so: a client that
+		// isn't told may send its next request into the closing connection and get no answer.
+		if (context.Request.HasEntityBody)
+		{
+			response.KeepAlive = false;
+		}
+
 		// The board only shows: whatever the address, nothing but a read is answered, so no request can change a job.
 		string method = context.Request.HttpMethod;
 		bool head = method == "HEAD";

@@ -31,6 +31,16 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 {
 	private const string Unparseable = "Question.Unparseable";
 
+	private const int MaxQuestion = 2000;
+
+	private const int MaxWhy = 1000;
+
+	private const int MaxSay = 1000;
+
+	private const int MaxLabel = 200;
+
+	private const int MaxOptions = 10;
+
 	private static readonly JsonDocumentOptions s_noDuplicates = new() { AllowDuplicateProperties = false };
 
 	/// <summary>
@@ -60,13 +70,14 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 	///   missing, <c>null</c> or blank counts as missing. Any other field is dropped. <c>job.cs ask</c> and the read of
 	///   <c>question.json</c> both go through here, so the file is held to the rules it was saved by. A text that holds
 	///   a line break or a hidden character is refused, never stripped, even when it's otherwise blank: the board's
-	///   Copy button would copy words the person never saw.
+	///   Copy button would copy words the person never saw. One over its limit is refused too, never cut: 2000 characters
+	///   for <c>question</c>, 1000 for <c>why</c> and each <c>say</c>, 200 for each <c>label</c>, and 10 options.
 	/// </summary>
 	/// <param name="json">The whole text, which must be the one JSON object.</param>
 	/// <returns>
-	///   The question, or <c>Question.Unparseable</c>, <c>Question.HiddenText</c>, <c>Question.NoText</c>,
-	///   <c>Question.NoOptions</c>, <c>Question.NoSay</c> or <c>Question.SuggestedOutOfRange</c>. A refusal never quotes
-	///   the text it read.
+	///   The question, or <c>Question.Unparseable</c>, <c>Question.HiddenText</c>, <c>Question.TooLong</c>,
+	///   <c>Question.NoText</c>, <c>Question.NoOptions</c>, <c>Question.TooManyOptions</c>, <c>Question.NoSay</c> or
+	///   <c>Question.SuggestedOutOfRange</c>. A refusal never quotes the text it read.
 	/// </returns>
 	public static Outcome<JobQuestion> Read(string json)
 	{
@@ -91,6 +102,11 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 				return Hidden();
 			}
 
+			if (question?.Length > MaxQuestion || why?.Length > MaxWhy)
+			{
+				return TooLong();
+			}
+
 			if (string.IsNullOrWhiteSpace(question))
 			{
 				return Outcome<JobQuestion>.Fail("Question.NoText", "The question has no text.");
@@ -99,6 +115,13 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 			if (listed is not JsonElement array || array.GetArrayLength() == 0)
 			{
 				return Outcome<JobQuestion>.Fail("Question.NoOptions", "The question has no options.");
+			}
+
+			if (array.GetArrayLength() > MaxOptions)
+			{
+				return Outcome<JobQuestion>.Fail(
+					"Question.TooManyOptions",
+					string.Create(CultureInfo.InvariantCulture, $"The question has more than {MaxOptions} options."));
 			}
 
 			List<QuestionOption> options = [];
@@ -114,6 +137,11 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 				if (HiddenText.IsIn(label) || HiddenText.IsIn(say))
 				{
 					return Hidden();
+				}
+
+				if (label?.Length > MaxLabel || say?.Length > MaxSay)
+				{
+					return TooLong();
 				}
 
 				if (string.IsNullOrWhiteSpace(say))
@@ -156,6 +184,17 @@ public sealed record JobQuestion(string Question, IReadOnlyList<QuestionOption> 
 	{
 		return Outcome<JobQuestion>.Fail(
 			"Question.HiddenText", "The question holds a line break or a hidden character.");
+	}
+
+	// One fixed line, whichever text it is, so it never repeats any of it.
+	private static Outcome<JobQuestion> TooLong()
+	{
+		return Outcome<JobQuestion>.Fail(
+			"Question.TooLong",
+			string.Create(
+				CultureInfo.InvariantCulture,
+				$"The question holds a text that's too long: question takes at most {MaxQuestion} characters, "
+				+ $"why and say {MaxSay} each, and label {MaxLabel}."));
 	}
 
 	private static string? NullIfBlank(string? text)

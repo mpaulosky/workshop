@@ -181,22 +181,24 @@ public sealed class JobFolder
 		Directory.CreateDirectory(Path);
 		string path = System.IO.Path.Combine(Path, answer.FileName);
 
-		// Written aside first, so a failed write leaves the earlier answer where it was.
-		string temporary = $"{path}.tmp";
-		File.WriteAllText(temporary, answer.Json);
-		if (path == IntakePath && File.Exists(IntakePath))
-		{
-			int k = 1;
-			while (File.Exists(System.IO.Path.Combine(Path, $"intake-{k}.json")))
-			{
-				k++;
-			}
+		// The earlier intake moves only once the new one is written, so a failed write leaves it where it was.
+		JobJson.WriteText(path, answer.Json, path == IntakePath ? KeepIntake : null);
+	}
 
-			File.Move(IntakePath, System.IO.Path.Combine(Path, $"intake-{k}.json"));
+	private void KeepIntake()
+	{
+		if (!File.Exists(IntakePath))
+		{
+			return;
 		}
 
-		// Replaces the file whole, so a reader never sees half of it.
-		File.Move(temporary, path, overwrite: true);
+		int k = 1;
+		while (File.Exists(System.IO.Path.Combine(Path, $"intake-{k}.json")))
+		{
+			k++;
+		}
+
+		File.Move(IntakePath, System.IO.Path.Combine(Path, $"intake-{k}.json"));
 	}
 
 	/// <summary>
@@ -234,15 +236,28 @@ public sealed class JobFolder
 	/// <summary>
 	///   Saves the question <see cref="JobQuestion.Read" /> checked as <c>question.json</c>, replacing the file whole:
 	///   the typed record, never the text it was read from. The question the file already holds is left untouched, so one
-	///   asked again in the same words keeps the time it was first asked.
+	///   asked again in the same words keeps the time it was first asked. A file that opens but isn't a valid question is
+	///   replaced; one that can't be opened, or a folder in its place, is left as it is.
 	/// </summary>
 	/// <param name="question">The checked question.</param>
-	public void WriteQuestion(JobQuestion question)
+	/// <returns>Whether it's saved, or <c>JobFile.Unwritable</c>, with nothing written.</returns>
+	public Outcome<bool> WriteQuestion(JobQuestion question)
 	{
 		ArgumentNullException.ThrowIfNull(question);
-		if (!question.Equals(ReadQuestion().Value))
+		try
 		{
-			JobJson.Write(QuestionPath, question, WorkshopJson.Default.JobQuestion);
+			// Opened first, whatever it holds: a move over a file that can't be opened would still replace it.
+			string? held = System.IO.Path.Exists(QuestionPath) ? File.ReadAllText(QuestionPath) : null;
+			if (held is null || !question.Equals(JobQuestion.Read(held).Value))
+			{
+				JobJson.Write(QuestionPath, question, WorkshopJson.Default.JobQuestion);
+			}
+
+			return Outcome<bool>.Ok(true);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return Outcome<bool>.Fail(JobJson.Unwritable, $"{QuestionPath} can't be written: {exception.Message}");
 		}
 	}
 
@@ -251,17 +266,27 @@ public sealed class JobFolder
 	///   did: agents can write the job's folder, so the file may not be what was saved.
 	/// </summary>
 	/// <returns>
-	///   The question, or <c>JobFile.Missing</c>, or <c>JobFile.Unreadable</c> when it isn't a valid question.
+	///   The question, or <c>JobFile.Missing</c>, or <c>JobFile.Unreadable</c> when it isn't a valid question, can't be
+	///   opened or is a folder.
 	/// </returns>
 	public Outcome<JobQuestion> ReadQuestion()
 	{
-		if (!File.Exists(QuestionPath))
+		if (!System.IO.Path.Exists(QuestionPath))
 		{
 			return Outcome<JobQuestion>.Fail(JobJson.Missing, $"There's no {QuestionPath}.");
 		}
 
-		Outcome<JobQuestion> read = JobQuestion.Read(File.ReadAllText(QuestionPath));
-		return read.Value is null ? JobJson.Fail<JobQuestion>(QuestionPath, $"{read.ErrorCode}: {read.Message}") : read;
+		try
+		{
+			Outcome<JobQuestion> read = JobQuestion.Read(File.ReadAllText(QuestionPath));
+			return read.Value is null
+				? JobJson.Fail<JobQuestion>(QuestionPath, $"{read.ErrorCode}: {read.Message}")
+				: read;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return JobJson.Fail<JobQuestion>(QuestionPath, exception.Message);
+		}
 	}
 
 	/// <summary>
@@ -275,13 +300,24 @@ public sealed class JobFolder
 	}
 
 	/// <summary>
-	///   Removes the job's question, once the job has moved and no longer waits on it.
+	///   Removes the job's question, once the job has moved and no longer waits on it. A folder in its place is left as
+	///   it is, with what it holds.
 	/// </summary>
-	public void DeleteQuestion()
+	/// <returns>Whether it's gone, or <c>JobFile.Unwritable</c> when it can't be deleted.</returns>
+	public Outcome<bool> DeleteQuestion()
 	{
-		if (Directory.Exists(Path))
+		try
 		{
-			File.Delete(QuestionPath);
+			if (Directory.Exists(Path))
+			{
+				File.Delete(QuestionPath);
+			}
+
+			return Outcome<bool>.Ok(true);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return Outcome<bool>.Fail(JobJson.Unwritable, $"{QuestionPath} can't be deleted: {exception.Message}");
 		}
 	}
 
@@ -606,7 +642,8 @@ public sealed class JobFolder
 
 	/// <summary>
 	///   Reads the job's Markdown and JSON files other than <c>job.json</c>, in name order: what a person reads of the job.
-	///   The diff, the gate's log and the shots aren't among them.
+	///   The diff, the gate's log and the shots aren't among them, and neither is a <c>question.json</c> that can't be
+	///   opened.
 	/// </summary>
 	/// <returns>Each file's name and text.</returns>
 	public IReadOnlyList<JobFile> ReadTextFiles()
@@ -617,9 +654,23 @@ public sealed class JobFolder
 				.OfType<string>()
 				.Where(name => name != "job.json" && System.IO.Path.GetExtension(name) is ".json" or ".md")
 				.Order(StringComparer.Ordinal)
-				.Select(name => new JobFile(name, File.ReadAllText(System.IO.Path.Combine(Path, name))))
+				.Select(ReadTextFile)
+				.OfType<JobFile>()
 				.ToList()
 			: [];
+	}
+
+	private JobFile? ReadTextFile(string name)
+	{
+		try
+		{
+			return new JobFile(name, File.ReadAllText(System.IO.Path.Combine(Path, name)));
+		}
+		catch (Exception exception) when (name == QuestionFile
+			&& exception is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
 	}
 
 	/// <summary>
