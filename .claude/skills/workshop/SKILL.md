@@ -847,13 +847,14 @@ again before the next gate or baseline.
 
    ```bash
    (
-     main=<main>; root=$(pwd -P)
-     fail() { echo "$1" >&2; exit 1; }
-     mkdir -p ~/.cache 2>/dev/null && own=$(mktemp -d ~/.cache/workshop-fetch-main.XXXXXX 2>/dev/null) \
+     main=<main>; root=$(builtin pwd -P)
+     fail() { builtin echo "$1" >&2; exit 1; }
+     command mkdir -p ~/.cache 2>/dev/null \
+       && own=$(command mktemp -d ~/.cache/workshop-fetch-main.XXXXXX 2>/dev/null) \
        || fail "NO FOLDER"
      trap 'command rm -rf "$own"' EXIT
      export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
-     git=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
+     git=(command git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
        -c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null)
      "${git[@]}" --git-dir="$own/git" -C "$own" -c core.sharedRepository=false \
        init --bare --quiet --template= "$own/git" || fail "NO FOLDER"
@@ -861,9 +862,10 @@ again before the next gate or baseline.
        -c maintenance.auto=false -c protocol.version=2 \
        fetch --no-tags --no-recurse-submodules --quiet -- 'https://github.com/<repository>.git' "$main" \
        || fail "NO FETCH"
-     pack=$(echo "$main" | "${git[@]}" --git-dir="$own/git" -C "$own" pack-objects --revs -q "$own/pack") \
+     pack=$(builtin echo "$main" | "${git[@]}" --git-dir="$own/git" -C "$own" pack-objects --revs -q "$own/pack") \
        || fail "NO IMPORT"
-     cd ./.git/objects/pack 2>/dev/null && [ "$(pwd -P)" = "$root/.git/objects/pack" ] || fail "NO IMPORT"
+     builtin cd ./.git/objects/pack 2>/dev/null && [ "$(builtin pwd -P)" = "$root/.git/objects/pack" ] \
+       || fail "NO IMPORT"
      for end in pack idx; do
        command mv -fT -- "$own/pack-$pack.$end" "pack-$pack.$end" || fail "NO IMPORT"
      done
@@ -898,19 +900,20 @@ again before the next gate or baseline.
    ```bash
    (
      form=<form>; old=<old>; new=<new>; job="$PWD/.worktrees/<n>"
-     fail() { echo "$1" >&2; exit 1; }
+     fail() { builtin echo "$1" >&2; exit 1; }
      if [ "$form" != names ]; then
-       at="$(pwd -P)/factory/jobs/<n>" && cd ./factory/jobs/<n> 2>/dev/null && [ "$(pwd -P)" = "$at" ] \
-         || fail "NO SAVE"
+       at="$(builtin pwd -P)/factory/jobs/<n>" && builtin cd ./factory/jobs/<n> 2>/dev/null \
+         && [ "$(builtin pwd -P)" = "$at" ] || fail "NO SAVE"
        command rm -f review.diff 2>/dev/null
      fi
-     mkdir -p ~/.cache 2>/dev/null && own=$(mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null) \
+     command mkdir -p ~/.cache 2>/dev/null \
+       && own=$(command mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null) \
        || fail "NO FOLDER"
      trap 'command rm -rf "$own"' EXIT
      export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
-     git=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
+     git=(command git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
        -c advice.graftFileDeprecated=false --git-dir="$own/git" -c core.hooksPath=/dev/null -C "$own")
-     git --git-dir="$own/git" -c core.hooksPath=/dev/null -C "$own" -c core.sharedRepository=false \
+     command git --git-dir="$own/git" -c core.hooksPath=/dev/null -C "$own" -c core.sharedRepository=false \
        init --bare --quiet --template= "$own/git" || fail "NO FOLDER"
      "${git[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
        -c protocol.version=2 -c protocol.file.allow=always \
@@ -918,20 +921,21 @@ again before the next gate or baseline.
      diff=("${git[@]}" diff --no-ext-diff --no-textconv --no-color --ignore-submodules=none)
      if [ "$form" = names ]; then
        "${diff[@]}" --name-only --no-renames -z "$old" "$new" > "$own/names" || fail "NO DIFF"
-       odd=$(LC_ALL=C tr -cd '\001-\037\177' < "$own/names" | wc -c) && [ "$odd" -eq 0 ] || fail "NO LIST"
-       tr '\0' '\n' < "$own/names"
+       odd=$(LC_ALL=C command tr -cd '\001-\037\177' < "$own/names" | command wc -c) && [ "$odd" -eq 0 ] \
+         || fail "NO LIST"
+       command tr '\0' '\n' < "$own/names"
      else
        base=$("${git[@]}" merge-base "$old" "$new") || fail "NO DIFF"
        "${diff[@]}" --full-index --submodule=short "$base" "$new" > "$own/patch" || fail "NO DIFF"
-       sum=$(sha256sum < "$own/patch") || fail "NO HASH"
-       copy=$(mktemp -d ~/.cache/workshop-review-diff.XXXXXX 2>/dev/null) || fail "NO COPY"
+       sum=$(command sha256sum < "$own/patch") || fail "NO HASH"
+       copy=$(command mktemp -d ~/.cache/workshop-review-diff.XXXXXX 2>/dev/null) || fail "NO COPY"
        trap 'command rm -rf "$own" "$copy"' EXIT
        command cp -- "$own/patch" "$copy/reviewers.diff" || fail "NO COPY"
-       [ "$(pwd -P)" = "$at" ] && command mv -fT -- "$own/patch" review.diff \
+       [ "$(builtin pwd -P)" = "$at" ] && command mv -fT -- "$own/patch" review.diff \
          || { command rm -f review.diff 2>/dev/null; fail "NO SAVE"; }
        trap 'command rm -rf "$own"' EXIT
-       echo "${sum%% *}"
-       echo "$copy/reviewers.diff"
+       builtin echo "${sum%% *}"
+       builtin echo "$copy/reviewers.diff"
      fi
    )
    ```
@@ -947,6 +951,10 @@ again before the next gate or baseline.
    does the removal of a copy's folder: a function or an alias of the person's shell with one of those names, such
    as an `rm` that moves to the trash and prints what it moved, neither replaces the command nor adds a line to the
    output.
+   They call `git`, `mkdir`, `tr`, `mktemp`, `sha256sum` and `wc` as `command <name>` too, and `cd`, `echo` and
+   `pwd` as `builtin <name>`, and so do the fetch of a missing `<main>` above and step 7.4.1's merge check: a
+   function or an alias with one of those twelve names changes no path a script keeps, no hash it prints and no
+   count it checks.
    - The review form (`review`) enters `factory/jobs/<n>` once, before it removes anything, and goes on only when
      that folder's physical path (`pwd -P`) is `factory/jobs/<n>` under the repository root's own physical path. So
      a link at `factory/jobs/<n>` or at a folder above it is refused, and a checkout that is itself reached through
@@ -1411,13 +1419,14 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
       ```bash
       (
         before=<before>; main=<main>; after=<after>; from="$PWD/.worktrees/<n>"
-        mkdir -p ~/.cache 2>/dev/null && check=$(mktemp -d ~/.cache/workshop-merge-check.XXXXXX 2>/dev/null) \
-          || { echo "NO FOLDER"; exit 2; }
+        command mkdir -p ~/.cache 2>/dev/null \
+          && check=$(command mktemp -d ~/.cache/workshop-merge-check.XXXXXX 2>/dev/null) \
+          || { builtin echo "NO FOLDER"; exit 2; }
         trap 'command rm -rf "$check"' EXIT
         export GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
-        own=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
+        own=(command git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
           -c advice.graftFileDeprecated=false --git-dir="$check" -c core.hooksPath=/dev/null -C "$check")
-        git --git-dir="$check" -c core.hooksPath=/dev/null -C "$check" -c core.sharedRepository=false \
+        command git --git-dir="$check" -c core.hooksPath=/dev/null -C "$check" -c core.sharedRepository=false \
           init --bare --quiet --template= "$check" || exit 1
         "${own[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
           -c protocol.version=2 -c protocol.file.allow=always \
@@ -1429,7 +1438,7 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
         tree=$("${own[@]}" rev-parse --verify "$after^{tree}") || exit 1
         made=$("${own[@]}" --attr-source="$before" merge-tree --write-tree "$before" "$main") || exit 1
         [ "$made" = "$tree" ] || exit 1
-        echo MATCHES
+        builtin echo MATCHES
       )
       ```
 
