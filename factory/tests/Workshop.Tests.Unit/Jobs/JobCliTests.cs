@@ -1664,8 +1664,11 @@ public sealed class JobCliTests : IDisposable
 		using FileStream? held = locked ? HoldLessonsLock() : null;
 		if (!locked)
 		{
-			Directory.CreateDirectory($"{LessonsPath}.tmp");
+			// The lock file is there already, so only the list can't be written.
+			await HoldLessonsLock().DisposeAsync();
 		}
+
+		using ReadOnlyFolder? readOnly = locked ? null : new(_jobs.Root);
 
 		// More waits than the lock is given, so a wait without a limit fails instead of hanging.
 		int waits = 0;
@@ -1778,5 +1781,246 @@ public sealed class JobCliTests : IDisposable
 		JobCli cli = new(
 			new Pipeline(_jobs, s_config, _issues, _pulls, new FixedTime(FixedTime.Noon)), _output, _error, input);
 		return await cli.RunAsync(args ?? ["ask", "42"], TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData("move", "Job 42 is at Build, but ")]
+	[InlineData("resume", "Job 42 is at Escalated, but ", "RESUMED 42 at Escalated")]
+	[InlineData(
+		"merge", "Job 42 is at Merged, but ", $"MERGED 42 PR 7 at {MergeHead}",
+		"NEXT: 1 slot free; run job.cs next (step 1.4)")]
+	[InlineData(
+		"sync", "Job 42 is at Merged, but ", "MERGED 42 PR 7", "NEXT: 1 slot free; run job.cs next (step 1.4)")]
+	public async Task RunAsync_QuestionThatCantBeDeleted_PrintsOneWarningNamingTheFileAndExitsZero(
+		string command, string where, params string[] printed)
+	{
+		// Arrange
+		string[] args = command switch
+		{
+			"move" => ["move", "42", "build"],
+			"resume" => ["resume", "42", "--note", "go on"],
+			"merge" => ["merge", "42", "--head", MergeHead],
+			_ => ["sync"],
+		};
+		if (command == "merge")
+		{
+			Mergeable(MergeHead);
+		}
+		else
+		{
+			JobEvent toSpec = new(JobStage.Intake, JobStage.Spec, FixedTime.Noon.AddHours(-1), null);
+			Job job = new(42, "Add User search", JobStage.Escalated, 1, [toSpec]);
+			_jobs.For(42).WriteJob(command == "resume" ? job.Stop(FixedTime.Noon, "hold on").Value! : job);
+		}
+
+		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
+			Outcome<IReadOnlyList<MergedPull>>.Ok(
+				[new MergedPull(7, "feature/42-add-search", FixedTime.Noon, InThisRepository: true)]));
+		Directory.CreateDirectory(QuestionPath(42));
+
+		// Act
+		int exitCode = await _cli.RunAsync(args, TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(Stdout(printed));
+		string[] warnings = _error.ToString().Split(Environment.NewLine);
+		warnings.Should().HaveCount(2, "one line, which ends in a line break");
+		warnings[0].Should().StartWith($"{where}its question.json wasn't deleted: ").And.Contain(QuestionPath(42));
+		warnings[1].Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData(UnopenableFile.Folder)]
+	[InlineData(UnopenableFile.NoPermission)]
+	[InlineData(UnopenableFile.Held)]
+	[InlineData("a folder that can't be written")]
+	public async Task RunAsync_AskOverAQuestionFileThatCantBeOpened_IsRefusedAndLeavesIt(string fault)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		string folder = _jobs.For(42).Path;
+		bool noFile = fault == "a folder that can't be written";
+		if (!noFile)
+		{
+			await File.WriteAllTextAsync(
+				QuestionPath(42), Asked(why: "\"An earlier reason.\""), TestContext.Current.CancellationToken);
+		}
+
+		string before = noFile || fault == UnopenableFile.Folder
+			? "kept" : await File.ReadAllTextAsync(QuestionPath(42), TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode;
+		string[] listed;
+		using (IDisposable unopenable =
+			noFile ? new ReadOnlyFolder(folder) : new UnopenableFile(QuestionPath(42), fault))
+		{
+			listed = Directory.GetFileSystemEntries(folder);
+			exitCode = await AskAsync(Asked());
+		}
+
+		// Assert
+		exitCode.Should().Be(1);
+		_output.ToString().Should().BeEmpty();
+		string[] refusal = _error.ToString().Split(Environment.NewLine);
+		refusal.Should().HaveCount(2, "one line, which ends in a line break");
+		refusal[0].Should().Match($"JobFile.Unwritable: {QuestionPath(42)} can't be written: ?*");
+		refusal[1].Should().BeEmpty();
+		Directory.GetFileSystemEntries(folder).Should().BeEquivalentTo(listed);
+		if (!noFile)
+		{
+			string kept = fault == UnopenableFile.Folder ? Path.Combine(QuestionPath(42), "kept.txt") : QuestionPath(42);
+			(await File.ReadAllTextAsync(kept, TestContext.Current.CancellationToken)).Should().Be(before);
+		}
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("{ \"question\": ")]
+	public async Task RunAsync_AskOverAQuestionFileThatIsntAValidQuestion_ReplacesIt(string held)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		await File.WriteAllTextAsync(QuestionPath(42), held, TestContext.Current.CancellationToken);
+
+		// Act
+		int exitCode = await AskAsync(Asked());
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be($"SAVED question.json{Environment.NewLine}");
+		_error.ToString().Should().BeEmpty();
+		_jobs.For(42).ReadQuestion().Value!.Question.Should().Be("Merge #42 now?");
+	}
+
+	public static TheoryData<string> QuestionsWithAKeyGivenTwice => new()
+	{
+		"{ \"question\": \"Another?\"," + Asked()[1..],
+		"{ \"question\": \"Merge #42 now?\"," + Asked()[1..],
+		"{ \"options\": [ { \"say\": \"a\" }, { \"say\": \"b\" } ]," + Asked()[1..],
+		"{ \"suggested\": 0," + Asked()[1..],
+		"{ \"why\": \"Another reason.\"," + Asked()[1..],
+		Asked(options: """[ { "say": "a" }, { "label": "Another", "label": "Drop it", "say": "b" } ]"""),
+		Asked(options: """[ { "say": "a" }, { "label": "Drop it", "say": "another", "say": "b" } ]"""),
+	};
+
+	[Theory]
+	[MemberData(nameof(QuestionsWithAKeyGivenTwice))]
+	public async Task RunAsync_AskAQuestionWithAKeyGivenTwice_IsRefusedWithUnparseable(string asked)
+	{
+		// Arrange
+		byte[] earlier = await AskEarlierAsync();
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		await RefusedAsync(exitCode, Unparseable, earlier);
+	}
+
+	[Theory]
+	[InlineData("question")]
+	[InlineData("why")]
+	[InlineData("say")]
+	[InlineData("label")]
+	[InlineData("options")]
+	[InlineData("every option's texts")]
+	public async Task RunAsync_AskAQuestionAtALimit_SavesItWhole(string limit)
+	{
+		// Arrange
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		QuestionOption goAhead = new("Go ahead", "go ahead with #42");
+		QuestionOption drop = new("Drop it", "drop #42, replaced");
+		string say = new('s', 1000);
+		string label = new('l', 200);
+		JobQuestion expected = new("Merge #42 now?", [goAhead, drop], 1, "The issue was replaced.");
+		expected = limit switch
+		{
+			"question" => expected with { Question = new string('q', 2000) },
+			"why" => expected with { Why = new string('w', 1000) },
+			"say" => expected with { Options = [goAhead, drop with { Say = say }] },
+			"label" => expected with { Options = [goAhead, drop with { Label = label }] },
+			"options" => expected with { Options = [.. Enumerable.Repeat(goAhead, 9), drop] },
+			_ => expected with { Options = [.. Enumerable.Repeat(new QuestionOption(label, say), 10)] },
+		};
+		string options = string.Join(
+			", ", expected.Options.Select(option => Option($"\"{option.Label}\"", $"\"{option.Say}\"")));
+
+		// Act
+		int exitCode = await AskAsync(
+			Asked(question: $"\"{expected.Question}\"", options: $"[ {options} ]", why: $"\"{expected.Why}\""));
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		_output.ToString().Should().Be($"SAVED question.json{Environment.NewLine}");
+		JobQuestion saved = _jobs.For(42).ReadQuestion().Value!;
+		(saved.Question, saved.Suggested, saved.Why).Should().Be((expected.Question, 1, expected.Why));
+		saved.Options.Should().Equal(expected.Options);
+	}
+
+	public static TheoryData<string> QuestionsWithATextOverItsLimit => new()
+	{
+		Asked(question: Text(2001)),
+		Asked(why: Text(1001)),
+		Asked(options: Options(firstSay: Text(1001))),
+		Asked(options: Options(secondSay: Text(1001))),
+		Asked(options: Options(firstLabel: Text(201))),
+		Asked(options: Options(secondLabel: Text(201))),
+	};
+
+	[Theory]
+	[MemberData(nameof(QuestionsWithATextOverItsLimit))]
+	public async Task RunAsync_AskAQuestionWithATextOverItsLimit_IsRefusedWithTooLong(string asked)
+	{
+		// Arrange
+		byte[] earlier = await AskEarlierAsync();
+
+		// Act
+		int exitCode = await AskAsync(asked);
+
+		// Assert
+		await RefusedAsync(
+			exitCode,
+			"Question.TooLong: The question holds a text that's too long: question takes at most 2000 characters, "
+			+ "why and say 1000 each, and label 200.",
+			earlier);
+	}
+
+	[Fact]
+	public async Task RunAsync_AskAQuestionWithElevenOptions_IsRefusedWithTooManyOptions()
+	{
+		// Arrange
+		byte[] earlier = await AskEarlierAsync();
+		string options = string.Join(", ", Enumerable.Repeat("""{ "say": "go ahead" }""", 11));
+
+		// Act
+		int exitCode = await AskAsync(Asked(options: $"[ {options} ]"));
+
+		// Assert
+		await RefusedAsync(exitCode, "Question.TooManyOptions: The question has more than 10 options.", earlier);
+	}
+
+	// A JSON text of that many letters.
+	private static string Text(int length)
+	{
+		return $"\"{new string('x', length)}\"";
+	}
+
+	// Saves a question for job 42, another one than Asked gives, and gives the file's bytes.
+	private async Task<byte[]> AskEarlierAsync()
+	{
+		_jobs.For(42).WriteJob(new Job(42, "Add User search", JobStage.Escalated, 1, []));
+		_jobs.For(42).WriteQuestion(new JobQuestion("An earlier one?", [new QuestionOption(null, "yes")], 0, null));
+		return await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken);
+	}
+
+	// The question asked was refused with exactly that line, and the one saved earlier is as it was.
+	private async Task RefusedAsync(int exitCode, string refusal, byte[] earlier)
+	{
+		exitCode.Should().Be(1);
+		_output.ToString().Should().BeEmpty();
+		_error.ToString().Should().Be(refusal + Environment.NewLine);
+		(await File.ReadAllBytesAsync(QuestionPath(42), TestContext.Current.CancellationToken)).Should().Equal(earlier);
 	}
 }

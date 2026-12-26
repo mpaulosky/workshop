@@ -469,6 +469,62 @@ public sealed class PipelineSyncTests : IDisposable
 		_pipeline.CommentWarning.Should().BeNull();
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task SyncAsync_QuestionThatCantBeDeleted_EndsEveryJobAndWarnsOncePerJob(bool both)
+	{
+		// Arrange
+		int[] damaged = both ? [42, 43] : [42];
+		JobEvent[] history = [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)];
+		foreach (int issue in new[] { 42, 43 })
+		{
+			Save(new Job(issue, "Sign out", JobStage.Escalated, 1, history));
+			if (damaged.Contains(issue))
+			{
+				Directory.CreateDirectory(QuestionPath(issue));
+			}
+			else
+			{
+				_jobs.For(issue).WriteQuestion(
+					new JobQuestion("Merge it now?", [new QuestionOption("Go ahead", "go ahead")], 0, null));
+			}
+		}
+
+		Merged(
+			new MergedPull(7, "fix/42-sign-out", s_started.AddHours(1), InThisRepository: true),
+			new MergedPull(8, "fix/43-sign-out", s_started.AddHours(1), InThisRepository: true));
+
+		// Act
+		SyncResult synced = await _pipeline.SyncAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		synced.ErrorCode.Should().BeNull();
+		synced.Ended.Select(ended => (ended.Job.Issue, ended.PullRequest, ended.Warning))
+			.Should().Equal((42, 7, null), (43, 8, null));
+		foreach ((int issue, int pull) in new[] { (42, 7), (43, 8) })
+		{
+			_jobs.For(issue).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+			await _issues.Received(1).CommentAsync(
+				issue, $"Workshop: Escalated → Merged, Round 1: PR #{pull}.", Arg.Any<CancellationToken>());
+			await _costs.Received(1).WriteAsync(issue, Arg.Any<CancellationToken>());
+			File.Exists(QuestionPath(issue)).Should().BeFalse();
+		}
+
+		string[] warnings = _pipeline.CommentWarning!.Split(Environment.NewLine);
+		warnings.Should().HaveSameCount(damaged);
+		foreach ((string warning, int issue) in warnings.Zip(damaged))
+		{
+			warning.Should().StartWith($"Job {issue} is at Merged, but its question.json wasn't deleted: ")
+				.And.Contain(QuestionPath(issue));
+		}
+	}
+
+	private string QuestionPath(int issue)
+	{
+		return Path.Combine(_jobs.For(issue).Path, "question.json");
+	}
+
 	private void At(JobStage stage)
 	{
 		Save(new Job(42, "Sign out", stage, 1, [new JobEvent(JobStage.Intake, JobStage.Spec, s_started, null)]));

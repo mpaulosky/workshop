@@ -185,9 +185,10 @@ public sealed class TestLessonsTests : IDisposable
 	[Fact]
 	public async Task SaveAnswerAsync_ListThatCantBeWritten_SavesTheReviewAndKeepsTheFile()
 	{
-		// Arrange: the list is written to this name first, then moved into place
+		// Arrange: the lock file is there already, and no other file can be made beside the list
 		await WriteListAsync(SavedList);
-		Directory.CreateDirectory($"{ListPath}.tmp");
+		await File.WriteAllBytesAsync(LockPath, [], TestContext.Current.CancellationToken);
+		using ReadOnlyFolder readOnly = new(_jobs.Root);
 		Pipeline pipeline = PipelineAt(FixedTime.Noon);
 
 		// Act

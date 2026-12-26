@@ -1159,6 +1159,54 @@ public sealed class PipelineMergeTests : IDisposable
 			Path.Combine(_jobs.For(42).Path, "job.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 	}
 
+	[Fact]
+	public async Task MergeAsync_QuestionThatCantBeDeleted_FinishesTheMergeAndWarnsOnce()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		string question = Path.Combine(_jobs.For(42).Path, "question.json");
+		Directory.CreateDirectory(question);
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().BeNull();
+		merged.Value!.Warning.Should().BeNull();
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Merged);
+		await _issues.Received(1).CommentAsync(
+			42, "Workshop: Approve → Merged, Round 1: PR #7.", Arg.Any<CancellationToken>());
+		await _issues.Received(1).RemoveLabelAsync(42, "workshop:in-progress", Arg.Any<CancellationToken>());
+		await _costs.Received(1).WriteAsync(42, Arg.Any<CancellationToken>());
+		_pipeline.CommentWarning!.Split(Environment.NewLine).Should().ContainSingle()
+			.Which.Should().StartWith("Job 42 is at Merged, but its question.json wasn't deleted: ")
+			.And.Contain(question);
+	}
+
+	[Fact]
+	public async Task MergeAsync_GitHubRefusesTheMerge_KeepsTheQuestion()
+	{
+		// Arrange
+		AtApprove();
+		Green();
+		_jobs.For(42).WriteQuestion(
+			new JobQuestion("Merge it now?", [new QuestionOption("Go ahead", "go ahead")], 0, null));
+		string question = Path.Combine(_jobs.For(42).Path, "question.json");
+		byte[] asked = await File.ReadAllBytesAsync(question, TestContext.Current.CancellationToken);
+		_pulls.SquashMergeAsync(7, Head, Arg.Any<CancellationToken>())
+			.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 405"));
+
+		// Act
+		Outcome<MergeResult> merged = await _pipeline.MergeAsync(42, Head, TestContext.Current.CancellationToken);
+
+		// Assert
+		merged.ErrorCode.Should().Be("GitHub.Failed");
+		await _pulls.Received(1).SquashMergeAsync(7, Head, Arg.Any<CancellationToken>());
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Approve);
+		(await File.ReadAllBytesAsync(question, TestContext.Current.CancellationToken)).Should().Equal(asked);
+	}
+
 	private const string LockStaysOpen =
 		"Unix file modes keep job.lock from being opened, unless the user opens any file.";
 

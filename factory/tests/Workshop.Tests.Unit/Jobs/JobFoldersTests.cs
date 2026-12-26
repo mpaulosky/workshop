@@ -977,4 +977,192 @@ public sealed class JobFoldersTests : IDisposable
 		read.ErrorCode.Should().Be("JobFile.Unreadable");
 		read.Message.Should().StartWith($"{Path.Combine(JobsFolder, "42", "question.json")} can't be read: ");
 	}
+
+	[Theory]
+	[InlineData(UnopenableFile.Folder)]
+	[InlineData(UnopenableFile.NoPermission)]
+	[InlineData(UnopenableFile.Held)]
+	public void ReadQuestion_FileThatCantBeOpened_FailsWithUnreadable(string fault)
+	{
+		// Arrange
+		Folders.For(42).WriteQuestion(
+			new JobQuestion("Merge it now?", [new QuestionOption("Go ahead", "go ahead")], 0, null));
+		string path = Path.Combine(JobsFolder, "42", "question.json");
+		using UnopenableFile unopenable = new(path, fault);
+
+		// Act
+		Outcome<JobQuestion> read = Folders.For(42).ReadQuestion();
+
+		// Assert
+		read.Value.Should().BeNull();
+		read.ErrorCode.Should().Be("JobFile.Unreadable");
+		read.Message.Should().StartWith($"{path} can't be read: ");
+	}
+
+	[Theory]
+	[InlineData(2001, 1)]
+	[InlineData(6, 11)]
+	public void ReadQuestion_FileOverALimit_FailsWithUnreadable(int length, int options)
+	{
+		// Arrange
+		string listed = string.Join(", ", Enumerable.Repeat("""{ "say": "a" }""", options));
+		WriteFile(
+			"question.json",
+			$$"""{ "question": "{{new string('q', length)}}", "options": [ {{listed}} ], "suggested": 0 }""");
+
+		// Act
+		Outcome<JobQuestion> read = Folders.For(42).ReadQuestion();
+
+		// Assert
+		read.Value.Should().BeNull();
+		read.ErrorCode.Should().Be("JobFile.Unreadable");
+	}
+
+	[Theory]
+	[InlineData("job.json")]
+	[InlineData("review-code.json")]
+	public void Write_ALinkAtThePathsTmpName_SavesTheFileAndLeavesTheLinksTarget(string name)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
+		string other = Path.Combine(_root.Path, "other.txt");
+		File.WriteAllText(other, "theirs");
+		WriteFile(name, "earlier");
+		string path = Path.Combine(JobsFolder, "42", name);
+		File.CreateSymbolicLink($"{path}.tmp", other);
+
+		// Act
+		Save(name);
+
+		// Assert
+		new FileInfo(path).LinkTarget.Should().BeNull();
+		File.ReadAllText(path).Should().Contain("the new content");
+		File.ReadAllText(other).Should().Be("theirs");
+	}
+
+	[Theory]
+	[InlineData("job.json", "job.json")]
+	[InlineData("review-code.json", "review-code.json")]
+	[InlineData("intake.json", "intake-1.json")]
+	public void Write_ThatFails_LeavesNoTemporaryFile(string name, string blocked)
+	{
+		// Arrange
+		if (name != blocked)
+		{
+			WriteFile(name, "earlier");
+		}
+
+		WriteFile(Path.Combine(blocked, "kept.txt"), "kept");
+		string folder = Path.Combine(JobsFolder, "42");
+		string[] before = Contents(folder);
+
+		// Act
+		Exception? thrown = Record.Exception(() => Save(name));
+
+		// Assert
+		(thrown is IOException or UnauthorizedAccessException).Should().BeTrue("the save failed, and says so");
+		Contents(folder).Should().Equal(before);
+	}
+
+	// Saves a file of job 42 that holds the words "the new content": the job itself, or an agent's answer.
+	private void Save(string name)
+	{
+		JobFolder folder = Folders.For(42);
+		if (name == "job.json")
+		{
+			folder.WriteJob(Job.Start(42, "the new content"));
+		}
+		else
+		{
+			folder.WriteAnswer(new AgentAnswerFile(name, """{ "note": "the new content" }"""));
+		}
+	}
+
+	// Every file and folder below the folder, a file with its text.
+	private static string[] Contents(string folder)
+	{
+		return
+		[
+			.. Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories)
+				.Order(StringComparer.Ordinal)
+				.Select(entry => File.Exists(entry) ? $"{entry}: {File.ReadAllText(entry)}" : entry),
+		];
+	}
+}
+
+/// A file that can't be opened until this is disposed: a folder in its place with a file in it, one its user has no
+/// permission to open, or one another handle holds. It skips the test where the user can open the file all the same.
+internal sealed class UnopenableFile : IDisposable
+{
+	public const string Folder = "a folder";
+
+	public const string NoPermission = "no permission";
+
+	public const string Held = "held";
+
+	private readonly string _path;
+	private readonly string _fault;
+	private readonly FileStream? _held;
+
+	public UnopenableFile(string path, string fault)
+	{
+		_path = path;
+		_fault = fault;
+		switch (fault)
+		{
+			case Folder:
+				File.Delete(path);
+				Directory.CreateDirectory(path);
+				File.WriteAllText(Path.Combine(path, "kept.txt"), "kept");
+				break;
+			case NoPermission:
+				Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root opens any file.");
+				Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+				if (!OperatingSystem.IsWindows())
+				{
+					File.SetUnixFileMode(path, UnixFileMode.None);
+				}
+
+				break;
+			default:
+				_held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+				break;
+		}
+	}
+
+	public void Dispose()
+	{
+		_held?.Dispose();
+		if (_fault == NoPermission && !OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(_path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+		}
+	}
+}
+
+/// Keeps new files out of a folder until this is disposed. It skips the test where the user can write there anyway.
+internal sealed class ReadOnlyFolder : IDisposable
+{
+	private readonly string _path;
+
+	public ReadOnlyFolder(string path)
+	{
+		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root writes to any folder.");
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		_path = path;
+		SetMode(UnixFileMode.UserRead | UnixFileMode.UserExecute);
+	}
+
+	public void Dispose()
+	{
+		SetMode(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+	}
+
+	private void SetMode(UnixFileMode mode)
+	{
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(_path, mode);
+		}
+	}
 }
