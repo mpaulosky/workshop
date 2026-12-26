@@ -524,10 +524,16 @@ public static class DashboardPage
 			html.Append("</ul>\n");
 		}
 
-		if (IsIncomplete(dashboardJob.Cost))
+		if (dashboardJob.Cost is { MayBeTooLow: true })
+		{
+			html.Append(
+				"<p data-cost-note=\"links\">A link to an agent record leads to nothing, so this cost may be too low.</p>\n");
+		}
+
+		if (dashboardJob.Cost?.Unpriced is { Count: > 0 } unpriced)
 		{
 			html.Append("<h4>Models with no price, counted as $0</h4>\n<ul class=\"unpriced\">\n");
-			foreach (string model in dashboardJob.Cost!.Unpriced)
+			foreach (string model in unpriced)
 			{
 				html.Append(CultureInfo.InvariantCulture, $"<li>{Encode(model)}</li>\n");
 			}
@@ -584,7 +590,8 @@ public static class DashboardPage
 	}
 
 	// One series, so one hue and no legend: each bar is labelled with its role and value. A job's cost names the models
-	// it couldn't price but not whose runs they were, so every role that ran in an incomplete job is marked.
+	// it couldn't price but not whose runs they were, and a link to a missing agent record can't say whose run is missing,
+	// so every role that ran in an incomplete job is marked.
 	private static void AppendRoles(StringBuilder html, IReadOnlyList<DashboardJob> jobs)
 	{
 		html.Append("<section class=\"costs\">\n<h2>Cost by agent role</h2>\n");
@@ -667,11 +674,12 @@ public static class DashboardPage
 		return job.Cost is null ? None : Marked(job.Cost.TotalUsd, IsIncomplete(job.Cost));
 	}
 
-	// A model with no price counted as $0, so the cost is only a part of what the job spent. A cost.json from before the
-	// list was written has none, whatever its type says, and reads as complete.
+	// A model with no price counted as $0, or a link to an agent record led to nothing, so the cost may be only a part of
+	// what the job spent. A cost.json from before the list was written has none, whatever its type says, and one from
+	// before the mark isn't marked, so either reads as complete.
 	private static bool IsIncomplete(JobCost? cost)
 	{
-		return cost?.Unpriced is { Count: > 0 };
+		return cost is { MayBeTooLow: true } or { Unpriced.Count: > 0 };
 	}
 
 	// An amount as HTML, with a word after it when it's incomplete, so the mark isn't only a colour.
