@@ -8183,6 +8183,7 @@ public sealed class WorkshopSkillTests
 	[InlineData("factory/CLAUDE.md", 0)]
 	[InlineData("factory/CLAUDE.md", 1)]
 	[InlineData("factory/CLAUDE.md", 2)]
+	[InlineData("factory/docs/workshop.md", 3)]
 	public void Docs_GateAndNoPersonReview_SayTheNewRules(string file, int rule)
 	{
 		// Arrange
@@ -8195,13 +8196,24 @@ public sealed class WorkshopSkillTests
 				+ "GitHub's `main` holds: otherwise a person reviews, and the push is held.",
 			"`gate.cs` prints `NO PERSON REVIEW <issue>` on such a run, and `/workshop` and the approver go by that "
 				+ "line, never by `gate.json`'s `noPersonReview`, which stays only as a record.",
+			// "Escalate to a human": the approver runs where the Gate's line says so, not wherever the setting is off.
+			"Where the Gate's line says no person reviews, the approver runs instead: a listed file's path alone is no "
+				+ "reason for it to escalate, and what the change does to sign-in, authorization, tokens or secrets still "
+				+ "is.",
 		];
 
 		// Act
 		string text = ReadCollapsed(file);
+		string escalate = file == "factory/docs/workshop.md"
+			? SkillText.Between(text, "## Escalate to a human", " ## ")
+			: string.Empty;
 
 		// Assert
-		text.Should().Contain(rules[rule]);
+		(rule == 3 ? escalate : text).Should().Contain(rules[rule]);
+		escalate.Should().NotContain("Where `personReviewsProtected` is `false`")
+			.And.NotContain("writes `noPersonReview`")
+			.And.NotMatchRegex("approver runs instead(?!: a listed file's path alone is no reason for it to escalate, and "
+				+ "what the change does to sign-in, authorization, tokens or secrets still is\\.)");
 		text.Should().NotContain("skip a stop made only for a path on that field alone")
 			.And.NotContain("whose `gate.json` has `noPersonReview`")
 			.And.NotContain("`gate.json` doesn't have `noPersonReview`")
