@@ -504,7 +504,16 @@
   (`factory/bin`, `factory/src`, their gitignored `obj/`) can be written by the same commands, and CI on GitHub,
   judging against the real `main`, stays the last check. A different or missing `origin/main` refuses it with
   `Gate.OriginMismatch`; no `repository`, one the list leaves out, GitHub out of reach or an answer it can't read, with
-  `Gate.OriginUnverified`. It reads `main` as the branch, and the blob ids at the root of
+  `Gate.OriginUnverified`. A job is also judged by the `protectedPaths` and `humanPaths` of the `factory/config.json`
+  GitHub's `main` holds, added to the ones `gate.cs` read from the main checkout's file, which sandboxed commands
+  can write: that file can name another path and never take one away. The Gate knows GitHub's file by its blob id.
+  It takes the lists from the main checkout's file when that is the blob, as it is or with LF endings, and otherwise
+  from the object with that id in the main checkout, read through `WorktreeGit`, so it's never fetched, and taken
+  only once its text hashes to the id, as the runner gave it or with a leading byte order mark put back. A mark is
+  skipped when a config is read as JSON and never when it's hashed. When that object can't be read, its bytes aren't
+  the blob's, or they're no JSON object with both lists as lists of text, the job is refused with
+  `Gate.OriginUnverified` too, naming `factory/config.json`, before the branch is read or a check runs. Where
+  GitHub's `main` holds no such file, the handed lists alone count. It reads `main` as the branch, and the blob ids at the root of
   GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it
   checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
   baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with

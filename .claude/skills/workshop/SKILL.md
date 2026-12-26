@@ -813,8 +813,9 @@ again before the next gate or baseline.
    `WORKSHOP_TRUSTED_BUILD_FILES`: trusting one is the person's call. Refused with `Gate.OriginMismatch`, the local
    `origin/main` isn't GitHub's `main`: run `git fetch origin main` once and gate again; if it's still refused, stop
    and tell the person, as something changed the checkout's `.git`. Refused with `Gate.OriginUnverified`, GitHub
-   couldn't be asked, `factory/config.json` names no `repository`, or `WORKSHOP_TRUSTED_REPOSITORIES` doesn't list
-   it: stop and tell the person, quoting the message. Never set that variable yourself: trusting a repository is the
+   couldn't be asked, `factory/config.json` names no `repository`, `WORKSHOP_TRUSTED_REPOSITORIES` doesn't list
+   it, or the main checkout's `factory/config.json` isn't the one GitHub's `main` holds and GitHub's couldn't be
+   read there: stop and tell the person, quoting the message. Never set that variable yourself: trusting a repository is the
    person's call. With the error `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and
    nothing was pushed, though the run says `PASS` and `gate.json` holds a pass: make no move, no push and no merge,
    stop and tell the person. Such a run never reaches step 5.6's move to Review. Refused with `Gate.DirtyWorktree`:

@@ -1050,7 +1050,7 @@ rulings, where the approver answers first: review findings sent it there before 
 Gate listed are then no reason for the approver to escalate on a `changes` answer. A held job's go-ahead on its push
 is also the
 person's decision on them, so right after its release the approver runs, told so, and its approval sends the job on to
-the merge. Where `personReviewsProtected` is `false`, the Gate writes `noPersonReview` and the approver runs instead:
+the merge. Where the Gate's line says no person reviews, the approver runs instead:
 a listed file's path alone is no reason for it to escalate, and what the change does to sign-in, authorization,
 tokens or secrets still is. The approver also escalates a change that touches sign-in, the Admin
 policy, the Management API's scopes or token handling elsewhere, `.github/`, a new package, a snapshot baseline the spec
