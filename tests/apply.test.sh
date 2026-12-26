@@ -2528,7 +2528,7 @@ after_pass() {
 		mv "$stop_work/early" "$judged/sub/early"
 		check "$name (neither of its times shows the move)" test "$judged/TestResults/checks-passed" -nt "$judged/sub/early/early.cs"
 		check "$name (the change time)" test \
-			"$(stat -c %.9Z "$judged/sub/early/early.cs" | tr -d .)" -lt "$(stat -c %.9Y "$judged/TestResults/checks-passed" | tr -d .)"
+			"$(find "$judged/sub/early/early.cs" -printf %C@)" \< "$(find "$judged/TestResults/checks-passed" -printf %T@)"
 		;;
 	"a new link to a folder") ln -s sub "$judged/new-link" ;;
 	"a file deleted from the root") rm "$judged/lib.cs" ;;
@@ -2894,7 +2894,8 @@ for row in "checks-files at 16,777,216 bytes" "checks-files at 16,777,217 bytes"
 		# A git-ignored file the run wrote: later than its start and earlier than the list.
 		echo css >"$judged/made.css" && touch -d "5 seconds ago" "$judged/made.css"
 		touch -d "10 seconds ago" "$judged/TestResults/checks-passed"
-		printf '%s made.css\0' "$(stat -c '%.9Y %s' "$judged/made.css")" >>"$passed_list"
+		# find writes the entry, as in checks.sh: stat rounds the nanoseconds of %.9Y where it's the uutils one.
+		find "$judged/made.css" -printf '%T@ %s made.css\0' >>"$passed_list"
 		printf 'made.css\0' >"$judged/TestResults/checks-ignored"
 		truncate -s "$size" "$judged/TestResults/checks-ignored"
 	fi
