@@ -11,6 +11,8 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 
 using Workshop.Config;
 using Workshop.Issues;
@@ -28,7 +30,10 @@ namespace Workshop.Gates;
 ///   Reads what a job's branch changed, which every rule judges. A <c>--merge</c> run that may record its tested tree
 ///   reads it once more, right before the record.
 /// </param>
-/// <param name="checks">Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to.</param>
+/// <param name="checks">
+///   Runs the main checkout's <c>factory/checks.sh</c>, so a job can't weaken the checks it's held to: in the job's
+///   worktree, or for a <c>--merge</c> run that may record its count, in a fresh checkout of the judged commit.
+/// </param>
 /// <param name="protectedPaths">
 ///   The patterns a Workshop job may change only in the files intake's <c>protectedFiles</c> names, and only with a
 ///   person's go-ahead before the push, unless <paramref name="personReviewsProtected" /> is <see langword="false" />.
@@ -61,9 +66,10 @@ namespace Workshop.Gates;
 ///   Runs a script by its path, as the baseline runs <c>origin/main</c>'s own <c>checks.sh</c>; bash when left out.
 /// </param>
 /// <param name="scratchFolder">
-///   Where the baseline makes its folder: the person's cache folder (<see cref="GateFolder.Cache" />), or a test's
-///   own. Left out or blank, every baseline count is refused with <c>Gate.GitFailed</c>: the system's temporary
-///   folder, which sandboxed commands can write, is never a fallback.
+///   Where the baseline, and a <c>--merge</c> run that may record its count, make the folder of their fresh checkout:
+///   the person's cache folder (<see cref="GateFolder.Cache" />), or a test's own. Left out or blank, every baseline
+///   count is refused with <c>Gate.GitFailed</c>, and a <c>--merge</c> run's checks run in the job's worktree and record
+///   nothing: the system's temporary folder, which sandboxed commands can write, is never a fallback.
 /// </param>
 /// <param name="trustedBuildFiles">
 ///   The build files above the repository a person keeps on purpose (<see cref="TrustedBuildFiles" />), which a job's
@@ -82,9 +88,9 @@ namespace Workshop.Gates;
 /// <param name="testedTreeFolder">
 ///   Where a passed <c>--merge</c> run records the files it tested and their test count (<see cref="TestedTree" />),
 ///   for a baseline of the same files: the person's cache folder (<see cref="GateFolder.Cache" />), or a test's own.
-///   It does so only when the <c>checks.sh</c> that ran is GitHub's <c>main</c>'s and the judged commit's, and the
-///   worktree is still clean at that commit. Left out or blank, nothing is recorded or reused, and nothing more is
-///   read for it.
+///   It does so only when the checks passed in a fresh checkout of the judged commit, the <c>checks.sh</c> that ran is
+///   GitHub's <c>main</c>'s and that commit's, and the worktree is still clean at it. Left out or blank, nothing is
+///   recorded or reused, no fresh checkout is made and nothing more is read for it.
 /// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
@@ -248,22 +254,16 @@ public sealed partial class Gate(
 	}
 
 	// Records the files a passed merge gate tested and their count, for a baseline of the same files, whatever the push
-	// does. A baseline runs no slow tier, so a tree with a slow test project has no count to give it; and reused checks
-	// have their count from gate.log, which a job's commands can write. A baseline also runs the tree's own checks.sh,
-	// so the count is the same only when the judged commit's and the running one are both the blob GitHub's main holds,
-	// mainsChecks, which is null when the running one wasn't it right before the checks. The worktree's files are what
-	// the checks tested, so it's read again last of all: it must still be clean at the judged commit. What can't be told
-	// records nothing, and nothing here changes the run.
+	// does. The count is one a baseline would give only when it came from a fresh checkout, so mainsChecks is null for
+	// every other run: one that reused checks, whose count comes from gate.log, which a job's commands can write, one
+	// with a slow test project, and one whose checks ran in the job's worktree. A baseline also runs the tree's own
+	// checks.sh, so the judged commit's and the running one must both be mainsChecks, the blob GitHub's main holds. The
+	// worktree is read again last of all: it must still be clean at the judged commit. What can't be told records
+	// nothing, and nothing here changes the run.
 	private async Task RecordTestedTreeAsync(
 		string worktree, GateResult result, string? mainsChecks, CancellationToken cancellationToken)
 	{
-		if (string.IsNullOrWhiteSpace(testedTreeFolder) || result.ChecksFrom is not null || mainsChecks is null)
-		{
-			return;
-		}
-
-		CommandResult list = await checks.RunAsync(["--list", "--in", worktree], cancellationToken).ConfigureAwait(false);
-		if (list.ExitCode != 0 || !ListsNoSlowProject(list.Output))
+		if (string.IsNullOrWhiteSpace(testedTreeFolder) || mainsChecks is null)
 		{
 			return;
 		}
@@ -387,8 +387,9 @@ public sealed partial class Gate(
 	// go-ahead or on none; a first read that gave no job leaves nothing to compare.
 	private sealed record PushedJob(JobFolder Folder, int Stops, bool OnGoAhead, bool WasThere, Job? First);
 
-	// What one run of the rules found, and the id GitHub's main has for factory/checks.sh when this run may record its
-	// tested tree and the main checkout's copy was that blob right before the checks started; null otherwise.
+	// What one run of the rules found, and the id GitHub's main has for factory/checks.sh when the main checkout's copy
+	// was that blob before the checks started and they ran in a fresh checkout, so their count may be recorded; null
+	// otherwise.
 	private sealed record JudgedRun(GateResult Result, string? MainsChecks);
 
 	// A passing run of the checks at a head against a GitHub main, and its log.
@@ -624,10 +625,15 @@ public sealed partial class Gate(
 			&& await RunsChecksAsync(onGitHub, cancellationToken).ConfigureAwait(false)
 				? onGitHub
 				: null;
+		// A count to record is the baseline's only when it's made as the baseline's is. Where the fresh checkout can't
+		// stand in, the checks run in the job's worktree and that run alone decides, with nothing to record.
+		CommandResult? freshRun = mainsChecks is null
+			? null
+			: await RunInFreshCheckoutAsync(worktree, branch.Head, cancellationToken).ConfigureAwait(false);
 		string[] checkArgs = job.Merge ? ["--merge", "--in", worktree] : ["--in", worktree];
-		CommandResult checkRun = reused is null
-			? await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false)
-			: new CommandResult(0, reused.Log, string.Empty);
+		CommandResult checkRun = reused is not null
+			? new CommandResult(0, reused.Log, string.Empty)
+			: freshRun ?? await checks.RunAsync(checkArgs, cancellationToken).ConfigureAwait(false);
 		// One planted while the checks ran was read by them, so the run can't be judged.
 		if (await FindBuildFilesAboveAsync(worktree, branch.MergeBase, main.RootBlobs, cancellationToken)
 				.ConfigureAwait(false) is { Count: > 0 } after)
@@ -669,7 +675,7 @@ public sealed partial class Gate(
 		return Outcome<JudgedRun>.Ok(new JudgedRun(
 			new GateResult(
 				branch.Head, failures, log, tests, forPerson, protectedChanged, seen, main.Commit, reused?.At, tightening),
-			mainsChecks));
+			freshRun is null ? null : mainsChecks));
 	}
 
 	// Each protected file the branch changed, from where the branch left main to its head: the base the changed-file
@@ -724,10 +730,10 @@ public sealed partial class Gate(
 
 	private async Task<Outcome<TestBaseline>> CountMainAsync(CancellationToken cancellationToken)
 	{
-		string root = folders.RepositoryRoot;
 		// The commit GitHub's main is, which origin/main was checked to be: never the name again, which a sandboxed
 		// command could move after the check.
-		Outcome<OriginMain> github = await origin.ReadAsync(root, cancellationToken).ConfigureAwait(false);
+		Outcome<OriginMain> github = await origin.ReadAsync(folders.RepositoryRoot, cancellationToken)
+			.ConfigureAwait(false);
 		if (github.Value is not OriginMain main)
 		{
 			return Outcome<TestBaseline>.Fail(github.ErrorCode!, github.Message!);
@@ -741,14 +747,66 @@ public sealed partial class Gate(
 			return Outcome<TestBaseline>.Ok(new TestBaseline(head, tested.Tests, Reused: true));
 		}
 
+		return await InNewCheckoutAsync(
+				"workshop-main-tests-", head, worktree => CountInAsync(worktree, main, cancellationToken), cancellationToken)
+			.ConfigureAwait(false);
+	}
+
+	// Counts main's tests in its checkout.
+	private async Task<Outcome<TestBaseline>> CountInAsync(
+		string worktree, OriginMain main, CancellationToken cancellationToken)
+	{
+		// The checkout comes from the objects in the checkout's .git, which sandboxed commands can add to, so the
+		// files that steer the run are held to GitHub's own blob ids before it starts.
+		if (await FindNotGitHubsAsync(worktree, main.RootBlobs, cancellationToken).ConfigureAwait(false)
+			is { Count: > 0 } differ)
+		{
+			return Outcome<TestBaseline>.Fail(
+				"Gate.OriginMismatch",
+				$"origin/main's checkout from the checkout's .git differs from GitHub's main in {string.Join(", ", differ)}"
+					+ ", so its count can't be trusted. Something changed the checkout's .git: look before going on.");
+		}
+
+		// origin/main's own checks.sh, which checks its own tree: what main runs, whatever the main checkout's copy.
+		CommandResult checkRun = await (scripts ?? new ProcessCommandRunner("bash"))
+			.RunAsync([Path.Combine(worktree, "factory", "checks.sh")], cancellationToken)
+			.ConfigureAwait(false);
+		// Looked for again, as one planted while the checks ran could have changed what they restored.
+		if (FindNuGetConfigsAbove(worktree) is { Count: > 0 } after)
+		{
+			return NuGetConfigsAbove<TestBaseline>(after);
+		}
+
+		if (checkRun.ExitCode == 0)
+		{
+			return Outcome<TestBaseline>.Ok(new TestBaseline(main.Commit, CountTests(checkRun.Output)));
+		}
+
+		// The worktree goes with its test results, so the run's output is kept for the person to read.
+		string log = Path.Combine(folders.Root, "main-tests.log");
+		Directory.CreateDirectory(folders.Root);
+		await File.WriteAllTextAsync(log, checkRun.Output + checkRun.Error, CancellationToken.None)
+			.ConfigureAwait(false);
+		return Outcome<TestBaseline>.Fail(
+			"Gate.ChecksFailed",
+			$"factory/checks.sh exited with {checkRun.ExitCode} on main, as {log} shows; fix main first.");
+	}
+
+	// Does this in a new checkout of a commit, given its folder, and removes the checkout however that ends. The
+	// baseline's and a recording merge gate's are made here alike, so the same files give the same count.
+	private async Task<Outcome<T>> InNewCheckoutAsync<T>(
+		string prefix, string commit, Func<string, Task<Outcome<T>>> use, CancellationToken cancellationToken)
+		where T : class
+	{
 		// A folder of its own outside the repository, which only this user can open: no file in the main checkout,
 		// ignored ones included, sits above it for the build to pick up, and two counts never share one. The stubs
 		// beside the worktree end the build's search upward there. It's made in the scratch folder and nowhere else:
 		// sandboxed commands can write the system's temporary folder, so a count without one is refused.
-		Outcome<string> made = GateFolder.Create(scratchFolder ?? string.Empty, "workshop-main-tests-");
+		string root = folders.RepositoryRoot;
+		Outcome<string> made = GateFolder.Create(scratchFolder ?? string.Empty, prefix);
 		if (made.Value is not string folder)
 		{
-			return Outcome<TestBaseline>.Fail(
+			return Outcome<T>.Fail(
 				"Gate.GitFailed", $"The temporary folder for the baseline couldn't be made: {made.Message}");
 		}
 
@@ -758,58 +816,158 @@ public sealed partial class Gate(
 			await WriteStubsAsync(folder).ConfigureAwait(false);
 			if (FindNuGetConfigsAbove(worktree) is { Count: > 0 } before)
 			{
-				return NuGetConfigsAbove(before);
+				return NuGetConfigsAbove<T>(before);
 			}
 
 			// The add runs outside the sandbox in the checkout, whose git config sandboxed commands can write: it runs
 			// no filter and no hook that config names, and fetches no blob the checkout lacks from a promisor remote.
-			CommandResult added = await WorktreeGit.AddAsync(git, root, worktree, head, cancellationToken)
+			CommandResult added = await WorktreeGit.AddAsync(git, root, worktree, commit, cancellationToken)
 				.ConfigureAwait(false);
-			if (added.ExitCode != 0)
-			{
-				return Outcome<TestBaseline>.Fail("Gate.GitFailed", added.Error.Trim());
-			}
-
-			// The checkout comes from the objects in the checkout's .git, which sandboxed commands can add to, so the
-			// files that steer the run are held to GitHub's own blob ids before it starts.
-			if (await FindNotGitHubsAsync(worktree, main.RootBlobs, cancellationToken).ConfigureAwait(false)
-				is { Count: > 0 } differ)
-			{
-				return Outcome<TestBaseline>.Fail(
-					"Gate.OriginMismatch",
-					$"origin/main's checkout from the checkout's .git differs from GitHub's main in {string.Join(", ", differ)}"
-						+ ", so its count can't be trusted. Something changed the checkout's .git: look before going on.");
-			}
-
-			// origin/main's own checks.sh, which checks its own tree: what main runs, whatever the main checkout's copy.
-			CommandResult checkRun = await (scripts ?? new ProcessCommandRunner("bash"))
-				.RunAsync([Path.Combine(worktree, "factory", "checks.sh")], cancellationToken)
-				.ConfigureAwait(false);
-			// Looked for again, as one planted while the checks ran could have changed what they restored.
-			if (FindNuGetConfigsAbove(worktree) is { Count: > 0 } after)
-			{
-				return NuGetConfigsAbove(after);
-			}
-
-			if (checkRun.ExitCode == 0)
-			{
-				return Outcome<TestBaseline>.Ok(new TestBaseline(head, CountTests(checkRun.Output)));
-			}
-
-			// The worktree goes with its test results, so the run's output is kept for the person to read.
-			string log = Path.Combine(folders.Root, "main-tests.log");
-			Directory.CreateDirectory(folders.Root);
-			await File.WriteAllTextAsync(log, checkRun.Output + checkRun.Error, CancellationToken.None)
-				.ConfigureAwait(false);
-			return Outcome<TestBaseline>.Fail(
-				"Gate.ChecksFailed",
-				$"factory/checks.sh exited with {checkRun.ExitCode} on main, as {log} shows; fix main first.");
+			return added.ExitCode == 0
+				? await use(worktree).ConfigureAwait(false)
+				: Outcome<T>.Fail("Gate.GitFailed", added.Error.Trim());
 		}
 		finally
 		{
 			// Removed when the checks fail or the run is stopped too; a killed process leaves its temporary folder.
 			await RemoveWorktreeAsync(root, folder, worktree).ConfigureAwait(false);
 		}
+	}
+
+	// Runs the merge gate's checks in a fresh checkout of the judged commit, where no file git ignores in the job's
+	// worktree can steer the build or change which tests run. The passing run, with its results in the worktree, or null
+	// when it can't stand in for the run there: nothing about the fresh checkout judges the job.
+	private async Task<CommandResult?> RunInFreshCheckoutAsync(
+		string worktree, string head, CancellationToken cancellationToken)
+	{
+		try
+		{
+			Outcome<CommandResult> run = await InNewCheckoutAsync(
+					"workshop-merge-tests-", head, fresh => RunMergeChecksAsync(fresh, worktree, cancellationToken),
+					cancellationToken)
+				.ConfigureAwait(false);
+			return run.Value;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
+	}
+
+	private async Task<Outcome<CommandResult>> RunMergeChecksAsync(
+		string fresh, string worktree, CancellationToken cancellationToken)
+	{
+		// A baseline runs no slow tier, so a tree with a slow test project has no count to give it.
+		CommandResult list = await checks.RunAsync(["--list", "--in", fresh], cancellationToken).ConfigureAwait(false);
+		if (list.ExitCode != 0 || !ListsNoSlowProject(list.Output))
+		{
+			return Outcome<CommandResult>.Fail("Gate.ChecksFailed", "The tree may have a slow test project.");
+		}
+
+		CommandResult run = await checks.RunAsync(["--merge", "--in", fresh], cancellationToken).ConfigureAwait(false);
+		if (FindNuGetConfigsAbove(fresh) is { Count: > 0 } after)
+		{
+			return NuGetConfigsAbove<CommandResult>(after);
+		}
+
+		return run.ExitCode == 0 && TryPutResults(fresh, worktree)
+			? Outcome<CommandResult>.Ok(run)
+			: Outcome<CommandResult>.Fail("Gate.ChecksFailed", "The fresh checkout gave no passing run to judge.");
+	}
+
+	// The records checks.sh leaves of a pass, which vouch for the folder the checks ran in and no other.
+	private static readonly string[] PassRecords = ["checks-passed", "checks-ignored"];
+
+	// Puts the fresh checkout's test results in the place of the worktree's, where the coverage rule, the report and a
+	// later run that reuses these checks read them. False when there are none, or when they can't be put there.
+	private static bool TryPutResults(string fresh, string worktree)
+	{
+		DirectoryInfo results = new(Path.Combine(fresh, "TestResults"));
+		if (!results.Exists || results.LinkTarget is not null)
+		{
+			return false;
+		}
+
+		string place = Path.Combine(worktree, "TestResults");
+		try
+		{
+			// A link there goes as a link: neither delete enters what it leads to.
+			if (Directory.Exists(place))
+			{
+				Directory.Delete(place, recursive: true);
+			}
+			else
+			{
+				File.Delete(place);
+			}
+
+			CopyFolder(results, place, PassRecords);
+			NameFilesIn(Path.Combine(place, "coverage", "Cobertura.xml"), [fresh, PhysicalPath(fresh)], worktree);
+			return true;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or XmlException)
+		{
+			return false;
+		}
+	}
+
+	// Copies a folder but for these files at its top: a rename would fail between two filesystems. The job's own tests
+	// write there, so a link, which could bring over any file, ends the copy, and a file that says it's empty isn't
+	// opened, since a named pipe says so too and would hold the copy for ever.
+	private static void CopyFolder(DirectoryInfo from, string to, IReadOnlyList<string> leftOut)
+	{
+		Directory.CreateDirectory(to);
+		foreach (FileSystemInfo entry in from.EnumerateFileSystemInfos().Where(entry => !leftOut.Contains(entry.Name)))
+		{
+			string copy = Path.Combine(to, entry.Name);
+			if (entry.LinkTarget is not null)
+			{
+				throw new IOException($"{entry.FullName} is a link.");
+			}
+
+			if (entry is DirectoryInfo folder)
+			{
+				CopyFolder(folder, copy, []);
+			}
+			else if (entry is FileInfo { Length: > 0 } file)
+			{
+				file.CopyTo(copy);
+			}
+			else
+			{
+				File.Create(copy).Dispose();
+			}
+		}
+	}
+
+	// Names each file the coverage report measured under one of these roots as the same file in the worktree. The
+	// report has the physical path where a folder above the checkout is a link.
+	private static void NameFilesIn(string path, IReadOnlyList<string> roots, string worktree)
+	{
+		if (!File.Exists(path))
+		{
+			return;
+		}
+
+		// The report names a DTD on the web; it's never fetched.
+		XmlReaderSettings settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
+		XDocument report;
+		using (XmlReader reader = XmlReader.Create(path, settings))
+		{
+			report = XDocument.Load(reader);
+		}
+
+		foreach (XAttribute file in report.Descendants("class").Attributes("filename"))
+		{
+			string? root = roots.FirstOrDefault(
+				root => file.Value.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+			if (root is not null)
+			{
+				file.Value = worktree + file.Value[root.Length..];
+			}
+		}
+
+		report.Save(path);
 	}
 
 	// The build files at the baseline worktree's root, its tool manifest and its checks.sh whose bytes aren't the blob
@@ -849,9 +1007,10 @@ public sealed partial class Gate(
 	// The script the baseline runs from its own worktree, and a job's checks from the main checkout.
 	private const string SteeringScript = "factory/checks.sh";
 
-	private static Outcome<TestBaseline> NuGetConfigsAbove(List<string> found)
+	private static Outcome<T> NuGetConfigsAbove<T>(List<string> found)
+		where T : class
 	{
-		return Outcome<TestBaseline>.Fail(
+		return Outcome<T>.Fail(
 			"Gate.BuildFileAbove",
 			$"NuGet would read these above the baseline's folder, and could restore other packages: "
 				+ $"{string.Join(", ", found)}. Remove each, then count again.");
@@ -1123,7 +1282,7 @@ public sealed partial class Gate(
 	// scratch folder.
 	private async Task RemoveWorktreeAsync(string root, string folder, string worktree)
 	{
-		// The checks ran main's own tests in that worktree, which can write the checkout's git config: the remove and
+		// The checks ran the commit's own tests in that worktree, which can write the checkout's git config: the remove and
 		// the prune run no program it names and no hook, one the config names by itself included. Forced, the remove
 		// starts no status, so it needs no filter turned off. When the hooks can't be turned off neither runs, and
 		// git's record of the worktree waits for a later prune.

@@ -444,10 +444,13 @@ visual snapshots.
 - `--locked-mode` needs `RestorePackagesWithLockFile` in `Directory.Build.props`.
 - The E2E tests' browser runs in Playwright's Docker image, so no machine installs browsers.
 - The gate fails when the number of tests that ran drops below `main`'s.
-- When a passed `--merge` run recorded the tree GitHub names for `main`, `gate.cs --baseline` saves that run's count for
-  `main`'s commit without running the checks and prints `REUSED`; in every other case it counts. The record is in the
-  person's cache folder, which sandboxed commands can't write. A passed `--merge` run records nothing, and leaves the
-  earlier record, in four cases: its tree has a slow test project; it reused an earlier run's checks; its commit's
+- When a passed `--merge` run recorded the tree GitHub names for `main`, `gate.cs --baseline` saves that run's count
+  for `main`'s commit without running the checks and prints `REUSED`; in every other case it counts. The record is in
+  the person's cache folder, which sandboxed commands can't write. A `--merge` run that may record runs its checks in
+  a fresh checkout of the judged commit, made as the baseline's is, so no file git ignores in the job's worktree
+  changes the count. A passed `--merge` run records nothing, and leaves the earlier record, in five cases: its tree
+  has a slow test project; it reused an earlier run's checks; its checks couldn't run, or didn't pass, in that fresh
+  checkout, or their results couldn't be put in the job's worktree, so they ran in the job's worktree; its commit's
   `factory/checks.sh`, or the main checkout's copy that ran, isn't the one GitHub's `main` holds; or the worktree,
   read again right before the record, isn't clean at the judged commit. What the Gate can't tell counts as such a
   case.
