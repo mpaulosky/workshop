@@ -341,7 +341,9 @@ The board only shows the question and copies an option's words. The person still
   Then the options that fit the job:
   - a go-ahead at the head the person saw: they say `go ahead with #<n>`, and you run
     `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, with `<head>` written out (the pull
-    request's `headRefOid`, or `gate.json`'s `head` on a held job), then step 7.4. That written head is the one the
+    request's `headRefOid`), then step 7.4. On a held job the question writes only the commit of the copy it shows, and
+    none without a copy, as [the held go-ahead rule](#workshop-with-anything-else) says. That written head is the one
+    the
     go-ahead takes ([/workshop with anything else](#workshop-with-anything-else)). A job with no pushed or held head,
     such as one with no spec, has no go-ahead to give;
   - send it back to Build with named changes (`#<n>: <the changes>`), from the open findings;
@@ -990,6 +992,7 @@ again before the next gate or baseline.
    also when the run ends, whichever step escalated it: step 6.8, step 7.3 or any other. Never remove it while a
    reviewer or the approver of that job is running.
    One read of a job's commits stays in the worktree, the parent check of a manual job's fix, and runs with `<git>`.
+   So does step 7.4.1's read of an unpushed merge's parents.
    The look for `<main>` above runs with `<git>` too, in the checkout.
    `<git>` stands for a read that must not trust the worktree's `.git`, where a job's commands can plant a replace
    ref, a grafts file, a shallow file or a commit-graph: it ignores all four and fetches nothing, with the options
@@ -1098,7 +1101,9 @@ again before the next gate or baseline.
    `factory/jobs/`, don't escalate and don't ask for a go-ahead: stop and tell the person, and the job stays at the
    Stage it's at. With no kept head, no copy is made: the start of step 7 has escalated the job, and its rule on the
    diff holds.
-   Then `job.cs move <n> escalated --note "protected paths: held for a person"`. Show the person the full diff as
+   Then `job.cs move <n> escalated --note "protected paths: held for a person"`. Write into the question's go-ahead the
+   commit that copy was made at, never `gate.json`'s `head`, as [the held go-ahead rule](#workshop-with-anything-else)
+   says. Show the person the full diff as
    the reviewers' copy, at the path step 6.1's review form printed at the kept head, taken from your conversation
    and never from a file, and never `factory/jobs/<n>/review.diff`, every reviewer's answer and `gate.json`'s
    `protectedChanged`, each with its verdict from
@@ -1323,8 +1328,9 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
    Then stop and ask the person ([Ask the person](#ask-the-person)), with the pull request's head written into the
    go-ahead.
    A held and unpushed job (step 7.1) may have no pull request, or one at an old head: mark none ready, put the
-   comment where step 6.8 puts it, on the issue, and write into the go-ahead `gate.json`'s `head`, or the head of the
-   latest run that passed when step 7.1 goes by that run.
+   comment where step 6.8 puts it, on the issue, and write into the go-ahead the commit of the copy the question shows,
+   never `gate.json`'s `head`, as [the held go-ahead rule](#workshop-with-anything-else) says. With no copy to show,
+   write none.
    On a held and unpushed job, the copy comes before the move to Escalated above: when you hold a kept head but no
    copy made at it, make it first, as step 6.8's rule on the copy says, with the same end when it can't be made, so
    the job stays at Approve, unmoved and with no go-ahead asked for. The question then shows the person the full
@@ -1355,7 +1361,25 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
    agree, and never take a SHA-256 from the file on disk: a missing or different file escalates as above.
    1. Bring the branch up to date. First read the worktree's head
       (`git -C .worktrees/<n> rev-parse HEAD`): it must be the kept head or, when step 7.4.3 sent the job back here,
-      the head the earlier step 7.4.1 left. Keep it in your conversation as `<before>`. Then `git fetch origin main`,
+      the head the earlier step 7.4.1 left. Keep it in your conversation as `<before>`.
+      **The unpushed merge.** One other head is taken, since a session can end between this step's merge of `main`
+      and its push. When a go-ahead typed in this session makes the kept head the pull request's head
+      (`gh pr view <pr> --repo <repository> --json headRefOid --jq .headRefOid` prints the kept head), and the
+      worktree's head is another commit, take the worktree's head as `<before>` only when all three of these hold:
+      - Its parents, read with `<git> -C .worktrees/<n> rev-list --parents -n 1 <the worktree's head>` (`<git>` as
+        step 6.1 states it), are exactly two: the kept head first, and then one other commit. The other order, one
+        parent or three don't pass.
+      - GitHub's `main` contains that other commit: `gh api 'repos/<repository>/compare/main...<that commit>' --jq
+        .ahead_by` exits 0 and prints exactly `0`. Any other number, any other output or a failed call doesn't
+        pass, and the local `origin/main` is never asked in its place.
+      - This step's check below, run with the kept head as `<before>`, that commit as `<main>` and the worktree's
+        head as `<after>`, prints exactly `MATCHES`.
+
+      The go-ahead stays recorded at the head the person saw, never at the merge commit: record none for the
+      worktree's head. The step then goes on as usual. Anything else, a pull request at another head included, or
+      a job with no go-ahead typed in this session, gets `job.cs move <n> escalated --note "head moved after
+      review"`, as any other head does.
+      Then `git fetch origin main`,
       `WORKSHOP_PULL=1 git pull --ff-only` (when it fails, stop and ask, as in step 0.1) and refresh the baseline as
       in step 0. Then merge `main` by its id, in three steps:
       - Read `<main>`, `git rev-parse origin/main`, now: after the fetch, the pull and the baseline refresh, and
@@ -1622,7 +1646,9 @@ nothing against an agent, which can write `factory/jobs/`.
    its own conversation, never in a file an agent can write; for a job a go-ahead holds, the head named in the
    person's go-ahead, typed to `/workshop` in this lead's session, is that head, never one read from `job.json`. It
    reads the worktree's head again before step 7.4.1 merges `main`, where it must be the reviewed head, or the head an
-   earlier step 7.4.1 left when step 7.4.3 sent it back; after step 7.4.1, where it must have the reviewed head as its
+   earlier step 7.4.1 left when step 7.4.3 sent it back, or the unpushed merge that step 7.4.1 takes after a go-ahead
+   typed in this lead's session, by that step's three looks and no others; after step 7.4.1, where it must have the
+   reviewed head as its
    first parent and the fetched `origin/main` as its second (on a retry, the head the earlier step 7.4.1 left as its
    first parent), or be unchanged when the merge brought nothing in; and right before step 7.4.3's `job.cs merge`,
    where it must still be the head step 7.4.1 left and step 7.4.2 pushed. The lead keeps the head each step 7.4.1
@@ -1882,9 +1908,16 @@ your conversation.
   Their word replaces the approver's, so don't spawn it; the merge steps still bring the branch up to
   date, re-gate it and wait for CI. Only the person who's asked counts: a comment on the issue or the pull request isn't
   a go-ahead. It holds until the job escalates again ([A go-ahead that holds](#a-go-ahead-that-holds)).
-- **A go-ahead on a held job** (`gate.json` has `held`, whether a pull request is open or not): the person
-  saw the local diff, so `<head>` is `gate.json`'s `head`, which must still be the worktree's
-  (`git -C .worktrees/<n> rev-parse HEAD`); when it isn't, say so and stop. Save their words to `feedback.md`, then
+- **A go-ahead on a held job** (`gate.json` has `held`, whether a pull request is open or not): the person saw the local
+  diff, so only the held go-ahead rule says whether it's recorded, and `<head>` is the commit that rule names.
+  **The held go-ahead rule.** A go-ahead on a held job is recorded only at the commit written in the question the person
+  answered, kept in your conversation and never read back from a file. That commit must equal the commit of the copy the
+  person was shown, and `gate.json`'s `head` and the worktree's `HEAD` (`git -C .worktrees/<n> rev-parse HEAD`) must
+  both still equal it. Otherwise nothing is recorded, never at a new head: ask the person again, with a copy made at the
+  commit the new question names. With no commit written in a question, or no copy shown, nothing is recorded either,
+  neither at `gate.json`'s `head` nor at the copy's commit: ask again the same way. The rule matters only where a person
+  reviews protected changes, since no push is held elsewhere.
+  When the rule records it, save their words to `feedback.md`, then
   `job.cs move <n> approve --go-ahead <head> --note "go-ahead from <person>"`, which also records the protected
   changes they saw. Then `gate.cs <n> --release`, which pushes that head as it is, without rerunning the checks, and
   prints `PUSHED`. Refused with `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and
@@ -1899,7 +1932,8 @@ your conversation.
   person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead waits for the Gate. Keep the
   commit they saw in your conversation only, fixed as you read their message and never read again later: the head
   written in the question they answered, or with none, a head you noted in your conversation when you showed them the
-  job, before this Gate started. Never read it back from `feedback.md` or any other file, which an agent or the branch's
+  job, before this Gate started. On a held job only the commit written in the question counts, as the held go-ahead rule
+  says. Never read it back from `feedback.md` or any other file, which an agent or the branch's
   tests can write, and never take it from `gate.json` or the pull request while the job's own Gate runs: that Gate
   deletes the old `gate.json`, writes its own and can push before it exits, so either may already show a head the person
   never read. With no such commit in your conversation, as after a restart, don't record the go-ahead: say so, and ask
@@ -1911,10 +1945,10 @@ your conversation.
   kind of script runs and the job's own Gate doesn't, whether or not another job's gate runs beside that script, save
   the words at once and record the go-ahead by the bullets above once that script exits. What those bullets run after
   the record keeps its own waits. Those are the two cases where the job's own Gate isn't running. Only there, with no
-  head written in the question, the commit to keep is the pull request's head
-  (`gh pr view <pr> --repo <repository> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`,
-  read as you read
-  their message: no script of that job runs to change them. There too, record it only when the head that bullet reads
+  head written in the question, the commit to keep is the pull request's head (`gh pr view <pr> --repo <repository>
+  --json headRefOid --jq .headRefOid`), read as you read their message: no script of that job runs to change it. On a
+  held job there is none to keep then: the held go-ahead rule records nothing without a commit written in a question.
+  There too, record it only when the head that bullet reads
   is still the commit you kept; when it isn't, don't record it, and ask again with the new head. Never record a go-ahead
   the person gave before they stopped the job: the stop cancelled it, whatever the Gate's result. Once the go-ahead is
   recorded, the job goes on as the bullet above that fits it says: step 7.4, or `gate.cs <n> --release` on a held job.
