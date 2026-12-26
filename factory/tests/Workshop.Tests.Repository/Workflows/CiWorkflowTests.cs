@@ -296,7 +296,7 @@ public sealed partial class CiWorkflowTests
 
 	[Theory]
 	[InlineData("build", "15")]
-	[InlineData("apply", "15")]
+	[InlineData("apply", "25")]
 	[InlineData("checks", "5")]
 	public void Workflow_Job_HasItsTimeLimit(string job, string minutes)
 	{
@@ -312,18 +312,19 @@ public sealed partial class CiWorkflowTests
 	}
 
 	[Theory]
-	[InlineData("build", "Test")]
-	[InlineData("apply", "Test apply.sh")]
-	public void Workflow_TestStep_HasATenMinuteLimit(string job, string name)
+	[InlineData("build", "Test", "10")]
+	[InlineData("apply", "Test apply.sh", "20")]
+	public void Workflow_TestStep_HasItsTimeLimit(string job, string name, string minutes)
 	{
 		// Arrange
 		string workflow = Workflow();
 
 		// Act
-		string step = Step(Job(workflow, job), name);
+		string[] limits = [.. Lines(Step(Job(workflow, job), name))
+			.Where(line => line.StartsWith("        timeout-minutes:", StringComparison.Ordinal))];
 
 		// Assert
-		Lines(step).Should().ContainSingle(line => line == "        timeout-minutes: 10");
+		limits.Should().Equal($"        timeout-minutes: {minutes}");
 	}
 
 	[Fact]
