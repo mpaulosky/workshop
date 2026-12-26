@@ -705,7 +705,7 @@ git's status trusts the size and times the index holds for a file, which a job's
 edited file's, so the status compares contents itself: every tracked plain file git's status didn't list and no mark
 covers is hashed with every filter off (`hash-object --no-filters`, and once more as git would store it only when
 that id isn't the index's, since a committed `.gitattributes` can convert it), and one whose contents aren't the
-index's is ` M <path>`. A file a committed `.gitattributes` converts, such as a CRLF checkout, isn't reported. A
+index's is marked `M`. A file a committed `.gitattributes` converts, such as a CRLF checkout, isn't reported. A
 tracked path that is on disk and is no plain file is reported the same way and never opened or hashed. Filters stay
 off, so a file whose committed contents only a filter program makes (Git LFS, for example) now always counts as
 changed, where the index's cached entry used to make it look clean. A tracked file whose name isn't UTF-8 can't be

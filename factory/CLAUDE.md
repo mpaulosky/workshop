@@ -919,10 +919,10 @@
   compared by contents: `hash-object --no-filters -- <path>…`, in the batches one command takes, and, only for the
   files whose id isn't the index's, `hash-object -- <path>…` after one more listing of the filters, with every
   filter off, since a committed `.gitattributes` can convert a file (a CRLF checkout, `text=auto`). A file is
-  unchanged when either id is the index's; any other, and one `hash-object` gave no id for, is a line ` M <path>`,
+  unchanged when either id is the index's; any other, and one `hash-object` gave no id for, is its line marked `M`,
   in the index's order, and a path git's status lists gets no second line. `hash-object` writes no object and the
   index's bytes stay as they were. A path that is on disk and is no plain file (a named pipe, a link whatever it
-  leads to, a folder) is ` M <path>` too and is never opened or hashed; an empty file needs no `hash-object` and is
+  leads to, a folder) is marked `M` too and is never opened or hashed; an empty file needs no `hash-object` and is
   unchanged when the index holds the empty blob's id, in SHA-1 or SHA-256; and one that isn't on disk is git's own
   status's to list. Filters stay off, so a file whose committed contents only a filter program makes (Git LFS, for
   example) now always counts as changed, where the cached entry used to make it look clean. A tracked file whose
