@@ -1676,8 +1676,10 @@ public sealed class WorktreeGitTests : IDisposable
 			await AwkwardFileNames.WriteAsync(root, name, "notes\n");
 			(await PlainStatusAsync(git, root)).Should().BeEmpty("info/exclude hides the file from a plain status");
 
+			RecordingGit recorded = new(git);
+
 			// Act
-			CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
+			CommandResult status = await WorktreeGit.StatusAsync(recorded, root, TestContext.Current.CancellationToken);
 
 			// Assert
 			status.Should().Be(AwkwardFileNames.IsUtf8(name)
@@ -1685,6 +1687,15 @@ public sealed class WorktreeGitTests : IDisposable
 				: new CommandResult(
 					128, string.Empty,
 					$"{root} has an untracked file whose path isn't UTF-8, so its changes can't be read.\n"));
+
+			// A file git finds no rule for is reported too, so the status alone doesn't show that git was asked about the
+			// file itself. The same question, asked again, names the rule that hides it.
+			recorded.Of("check-ignore").Should().HaveCount(AwkwardFileNames.IsUtf8(name) ? 1 : 0);
+			foreach ((string line, _) in recorded.Of("check-ignore"))
+			{
+				(await git.RunAsync(line.Split('|'), TestContext.Current.CancellationToken))
+					.Output.Should().Contain(":*.log\t", "info/exclude's rule hides the file");
+			}
 		}
 		finally
 		{
