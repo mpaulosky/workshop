@@ -8950,7 +8950,7 @@ public sealed class WorkshopSkillTests
 		echo "BRANCH=$(cat "$dir/HEAD")"
 		echo "MERGE=$(cd "$dir" && ls | grep -E '^(MERGE_|AUTO_MERGE)' | tr '\n' ' ')"
 		echo "A=$(cat .worktrees/7/a.txt)"
-		echo "FILES=$(cd .worktrees/7 && ls -A | grep -vE '^\.git' | tr '\n' ' ')"
+		echo "FILES=$(cd .worktrees/7 && LC_ALL=C ls -A | grep -vE '^\.git' | tr '\n' ' ')"
 		echo "SUB=$(cat .worktrees/7/sub/a.txt 2>/dev/null)"
 		""";
 
