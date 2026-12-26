@@ -68,8 +68,8 @@ namespace Workshop.Gates;
 /// <param name="scratchFolder">
 ///   Where the baseline, and a <c>--merge</c> run that may record its count, make the folder of their fresh checkout:
 ///   the person's cache folder (<see cref="GateFolder.Cache" />), or a test's own. Left out or blank, every baseline
-///   count is refused with <c>Gate.GitFailed</c>, and a <c>--merge</c> run's checks run in the job's worktree and record
-///   nothing: the system's temporary folder, which sandboxed commands can write, is never a fallback.
+///   count is refused with <c>Gate.GitFailed</c>, and a <c>--merge</c> run's checks run in the job's worktree and
+///   record nothing: the system's temporary folder, which sandboxed commands can write, is never a fallback.
 /// </param>
 /// <param name="trustedBuildFiles">
 ///   The build files above the repository a person keeps on purpose (<see cref="TrustedBuildFiles" />), which a job's
