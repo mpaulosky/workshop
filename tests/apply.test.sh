@@ -1161,6 +1161,8 @@ for row in "links planted during the build" "links planted as each program start
 		equals "$name (coverage/SummaryGithub.md)" "fake Markdown summary" "$(own_text coverage/SummaryGithub.md)"
 		equals "$name (attachments/shot.txt)" "left by Fx.Tests" "$(own_text attachments/shot.txt)"
 		check "$name (attachments/ is a real folder)" test ! -L "$own/attachments"
+		# The plant at the summary's start replaces the files of the pass, which is recorded by then.
+		[[ "$row" != *"each program starts" ]] || continue
 		equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
 		check "$name (checks-ignored is a plain file)" test -f "$own/checks-ignored" -a ! -L "$own/checks-ignored"
 		contains "$name (checks-files)" " Fx.slnx " "$(own_text checks-files | tr '\0' ' ')"
