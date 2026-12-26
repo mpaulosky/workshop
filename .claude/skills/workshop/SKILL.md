@@ -1714,9 +1714,10 @@ under `factory/jobs/`, which git ignores.
   Escalated and `gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`. Otherwise don't record
   it: say why, and ask them again when the job next waits on a person. While only another job's gate runs, save the
   words at once too, and record the go-ahead by the bullets above at once, without waiting for that gate. While another
-  kind of script runs, save the words at once and record the go-ahead by the bullets above once that script exits. What
-  those bullets run after the record keeps its own waits. Those are the two cases where the job's own Gate isn't
-  running. Only there, with no head written in the question, the commit to keep is the pull request's head
+  kind of script runs and the job's own Gate doesn't, whether or not another job's gate runs beside that script, save
+  the words at once and record the go-ahead by the bullets above once that script exits. What those bullets run after
+  the record keeps its own waits. Those are the two cases where the job's own Gate isn't running. Only there, with no
+  head written in the question, the commit to keep is the pull request's head
   (`gh pr view <pr> --json headRefOid --jq .headRefOid`) or, on a held job, `gate.json`'s `head`, read as you read
   their message: no script of that job runs to change them. There too, record it only when the head that bullet reads
   is still the commit you kept; when it isn't, don't record it, and ask again with the new head. Never record a go-ahead
