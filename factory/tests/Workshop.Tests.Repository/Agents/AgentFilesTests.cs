@@ -316,7 +316,8 @@ public sealed partial class AgentFilesTests
 	}
 
 	// Builders run side by side with one $TMPDIR between them, so two that save a test's output under one name overwrite
-	// each other's.
+	// each other's. The folder is a new private one, since anyone on the machine could make a guessable one in /tmp first
+	// and then read or swap what the builder saves there.
 	[Fact]
 	public void Instructions_Builder_PutsItsScratchFilesInAFolderNamedForItsJob()
 	{
@@ -328,9 +329,12 @@ public sealed partial class AgentFilesTests
 
 		// Assert
 		worktree.Should().Contain(
-			"Put every scratch file you write outside the worktree, such as a saved test output, in your own job's folder, "
-			+ "`${TMPDIR:-/tmp}/job-<issue>/`, made first with `mkdir -p`, and never directly in `$TMPDIR`: builders "
-			+ "running side by side share it, and one job's file would overwrite another's.");
+			"Put every scratch file you write outside the worktree, such as a saved test output, in a new private folder "
+			+ "named for your job. Make it once, with `mktemp -d \"${TMPDIR:-/tmp}/job-<issue>.XXXXXX\"`, use the path it "
+			+ "prints in every later command, and never write directly in `$TMPDIR`: builders running side by side share "
+			+ "it, and one job's file would overwrite another's. Never use a folder at a fixed path instead, which another "
+			+ "user of the machine could have made first.")
+			.And.NotContain("mkdir");
 	}
 
 	// Step 4 has every builder run the line-width check, which is gate.cs; every other form of it judges or pushes a job,
@@ -1551,7 +1555,7 @@ public sealed partial class AgentFilesTests
 
 	// A fix that needs a criterion or test the spec doesn't name is marked, so the orchestrator sends the job to the
 	// approver first and, on its `spec` ruling, the spec-writer adds it, instead of the builder adding behavior the spec
-	// never describes.
+	// never describes. The exception is a manual job, whose person changes its spec.
 	[Theory]
 	[InlineData("workshop-reviewer-code")]
 	[InlineData("workshop-reviewer-security")]
@@ -1571,9 +1575,14 @@ public sealed partial class AgentFilesTests
 				+ "test the spec doesn't name")
 			.And.Contain(
 				"The orchestrator then sends the job to the approver first: on its `spec` ruling the spec-writer adds it, "
-				+ "and the builder builds against that spec, so the spec stays what the job does.")
+				+ "and the builder builds against that spec, so the spec stays what the job does. The exception is a "
+				+ "manual job with no go-ahead that holds and no finding marked `specForbidsFix`: it doesn't go to the "
+				+ "approver, and its person changes its spec.")
 			.And.NotContain("sends the job back to the spec-writer")
 			.And.Contain("`needsSpec` is `true` or `false`");
+		WorkshopReviewStep().Should().Contain(
+			"Unless it's a manual job, whose person changes its spec: `job.cs move <n> approve --note \"review findings "
+			+ "that need the spec\"`");
 	}
 
 	// The approver rules on a disputed finding whether or not it's marked, and only then is a person asked.
@@ -1630,7 +1639,8 @@ public sealed partial class AgentFilesTests
 	}
 
 	// A finding the spec doesn't let the builder fix is marked, so the orchestrator can send it to the approver first
-	// instead of spending a round on it; the mark never lowers its grade.
+	// instead of spending a round on it; the mark never lowers its grade. The exception is a job whose findings are all
+	// marked missing tests, which goes to the spec-writer.
 	[Theory]
 	[InlineData("workshop-reviewer-code")]
 	[InlineData("workshop-reviewer-security")]
@@ -1649,11 +1659,18 @@ public sealed partial class AgentFilesTests
 			.And.Contain("Set `specForbidsFix` to `true` on a `critical` or `warning` finding the spec doesn't let")
 			.And.Contain(
 				"The orchestrator then sends the job to the approver first, which rules on every finding before any person "
-				+ "is asked, instead of back to the builder.")
+				+ "is asked, instead of back to the builder. The exception is a job whose `critical` and `warning` "
+				+ "findings, every reviewer's, are all marked so and are all missing tests: it goes to the spec-writer for "
+				+ "those tests, unless it's a manual job, its go-ahead holds or it has no send-back for tests left.")
 			.And.NotContain("sends those findings to a person")
 			.And.Contain("The mark never changes a finding's grade")
 			.And.Contain("A gap `build.md` lists under `## Gaps the spec leaves open` is still a finding")
 			.And.Contain("mark it `true` only when that line does forbid the fix");
+		WorkshopReviewStep().Should()
+			.Contain("every such finding has `\"specForbidsFix\": true`, and every one of them is a missing test")
+			.And.Contain(
+				"Unless it's a manual job, whose person writes them: `job.cs move <n> spec --tests --note 'tests: <the "
+				+ "criteria>'`");
 	}
 
 	[Theory]
@@ -2580,6 +2597,14 @@ public sealed partial class AgentFilesTests
 	{
 		string text = Regex.Replace(File.ReadAllText(AgentPath("workshop-reviewer-code")), @"\s+", " ");
 		return SkillText.Between(text, "## Test lessons", "## Your answer");
+	}
+
+	// Step 6 of /workshop, whose rules on marked findings the reviewers' files repeat, with its whitespace collapsed.
+	private static string WorkshopReviewStep()
+	{
+		string path = Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md");
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		return SkillText.Between(text, "### 6. Review", "### 7. Approve and merge");
 	}
 
 	private static string AgentPath(string agent)
