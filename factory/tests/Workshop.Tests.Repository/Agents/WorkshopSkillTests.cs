@@ -8496,6 +8496,10 @@ public sealed class WorkshopSkillTests
 	// main moves a populated submodule whose own config names a filter, with submodule.recurse on: the control is
 	// the command that writes the worktree's files, which goes into the submodule without the script's option.
 	[InlineData("submodule", true, " M sub\n")]
+	// The shell already gives one setting through GIT_CONFIG_COUNT, and the config names a filter and a hook.
+	[InlineData("inherited", true, "")]
+	// A branch with no commit of its own that main moved past: plain `git merge` fast-forwards it.
+	[InlineData("no-own-commit", false, "")]
 	public async Task MergeMainScript_WorktreeWithPlantedPrograms_MergesAndRunsNone(
 		string row, bool planted, string status)
 	{
@@ -8521,8 +8525,11 @@ public sealed class WorkshopSkillTests
 		result.Status.Should().Be(status);
 		result.Check.Should().Be("MATCHES\n", "its tree is the one step 7.4.1's check computes");
 		result.LeftInCache.Should().BeEmpty("the script removes its own folder");
+		result.Inherited.Should().Be(
+			row == "inherited" ? "kept\n" : "", "the shell's own setting still holds for the script's last git call");
 		result.Files.Should().Be(row switch
 		{
+			"no-own-commit" => "a.txt=1 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;",
 			"nothing" => "a.txt=branch 2 3 4 5 6 7 8 9;c.txt=gone;",
 			"union" => "a.txt=1 2 3 4 5 6 7 8 9 branch main;c.txt=gone;",
 			"files" => "a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;run.sh=#!/bin/sh;run.sh is executable;",
@@ -8544,6 +8551,8 @@ public sealed class WorkshopSkillTests
 	[InlineData("edited", 2, "", false, " M a.txt\n", "a.txt=branch 2 3 4 5 6 7 8 edited;c.txt=gone;")]
 	[InlineData("in-the-way", 2, "", false, "?? b.txt\n", "a.txt=branch 2 3 4 5 6 7 8 9;b.txt=mine;c.txt=gone;")]
 	[InlineData("cache-is-a-file", 2, "", false, "", "a.txt=branch 2 3 4 5 6 7 8 9;c.txt=gone;")]
+	// The branch's lock file is there, so the last step fails after the index and the files were written.
+	[InlineData("branch-lock", 2, "", false, "", "a.txt=branch 2 3 4 5 6 7 8 9;c.txt=gone;")]
 	public async Task MergeMainScript_MergeThatCantBeMade_LeavesTheWorktreeAsItWas(
 		string row, int exitCode, string printed, bool planted, string status, string files)
 	{
@@ -8565,6 +8574,7 @@ public sealed class WorkshopSkillTests
 		result.MergeState.Should().BeEmpty("no merge is left open, so nothing is left to abort");
 		result.Status.Should().Be(status);
 		result.Files.Should().Be(files);
+		result.IndexSame.Should().BeTrue("the index names the entries it named before");
 		result.LeftInCache.Should().BeEmpty("the script removes its own folder");
 	}
 
@@ -8634,6 +8644,12 @@ public sealed class WorkshopSkillTests
 	[InlineData("empty-git-folder", "control/.worktrees/7 control/.git")]
 	[InlineData("core-worktree", "control-other control/.git/worktrees/7")]
 	[InlineData("link", "control-other control/.git/worktrees/control-other")]
+	// A link at `.git` itself that leads to another worktree's `.git` file: the top-level folder is still the job's.
+	[InlineData("git-link", "control/.worktrees/7 control/.git/worktrees/control-other")]
+	// An empty file at `.git`: plain git fails there by itself, so the row reads which calls the script made.
+	[InlineData("empty-git-file", "")]
+	// The checkout is reached through a symbolic link, which is no other folder: the merge is made.
+	[InlineData("symlinked-checkout", "")]
 	public async Task MergeMainScript_GitAnswersForAnotherFolder_FailsAndChangesNoFolder(string row, string plainGit)
 	{
 		// Arrange
@@ -8646,10 +8662,29 @@ public sealed class WorkshopSkillTests
 		MergeMain result = await RunMergeMainAsync(script, row);
 
 		// Assert
-		result.Control.Should().MatchRegex(
-			"^" + string.Join(' ', plainGit.Split(' ').Select(path => @"\S+/merge-main-test-[^/ ]+/" + Regex.Escape(path)))
-				+ "\n$",
-			"plain git there names another folder or another repository than the worktree's own, or the row proves nothing");
+		if (row == "symlinked-checkout")
+		{
+			result.ExitCode.Should().Be(0, result.Error);
+			result.Output.Should().BeEmpty();
+			result.Parents.Should().Be($"{result.Head} {result.Before} {result.Main}");
+			result.Files.Should().Be("a.txt=branch 2 3 4 5 6 7 8 main;b.txt=new;c.txt=gone;");
+			result.Status.Should().BeEmpty();
+			return;
+		}
+
+		if (row == "empty-git-file")
+		{
+			result.Control.Should().Be(" \n", "plain git fails there by itself");
+			result.Calls.Should().BeEmpty("git is never asked in a folder whose `.git` is an empty file");
+		}
+		else
+		{
+			result.Control.Should().MatchRegex(
+				"^" + string.Join(
+					' ', plainGit.Split(' ').Select(path => @"\S+/merge-main-test-[^/ ]+/" + Regex.Escape(path))) + "\n$",
+				"plain git there names another folder or another repository than the worktree's own");
+		}
+
 		plainGit.Should().NotBe("control/.worktrees/7 control/.git/worktrees/7");
 		result.ExitCode.Should().NotBe(0);
 		result.Error.Should().Be("NO WORKTREE\n");
@@ -8662,6 +8697,32 @@ public sealed class WorkshopSkillTests
 		script.IndexOf("NO WORKTREE", StringComparison.Ordinal).Should().BeGreaterThan(0).And.BeLessThan(firstRead);
 		script.LastIndexOf("NO WORKTREE", StringComparison.Ordinal).Should().BeLessThan(
 			firstRead, "both looks stand before the first read of `HEAD`");
+	}
+
+	// A pager the worktree's git config names would run in the person's terminal, so every git call of the merge
+	// script starts with the `safe` options, which hold `--no-pager` before git's command.
+	[Fact]
+	public void MergeMainScript_EveryGitCall_CarriesNoPager()
+	{
+		// Arrange
+		string script = BashBlock("workshop-merge-main");
+		const string commands = "rev-parse|symbolic-ref|init|fetch|merge-base|merge-tree|commit-tree|pack-objects|config"
+			+ "|update-index|read-tree|update-ref";
+
+		// Act
+		int named = Regex.Count(script, @"(?<![\w./-])git(?![\w/.-])");
+		int uses = Regex.Count(script, @"""\$\{(?:safe|mine)\[@\]\}""");
+		int started = Regex.Count(
+			script, @"""\$\{(?:safe|mine)\[@\]\}""(?:[^\n|;)&]|\\\n)*?\s(?:" + commands + @")\s");
+		int calls = Regex.Count(script, @"(?<=\s)(?:" + commands + @")(?=\s)");
+
+		// Assert
+		script.Should().Contain("safe=(command git --no-pager --no-replace-objects ");
+		script.Should().Contain("mine=(\"${safe[@]}\" --git-dir=\"$own/git\" -C \"$own\")");
+		named.Should().Be(1, "the script names git itself once, in `safe`");
+		calls.Should().Be(17, "these are the script's git calls, the ones in `$(...)` and before a pipe included");
+		started.Should().Be(calls, "each git call starts with `safe` or `mine`");
+		uses.Should().Be(calls + 1, "`safe` and `mine` start nothing but those calls, and `mine` itself");
 	}
 
 	// This git may not know hooks a config names by itself: such a row then proves nothing, and says so.
@@ -9211,7 +9272,10 @@ public sealed class WorkshopSkillTests
 		bool Named = false,
 		string StateBefore = "",
 		string State = "",
-		string Control = "");
+		string Control = "",
+		string Inherited = "",
+		string Calls = "",
+		bool IndexSame = false);
 
 	// Builds the row's checkout, runs plain `git merge` in the control and the skill's script in the other, and reads
 	// what the script left: the head, the branch, the status, the files, step 7.4.1's check and the cache folder.
@@ -9221,7 +9285,9 @@ public sealed class WorkshopSkillTests
 		string work = Path.Combine(scratch, "work");
 		string prefix =
 			(row.EndsWith("functions", StringComparison.Ordinal) ? EveryPersonsFunction : "")
-			+ (row.EndsWith("cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH:$SCRATCH/work\"\n" : "");
+			+ (row.EndsWith("cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH:$SCRATCH/work\"\n" : "")
+			+ (row == "inherited" ? InheritedSetting : "")
+			+ (row == "symlinked-checkout" ? "cd \"$SCRATCH/link\"\n" : "");
 
 		try
 		{
@@ -9257,11 +9323,12 @@ public sealed class WorkshopSkillTests
 			string[] left = Directory.Exists(cache) ? [.. Directory.EnumerateFileSystemEntries(cache)] : [];
 			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
 			(_, string state, _) = await RunBashAsync(MergeMainState, work, scratch, row);
+			string calls = ReadIfThere(Path.Combine(scratch, "calls"));
 			if (AnswersForAnotherFolder.Contains(row))
 			{
 				return new MergeMain(
 					exitCode, output, error, false, workRan, before, main, "", "", "", "", "", "", "", left,
-					StateBefore: stateBefore, State: state, Control: control);
+					StateBefore: stateBefore, State: state, Control: control, Calls: calls);
 			}
 
 			(_, string read, string readError) = await RunBashAsync(MergeMainRead, work, scratch, row);
@@ -9305,13 +9372,23 @@ public sealed class WorkshopSkillTests
 				File.Exists(Path.Combine(scratch, "named")),
 				stateBefore,
 				state,
-				control);
+				control,
+				ReadIfThere(Path.Combine(scratch, "inherited")),
+				calls,
+				Value(found, "INDEX=") == "same");
 		}
 		finally
 		{
 			Directory.Delete(scratch, recursive: true);
 		}
 	}
+
+	private static string ReadIfThere(string path) => File.Exists(path) ? File.ReadAllText(path) : "";
+
+	// One setting the person's shell already hands git through its environment, which a command's own overrides
+	// must come after.
+	private const string InheritedSetting =
+		"export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=workshop.inherited GIT_CONFIG_VALUE_0=kept\n";
 
 	// Reads what the worktree holds after the script, with commands that run no program its git config names.
 	private const string MergeMainRead = """
@@ -9323,6 +9400,7 @@ public sealed class WorkshopSkillTests
 		echo "MERGE=$(ls "$("${git[@]}" rev-parse --git-dir)" | grep -E '^(MERGE_|AUTO_MERGE)' | tr '\n' ' ')"
 		files=
 		echo "SUB=$([[ ! -e sub/.git ]] || "${git[@]}" -C sub rev-parse HEAD)"
+		echo "INDEX=$("${git[@]}" ls-files --stage | cmp -s - "$SCRATCH/work.index" && echo same)"
 		for file in a.txt b.txt c.txt d.txt run.sh .mcp.json sub/a.txt; do
 			[[ -e $file ]] || continue
 			files+="$file=$(tr '\n' ' ' < "$file" | sed 's/ $//');"
@@ -9344,7 +9422,7 @@ public sealed class WorkshopSkillTests
 
 	// The rows in which git, run in the job's worktree, answers for another folder or another repository.
 	private static readonly string[] AnswersForAnotherFolder =
-		["no-git", "no-git-core-worktree", "empty-git-folder", "core-worktree", "link"];
+		["no-git", "no-git-core-worktree", "empty-git-folder", "core-worktree", "link", "git-link", "empty-git-file"];
 
 	// What plain git does in the control: the merge, or for the submodule row the command that writes the worktree's
 	// files, and for a worktree git answers for another folder in, which folder and repository it names.
@@ -9352,7 +9430,7 @@ public sealed class WorkshopSkillTests
 		job="$SCRATCH/control/.worktrees/7"
 		case $ROW in
 			submodule) git -C "$job" read-tree -m -u HEAD "$(cat "$SCRATCH/control.main")" ;;
-			no-git | no-git-core-worktree | empty-git-folder | core-worktree | link)
+			no-git | no-git-core-worktree | empty-git-folder | core-worktree | link | git-link | empty-git-file)
 				echo "$(git -C "$job" rev-parse --show-toplevel) $(git -C "$job" rev-parse --absolute-git-dir)" ;;
 			*) git -C "$job" merge --no-edit "$(cat "$SCRATCH/control.main")" ;;
 		esac
@@ -9391,11 +9469,14 @@ public sealed class WorkshopSkillTests
 		}
 		standin() { # a git that hands every call on to the real one, and in between does what the row asks for:
 			# it names the planted program in the worktree's config at the first call of one command, or fails the
-			# listing of the filters and hooks.
+			# listing of the filters and hooks. It notes each call, and for the inherited row the setting the call's
+			# environment gives.
 			local real; real=$(command -v git)
 			printf '#!/bin/bash\nreal=%q\nwork="$SCRATCH/work"\n' "$real"
 			cat <<'STAND_IN_END'
 		at=${ROW##*-at-}
+		echo "$*" >> "$SCRATCH/calls"
+		[[ $ROW != inherited ]] || "$real" config --get workshop.inherited > "$SCRATCH/inherited" 2>/dev/null
 		[[ $ROW != failed-listing || " $* " != *" --name-only "* ]] || exit 7
 		if [[ $ROW == *-at-* && " $* " == *" $at "* && ! -e $SCRATCH/named ]]; then
 			: > "$SCRATCH/named"
@@ -9420,7 +9501,8 @@ public sealed class WorkshopSkillTests
 				driver-committed | conflict*) echo 'a.txt merge=planted' > .gitattributes ;;
 				union) echo 'a.txt merge=union' > .gitattributes ;;
 				filter-with-equals) echo '*.txt filter=a=b' > .gitattributes ;;
-				filter-* | required-true | worktree-config-filter | smudge-at-*) echo '*.txt filter=x' > .gitattributes ;;
+				filter-* | required-true | worktree-config-filter | smudge-at-* | inherited)
+					echo '*.txt filter=x' > .gitattributes ;;
 				submodule)
 					git init -q -b main "$SCRATCH/$name-sub"; printf 'one\n' > "$SCRATCH/$name-sub/a.txt"
 					echo '*.txt filter=x' > "$SCRATCH/$name-sub/.gitattributes"
@@ -9433,9 +9515,10 @@ public sealed class WorkshopSkillTests
 			[[ $ROW != submodule ]] || git -C "$job" -c protocol.file.allow=always submodule --quiet update --init
 			case $ROW in
 				union) printf '%s\n' 1 2 3 4 5 6 7 8 9 branch > "$job/a.txt" ;;
+				no-own-commit) ;;
 				*) printf '%s\n' branch 2 3 4 5 6 7 8 9 > "$job/a.txt" ;;
 			esac
-			git -C "$job" commit -q -am job
+			[[ $ROW == no-own-commit ]] || git -C "$job" commit -q -am job
 			case $ROW in
 				nothing) ;;
 				conflict*) printf '%s\n' main 2 3 4 5 6 7 8 9 > a.txt ;;
@@ -9443,7 +9526,7 @@ public sealed class WorkshopSkillTests
 				*) printf '%s\n' 1 2 3 4 5 6 7 8 main > a.txt; printf 'new\n' > b.txt ;;
 			esac
 			case $ROW in
-				files) printf '#!/bin/sh\n' > run.sh; chmod +x run.sh; git rm -q c.txt ;;
+				files | branch-lock) printf '#!/bin/sh\n' > run.sh; chmod +x run.sh; git rm -q c.txt ;;
 				verify-signatures) signer; sign=(-S) ;;
 				submodule) git -C sub -c protocol.file.allow=always pull -q origin main ;;
 			esac
@@ -9459,7 +9542,14 @@ public sealed class WorkshopSkillTests
 				git rev-parse HEAD > "$SCRATCH/$name.main"
 			fi
 			git -C "$job" rev-parse HEAD > "$SCRATCH/$name.before"
+			git -C "$job" ls-files --stage > "$SCRATCH/$name.index"
 			case $ROW in
+				inherited) git config filter.x.smudge "$program"; git config hook.planted.command "$program"
+					git config hook.planted.event reference-transaction ;;
+				branch-lock) : > .git/refs/heads/feature/7-job.lock ;;
+				git-link) git worktree add -q "$SCRATCH/$name-other" -b feature/8-other feature/7-job
+					rm "$job/.git"; ln -s "$SCRATCH/$name-other/.git" "$job/.git" ;;
+				empty-git-file) : > "$job/.git" ;;
 				driver-committed | conflict*) git config merge.planted.driver "$program %A %O %B" ;;
 				driver-uncommitted) echo 'a.txt merge=planted' > "$job/.gitattributes"
 					git config merge.planted.driver "$program %A %O %B" ;;
@@ -9514,7 +9604,7 @@ public sealed class WorkshopSkillTests
 		}
 		case $ROW in
 			filter-clean | filter-smudge | filter-with-equals | worktree-config-filter) BODY='cat' ;;
-			submodule | smudge-at-*) BODY='cat' ;;
+			submodule | smudge-at-* | inherited) BODY='cat' ;;
 			gpg-sign | verify-signatures | required-true) BODY='exit 1' ;;
 		esac
 		build control
@@ -9523,7 +9613,9 @@ public sealed class WorkshopSkillTests
 		echo "BEFORE=$(cat "$SCRATCH/work.before")"
 		echo "SUB=$(cat "$SCRATCH/work.sub" 2>/dev/null)"
 		case $ROW in
-			*-at-* | failed-listing) mkdir "$SCRATCH/bin"; standin > "$SCRATCH/bin/git"; chmod +x "$SCRATCH/bin/git" ;;
+			*-at-* | failed-listing | inherited | empty-git-file)
+				mkdir "$SCRATCH/bin"; standin > "$SCRATCH/bin/git"; chmod +x "$SCRATCH/bin/git" ;;
+			symlinked-checkout) ln -s "$SCRATCH/work" "$SCRATCH/link" ;;
 		esac
 		""";
 
