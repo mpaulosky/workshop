@@ -43,4 +43,11 @@ public sealed record DashboardJob(
 	IReadOnlyList<string> Risks,
 	IReadOnlyList<JobIndicator> Indicators,
 	JobQuestion? Question = null,
-	DateTimeOffset? AskedAt = null);
+	DateTimeOffset? AskedAt = null)
+{
+	/// <summary>
+	///   Gets how many times the job has moved to Build, whatever sent it there. It goes up where the Round is kept too:
+	///   after a return to Spec, for tests or as a widening, and for a conflict with <c>main</c>.
+	/// </summary>
+	public int Builds => Job.History.Count(move => move.To == JobStage.Build);
+}
