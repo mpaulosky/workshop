@@ -121,7 +121,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string scratchFol
 		string? unreadable = files.FirstOrDefault(file => file.Contains('\uFFFD', StringComparison.Ordinal));
 		if (unreadable is not null)
 		{
-			return Outcome<string>.Fail("Gate.GitFailed", $"{unreadable} isn't UTF-8, so its changes can't be read.");
+			return Outcome<string>.Fail(
+				"Gate.GitFailed", $"{WorktreeGit.Shown(unreadable)} isn't UTF-8, so its changes can't be read.");
 		}
 
 		Outcome<string> grafts = await RefuseGraftsAsync(worktree, cancellationToken).ConfigureAwait(false);
@@ -259,7 +260,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string scratchFol
 		string found = check.Error.Trim();
 		return Outcome<string>.Fail(
 			"Gate.GitFailed",
-			$"git fsck refused {folder} with exit code {check.ExitCode}, so the diff can't be trusted."
+			$"git fsck refused {WorktreeGit.Shown(folder)} with exit code {check.ExitCode}, so the diff can't be trusted."
 				+ (found.Length == 0 ? string.Empty : " " + found));
 	}
 
@@ -274,7 +275,7 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string scratchFol
 	private static Outcome<string> NotAsInitMadeIt(string path)
 	{
 		return Outcome<string>.Fail(
-			"Gate.GitFailed", $"{path} isn't as git init made it, so the diff can't be trusted.");
+			"Gate.GitFailed", $"{WorktreeGit.Shown(path)} isn't as git init made it, so the diff can't be trusted.");
 	}
 
 	// The first look, after init and before the fetch: the path of what something else wrote to the checked
@@ -611,7 +612,8 @@ public sealed class GitProtectedPatch(IInputCommandRunner git, string scratchFol
 
 		return new FileInfo(file) is { Exists: true, Length: > 0 }
 			? Outcome<string>.Fail(
-				"Gate.GitFailed", $"{file} gives commits other parents than their own, so the diff can't be trusted.")
+				"Gate.GitFailed",
+				$"{WorktreeGit.Shown(file)} gives commits other parents than their own, so the diff can't be trusted.")
 			: Outcome<string>.Ok(string.Empty);
 	}
 

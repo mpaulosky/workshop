@@ -333,6 +333,10 @@
   A file whose name isn't UTF-8, which .NET reads with U+FFFD in it, fails the read with `Gate.GitFailed` before any git
   command (`<file> isn't UTF-8, so its changes can't be read.`): git can't be asked for that name, and would leave the
   file out of the id without a word.
+  A file's or folder's path in a refusal or a Gate failure's message, this read's and the worktree status's too, goes
+  through `WorktreeGit.Shown`: each character `HiddenText.BreaksOrHides` names, such as a line break or a terminal
+  escape, is one space, U+FFFD stays, and the path is never cut. A new message that names one calls it too, on the name
+  alone and never on git's own error. `gate.json`'s own path fields and the status's output keep the real names.
   Then it makes a new bare repository in a folder only its user can open, made in the person's cache folder
   (`GateFolder.Cache()`, as the push's is, below, and removed the same way), fills it by fetching those two ids from the
   worktree with `transfer.fsckObjects=true`
@@ -859,7 +863,7 @@
   `info/exclude`'s, since the folder gets the second look above. With no such folder, or one no committed rule
   ignores, even where a committed rule names the file itself, the status fails with exit code 128 (`<worktree> has an
   untracked file whose path isn't UTF-8 (<path>), so its changes can't be read.`, with the file's own path and not the
-  folder's). One case of a folder a committed rule does
+  folder's, as `WorktreeGit.Shown` gives it). One case of a folder a committed rule does
   ignore still fails that way: such a name in an ignored folder that holds a tracked file, where the only rule that
   ignores the folder is in a `.gitignore` marked skip-worktree and gone from disk, which the listing against no
   index can't read. That keeps a worktree and never loses one. So does a `check-ignore` that answers
@@ -993,8 +997,9 @@
   right before its lint, and a `git ls-files` that fails fails the run there, with git's own error, a failed step
   `Listing the <kind> files` and no later lint, whether or not the repository has that kind's linter. Every git command
   it runs in the tree goes through `tree_git`, which turns off `core.fsmonitor` and, with `GIT_NO_LAZY_FETCH=1`, the
-  fetch of a missing object, so none runs a program the tree's git config names, a promisor remote's included. Both are
-  set for that one command and never exported.
+  fetch of a missing object, so none runs a program the tree's git config names. For a promisor remote's program that
+  takes a git that knows `GIT_NO_LAZY_FETCH`: an older one ignores the variable. Both are set for that one command and
+  never exported. A caller's exported `noclobber` doesn't count (`set +o noclobber`), so each list replaces the last one.
 - `AwkwardFileNames` (`Workshop.Tests.Unit`) is the one list of file names a program can misread: an option, a pathspec,
   a pattern, a quoted name, one with a space at its start, one with a line break and one that isn't UTF-8. A test of new
   code that hands file names on takes its rows from it, so add a name there and not in one test. `TempDirectory`, which

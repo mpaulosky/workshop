@@ -28,7 +28,8 @@
 # there, naming the kind, whether or not the repository has its linter.
 #
 # The tree's git config can name programs, and any command run there can write it. So each git command here turns the
-# file monitor and the fetch of missing objects off, and none runs a program that config names.
+# file monitor and the fetch of missing objects off, and none runs a program that config names. For a promisor remote's
+# program that takes a git that knows GIT_NO_LAZY_FETCH: an older one ignores it, and can still run that program.
 #
 # The last step fails a C# or Razor line the branch adds (origin/main...HEAD) over gate.maxLineWidth, outside the files
 # factory/workshop.json's owned lists, as the Gate's Gate.LongLine does, through this copy's factory/bin/gate.cs run
@@ -88,6 +89,8 @@ shopt -u nocasematch
 # Nor does a caller's noglob or GLOBIGNORE keep the script's own patterns from matching files.
 set +f
 unset GLOBIGNORE
+# Nor does a caller's noclobber keep a ">" here from replacing a file an earlier step wrote.
+set +o noclobber
 
 tree="$(dirname "${BASH_SOURCE[0]}")/.."
 # This copy's summary.cs, like this copy's checks: --in DIR doesn't run DIR's own.
@@ -145,7 +148,9 @@ cd "$tree"
 
 # git in the tree, which runs no program the tree's git config names: neither core.fsmonitor's nor a promisor remote's,
 # which would fetch an object the repository lacks. Both are set for the one command, so the build and the tests keep
-# the caller's environment, and the fetch goes off by a variable, since a git too old to know it only ignores it.
+# the caller's environment. The fetch goes off by a variable, since a git too old to know it only ignores it: every
+# listing still works there, but a promisor remote's program can run, so that part needs a git that knows
+# GIT_NO_LAZY_FETCH.
 tree_git() { GIT_NO_LAZY_FETCH=1 git -c core.fsmonitor=false "$@"; }
 
 # Under a git hook, git sets GIT_DIR (and GIT_INDEX_FILE in a linked worktree). A test that runs git in a temp folder
