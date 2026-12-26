@@ -10,6 +10,9 @@ the notes on each script, and `factory/docs/workshop.md` the design.
 - `seed/` holds a repository's own starting files, written only where it has none: its `CLAUDE.md`, `CONTEXT.md`,
   `docs/CODING_STANDARDS.md` and `.claude/rules/testing.md` start basic, with comments saying what each repository
   fills in.
+- `factory/docs/testing.md` lists the edge cases to cover and the kinds of test, the same in every repository.
+  `.claude/rules/testing.md` has this repository's own test conventions, and wins on which test project and which tools
+  to use.
 - `apply.sh` reads a target only from its `.slnx` and its files: never hard-code a repository's paths or projects.
 - `factory/checks.sh` runs the build, the format check, the engine and repository tests and the line width. The
   pre-push hook runs it, and the Stop hook sends you back to run it when a worktree changed since it last passed. It

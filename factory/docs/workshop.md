@@ -43,8 +43,10 @@ script, prompt and config file here is written from scratch, and none of its fil
 4. **Spec** (Opus). Writes `spec.md` with acceptance criteria. For each it names the test that proves it, and,
    for each rule the criterion states, one change to the code that test must fail for (`Fails if:`).
    A second model reviews the saved spec once, before Build, for missing criteria, failure paths no test covers,
-   criteria whose test doesn't say how it fails and rules that no `Fails if:` change breaks, and never for behavior the
-   issue doesn't ask for. What it finds goes back to the spec-writer for one rewrite, which nobody reviews again.
+   criteria whose test doesn't say how it fails, rules that no `Fails if:` change breaks, edge cases that apply and
+   that no test covers or that were skipped for a reason that isn't true, and levels that don't run the rule's real
+   path, and never for behavior the issue doesn't ask for. What it finds goes back to the spec-writer for one rewrite,
+   which nobody reviews again.
    It may ask up to 5 questions about a library, which a researcher that sees only those questions answers from
    Microsoft Learn; the answers join the spec as claims to confirm (see "Spec research").
 5. **Build** (Opus). Works test-first in its own worktree on `feature/{issue}-{slug}` or `fix/{issue}-{slug}`, and
@@ -504,6 +506,9 @@ Every job is built test-first, and the gate and reviewers check that it was.
    skipped or special-cased to pass, and that tests follow `.claude/rules/testing.md`.
 6. A bug fix starts with a test that reproduces the bug.
 7. A `refactor` job writes no new tests: the existing ones must pass unchanged.
+
+The builder writes all the spec's tests before the code. The usual advice is one test at a time. This differs because
+the spec has already settled the cases, and a commit of only tests is what the Gate can check.
 
 ### Tests follow the code, never the reverse
 

@@ -558,6 +558,16 @@ public sealed class AgentAnswerTests
 		{ "issue": 42, "role": "spec-review", "verdict": "changes",
 		  "findings": [ { "severity": "critical", "problem": "No criterion covers an empty search." } ] }
 		""")]
+	[InlineData("""
+		{ "issue": 42, "role": "spec-review", "verdict": "changes",
+		  "findings": [ { "missing": "edge case", "criterion": 3,
+		      "problem": "No test covers a blank search.", "fix": "Add a row for it." } ] }
+		""")]
+	[InlineData("""
+		{ "issue": 42, "role": "spec-review", "verdict": "changes",
+		  "findings": [ { "missing": "level", "criterion": 3,
+		      "problem": "A unit test skips the query.", "fix": "Make it an integration test." } ] }
+		""")]
 	public void Read_GoodSpecReview_SavesSpecReviewJson(string json)
 	{
 		// Arrange

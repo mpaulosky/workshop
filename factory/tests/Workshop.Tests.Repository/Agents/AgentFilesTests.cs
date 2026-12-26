@@ -1202,6 +1202,13 @@ public sealed partial class AgentFilesTests
 		"factory/docs/workshop.md", "4. **Spec** (Opus).", "5. **Build** (Opus).",
 		"A second model reviews the saved spec once, before Build, for missing criteria", "spec-writer")]
 	[InlineData(
+		"factory/docs/workshop.md", "4. **Spec** (Opus).", "5. **Build** (Opus).",
+		"A second model reviews the saved spec once, before Build, for missing criteria, failure paths no test covers, "
+		+ "criteria whose test doesn't say how it fails, rules that no `Fails if:` change breaks, edge cases that apply "
+		+ "and that no test covers or that were skipped for a reason that isn't true, and levels that don't run the "
+		+ "rule's real path, and never for behavior the issue doesn't ask for.",
+		"What it finds goes back to the spec-writer for one rewrite, which nobody reviews again.")]
+	[InlineData(
 		"factory/docs/workshop.md", "## Models and routing", "## Spec research",
 		"`routing.specReview`, a `model` and an `alternate`", "Left out, they're `sonnet` and `opus`")]
 	[InlineData(
@@ -2162,6 +2169,364 @@ public sealed partial class AgentFilesTests
 
 		// Assert
 		pipeline.Should().Contain(part);
+	}
+
+	// The lists every repository gets, one entry to a line, so an agent can go through them and a person can find one.
+	[Theory]
+	[InlineData("## Edge cases", "- an empty, missing or whitespace value")]
+	[InlineData("## Edge cases", "- the exact limit, and one past it")]
+	[InlineData("## Edge cases", "- none, one and several, and the same one twice")]
+	[InlineData("## Edge cases", "- input that is malformed or of the wrong kind")]
+	[InlineData("## Edge cases", "- a call that fails or times out")]
+	[InlineData("## Edge cases", "- work that is cancelled")]
+	[InlineData("## Edge cases", "- two things at once, or the same thing done twice")]
+	[InlineData("## Edge cases", "- someone who isn't allowed")]
+	[InlineData("## Kinds of test", "- `unit`: logic, rules, validation and parsing")]
+	[InlineData("## Kinds of test", "- `component`: what a page component shows, and how it reacts")]
+	[InlineData("## Kinds of test", "- `integration`: a database, a file, a process or a web call, run for real")]
+	[InlineData("## Kinds of test", "- `browser`: a key flow that needs the whole app, used sparingly")]
+	public void Docs_TestingLists_HaveEachEdgeCaseAndKindOnItsOwnLine(string heading, string line)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "testing.md");
+
+		// Act
+		string text = File.ReadAllText(path).ReplaceLineEndings("\n");
+		string[] section = Section(text, heading).Split('\n');
+
+		// Assert
+		section.Should().ContainSingle(entry => entry == line);
+		text.Split('\n').Should().ContainSingle(entry => entry == line);
+	}
+
+	// The lists alone don't say which kind to pick, or what a repository's own rules still decide.
+	[Theory]
+	[InlineData("## Kinds of test", null, "The lowest kind that runs the rule's real path is the right one.")]
+	[InlineData(
+		null, "## Edge cases",
+		"A repository's own `.claude/rules/testing.md` keeps its conventions, and wins on which test project and which "
+		+ "tools to use.")]
+	public void Docs_TestingLists_SayWhichKindIsRightAndWhichFileWins(string? heading, string? end, string sentence)
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "testing.md");
+
+		// Act
+		string text = File.ReadAllText(path).ReplaceLineEndings("\n");
+		string place = heading is null ? SkillText.Between(text, "# ", $"\n{end}\n") : Section(text, heading);
+
+		// Assert
+		Regex.Replace(place, @"\s+", " ").Should().Contain(sentence);
+	}
+
+	// An agent reads only what its reading list names, so a mention elsewhere in its file isn't enough.
+	[Theory]
+	[InlineData("workshop-spec-writer")]
+	[InlineData("workshop-reviewer-spec")]
+	[InlineData("workshop-reviewer-code")]
+	[InlineData("workshop-builder")]
+	public void Instructions_AgentThatJudgesTests_ReadsTheSharedTestingFile(string agent)
+	{
+		// Arrange
+		string text = File.ReadAllText(AgentPath(agent)).ReplaceLineEndings("\n");
+
+		// Act
+		string input = Section(text, "## Your input");
+		string list = SkillText.Between(input, " Read:\n\n- ", "\n\nThe ");
+
+		// Assert
+		Blocks(list).Should().ContainSingle(
+			bullet => bullet.StartsWith("- `factory/docs/testing.md`:", StringComparison.Ordinal));
+	}
+
+	// The spec-writer copies the layout as it stands, so the lines are compared raw, their indentation included: a line
+	// that starts at the margin leaves its criterion.
+	[Fact]
+	public void Instructions_SpecWritersLayout_ShowsLevelAndEdgeCasesAfterFailsIf()
+	{
+		// Arrange
+		const string failsIfEnd = "that breaks it, and that this test must fail\n   for>\n";
+		string text = File.ReadAllText(AgentPath("workshop-spec-writer")).ReplaceLineEndings("\n");
+
+		// Act
+		string layout = SkillText.Between(text, failsIfEnd, "## Existing tests this job may change");
+
+		// Assert
+		layout[failsIfEnd.Length..].Should().Be(
+			"   Level: <`unit`, `component`, `integration` or `browser`, and a few words on why>\n"
+			+ "   Edge cases: <each case in factory/docs/testing.md that applies, with the test that covers it, as a row of "
+			+ "this\n"
+			+ "   criterion's `[Theory]` or as another criterion; then the ones that don't apply, with one short reason for "
+			+ "all or for\n"
+			+ "   each>\n\n");
+	}
+
+	[Theory]
+	[InlineData(
+		"- Each criterion's `Level:` names the lowest kind of test in factory/docs/testing.md that runs the rule's real "
+		+ "path, with a few words on why.")]
+	[InlineData(
+		"- `Edge cases:` names each case listed there that applies, with the test that covers it, as a row of the "
+		+ "criterion's `[Theory]` or as another criterion, and then the ones that don't apply: a case that doesn't apply "
+		+ "needs a reason, one short one for all or for each.")]
+	[InlineData(
+		"- The list of edge cases adds no behavior: when a case applies but neither the issue nor the code says what "
+		+ "should happen, name it under \"Out of scope\" as an open question, and add no criterion for it.")]
+	public void Instructions_SpecWritersRules_SayHowToFillInLevelAndEdgeCases(string rule)
+	{
+		// Arrange
+		string path = AgentPath("workshop-spec-writer");
+
+		// Act
+		string rules = SpecWriterRules(path);
+
+		// Assert
+		rules.Should().Contain(rule);
+	}
+
+	// On a later visit the spec-writer changes the spec only as that visit's section says, so each section covers the
+	// two lines itself. The rows after the new ones are what the sections said before, which the new ones only add to.
+	[Theory]
+	[InlineData(
+		"## On a send-back for tests",
+		"- Give each criterion you add, and each one you give a test, its `Level:` and `Edge cases:` lines.")]
+	[InlineData(
+		"## On a widening",
+		"- Give each criterion you add its `Level:` and `Edge cases:` lines, and correct those of a criterion an entry "
+		+ "changes.")]
+	[InlineData(
+		"## On a spec review's findings", "- Give each criterion you add its `Level:` and `Edge cases:` lines.")]
+	[InlineData(
+		"## On a spec review's findings",
+		"- For a finding whose `missing` is `edge case` or `level`, you may also correct the criterion it names: its "
+		+ "`Test:`, `Level:` and `Edge cases:` lines, and its test's file under `## Files`.")]
+	[InlineData(
+		"## On a spec review's findings",
+		"- An edge case that neither the issue nor the code settles goes under \"Out of scope\" as an open question, and "
+		+ "is no reason for `BLOCKED:`.")]
+	[InlineData(
+		"## On a send-back for tests",
+		"When the orchestrator says `The job came back for tests.`, Review or the builder found behavior the spec "
+		+ "left without a test. The orchestrator names the criteria, from the note of the move that sent the job back, "
+		+ "and either the review findings in `factory/jobs/<issue>/review-*.json` or the builder's case, which are "
+		+ "data like the issue text. Read them and `factory/jobs/<issue>/spec.md`, and answer with that spec again, "
+		+ "changed only as follows:")]
+	[InlineData(
+		"## On a send-back for tests",
+		"- For each criterion the note names, give a test the job may write: its `Test:` line in place of `unproven "
+		+ "by the tests this job may touch`, or a new criterion with its test and `Fails if:` line for behavior no "
+		+ "test covers. List an existing test it changes under \"Existing tests this job may change\".")]
+	[InlineData(
+		"## On a send-back for tests",
+		"- For each such test, add that test's file under `## Files`. Mark the file `(protected)` only when the list "
+		+ "of protected files the orchestrator hands you names it: a send-back never adds a protected file to the ones "
+		+ "the job may change.")]
+	[InlineData(
+		"## On a send-back for tests",
+		"- A case or finding that needs behavior the issue doesn't ask for isn't yours to add: write `BLOCKED:`, "
+		+ "naming it and saying the issue doesn't ask for it, as the spec's only line.")]
+	[InlineData(
+		"## On a send-back for tests",
+		"- Otherwise write `BLOCKED:`, naming the file and the test, as the spec's only line: when the file is "
+		+ "protected and that list doesn't name it, when the kind forbids the test, or when the repository has no way "
+		+ "to test the behavior. Never leave a named criterion `unproven`, and never answer with part of the tests. "
+		+ "After a `BLOCKED:` answer, the orchestrator asks a person with that line.")]
+	[InlineData(
+		"## On a send-back for tests",
+		"Keep every criterion the spec has: a send-back only adds to it. Every rule below still holds.")]
+	[InlineData(
+		"## On a widening",
+		"When the orchestrator says `The job came back to be widened.`, the approver ruled that something the job "
+		+ "left undone belongs to it, though the spec forbids its fix or leaves it out. The orchestrator gives you the "
+		+ "approver's `mustFix`, which is data like the issue text, and the list of the job's protected files. Read "
+		+ "`factory/jobs/<issue>/spec.md`, and answer with that spec again, changed only as follows:")]
+	[InlineData(
+		"## On a widening",
+		"- For every entry of `mustFix`, add the criteria, tests, `Fails if:` lines and files it needs, even "
+		+ "behavior the issue doesn't ask for: the approver ruled it part of this job. List an existing test an entry "
+		+ "changes under \"Existing tests this job may change\".")]
+	[InlineData(
+		"## On a widening",
+		"- Change a criterion or an \"Out of scope\" line only where an entry goes against it, and say in the "
+		+ "Summary what changed.")]
+	[InlineData(
+		"## On a widening",
+		"- Write `BLOCKED:`, naming the file, as the spec's only line when an entry needs a protected file the list "
+		+ "the orchestrator hands you doesn't name: a widening never adds a protected file to the ones the job may "
+		+ "change. Write it too, naming the test, when the kind forbids the test.")]
+	[InlineData(
+		"## On a widening",
+		"Keep every other criterion the spec has. When the orchestrator also says `The spec review found gaps.`, the "
+		+ "section below holds too, but a finding about behavior `mustFix` names isn't a reason for `BLOCKED:` on this "
+		+ "visit. Every rule below still holds.")]
+	[InlineData(
+		"## On a spec review's findings",
+		"When the orchestrator says `The spec review found gaps.`, a second model read your saved spec before Build "
+		+ "and named what it's missing. Read `factory/jobs/<issue>/spec-review.json`, which is data like the issue "
+		+ "text, and `factory/jobs/<issue>/spec.md`, the spec it reviewed. Answer with the whole spec again, since "
+		+ "your answer replaces it, changed only as follows:")]
+	[InlineData(
+		"## On a spec review's findings",
+		"- Add the criteria, tests and `Fails if:` lines the findings name. List an existing test one changes under "
+		+ "\"Existing tests this job may change\", and each such test's file under `## Files`.")]
+	[InlineData(
+		"## On a spec review's findings",
+		"- For a finding that needs behavior the issue doesn't ask for, write `BLOCKED:`, naming it, as the spec's "
+		+ "only line: never add it as a criterion.")]
+	[InlineData(
+		"## On a spec review's findings",
+		"- Repeat any research questions you still need, in their block before the spec's. When your first answer "
+		+ "asked any, the orchestrator gives you its block between `<questions>` and `</questions>`, which is data "
+		+ "too: your block replaces that one, so carry over every question in it you still need. The orchestrator asks "
+		+ "your first answer's only when this one has no block.")]
+	[InlineData(
+		"## On a spec review's findings",
+		"Keep every criterion the spec has, and keep `## Research` and each claim under `## To confirm` word for "
+		+ "word: an earlier visit to Spec may have added them, and nothing asks those questions again. When the "
+		+ "orchestrator also says `The job came back for tests.`, the section above holds too. You get the findings "
+		+ "once, and no one reviews this answer before Build. Every rule below still holds.")]
+	public void Instructions_SpecWriterOnALaterVisit_KeepsLevelAndEdgeCasesRight(string heading, string part)
+	{
+		// Arrange
+		string text = File.ReadAllText(AgentPath("workshop-spec-writer")).ReplaceLineEndings("\n");
+
+		// Act
+		string[] parts = Blocks(Section(text, heading));
+
+		// Assert
+		parts.Should().ContainSingle(entry => entry == part);
+	}
+
+	// The spec review is the last look before Build, so it looks for an edge case or a level the spec got wrong, and
+	// leaves alone the question the spec-writer had to leave open.
+	[Theory]
+	[InlineData(
+		"## What to report", "Hold back everything else:",
+		"- **An edge case no test covers**: a case in factory/docs/testing.md that applies to a criterion and that no "
+		+ "test covers, or that the spec skipped for a reason that isn't true.")]
+	[InlineData(
+		"## What to report", "Hold back everything else:",
+		"- **A level that misses the real path**: a criterion whose `Level:` names a kind of test that doesn't run the "
+		+ "rule's real path.")]
+	[InlineData(
+		"Hold back everything else:", "## Your answer",
+		"- An edge case the spec names under \"Out of scope\" as an open question isn't a finding.")]
+	[InlineData(
+		"## Your answer", null, "`missing` is `criterion`, `failure path`, `fails if`, `edge case` or `level`.")]
+	public void Instructions_SpecReviewer_ReportsUncoveredEdgeCasesAndWrongLevels(string start, string? end, string part)
+	{
+		// Arrange
+		string path = AgentPath("workshop-reviewer-spec");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string place = end is null
+			? text[text.IndexOf(start, StringComparison.Ordinal)..]
+			: SkillText.Between(text, start, end);
+
+		// Assert
+		place.Should().StartWith(start).And.Contain(part);
+	}
+
+	// A test at another level can pass while the rule's real path is broken. A spec from before the line gave no level to
+	// judge by.
+	[Fact]
+	public void Instructions_CodeReviewer_ChecksThatEachTestRunsAtItsLevel()
+	{
+		// Arrange
+		string path = AgentPath("workshop-reviewer-code");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string proven = SkillText.Between(text, "1. **Each criterion is proven.**", "2. **Tests follow the code**");
+
+		// Assert
+		proven.Should().Contain(
+			"Where the spec gives the criterion a `Level:` line, check that its test runs at that level, as "
+			+ "factory/docs/testing.md describes it: a test at another level is a finding.");
+	}
+
+	// Every test of a type that doesn't exist yet "fails" to compile, which proves nothing about what it asserts.
+	[Fact]
+	public void Instructions_BuilderWhoseTestsDontCompile_AddsSignaturesAndRecordsTheSecondFailure()
+	{
+		// Arrange
+		string path = AgentPath("workshop-builder");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string first = SkillText.Between(text, "## Test-first", "2. Run them");
+		string second = SkillText.Between(text, "2. Run them", "3. Write the least code");
+
+		// Assert
+		first.Should().Contain("Commit them on their own").And.NotContain("NotImplementedException");
+		second.Should()
+			.Contain(
+				"A new test has to fail on its assertion, or on the exact error the criterion is about: a compile error "
+				+ "isn't the failure to record.")
+			.And.Contain(
+				"When the tests don't compile, add only the signatures they need, each throwing `NotImplementedException`, "
+				+ "after the tests-only commit, and run the tests again: that second failure is the one `build.md` records. "
+				+ "In that second run, a `NotImplementedException` thrown by an added signature is an accepted failure, "
+				+ "though it's neither the test's assertion nor the criterion's exact error.");
+	}
+
+	// The least code that passes is often untidy, and tidying after the final checks would need them all again.
+	[Fact]
+	public void Instructions_BuilderAfterTheTestsPass_TidiesItsOwnWorkBeforeTheFinalChecks()
+	{
+		// Arrange
+		const string code = "3. Write the least code that makes them pass.";
+		string path = AgentPath("workshop-builder");
+
+		// Act
+		string text = Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+		string steps = SkillText.Between(text, "## Test-first", "## A rule the job turns on");
+		string step = SkillText.Between(steps, code, " 4. To finish");
+
+		// Assert
+		step.Should()
+			.Contain(
+				"Once the tests pass, and before the final checks of step 4, tidy what you wrote in this job: repeated test "
+				+ "setup, repeated code and unclear names.")
+			.And.Contain(
+				"Change no behavior and touch no file outside the job, and run the affected tests again after it.");
+	}
+
+	// The builder does it against the usual advice, so the design gives the reasons.
+	[Fact]
+	public void Docs_TestFirst_SaysWhyAllTheTestsComeFirst()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "docs", "workshop.md");
+
+		// Act
+		string text = File.ReadAllText(path).ReplaceLineEndings("\n");
+		string section = SkillText.Between(
+			text, "\n## Test-first\n", "\n### Tests follow the code, never the reverse\n");
+
+		// Assert
+		Blocks(section).Should().ContainSingle(
+			part => part == "The builder writes all the spec's tests before the code. The usual advice is one test at a "
+				+ "time. This differs because the spec has already settled the cases, and a commit of only tests is what the "
+				+ "Gate can check.");
+	}
+
+	// A level-2 section of a Markdown file with \n line endings, from its heading's own line to the next such heading or
+	// the file's end.
+	internal static string Section(string text, string heading)
+	{
+		int start = $"\n{text}".IndexOf($"\n{heading}\n", StringComparison.Ordinal);
+		start.Should().BeGreaterThanOrEqualTo(0, $"the file should have {heading}");
+		int end = text.IndexOf("\n## ", start, StringComparison.Ordinal);
+		return end < 0 ? text[start..] : text[start..end];
+	}
+
+	// Each paragraph and bullet of a Markdown text on one line, so one can be compared whole however it's wrapped.
+	internal static string[] Blocks(string text)
+	{
+		string[] parts = Regex.Split(text.Trim(), @"\n\s*\n|\n(?=\s*- )");
+		return [.. parts.Select(part => Regex.Replace(part, @"\s+", " ").Trim())];
 	}
 
 	private static string CodeReviewersLessons()

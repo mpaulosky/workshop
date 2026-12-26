@@ -65,4 +65,37 @@ public sealed class FailsIfTableTests
 		// Assert
 		proven.Should().Be(expected);
 	}
+
+	// The spec's Level: and Edge cases: lines hold numbers and words the Gate reads elsewhere in a criterion, so each is
+	// placed where a looser reader would take it for a fourth criterion or for an unproven one.
+	[Theory]
+	[InlineData(
+		"# Spec\n\n## Acceptance criteria\n\n"
+		+ "1. One.\n   Test: A\n   Fails if: one breaks\n   Level: `unit`, a rule\n"
+		+ "   Edge cases: the exact limit, as a row, and one past it, as criterion\n   4. The rest don't apply: no input.\n"
+		+ "2. Two.\n   Test: unproven by the tests this job may touch\n   Fails if: two breaks\n"
+		+ "   Level: `browser`, the whole flow\n   Edge cases: none apply: it takes no input.\n"
+		+ "3. Three.\n   Test: C\n   Fails if: three breaks\n   Level: `unit`, a rule\n"
+		+ "   Edge cases: a failed call is unproven by the tests this job may touch\n\n## Files\n")]
+	[InlineData(
+		"# Spec\n\n## Acceptance criteria\n\n"
+		+ "1. One.\n   Test: A\n   Fails if: one breaks\n"
+		+ "2. Two.\n   Test: unproven by the tests this job may touch\n   Fails if: two breaks\n"
+		+ "3. Three.\n   Test: C\n   Fails if: three breaks\n\n## Files\n")]
+	public void Judge_SpecWithLevelAndEdgeCases_ReadsTheSameCriteriaAsWithout(string spec)
+	{
+		// Arrange
+		const string notes =
+			"# Build\n\n## Fails if\n\n| Criterion | Test | Mutation | Failed |\n| --- | --- | --- | --- |\n";
+
+		// Act
+		int? count = FailsIfTable.CountCriteria(spec);
+		IReadOnlyList<GateFailure> failures = FailsIfTable.Judge(notes, spec, manual: false);
+
+		// Assert
+		count.Should().Be(3);
+		GateFailure failure = failures.Should().ContainSingle().Subject;
+		failure.Code.Should().Be("Gate.NoFailsIfRow");
+		failure.Criteria.Should().Equal(1, 3);
+	}
 }
