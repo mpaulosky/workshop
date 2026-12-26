@@ -1005,6 +1005,27 @@ public sealed class DashboardPageTests
 	}
 
 	// Each job finishes a minute after the one before, so the highest issue finished last.
+	[Fact]
+	public void Render_NeedsYouHeadingLink_HasTheButtonsFocusStyle()
+	{
+		// Arrange
+
+		// Act
+		string html = DashboardPage.Render(Repository, [], s_start, live: false);
+
+		// Assert
+		(string[] Selectors, string Declarations)[] rules =
+		[
+			.. Regex.Matches(Between(html, "<style>", "</style>"), @"([^{}]+)\{([^{}]*)\}").Select(rule =>
+				(rule.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries), rule.Groups[2].Value.Trim())),
+		];
+		foreach (string selector in new[] { ".ask h3 a:focus-visible", ".ask button:focus-visible" })
+		{
+			rules.Where(rule => rule.Selectors.Contains(selector)).Select(rule => rule.Declarations)
+				.Should().Equal(["outline: 2px solid var(--active); outline-offset: 2px;"], selector);
+		}
+	}
+
 	private static IEnumerable<DashboardJob> FinishedJobs(int count)
 	{
 		return Enumerable.Range(1, count).Select(issue => Finished(issue, issue));

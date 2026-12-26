@@ -476,6 +476,71 @@ public sealed class RetroCliTests : IDisposable
 			"- #3 review-code.json");
 	}
 
+	[Theory]
+	[InlineData(new[] { "nova-2" }, null, "nova-2")]
+	[InlineData(new[] { "zeta-1", "alpha-9" }, new[] { "alpha-9", "Mid-5" }, "Mid-5, alpha-9, zeta-1")]
+	public async Task RunAsync_JobsWithUnpricedModels_SaysTheTotalIsIncompleteAndNamesThem(
+		string[] first, string[]? second, string named)
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Intake, JobStage.Spec, null));
+		Unpriced(1, first);
+		if (second is not null)
+		{
+			Job(2, "fix", (JobStage.Intake, JobStage.Spec, null));
+			Unpriced(2, second);
+		}
+
+		// Act
+		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		string[] lines = Lines();
+		string sentence = $"The total is incomplete. Models with no price, counted as $0: {named}.";
+		int total = Array.IndexOf(
+			lines, second is null ? "$1.25 over the 1 job with a cost.json." : "$2.50 over the 2 jobs with a cost.json.");
+		total.Should().BePositive();
+		lines[total + 1].Should().Be(sentence);
+		lines.Where(line => line.Contains("incomplete", StringComparison.Ordinal)).Should().ContainSingle();
+	}
+
+	[Theory]
+	[InlineData("an empty list")]
+	[InlineData("no list")]
+	[InlineData("a manual job's model")]
+	public async Task RunAsync_NoUnpricedModelInTheTotal_DoesntSayItsIncomplete(string scenario)
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Intake, JobStage.Spec, null));
+		Unpriced(1);
+		if (scenario == "no list")
+		{
+			WriteAnswer(1, "cost.json", """{ "issue": 1, "totalUsd": 1.25, "runs": [] }""");
+		}
+		else if (scenario == "a manual job's model")
+		{
+			Job(2, "fix", (JobStage.Intake, JobStage.Spec, null));
+			_jobs.For(2).WriteJob(_jobs.For(2).ReadJob().Value! with { Track = JobTrack.Manual });
+			Unpriced(2, "nova-2");
+		}
+
+		// Act
+		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Contain("$1.25 over the 1 job with a cost.json.")
+			.And.NotContain("incomplete").And.NotContain("no price");
+	}
+
+	// Saves a cost of $1.25 for the job, whose runs used these models with no price.
+	private void Unpriced(int issue, params string[] models)
+	{
+		_jobs.For(issue).WriteCost(new JobCost(
+			issue, 1.25m, [new AgentRunCost("agent", $"#{issue} builder", 0, 0, 1.25m)], models));
+	}
+
 	private string[] Lines()
 	{
 		return _output.ToString().Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
