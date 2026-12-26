@@ -6045,10 +6045,18 @@ public sealed class WorkshopSkillTests
 	{
 		// Arrange
 		string skill = ReadSkill();
-		const string untilTheLast = "until the last running gate has exited and its output is read";
+		const string overTheGate =
+			"- Over steps 5.1 and 5.2: from step 5.1's fetch, the first one when several Jobs take it together, until "
+			+ "the last running gate has exited and its output is read.";
+		const string overTheMerge =
+			"- Over steps 7.4.1 and 7.4.2, until the last running gate has exited and its output is read, and again "
+			+ "over step 7.4.4's pull, `clean.cs` and baseline, never while it waits on GitHub in steps 7.4.3 and "
+			+ "7.4.4 with no gate running.";
 
 		// Act
 		string turn = SkillText.Between(skill, "### The checkout turn", "### The lead");
+		string gateBullet = SkillText.Between(turn, "- Over steps 5.1 and 5.2", "- Over steps 7.4.1 and 7.4.2");
+		string mergeBullet = SkillText.Between(turn, "- Over steps 7.4.1 and 7.4.2", "- Step 0 and step 8");
 
 		// Assert
 		turn.Should().Contain("The lead takes the turn for one Job and keeps it while any gate it started runs.")
@@ -6058,9 +6066,8 @@ public sealed class WorkshopSkillTests
 			.And.Contain(
 				"Release the turn, by the number of the Job that took it, only once the last running gate has exited "
 				+ "and you have read its output.");
-		SkillText.Between(turn, "- Over steps 5.1 and 5.2", "- Over steps 7.4.1 and 7.4.2")
-			.Should().Contain(untilTheLast);
-		SkillText.Between(turn, "- Over steps 7.4.1 and 7.4.2", "- Step 0 and step 8").Should().Contain(untilTheLast);
+		gateBullet.Trim().Should().Be(overTheGate, "an exception added to the bullet would release the turn early");
+		mergeBullet.Trim().Should().Be(overTheMerge, "an exception added to the bullet would release the turn early");
 		turn.Should().NotContain("until the background `gate.cs <n> --push` exits")
 			.And.NotContain("release it only once that run has exited");
 	}
@@ -6078,7 +6085,10 @@ public sealed class WorkshopSkillTests
 		// Assert
 		rule.Should()
 			.Contain(
-				"release the checkout turn once the task has ended, and only when no other gate runs.")
+				"A stop `job.cs stop` refused also stops a `gate.cs` running for the job: `TaskStop` its background "
+				+ "task, since the script would find no mark and push, and, in "
+				+ "[/workshop run --team](#workshop-run---team), release the checkout turn once the task has ended, "
+				+ "and only when no other gate runs.")
 			.And.Contain("Otherwise the turn stays until the last running gate exits.")
 			.And.NotContain("release the checkout turn it held once the task has ended.");
 	}
@@ -6105,8 +6115,14 @@ public sealed class WorkshopSkillTests
 				"While another kind of script runs, save the words at once and record the go-ahead by the bullets "
 				+ "above once that script exits.")
 			.And.NotContain("no script runs beside the Gate");
-		ownGate.Should().Contain("tell them the go-ahead waits for the Gate.")
-			.And.Contain("Once `gate.cs` exits, do what its step says with the result, then run")
+		ownGate.Should()
+			.Contain(
+				"Save the person's words to `factory/jobs/<n>/feedback.md` at once, and tell them the go-ahead waits "
+				+ "for the Gate.")
+			.And.Contain(
+				"Once `gate.cs` exits, do what its step says with the result, then run `job.cs move <n> approve "
+				+ "--go-ahead <head> --note \"go-ahead from <person>\"` only when the Gate passed, the job is at "
+				+ "Escalated and `gate.json`'s `head` is the commit the person saw, with that `head` as `<head>`.")
 			.And.NotContain("record the go-ahead by the bullets above at once");
 	}
 
@@ -6133,7 +6149,9 @@ public sealed class WorkshopSkillTests
 				"A merge on GitHub doesn't wait for a gate, because it changes only GitHub and its own Job's folder, "
 				+ "and a gate reads GitHub's `main` once, first, and judges by that commit to the end.");
 		rule.Should().Contain("Up to two gates run at once, never three.")
-			.And.Contain("A `gate.cs --baseline` run counts as one of the two gates");
+			.And.Contain(
+				"A `gate.cs --baseline` run counts as one of the two gates, and no gate starts while a baseline that "
+				+ "refreshes the count for a new `main` runs.");
 	}
 
 	// The ground rule on gates side by side, up to the next ground rule.
