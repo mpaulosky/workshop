@@ -954,7 +954,9 @@
 - `checks.sh` writes three files to `TestResults/` when it passes, for the Stop hook (`.claude/hooks/on-stop.py`):
   `checks-passed`, `checks-ignored` (the git-ignored files the run wrote) and `checks-files`, the path of every
   regular file and link in the tree, each ending in a NUL. A `--docs` pass also keeps the paths of the earlier list
-  that aren't documents, and a run that fails or is killed leaves the last pass's list as it was. The Stop hook judges
+  that aren't documents, and a run that fails or is killed leaves the last pass's list as it was. A command a job left
+  running can plant links there, so each file is written under a new name and renamed into place, and a run whose
+  `TestResults/` turned into a link stops before it deletes or records anything there. The Stop hook judges
   a change by files, never by a folder's time. A file changed when it was modified after the passing run's start, when
   the list that run wrote, `TestResults/checks-files`, names it and it's gone, or when the list doesn't name it and it
   was made, moved or renamed after that start. With no pass, the session's start takes the run's place. A sandbox's

@@ -260,19 +260,26 @@ need git
 results="$PWD/TestResults"
 steps_file="$results/steps.tsv"
 passed_files="$results/checks-files"
-# Removes whatever is where the list goes when it isn't a plain file, so nothing is read or written through a link and
-# nothing waits on a pipe.
-only_plain_list() { [[ -f "$passed_files" && ! -L "$passed_files" ]] || rm -rf "$passed_files"; }
+# Goes into TestResults/, and stops the run unless it's then in the tree's own. A process an earlier step left running
+# can put a link in the folder's place at any moment, and what follows deletes and writes there by name. exec runs the
+# pwd program, which asks the system where it is: bash's own resolves the path again, which may lead elsewhere by then.
+tree_path="$(exec pwd -P)"
+enter_results() {
+	cd "$results"
+	[[ "$(exec pwd -P)" == "$tree_path/TestResults" ]] || {
+		echo "checks.sh: $results isn't the folder this run made, so nothing is written there" >&2
+		exit 1
+	}
+}
 # A link in the folder's place goes by itself, with nothing behind it touched.
 [[ -d "$results" && ! -L "$results" ]] || rm -rf "$results"
 mkdir -p "$results"
 (
-	cd "$results"
+	enter_results
 	find . -mindepth 1 -maxdepth 1 ! -name checks-files -exec rm -rf -- {} +
+	# The run's start, which a pass records as its time: a change made while the checks ran isn't covered by them.
+	touch .started
 )
-only_plain_list
-# The run's start, which a pass records as its time: a change made while the checks ran isn't covered by them.
-touch "$results/.started"
 started_commit="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 
 # The names of the folders the Stop hook skips (SKIPPED and SKIPPED_PATHS in .claude/hooks/on-stop.py), as find's tests.
@@ -281,9 +288,10 @@ hook_skips=(\( -name .git -o -name bin -o -name obj -o -name node_modules -o -na
 	-o -path ./.claude/worktrees -o -path ./factory/jobs \))
 
 # The git-ignored files and folders the run wrote, such as a build's generated CSS, NUL-separated and relative to the
-# tree, a folder ending in /, for the Stop hook to leave out of what changed after the pass. It prunes what the hook
-# skips anyway, so build output doesn't swell the list. Git judges what's ignored here, since the hook runs no programs.
-# An incomplete list only means the hook asks for the checks again.
+# tree, a folder ending in /. The Stop hook leaves the files out of what changed after the pass; it judges no folder, so
+# a folder's entry has no effect. It prunes what the hook skips anyway, so build output doesn't swell the list. Git
+# judges what's ignored here, since the hook runs no programs. An incomplete list only means the hook asks for the checks
+# again.
 list_ignored() {
 	find . -mindepth 1 "${hook_skips[@]}" -prune -o -newer "$results/.started" \
 		\( -type d -printf '%P/\0' -o -printf '%P\0' \) |
@@ -298,7 +306,8 @@ list_files_there() {
 		\( -type l -lname /dev/null \) -o \( -type f -o -type l \) -printf '%P\0' || true
 }
 
-# The paths the last pass listed that aren't documents, as is_doc in the hook tells them.
+# The paths the last pass listed that aren't documents, as is_doc in the hook tells them. Only a plain file is read, so
+# nothing is read through a link and nothing waits on a pipe.
 list_earlier_code() {
 	local path LC_ALL=C
 	[[ -f "$passed_files" && ! -L "$passed_files" ]] || return 0
@@ -307,22 +316,36 @@ list_earlier_code() {
 	done <"$passed_files"
 }
 
-# A pass: the record the Stop hook reads, with the commit and the time the run started on, after the list of the
-# git-ignored files the run wrote. The list of the files there replaces the last pass's in one step, and last, so a run
-# killed here leaves the old one. The documents' checks judged no code, so their list keeps the code files an earlier
-# pass listed: one that's gone still asks for every check.
+# Writes what it reads to a new file of the given name in TestResults/. With noclobber the shell makes the file itself or
+# fails, so it follows no link.
+write_new() (
+	enter_results
+	set -o noclobber
+	cat >"$1"
+)
+
+# A pass: the record the Stop hook reads, with the commit and the time the run started on, the list of the git-ignored
+# files the run wrote, and the list of the files there. Each is written under a name no one can guess and then renamed
+# into its place, which replaces a link there instead of following it. The list of the files there goes last, in one
+# step, so a run killed here leaves the last pass's. The documents' checks judged no code, so their list keeps the code
+# files an earlier pass listed: one that's gone still asks for every check.
 record_pass() {
-	local new_files="$results/.checks-files"
-	rm -rf "$new_files"
+	local name new="new-$BASHPID-$RANDOM$RANDOM$RANDOM"
 	{
 		list_files_there
 		[[ "$1" != docs ]] || list_earlier_code
-	} | LC_ALL=C sort -zu >"$new_files"
-	list_ignored >"$results/checks-ignored"
-	printf '%s %s\n' "$1" "$started_commit" >"$results/checks-passed"
-	touch -r "$results/.started" "$results/checks-passed"
-	only_plain_list
-	mv -f "$new_files" "$passed_files"
+	} | LC_ALL=C sort -zu | write_new "checks-files.$new"
+	list_ignored | write_new "checks-ignored.$new"
+	printf '%s %s\n' "$1" "$started_commit" | write_new "checks-passed.$new"
+	(
+		enter_results
+		touch -h -r .started "checks-passed.$new"
+		for name in checks-ignored checks-passed checks-files; do
+			# A rename replaces anything but a folder.
+			[[ ! -d "$name" || -L "$name" ]] || rm -rf "$name"
+			mv -fT "$name.$new" "$name"
+		done
+	)
 }
 
 # Microseconds since the epoch, from bash's own clock; EPOCHREALTIME's separator follows the locale.
