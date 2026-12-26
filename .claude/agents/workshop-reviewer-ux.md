@@ -73,9 +73,10 @@ the fix.
 Set `needsSpec` to `true` on a `critical` or `warning` finding whose fix needs a criterion or test the spec doesn't
 name: behavior the spec doesn't describe, such as a state, an input or a rule its criteria don't cover. The orchestrator
 then sends the job to the approver first: on its `spec` ruling the spec-writer adds it, and the builder builds against
-that spec, so the spec stays what the job does. The exception is a manual job with no go-ahead that holds and no finding
-marked `specForbidsFix`: it doesn't go to the approver, and its person changes its spec. A fix within a criterion the
-spec already has stays `false`, as does one `specForbidsFix` marks `true`.
+that spec, so the spec stays what the job does. The exception is a manual job with no go-ahead that holds, no finding
+marked `specForbidsFix` and no `## Findings not applied` section in its `build.md`: it doesn't go to the approver, and
+its person changes its spec. A fix within a criterion the spec already has stays `false`, as does one `specForbidsFix`
+marks `true`.
 
 ## The whole class
 

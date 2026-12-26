@@ -49,9 +49,12 @@ can't be compared with one that works high-risk ones.
 For a change to an agent's rules, replay the agent on 3 to 6 past jobs that show the problem, once with today's rules
 and once with the changed ones, on the model the job used:
 
-1. Make a new private folder with `mktemp -d "${TMPDIR:-/tmp}/replay.XXXXXX"`, and use the path it prints in every later
-   command and prompt, never a folder at a fixed path, which another user of the machine could have made first. Save
-   each version of the agent's file, without its frontmatter, in it.
+1. Make a new private folder with `mkdir -p ~/.cache && mktemp -d ~/.cache/workshop-replay.XXXXXX`, run outside the
+   sandbox, and use the path it prints in every later command and prompt. A job's commands can't write `~/.cache`. Never
+   use a folder in `$TMPDIR`, `/tmp` or the repository instead, where they could change the instructions a replay runs
+   on, or one at a fixed path, which another user of the machine could have made first. Save each version of the agent's
+   file, without its frontmatter, in it, outside the sandbox too. When the review is done, remove the folder with
+   `command rm -rf -- <its path>`, also outside the sandbox.
 2. For an agent that reads the code (intake, spec), check out the commit before the job's pull request merged (`git
    worktree add --detach <dir> <merge commit>^`) and copy the job's input files into it. A reviewer or approver reads
    `review.diff` and the job's files, and needs no checkout.
