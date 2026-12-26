@@ -9106,13 +9106,17 @@ public sealed class WorkshopSkillTests
 	// The fetch of a missing main is read by its exit code alone, and keeps the root's path, its own folder's path
 	// and the pack's name, each of which a printing stand-in would change.
 	[Theory]
-	[InlineData("defined", false)]
-	[InlineData("exported", false)]
-	[InlineData("aliases", false)]
+	[InlineData("defined", "persons-shell")]
+	[InlineData("exported", "persons-shell")]
+	[InlineData("aliases", "persons-shell")]
 	// An exported CDPATH that holds a `.git/objects/pack` of its own, which a `cd` without `./` would enter and print.
-	[InlineData("defined", true)]
+	[InlineData("defined", "cdpath")]
+	// A fetch that fails, where `fail` writes the step's name: still nothing on stdout, and no stand-in's line.
+	[InlineData("defined", "unreachable")]
+	[InlineData("exported", "unreachable")]
+	[InlineData("aliases", "unreachable")]
 	public async Task FetchMainScript_PrintingShellFunctionsAndAliases_BringsTheCommitAndPrintsNothing(
-		string kind, bool cdpath)
+		string kind, string row)
 	{
 		// Arrange
 		string script = FetchMainScript();
@@ -9122,19 +9126,30 @@ public sealed class WorkshopSkillTests
 		// Act
 		string[] control = await PersonsShellControlAsync(kind);
 		FetchMain result = await RunFetchMainAsync(
-			(cdpath ? personsCdpath : "") + InPersonsShell(kind, script), "persons-shell");
+			(row == "cdpath" ? personsCdpath : "") + InPersonsShell(kind, script), row);
 
 		// Assert
 		control.Should().Equal(
 			EveryStandInPrinted, "each stand-in has to do its command's work and print, or a quiet run here proves nothing");
 		result.Lacked.Should().BeTrue("the checkout has to lack the commit before the script runs");
-		result.ExitCode.Should().Be(0, result.Error);
 		result.Output.Should().BeEmpty("the script prints nothing, no stand-in's line included");
 		result.Error.Should().NotContain("printed");
-		result.Has.Should().BeTrue("the checkout has the commit when it's asked by its full id");
 		result.RefsUnchanged.Should().BeTrue("no ref is written in the checkout");
-		result.Packed.Should().HaveCount(2, "one pack and its index came in").And.OnlyContain(
-			file => Regex.IsMatch(file, @"^PACKED=pack-[0-9a-f]{40}\.(idx|pack)$"), "under the name git gave them");
+		if (row == "unreachable")
+		{
+			result.ExitCode.Should().Be(1, "the script's own exit code is kept");
+			result.Error.Split('\n').Should().Contain("NO FETCH");
+			result.Has.Should().BeFalse();
+			result.Packed.Should().BeEmpty();
+		}
+		else
+		{
+			result.ExitCode.Should().Be(0, result.Error);
+			result.Has.Should().BeTrue("the checkout has the commit when it's asked by its full id");
+			result.Packed.Should().HaveCount(2, "one pack and its index came in").And.OnlyContain(
+				file => Regex.IsMatch(file, @"^PACKED=pack-[0-9a-f]{40}\.(idx|pack)$"), "under the name git gave them");
+		}
+
 		result.LeftInCache.Should().BeEmpty("the real `rm` removes the script's own folder");
 	}
 
@@ -9147,6 +9162,10 @@ public sealed class WorkshopSkillTests
 	[InlineData("amended", "defined", 1, "")]
 	[InlineData("amended", "exported", 1, "")]
 	[InlineData("amended", "aliases", 1, "")]
+	// The person's cache folder is a file, so the check's own folder can't be made and it says so.
+	[InlineData("cache-file", "defined", 2, "NO FOLDER\n")]
+	[InlineData("cache-file", "exported", 2, "NO FOLDER\n")]
+	[InlineData("cache-file", "aliases", 2, "NO FOLDER\n")]
 	public async Task MergeCheckScript_PrintingShellFunctionsAndAliases_AnswersTheSame(
 		string row, string kind, int exitCode, string output)
 	{
