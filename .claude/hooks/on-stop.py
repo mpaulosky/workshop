@@ -13,17 +13,21 @@ With no pass, the session's start takes the run's place. A sandbox's placeholder
 write or a link to /dev/null, is never on the list and is no change. With no list, one over 16 MiB or one that isn't a
 plain file in a real TestResults/ folder, a deleted file isn't seen; the pre-push hook and CI still run the checks.
 
+With a list, a file it doesn't name is new whatever its times, which shows a file in a folder that was moved in whole.
+With no list, a file made before that start in a folder moved in after it isn't seen either. A session that changed
+nothing isn't sent back only while the last pass's list, if there is one, still matches the files: a run that fails
+removes the record and keeps that list.
+
 A passing factory/checks.sh writes TestResults/checks-passed, "full" or "docs" (a --docs run), timed at the moment the
-run started, and TestResults/checks-files, the files there as it passed, each with its modification time and size.
-Build output, packages, test results and git's own folder are skipped (SKIPPED). So is a git-ignored file the run wrote,
-such as a build's generated CSS, while it's as the run left it: the run lists them in TestResults/checks-ignored, since
-git, which this hook doesn't run, judges what's ignored. A file deleted while a passing run is still going isn't on that
+run started, and TestResults/checks-files, the files there as it passed, each with its modification time and size. Build
+output, packages, test results and git's own folder are skipped (SKIPPED). So is a git-ignored file the run wrote, such
+as a build's generated CSS, while it's as the run left it: the run lists them in TestResults/checks-ignored, since git,
+which this hook doesn't run, judges what's ignored. A file deleted while a passing run is still going isn't on that
 run's list, so it doesn't send Claude back. The session's start, which this hook notes at SessionStart, is the line with
-no record, so a session that changed nothing isn't sent back; a worktree made during the session looks changed, so its
-first stop asks for the checks. Then it exits 2 telling Claude to run the checks itself, in its own sandboxed shell. A
-"docs" record covers a session that changed only Markdown at the root or under docs/, and its list keeps the other
-files' entries of an earlier pass, so it never covers a code file deleted or overwritten; a "full" record covers
-everything before it.
+no record; a worktree made during the session looks changed, so its first stop asks for the checks. To send Claude back,
+it exits 2 telling Claude to run the checks itself, in its own sandboxed shell. A "docs" record covers a session that
+changed only Markdown at the root or under docs/, and its list keeps the other files' entries of an earlier pass, so it
+never covers a code file deleted or overwritten; a "full" record covers everything before it.
 
 The record and the lists are the worktree's to write, so a forged one, or a file overwritten by one with exactly the
 listed modification time and size, only lets Claude stop early, or sends it back at most 3 times; no path a list names
@@ -58,8 +62,10 @@ IGNORED = "checks-ignored"
 IGNORED_LIMIT = 1 << 20
 FILES = "checks-files"
 FILES_LIMIT = 16 << 20
-# An entry of FILES: the modification time, the size and the path, which can hold a line break.
-ENTRY = re.compile(r"([0-9]+)\.([0-9]{9})0* ([0-9]+) (.+)", re.DOTALL)
+# An entry of FILES: the modification time, the size and the path, which can hold a line break. find prints a time
+# before 1970 with its whole seconds rounded down, so the fraction always counts up from them. No real number of seconds
+# or bytes has over 20 digits, and int() refuses one of thousands.
+ENTRY = re.compile(r"(-?[0-9]{1,20})\.([0-9]{9})0* ([0-9]{1,20}) (.+)", re.DOTALL)
 SKIPPED = {".git", "bin", "obj", "node_modules", RESULTS, ".worktrees", ".vs", ".idea", ".pnpm-store",
            "__pycache__", "coverage"}
 SKIPPED_PATHS = {os.path.join(".claude", "worktrees"), os.path.join("factory", "jobs")}
@@ -128,34 +134,36 @@ def open_results(tree):
 
 
 def read_result(results, name, limit):
-    """The first limit bytes of the plain file at name in results, and the file's time. Nothing when there's none."""
+    """The first limit bytes of the plain file at name in results, and the file's time. None when there's none."""
     if results is None:
-        return b"", 0
+        return None, 0
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=results)
     except OSError:
-        return b"", 0
+        return None, 0
     with os.fdopen(fd, "rb") as file:
         info = os.fstat(file.fileno())
-        return (file.read(limit), info.st_mtime_ns) if stat.S_ISREG(info.st_mode) else (b"", 0)
+        return (file.read(limit), info.st_mtime_ns) if stat.S_ISREG(info.st_mode) else (None, 0)
 
 
 def read_list(results, name, limit):
-    """The entries a passing run listed in the file at name, and the list's time. No entries when there's no such plain
-    file or it's larger than limit bytes."""
+    """The entries a passing run listed in the file at name, and the list's time. None when there's no such plain file
+    or it's larger than limit bytes."""
     data, at = read_result(results, name, limit + 1)
-    if len(data) > limit:
-        return set(), 0
+    if data is None or len(data) > limit:
+        return None, 0
     # Decoded as os.walk decodes the names it finds, so a name that isn't UTF-8 matches too.
     return {entry for entry in os.fsdecode(data).split("\0") if entry}, at
 
 
 def read_files(results):
-    """Each file the passing run listed, with its modification time (nanoseconds) and size. An entry that isn't well
-    formed names no file."""
+    """Each file the passing run listed, with its modification time (nanoseconds) and size, or None with no usable list.
+    An entry that isn't well formed names no file."""
     entries, _ = read_list(results, FILES, FILES_LIMIT)
+    if entries is None:
+        return None
     matches = filter(None, map(ENTRY.fullmatch, entries))
-    return {match[4]: (int(match[1] + match[2]), int(match[3])) for match in matches}
+    return {match[4]: (int(match[1]) * 10**9 + int(match[2]), int(match[3])) for match in matches}
 
 
 def is_placeholder(path, info):
@@ -169,12 +177,15 @@ def is_placeholder(path, info):
 def changed_after(tree, results, line):
     """The files in the worktree changed after line (nanoseconds), or None past the budget: the ones modified later, the
     ones the passing run's list names that are gone or have another modification time or size, and the ones it doesn't
-    name that were made, moved in or renamed later, which only the change time shows for a file that kept its old
-    modification time. A file on the list isn't judged by its change time, which a mode changed and changed back moves
-    too. A git-ignored file the run wrote is left out while it's as listed and no newer than the list that names it."""
+    name, whatever their times. With no list, those are the ones made, moved in or renamed later, which only the change
+    time shows for a file that kept its old modification time. A file on the list isn't judged by its change time, which
+    a mode changed and changed back moves too. A git-ignored file the run wrote is left out while it's as listed and no
+    newer than the list that names it. A link to a folder at a name the hook skips is judged only by its entry."""
     deadline, seen, changed, there = time.monotonic() + BUDGET_SECONDS, 0, [], set()
     listed = read_files(results)
+    has_list, listed = listed is not None, listed or {}
     ignored, ignored_at = read_list(results, IGNORED, IGNORED_LIMIT)
+    ignored = ignored or set()
     for folder, folders, files in os.walk(tree, followlinks=False):
         relative = os.path.relpath(folder, tree)
         relative = "" if relative == "." else relative
@@ -192,15 +203,16 @@ def changed_after(tree, results, line):
             except OSError:
                 continue
             there.add(path)
-            if name in skipped:
-                continue
             if path in listed and listed[path] != (info.st_mtime_ns, info.st_size):
                 changed.append(path)
                 continue
-            if path in ignored and info.st_mtime_ns <= ignored_at:
+            if name in skipped or (path in ignored and info.st_mtime_ns <= ignored_at):
                 continue
-            changed_at = info.st_mtime_ns if path in listed else max(info.st_mtime_ns, info.st_ctime_ns)
-            if changed_at > line:
+            if path in listed:
+                is_changed = info.st_mtime_ns > line
+            else:
+                is_changed = has_list or max(info.st_mtime_ns, info.st_ctime_ns) > line
+            if is_changed:
                 changed.append(path)
         if seen > BUDGET_ENTRIES or time.monotonic() > deadline:
             return None
@@ -216,7 +228,7 @@ def is_doc(path):
 def read_record(results):
     """The record's kind and time, or None."""
     data, at = read_result(results, RECORD, 100)
-    words = data.decode("ascii", "replace").split()
+    words = (data or b"").decode("ascii", "replace").split()
     return (words[0], at) if words and words[0] in ("full", "docs") else None
 
 

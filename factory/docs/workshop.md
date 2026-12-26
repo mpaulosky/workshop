@@ -238,8 +238,9 @@ When Claude stops in a worktree of the project's repository, the Stop hook sends
 <tree>` itself when the worktree changed since the checks last passed. A passing run writes `TestResults/checks-passed`
 (`full`, or `docs` under `--docs`), timed at the run's start so a change made during the run isn't covered, and
 `TestResults/checks-files`, the files there as it passed, each with its modification time and size. The hook skips build
-output, packages, test results and `.git`, and notes the session's start at `SessionStart`, so a session that changed
-nothing isn't sent back, though a worktree made during the session is asked for the checks once.
+output, packages, test results and `.git`, and notes the session's start at `SessionStart`. A session that changed
+nothing isn't sent back only while the last pass's list, if there is one, still matches the files: a run that fails
+removes the record and keeps that list. A worktree made during the session is asked for the checks once.
 
 The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after the
 passing run's start, when the list that run wrote, `TestResults/checks-files`, names it and it's gone or its
@@ -248,6 +249,9 @@ after that start. With no pass, the session's start takes the run's place. A san
 file no one may write or a link to `/dev/null`, is never on the list and is no change. With no list, one over 16 MiB or
 one that isn't a plain file in a real `TestResults/` folder, a deleted file isn't seen; the pre-push hook and CI still
 run the checks.
+
+With a list, a file it doesn't name is new whatever its times, which shows a file in a folder that was moved in whole.
+With no list, a file made before that start in a folder moved in after it isn't seen either.
 
 A `docs` pass covers a session that changed only Markdown at the root or under `docs/`. Its list keeps an earlier
 pass's entries of the other files, so a code file deleted or overwritten still asks for every check. A run that fails or

@@ -43,19 +43,20 @@
 #
 # Every `dotnet test` of one run, a rerun too, gets the same new folder as its TMPDIR: workshop-run.<random>, directly
 # in ${TMPDIR:-/tmp}, which goes with all it holds however the run ends, after a test run that's still going is stopped.
-# Each run but --list also starts by sweeping old test leftovers out of ${TMPDIR:-/tmp}: the coverage files
-# (CodeCoverage.*) and folders (workshop-tests-<32 hex digits>, workshop-run.*) directly in it that are the current
-# user's and haven't changed for 2 hours, and no link. Trouble with removing either is a warning and never changes the
-# checks' result.
+# A relative TMPDIR counts from the tree. Each run but --list also starts by sweeping old test leftovers out of
+# ${TMPDIR:-/tmp}: the coverage files (CodeCoverage.*) and folders (workshop-tests-<32 hex digits>, workshop-run.*)
+# directly in it that are the current user's and haven't changed for 2 hours, and no link. From the person's cache
+# folder it sweeps only such workshop-run.* folders, and nothing when it can't write there. Trouble with removing either
+# is a warning and never changes the checks' result.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
 #
 # A run that passes writes TestResults/checks-passed: "full" or "docs", and the commit it started on, timed at the
 # run's start, TestResults/checks-ignored, the git-ignored files the run wrote, and TestResults/checks-files, the files
-# there as it passed, each with its modification time and size. The Stop hook (.claude/hooks/on-stop.py) reads them to let Claude stop. A new run removes the
-# first two at its start and keeps the last pass's checks-files until it passes itself, so a run that fails or is
-# killed never hides a deleted file.
+# there as it passed, each with its modification time and size. The Stop hook (.claude/hooks/on-stop.py) reads them to
+# let Claude stop. A new run removes the first two at its start and keeps the last pass's checks-files until it passes
+# itself, so a run that fails or is killed never hides a deleted file.
 #
 # The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after the
 # passing run's start, when the list that run wrote, TestResults/checks-files, names it and it's gone or its
@@ -63,19 +64,25 @@
 # after that start. With no pass, the session's start takes the run's place. A sandbox's placeholder, which is an empty
 # file no one may write or a link to /dev/null, is never on the list and is no change. With no list, one over 16 MiB or
 # one that isn't a plain file in a real TestResults/ folder, a deleted file isn't seen; the pre-push hook and CI still
-# run the checks.
+# run the checks. With a list, a file it doesn't name is new whatever its times, which shows a file in a folder that was
+# moved in whole. With no list, a file made before that start in a folder moved in after it isn't seen either.
 #
 # Each step's outcome and time go to steps.tsv, and each test project writes a TRX report. As it exits, it runs
-# factory/bin/summary.cs, which turns them into summary.md; CI shows that on the run's page. A command a job left running
-# can plant links in TestResults/, so the run and its programs write these in a new folder of the run's own in the
-# temporary folder. The script brings them into TestResults/ before a pass is recorded and as it exits.
-# See factory/docs/workshop.md, "Checks".
+# factory/bin/summary.cs, which turns them into summary.md; CI shows that on the run's page. A command a job left
+# running can plant links in TestResults/, so the run and its programs write these in a new folder of the run's own. The
+# run's own results folder is made in the person's cache folder, where sandboxed commands can't write, and in the
+# temporary folder only when that can't be written. The person's cache folder is .cache in HOME. The script brings the
+# results into TestResults/ before a pass is recorded and as it exits, and each one replaces what stands at its name
+# there whole. See factory/docs/workshop.md, "Checks".
 set -euo pipefail
 # A caller can hand its job control on (bash -m, or an exported SHELLOPTS). With it, every background job leads a group
 # of its own, setsid then forks and exits 0 at once, and a failed test run would count as passed.
 set +m
 # A caller's exported BASHOPTS can turn this on, and then a pattern such as *.md would take BIG.MD too.
 shopt -u nocasematch
+# Nor does a caller's noglob or GLOBIGNORE keep the script's own patterns from matching files.
+set +f
+unset GLOBIGNORE
 
 tree="$(dirname "${BASH_SOURCE[0]}")/.."
 # This copy's summary.cs, like this copy's checks: --in DIR doesn't run DIR's own.
@@ -262,9 +269,10 @@ need git
 # TestResults/ is gitignored and holds only this run's output, and the last pass's list of files until this run passes.
 results="$PWD/TestResults"
 passed_files="$results/checks-files"
-# Goes into TestResults/, and stops its caller unless it's then in the folder this run made. A process an earlier step left running
-# can put a link in the folder's place at any moment, and what follows deletes and writes there by name. exec runs the
-# pwd program, which asks the system where it is: bash's own resolves the path again, which may lead elsewhere by then.
+# Goes into TestResults/, and stops its caller unless it's then in the folder this run made. A process an earlier step
+# left running can put a link in the folder's place at any moment, and what follows deletes and writes there by name.
+# exec runs the pwd program, which asks the system where it is: bash's own resolves the path again, which may lead
+# elsewhere by then.
 tree_path="$(exec pwd -P)"
 enter_results() {
 	{
@@ -360,31 +368,33 @@ record_pass() {
 	passed=true
 }
 
-# Moves what one folder holds into another, both in TestResults/. A real folder there keeps what else it holds. Anything
-# else at a name is replaced, so a link goes by itself, with nothing behind it touched.
-move_into() {
-	local entry there
-	for entry in "$1"/*; do
-		there="$2/${entry##*/}"
-		if [[ -d "$entry" && ! -L "$entry" && -d "$there" && ! -L "$there" ]]; then
-			move_into "$entry" "$there" || return
-			continue
-		fi
-		# A rename replaces a file or a link with a file, and nothing with a folder.
-		if [[ -d "$entry" || -d "$there" ]]; then
-			rm -rf -- "$there" || return
-		fi
-		mv -fT -- "$entry" "$there" || return
-	done
-}
-
-# Brings the run's own results into TestResults/. The two can be on different file systems, so they're copied under a
-# name no one can guess and renamed into place from there.
+# Brings the run's own results into TestResults/. The two can be on different file systems, so they're copied into a new
+# folder there under a name no one can guess, and each top-level entry is renamed into place from it, replacing what
+# stands at its name whole: a link goes by itself, with nothing behind it touched. No folder in TestResults/ is gone
+# into by its name alone, since a link can take its place at any moment: the new one is checked once it's entered and
+# held open, and its entries are reached through that. A new folder left by a failure here goes as the next run starts.
 bring_results() (
 	new="new-$BASHPID-$RANDOM$RANDOM$RANDOM"
 	enter_results
+	mkdir "$new" || exit
+	cd "./$new" || exit
+	if [[ "$(exec pwd -P)" != "$tree_path/TestResults/$new" ]]; then
+		echo "checks.sh: $results/$new isn't the folder this run made, so nothing is written there" >&2
+		exit 1
+	fi
+	exec {new_fd}<. || exit
+	cp -a -- "$own_results/." . || exit
+	enter_results
 	shopt -s dotglob nullglob
-	mkdir "$new" && cp -a -- "$own_results/." "$new/" && move_into "./$new" . && rm -rf "$new"
+	for entry in "/dev/fd/$new_fd"/*; do
+		name="${entry##*/}"
+		# A rename replaces a file or a link with a file, and nothing with a folder.
+		if [[ -d "$entry" || -d "$name" ]]; then
+			rm -rf -- "./$name" || exit
+		fi
+		mv -fT -- "$entry" "./$name" || exit
+	done
+	rm -rf -- "$new"
 )
 
 # Microseconds since the epoch, from bash's own clock; EPOCHREALTIME's separator follows the locale.
@@ -440,7 +450,29 @@ run_folder=""
 test_group=""
 limited_watchdog=""
 
-make_folder() { mktemp -d "$temporary/workshop-run.XXXXXX"; }
+# The person's cache folder, as GateFolder.Cache() has it: none without a HOME that is a full path.
+cache=""
+[[ "${HOME:-}" != /* ]] || cache="$HOME/.cache"
+
+# Makes a new folder in the temporary folder and prints its full path, so it's found from inside another folder too: a
+# relative TMPDIR counts from the tree.
+make_folder() {
+	local folder
+	folder="$(mktemp -d "$temporary/workshop-run.XXXXXX")" || return
+	[[ "$folder" == /* ]] || folder="$tree_path/$folder"
+	printf '%s\n' "$folder"
+}
+
+# The same in the person's cache folder, which sandboxed commands can't write, or in the temporary folder when none can
+# be made there. mkdir fails on a name that's taken, by a link too.
+make_own_folder() {
+	local folder="$cache/workshop-run.$BASHPID$RANDOM$RANDOM$RANDOM"
+	if [[ -n "$cache" ]] && mkdir -p "$cache" 2>/dev/null && mkdir -m 700 "$folder" 2>/dev/null; then
+		printf '%s\n' "$folder"
+	else
+		make_folder
+	fi
+}
 
 # Writes the summary, brings the results into TestResults/ and removes the temporary folders whatever happened, and never
 # changes the checks' exit code.
@@ -480,7 +512,7 @@ finish() {
 		printf '\nSummary: %s\n' "$results/summary.md"
 	fi
 	rm -rf -- "$own_folder" 2>/dev/null ||
-		echo "checks.sh: warning: couldn't remove $own_folder, the results' temporary folder; the checks' result stands" >&2
+		echo "checks.sh: warning: couldn't remove $own_folder, the run's own folder; the checks' result stands" >&2
 	exit "$code"
 }
 trap finish EXIT
@@ -499,8 +531,19 @@ sweep_leftovers() {
 }
 sweep_leftovers
 
+# Removes from the person's cache folder what killed runs left there: their own folders, and nothing else. A cache
+# folder that is a link is entered, and no link in it is. A run that can't write there leaves it alone.
+sweep_cache() (
+	[[ -n "$cache" ]] && cd "$cache" 2>/dev/null && [[ -w . ]] || exit 0
+	export LC_ALL=C
+	find . -ignore_readdir_race -mindepth 1 -maxdepth 1 -type d -name 'workshop-run.*' -user "$EUID" -mmin +120 \
+		-exec rm -rf -- {} + 2>/dev/null ||
+		echo "checks.sh: warning: couldn't remove every old run's folder in $cache; the checks' result stands" >&2
+)
+sweep_cache
+
 # What goes to TestResults/ is written in here first, and beside it what the script notes for itself.
-own_folder="$(make_folder)"
+own_folder="$(make_own_folder)"
 own_results="$own_folder/results"
 mkdir "$own_results"
 
