@@ -71,6 +71,8 @@ set -euo pipefail
 # A caller can hand its job control on (bash -m, or an exported SHELLOPTS). With it, every background job leads a group
 # of its own, setsid then forks and exits 0 at once, and a failed test run would count as passed.
 set +m
+# A caller's exported BASHOPTS can turn this on, and then a pattern such as *.md would take BIG.MD too.
+shopt -u nocasematch
 
 tree="$(dirname "${BASH_SOURCE[0]}")/.."
 # This copy's summary.cs, like this copy's checks: --in DIR doesn't run DIR's own.
