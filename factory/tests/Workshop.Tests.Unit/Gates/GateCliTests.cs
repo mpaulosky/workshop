@@ -213,6 +213,36 @@ public sealed class GateCliTests : IDisposable
 	}
 
 	[Fact]
+	public async Task RunAsync_BaselineWithTheSameTreeRecorded_SaysItReusedTheCountAndExitsZero()
+	{
+		// Arrange
+		const string Tree = "0123456789abcdef0123456789abcdef01234567";
+		using TempDirectory tested = new();
+		await File.WriteAllTextAsync(
+			Path.Combine(tested.Path, "workshop-tested-tree"), $"{Tree} 57\n", TestContext.Current.CancellationToken);
+		FixedOrigin origin = new(
+			Outcome<OriginMain>.Ok(new OriginMain(Head, new Dictionary<string, string>(), Tree)));
+		GateCli cli = new(
+			new Gate(
+				_git, new GitBranchChanges(_git), _checks, [], [], new JobFolders(_root.Path),
+				new FixedTime(FixedTime.Noon), origin, scripts: _checks, scratchFolder: _scratch.Path,
+				testedTreeFolder: tested.Path),
+			_output,
+			_error);
+
+		// Act
+		int exitCode = await cli.RunAsync(["--baseline"], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().Should().Be(
+			$"BASELINE 57 tests at {Head}{Environment.NewLine}"
+			+ $"REUSED the count a merge gate recorded for the same files{Environment.NewLine}");
+		_error.ToString().Should().BeEmpty();
+		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+	}
+
+	[Fact]
 	public async Task RunAsync_BaselineRefused_KeepsTheEarlierBaselineAndExitsOne()
 	{
 		// Arrange

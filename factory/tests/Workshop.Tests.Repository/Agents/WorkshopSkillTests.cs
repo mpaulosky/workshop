@@ -8287,4 +8287,279 @@ public sealed class WorkshopSkillTests
 	{
 		return SkillText.Between(ReadSkill(), "## Give an agent the test lessons", "## Ask the person");
 	}
+
+	private const string WaitedMain = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+
+	// Variables a person's shell may export under the wait's own names, and a CDPATH, before the wait starts.
+	private const string PersonsVariables = """
+		export CDPATH=/ main=theirs now=theirs checks=theirs end=theirs look=theirs
+
+		""";
+
+	// The merge gate's checks can take half an hour, and a move of main makes them worthless: the wait of step 7.4.3
+	// ends at the first look that shows either, or after 30 looks. A row holds GitHub's answer at each look, as main's
+	// and the checks' joined by "+", with *<n> for the same answer n times; the last one goes on.
+	[Theory]
+	[InlineData("same+one-passed", "CHECKS FINISHED", 1, false)]
+	[InlineData("same+pending*2 same+all-passed", "CHECKS FINISHED", 3, false)]
+	[InlineData("same+pending same+one-passed-one-pending same+all-passed", "CHECKS FINISHED", 3, true)]
+	[InlineData("same+no-checks same+empty-list same+one-passed", "CHECKS FINISHED", 3, false)]
+	[InlineData("same+pending same+one-failed", "CHECKS FINISHED", 2, false)]
+	// main moved before the first look, so every answer is the same and none is <main>.
+	[InlineData("moved+pending", "MAIN MOVED", 1, false)]
+	[InlineData("same+pending*2 moved+pending", "MAIN MOVED", 3, true)]
+	[InlineData("same+pending*2 moved+all-passed", "MAIN MOVED", 3, false)]
+	[InlineData("same+pending*29 same+all-passed", "CHECKS FINISHED", 30, false)]
+	[InlineData("same+pending*29 moved+pending", "MAIN MOVED", 30, false)]
+	[InlineData("same+pending*30 same+all-passed", "TIMED OUT", 30, false)]
+	[InlineData("same+pending*30 moved+pending", "TIMED OUT", 30, true)]
+	public async Task MergeWaitScript_EachEnd_StopsAtThatLookAndSaysWhich(
+		string looks, string end, int look, bool personsVariables)
+	{
+		// Arrange
+		string script = (personsVariables ? PersonsVariables : string.Empty) + MergeWaitScript();
+
+		// Act
+		MergeWait wait = await RunMergeWaitAsync(script, looks);
+
+		// Assert
+		wait.ShouldHaveEnded(end, look);
+	}
+
+	// A look that fails says nothing about main or the checks, so it's neither a move nor an end: the next look decides.
+	[Theory]
+	[InlineData("fails+pending same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("fails-with-error-body+pending same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("fails-with-another-id+pending same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("nothing+pending same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("malformed+pending same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("short-id+pending same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("id-cut-by-one+pending same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("hangs+pending same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("same+fails same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("same+fails-with-passed-checks same+pending moved+pending", "MAIN MOVED", 3)]
+	[InlineData("same+nothing same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("same+malformed same+pending moved+pending", "MAIN MOVED", 3)]
+	[InlineData("same+hangs same+all-passed", "CHECKS FINISHED", 2)]
+	// One call of the look fails while the other gives an end.
+	[InlineData("same+pending moved+fails", "MAIN MOVED", 2)]
+	[InlineData("fails+all-passed same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("fails+fails", "TIMED OUT", 30)]
+	public async Task MergeWaitScript_ALookThatFails_IsTriedAgainAndIsNeverAMove(string looks, string end, int look)
+	{
+		// Arrange
+		string script = MergeWaitScript();
+
+		// Act
+		MergeWait wait = await RunMergeWaitAsync(script, looks);
+
+		// Assert
+		wait.ShouldHaveEnded(end, look);
+		wait.Limits.Should().NotBeEmpty().And.OnlyContain(limit => limit >= 1 && limit <= 59, "a look takes a minute");
+		wait.Refused.Should().BeEmpty("each gh call is one the test answers, under timeout");
+	}
+
+	// Another job's gate can run beside the wait, and a fetch would move origin/main under it.
+	[Theory]
+	[InlineData("same+pending same+all-passed", "CHECKS FINISHED", 2)]
+	[InlineData("same+pending moved+pending", "MAIN MOVED", 2)]
+	[InlineData("same+pending", "TIMED OUT", 30)]
+	public async Task MergeWaitScript_LookingAtMain_RunsNoGitAndNoScript(string looks, string end, int look)
+	{
+		// Arrange
+		string script = MergeWaitScript();
+
+		// Act
+		MergeWait wait = await RunMergeWaitAsync(script, looks);
+
+		// Assert
+		wait.ShouldHaveEnded(end, look);
+		wait.GitAndDotnet.Should().BeEmpty();
+	}
+
+	// What `job.cs merge` would answer after a move is only another refusal, and a merge gate's worth of time is lost
+	// while the job waits for it.
+	[Fact]
+	public void Body_MergeWaitEndsOnAMove_GoesBackToStep741WithoutTheMerge()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string rules =
+			" ``` `MAIN MOVED`: these checks can no longer lead to a merge, so go back to step 7.4.1 at once and bring the "
+			+ "branch up again, without running `job.cs merge` first. `CHECKS FINISHED` or `TIMED OUT`: run "
+			+ "`job.cs merge` again, after the looks and the review diff check below. `Merge.ChecksFailed` sends the job";
+
+		// Act
+		string step = MergeStep(skill);
+		IEnumerable<string> printed = Regex.Matches(MergeWaitScript(), "[A-Z]+ [A-Z]+").Select(match => match.Value);
+
+		// Assert
+		step.Should().Contain(rules, "both rules stand whole, right after the command, with no exception between them");
+		step.Should().NotContain("run it again once the wait exits");
+		printed.Distinct().Should().BeEquivalentTo("MAIN MOVED", "CHECKS FINISHED", "TIMED OUT");
+	}
+
+	[Fact]
+	public void Body_MainKeepsMoving_CountsEarlyEndsAndRefusalsTogether()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		const string limit =
+			"go back to step 7.4.1 and bring the branch up again. Each `MAIN MOVED` and each merge GitHub refuses as out "
+			+ "of date counts: together they send the job back to step 7.4.1 at most 3 times. The fourth of either: "
+			+ "`job.cs move <n> escalated --note \"main keeps moving\"` and stop. `Merge.HeadMoved` says";
+
+		// Act
+		string step = MergeStep(skill);
+
+		// Assert
+		step.Should().Contain(limit, "the limit stands whole, with no exception after it");
+		Regex.Matches(step, "at most").Should().ContainSingle("one limit counts both");
+		step.Should().NotContain("fourth such refusal");
+	}
+
+	[Theory]
+	[InlineData("factory/CLAUDE.md", ReusedCount)]
+	[InlineData("factory/docs/workshop.md", ReusedCount)]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"The merge step's wait looks once a minute and ends when GitHub's `main` is no longer the commit the branch was "
+		+ "brought up to, when the checks finish or after 30 minutes; it never fetches.")]
+	public void Docs_ReusedCountAndMergeWait_SayWhatHappens(string file, string sentence)
+	{
+		// Act
+		string text = ReadCollapsed(file);
+
+		// Assert
+		text.Should().Contain(sentence);
+	}
+
+	private const string ReusedCount =
+		"When a passed `--merge` run recorded the tree GitHub names for `main`, `gate.cs --baseline` saves that run's "
+		+ "count for `main`'s commit without running the checks and prints `REUSED`; in every other case it counts.";
+
+	// What a run of the wait printed, and the calls its stand-ins got.
+	private sealed record MergeWait(
+		int ExitCode, string Output, string Error, string[] Sleeps, int[] Limits, string[] Refused, string[] GitAndDotnet)
+	{
+		public void ShouldHaveEnded(string end, int look)
+		{
+			Output.Should().Be(end + "\n", "the wait prints one line");
+			Error.Should().BeEmpty();
+			ExitCode.Should().Be(0);
+			Sleeps.Should().Equal(Enumerable.Repeat("60", look), "each look comes a minute after the one before");
+		}
+	}
+
+	// The one fenced bash block of step 7.4.3, as the skill's file has it.
+	private static string MergeWaitScript()
+	{
+		string skill = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".claude/skills/workshop/SKILL.md"));
+		MatchCollection blocks = Regex.Matches(
+			MergeStep(skill), @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline);
+		blocks.Should().ContainSingle("step 7.4.3 has the wait as one fenced bash script");
+		return blocks[0].Groups[1].Value;
+	}
+
+	// The stand-ins: `sleep` and `timeout` note what they're asked, and `timeout` runs its command at once. `gh` answers
+	// the look the sleeps so far make it, through the call's own --jq filter, and refuses a call that isn't one of the
+	// two or didn't come through `timeout`. `git` and `dotnet` only note that they ran.
+	private const string MergeWaitSetup = """
+		mkdir -p bin work home
+		touch sleeps limits refused outside
+		cat > bin/sleep <<'EOS'
+		#!/usr/bin/env bash
+		echo "$*" >> "$SCRATCH/sleeps"
+		EOS
+		cat > bin/timeout <<'EOS'
+		#!/usr/bin/env bash
+		echo "$1" >> "$SCRATCH/limits"
+		shift
+		THROUGH_TIMEOUT=1 exec "$@"
+		EOS
+		cat > bin/gh <<'EOS'
+		#!/usr/bin/env bash
+		refuse() { echo "$*" >> "$SCRATCH/refused"; exit 97; }
+		[[ "${THROUGH_TIMEOUT:-}" == 1 ]] || refuse "without timeout: $*"
+		look=$(wc -l < "$SCRATCH/sleeps")
+		answer=$(sed -n "$((look > 0 ? look : 1))p" "$SCRATCH/looks")
+		[[ -n "$answer" ]] || answer=$(tail -n 1 "$SCRATCH/looks")
+		case "$*" in
+		"api repos/{owner}/{repo}/git/ref/heads/main --jq "*) kind="main ${answer%%+*}" ;;
+		"pr checks 214 --json bucket --jq "*) kind="checks ${answer#*+}" ;;
+		*) refuse "unknown: $*" ;;
+		esac
+		filter="${*: -1}"
+		id() { jq -nr --arg sha "$1" '{ object: { sha: $sha } } | '"$filter"; }
+		buckets() { jq -nr '[$ARGS.positional[] | { bucket: . }] | '"$filter" --args "$@"; }
+		same=0a1b2c3d4e5f60718293a4b5c6d7e8f901234567
+		moved=ffffffffffffffffffffffffffffffffffffffff
+		case "$kind" in
+		"main same") id "$same" ;;
+		"main moved") id "$moved" ;;
+		"main fails-with-error-body") echo '{"message":"Bad gateway","status":"502"}'; exit 1 ;;
+		"main fails-with-another-id") id "$moved"; exit 1 ;;
+		"main short-id") id "${same:0:12}" ;;
+		"main id-cut-by-one") id "${same:0:39}" ;;
+		"checks one-passed") buckets pass ;;
+		"checks all-passed") buckets pass pass skipping ;;
+		"checks one-failed") buckets pass fail cancel ;;
+		"checks pending") buckets pending pending ;;
+		"checks one-passed-one-pending") buckets pass pending ;;
+		"checks no-checks") echo "no checks reported on the 'feature/7-x' branch" >&2; exit 1 ;;
+		"checks empty-list") buckets ;;
+		"checks fails-with-passed-checks") buckets pass pass; exit 1 ;;
+		*" fails") echo "error connecting to api.github.com" >&2; exit 1 ;;
+		*" nothing") ;;
+		*" malformed") echo "<html>Unicorn!</html>" ;;
+		*" hangs") exit 124 ;;
+		*) refuse "no such answer: $kind" ;;
+		esac
+		EOS
+		for name in git dotnet; do
+			printf '#!/usr/bin/env bash\necho "%s $*" >> "$SCRATCH/outside"\n' "$name" > "bin/$name"
+		done
+		chmod +x bin/*
+		for answer in $ROW; do
+			times=1
+			[[ "$answer" == *'*'* ]] && times="${answer#*\*}"
+			for ((i = 0; i < times; i++)); do echo "${answer%%\**}"; done
+		done > looks
+		""";
+
+	// Runs the wait in a folder of its own, for pull request 214 of a branch brought up to WaitedMain.
+	private static async Task<MergeWait> RunMergeWaitAsync(string script, string looks)
+	{
+		string scratch = Directory.CreateTempSubdirectory("merge-wait-test-").FullName;
+		try
+		{
+			(int setupExit, string setup, string setupError) = await RunBashAsync(MergeWaitSetup, scratch, scratch, looks);
+			setupExit.Should().Be(0, $"the stand-ins should be set up:\n{setup}{setupError}");
+			string filled = script
+				.Replace("<main>", WaitedMain, StringComparison.Ordinal)
+				.Replace("<pr>", "214", StringComparison.Ordinal);
+
+			(int exitCode, string output, string error) = await RunBashAsync(
+				filled, Path.Combine(scratch, "work"), scratch, looks, Path.Combine(scratch, "bin"));
+
+			return new MergeWait(
+				exitCode,
+				output,
+				error,
+				Noted("sleeps"),
+				[.. Noted("limits").Select(limit =>
+					int.Parse(limit, System.Globalization.CultureInfo.InvariantCulture))],
+				Noted("refused"),
+				Noted("outside"));
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+
+		string[] Noted(string file)
+		{
+			return File.ReadAllLines(Path.Combine(scratch, file));
+		}
+	}
 }

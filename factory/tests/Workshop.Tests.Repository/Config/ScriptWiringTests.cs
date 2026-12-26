@@ -94,6 +94,26 @@ public sealed partial class ScriptWiringTests
 		code.Should().NotContain("GetTempPath").And.NotContain("TMPDIR");
 	}
 
+	// Without the folder the Gate records and reuses nothing, with every engine test green, and in the repository or the
+	// temporary folder a job's commands could plant a count.
+	[Fact]
+	public void GateScript_TestedTree_IsKeptInTheCacheFolder()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "bin", "gate.cs");
+
+		// Act
+		string code = Compact(File.ReadAllText(path));
+
+		// Assert
+		Match gate = Regex.Match(code, @"\bGategate=new\((?<arguments>[^;]*)\);");
+		gate.Success.Should().BeTrue("gate.cs builds a Gate");
+		Arguments(gate.Groups["arguments"].Value)
+			.Where(argument => argument.StartsWith("testedTreeFolder:", StringComparison.Ordinal))
+			.Should().Equal("testedTreeFolder:GateFolder.Cache()");
+		code.Split("testedTreeFolder").Should().HaveCount(2, "gate.cs names the folder once");
+	}
+
 	// clean.cs is the only place that builds the CleanCli a person runs: with the configured repository as its own
 	// trusted list a sandboxed command could name where branches are deleted, and a plain GhPullRequests would leave
 	// gh to read the repository from the checkout's origin.
