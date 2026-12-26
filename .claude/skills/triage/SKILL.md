@@ -20,7 +20,9 @@ Take the issues named. With none named, take every open issue that has no labels
 all open issues, to find duplicates and blockers. Leave alone an issue with a job (`job.cs list`) that isn't Merged or
 Rejected. For each of the others read:
 
-- the body and comments (`repos/{owner}/{repo}/issues/<n>` and `.../comments`);
+- the body (`repos/{owner}/{repo}/issues/<n>`) and every page of the comments, with
+  `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments?per_page=100'`, so the newest ones count too. When any
+  page can't be read, say so in the proposal, naming the issue: its newest comments may be missing;
 - what already blocks it (`.../issues/<n>/dependencies/blocked_by`);
 - who opened it and who wrote each comment (`user.login`), and each one's permission on the repository
   (`repos/{owner}/{repo}/collaborators/<login>/permission`, `.permission`; a 404 means none), asked once per login

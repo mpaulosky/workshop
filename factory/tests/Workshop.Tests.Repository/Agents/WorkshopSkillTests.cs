@@ -534,8 +534,9 @@ public sealed class WorkshopSkillTests
 		// Arrange
 		const string stopTask = "First stop its agent's task with `TaskStop` if it's still running.";
 		const string stopTeammate =
-			"In [/workshop run --team](#workshop-run---team), ask `job-<n>` to shut down instead, and wait until Claude "
-			+ "Code reports it ended, as step 3 of [The lead](#the-lead) says.";
+			"When that agent is a builder in [/workshop run --team](#workshop-run---team), ask `job-<n>` to shut down "
+			+ "instead, and wait until Claude Code reports it ended, as step 3 of [The lead](#the-lead) says; an intake or "
+			+ "spec-writer agent is stopped with `TaskStop` there too.";
 		string skill = ReadSkill();
 
 		// Act
@@ -545,6 +546,8 @@ public sealed class WorkshopSkillTests
 		// Assert
 		step.Should().Contain(stopTask).And.Contain(stopTeammate).And.NotContain("its teammate started");
 		step.IndexOf(stopTask, StringComparison.Ordinal).Should().BeLessThan(escalation);
+		step.IndexOf(stopTask, StringComparison.Ordinal).Should().BeLessThan(
+			step.IndexOf(stopTeammate, StringComparison.Ordinal), "the teammate's way is told apart from the usual one");
 		step.IndexOf(stopTeammate, StringComparison.Ordinal).Should().BeLessThan(escalation);
 	}
 
@@ -1681,8 +1684,28 @@ public sealed class WorkshopSkillTests
 			.ContainSingle("the one merge names the id the script gets as `main=<main>`");
 		step.Should().NotContain("merge --no-edit origin/main", "no job merges the name, which can move")
 			.And.NotContain("Any other job").And.NotContain("noPersonReview").And.NotContain("such a job");
-		checkScript.Should().Contain("mktemp -d ~/.cache/").And.Contain("trap 'rm -rf \"$check\"' EXIT")
+		checkScript.Should().Contain("mktemp -d ~/.cache/").And.Contain("trap 'command rm -rf \"$check\"' EXIT")
 			.And.NotContain("TMPDIR").And.NotContain("/tmp").And.NotContain("origin/main");
+	}
+
+	// A look after the refusal can show `<head>` itself, once GitHub caught up: that is no other head, so the merge runs
+	// again, within the same limit and only when the pull request and gate.json both show it.
+	[Fact]
+	public void Body_Merge_HeadMovedAndALookShowsTheHeadItself_RunsTheMergeAgain()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		string merge = SkillText.Between(skill, "3. `job.cs merge <n> --head <head>`.", "4. `MERGED`:");
+
+		// Act
+		string rule = SkillText.Between(merge, "`Merge.HeadMoved` says", "Any other refusal:");
+
+		// Assert
+		rule.TrimEnd().Should().EndWith(
+			"Any other head there, a `gate.json` at another head, and the end of those 30 minutes get "
+			+ "`job.cs move <n> escalated --note \"head moved after review\"`. A look that shows `<head>` itself, on the "
+			+ "pull request and in `gate.json`, goes on to run the merge again within those 30 minutes: it isn't any "
+			+ "other head.");
 	}
 
 	// The script of step 7.4.1 runs outside the sandbox on a worktree whose git config a job's commands can write. Each
@@ -1740,6 +1763,28 @@ public sealed class WorkshopSkillTests
 
 		result.Markers.Should().BeEmpty("the script runs no program the worktree's config names");
 		result.LeftInCache.Should().BeEmpty("the script removes its repository however it ends");
+	}
+
+	// The script's whole output has to be `MATCHES`, and it removes its repository in the person's shell, which may
+	// define an `rm` that prints a line for each path.
+	[Fact]
+	public async Task MergeCheckScript_ShellFunctionNamedRm_PrintsExactlyMatches()
+	{
+		// Arrange
+		string script = MergeCheckScript();
+
+		// Act
+		string control = await PersonsFunctionsControlAsync();
+		MergeCheck result = await RunMergeCheckAsync(PersonsFunctions + script, "clean");
+
+		// Assert
+		control.Should().Be(
+			"cp printed\nmv printed\nrm printed\n",
+			"each function has to do its command's work and print a line, or a quiet run here proves nothing");
+		result.ExitCode.Should().Be(0, result.Error);
+		result.Output.Should().Be("MATCHES\n", "no function's line stands beside the answer");
+		result.LeftInCache.Should().BeEmpty("the real `rm` removes the repository");
+		EveryRmMvAndCpShouldBeTheCommandItself(script);
 	}
 
 	// A process a job left running can move the local origin/main and put it back before the merge gate checks it, so
@@ -5639,7 +5684,7 @@ public sealed class WorkshopSkillTests
 
 	// A teammate reads untrusted text, so it decides nothing: the lead runs every script, makes every move and starts
 	// every other agent, and the builder's answer is checked against its commits by the Gate. The builder has a shell,
-	// so what keeps it off the job is the rule that it never runs `job.cs` or `gate.cs`.
+	// so what keeps it off the job is the rule that it never runs `job.cs` or `gate.cs` but `gate.cs -- --long-lines`.
 	[Fact]
 	public void Body_RunTeam_LeavesEveryScriptMoveAndVerdictToTheLead()
 	{
@@ -5653,8 +5698,53 @@ public sealed class WorkshopSkillTests
 		team.Should().Contain("The lead runs every script and makes every move")
 			.And.Contain("The lead spawns every other agent itself")
 			.And.Contain("the builder's answer after that line is the answer step 4 goes on with")
-			.And.Contain("never a verdict").And.Contain("A teammate decides nothing and never runs `job.cs` or `gate.cs`")
+			.And.Contain("never a verdict")
+			.And.Contain(
+				"A teammate decides nothing and never runs `job.cs` or `gate.cs` but `gate.cs -- --long-lines`: that's a "
+				+ "rule in the builder's instructions, not a limit anything holds it to.")
 			.And.NotContain("no shell").And.NotContain("never runs a script");
+	}
+
+	// Each place that says what a teammate never runs names the one form the builder's own step 4 has it run, and no
+	// other: every other form judges or pushes a job.
+	[Theory]
+	[InlineData(".claude/skills/workshop/SKILL.md", "## /workshop run --team", "### The checkout turn",
+		"A teammate decides nothing and never runs `job.cs` or `gate.cs` but `gate.cs -- --long-lines`: that's a rule in "
+		+ "the builder's instructions, not a limit anything holds it to.")]
+	[InlineData(".claude/skills/workshop/SKILL.md", "### A job's teammate", "## /workshop manual",
+		"It never takes a decision and never runs `job.cs` or `gate.cs` but `gate.cs -- --long-lines`.")]
+	[InlineData(".claude/agents/workshop-builder.md", "## As a teammate", "## What you may change",
+		"Work only on your own job, never run `job.cs` or `gate.cs` but `gate.cs -- --long-lines`, never answer for the "
+		+ "person, and stop when the lead asks you to shut down.")]
+	public void Body_RunTeam_TeammateRunsOnlyTheLineWidthFormOfTheGate(
+		string file, string start, string end, string sentence)
+	{
+		// Arrange
+		string text = ReadCollapsed(file);
+
+		// Act
+		string section = SkillText.Between(text, start, end);
+
+		// Assert
+		section.Should().Contain(sentence);
+		Regex.Count(section, @"gate\.cs").Should().Be(2, "the section names no other form of gate.cs");
+	}
+
+	// "The lead" names the builder as the teammate too, so only this section's own first bullet shows that no agent
+	// stands between the lead and the builder.
+	[Fact]
+	public void Body_JobsTeammate_IsTheBuilderItself()
+	{
+		// Arrange
+		string skill = ReadSkill();
+
+		// Act
+		string section = SkillText.Between(skill, "### A job's teammate", "## /workshop manual");
+
+		// Assert
+		section.Should().StartWith(
+			"### A job's teammate - It is the builder: `workshop-builder` itself, with a shell of its own, building only "
+			+ "its own job from step 4.1's prompt. - ");
 	}
 
 	// The Stop hook can send a teammate back after its answer, so only its first `done` message counts, and a teammate
@@ -7924,6 +8014,28 @@ public sealed class WorkshopSkillTests
 			"Each time you ask the person about a job, also save");
 	}
 
+	// The rule for a fix that needs the spec leaves a manual job out, and the go-ahead rule borrows that rule's move: a
+	// plain move to Build would leave the go-ahead standing over findings the person never saw.
+	[Fact]
+	public void Body_Review_GoAheadRulesMoveToApprove_HoldsForAManualJobToo()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		string review = SkillText.Between(skill, "### 6. Review", "### 7. Approve and merge");
+
+		// Act
+		string goAhead = SkillText.Between(review, "When the job's go-ahead holds", "Decide nothing in this step");
+
+		// Assert
+		goAhead.Should().Contain(
+			"with that rule's move and note. That move to Approve holds for a manual job too, though the rule for a fix "
+			+ "that needs the spec leaves manual jobs out: a plain move to Build wouldn't end the go-ahead. The rule for "
+			+ "missing tests");
+		review.Should()
+			.Contain("Unless it's a manual job, whose person writes them: `job.cs move <n> spec --tests")
+			.And.Contain("Unless it's a manual job, whose person changes its spec: `job.cs move <n> approve");
+	}
+
 	// The rules that hold for every ending: the endings from the first words after the bullets on.
 	private static string RulesAfterTheBullets(string endings)
 	{
@@ -8174,6 +8286,25 @@ public sealed class WorkshopSkillTests
 				+ "when `EXISTS` names one opened in an earlier Round, whose body this run didn't post.");
 	}
 
+	// A `job.cs pr` that failed can still have opened the pull request, so the `EXISTS` of the next try in that Round
+	// names one whose body this run posted.
+	[Fact]
+	public void GroundRules_ExistsAfterAFailedPrInTheSameRound_IsReadBackToo()
+	{
+		// Arrange
+		string skill = ReadSkill();
+		string rules = SkillText.Between(skill, "## Ground rules", "## Save an agent's answer");
+
+		// Act
+		string readBack = SkillText.Between(rules, "- After posting a body from a file", "- Up to `concurrency` jobs");
+
+		// Assert
+		readBack.TrimEnd().Should().EndWith(
+			"never when `EXISTS` names one opened in an earlier Round, whose body this run didn't post. An `EXISTS` right "
+			+ "after a failed `job.cs pr` in the same Round is read back too: the failed call may have opened the pull "
+			+ "request with this run's body.");
+	}
+
 	// The tracker's doc is what every other skill follows, so it states the skill's rule in the same words. This file
 	// is copied to repositories whose doc is their own, so the test runs only where owned.txt is.
 	[Fact]
@@ -8191,7 +8322,8 @@ public sealed class WorkshopSkillTests
 		conventions.Should().Contain(OthersTextRule);
 	}
 
-	// An example is what gets copied, so each one that posts a body takes it from a file, as the rule says.
+	// An example is what gets copied, so each one that posts a body takes it from a file, as the rule says. The last
+	// bullet runs to the end of the document, so an example added there is read too.
 	[Theory]
 	[InlineData("- **Create an issue**:", "- **Read an issue**:",
 		"`gh issue create --title '<title>' --body-file <file> --label <triage label>`")]
@@ -8199,9 +8331,9 @@ public sealed class WorkshopSkillTests
 		"`gh issue comment <number> --body-file <file>`")]
 	[InlineData("- **Close**:", "Infer the repo from",
 		"`gh issue comment <number> --body-file <file>`, then `gh issue close <number>`")]
-	[InlineData("- **Resolve**:", "then add a context pointer",
+	[InlineData("- **Resolve**:", null,
 		"`gh issue comment <n> --body-file <file>`, then `gh issue close <n>`")]
-	public void IssueTracker_ExampleThatPostsABody_TakesItFromAFile(string start, string end, string command)
+	public void IssueTracker_ExampleThatPostsABody_TakesItFromAFile(string start, string? end, string command)
 	{
 		// Arrange
 		string root = RepositoryRoot.Find();
@@ -8209,10 +8341,13 @@ public sealed class WorkshopSkillTests
 		string doc = ReadCollapsed("docs/agents/issue-tracker.md");
 
 		// Act
-		string bullet = SkillText.Between(doc, start, end);
+		string bullet = end is null
+			? doc[doc.IndexOf(start, StringComparison.Ordinal)..]
+			: SkillText.Between(doc, start, end);
 
 		// Assert
 		bullet.Should().Contain(command);
+		bullet.Should().NotContain("<<", "a heredoc is one whether or not the text calls it that");
 		bullet.Should().NotContain("--body \"").And.NotContain("--title \"").And.NotContainEquivalentOf("heredoc");
 		bullet.Should().NotMatchRegex("--body(?!-file)", "the example offers no inline `--body`");
 	}
