@@ -470,6 +470,7 @@ public sealed class JobCostsTests : IDisposable
 	[InlineData("missing transcript with no link", true, 0)]
 	[InlineData("dangling link to a session's own transcript", true, 0)]
 	[InlineData("working relative link in a linked folder", true, 1)]
+	[InlineData("working relative link in a linked folder, with no meta", true, 0)]
 	[InlineData("empty projects folder", true, 0)]
 	[InlineData("missing projects folder", true, 0)]
 	public async Task WriteAsync_NoRecordLostToADanglingLink_LeavesTheCostUnmarked(
@@ -508,6 +509,10 @@ public sealed class JobCostsTests : IDisposable
 				break;
 			case "working relative link in a linked folder":
 				LinkFolderWithARelativeTranscriptLink(linking);
+				break;
+			case "working relative link in a linked folder, with no meta":
+				LinkFolderWithARelativeTranscriptLink(linking);
+				File.Delete(Path.Combine(Subagents(linking), "agent-a1.meta.json"));
 				break;
 			case "empty projects folder":
 				break;
