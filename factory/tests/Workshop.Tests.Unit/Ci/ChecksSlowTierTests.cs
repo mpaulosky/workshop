@@ -10,6 +10,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
+using System.Text.RegularExpressions;
 
 namespace Workshop.Tests.Unit.Ci;
 
@@ -18,6 +19,15 @@ namespace Workshop.Tests.Unit.Ci;
 // each project's tests as a file in its folder says: pass, fail, slow (5 seconds, then a pass) or one of three hangs,
 // each a child sleep it waits for: hang, hang-exits-0 (it answers TERM by exiting 0) and hang-child-ignores-term (the
 // child ignores TERM, so only KILL ends it). A rerun of failed tests reads <Project>.rerun instead.
+//
+// Every run gets a TMPDIR of its own in the scratch folder. Each fake test run writes a line to the file temporary, its
+// TMPDIR and what that folder holds, and the first one writes to the file coverage which CodeCoverage.* files the
+// caller's folder holds. It then leaves a coverage file and a test's folder in its TMPDIR, as a real run does, and a
+// folder that can't be emptied when the file locks exists. A fourth hang, hang-makes-a-folder, answers TERM by waiting
+// a second and making a folder in its TMPDIR, and fail-3 prints a line to each of its outputs and exits 3. When the
+// file terminal exists, each fake test run also prints a line and then uses its terminal as that file says: read reads
+// a line from it, settings changes its settings, and prompt asks again whenever TTIN interrupts its read, as a password
+// prompt does. How each ended goes to the file asked, and whether a program the run starts ignores INT or QUIT.
 [UnsupportedOSPlatform("windows")]
 public sealed class ChecksSlowTierTests : IDisposable
 {
@@ -50,7 +60,37 @@ public sealed class ChecksSlowTierTests : IDisposable
 				previous="$arg"
 			done
 			name="$(basename "$project" .csproj)"
+			held="$(shopt -s dotglob nullglob && cd "$TMPDIR" && printf '%s ' *)"
+			printf '%s\t%s\n' "$TMPDIR" "${held% }" >>"$fake/temporary"
+			if [[ ! -f "$fake/coverage" ]]; then
+				(shopt -s nullglob && cd "$fake/../temporary" && printf '%s\n' CodeCoverage.*) >"$fake/coverage"
+			fi
+			: >"$TMPDIR/CodeCoverage.$name$rerun"
+			mkdir -p "$TMPDIR/workshop-tests-$name$rerun"
+			: >"$TMPDIR/workshop-tests-$name$rerun/file"
+			if [[ -f "$fake/locks" && ! -d "$TMPDIR/locked" ]]; then
+				mkdir "$TMPDIR/locked"
+				: >"$TMPDIR/locked/one"
+				: >"$TMPDIR/locked/two"
+				chmod 500 "$TMPDIR/locked"
+			fi
 			echo "test $name$rerun" >>"$fake/calls"
+			if [[ -f "$fake/terminal" ]]; then
+				echo "$name$rerun prints"
+				case "$(cat "$fake/terminal")" in
+				read) read -r _ </dev/tty ;;
+				settings) stty -echo </dev/tty ;;
+				prompt)
+					keep_asking='import os, signal; signal.signal(signal.SIGTTIN, lambda *_: None);'
+					keep_asking+=' os.read(os.open("/dev/tty", os.O_RDONLY), 1)'
+					python3 -c "$keep_asking"
+					;;
+				esac && ended=answered || ended=refused
+				bash -c 'kill -INT $$' && ended+=", INT ignored"
+				python3 -c 'import signal; exit(signal.getsignal(signal.SIGQUIT) != signal.SIG_IGN)' &&
+					ended+=", QUIT ignored"
+				echo "$name$rerun $ended" >>"$fake/asked"
+			fi
 			case "$(cat "$fake/$name$rerun" 2>/dev/null)" in
 			hang)
 				sleep 300 &
@@ -68,7 +108,18 @@ public sealed class ChecksSlowTierTests : IDisposable
 				) &
 				wait $!
 				;;
+			hang-makes-a-folder)
+				trap 'sleep 1; mkdir -p "$TMPDIR/late" && : >"$fake/made"; exit 0' TERM
+				sleep 300 &
+				: >"$fake/hanging"
+				wait $!
+				;;
 			fail) exit 1 ;;
+			fail-3)
+				echo "$name$rerun to stdout"
+				echo "$name$rerun to stderr" >&2
+				exit 3
+				;;
 			slow) sleep 5 ;;
 			esac
 			;;
@@ -83,6 +134,9 @@ public sealed class ChecksSlowTierTests : IDisposable
 	private string Tree => Path.Combine(_scratch.Path, "tree");
 
 	private string FakeBin => Path.Combine(_scratch.Path, "fake");
+
+	// The TMPDIR checks.sh is started with.
+	private string Temporary => Path.Combine(_scratch.Path, "temporary");
 
 	public void Dispose()
 	{
@@ -242,6 +296,504 @@ public sealed class ChecksSlowTierTests : IDisposable
 		await UntilAsync(async () => (await RunAsync(Tree, "pgrep", ["-f", "^sleep 257$"])).ExitCode == 1);
 	}
 
+	[Fact]
+	public async Task Checks_EachTestRunAndRerun_GetsTheRunsOwnNewTemporaryFolder()
+	{
+		// Arrange
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 60 } }""", Fast, Slow);
+		await BehaveAsync("Domain.Tests.Unit", "fail");
+		await BehaveAsync("AppHost.Tests.Integration", "fail");
+		string earlier = Path.Combine(Temporary, "workshop-run.earlier");
+		Directory.CreateDirectory(earlier);
+		await File.WriteAllTextAsync(Path.Combine(earlier, "file"), "", TestContext.Current.CancellationToken);
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksAsync("--merge", "--in", Tree);
+
+		// Assert
+		exitCode.Should().Be(0, output + errors);
+		string[] calls = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "calls"), TestContext.Current.CancellationToken);
+		calls.Should().Equal(
+			"test Domain.Tests.Unit",
+			"test Domain.Tests.Unit.rerun",
+			"test AppHost.Tests.Integration",
+			"test AppHost.Tests.Integration.rerun");
+		(string Folder, string Held)[] given = await GivenAsync();
+		given.Should().HaveCount(4);
+		given.Select(call => call.Folder).Distinct().Should().ContainSingle();
+		string folder = given[0].Folder;
+		Path.GetDirectoryName(folder).Should().Be(Temporary);
+		Path.GetFileName(folder).Should().MatchRegex("^workshop-run\\.[A-Za-z0-9]+$").And.NotBe("workshop-run.earlier");
+		given[0].Held.Should().BeEmpty();
+		File.Exists(Path.Combine(earlier, "file")).Should().BeTrue();
+	}
+
+	[Theory]
+	[InlineData(Slow, "pass", "pass", 60, 0)]
+	[InlineData(Slow, "fail", "fail", 60, 1)]
+	[InlineData(Slow, "hang", "hang", 3, 1)]
+	[InlineData(Slow, "hang-makes-a-folder", "pass", 60, null)]
+	[InlineData(Fast, "hang-makes-a-folder", "pass", 60, null)]
+	[InlineData(Fast, "fail", "hang-makes-a-folder", 60, null)]
+	public async Task Checks_HoweverTheRunEnds_RemovesItsTemporaryFolder(
+		string project, string behaviour, string rerun, int limit, int? expected)
+	{
+		// Arrange: with no exit code expected, the run is interrupted.
+		string name = Path.GetFileNameWithoutExtension(project);
+		await SetUpAsync($$"""{ "checks": { "slowTestTimeoutSeconds": {{limit}} } }""", project);
+		await BehaveAsync(name, behaviour);
+		await BehaveAsync($"{name}.rerun", rerun);
+
+		// Act
+		using Process checks = Start("bash", [Path.Combine(Copy, "factory", "checks.sh"), "--merge", "--in", Tree]);
+		if (expected is null)
+		{
+			await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "hanging")));
+			(int signalled, string signalOutput, string signalErrors) =
+				await RunAsync(Tree, "kill", ["-TERM", checks.Id.ToString(CultureInfo.InvariantCulture)]);
+			signalled.Should().Be(0, signalOutput + signalErrors);
+		}
+
+		(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
+
+		// Assert
+		if (expected is null)
+		{
+			exitCode.Should().NotBe(0, output + errors);
+			File.Exists(Path.Combine(FakeBin, "made")).Should().BeTrue("the run answers TERM by making a folder");
+			string[] calls = await File.ReadAllLinesAsync(
+				Path.Combine(FakeBin, "calls"), TestContext.Current.CancellationToken);
+			calls.Should().Equal(behaviour == "fail" ? [$"test {name}", $"test {name}.rerun"] : [$"test {name}"]);
+		}
+		else
+		{
+			exitCode.Should().Be(expected, output + errors);
+		}
+
+		if (expected == 0)
+		{
+			errors.Split('\n').Should().NotContain(line =>
+				line.StartsWith("checks.sh: warning:", StringComparison.Ordinal));
+		}
+
+		(string Folder, string Held)[] given = await GivenAsync();
+		given.Should().NotBeEmpty().And.OnlyContain(call =>
+			Path.GetFileName(call.Folder).StartsWith("workshop-run.", StringComparison.Ordinal));
+		Directory.EnumerateFileSystemEntries(Temporary, "workshop-run.*").Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task Checks_FastRunFails_KeepsItsExitCodeAndOutput()
+	{
+		// Arrange
+		await SetUpAsync(null, Fast);
+		await BehaveAsync("Domain.Tests.Unit", "fail-3");
+		await BehaveAsync("Domain.Tests.Unit.rerun", "fail-3");
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksAsync("--in", Tree);
+
+		// Assert: a rerun's lines both go to its log, which is printed to stdout.
+		exitCode.Should().Be(3, output + errors);
+		output.Split('\n').Where(line => line.Contains(" to std", StringComparison.Ordinal)).Should().Equal(
+			"Domain.Tests.Unit to stdout",
+			"Domain.Tests.Unit.rerun to stdout",
+			"Domain.Tests.Unit.rerun to stderr");
+		errors.Split('\n').Where(line => line.Contains(" to std", StringComparison.Ordinal)).Should().Equal(
+			"Domain.Tests.Unit to stderr");
+	}
+
+	[Fact]
+	public async Task Checks_RunFolderCannotBeMade_FailsWithoutATestRun()
+	{
+		// Arrange
+		await SetUpAsync(null, Fast);
+		await ExecutableAsync(
+			"mktemp",
+			"""
+			#!/usr/bin/env bash
+			: >"$(dirname "$0")/mktemp-ran"
+			echo "mktemp: the stand-in fails" >&2
+			exit 1
+
+			""");
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksAsync("--in", Tree);
+
+		// Assert
+		File.Exists(Path.Combine(FakeBin, "mktemp-ran")).Should().BeTrue(output + errors);
+		exitCode.Should().NotBe(0, output + errors);
+		File.Exists(Path.Combine(FakeBin, "calls")).Should().BeFalse();
+		File.Exists(Path.Combine(Tree, "TestResults", "checks-passed")).Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData(true, "solution\tTree.slnx")]
+	[InlineData(false, "solution\t-")]
+	public async Task List_OldLeftovers_KeepsThemAndMakesNoRunFolder(bool solution, string first)
+	{
+		// Arrange
+		await SetUpAsync(null, Fast, Slow);
+		if (!solution)
+		{
+			File.Delete(Path.Combine(Tree, "Tree.slnx"));
+		}
+
+		string[] files = await OldLeftoversAsync();
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksAsync("--list", "--in", Tree);
+
+		// Assert
+		exitCode.Should().Be(0, output + errors);
+		output.Split('\n')[0].Should().Be(first);
+		Directory.EnumerateFileSystemEntries(Temporary).Should().HaveCount(files.Length);
+		foreach (string file in files)
+		{
+			File.Exists(file).Should().BeTrue(file);
+			(await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be("kept");
+		}
+	}
+
+	[Fact]
+	public async Task Docs_OldLeftovers_AreRemoved()
+	{
+		// Arrange
+		await SetUpAsync(null, Fast);
+		await OldLeftoversAsync();
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksAsync("--docs", "--in", Tree);
+
+		// Assert
+		exitCode.Should().Be(0, output + errors);
+		File.Exists(Path.Combine(FakeBin, "calls")).Should().BeFalse();
+		Directory.EnumerateFileSystemEntries(Temporary).Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("pass", 0)]
+	[InlineData("fail", 1)]
+	public async Task Checks_RunFolderCannotBeRemoved_WarnsOnceAndKeepsTheExitCode(string behaviour, int expected)
+	{
+		// Arrange
+		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root removes a folder without write permission too.");
+		await SetUpAsync(null, Fast);
+		await BehaveAsync("Domain.Tests.Unit", behaviour);
+		await BehaveAsync("Domain.Tests.Unit.rerun", behaviour);
+		await BehaveAsync("locks", "");
+
+		try
+		{
+			// Act
+			(int exitCode, string output, string errors) = await ChecksAsync("--in", Tree);
+
+			// Assert
+			exitCode.Should().Be(expected, output + errors);
+			string folder = (await GivenAsync())[0].Folder;
+			errors.Split('\n').Where(line => line.Contains("warning", StringComparison.Ordinal)).Should().Equal(
+				$"checks.sh: warning: couldn't remove {folder}, the test runs' temporary folder; the checks' result stands");
+			(output + errors).Should().NotContain(Path.Combine(folder, "locked"));
+		}
+		finally
+		{
+			foreach (string locked in Directory.GetDirectories(Temporary, "locked", SearchOption.AllDirectories))
+			{
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
+	}
+
+	[Theory]
+	[InlineData(Fast)]
+	[InlineData(Slow)]
+	public async Task Checks_InterruptedDuringARerun_WarnsOnItsOwnStderr(string project)
+	{
+		// Arrange: the rerun's output goes to its log, and the run folder can't be removed.
+		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root removes a folder without write permission too.");
+		string name = Path.GetFileNameWithoutExtension(project);
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 60 } }""", project);
+		await BehaveAsync(name, "fail");
+		await BehaveAsync($"{name}.rerun", "hang-makes-a-folder");
+		await BehaveAsync("locks", "");
+
+		try
+		{
+			// Act
+			using Process checks = Start("bash", [Path.Combine(Copy, "factory", "checks.sh"), "--merge", "--in", Tree]);
+			await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "hanging")));
+			(int signalled, string signalOutput, string signalErrors) =
+				await RunAsync(Tree, "kill", ["-TERM", checks.Id.ToString(CultureInfo.InvariantCulture)]);
+			(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
+
+			// Assert
+			signalled.Should().Be(0, signalOutput + signalErrors);
+			exitCode.Should().NotBe(0, output + errors);
+			string[] calls = await File.ReadAllLinesAsync(
+				Path.Combine(FakeBin, "calls"), TestContext.Current.CancellationToken);
+			calls.Should().Equal($"test {name}", $"test {name}.rerun");
+			string folder = (await GivenAsync())[0].Folder;
+			errors.Split('\n').Where(line => line.Contains("warning", StringComparison.Ordinal)).Should().Equal(
+				$"checks.sh: warning: couldn't remove {folder}, the test runs' temporary folder; the checks' result stands");
+			output.Split('\n').Should().ContainSingle(line => line.StartsWith("Summary: ", StringComparison.Ordinal));
+		}
+		finally
+		{
+			foreach (string locked in Directory.GetDirectories(Temporary, "locked", SearchOption.AllDirectories))
+			{
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
+	}
+
+	[Fact]
+	public async Task Checks_InterruptedBeforeTheRunHasItsGroup_StopsTheRun()
+	{
+		// Arrange: a setsid that never makes the session, as if the interrupt came right before it did.
+		await SetUpAsync(null, Fast);
+		await ExecutableAsync(
+			"setsid",
+			"""
+			#!/usr/bin/env bash
+			: >"$(dirname "$0")/hanging"
+			exec sleep 300
+
+			""");
+		using Process checks = Start("bash", [Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
+		await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "hanging")));
+
+		// Act
+		(int signalled, string signalOutput, string signalErrors) =
+			await RunAsync(Tree, "kill", ["-TERM", checks.Id.ToString(CultureInfo.InvariantCulture)]);
+		(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
+
+		// Assert: it ended at all, since a run left behind would hold the output open.
+		signalled.Should().Be(0, signalOutput + signalErrors);
+		exitCode.Should().NotBe(0, output + errors);
+		errors.Should().NotContain("kill:", "a group that isn't there is no error to show");
+		Directory.EnumerateFileSystemEntries(Temporary, "workshop-run.*").Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData(Fast, "read")]
+	[InlineData(Slow, "read")]
+	[InlineData(Fast, "settings")]
+	[InlineData(Slow, "settings")]
+	[InlineData(Fast, "prompt")]
+	[InlineData(Slow, "prompt")]
+	public async Task Checks_TestsUseTheTerminal_RunsThemToTheirEnd(string project, string use)
+	{
+		// Arrange: script gives checks.sh a terminal of its own that nobody answers, where stty tostop stops a background
+		// group that writes, too. env undoes an INT or QUIT the tests were started ignoring.
+		string name = Path.GetFileNameWithoutExtension(project);
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 20 } }""", project);
+		await BehaveAsync(name, "fail");
+		await BehaveAsync("terminal", use);
+		string checks = Path.Combine(Copy, "factory", "checks.sh");
+		string command = $"stty tostop && env --default-signal=INT,QUIT bash '{checks}' --merge --in '{Tree}'";
+
+		// Act
+		(int exitCode, string output, string errors) = await RunAsync(Tree, "script", ["-qec", command, "/dev/null"]);
+
+		// Assert: the first run's line reaches the terminal, and a passing rerun's stays in its log.
+		exitCode.Should().Be(0, output + errors);
+		output.Split('\n').Select(line => line.TrimEnd('\r'))
+			.Where(line => line.EndsWith(" prints", StringComparison.Ordinal))
+			.Should().Equal($"{name} prints");
+		string[] asked = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "asked"), TestContext.Current.CancellationToken);
+		asked.Should().Equal($"{name} refused", $"{name}.rerun refused");
+	}
+
+	// Each way a caller turns job control on: bash -m, which a null setting stands for, and the two variables bash reads
+	// as it starts.
+	[Theory]
+	[InlineData(Fast, null)]
+	[InlineData(Slow, null)]
+	[InlineData(Fast, "SHELLOPTS=monitor")]
+	[InlineData(Slow, "SHELLOPTS=monitor")]
+	[InlineData(Fast, "BASH_ENV=turns-on-job-control")]
+	[InlineData(Slow, "BASH_ENV=turns-on-job-control")]
+	public async Task Checks_CallerTurnedJobControlOn_FailsWithTheTests(string project, string? setting)
+	{
+		// Arrange
+		string name = Path.GetFileNameWithoutExtension(project);
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 60 } }""", project);
+		await BehaveAsync(name, "fail");
+		await BehaveAsync($"{name}.rerun", "fail");
+		await File.WriteAllTextAsync(
+			Path.Combine(Tree, "turns-on-job-control"), "set -m\n", TestContext.Current.CancellationToken);
+		string checks = Path.Combine(Copy, "factory", "checks.sh");
+
+		// Act: without a terminal, bash turns -m off again, so script gives it one.
+		(int exitCode, string output, string errors) = setting is null
+			? await RunAsync(
+				Tree, "script", ["-qec", $"bash -m '{checks}' --merge --in '{Tree}'", "/dev/null"])
+			: await RunAsync(Tree, "env", [setting, "bash", checks, "--merge", "--in", Tree]);
+
+		// Assert
+		exitCode.Should().Be(1, output + errors);
+		(output + errors).Split('\n').Select(line => line.TrimEnd('\r'))
+			.Should().Contain($"checks.sh: {name}'s failed tests failed again");
+		string[] calls = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "calls"), TestContext.Current.CancellationToken);
+		calls.Should().Equal($"test {name}", $"test {name}.rerun");
+	}
+
+	[Fact]
+	public async Task Checks_NoSetsid_FailsNamingItBeforeTheBuild()
+	{
+		// Arrange
+		await SetUpAsync(null, Fast);
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksWithoutSetsidAsync();
+
+		// Assert
+		exitCode.Should().Be(1, output + errors);
+		errors.Split('\n').Should().Contain("checks.sh: missing tool: setsid");
+		output.Should().NotContain("==> dotnet build");
+	}
+
+	[Fact]
+	public async Task Checks_NoSetsidAndNoTestsToRun_Passes()
+	{
+		// Arrange: a slow project, which a run without --merge skips.
+		await SetUpAsync(null, Slow);
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksWithoutSetsidAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output + errors);
+		(output + errors).Should().NotContain("missing tool");
+		output.Should().Contain("==> dotnet build");
+		File.Exists(Path.Combine(FakeBin, "calls")).Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task Checks_CallersVariablesNamedAsItsOwn_TouchesNothingTheyName()
+	{
+		// Arrange: a run that ends before it has a test run, with the caller's own folder and processes in the variables
+		// the checks' exit reads.
+		await SetUpAsync(null, Fast);
+		string folder = Path.Combine(_scratch.Path, "callers");
+		Directory.CreateDirectory(folder);
+		using Process first = Start("sleep", ["300"]);
+		using Process second = Start("sleep", ["300"]);
+		try
+		{
+			// Act
+			(int exitCode, string output, string errors) = await RunAsync(
+				Tree,
+				"env",
+				[
+					$"run_folder={folder}",
+					$"test_group={first.Id.ToString(CultureInfo.InvariantCulture)}",
+					$"limited_watchdog={second.Id.ToString(CultureInfo.InvariantCulture)}",
+					"bash", Path.Combine(Copy, "factory", "checks.sh"), "--docs", "--in", Tree,
+				]);
+
+			// Assert
+			exitCode.Should().Be(0, output + errors);
+			errors.Should().NotContain("stop_group", "there's no test run to stop");
+			Directory.Exists(folder).Should().BeTrue();
+			// A process that was signalled is seen to end a moment later.
+			await Task.Delay(500, TestContext.Current.CancellationToken);
+			first.HasExited.Should().BeFalse("test_group is the checks' own");
+			second.HasExited.Should().BeFalse("limited_watchdog is the checks' own");
+		}
+		finally
+		{
+			first.Kill();
+			second.Kill();
+		}
+	}
+
+	// Once a test run has ended, its number can be another process's, so nothing may signal it: the only signal is the
+	// one that ends a slow run's watchdog.
+	[Theory]
+	[InlineData(Fast, 0)]
+	[InlineData(Slow, 1)]
+	public async Task Checks_TestRunHasEnded_SignalsItNoMore(string project, int signals)
+	{
+		// Arrange: kill is bash's own, so a function that bash reads as it starts records the calls.
+		await SetUpAsync("""{ "checks": { "slowTestTimeoutSeconds": 60 } }""", project);
+		string signalled = Path.Combine(FakeBin, "signalled");
+		string records = Path.Combine(FakeBin, "records-kill");
+		await File.WriteAllTextAsync(signalled, "", TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(
+			records,
+			$"kill() {{ echo \"$*\" >>'{signalled}'; builtin kill \"$@\"; }}\n",
+			TestContext.Current.CancellationToken);
+
+		// Act
+		(int exitCode, string output, string errors) = await RunAsync(
+			Tree,
+			"env",
+			[$"BASH_ENV={records}", "bash", Path.Combine(Copy, "factory", "checks.sh"), "--merge", "--in", Tree]);
+
+		// Assert: a call without an option is the watchdog's, which stops its own sleep.
+		exitCode.Should().Be(0, output + errors);
+		errors.Should().BeEmpty("the checks passed, with nothing to say");
+		string[] calls = await File.ReadAllLinesAsync(signalled, TestContext.Current.CancellationToken);
+		string[] sent = [.. calls.Where(call => call.StartsWith('-', StringComparison.Ordinal))];
+		sent.Should().HaveCount(signals).And.OnlyContain(call => Regex.IsMatch(call, "^-TERM [0-9]+$"));
+	}
+
+	[Fact]
+	public async Task Checks_OldLeftover_IsGoneBeforeTheFirstTestRun()
+	{
+		// Arrange: a find that takes 3 seconds over the caller's folder, so a sweep nothing waits for comes too late.
+		await SetUpAsync(null, Fast);
+		await ExecutableAsync(
+			"find",
+			"""
+			#!/usr/bin/env bash
+			for arg in "$@"; do
+				[[ "${arg%/}" == "$TMPDIR" ]] && sleep 3
+			done
+			PATH="${PATH#*:}"
+			exec find "$@"
+
+			""");
+		foreach ((string name, int minutes) in new[] { ("CodeCoverage.old", 125), ("CodeCoverage.young", 0) })
+		{
+			string file = Path.Combine(Temporary, name);
+			await File.WriteAllTextAsync(file, "", TestContext.Current.CancellationToken);
+			File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-minutes));
+		}
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksAsync("--in", Tree);
+
+		// Assert
+		exitCode.Should().Be(0, output + errors);
+		string[] held = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "coverage"), TestContext.Current.CancellationToken);
+		held.Should().Equal("CodeCoverage.young");
+	}
+
+	// The checks without --merge, on a PATH with every program of this computer's but setsid.
+	private async Task<(int ExitCode, string Output, string Errors)> ChecksWithoutSetsidAsync()
+	{
+		string programs = Path.Combine(_scratch.Path, "programs");
+		Directory.CreateDirectory(programs);
+		foreach (string program in Environment.GetEnvironmentVariable("PATH")!.Split(':')
+			.Where(Directory.Exists).SelectMany(Directory.EnumerateFiles).DistinctBy(Path.GetFileName)
+			.Where(program => Path.GetFileName(program) != "setsid"))
+		{
+			File.CreateSymbolicLink(Path.Combine(programs, Path.GetFileName(program)), program);
+		}
+
+		return await RunAsync(
+			Tree,
+			"env",
+			[$"PATH={FakeBin}:{programs}", "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
+	}
+
 	// The copy of checks.sh with its config (none when null), the tree with its .slnx and projects, and the fakes.
 	private async Task SetUpAsync(string? config, params string[] projects)
 	{
@@ -253,6 +805,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 			await File.WriteAllTextAsync(Path.Combine(Copy, "factory", "config.json"), config, cancellationToken);
 		}
 
+		Directory.CreateDirectory(Temporary);
 		Directory.CreateDirectory(Tree);
 		(int initialised, string initOutput, string initErrors) = await RunAsync(Tree, "git", ["init", "-q", "-b", "main"]);
 		initialised.Should().Be(0, initOutput + initErrors);
@@ -271,6 +824,41 @@ public sealed class ChecksSlowTierTests : IDisposable
 			Path.Combine(FakeBin, "projects"), string.Join('\n', projects) + "\n", cancellationToken);
 		await ExecutableAsync("dotnet", FakeDotnet + "\n");
 		await ExecutableAsync("docker", "#!/usr/bin/env bash\nexit 0\n");
+	}
+
+	// One leftover of each name the sweep removes, last changed 2 hours and 5 minutes ago. Returns the file each one is
+	// or holds.
+	private async Task<string[]> OldLeftoversAsync()
+	{
+		string[] folders =
+		[
+			Path.Combine(Temporary, "workshop-tests-0123456789abcdef0123456789abcdef"),
+			Path.Combine(Temporary, "workshop-run.abc"),
+		];
+		string coverage = Path.Combine(Temporary, "CodeCoverage.abc");
+		string[] files = [coverage, .. folders.Select(folder => Path.Combine(folder, "file"))];
+		foreach (string file in files)
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+			await File.WriteAllTextAsync(file, "kept", TestContext.Current.CancellationToken);
+		}
+
+		DateTime old = DateTime.UtcNow.AddMinutes(-125);
+		File.SetLastWriteTimeUtc(coverage, old);
+		foreach (string folder in folders)
+		{
+			Directory.SetLastWriteTimeUtc(folder, old);
+		}
+
+		return files;
+	}
+
+	// Each fake test run's TMPDIR and what that folder held as the run started, in order.
+	private async Task<(string Folder, string Held)[]> GivenAsync()
+	{
+		string[] lines = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "temporary"), TestContext.Current.CancellationToken);
+		return [.. lines.Select(line => line.Split('\t')).Select(parts => (parts[0], parts[1]))];
 	}
 
 	private Task BehaveAsync(string name, string behaviour)
@@ -349,6 +937,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 		start.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
 		start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
 		start.Environment["GITHUB_ACTIONS"] = null;
+		start.Environment["TMPDIR"] = Temporary;
 		start.Environment["PATH"] = $"{FakeBin}:{Environment.GetEnvironmentVariable("PATH")}";
 		return Process.Start(start) ?? throw new InvalidOperationException($"{program} didn't start.");
 	}

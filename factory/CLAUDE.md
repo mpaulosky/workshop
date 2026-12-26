@@ -920,6 +920,24 @@
   `summary.cs --failed <trx>` prints a TRX report's failed tests, one `Class.Method` a line, which `checks.sh` reruns
   once when a test project fails (`FailedTests`); a test that passes then goes into `flaky.tsv` and doesn't fail the
   checks.
+- `checks.sh` gives every `dotnet test` of one run, the reruns too, one new folder as its `TMPDIR`:
+  `workshop-run.<random>`, directly in `${TMPDIR:-/tmp}`, made before the first test run. So the coverage files and
+  scratch folders tests leave behind don't pile up in the temporary folder, which the Gate's look above a worktree
+  lists. Its `EXIT` trap removes the folder with all it holds however the run ends (passed, failed, interrupted or
+  stopped at the slow tier's limit), after it stops the process group of the test run still going, fast or slow.
+  Each run but `--list` also sweeps `${TMPDIR:-/tmp}` once, before its first step, `--docs` and a tree with no `.slnx`
+  included. The sweep removes only an item that meets every condition: it's directly in that folder, the current user
+  owns it, its own last-modified time is over 2 hours ago (a folder's own, not its contents'), it isn't a link, and it's
+  a file named `CodeCoverage.*` or a folder named `workshop-tests-<32 lowercase hex digits>` or `workshop-run.*`. It
+  follows `${TMPDIR:-/tmp}` itself when that's a link.
+  A folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
+  the checks' result.
+- `checks.sh` starts every `dotnet test`, fast or slow and the reruns too, with `setsid`, in a session of its own that
+  has no terminal, as on CI. What the run prints still reaches the caller, but a program in it that opens `/dev/tty`,
+  such as a password prompt, gets an error and never waits. So a run with tests to start needs `setsid` (util-linux or
+  busybox) and without it fails before the build with `checks.sh: missing tool: setsid`. macOS doesn't come with it.
+  `checks.sh` turns job control off for itself (`set +m`), since with a caller's `bash -m` or exported `SHELLOPTS`
+  `setsid` would fork and exit 0, and a failed run would count as passed.
 - `dashboard.cs` writes `factory/jobs/dashboard.html` from every job's folder. It's one page (a card opens its panel
   through `#job-<issue>`), titled with the repository's name (`RepositoryName`: the `origin` remote's last part, or the
   checkout's folder). It has no scripts but one, and that only while a job waits on its person with a question: above
