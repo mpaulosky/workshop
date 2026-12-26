@@ -2193,14 +2193,13 @@ public sealed class WorkshopSkillTests
 	{
 		string lines = Unindented(script);
 		lines.Should().Contain(
-			"at=\"$(pwd -P)/factory/jobs/<n>\" && cd ./factory/jobs/<n> 2>/dev/null "
-			+ "&& [ \"$(pwd -P)\" = \"$at\" ] \\\n"
-			+ "|| fail \"NO SAVE\"\n"
+			"at=\"$(builtin pwd -P)/factory/jobs/<n>\" && builtin cd ./factory/jobs/<n> 2>/dev/null \\\n"
+			+ "&& [ \"$(builtin pwd -P)\" = \"$at\" ] || fail \"NO SAVE\"\n"
 			+ "command rm -f review.diff 2>/dev/null\n",
 			"the folder is entered before anything is removed, by a name that starts with `./` so that no `CDPATH` is "
 			+ "searched for it, and only when it is where the root's own path says");
 		lines.Should().Contain(
-			"[ \"$(pwd -P)\" = \"$at\" ] && command mv -fT -- \"$own/patch\" review.diff \\\n"
+			"[ \"$(builtin pwd -P)\" = \"$at\" ] && command mv -fT -- \"$own/patch\" review.diff \\\n"
 			+ "|| { command rm -f review.diff 2>/dev/null; fail \"NO SAVE\"; }\n",
 			"the folder is checked again right before the save, and the cleanup names the same relative file");
 		Regex.Matches(script, @"(?<![\w-])cd\s").Should()
@@ -2389,7 +2388,7 @@ public sealed class WorkshopSkillTests
 				"command cp -- \"$own/patch\" \"$copy/reviewers.diff\" ", "it's made from the script's own patch")
 			.And.NotContain("factory/jobs", "the file there could have been swapped by then")
 			.And.NotContain("review.diff", "that is the name the save removes and replaces");
-		script.Should().Contain("      echo \"$copy/reviewers.diff\"\n", "the printed path is the copy's own");
+		script.Should().Contain("      builtin echo \"$copy/reviewers.diff\"\n", "the printed path is the copy's own");
 		script.Should().NotContain("ln ", "the copy is no link to the saved file");
 	}
 
@@ -2972,10 +2971,10 @@ public sealed class WorkshopSkillTests
 			.ContainSingle("one command makes every diff of two commits");
 		Regex.Matches(file, "--name-only").Should().HaveCount(
 			2, "beside the trusted diff, only a manual fix's uncommitted files are listed by name");
-		script.Should().Contain("own=$(mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null)")
+		script.Should().Contain("own=$(command mktemp -d ~/.cache/workshop-trusted-diff.XXXXXX 2>/dev/null)")
 			.And.Contain("trap 'command rm -rf \"$own\"' EXIT")
 			.And.Contain(
-				"copy=$(mktemp -d ~/.cache/workshop-review-diff.XXXXXX 2>/dev/null)",
+				"copy=$(command mktemp -d ~/.cache/workshop-review-diff.XXXXXX 2>/dev/null)",
 				"the copy's folder is one of its own, so the repository's can be removed")
 			.And.Contain("init --bare --quiet --template= \"$own/git\"")
 			.And.Contain("fetch --no-tags --no-recurse-submodules --quiet -- \"$job\" \"$old\" \"$new\"")
@@ -3690,18 +3689,17 @@ public sealed class WorkshopSkillTests
 		script.Split('\n').Where(line => line.Contains("$root", StringComparison.Ordinal)).Select(line => line.Trim())
 			.Should().Equal(
 				[
-					"cd ./.git/objects/pack 2>/dev/null && [ \"$(pwd -P)\" = \"$root/.git/objects/pack\" ] "
-						+ "|| fail \"NO IMPORT\"",
+					"builtin cd ./.git/objects/pack 2>/dev/null && [ \"$(builtin pwd -P)\" = \"$root/.git/objects/pack\" ] \\",
 					"\"${git[@]}\" -C \"$root\" cat-file -e \"$main^{commit}\" || fail \"NO IMPORT\"",
 				],
 				"the checkout is named only where its pack folder's place is checked and where it's asked for the commit: "
 				+ "no fetch, no ref, and no file written by a path built from the root");
-		Unindented(script).Should().Contain("main=<main>; root=$(pwd -P)\n")
-			.And.Contain("own=$(mktemp -d ~/.cache/workshop-fetch-main.XXXXXX 2>/dev/null)")
+		Unindented(script).Should().Contain("main=<main>; root=$(builtin pwd -P)\n")
+			.And.Contain("own=$(command mktemp -d ~/.cache/workshop-fetch-main.XXXXXX 2>/dev/null)")
 			.And.Contain("trap 'command rm -rf \"$own\"' EXIT")
 			.And.Contain("init --bare --quiet --template= \"$own/git\"")
 			.And.Contain(
-				"git=(git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file \"\"\n"
+				"git=(command git --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file \"\"\n"
 				+ "-c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null)\n",
 				"every git command of the script runs with the hooks off and fetches no missing object");
 		EveryRmMvAndCpShouldBeTheCommandItself(script);
@@ -3778,7 +3776,7 @@ public sealed class WorkshopSkillTests
 			"the fetch checks every object it gets, so one that doesn't match its id fails with NO FETCH: the swapped "
 			+ "row alone can't show it, since the serving side already refuses to send such an object");
 		Unindented(script).Should().Contain(
-			"cd ./.git/objects/pack 2>/dev/null && [ \"$(pwd -P)\" = \"$root/.git/objects/pack\" ] "
+			"builtin cd ./.git/objects/pack 2>/dev/null && [ \"$(builtin pwd -P)\" = \"$root/.git/objects/pack\" ] \\\n"
 			+ "|| fail \"NO IMPORT\"\n"
 			+ "for end in pack idx; do\n"
 			+ "command mv -fT -- \"$own/pack-$pack.$end\" \"pack-$pack.$end\" || fail \"NO IMPORT\"\n"
@@ -3825,7 +3823,8 @@ public sealed class WorkshopSkillTests
 		bool RefsUnchanged,
 		string[] StandIns,
 		string[] Packed,
-		bool StartedFromLink);
+		bool StartedFromLink,
+		string Output);
 
 	// The one fenced bash block of the skill that fetches a missing main, which step 6.1 holds.
 	private static string FetchMainScript()
@@ -4008,7 +4007,7 @@ public sealed class WorkshopSkillTests
 				? "cd \"$SCRATCH/link\" && echo \"$PWD\" > \"$SCRATCH/pwd.txt\" || exit 9\n" + filled
 				: filled;
 			string checkout = Path.Combine(scratch, "main");
-			(int exitCode, _, string error) = await RunBashAsync(
+			(int exitCode, string output, string error) = await RunBashAsync(
 				started, checkout, scratch, row, Path.Combine(scratch, "bin"), Path.Combine(scratch, "person.gitconfig"));
 			string[] markers =
 				[.. Directory.EnumerateFileSystemEntries(Path.Combine(scratch, "markers")).Select(Path.GetFileName)!];
@@ -4029,7 +4028,8 @@ public sealed class WorkshopSkillTests
 				File.Exists(log) ? await File.ReadAllLinesAsync(log, cancellationToken) : [],
 				[.. look.Split('\n').Where(line => line.StartsWith("PACKED=", StringComparison.Ordinal))],
 				File.Exists(pwd)
-					&& (await File.ReadAllTextAsync(pwd, cancellationToken)).Trim() == Path.Combine(scratch, "link"));
+					&& (await File.ReadAllTextAsync(pwd, cancellationToken)).Trim() == Path.Combine(scratch, "link"),
+				output);
 		}
 		finally
 		{
@@ -8992,6 +8992,178 @@ public sealed class WorkshopSkillTests
 		// Assert
 		place.Should().Contain(usesRule).And.NotContain(otherSource);
 		place.Should().NotContain("latest run that passed when step 7.1 goes by that run");
+	}
+
+	// The twelve commands the skill's scripts call, in the order the control below calls them.
+	private static readonly string[] PersonsCommands =
+		["cd", "echo", "git", "mkdir", "tr", "cp", "mv", "rm", "mktemp", "sha256sum", "wc", "pwd"];
+
+	// A script as a person's shell runs it, where each of the twelve names does its command's work and prints a line:
+	// as functions the shell defines (`defined`), as exported functions a new bash takes from its environment
+	// (`exported`), or as aliases, which bash expands in the lines it reads after them (`aliases`).
+	private static string InPersonsShell(string kind, string script)
+	{
+		return kind switch
+		{
+			"defined" => EveryPersonsFunction + script,
+			"exported" => EveryPersonsFunction
+				+ "export -f cd echo git mkdir tr rm mv cp mktemp sha256sum wc pwd\n"
+				+ "exec bash --noprofile --norc -c \"$(command cat <<'PERSONS_SHELL_END'\n"
+				+ script + "\nPERSONS_SHELL_END\n)\"\n",
+			"aliases" => EveryPersonsFunction.Replace("eval \"$name()", "eval \"person_$name()", StringComparison.Ordinal)
+				.Replace("\ndone\n", "\n\talias \"$name=person_$name\"\ndone\nshopt -s expand_aliases\n", StringComparison.Ordinal)
+				+ script,
+			_ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "No such shell."),
+		};
+	}
+
+	// Calls each of the twelve by its plain name in such a shell, and gives the lines the stand-ins printed: all
+	// twelve, in order, only when every stand-in ran, did its command's work and printed.
+	private static async Task<string[]> PersonsShellControlAsync(string kind)
+	{
+		string scratch = Directory.CreateTempSubdirectory("persons-shell-test-").FullName;
+		const string calls = """
+			cd "$SCRATCH" && echo said && git init -q repo && mkdir made && tr a b < /dev/null && : > one && cp one two \
+				&& mv two three && rm one three && mktemp -u && sha256sum < /dev/null && wc -c < /dev/null && pwd \
+				&& [[ -d repo/.git && -d made && ! -e one && ! -e two && ! -e three ]] && builtin echo "the work was done"
+			""";
+
+		try
+		{
+			(_, string output, _) = await RunBashAsync(InPersonsShell(kind, calls), scratch, scratch, "control");
+			string[] lines = output.Split('\n');
+			return lines.Contains("said") && lines.Contains("the work was done")
+				? [.. lines.Where(line => line.EndsWith(" printed", StringComparison.Ordinal))]
+				: [];
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	private static readonly string[] EveryStandInPrinted = [.. PersonsCommands.Select(name => name + " printed")];
+
+	// The trusted diff runs in the person's shell, whose functions and aliases can stand in for any command it calls
+	// by a plain name, and print. Its output is read as a hash, a path or a list of files, so no such line may reach
+	// it, and none may become part of a path, a hash or a count the script keeps.
+	[Theory]
+	[InlineData("review", "persons-functions", "defined")]
+	[InlineData("review", "persons-functions", "exported")]
+	[InlineData("review", "persons-functions", "aliases")]
+	[InlineData("names", "names-submodule", "defined")]
+	[InlineData("names", "names-submodule", "exported")]
+	[InlineData("names", "names-submodule", "aliases")]
+	// A save that fails on a folder in review.diff's place: `fail`, the cleanup and the copy's `trap` run.
+	[InlineData("review", "saved-folder", "defined")]
+	[InlineData("review", "saved-folder", "exported")]
+	[InlineData("review", "saved-folder", "aliases")]
+	public async Task TrustedDiffScript_PrintingShellFunctionsAndAliases_AddNothingAndSaveTheDiff(
+		string form, string row, string kind)
+	{
+		// Arrange
+		string script = TrustedDiffScript();
+
+		// Act
+		string[] control = await PersonsShellControlAsync(kind);
+		TrustedDiff result = await RunTrustedDiffAsync(InPersonsShell(kind, script), form, row);
+
+		// Assert
+		control.Should().Equal(
+			EveryStandInPrinted, "each stand-in has to do its command's work and print, or a quiet run here proves nothing");
+		result.Output.Should().NotContain("printed", "no stand-in's line reaches the output");
+		result.Error.Should().NotContain("printed", "nor the errors, where `fail` writes");
+		if (row == "saved-folder")
+		{
+			result.ExitCode.Should().Be(1, "the script's own exit code is kept");
+			result.Output.Should().BeEmpty("a save that failed prints nothing");
+			result.Error.Split('\n').Should().Contain("NO SAVE");
+			result.SavedFolder.Should().Equal(["kept.txt=kept\n"], "the folder in the file's place stays as it was");
+			result.LeftInCache.Should().BeEmpty("the real `rm` removes the repository and the copy's folder");
+		}
+		else if (form == "names")
+		{
+			result.ExitCode.Should().Be(0, result.Error);
+			result.Output.Should().Be("sub\ntext.txt\n", "it prints exactly the changed paths");
+			result.Saved.Should().Be("stale\n", "the names form neither removes nor writes the reviewers' diff");
+			result.LeftInCache.Should().BeEmpty("the real `rm` removes the repository");
+		}
+		else
+		{
+			result.ExitCode.Should().Be(0, result.Error);
+			string[] printed = result.Output.Split('\n');
+			printed.Should().HaveCount(3, "it prints exactly two lines");
+			printed[0].Should().Be(Sha256(FullReviewDiff), "the SHA-256 is the diff's own");
+			printed[1].Should().MatchRegex(
+				@"^/[^\n]*/home/\.cache/workshop-review-diff\.[A-Za-z0-9]{6}/reviewers\.diff$", "the copy's full path");
+			printed[2].Should().BeEmpty("the second line ends the output");
+			result.Saved.Should().Be(FullReviewDiff, "the same diff is saved");
+			result.LeftInCache.Should().Equal(
+				[Path.GetDirectoryName(printed[1])], "the repository is removed, and the copy's folder stays");
+		}
+	}
+
+	// The fetch of a missing main is read by its exit code alone, and keeps the root's path, its own folder's path
+	// and the pack's name, each of which a printing stand-in would change.
+	[Theory]
+	[InlineData("defined", false)]
+	[InlineData("exported", false)]
+	[InlineData("aliases", false)]
+	// An exported CDPATH that holds a `.git/objects/pack` of its own, which a `cd` without `./` would enter and print.
+	[InlineData("defined", true)]
+	public async Task FetchMainScript_PrintingShellFunctionsAndAliases_BringsTheCommitAndPrintsNothing(
+		string kind, bool cdpath)
+	{
+		// Arrange
+		string script = FetchMainScript();
+		const string personsCdpath =
+			"command mkdir -p \"$SCRATCH/elsewhere/.git/objects/pack\" && export CDPATH=\"$SCRATCH/elsewhere\"\n";
+
+		// Act
+		string[] control = await PersonsShellControlAsync(kind);
+		FetchMain result = await RunFetchMainAsync(
+			(cdpath ? personsCdpath : "") + InPersonsShell(kind, script), "persons-shell");
+
+		// Assert
+		control.Should().Equal(
+			EveryStandInPrinted, "each stand-in has to do its command's work and print, or a quiet run here proves nothing");
+		result.Lacked.Should().BeTrue("the checkout has to lack the commit before the script runs");
+		result.ExitCode.Should().Be(0, result.Error);
+		result.Output.Should().BeEmpty("the script prints nothing, no stand-in's line included");
+		result.Error.Should().NotContain("printed");
+		result.Has.Should().BeTrue("the checkout has the commit when it's asked by its full id");
+		result.RefsUnchanged.Should().BeTrue("no ref is written in the checkout");
+		result.Packed.Should().HaveCount(2, "one pack and its index came in").And.OnlyContain(
+			file => Regex.IsMatch(file, @"^PACKED=pack-[0-9a-f]{40}\.(idx|pack)$"), "under the name git gave them");
+		result.LeftInCache.Should().BeEmpty("the real `rm` removes the script's own folder");
+	}
+
+	// Step 7.4.1's check is read as exactly `MATCHES`, so no stand-in's line may stand beside it, and none may turn a
+	// wrong merge commit into a right one.
+	[Theory]
+	[InlineData("clean", "defined", 0, "MATCHES\n")]
+	[InlineData("clean", "exported", 0, "MATCHES\n")]
+	[InlineData("clean", "aliases", 0, "MATCHES\n")]
+	[InlineData("amended", "defined", 1, "")]
+	[InlineData("amended", "exported", 1, "")]
+	[InlineData("amended", "aliases", 1, "")]
+	public async Task MergeCheckScript_PrintingShellFunctionsAndAliases_AnswersTheSame(
+		string row, string kind, int exitCode, string output)
+	{
+		// Arrange
+		string script = MergeCheckScript();
+
+		// Act
+		string[] control = await PersonsShellControlAsync(kind);
+		MergeCheck result = await RunMergeCheckAsync(InPersonsShell(kind, script), row);
+
+		// Assert
+		control.Should().Equal(
+			EveryStandInPrinted, "each stand-in has to do its command's work and print, or a quiet run here proves nothing");
+		result.ExitCode.Should().Be(exitCode, result.Error);
+		result.Output.Should().Be(output, "the answer stands alone, and an amended merge commit gets none");
+		result.Error.Should().NotContain("printed");
+		result.LeftInCache.Should().BeEmpty("the real `rm` removes the check's repository");
 	}
 
 	private static string ReadSkill()
