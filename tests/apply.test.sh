@@ -2414,8 +2414,9 @@ row="a code file deleted, then a run killed during a step"
 begin_row
 cp "$passed_list" "$stop_work/last-list" || fail "$(keeps) (the full pass writes a list)"
 rm "$judged/lib.cs"
-# In a group of its own, all of which gets KILL, so no trap of the script runs.
-CHECKS_STEP=wait PATH="$stop_work/tools:$PATH" setsid "$source_dir/factory/checks.sh" --in "$judged" \
+# In a group of its own, all of which gets KILL, so no trap of the script runs and its own folder stays behind.
+mkdir "$stop_work/killed-tmp"
+CHECKS_STEP=wait TMPDIR="$stop_work/killed-tmp" PATH="$stop_work/tools:$PATH" setsid "$source_dir/factory/checks.sh" --in "$judged" \
 	>"$stop_work/checks.log" 2>&1 &
 killed=$!
 for ((tries = 0; tries < 300; tries++)); do
