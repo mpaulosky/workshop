@@ -1130,8 +1130,7 @@
   default), the spec reviewer's (`specReviewer`, from `routing.specReview`: its `model`, or its `alternate` when `model`
   is the spec-writer's; `sonnet` and `opus` when it's left out), the builder's (`builder`, from `routing.builder` by
   risk, left out with no `routing.builder`) and the reviewers with theirs. Once `gate.json` exists, a protected path the
-  branch changed or a `humanPaths` file it touched adds the security reviewer, whatever `noPersonReview` line says, and
-  a
+  branch changed or a `humanPaths` file it touched adds the security reviewer, whatever `noPersonReview` says, and a
   `uiPaths` file adds the UX and UI
   reviewers, so `/workshop` runs it again at Review. `Router` makes every choice; `RouteCli`
   refuses an intake without all three with `Route.BadIntake`.
