@@ -3365,8 +3365,8 @@ public sealed class WorktreeGitTests : IDisposable
 				+ "touch -t 200101010000 \"$f\" && git -C \"$0\" add -A";
 			(await shell.RunAsync(["-c", Edit, root], TestContext.Current.CancellationToken)).ExitCode.Should().Be(0);
 			_planted.Ran("planted").Should().BeTrue("git add runs the filter");
-			_planted.Forget("planted");
 			(await PlainStatusAsync(real, root)).Should().BeEmpty();
+			_planted.Forget("planted");
 			RecordingGit git = new(real) { Always = Utf8Locale };
 
 			// Act
@@ -3559,7 +3559,12 @@ public sealed class WorktreeGitTests : IDisposable
 				: new CommandResult(0, gits, string.Empty));
 			if (refused)
 			{
-				git.Calls.Should().NotContain(call => call.Line.EndsWith("|" + Status, StringComparison.Ordinal));
+				// The folder that holds the refused place runs no git status. One above it has run its own by then,
+				// since a submodule is asked after the status of the folder it's in.
+				string holder = $"-C|{Path.GetDirectoryName(named)}|";
+				git.Calls.Should().Contain(call => call.Line.StartsWith(holder, StringComparison.Ordinal)).And.NotContain(
+					call => call.Line.StartsWith(holder, StringComparison.Ordinal)
+						&& call.Line.EndsWith("|" + Status, StringComparison.Ordinal));
 			}
 		}
 		finally
@@ -4166,8 +4171,9 @@ public sealed class WorktreeGitTests : IDisposable
 			// Assert
 			status.Should().Be(row switch
 			{
-				"an unrelated warning scripted for git status" or "an unrelated warning scripted for the listing"
-					=> new CommandResult(0, string.Empty, string.Empty),
+				// As it was: git status's own error text is handed on with its answer, and the listing's never was.
+				"an unrelated warning scripted for git status" => new CommandResult(0, string.Empty, Unrelated),
+				"an unrelated warning scripted for the listing" => new CommandResult(0, string.Empty, string.Empty),
 				"the folder's warning scripted after an unrelated one"
 					=> new CommandResult(128, string.Empty, Unrelated + Warning),
 				_ => new CommandResult(128, string.Empty, Warning),
