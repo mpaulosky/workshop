@@ -871,10 +871,15 @@ internal static class WorktreeGit
 		// A path that isn't UTF-8 can't be handed back to git as it was, so what git answered about it would be about
 		// another. The nearest folder above it whose own path is UTF-8 is asked about in its place: a file inside a
 		// folder a committed rule ignores is ignored whatever its name. Those folders are kept apart, since a path
-		// that ends in a slash can be a repository git listed too.
-		string unreadable = $"{worktree} has an untracked file whose path isn't UTF-8, so its changes can't be read.";
+		// that ends in a slash can be a repository git listed too, each with the first file it stands in for, which a
+		// refusal names.
 		List<string> ignored = [];
-		HashSet<string> standIns = new(StringComparer.Ordinal);
+		Dictionary<string, string> standIns = new(StringComparer.Ordinal);
+		CommandResult Unreadable(string path)
+		{
+			return Refusal($"{worktree} has an untracked file whose path isn't UTF-8 ({path}), so its changes can't be read.");
+		}
+
 		foreach (string path in others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
 		{
 			int bad = path.IndexOf(NotUtf8, StringComparison.Ordinal);
@@ -887,10 +892,10 @@ internal static class WorktreeGit
 			int slash = path.LastIndexOf('/', bad, StringComparison.Ordinal);
 			if (slash <= 0)
 			{
-				return (Refusal(unreadable), [], marks);
+				return (Unreadable(path), [], marks);
 			}
 
-			if (standIns.Add(path[..(slash + 1)]))
+			if (standIns.TryAdd(path[..(slash + 1)], path))
 			{
 				ignored.Add(path[..(slash + 1)]);
 			}
@@ -954,9 +959,9 @@ internal static class WorktreeGit
 
 				// A folder that stands in for a file whose name can't be read, and that no committed rule ignores:
 				// nothing vouches for that file.
-				if (open.Exists(path => standIns.Contains(path) && !vouched.Contains(path)))
+				if (open.Find(path => standIns.ContainsKey(path) && !vouched.Contains(path)) is { } standIn)
 				{
-					return (Refusal(unreadable), [], marks);
+					return (Unreadable(standIns[standIn]), [], marks);
 				}
 
 				foreach (string hidden in open.Where(path => !vouched.Contains(path)))

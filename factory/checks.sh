@@ -24,7 +24,8 @@
 # The lints run where the repository has them: Markdown and HTML when package.json lists markdownlint-cli2 and
 # html-validate, YAML when there's a .yamllint.yml, workflows when .github/workflows/ has any, and shell scripts when
 # git tracks any. Each file goes to its linter as ./<path>, whatever its name holds, but to actionlint, whose settings by
-# path don't match that form: it gets -- and then the bare paths.
+# path don't match that form: it gets -- and then the bare paths. When git can't list one kind's files, the run fails
+# there, naming the kind, whether or not the repository has its linter.
 #
 # The tree's git config can name programs, and any command run there can write it. So each git command here turns the
 # file monitor and the fetch of missing objects off, and none runs a program that config names.
@@ -556,9 +557,20 @@ own_folder="$(make_own_folder)"
 own_results="$own_folder/results"
 mkdir "$own_results"
 
-# Tracked and new (not ignored) files, so a check run before a commit sees new files too. NUL-separated, since git quotes
-# an odd name otherwise and a name can hold a line break.
-list_files() { tree_git ls-files -z --cached --others --exclude-standard -- "$@" 2>/dev/null; }
+# Reads the files of one kind, $1, that the patterns after it match into the array files: tracked and new (not ignored)
+# ones, so a check run before a commit sees new files too. NUL-separated, since git quotes an odd name otherwise and a
+# name can hold a line break. The names go through a file, so git's exit code is seen: a listing that fails, even one cut
+# off halfway, ends the run as a failed step of its own.
+list_files() {
+	local kind="$1" listed="$own_folder/listed"
+	shift
+	if ! tree_git ls-files -z --cached --others --exclude-standard -- "$@" >"$listed"; then
+		step "Listing the $kind files"
+		echo "checks.sh: git ls-files failed, so the $kind files can't be checked" >&2
+		exit 1
+	fi
+	mapfile -d '' files <"$listed"
+}
 
 # Added C# and Razor lines over the width fail, as the Gate's Gate.LongLine does. It runs last, so a long line never
 # hides a build or test failure.
@@ -590,49 +602,49 @@ fi
 
 # Lint the repository's own files only: a glob would also reach gitignored output, such as the
 # coverage report's Markdown in TestResults/.
-mapfile -d '' markdown_files < <(list_files '*.md')
-if dev_dependency markdownlint-cli2 && ((${#markdown_files[@]} > 0)); then
+list_files Markdown '*.md'
+if dev_dependency markdownlint-cli2 && ((${#files[@]} > 0)); then
 	step "Markdown"
-	pnpm exec markdownlint-cli2 "${markdown_files[@]/#/./}"
+	pnpm exec markdownlint-cli2 "${files[@]/#/./}"
 else
 	skip "Markdown (no markdownlint-cli2 in package.json, or no Markdown)"
 fi
 
-mapfile -d '' html_files < <(list_files '*.html')
-if dev_dependency html-validate && ((${#html_files[@]} > 0)); then
+list_files HTML '*.html'
+if dev_dependency html-validate && ((${#files[@]} > 0)); then
 	step "HTML"
-	pnpm exec html-validate "${html_files[@]/#/./}"
+	pnpm exec html-validate "${files[@]/#/./}"
 else
 	skip "HTML (no html-validate in package.json, or no HTML)"
 fi
 
-mapfile -d '' yaml_files < <(list_files '*.yml' '*.yaml')
-if [[ -f .yamllint.yml ]] && ((${#yaml_files[@]} > 0)); then
+list_files YAML '*.yml' '*.yaml'
+if [[ -f .yamllint.yml ]] && ((${#files[@]} > 0)); then
 	need yamllint
 	step "YAML"
-	yamllint -c .yamllint.yml --strict "${yaml_files[@]/#/./}"
+	yamllint -c .yamllint.yml --strict "${files[@]/#/./}"
 else
 	skip "YAML (no .yamllint.yml, or no YAML)"
 fi
 
-mapfile -d '' workflows < <(list_files '.github/workflows/*.yml' '.github/workflows/*.yaml')
-if ((${#workflows[@]} > 0)); then
+list_files workflow '.github/workflows/*.yml' '.github/workflows/*.yaml'
+if ((${#files[@]} > 0)); then
 	need actionlint zizmor
 	step "Workflows"
 	# The bare paths, since the settings by path in actionlint's own config don't match ./<path>.
-	actionlint -- "${workflows[@]}"
+	actionlint -- "${files[@]}"
 	zizmor --offline --min-severity medium .github/
 else
 	skip "workflows (none in .github/workflows/)"
 fi
 
 # Shell scripts: *.sh files and the git hooks, which have no extension.
-mapfile -d '' shell_files < <(list_files '*.sh' '.github/hooks/*')
-if ((${#shell_files[@]} > 0)); then
+list_files shell '*.sh' '.github/hooks/*'
+if ((${#files[@]} > 0)); then
 	need shellcheck shfmt
 	step "Shell"
-	shellcheck "${shell_files[@]/#/./}"
-	shfmt -d "${shell_files[@]/#/./}"
+	shellcheck "${files[@]/#/./}"
+	shfmt -d "${files[@]/#/./}"
 else
 	skip "shell scripts (none)"
 fi
