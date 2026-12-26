@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Globalization;
+using System.Text;
 
 namespace Workshop.Gates;
 
@@ -88,10 +89,58 @@ public static class GitDiff
 		return (start, count);
 	}
 
-	// "b/path", or /dev/null for a deleted file. Git quotes a path with unusual characters; its escapes are kept.
+	// "b/path", or /dev/null for a deleted file. Git quotes a path with unusual characters, and ends the header with a
+	// tab when the path holds a space.
 	private static string? NewPath(string header)
 	{
-		string path = header.Length > 1 && header[0] == '"' && header[^1] == '"' ? header[1..^1] : header;
+		string written = header.EndsWith('\t', StringComparison.Ordinal) ? header[..^1] : header;
+		string path = written.Length > 1 && written[0] == '"' && written[^1] == '"' ? Unescaped(written[1..^1]) : written;
 		return path == "/dev/null" ? null : path.StartsWith("b/", StringComparison.Ordinal) ? path[2..] : path;
+	}
+
+	// The text git's escapes stand for: C's own, and three octal digits for each byte of a character's UTF-8.
+	private static string Unescaped(string escaped)
+	{
+		StringBuilder text = new();
+		List<byte> bytes = [];
+		int place = 0;
+		while (place < escaped.Length)
+		{
+			char next = escaped[place++];
+			if (next == '\\' && place + 2 < escaped.Length && escaped[place] is >= '0' and <= '3')
+			{
+				bytes.Add(Convert.ToByte(escaped.Substring(place, 3), 8));
+				place += 3;
+				continue;
+			}
+
+			AppendBytes(text, bytes);
+			text.Append(next == '\\' && place < escaped.Length ? EscapedCharacter(escaped[place++]) : next);
+		}
+
+		AppendBytes(text, bytes);
+		return text.ToString();
+	}
+
+	private static char EscapedCharacter(char escape)
+	{
+		return escape switch
+		{
+			'a' => '\a',
+			'b' => '\b',
+			't' => '\t',
+			'n' => '\n',
+			'v' => '\v',
+			'f' => '\f',
+			'r' => '\r',
+			_ => escape,
+		};
+	}
+
+	// A character's bytes only mean something together, so they wait until the run of octal escapes ends.
+	private static void AppendBytes(StringBuilder text, List<byte> bytes)
+	{
+		text.Append(Encoding.UTF8.GetString([.. bytes]));
+		bytes.Clear();
 	}
 }
