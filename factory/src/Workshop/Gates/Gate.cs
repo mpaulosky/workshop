@@ -77,9 +77,9 @@ namespace Workshop.Gates;
 ///   reviews (<see cref="GateReport.NoPersonReview" />). A protected file intake didn't name fails the job either way.
 /// </param>
 /// <param name="testedTreeFolder">
-///   Where a passed <c>--merge</c> run records the files it tested and their test count (<see cref="TestedTree" />), for
-///   a baseline of the same files: the person's cache folder (<see cref="GateFolder.Cache" />), or a test's own. Left
-///   out or blank, nothing is recorded or reused.
+///   Where a passed <c>--merge</c> run records the files it tested and their test count (<see cref="TestedTree" />),
+///   for a baseline of the same files: the person's cache folder (<see cref="GateFolder.Cache" />), or a test's own.
+///   Left out or blank, nothing is recorded or reused.
 /// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
@@ -467,7 +467,8 @@ public sealed partial class Gate(
 	/// </summary>
 	/// <param name="cancellationToken">Stops the run.</param>
 	/// <returns>
-	///   The count, and whether it was reused, or <c>Gate.OriginMismatch</c> or <c>Gate.OriginUnverified</c> as for a job, <c>Gate.ChecksFailed</c>,
+	///   The count, and whether it was reused, or <c>Gate.OriginMismatch</c> or <c>Gate.OriginUnverified</c> as for a
+	///   job, <c>Gate.ChecksFailed</c>,
 	///   <c>Gate.GitFailed</c> when the folder can't be made, as for a <c>Gate</c> built without a scratch folder, or
 	///   the worktree can't be added, as in a checkout whose own config holds a conditional include or whose own
 	///   <c>config.worktree</c> holds any include (a plain one in <c>.git/config</c> stops nothing), or
