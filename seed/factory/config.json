@@ -63,7 +63,7 @@
 		"builder": {
 			"low": "opus",
 			"medium": "opus",
-			"high": "fable"
+			"high": "opus"
 		}
 	},
 	"browser": {

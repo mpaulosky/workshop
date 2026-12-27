@@ -299,8 +299,10 @@ there.
 Code review left Haiku for low risk after one repository's 98 Jobs: Haiku found nothing in 41% of its reviews, against
 11% for Sonnet, and gave the only answer without the required `json` block, so that Job escalated with no review.
 
-Intake and approver run on Opus. The builder runs on Fable for a high-risk job, where most rework Rounds and review
-send-backs happen, and on Opus for every other job. The spec-writer runs on Sonnet for a low-risk test-fix or refactor
+Intake and approver run on Opus. The builder runs on Opus too, for a high-risk job as for any other: in a blind
+replay of nine high-risk jobs, first builds on Opus had 12 critical findings against 14 on Fable, and cost $4.72
+against $8.32 over the four pairs with a Fable cost. Each diff was graded once and the trial's decision rule wasn't
+fully checked, so the change is a person's choice. The spec-writer runs on Sonnet for a low-risk test-fix or refactor
 job, whose spec names tests that already exist or code whose behavior doesn't change, and on Opus for every other job.
 
 The table lives in `factory/config.json` under `routing`, as model aliases (`haiku`, `sonnet`, `opus`, `fable`); the
