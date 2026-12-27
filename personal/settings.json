@@ -35,7 +35,13 @@
 		"anthropic-skills:skill-creator": "off",
 		"anthropic-skills:import-memory": "off",
 		"mattpocock-skills:tdd": "off",
-		"mattpocock-skills:triage": "off"
+		"mattpocock-skills:triage": "off",
+		"anthropic-skills:android-widget-builder": "off",
+		"anthropic-skills:iphone-widget-builder": "off",
+		"anthropic-skills:computer-use": "off",
+		"anthropic-skills:chrome-browser": "off",
+		"anthropic-skills:deep-research": "off",
+		"repo-ci-baseline": "user-invocable-only"
 	},
 	"extraKnownMarketplaces": {
 		"mattpocock": { "source": { "source": "github", "repo": "mattpocock/skills" } },
@@ -43,6 +49,7 @@
 	},
 	"enabledPlugins": {
 		"mattpocock-skills@mattpocock": true,
-		"dotnet@workshop": true
+		"dotnet@workshop": true,
+		"frontend-design@synced": false
 	}
 }
