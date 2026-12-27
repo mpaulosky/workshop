@@ -1036,7 +1036,7 @@ public sealed partial class Gate(
 	}
 
 	// The records checks.sh leaves of a pass, which vouch for the folder the checks ran in and no other.
-	private static readonly string[] PassRecords = ["checks-passed", "checks-ignored"];
+	private static readonly string[] PassRecords = ["checks-passed", "checks-ignored", "checks-files"];
 
 	// Puts the fresh checkout's test results in the place of the worktree's, where the coverage rule, the report and a
 	// later run that reuses these checks read them. False when there are none, or when they can't be put there.

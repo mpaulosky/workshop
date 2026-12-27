@@ -78,8 +78,10 @@
 # running can plant links in TestResults/, so the run and its programs write these in a new folder of the run's own. The
 # run's own results folder is made in the person's cache folder, where sandboxed commands can't write, and in the
 # temporary folder only when that can't be written. The person's cache folder is .cache in HOME. The script brings the
-# results into TestResults/ before a pass is recorded and as it exits, and each one replaces what stands at its name
-# there whole. See factory/docs/workshop.md, "Checks".
+# results into TestResults/ before a pass is recorded and as it exits, under --docs and with no .slnx too: it copies
+# them into a new folder there, and each one then replaces what stands at its name whole. Each folder of that copy, a
+# nested one too, is checked once it's entered, and each file in it, and .started, is made only where nothing stands at
+# its name, so nothing planted there is opened or written through. See factory/docs/workshop.md, "Checks".
 set -euo pipefail
 # A caller can hand its job control on (bash -m, or an exported SHELLOPTS). With it, every background job leads a group
 # of its own, setsid then forks and exits 0 at once, and a failed test run would count as passed.
@@ -298,6 +300,9 @@ enter_results() {
 		exit 1
 	}
 }
+# Copies the file $1 to a new file named $2 in the folder the caller stands in. dd makes it with one call that fails
+# when anything stands at that name, a link to a pipe or a device too, where noclobber would open what that leads to.
+new_file() { dd if="$1" of="./$2" bs=1M conv=excl status=none; }
 # A link in the folder's place goes by itself, with nothing behind it touched.
 [[ -d "$results" && ! -L "$results" ]] || rm -rf "$results"
 mkdir -p "$results"
@@ -307,7 +312,7 @@ exec {results_fd}<"$results/."
 	enter_results
 	find . -mindepth 1 -maxdepth 1 ! -name checks-files -exec rm -rf -- {} +
 	# The run's start, which a pass records as its time: a change made while the checks ran isn't covered by them.
-	touch .started
+	new_file /dev/null .started
 )
 started_commit="$(tree_git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 
@@ -383,24 +388,62 @@ record_pass() {
 	passed=true
 }
 
+# Makes the folder $1 where the caller stands, which fails when anything has that name, goes into it, and stops its
+# caller unless it's then in that folder: $2 is its physical path. The mark after the path keeps a line break at its
+# end, which $(...) would drop.
+enter_new_folder() {
+	mkdir -- "./$1" && cd "./$1" || exit
+	if [[ "$( (exec pwd -P) && printf .)" != "$2"$'\n.' ]]; then
+		echo "checks.sh: $2 isn't the folder this run made, so nothing is written there" >&2
+		exit 1
+	fi
+}
+
+# Copies what the folder $1 holds into the folder the caller stands in, whose physical path is $2, and stops the caller
+# at the first entry it can't copy. Each entry is made only where nothing stands at its name, so nothing planted there
+# is opened, entered or replaced. A link is copied as a link, and a named pipe is made anew and never opened. A socket
+# or a device, which leads nowhere once its test ended, is left out with a warning.
+copy_entries() {
+	local entry name target
+	for entry in "$1"/*; do
+		name="${entry##*/}"
+		if [[ -L "$entry" ]]; then
+			target="$(readlink -n -- "$entry" && printf .)" || exit
+			ln -sT -- "${target%.}" "./$name" || exit
+		elif [[ -d "$entry" ]]; then
+			if [[ ! -r "$entry" || ! -x "$entry" ]]; then
+				echo "checks.sh: $entry can't be read, so it can't be copied" >&2
+				exit 1
+			fi
+			(enter_new_folder "$name" "$2/$name" && copy_entries "$entry" "$2/$name") || exit
+		elif [[ -f "$entry" ]]; then
+			new_file "$entry" "$name" || exit
+		elif [[ -p "$entry" ]]; then
+			mkfifo -- "./$name" || exit
+		else
+			echo "checks.sh: warning: $entry is no file, folder, link or named pipe, so it's left out" >&2
+		fi
+	done
+}
+
 # Brings the run's own results into TestResults/. The two can be on different file systems, so they're copied into a new
 # folder there under a name no one can guess, and each top-level entry is renamed into place from it, replacing what
 # stands at its name whole: a link goes by itself, with nothing behind it touched. No folder in TestResults/ is gone
-# into by its name alone, since a link can take its place at any moment: the new one is checked once it's entered and
-# held open, and its entries are reached through that. A new folder left by a failure here goes as the next run starts.
+# into by its name alone, since a link can take its place at any moment: the new one, and each folder below it, is
+# checked once it's entered. The new one is held open, and its entries are reached through that. finish calls this where
+# set -e is off, so each step that can fail ends it by itself. A new folder left by a failure here goes as the next run
+# starts.
 bring_results() (
 	new="new-$BASHPID-$RANDOM$RANDOM$RANDOM"
-	enter_results
-	mkdir "$new" || exit
-	cd "./$new" || exit
-	if [[ "$(exec pwd -P)" != "$tree_path/TestResults/$new" ]]; then
-		echo "checks.sh: $results/$new isn't the folder this run made, so nothing is written there" >&2
-		exit 1
-	fi
-	exec {new_fd}<. || exit
-	cp -a -- "$own_results/." . || exit
-	enter_results
+	# In the C locale a name that isn't valid text is only its bytes.
+	LC_ALL=C
 	shopt -s dotglob nullglob
+	shopt -u failglob
+	enter_results
+	enter_new_folder "$new" "$tree_path/TestResults/$new"
+	exec {new_fd}<. || exit
+	copy_entries "$own_results" "$tree_path/TestResults/$new"
+	enter_results
 	for entry in "/dev/fd/$new_fd"/*; do
 		name="${entry##*/}"
 		# A rename replaces a file or a link with a file, and nothing with a folder.
@@ -657,6 +700,7 @@ fi
 if [[ "$docs" == true ]]; then
 	skip ".NET restore, build, format and tests (--docs)"
 	skip "Line width (--docs)"
+	bring_results
 	record_pass docs
 	printf '\nAll checks passed.\n'
 	exit 0
@@ -665,6 +709,7 @@ fi
 if [[ -z "$solution" ]]; then
 	skip ".NET restore, build, format and tests (no .slnx at the root yet)"
 	line_width
+	bring_results
 	record_pass full
 	printf '\nAll checks passed.\n'
 	exit 0

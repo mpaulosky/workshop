@@ -596,10 +596,11 @@
   status`. A checkout that differs, or can't be read whole, gets no `--list` and no fresh run. The fresh checkout is a
   worktree of the commit in a new folder of its own (`workshop-merge-tests-<id>`), made, looked above for a
   `nuget.config` and removed by the baseline's own code (`Gate.InNewCheckoutAsync`). A run that passes there is the only
-  one: its `TestResults` replace the worktree's, copied but for `checks-passed` and `checks-ignored`, with the coverage
-  report's file names changed to the worktree's, so the coverage rule, `flakyTests`, `gate.md` and a later run that
-  reuses the checks read them. When it can't stand in, `checks.sh --merge --in <worktree>` runs as for any other run and
-  alone gives the verdict, the count and `gate.log`. So none of the six fails a job, or changes its push or its hold. A
+  one: its `TestResults` replace the worktree's, copied but for `checks-passed`, `checks-ignored` and `checks-files`,
+  with the coverage report's file names changed to the worktree's, so the coverage rule, `flakyTests`, `gate.md` and a
+  later run that reuses the checks read them. When it can't stand in, `checks.sh --merge --in <worktree>` runs as for
+  any other run and alone gives the verdict, the count and `gate.log`. So none of the six fails a job, or changes its
+  push or its hold. A
   record that can't be made changes nothing about the run, and one that can't be read, or isn't a plain file, counts as
   none.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
@@ -1135,7 +1136,11 @@
   and in the temporary folder only when that can't be written. The results are brought over before a pass is recorded
   and from the `EXIT` trap, which removes the folder, and each top-level one replaces what stands at its name whole, a
   folder included. The script never goes by name alone into a folder in `TestResults/`: it copies the results into a new
-  one there, checks which folder it entered and holds it open, and renames each from there. A run whose `TestResults/`
+  one there, checks which folder it entered and holds it open, and renames each from there. Each folder of that copy, a
+  nested one too, is checked once it's entered, and each file in it, and `.started`, is made only where nothing stands
+  at its name, so nothing planted there is opened or written through. A name that's taken ends the copy. A link is
+  copied as a link, a named pipe is made anew, and a socket or a device is left out with a warning. The `--docs` run and
+  the run of a tree with no `.slnx` bring their results over before they record a pass too. A run whose `TestResults/`
   isn't the folder it made any more writes and deletes nothing there, says so, and fails unless its pass was already
   recorded. The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after
   the passing run's start, when the list that run wrote, `TestResults/checks-files`, names it and it's gone or its
