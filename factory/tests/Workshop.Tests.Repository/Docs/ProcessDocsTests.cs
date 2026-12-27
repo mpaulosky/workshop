@@ -595,7 +595,8 @@ public sealed class ProcessDocsTests
 		string text = Raw(WorkshopDoc);
 
 		// Act
-		string[] commands = ListingCommands(text);
+		string[] commands = GitCommands(text);
+		int gitRuns = commands.Sum(command => Regex.Count(command, @"\bgit\b"));
 		int mentions = Regex.Count(text, "ls-files");
 
 		// Assert
@@ -603,6 +604,7 @@ public sealed class ProcessDocsTests
 			_listingCommands,
 			(command, expected) => command.StartsWith(expected.Start, StringComparison.Ordinal)
 				&& command.EndsWith(expected.End, StringComparison.Ordinal));
+		gitRuns.Should().Be(_listingCommands.Length, "each of the three commands should run git once, for its listing");
 		mentions.Should().Be(
 			_listingCommands.Length, "only the three commands may name ls-files, however another would spell its listing");
 	}
@@ -616,7 +618,7 @@ public sealed class ProcessDocsTests
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(leading);
-		string command = ListingCommands(Raw(WorkshopDoc))
+		string command = GitCommands(Raw(WorkshopDoc))
 			.Should().ContainSingle(line => line.Contains(linter, StringComparison.Ordinal)).Subject;
 		await using Scratch scratch = new();
 		string[] expected = [.. (await scratch.TrackAsync(extension)).Select(name => $"./{name}")];
@@ -686,31 +688,20 @@ public sealed class ProcessDocsTests
 		return (string.Join('\n', lines[from..to]), lines[to]);
 	}
 
-	// The lines inside a text's code fences.
-	private static string Fenced(string text)
+	// The lines of the Checks section's block, the only one the section has: any other fence in it fails, so no command
+	// can stand in a second block unread.
+	private static string[] ChecksBlock(string text)
 	{
-		List<string> lines = [];
-		bool inside = false;
-		foreach (string line in text.Split('\n'))
-		{
-			if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
-			{
-				inside = !inside;
-			}
-			else if (inside)
-			{
-				lines.Add(line);
-			}
-		}
-
-		return string.Join('\n', lines);
+		string[] lines = Section(text, "## Checks").Body.Split('\n');
+		int[] fences = [.. Enumerable.Range(0, lines.Length).Where(at => Regex.IsMatch(lines[at], "```|~~~"))];
+		fences.Should().HaveCount(2, "the Checks section should have one fenced block");
+		return lines[(fences[0] + 1)..fences[1]];
 	}
 
-	// The commands in the Checks section's block that list files with git, in order.
-	private static string[] ListingCommands(string text) =>
-	[
-		.. Fenced(Section(text, "## Checks").Body).Split('\n').Where(line => Regex.IsMatch(line, @"\bls-files\b")),
-	];
+	// The commands in the Checks section's block that run git, in order. Listing files is all the block uses git for, so
+	// this finds a listing by any of git's commands.
+	private static string[] GitCommands(string text) =>
+		[.. ChecksBlock(text).Where(line => Regex.IsMatch(line, @"\bgit\b"))];
 
 	// Each Markdown table's rows of cells, the header first and the line of dashes left out.
 	private static string[][][] Tables(string text)
