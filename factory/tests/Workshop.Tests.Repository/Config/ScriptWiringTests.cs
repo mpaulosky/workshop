@@ -267,7 +267,8 @@ public sealed partial class ScriptWiringTests
 	[InlineData(
 		"- `job.cs new`, which labels", "\n- ",
 		"`GhPullRequests` reads each of its lists to the last page, and one with more than 50 pages fails with "
-		+ "`GitHub.TooManyPages`, naming the list.")]
+		+ "`GitHub.TooManyPages`, naming the list, except the closed pull requests into `main`, which end at their "
+		+ "first 50 pages, the most recently updated, with no further read to compare them with.")]
 	[InlineData(
 		"- `dashboard.cs` writes", "\n- `ci.cs",
 		"It asks GitHub only about the trusted repository, through `CleanCli.Gh` as `job.cs` does, and with none the "
@@ -289,6 +290,10 @@ public sealed partial class ScriptWiringTests
 		end.Should().BePositive("another bullet follows it");
 		string bullet = Whitespace().Replace(notes[start..end], " ");
 		bullet.Should().Contain(sentence);
+		bullet.Should().NotContain(
+			"`GhPullRequests` reads each of its lists to the last page, and one with more than 50 pages fails with "
+			+ "`GitHub.TooManyPages`, naming the list.",
+			"the closed pull requests are an exception");
 	}
 
 	// The size a list's call asks for and the size that marks its last page are one number, GhCalls.PageSize, so the
