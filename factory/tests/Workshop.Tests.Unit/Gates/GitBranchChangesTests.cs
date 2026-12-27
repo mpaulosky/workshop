@@ -453,6 +453,72 @@ public sealed class GitBranchChangesTests
 		outcome.Message.Should().Be($"{grafts} isn't a plain file, so what git reads from it can't be checked.");
 	}
 
+	[Theory]
+	[InlineData("odd\nfolder", "odd folder")]
+	[InlineData("odd\u001b[31mfolder", "odd [31mfolder")]
+	[InlineData("odd\u2028\u202efolder", "odd  folder")]
+	public async Task ReadAsync_GraftsFileHoldingAnythingInAFolderWithHiddenCharacters_ShowsThemAsSpaces(
+		string odd, string shown)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no name with a line break or an escape.");
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, string graft, string grafts) = await RepositoryWithAGraftAsync(git, folder, odd);
+		await File.WriteAllTextAsync(grafts, graft, TestContext.Current.CancellationToken);
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		string named = grafts.Replace(odd, shown, StringComparison.Ordinal);
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"{named} gives commits other parents than their own, so the diff can't be trusted.");
+	}
+
+	[Theory]
+	[InlineData("a link", "odd\nfolder", "odd folder")]
+	[InlineData("a link", "odd\u001b[31mfolder", "odd [31mfolder")]
+	[InlineData("a link", "odd\u2028\u202efolder", "odd  folder")]
+	[InlineData("a folder", "odd\nfolder", "odd folder")]
+	[InlineData("a folder", "odd\u001b[31mfolder", "odd [31mfolder")]
+	[InlineData("a folder", "odd\u2028\u202efolder", "odd  folder")]
+	public async Task ReadAsync_GraftsFileNotPlainInAFolderWithHiddenCharacters_ShowsThemAsSpaces(
+		string planted, string odd, string shown)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no name with a line break or an escape.");
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		(string root, string main, _, string grafts) = await RepositoryWithAGraftAsync(git, folder, odd);
+
+		// The link is named as the worktree's own path has it, and its target is in a folder with an ordinary name.
+		string path = planted == "a link" ? Path.Combine(root, ".git", "info", "grafts") : grafts;
+		if (planted == "a link")
+		{
+			string target = Path.Combine(folder.Path, "empty");
+			await File.WriteAllTextAsync(target, string.Empty, TestContext.Current.CancellationToken);
+			File.CreateSymbolicLink(path, target);
+		}
+		else
+		{
+			Directory.CreateDirectory(path);
+		}
+
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		string named = path.Replace(odd, shown, StringComparison.Ordinal);
+		outcome.Value.Should().BeNull();
+		outcome.ErrorCode.Should().Be("Git.Failed");
+		outcome.Message.Should().Be($"{named} isn't a plain file, so what git reads from it can't be checked.");
+	}
+
 	[Fact]
 	public async Task ReadAsync_GraftsFileEmpty_ReportsTheBranchsOwnChanges()
 	{
@@ -1144,10 +1210,10 @@ public sealed class GitBranchChangesTests
 		return rest.FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal));
 	}
 
-	// A new real repository in the folder, on main, that commits without a person's settings.
-	private static async Task<string> NewRepositoryAsync(ICommandRunner git, TempDirectory folder)
+	// A new real repository in the folder, or in one below it, on main, that commits without a person's settings.
+	private static async Task<string> NewRepositoryAsync(ICommandRunner git, TempDirectory folder, string below = "")
 	{
-		string root = Path.Combine(folder.Path, "repo");
+		string root = Path.Combine(folder.Path, below, "repo");
 		await RealGit(git, folder.Path, "init", "--initial-branch=main", root);
 		await RealGit(git, root, "config", "user.email", "tests@example.invalid");
 		await RealGit(git, root, "config", "user.name", "Tests");
@@ -1160,9 +1226,9 @@ public sealed class GitBranchChangesTests
 	// its root, main's commit, the line that gives that commit the branch's head as another parent, and the grafts
 	// file's path as git names it, which is the resolved one where the temporary folder is a symbolic link.
 	private static async Task<(string Root, string Main, string Graft, string Grafts)> RepositoryWithAGraftAsync(
-		ICommandRunner git, TempDirectory folder)
+		ICommandRunner git, TempDirectory folder, string below = "")
 	{
-		string root = await NewRepositoryAsync(git, folder);
+		string root = await NewRepositoryAsync(git, folder, below);
 		string start = await CommitFileAsync(git, root, "start.txt", "start");
 		await RealGit(git, root, "checkout", "-b", "branch");
 		string head = await CommitFileAsync(git, root, "branch.txt", "branch");
