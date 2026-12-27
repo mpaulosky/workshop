@@ -6966,8 +6966,9 @@ public sealed class GateTests : IDisposable
 			_checkCalls.Should().NotContain($"--merge --in {Worktree}");
 			(await ReadRecordAsync()).Should().Be(passes ? $"{Tree} 12\n" : EarlierRecord);
 			string[] files = reports
-				? [".started", "coverage/Cobertura.xml", "flaky.tsv", "summary.md"]
-				: [".started", "flaky.tsv", "summary.md"];
+				? [".started", "attachments/checks-files", "checks-files.txt", "coverage/Cobertura.xml", "flaky.tsv",
+					"summary.md"]
+				: [".started", "attachments/checks-files", "checks-files.txt", "flaky.tsv", "summary.md"];
 			FilesIn(results).Should().Equal(files);
 			new DirectoryInfo(results).LinkTarget.Should().BeNull();
 			Folder.ReadGate().Value!.FlakyTests.Should().Equal("UI.Tests.Unit: UI.Tests.Unit.PageTests.Loads");
@@ -7432,7 +7433,8 @@ public sealed class GateTests : IDisposable
 			(await GateLogAsync()).Should().Be(FreshLog);
 			(await ReadRecordAsync()).Should().Be($"{Tree} 12\n");
 			FilesIn(Path.Combine(Worktree, "TestResults")).Should().Equal(
-				".started", "coverage/Cobertura.xml", "flaky.tsv", "summary.md");
+				".started", "attachments/checks-files", "checks-files.txt", "coverage/Cobertura.xml", "flaky.tsv",
+				"summary.md");
 			string fresh = AddedWorktrees().Should().ContainSingle().Subject;
 			_checkCalls.Should().Equal($"--list --in {fresh}", $"--merge --in {fresh}");
 			Recorded("remove").Should().ContainSingle();
@@ -7459,7 +7461,8 @@ public sealed class GateTests : IDisposable
 		File.WriteAllText(Path.Combine(results, "leftover.txt"), "leftover");
 	}
 
-	// A passing fresh run with everything checks.sh leaves, its report naming files under this root, or with no report.
+	// A passing fresh run with everything checks.sh leaves, its report naming files under this root, or with no report,
+	// and two files of the tests' own that are named much like a pass record.
 	private static CommandResult FreshResults(string fresh, string root, bool reports)
 	{
 		string results = Directory.CreateDirectory(Path.Combine(fresh, "TestResults")).FullName;
@@ -7473,6 +7476,10 @@ public sealed class GateTests : IDisposable
 		File.WriteAllText(Path.Combine(results, "summary.md"), "## The fresh run\n");
 		File.WriteAllText(Path.Combine(results, "checks-passed"), $"full {Head}\n");
 		File.WriteAllText(Path.Combine(results, "checks-ignored"), string.Empty);
+		File.WriteAllText(Path.Combine(results, "checks-files"), "1000000000.000000000 7 src/UI/Program.cs\0");
+		File.WriteAllText(Path.Combine(results, "checks-files.txt"), "the tests' own");
+		string attachments = Directory.CreateDirectory(Path.Combine(results, "attachments")).FullName;
+		File.WriteAllText(Path.Combine(attachments, "checks-files"), "the tests' own");
 		return new CommandResult(0, FreshLog, string.Empty);
 	}
 
