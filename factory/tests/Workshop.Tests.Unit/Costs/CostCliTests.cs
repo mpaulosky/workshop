@@ -24,6 +24,9 @@ public sealed class CostCliTests : IDisposable
 		}
 		""";
 
+	private const string Incomplete =
+		"INCOMPLETE 42: a link to an agent record leads to nothing, so the total may be too low";
+
 	private readonly TempDirectory _root = new();
 	private readonly TempDirectory _projects = new();
 	private readonly StringWriter _output = new();
@@ -100,6 +103,49 @@ public sealed class CostCliTests : IDisposable
 		exitCode.Should().Be(0);
 		ReadCost().Should().BeEquivalentTo(new { Issue = 42, TotalUsd = 0m, Runs = Array.Empty<AgentRunCost>() });
 		_output.ToString().Should().Contain("NONE 42");
+	}
+
+	// With no model the job has no runs. {projects} stands for the projects folder.
+	[Theory]
+	[InlineData("claude-opus-5-5", 1, Incomplete, "TOTAL 42 $4.0000 (1 agent runs)")]
+	[InlineData("claude-opus-5-5", 2, Incomplete, "TOTAL 42 $4.0000 (1 agent runs)")]
+	[InlineData(null, 1, Incomplete, "NONE 42: no agent runs named #42 in {projects}")]
+	[InlineData(
+		"claude-mystery-9",
+		1,
+		"UNPRICED claude-mystery-9: counted as $0; add it to prices in factory/prices.json",
+		Incomplete,
+		"TOTAL 42 $0.0000 (1 agent runs)")]
+	[InlineData("claude-opus-5-5", 0, "TOTAL 42 $4.0000 (1 agent runs)")]
+	[InlineData(null, 0, "NONE 42: no agent runs named #42 in {projects}")]
+	public async Task RunAsync_JobsCost_SaysWhenADanglingLinkMayMakeItTooLow(
+		string? model, int danglingLinks, params string[] summary)
+	{
+		// Arrange
+		if (model is not null)
+		{
+			Run("session-1", "a1", "workshop-builder", "#42 builder round 1", Reply(model, 1_000_000, 0));
+		}
+
+		string linking = Path.Combine(_projects.Path, "session-2", "subagents");
+		Directory.CreateDirectory(linking);
+		for (int link = 1; link <= danglingLinks; link++)
+		{
+			File.CreateSymbolicLink(
+				Path.Combine(linking, $"agent-gone{link}.meta.json"), Path.Combine(_root.Path, "gone.json"));
+		}
+
+		// Act
+		int exitCode = await _cli.RunAsync(["42"], TestContext.Current.CancellationToken);
+
+		// Assert
+		_error.ToString().Should().BeEmpty();
+		exitCode.Should().Be(0);
+		string[] starts = ["UNPRICED ", "INCOMPLETE ", "TOTAL ", "NONE "];
+		_output.ToString().TrimEnd().Split(Environment.NewLine)
+			.SkipWhile(line => !starts.Any(start => line.StartsWith(start, StringComparison.Ordinal)))
+			.Should().Equal(
+				summary.Select(line => line.Replace("{projects}", _projects.Path, StringComparison.Ordinal)));
 	}
 
 	[Fact]

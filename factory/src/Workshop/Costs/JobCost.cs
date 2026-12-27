@@ -16,4 +16,13 @@ namespace Workshop.Costs;
 /// <param name="TotalUsd">The total in US dollars.</param>
 /// <param name="Runs">Each agent run.</param>
 /// <param name="Unpriced">Models the runs used that have no price, counted as zero.</param>
-public sealed record JobCost(int Issue, decimal TotalUsd, IReadOnlyList<AgentRunCost> Runs, IReadOnlyList<string> Unpriced);
+/// <param name="MayBeTooLow">
+///   Whether a link to an agent's record led to nothing, with no readable copy of the record: a run may be missing from
+///   the total. False in a <c>cost.json</c> from before the mark.
+/// </param>
+public sealed record JobCost(
+	int Issue,
+	decimal TotalUsd,
+	IReadOnlyList<AgentRunCost> Runs,
+	IReadOnlyList<string> Unpriced,
+	bool MayBeTooLow = false);
