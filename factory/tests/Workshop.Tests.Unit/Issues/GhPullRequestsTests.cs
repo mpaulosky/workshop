@@ -567,8 +567,12 @@ public sealed class GhPullRequestsTests
 				expected = [];
 				break;
 			case "a repeat on page 2":
-				// Page 2 repeats #1, which took the place of #101.
-				Page("merged", 2, [1, .. Enumerable.Range(102, 99)]);
+				// Page 2 repeats #1 in #101's place, with a new head: a repeat is told by its number, not its contents.
+				PageOf("merged", 2,
+				[
+					PullItem(1, merged: true).Replace("\"s1\"", "\"s1-new\"", StringComparison.Ordinal),
+					.. Enumerable.Range(102, 99).Select(id => PullItem(id, merged: true)),
+				]);
 				expected = [.. Enumerable.Range(1, 100), .. Enumerable.Range(102, 4899)];
 				break;
 			case "past the limit in the second read":
