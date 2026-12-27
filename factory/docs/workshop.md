@@ -682,7 +682,9 @@ The prune, `clean.cs`'s and the Gate's after it removes its own worktree, is ski
 other than the main checkout, still has its folder on disk with no `.git` in it, wherever that folder is: git would
 drop that worktree's record too, and a later run would delete the branch kept for it. The worktrees are listed
 afresh right before the prune (`git worktree list --porcelain -z`), and a listing that fails skips it as well. A
-worktree whose folder is gone still loses its record.
+folder counts as still there unless it is shown to be gone, so one whose name isn't UTF-8, or that can't be looked
+at, as below a folder that can't be searched, skips the prune too. A worktree whose folder is gone still loses its
+record.
 Every other command it runs there goes through `WorktreeGit` too, on every path: the `git for-each-ref` and `git
 worktree list` each run starts with, and the `merge-base`.
 A job's commands can also hide uncommitted work from `git status`, so the status the Gate and `clean.cs` ask
@@ -719,9 +721,9 @@ git conversion outside a committed .gitattributes (<setting>), so its changes ca
 is in its place but an empty plain file, and it is never read: one its user may not open for writing is refused even
 when it's empty, since it can't be looked at. Files git lists nowhere are found by a look at the disk: a submodule's
 folder that holds no `.git` but holds a file or a link, at any depth, is refused (`<folder> is no repository of its
-own, so its changes can't be read.`), and a folder named `.git` below the worktree that holds a file, which is no
-repository's, is reported as `?? <path>/` for the topmost folder that holds no tracked file, unless a committed
-`.gitignore` ignores it. A folder git only warns it could not open (`warning: could not open directory`, from `git
+own, so its changes can't be read.`), and a folder named `.git` below the worktree that holds a file, whether or
+not it is a repository's, is reported as `?? <path>/` for the topmost folder that holds no tracked file, unless a
+committed `.gitignore` ignores it. A folder git only warns it could not open (`warning: could not open directory`, from `git
 status` or the listing of ignored files, both run with `LC_ALL=C`) fails the status with that warning, even when a
 committed rule ignores the folder. Every git command of a status has a time limit of 2 minutes: one that doesn't
 answer, as git doesn't on a named pipe in the place of a `.gitignore` or of a `HEAD`, is stopped and fails the

@@ -742,7 +742,10 @@
   `core.hooksPath=/dev/null`. Both prunes go through `PruneAsync`, which first lists the worktrees afresh (`worktree
   list --porcelain -z`, a read, so a folder's name that holds a line break stays whole) and runs the prune through
   `ChangeAsync` only when that listing succeeds and no worktree it lists after the first one, the main checkout,
-  has its folder on disk with nothing in the place of its `.git`. The Gate asks after its own worktree is removed,
+  has its folder on disk with nothing in the place of its `.git`. A folder is on disk unless it is shown to be
+  gone (nothing in its place, or a folder above it missing): one whose name isn't UTF-8, which .NET reads with
+  U+FFFD in it, or that can't be looked at, as below a folder that can't be searched, skips the prune too. The
+  Gate asks after its own worktree is removed,
   so a `.git` the checks deleted is seen, and a skipped prune never fails the count.
   This git also runs a hook the config names by itself (`hook.<name>.command`), which
   no hooks folder turns off, so each first lists those (`config -z --name-only --get-regexp ^hook\.`, exit 1 for
@@ -908,7 +911,9 @@
   which git itself would read, is ended by the time limit below.
   Every git command of a status runs under a time limit of 2 minutes of its own (`TimedGit`, a timer for each
   command on the `TimeProvider` an internal overload of `StatusAsync` takes with the limit and the cache folder; the
-  public overloads, and so the removal's own status, hand in none, the system's clock and `GateFolder.Cache()`). A
+  public overloads, and so the removal's own status, hand in none, the system's clock and `GateFolder.Cache()`,
+  each through one more internal overload that takes only the platform and the clock, where the tests read the
+  limit's value). A
   command that doesn't answer in time is stopped, and the status fails with exit code 128 and `git didn't answer in
   time in <folder>, so its changes can't be read.`, naming the folder that command ran in, with nothing else of the
   status run. A caller's own cancel is thrown on as `OperationCanceledException` and never answered that way. The

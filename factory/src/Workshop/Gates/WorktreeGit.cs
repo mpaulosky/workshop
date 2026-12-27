@@ -284,7 +284,7 @@ internal static class WorktreeGit
 	internal static Task<CommandResult> StatusAsync(
 		ICommandRunner git, string worktree, bool windows, CancellationToken cancellationToken)
 	{
-		return StatusAsync(git, worktree, windows, null, TimeProvider.System, GateFolder.Cache(), cancellationToken);
+		return StatusAsync(git, worktree, windows, TimeProvider.System, cancellationToken);
 	}
 
 	/// <summary>
@@ -301,7 +301,7 @@ internal static class WorktreeGit
 	internal static Task<CommandResult> StatusAsync(
 		ICommandRunner git, string worktree, bool windows, TimeProvider time, CancellationToken cancellationToken)
 	{
-		throw new NotImplementedException();
+		return StatusAsync(git, worktree, windows, null, time, GateFolder.Cache(), cancellationToken);
 	}
 
 	/// <summary>
@@ -605,8 +605,10 @@ internal static class WorktreeGit
 	/// <summary>
 	///   Drops git's records of the worktrees whose folder is gone (<c>git worktree prune</c>, with no hook), unless a
 	///   worktree git lists, other than the first one, the main checkout, still has its folder on disk with no
-	///   <c>.git</c> in it: git would drop that one's record too, and the branch it keeps would look free. The
-	///   worktrees are listed afresh right before, and a listing that fails prunes nothing either.
+	///   <c>.git</c> in it: git would drop that one's record too, and the branch it keeps would look free. A folder
+	///   counts as still there unless it is shown to be gone: one whose name isn't UTF-8, or that can't be looked at,
+	///   as below a folder that can't be searched, skips the prune too. The worktrees are listed afresh right before,
+	///   and a listing that fails prunes nothing either.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
 	/// <param name="checkout">The main checkout.</param>
@@ -622,7 +624,7 @@ internal static class WorktreeGit
 		bool lostItsGit = listed.Output.Split('\0')
 			.Where(line => line.StartsWith(Folder, StringComparison.Ordinal)).Skip(1)
 			.Select(line => line[Folder.Length..])
-			.Any(folder => Directory.Exists(folder) && !HasOwnGit(folder));
+			.Any(folder => !IsGone(folder) && !HasOwnGit(folder));
 		if (listed.ExitCode == 0 && !lostItsGit)
 		{
 			await ChangeAsync(git, checkout, ["worktree", "prune"], cancellationToken).ConfigureAwait(false);
@@ -664,11 +666,31 @@ internal static class WorktreeGit
 	/// <param name="windows">Whether the platform is Windows.</param>
 	/// <param name="cancellationToken">Cancels the commands.</param>
 	/// <returns>git's answer.</returns>
-	internal static async Task<CommandResult> RemoveUnchangedAsync(
+	internal static Task<CommandResult> RemoveUnchangedAsync(
 		ICommandRunner git, string checkout, string worktree, bool windows, CancellationToken cancellationToken)
 	{
+		return RemoveUnchangedAsync(git, checkout, worktree, windows, TimeProvider.System, cancellationToken);
+	}
+
+	/// <summary>
+	///   The removal as <see cref="RemoveUnchangedAsync(ICommandRunner, string, string, bool, CancellationToken)" />
+	///   makes it, with the clock that times each command of its own status handed in. It hands that status no limit,
+	///   so each command gets the usual one, and it is the one way from the public overload to the removal: the tests
+	///   read the usual limit's value here.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="checkout">The main checkout.</param>
+	/// <param name="worktree">The worktree to remove.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="time">The clock the status's limit is timed with.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>git's answer.</returns>
+	internal static async Task<CommandResult> RemoveUnchangedAsync(
+		ICommandRunner git, string checkout, string worktree, bool windows, TimeProvider time,
+		CancellationToken cancellationToken)
+	{
 		// Work a job's commands hid since the caller's status still shows here, as late as the Workshop can look.
-		CommandResult status = await StatusAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		CommandResult status = await StatusAsync(git, worktree, windows, time, cancellationToken).ConfigureAwait(false);
 		if (status.ExitCode != 0)
 		{
 			return status;
@@ -696,26 +718,6 @@ internal static class WorktreeGit
 		return await git
 			.RunAsync(In(checkout, [.. s_noHooks, "worktree", "remove", worktree]), off, cancellationToken)
 			.ConfigureAwait(false);
-	}
-
-	/// <summary>
-	///   The removal as <see cref="RemoveUnchangedAsync(ICommandRunner, string, string, bool, CancellationToken)" />
-	///   makes it, with the clock that times each command of its own status handed in. It hands that status no limit,
-	///   so each command gets the usual one, and it is the one way from the public overload to the removal: the tests
-	///   read the usual limit's value here.
-	/// </summary>
-	/// <param name="git">Runs <c>git</c>.</param>
-	/// <param name="checkout">The main checkout.</param>
-	/// <param name="worktree">The worktree to remove.</param>
-	/// <param name="windows">Whether the platform is Windows.</param>
-	/// <param name="time">The clock the status's limit is timed with.</param>
-	/// <param name="cancellationToken">Cancels the commands.</param>
-	/// <returns>git's answer.</returns>
-	internal static Task<CommandResult> RemoveUnchangedAsync(
-		ICommandRunner git, string checkout, string worktree, bool windows, TimeProvider time,
-		CancellationToken cancellationToken)
-	{
-		throw new NotImplementedException();
 	}
 
 	/// <summary>
@@ -1002,6 +1004,31 @@ internal static class WorktreeGit
 		return top.ExitCode == 0 && string.IsNullOrWhiteSpace(top.Output)
 			? (folder, null)
 			: (null, refusal);
+	}
+
+	// Whether a folder git listed is shown to be gone: nothing is in its place, or a folder above it is missing. A
+	// name that isn't UTF-8 names no path that could be looked at, and a look that fails for any other reason, as
+	// below a folder that can't be searched, says nothing either, so neither is gone.
+	private static bool IsGone(string folder)
+	{
+		if (folder.Contains(NotUtf8, StringComparison.Ordinal))
+		{
+			return false;
+		}
+
+		try
+		{
+			_ = File.GetAttributes(folder);
+			return false;
+		}
+		catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+		{
+			return true;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return false;
+		}
 	}
 
 	// Whether anything at all is in the place of a folder's own .git, a dangling link included.
