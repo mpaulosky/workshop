@@ -45,12 +45,24 @@ public sealed class GitBranchChangesTests
 			[.. AsStored, "config", "-z", "--name-only", "--get-regexp", WorktreeGitTests.FilterNames],
 			new CommandResult(1, string.Empty, string.Empty));
 		Git([.. AsStored, "config", "--get-all", "core.worktree"], new CommandResult(1, string.Empty, string.Empty));
+		Git(
+			[.. AsStored, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes"],
+			new CommandResult(0, "/repo/.git/no-such-folder/info/attributes\n", string.Empty));
+		Git(
+			[.. AsStored, "rev-parse", "--git-path", "info/attributes"],
+			new CommandResult(0, ".git/no-such-folder/info/attributes\n", string.Empty));
+		Git(
+			[
+				.. AsStored, "config", "-z", "--show-scope", "--name-only", "--get-regexp",
+				@"^core\.(attributesfile|autocrlf|eol)$",
+			],
+			new CommandResult(1, string.Empty, string.Empty));
 		Git([.. AsStored, "ls-files", "--stage", "-z"], new CommandResult(0, string.Empty, string.Empty), shared: true);
-		Git([.. AsStored, .. StatusCommand], new CommandResult(0, string.Empty, string.Empty), shared: true);
+		Git([.. AsStored, .. StatusCommand], new CommandResult(0, string.Empty, string.Empty), shared: true, plain: true);
 		Git([.. AsStored, "ls-files", "-v", "-z"], new CommandResult(0, string.Empty, string.Empty), shared: true);
 		Git(
 			[.. AsStored, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
-			new CommandResult(0, string.Empty, string.Empty), shared: true);
+			new CommandResult(0, string.Empty, string.Empty), shared: true, plain: true);
 		Git([.. AsStored, "rev-parse", "HEAD"], new CommandResult(0, Head + "\n", string.Empty));
 		Git(
 			[.. AsStored, "rev-parse", "--git-path", "info/grafts"],
@@ -145,7 +157,7 @@ public sealed class GitBranchChangesTests
 		// Arrange
 		Git(
 			[.. AsStored, .. StatusCommand],
-			new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty), shared: true);
+			new CommandResult(0, " M src/UI/Program.cs\n?? notes.txt\n", string.Empty), shared: true, plain: true);
 
 		// Act
 		Outcome<BranchChanges> outcome = await _sut.ReadAsync(
@@ -260,9 +272,10 @@ public sealed class GitBranchChangesTests
 
 	[Theory]
 	[MemberData(nameof(AwkwardFileNames.All), MemberType = typeof(AwkwardFileNames))]
-	public async Task ReadAsync_FileWithAnAwkwardName_ReportsItUnderItsRealName(string name)
+	public async Task ReadAsync_FileWithAnAwkwardName_ReportsItUnderItsRealNameOrRefusesOneNotUtf8(string name)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
 		using TempDirectory folder = new();
 		ProcessCommandRunner git = new("git");
 		string root = await NewRepositoryAsync(git, folder);
@@ -280,6 +293,16 @@ public sealed class GitBranchChangesTests
 			Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
 
 			// Assert
+			if (!AwkwardFileNames.IsUtf8(name))
+			{
+				// Such a file can't be asked about by name, so whether it was edited can't be told.
+				outcome.Value.Should().BeNull();
+				outcome.ErrorCode.Should().Be("Git.Failed");
+				outcome.Message.Should().Be(
+					$"{root} has a tracked file whose path isn't UTF-8 (li\uFFFDb.log), so its changes can't be read.");
+				return;
+			}
+
 			outcome.ErrorCode.Should().BeNull(outcome.Message);
 			outcome.Value!.Changed.Should().Equal(new ChangedFile("A", name));
 			BranchCommit commit = outcome.Value.Commits.Should().ContainSingle().Which;
@@ -584,6 +607,9 @@ public sealed class GitBranchChangesTests
 		calls.Should().Equal(
 			("config", "/dev/null"),
 			("config", "/dev/null"),
+			("rev-parse", "/dev/null"),
+			("rev-parse", "/dev/null"),
+			("config", "/dev/null"),
 			("ls-files", "/dev/null"),
 			("config", "/dev/null"),
 			("status", "/dev/null"),
@@ -698,7 +724,12 @@ public sealed class GitBranchChangesTests
 		WorktreeGitTests.Planted planted = new(outside.Path);
 		ProcessCommandRunner git = new("git");
 		string root = await NewRepositoryAsync(git, folder);
-		string main = await CommitFileAsync(git, root, "start.txt", "start");
+		await CommitFileAsync(git, root, "start.txt", "start");
+
+		// The attributes are main's own, committed before any program is named: a status refuses one no commit holds,
+		// and the branch's changes stay the one file it adds.
+		await WorktreeGitTests.Planted.CommitAttributeAsync(git, root, "start.txt filter=planted\n*.cs diff=planted");
+		string main = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
 		await RealGit(git, root, "checkout", "-b", "branch");
 		await CommitFileAsync(git, root, "branch.cs", "branch");
 		string marker = program;
@@ -710,16 +741,16 @@ public sealed class GitBranchChangesTests
 				break;
 			case "clean filter":
 				marker = "planted";
-				await planted.FilterAsync(git, root, "start.txt");
+				await planted.FilterProgramAsync(git, root, "start.txt");
 				await planted.ControlAsync(git, root, [marker], ["start.txt"]);
 				break;
 			case "process filter":
 				marker = "planted";
-				await planted.FilterAsync(git, root, "start.txt", kind: "process");
+				await planted.FilterProgramAsync(git, root, "start.txt", kind: "process");
 				await planted.ControlAsync(git, root, [marker], ["start.txt"]);
 				break;
 			case "textconv":
-				await planted.TextconvAsync(git, root, "*.cs");
+				await RealGit(git, root, "config", "diff.planted.textconv", planted.Program("textconv", "cat \"$1\""));
 				await planted.ControlAsync(git, root, [marker], [], "diff", main, "HEAD");
 				break;
 			default:
@@ -786,7 +817,8 @@ public sealed class GitBranchChangesTests
 		const string Files = "diff-tree|--no-commit-id|--name-only|-r|-z|--no-textconv";
 
 		// What a command that reads the index or the worktree runs with: the seven shared overrides, beside the two of
-		// every read. The first one's place is 0 unless this process inherited settings of its own, as in a sandbox.
+		// every read, and LC_ALL=C too where its warning about a folder it couldn't open is read. The first one's place
+		// is 0 unless this process inherited settings of its own, as in a sandbox.
 		_ = int.TryParse(Environment.GetEnvironmentVariable("GIT_CONFIG_COUNT"), out int place);
 		bool windows = OperatingSystem.IsWindows();
 		(string Key, string Value)[] overrides =
@@ -822,11 +854,14 @@ public sealed class GitBranchChangesTests
 		calls.Should().Equal(
 			(Read + WorktreeGitTests.FiltersLookup, WorktreeGitTests.Variables),
 			(Read + "config|--get-all|core.worktree", "GIT_GRAFT_FILE=/dev/null|GIT_NO_LAZY_FETCH=1"),
+			(Read + "rev-parse|--path-format=absolute|--git-path|info/attributes", WorktreeGitTests.Variables),
+			(Read + "rev-parse|--git-path|info/attributes", WorktreeGitTests.Variables),
+			(Read + WorktreeGitTests.ConversionsLookup, WorktreeGitTests.Variables),
 			(Read + WorktreeGitTests.SubmodulesLookup, shared),
 			(Read + WorktreeGitTests.FiltersLookup, WorktreeGitTests.Variables),
-			(Read + WorktreeGitTests.Status, shared),
+			(Read + WorktreeGitTests.Status, shared + "|LC_ALL=C"),
 			(Read + "ls-files|-v|-z", shared),
-			(Read + "ls-files|--others|--ignored|--exclude-standard|-z", shared),
+			(Read + "ls-files|--others|--ignored|--exclude-standard|-z", shared + "|LC_ALL=C"),
 			(Read + "rev-parse|HEAD", WorktreeGitTests.Variables),
 			(Read + "rev-parse|--path-format=absolute|--git-path|info/grafts", null),
 			(Read + "rev-parse|--git-path|info/grafts", null),
@@ -985,15 +1020,18 @@ public sealed class GitBranchChangesTests
 	}
 
 	// A real repository with the submodule lib, which holds lib.txt, checked out in it. Nested, lib has a submodule of
-	// its own, inner, which holds inner.txt, checked out too.
+	// its own, inner, which holds inner.txt, checked out too. Each submodule's own commit gives its file the filter
+	// "planted", which no config names yet.
 	private static async Task<string> RepositoryWithSubmodulesAsync(ICommandRunner git, TempDirectory folder, bool nested)
 	{
 		string[] fromAFile = ["-c", "protocol.file.allow=always"];
 		string lib = await WorktreeGitTests.NewRepositoryAsync(git, Path.Combine(folder.Path, "lib-origin"), "lib.txt");
+		await WorktreeGitTests.Planted.CommitAttributeAsync(git, lib, "lib.txt filter=planted");
 		if (nested)
 		{
 			string inner =
 				await WorktreeGitTests.NewRepositoryAsync(git, Path.Combine(folder.Path, "inner-origin"), "inner.txt");
+			await WorktreeGitTests.Planted.CommitAttributeAsync(git, inner, "inner.txt filter=planted");
 			await RealGit(git, lib, [.. fromAFile, "submodule", "add", inner, "inner"]);
 			await RealGit(git, lib, "commit", "-m", "inner");
 		}
@@ -1022,7 +1060,7 @@ public sealed class GitBranchChangesTests
 		else
 		{
 			marker = "planted";
-			await planted.FilterAsync(git, folder, file);
+			await planted.FilterProgramAsync(git, folder, file);
 		}
 
 		await planted.ControlAsync(git, root, [marker], [Path.Combine(submodule, file)]);
@@ -1041,24 +1079,27 @@ public sealed class GitBranchChangesTests
 			new CommandResult(0, files, string.Empty));
 	}
 
-	// Answers exactly this git command run in the worktree: a read only when it runs with GIT_GRAFT_FILE=/dev/null,
-	// GIT_NO_LAZY_FETCH=1 and nothing else, and a lookup of the grafts file only when it runs with no variables. A
+	// Answers exactly this git command run in the worktree: a read, the lookup of the file of attributes included,
+	// only when it runs with GIT_GRAFT_FILE=/dev/null, GIT_NO_LAZY_FETCH=1 and nothing else, and a lookup of the
+	// grafts file only when it runs with no variables. A
 	// command of the status that reads the index or the worktree runs with the seven shared overrides more, and only
-	// those.
-	private void Git(string[] args, CommandResult result, bool shared = false)
+	// those, but for the two that can warn about a folder they couldn't open: git status and the listing of the
+	// ignored files run with LC_ALL=C as well, the one language that warning is known in.
+	private void Git(string[] args, CommandResult result, bool shared = false, bool plain = false)
 	{
 		string[] expected = ["-C", Worktree, .. args];
-		if (!args.Contains("--git-path"))
+		string variables = WorktreeGitTests.SharedVariables + (plain ? "|LC_ALL=C" : string.Empty);
+		if (!args.Contains("info/grafts"))
 		{
 			_git.RunAsync(
 					Arg.Is<IReadOnlyList<string>>(actual => actual.SequenceEqual(expected)),
 					Arg.Is<IReadOnlyDictionary<string, string>>(environment =>
-						environment.Count == (shared ? 17 : 2)
+						environment.Count == (shared ? 17 : 2) + (plain ? 1 : 0)
 						&& environment.GetValueOrDefault("GIT_GRAFT_FILE") == "/dev/null"
 						&& environment.GetValueOrDefault("GIT_NO_LAZY_FETCH") == "1"
 						&& (!shared || string.Join(
 							'|', environment.OrderBy(variable => variable.Key, StringComparer.Ordinal)
-								.Select(variable => $"{variable.Key}={variable.Value}")) == WorktreeGitTests.SharedVariables)),
+								.Select(variable => $"{variable.Key}={variable.Value}")) == variables)),
 					Arg.Any<CancellationToken>())
 				.Returns(result);
 			return;

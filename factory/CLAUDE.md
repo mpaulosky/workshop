@@ -19,8 +19,10 @@
   pull requests through `IPullRequests` too, and both `gh` adapters turn a failed call into `GitHub.Failed` or
   `GitHub.BadResponse`
   through `GhCalls`. `GhPullRequests` reads each of its lists to the last page, and one with more than 50 pages fails
-  with `GitHub.TooManyPages`, naming the list. A list of more than one page is read again until two reads in a row
-  hold the same items, and one that still changes after 5 reads fails with `GitHub.ListChanged`, naming the list.
+  with `GitHub.TooManyPages`, naming the list, except the closed pull requests into `main`, which end at their first
+  50 pages, the most recently updated, with no further read to compare them with. A list of more than one page
+  is read again until two reads in a row hold the same items, and one that still changes after 5 reads fails with
+  `GitHub.ListChanged`, naming the list.
   Check runs on a commit with 1000 check suites or more, the most GitHub gives runs for, fail with
   `GitHub.TooManyCheckSuites`. The suites are the commit's own, asked for once after its check runs are read, as the
   `total_count` of `commits/<sha>/check-suites`, and a count GitHub doesn't give fails the list. Two reads hold the same
@@ -68,12 +70,17 @@
   worktree too, printing `KEPT local <branch>: no trusted repository can say whether it merged` for each branch but
   `main`, since only the repository the checkout's `origin` names could say what merged: it asks for no pull
   request, runs no `ls-remote`, `fetch`, `push`, `branch -D` or `worktree remove`, makes no repository, and exits 0,
-  with `--dry-run` too. Its one `git worktree prune` still runs then, as at the end of any run, and never under
-  `--dry-run`. The checkout is no longer fetched with `--prune`, and
+  with `--dry-run` too. Its one `git worktree prune` comes at the end of a run, on this path as on any other, and
+  never under `--dry-run`. It goes through `WorktreeGit.PruneAsync` (below), which skips it while any worktree git
+  lists, other than the main checkout, still has its folder on disk with no `.git` in it, wherever that folder is,
+  and when the listing right before it fails: git would drop that worktree's record too, and a later run would
+  delete the merged branch kept for it. A worktree whose folder is gone still loses its record.
+  The checkout is no longer fetched with `--prune`, and
   `--dry-run` changes nothing, there or at the trusted repository. The pull requests are asked for in the same
   repository: `CleanCli.PullRequests` gives `GhPullRequests` the runner `job.cs` uses (`CleanCli.Gh`, above), so
-  `gh` takes nothing from the checkout's `origin`. `git branch -D` and `git worktree prune` run through
-  `WorktreeGit.ChangeAsync` and `git worktree remove` through `RemoveUnchangedAsync`, each with no hook (below).
+  `gh` takes nothing from the checkout's `origin`. `git branch -D` runs through `WorktreeGit.ChangeAsync`, `git
+  worktree prune` through `PruneAsync` and `git worktree remove` through `RemoveUnchangedAsync`, each with no hook
+  (below).
 - `job.cs new`, `next`, `move`, `merge` and `sync` also call GitHub to comment the start or move on the job's issue in
   one line (`IIssueTracker.CommentAsync`, the body as one `gh api -f` argument, which never reads a leading `@` as a
   file),
@@ -504,10 +511,19 @@
   (`factory/bin`, `factory/src`, their gitignored `obj/`) can be written by the same commands, and CI on GitHub,
   judging against the real `main`, stays the last check. A different or missing `origin/main` refuses it with
   `Gate.OriginMismatch`; no `repository`, one the list leaves out, GitHub out of reach or an answer it can't read, with
-  `Gate.OriginUnverified`. It reads `main` as the branch, and the blob ids at the root of
-  GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it
-  checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
-  baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
+  `Gate.OriginUnverified`. A job is also judged by the `protectedPaths` and `humanPaths` of the `factory/config.json`
+  GitHub's `main` holds, added to the ones `gate.cs` read from the main checkout's file, which sandboxed commands
+  can write: that file can name another path and never take one away. The Gate knows GitHub's file by its blob id.
+  It takes the lists from the main checkout's file when that is the blob, as it is or with LF endings, and otherwise
+  from the object with that id in the main checkout, read through `WorktreeGit`, so it's never fetched, and taken
+  only once its text hashes to the id, as the runner gave it or with a leading byte order mark put back. A mark is
+  skipped when a config is read as JSON and never when it's hashed. When that object can't be read, its bytes aren't
+  the blob's, or they're no JSON object with both lists as lists of text, the job is refused with
+  `Gate.OriginUnverified` too, naming `factory/config.json`, before the branch is read or a check runs. Where
+  GitHub's `main` holds no such file, the handed lists alone count. It reads `main` as the branch, and the blob ids at
+  the root of GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the
+  commit it checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out.
+  The baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
   `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them: only
   those files are held to GitHub's own ids, a fresh checkout whose count may be recorded is held whole to the judged
   commit's tree id (below), and only the go-ahead's protected patch (`GitProtectedPatch`) is read from objects a fetch
@@ -596,8 +612,13 @@
   `--push` isn't held: it pushes the named protected changes, resting on no go-ahead, so a job stopped and resumed
   during the run still pushes, and a file intake didn't name still fails with `Gate.ProtectedPath`. Every passing run
   of a Workshop job then writes `noPersonReview` to `gate.json` (`GateReport.NoPersonReview`), pushed or not and
-  whatever it changed; a manual job's run never does, and the field is left out when it's `false`. `/workshop` and
-  the approver skip a stop made only for a path on that field alone.
+  whatever it changed; a manual job's run never does, and the field is left out when it's `false`.
+  `personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the file GitHub's
+  `main` holds: otherwise a person reviews, and the push is held. `gate.cs` prints `NO PERSON REVIEW <issue>` on such a
+  run, and `/workshop` and the approver go by that line, never by `gate.json`'s `noPersonReview`, which stays only as a
+  record. A worktree that isn't clean is refused with `Gate.DirtyWorktree`, which names the files, and `/workshop` waits
+  only when all of them are a sandbox's placeholders, untracked empty files or links to `/dev/null`: it runs the gate
+  again a minute apart, at most 30 runs, and stops for the person otherwise.
   `gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at another one is
   refused with `Gate.HeadMoved` before the checks run, and one that left it while they ran keeps its pass and pushes
   nothing, with the same code. So does one whose head git can't give after the checks, whatever it printed. The
@@ -667,8 +688,8 @@
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
-  failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver, and
-  not when `gate.json` has `noPersonReview`, where the approver judges them: a held
+  failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver, and not
+  when the Gate's line says no person reviews, where the approver judges them: a held
   push's go-ahead decides them too. The one exception is a job at Approve for rulings, where the approver answers
   first, told so by `/workshop`'s own line. The ones that match
   `uiPaths` go into `gate.json` as `uiPaths`, also without failing.
@@ -734,7 +755,15 @@
   `AddAsync` (the baseline's `worktree add --detach`), `ChangeAsync` (`clean.cs`'s `branch -D` and `worktree prune`,
   and the baseline's forced `worktree remove` and `worktree prune`)
   and `RemoveUnchangedAsync` (`clean.cs`'s `worktree remove`) each carry the options, the variables and
-  `core.hooksPath=/dev/null`. This git also runs a hook the config names by itself (`hook.<name>.command`), which
+  `core.hooksPath=/dev/null`. Both prunes go through `PruneAsync`, which first lists the worktrees afresh (`worktree
+  list --porcelain -z`, a read, so a folder's name that holds a line break stays whole) and runs the prune through
+  `ChangeAsync` only when that listing succeeds and no worktree it lists after the first one, the main checkout,
+  has its folder on disk with nothing in the place of its `.git`. A folder is on disk unless it is shown to be
+  gone (nothing in its place, or a folder above it missing): one whose name isn't UTF-8, which .NET reads with
+  U+FFFD in it, or that can't be looked at, as below a folder that can't be searched, skips the prune too. The
+  Gate asks after its own worktree is removed,
+  so a `.git` the checks deleted is seen, and a skipped prune never fails the count.
+  This git also runs a hook the config names by itself (`hook.<name>.command`), which
   no hooks folder turns off, so each first lists those (`config -z --name-only --get-regexp ^hook\.`, exit 1 for
   none) and sets `hook.<name>.enabled` to `false` for each, placed as the filter overrides below are; a lookup that
   fails, or a hook's name that isn't UTF-8, is the answer and the command doesn't run. `RemoveUnchangedAsync` lists
@@ -871,9 +900,9 @@
   can't be read.`). A marked `.gitignore` that `hash-object` gave no id for counts as changed. So does one that is
   no plain file on disk: a named pipe, a device, a folder, an empty file or a link, whatever the link leads to. It
   is never opened or hashed, since `hash-object` would wait on a pipe or read an endless device for ever, and only
-  one with nothing at all in its place isn't on disk, where the index's rules count. Real git itself still waits
-  on a named pipe in the place of any `.gitignore` when it reads the ignore rules there (`git status`, `ls-files`
-  and `check-ignore` each did, under a time limit): the status doesn't guard against that, a follow-up. Each of these
+  one with nothing at all in its place isn't on disk, where the index's rules count. Real git itself waits on a
+  named pipe in the place of any `.gitignore` when it reads the ignore rules there (`git status`, `ls-files` and
+  `check-ignore` each do), which the time limit below ends. Each of these
   commands carries the options and the variables, and a failure of
   any is the answer. It starts no diff, so no external diff or text conversion runs for a `.gitignore`.
   Before any of this, and before any git command, a status looks at the disk: a folder that is there and holds no
@@ -894,14 +923,89 @@
   own error. Asking for the top (`rev-parse --show-cdup`) wouldn't do, since `core.worktree` in the checkout's
   config can name the worktree. With no repository above, or a folder that doesn't
   exist, git is asked as before. Only the folder a status is asked for gets this look, never a submodule's place.
-  Not guarded, a follow-up: a named pipe in the place of the `HEAD` in a worktree's own `.git` folder, which git
-  itself would read.
-  A status lists the filters twice, or three times when it runs `hash-object`, each time in the folder that status
-  runs in, a submodule's own included: first of all, as above; once more right before its own `git status`, after
-  the index was listed and every submodule's place looked at, with no git command between the two; and a third
-  time right before `hash-object`. `git status` and `hash-object` are the commands of a status that would run a
-  clean filter. The overrides of `git status` and of the commands after it come from the second listing, and
-  `hash-object`'s from the third, so a filter a process still running named since the listing before is off for
+  A named pipe in the place of the `HEAD` in a worktree's own `.git` folder, or in a linked worktree's git dir,
+  which git itself would read, is ended by the time limit below.
+  Every git command of a status runs under a time limit of 2 minutes of its own (`TimedGit`, a timer for each
+  command on the `TimeProvider` an internal overload of `StatusAsync` takes with the limit and the cache folder; the
+  public overloads, and so the removal's own status, hand in none, the system's clock and `GateFolder.Cache()`,
+  each through one more internal overload that takes only the platform and the clock, where the tests read the
+  limit's value). A
+  command that doesn't answer in time is stopped, and the status fails with exit code 128 and `git didn't answer in
+  time in <folder>, so its changes can't be read.`, naming the folder that command ran in, with nothing else of the
+  status run. A caller's own cancel is thrown on as `OperationCanceledException` and never answered that way. The
+  git commands that aren't a status's have no limit, a follow-up.
+  The status no longer trusts the size and times the index holds for a file, which a job's commands can make equal
+  to an edited file's (a `git add` through a filter that prints the commit's contents does). After the hidden files
+  are judged, every tracked plain file (mode 100644 or 100755) that git's status didn't list and no mark covers is
+  compared by contents: `hash-object --no-filters -- <path>…`, in the batches one command takes, and, only for the
+  files whose id isn't the index's, `hash-object -- <path>…` after one more listing of the filters, with every
+  filter off, since a committed `.gitattributes` can convert a file (a CRLF checkout, `text=auto`). A file is
+  unchanged when either id is the index's; any other, and one `hash-object` gave no id for, is its line marked `M`, in
+  the index's order, and a path git's status lists gets no second line. `hash-object` writes no object and the index's
+  bytes stay as they were. A path that is on disk and is no plain file (a named pipe, a link whatever it leads to, a
+  folder) is marked `M` too and is never opened or hashed; an empty file needs no `hash-object` and is unchanged when
+  the index holds the empty blob's id, in SHA-1 or SHA-256; one with nothing in its place, or below a folder that is
+  gone, is git's own status's to list; and a tracked path that can't be looked at, as in a folder its user may list
+  but not search or with a name part too long for the file system, fails the status, edited or not, before anything is
+  hashed (`<worktree> has a tracked path that can't be looked at (<path>), so its changes can't be read.`). A path
+  git's status lists, or one with an index mark, isn't looked at that way. Filters stay off, so a file whose committed
+  contents only a filter program makes (Git LFS, for example) now always counts as changed, where the cached entry
+  used to make it look clean. A tracked file whose path isn't UTF-8, and that git's status doesn't list, can't be
+  asked about by name and fails the status with `<worktree> has a tracked file whose path isn't UTF-8 (<path>), so its
+  changes can't be read.`, as an untracked one does: the Gate refuses a job whose branch holds one with
+  `Gate.GitFailed`, where it used to judge it.
+  With a conversion a job's commands can write, a changed file can hash to what the index holds, so a worktree, or
+  a populated submodule, that sets one outside a committed `.gitattributes` is refused before its `git status`
+  runs, right after the look for `core.worktree`: `<folder> sets a git conversion outside a committed
+  .gitattributes (<setting>), so its changes can't be read.` The setting is `info/attributes`,
+  `core.attributesFile`, `core.autocrlf` or `core.eol`, spelled like that, the first in that order when several are
+  set. The place of `info/attributes` is asked of git twice, as the grafts file's is (`rev-parse --git-path
+  info/attributes`, with `--path-format=absolute` and without), so it is the common git dir's for a linked worktree
+  and a submodule's own for a submodule. An answer that is blank for either, an empty text, a line break alone or
+  spaces, fails the status before its `git status` runs: `git rev-parse printed no path for <folder>'s
+  info/attributes, so its changes can't be read.` The file counts when anything is in its place but an empty plain
+  file, and it is never read: a link counts whatever it leads to, and any other entry is opened for reading and
+  writing, as `GitBranchChanges.HoldsGrafts` does, and judged by the open handle's type and length, so a named pipe is
+  never waited on. One that can't be opened that way, such as an empty file its user may not write, can't be looked at
+  and counts too. The three settings are listed with their scopes (`config -z --show-scope --name-only --get-regexp
+  ^core\.(attributesfile|autocrlf|eol)$`, exit 1 for none) and count in the scopes `local` and `worktree`, the files
+  those include among them, whatever their value; the person's own, which a job's commands can't write, refuse
+  nothing. A lookup that fails is the answer, with git's own exit code and error.
+  Files git lists nowhere get a look at the disk. A submodule's folder that holds no `.git` is unpopulated only when
+  it holds no file and no link at any depth, hidden ones included, with no link entered: otherwise, and when it can't
+  be listed, it is refused with `<folder> is no repository of its own, so its changes can't be read.` before the `git
+  status` of the folder whose index names it. An entry named `.git` below the worktree's top level, which git lists
+  nothing in or about whether or not it is a repository's, is judged with the ignored files: a real folder that holds
+  a file as a folder, and any other entry, a plain file even when it's empty, a link whatever it leads to or a named
+  pipe, as a file, never opened or followed. One no committed `.gitignore` ignores counts as uncommitted work: a line
+  for the topmost folder that holds no tracked file, once, or `?? <path>/` for such a folder and `?? <path>` for any
+  other entry when the folder it is in holds a tracked file. The name is compared as the status sets
+  `core.ignoreCase`: ignoring case on macOS and Windows, where `.GIT` counts too, and exactly elsewhere, where git
+  lists a `.GIT` itself. A name that only starts with `.git`, such as `.github`, is no such entry, and the look enters
+  folders whose names start with a dot. A folder whose name isn't UTF-8 can't be looked into for one, so it fails the
+  status whatever it holds, even when it's empty: `<worktree> has a folder whose path isn't UTF-8 (<path>), so its
+  changes can't be read.`, naming the topmost such folder with no slash at its end, and the submodule as `<worktree>`
+  in a populated submodule. Two such folders are no refusal: one git's status lists, itself, a folder above it or
+  anything in it, and one below a folder with a UTF-8 path that a committed `.gitignore` ignores. A committed rule
+  that names only the folder itself doesn't count, and a tracked file in the folder is refused as a tracked file. The
+  look enters no link and no submodule's place, opens no entry, and passes over a folder it can't list, which git's
+  own warning speaks for: when `git status` or the listing of ignored files exits 0 but warns `warning: could not open
+  directory`, on any line of its error, the status fails with exit code 128, no output and that command's error text,
+  even for a folder a committed rule ignores. Both commands run with `LC_ALL=C`, so the person's language doesn't
+  change the text, and any other warning fails nothing.
+  The index that must not exist (above) is named directly in the person's cache folder (`GateFolder.Cache()`), as
+  `workshop-no-index-<id>`, and nothing is made there: a name in `$TMPDIR`, which a job's commands can write, could
+  be made a real index. A blank cache folder fails the status before any git command with `The person's cache
+  folder is missing (no home folder), so <worktree>'s changes can't be read.` Each of these refusals is exit code
+  128, no output and one line, with each path through `WorktreeGit.Shown`.
+  A status lists the filters twice, and once more before each `hash-object` that would run one, each time in the
+  folder that status runs in, a submodule's own included: first of all, as above; once more right before its own
+  `git status`, after the index was listed and every submodule's place looked at, with no git command between the
+  two; and again right before the `hash-object` of a marked `.gitignore` and right before the one that hashes
+  differing files as git would store them. `git status` and those `hash-object` runs are the commands of a status
+  that would run a clean filter; the one with `--no-filters` runs none. The overrides of `git status` and of the
+  commands after it come from the second listing, and each such `hash-object`'s from the listing right before it,
+  so a filter a process still running named since the listing before is off for
   each; a listing that fails is the answer.
   `clean.cs`'s `git worktree remove` gets the filter overrides too, listed in the worktree it
   removes and placed after the inherited settings the same way, and removes nothing when that lookup fails or names
@@ -914,9 +1018,11 @@
   status ran is turned off, and a listing that fails then removes nothing. It lists none of them before that
   status. The `git worktree remove` itself
   then carries the shared overrides and `status.showUntrackedFiles=normal`, which git hands to its own check for
-  changes, so a setting written after that second status hides nothing from it. What that check can't see is still
-  a gap between the second status and the removal: a file `info/exclude` or an uncommitted `.gitignore` names, or
-  one given an index mark, in that moment. A filter or a hook written after the last listing and before the command
+  changes, so a setting written after that second status hides nothing from it. The moment between that second
+  status and the removal is accepted (`factory/docs/workshop.md` says so): what git's own check can't see in it, a
+  file `info/exclude` or an uncommitted `.gitignore` names, one given an index mark or an edit the index's cached
+  entry covers, is deleted with the worktree, and `clean.cs` doesn't change how it removes one.
+  A filter or a hook written after the last listing and before the command
   it guards still isn't turned off: right before `git status`, right before `hash-object` or right before `git
   worktree remove`. Listing them again narrows those moments and doesn't close them, and no listing can. In the
   same way, a `.git` deleted, or a marked `.gitignore` replaced, after the look at the disk and before the command

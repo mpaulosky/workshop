@@ -38,6 +38,14 @@ public sealed class ProcessDocsTests
 		+ "it instead. Only the issue body names protected files: a comment can't add one, so a person with write access "
 		+ "edits the body or files a new issue.";
 
+	private const string WorkshopDoc = "factory/docs/workshop.md";
+
+	private const string EngineNotes = "factory/CLAUDE.md";
+
+	private const string QuestionParagraph = "The terminal scrolls, so a question about a job";
+
+	private const string AskBullet = "- `job.cs ask <issue>`";
+
 	// Every term seed/CONTEXT.md defines, in its order: the glossary takes each over.
 	private static readonly string[] _seedTerms =
 	[
@@ -465,6 +473,103 @@ public sealed class ProcessDocsTests
 			+ "each protected file, as the rule above the marker says.");
 	}
 
+	[Theory]
+	[InlineData(
+		WorkshopDoc,
+		QuestionParagraph,
+		"It also limits the size, so one question can't fill the board: a `question` takes at most 2000 characters, a "
+		+ "`why` and each `say` 1000, and each `label` 200 (`Question.TooLong`), and a question has at most 10 options "
+		+ "(`Question.TooManyOptions`).")]
+	[InlineData(
+		EngineNotes,
+		AskBullet,
+		"`Question.TooLong` refuses a `question` over 2000 characters, a `why` or a `say` over 1000, or a `label` over "
+		+ "200, never cutting it, and `Question.TooManyOptions` more than 10 options.")]
+	public void QuestionLimits_BothDocuments_GiveEachFieldsLimitAndItsCode(string file, string start, string sentence)
+	{
+		// Arrange
+		string text = Raw(file);
+
+		// Act
+		string block = Bullet(text, start);
+
+		// Assert
+		block.Should().Contain(AfterASentence(sentence));
+	}
+
+	[Theory]
+	[InlineData(
+		WorkshopDoc,
+		QuestionParagraph,
+		"`job.cs ask` checks it (it has text, at least one option, a `say` for each option, which is the exact words "
+		+ "that choose it, and a `suggested` that names one of them), refuses a line break or a hidden character in any "
+		+ "of the texts (`Question.HiddenText`), since the Copy button would copy what the person can't see, and saves "
+		+ "the typed record as `factory/jobs/<n>/question.json`.")]
+	[InlineData(
+		EngineNotes,
+		AskBullet,
+		"It goes through `Pipeline.SaveQuestion`, which refuses an issue with no job (`Job.NotFound`), and "
+		+ "`JobQuestion.Read` holds the rules, each refusal one fixed line that never quotes the text: "
+		+ "`Question.Unparseable` (not JSON, not an object, a key given twice, a field of the wrong type, or half a "
+		+ "character such as `\\ud800`, which no text can hold), `Question.HiddenText` (a character that breaks the "
+		+ "line or hides, the set `HiddenText` holds for a move's note too, in the `question`, the `why` or any "
+		+ "option's `label` or `say`; never stripped, and a blank text that holds one is refused rather than counted as "
+		+ "missing), `Question.NoText` (no `question`), `Question.NoOptions` (no `options`, or none in it), "
+		+ "`Question.NoSay` (an option without `say`, named by its place from 1) and `Question.SuggestedOutOfRange` "
+		+ "(`suggested` missing or not an option's place from 0).")]
+	public void HiddenTextRefusal_BothDocuments_NamesItsCode(string file, string start, string sentence)
+	{
+		// Arrange
+		string text = Raw(file);
+
+		// Act
+		string block = Bullet(text, start);
+
+		// Assert
+		block.Should().Contain(AfterASentence(sentence));
+	}
+
+	[Theory]
+	[InlineData(
+		WorkshopDoc,
+		"A damaged `question.json`",
+		true,
+		"A damaged `question.json`, a folder in its place or a file that can't be opened, never stops a job. A read of "
+		+ "it is `JobFile.Unreadable`, so the board shows the job without a question. `job.cs ask` refuses to write over "
+		+ "it with `JobFile.Unwritable` and leaves it as it was, though it replaces a file that opens but isn't a valid "
+		+ "question. A move, a resume, a merge or a sync that can't delete it finishes all the same and warns in one "
+		+ "line that names the file, which the person then removes by hand.")]
+	[InlineData(
+		EngineNotes,
+		AskBullet,
+		false,
+		"A `question.json` that is a folder or can't be opened ends no command: a read gives `JobFile.Unreadable`, so "
+		+ "the board shows the job without a question and leaves the file out of the job's files; `job.cs ask` is "
+		+ "refused with `JobFile.Unwritable` (`<path> can't be written: <why>`) and leaves it as it was, while a file "
+		+ "that opens but isn't a valid question is replaced; and a move, resume, merge or sync that can't delete it "
+		+ "still finishes and exits 0, with one line in `Pipeline.CommentWarning` (`Job <issue> is at <stage>, but its "
+		+ "question.json wasn't deleted: JobFile.Unwritable: <path> can't be deleted: <why>`), so the person removes it "
+		+ "by hand.")]
+	public void UnopenableQuestion_BothDocuments_SayWhatAReadAnAskAndADeleteDo(
+		string file, string start, bool wholeBlock, string expected)
+	{
+		// Arrange
+		string text = Raw(file);
+
+		// Act
+		string block = Bullet(text, start);
+
+		// Assert
+		if (wholeBlock)
+		{
+			block.Should().Be(expected);
+		}
+		else
+		{
+			block.Should().Contain(AfterASentence(expected));
+		}
+	}
+
 	private static string Raw(string file) => File.ReadAllText(Path.Combine(RepositoryRoot.Find(), file));
 
 	private static string OneSpaced(string text) => Regex.Replace(text, @"\s+", " ").Trim();
@@ -492,6 +597,9 @@ public sealed class ProcessDocsTests
 			.Select(OneSpaced)
 			.Where(block => block.Length > 0),
 	];
+
+	// The sentence with the end of the one before it, so words added at its start don't match.
+	private static string AfterASentence(string sentence) => $". {sentence}";
 
 	// The one top-level bullet that starts so, whole, and the block after it when the caller names one.
 	private static string Bullet(string text, string start, string? next = null)

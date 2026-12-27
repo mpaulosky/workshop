@@ -32,11 +32,11 @@ public sealed class GitHubOriginCheck(
 	private const string CommitQuery = ".commit.sha + \" \" + .commit.commit.tree.sha";
 	private const string TreeQuery = ".tree[] | .type + \" \" + .sha + \" \" + .path";
 
-	// The one file read from each of these folders at the root.
-	private static readonly Dictionary<string, string> SubtreeFiles = new(StringComparer.Ordinal)
+	// The files read from each of these folders at the root.
+	private static readonly Dictionary<string, string[]> SubtreeFiles = new(StringComparer.Ordinal)
 	{
-		[".config"] = "dotnet-tools.json",
-		["factory"] = "checks.sh",
+		[".config"] = ["dotnet-tools.json"],
+		["factory"] = ["checks.sh", "config.json"],
 	};
 
 	/// <inheritdoc />
@@ -108,8 +108,9 @@ public sealed class GitHubOriginCheck(
 				continue;
 			}
 
-			// dotnet tool restore reads the tool manifest in a folder's .config too, and the baseline runs checks.sh.
-			if (entry[0] != "tree" || SubtreeFiles.GetValueOrDefault(entry[2]) is not string wanted)
+			// dotnet tool restore reads the tool manifest in a folder's .config too, the baseline runs checks.sh, and the
+			// Gate takes personReviewsProtected only from a factory/config.json that is GitHub's.
+			if (entry[0] != "tree" || SubtreeFiles.GetValueOrDefault(entry[2]) is not string[] wanted)
 			{
 				continue;
 			}
@@ -120,9 +121,9 @@ public sealed class GitHubOriginCheck(
 				return Outcome<OriginMain>.Fail(subtree.ErrorCode!, subtree.Message!);
 			}
 
-			foreach (string[] file in inSubtree.Where(file => file[0] == "blob" && file[2] == wanted))
+			foreach (string[] file in inSubtree.Where(file => file[0] == "blob" && wanted.Contains(file[2])))
 			{
-				blobs[$"{entry[2]}/{wanted}"] = file[1];
+				blobs[$"{entry[2]}/{file[2]}"] = file[1];
 			}
 		}
 

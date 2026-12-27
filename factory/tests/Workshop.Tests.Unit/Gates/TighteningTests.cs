@@ -44,6 +44,11 @@ public sealed class TighteningTests
 	private const string Bash = "#!/usr/bin/env bash";
 	private const string Strict = "set -euo pipefail";
 
+	private const string ChangesTheText = "changes the text below the frontmatter";
+
+	// The text below an agent's frontmatter, which each row about it changes in one way.
+	private static readonly string s_agent = AgentWithText("tools: Read", "Stop on a failing test.", "Never push.");
+
 	private static readonly string s_checks = Lines(Bash, Strict, "dotnet test", "", "echo done");
 
 	public static TheoryData<string, string, string, string[]> PermissionChanges => new()
@@ -195,8 +200,8 @@ public sealed class TighteningTests
 		{
 			AgentFile("tools: Read, Grep"),
 			AgentFile("tools: Read, Grep").Replace("Reads the code.", "Runs anything.", StringComparison.Ordinal),
-			"tightens",
-			[]
+			"cantJudge",
+			["changes the text below the frontmatter"]
 		},
 		{
 			AgentFile("tools: Read, Grep"),
@@ -568,6 +573,99 @@ public sealed class TighteningTests
 		},
 	};
 
+	public static TheoryData<string, string, string[]> AgentTextChanges => new()
+	{
+		// A line reworded, removed and added.
+		{ s_agent, AgentWithText("tools: Read", "Go on after a failing test.", "Never push."), [ChangesTheText] },
+		{ s_agent, AgentWithText("tools: Read", "Never push."), [ChangesTheText] },
+		{
+			s_agent,
+			AgentWithText("tools: Read", "Stop on a failing test.", "Never push.", "Unless asked."),
+			[ChangesTheText]
+		},
+
+		// Only a blank line, a letter's case, the order or the whitespace around a line.
+		{ s_agent, AgentWithText("tools: Read", "Stop on a failing test.", "", "Never push."), [ChangesTheText] },
+		{ s_agent, AgentWithText("tools: Read", "Stop on a failing test.", "never push."), [ChangesTheText] },
+		{ s_agent, AgentWithText("tools: Read", "Never push.", "Stop on a failing test."), [ChangesTheText] },
+		{ s_agent, AgentWithText("tools: Read", "Stop on a failing test.  ", "Never push."), [ChangesTheText] },
+		{ s_agent, AgentWithText("tools: Read", "Stop on a failing test.", "    Never push."), [ChangesTheText] },
+
+		// No text at all on one side: the file ends at the closing ---.
+		{ s_agent, "---\nname: helper\ndescription: Reads the code\ntools: Read\n---", [ChangesTheText] },
+		{
+			"---\nname: helper\ndescription: Reads the code\ntools: Read\n---",
+			"---\nname: helper\ndescription: Reads the code\ntools: Read\n---\nNever push.",
+			[ChangesTheText]
+		},
+
+		// The text holds a --- line of its own, with the change before it, then after it.
+		{
+			AgentWithText("tools: Read", "Stop on a failing test.", "---", "Never push."),
+			AgentWithText("tools: Read", "Go on after a failing test.", "---", "Never push."),
+			[ChangesTheText]
+		},
+		{
+			AgentWithText("tools: Read", "Stop on a failing test.", "---", "Never push."),
+			AgentWithText("tools: Read", "Stop on a failing test.", "---", "Push when done."),
+			[ChangesTheText]
+		},
+
+		// The frontmatter changes too: it tightens, can't be judged, or can't be read on one side.
+		{
+			AgentWithText("tools: Read, Grep", "Never push."),
+			AgentWithText("tools: Read", "Push when done."),
+			[ChangesTheText]
+		},
+		{
+			AgentWithText("tools: Read", "Never push."),
+			AgentWithText("tools: Read\npermissionMode: bypassPermissions", "Push when done."),
+			["changes frontmatter key permissionMode", ChangesTheText]
+		},
+		{
+			AgentWithText("tools: Read", "Never push."),
+			AgentWithText("tools: &all Read", "Push when done."),
+			["line 4: anchors, aliases, tags and merge keys aren't read"]
+		},
+		{
+			AgentWithText("tools: &all Read", "Never push."),
+			AgentWithText("tools: Read", "Push when done."),
+			["line 4: anchors, aliases, tags and merge keys aren't read"]
+		},
+	};
+
+	public static TheoryData<string, string, string[]> AgentLooseningsWithTextChanges => new()
+	{
+		{
+			AgentWithText("tools: Read, Grep", "Never push."),
+			AgentWithText("tools: Read, Grep, Bash", "Push when done."),
+			["adds tool Bash", ChangesTheText]
+		},
+		{
+			AgentWithText("tools: Read", "Never push."),
+			AgentWithText("model: opus", "Push when done."),
+			["removes the tools list", ChangesTheText]
+		},
+		{
+			AgentWithText("tools: Read", "Never push."),
+			AgentWithText("tools: Read\nmcpServers:\n  playwright:\n    command: npx", "Push when done."),
+			["adds mcpServers server playwright", ChangesTheText]
+		},
+	};
+
+	public static TheoryData<string?, string?> AgentsWithTheSameText => new()
+	{
+		{ s_agent, s_agent },
+		{ s_agent, s_agent.Replace("description: Reads the code", "description: Reads it", StringComparison.Ordinal) },
+		{ s_agent, s_agent.Replace("tools: Read", "model: opus\ntools: Read", StringComparison.Ordinal) },
+		{ s_agent, s_agent.Replace("\n", "\r\n", StringComparison.Ordinal) },
+		{ s_agent, "\uFEFF" + s_agent },
+
+		// A new agent and a deleted one have no other text to compare with.
+		{ null, AgentWithText("tools: []", "Never push.") },
+		{ s_agent, null },
+	};
+
 	public static TheoryData<string?, string?, string, string[]> ChecksForms => new()
 	{
 		{ s_checks, null, "loosens", ["removes the file"] },
@@ -845,6 +943,48 @@ public sealed class TighteningTests
 		judged.Should().BeEquivalentTo(new TighteningVerdict(Agent, verdict, reasons), Strictly);
 	}
 
+	[Theory]
+	[MemberData(nameof(AgentTextChanges))]
+	public void Judge_AgentTextBelowTheFrontmatterChanges_ReportsCantJudge(
+		string before, string after, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Agent, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Agent, "cantJudge", reasons), Strictly);
+	}
+
+	[Theory]
+	[MemberData(nameof(AgentLooseningsWithTextChanges))]
+	public void Judge_AgentFrontmatterLoosensAndTextBelowChanges_ReportsLoosens(
+		string before, string after, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Agent, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Agent, "loosens", reasons), Strictly);
+	}
+
+	[Theory]
+	[MemberData(nameof(AgentsWithTheSameText))]
+	public void Judge_AgentTextBelowTheFrontmatterIsUnchanged_ReportsOnlyTheFrontmatter(
+		string? before, string? after)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Agent, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Agent, "tightens", []), Strictly);
+	}
+
 	// A removed line that others repeat is the one named, and a script too long to table still names it.
 	[Theory]
 	[MemberData(nameof(ChecksForms))]
@@ -1009,5 +1149,11 @@ public sealed class TighteningTests
 	{
 		return Lines(
 			["---", "name: helper", "description: Reads the code", .. frontmatter, "---", string.Empty, "Reads the code."]);
+	}
+
+	// An agent whose frontmatter ends with these lines, and the text below it.
+	private static string AgentWithText(string frontmatter, params string[] text)
+	{
+		return Lines(["---", "name: helper", "description: Reads the code", frontmatter, "---", .. text]);
 	}
 }

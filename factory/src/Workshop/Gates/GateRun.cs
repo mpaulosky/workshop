@@ -27,6 +27,10 @@ namespace Workshop.Gates;
 ///   When the passing run whose checks this one reused finished, at the same head and GitHub <c>main</c>; every other
 ///   rule was judged afresh. <see langword="null" /> when the checks ran.
 /// </param>
+/// <param name="NoPersonReview">
+///   Whether no person reviews this job's protected or <c>humanPaths</c> changes, as
+///   <see cref="GateReport.NoPersonReview" /> says: the one word <c>gate.cs</c> prints for <c>/workshop</c> to go by.
+/// </param>
 public sealed record GateRun(
 	int Issue,
 	string Head,
@@ -36,7 +40,8 @@ public sealed record GateRun(
 	string? ErrorCode,
 	string? Message,
 	bool Held = false,
-	DateTimeOffset? ReusedFrom = null)
+	DateTimeOffset? ReusedFrom = null,
+	bool NoPersonReview = false)
 {
 	/// <summary>
 	///   Gets a value indicating whether the commits broke no rule.

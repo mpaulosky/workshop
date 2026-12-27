@@ -754,13 +754,19 @@ public static class Tightening
 				findings.Cant($"changes frontmatter key {Shown(key)}");
 			}
 		}
+
+		// Only a person can tell whether other instructions give the agent fewer reasons to stop a job.
+		if (before is not null && !TextBelow(before).SequenceEqual(TextBelow(after)))
+		{
+			findings.Cant("changes the text below the frontmatter");
+		}
 	}
 
-	// Only the frontmatter is read: the lines between a first line of --- and the next such line.
+	// The frontmatter is the lines between a first line of --- and the next such line.
 	private static YamlNode? ReadFrontmatter(string text, Findings findings)
 	{
 		string[] lines = SplitLines(text);
-		int end = Array.FindIndex(lines, 1, line => line.TrimEnd() == "---");
+		int end = FrontmatterEnd(lines);
 		if (lines[0].TrimEnd() != "---" || end < 0)
 		{
 			findings.Cant("no frontmatter");
@@ -768,6 +774,19 @@ public static class Tightening
 		}
 
 		return ReadYaml(lines[1..end], 1, findings);
+	}
+
+	// The lines after the frontmatter, of an agent whose frontmatter could be read.
+	private static string[] TextBelow(string text)
+	{
+		string[] lines = SplitLines(text);
+		return lines[(FrontmatterEnd(lines) + 1)..];
+	}
+
+	// The index of the line that closes the frontmatter: a later --- line belongs to the text below it.
+	private static int FrontmatterEnd(string[] lines)
+	{
+		return Array.FindIndex(lines, 1, line => line.TrimEnd() == "---");
 	}
 
 	private static YamlNode? Get(YamlNode map, string key)
