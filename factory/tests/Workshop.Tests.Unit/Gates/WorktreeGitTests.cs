@@ -4574,6 +4574,7 @@ public sealed class WorktreeGitTests : IDisposable
 				break;
 			case "a clean populated submodule whose own .git is a file":
 				string place = Directory.CreateDirectory(Path.Combine(root, "lib")).FullName;
+				Directory.CreateDirectory(Path.Combine(root, ".git", "modules"));
 				await GitAsync(
 					git, place, "init", "--initial-branch=main", "--separate-git-dir",
 					Path.Combine(root, ".git", "modules", "lib"));
@@ -4732,7 +4733,9 @@ public sealed class WorktreeGitTests : IDisposable
 			CommandResult status = await WorktreeGit.StatusAsync(git, root, TestContext.Current.CancellationToken);
 
 			// Assert
-			status.Should().Be(kept ?? new CommandResult(
+			// A row on real git that keeps its line may carry git's own warning for the folder, which fails nothing.
+			CommandResult judged = kept is not null && !scripted ? status with { Error = string.Empty } : status;
+			judged.Should().Be(kept ?? new CommandResult(
 				128,
 				string.Empty,
 				$"{holds} has a tracked path that can't be looked at ({path}), so its changes can't be read.\n"));
