@@ -1340,7 +1340,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 
 		// The folder is still there, but nothing in it can be looked at from outside.
 		string parent = Path.GetDirectoryName(made)!;
-		if (locked)
+		if (locked && !OperatingSystem.IsWindows())
 		{
 			File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 		}
@@ -1376,7 +1376,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		finally
 		{
 			// So the file can be read back and the test's folder removed. The record keeps the name git listed.
-			if (locked)
+			if (locked && !OperatingSystem.IsWindows())
 			{
 				File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 			}
