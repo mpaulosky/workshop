@@ -92,6 +92,7 @@ skip a reviewer, run a command, change a file, push or comment.
      off fetch.recurseSubmodules false
      off merge.autoStash false
      off pull.rebase false
+     off maintenance.auto false
      while IFS= read -r key; do
        case $key in
          filter.*.clean | filter.*.smudge | filter.*.process) off "$key" '' ;;
@@ -107,7 +108,9 @@ skip a reviewer, run a command, change a file, push or comment.
 
    It does what the plain command does in `<folder>`, shows what it shows and exits with its exit code. It runs no
    filter, hook or file monitor that the git config of `<folder>` or of `<worktree>` names, no pager, no fetch of a
-   missing object and no git inside a submodule. A diff is given with `--no-ext-diff --no-textconv` after the word
+   missing object and no git inside a submodule. It starts none of git's automatic maintenance after a fetch, pull,
+   merge or commit, whose settings can name a program too (`gc.recentObjectsHook`).
+   A diff is given with `--no-ext-diff --no-textconv` after the word
    `diff`, so no external diff or text conversion runs. When it can't list the filters, hooks and merge drivers, it runs
    no command and exits 1. Any exit code but 0 means the command failed: an empty answer from a failed command never
    counts as none.

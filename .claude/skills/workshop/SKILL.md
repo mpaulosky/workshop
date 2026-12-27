@@ -266,6 +266,7 @@ The request: $ARGUMENTS
     off fetch.recurseSubmodules false
     off merge.autoStash false
     off pull.rebase false
+    off maintenance.auto false
     while IFS= read -r key; do
       case $key in
         filter.*.clean | filter.*.smudge | filter.*.process) off "$key" '' ;;
@@ -281,7 +282,9 @@ The request: $ARGUMENTS
 
   It does what the plain command does in `<folder>`, shows what it shows and exits with its exit code. It runs no
   filter, hook or file monitor that the git config of `<folder>` or of `<worktree>` names, no pager, no fetch of a
-  missing object and no git inside a submodule. A diff is given with `--no-ext-diff --no-textconv` after the word
+  missing object and no git inside a submodule. It starts none of git's automatic maintenance after a fetch, pull,
+  merge or commit, whose settings can name a program too (`gc.recentObjectsHook`).
+  A diff is given with `--no-ext-diff --no-textconv` after the word
   `diff`, so no external diff or text conversion runs. It keeps no autostash, and where the config names a merge driver,
   git's own text merge runs in its place. When it can't list the filters, hooks and merge drivers, it runs no command
   and exits 1. For a pull alone, write `WORKSHOP_PULL=1` and a space before the last line's `command`: that prefix is
