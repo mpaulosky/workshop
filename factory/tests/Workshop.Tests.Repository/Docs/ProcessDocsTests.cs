@@ -6,6 +6,8 @@
 // Solution Name : Workshop
 // Project Name :  Workshop.Tests.Repository
 // =============================================
+using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 
 using Workshop.Tests.Repository.Agents;
@@ -51,6 +53,22 @@ public sealed class ProcessDocsTests
 	[
 		"Workshop", "Job", "Kind", "Risk", "Surface", "Pipeline", "Stage", "Round", "Escalated", "Checks", "Gate",
 		"Merge Gate", "Manual track", "Manual Gate",
+	];
+
+	// The by-hand lint commands that take their files from git: how each starts and how it ends.
+	private static readonly (string Start, string End)[] _listingCommands =
+	[
+		("git ls-files -z '*.html' | ", " | xargs -0 pnpm exec html-validate"),
+		("git ls-files -z '*.sh' | ", " | xargs -0 shellcheck"),
+		("git ls-files -z '*.sh' | ", " | xargs -0 shfmt -d"),
+	];
+
+	// Names a command can split, expand, quote or read as an option, without their extension. Scratch adds the one that
+	// isn't UTF-8.
+	private static readonly string[] _oddNames =
+	[
+		"plain", "two words", " leading space", "-option", "*", "quote\"mark", "café", "line\nbreak",
+		"sub folder/inner file",
 	];
 
 	private static readonly string[] _workflowFolders = [".github/workflows", "templates/.github/workflows"];
@@ -570,6 +588,51 @@ public sealed class ProcessDocsTests
 		}
 	}
 
+	[Fact]
+	public void ByHandLintCommands_ListedFiles_ArePassedNulSeparated()
+	{
+		// Arrange
+		string text = Raw(WorkshopDoc);
+
+		// Act
+		string[] substitutions =
+		[
+			.. Regex.Matches(text, @"\$\([^)]*\bls-files\b").Select(match => match.Value),
+			.. Regex.Matches(Fenced(text), @"`[^`]*\bls-files\b").Select(match => match.Value),
+		];
+		string[] commands = ListingCommands(text);
+
+		// Assert
+		substitutions.Should().BeEmpty();
+		commands.Should().Equal(
+			_listingCommands,
+			(command, expected) => command.StartsWith(expected.Start, StringComparison.Ordinal)
+				&& command.EndsWith(expected.End, StringComparison.Ordinal));
+	}
+
+	[Theory]
+	[InlineData("html-validate", "pnpm", new[] { "exec", "html-validate" }, ".html")]
+	[InlineData("shellcheck", "shellcheck", new string[0], ".sh")]
+	[InlineData("shfmt", "shfmt", new[] { "-d" }, ".sh")]
+	public async Task ByHandLintCommands_OddFileNames_ReachTheLinterWhole(
+		string linter, string program, string[] leading, string extension)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(leading);
+		string command = ListingCommands(Raw(WorkshopDoc))
+			.Should().ContainSingle(line => line.Contains(linter, StringComparison.Ordinal)).Subject;
+		await using Scratch scratch = new();
+		string[] expected = [.. (await scratch.TrackAsync(extension)).Select(name => $"./{name}")];
+
+		// Act
+		await scratch.BashAsync(command);
+		string[] arguments = await scratch.ArgumentsAsync(program);
+
+		// Assert
+		arguments.Take(leading.Length).Should().Equal(leading);
+		arguments.Skip(leading.Length).Should().BeEquivalentTo(expected);
+	}
+
 	private static string Raw(string file) => File.ReadAllText(Path.Combine(RepositoryRoot.Find(), file));
 
 	private static string OneSpaced(string text) => Regex.Replace(text, @"\s+", " ").Trim();
@@ -626,6 +689,32 @@ public sealed class ProcessDocsTests
 		return (string.Join('\n', lines[from..to]), lines[to]);
 	}
 
+	// The lines inside a text's code fences.
+	private static string Fenced(string text)
+	{
+		List<string> lines = [];
+		bool inside = false;
+		foreach (string line in text.Split('\n'))
+		{
+			if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
+			{
+				inside = !inside;
+			}
+			else if (inside)
+			{
+				lines.Add(line);
+			}
+		}
+
+		return string.Join('\n', lines);
+	}
+
+	// The commands in the Checks section's block that list files with git, in order.
+	private static string[] ListingCommands(string text) =>
+	[
+		.. Fenced(Section(text, "## Checks").Body).Split('\n').Where(line => Regex.IsMatch(line, @"\bls-files\b")),
+	];
+
 	// Each Markdown table's rows of cells, the header first and the line of dashes left out.
 	private static string[][][] Tables(string text)
 	{
@@ -648,5 +737,104 @@ public sealed class ProcessDocsTests
 		}
 
 		return [.. tables.Select(table => table.ToArray())];
+	}
+
+	// A folder of its own for one run, removed with it: a git repository in repo, and in bin, first on PATH, a stand-in
+	// for each linter that records its arguments. Names and arguments are Latin-1 text, one character to a byte, so
+	// comparing them compares their bytes, whatever their encoding.
+	private sealed class Scratch : IAsyncDisposable
+	{
+		private const string StandIn = "#!/usr/bin/env bash\nprintf '%s\\0' \"$@\" >>\"$0.arguments\"\n";
+
+		private readonly string _root = Directory.CreateTempSubdirectory("lint-command-test-").FullName;
+
+		// Tracks a file with each odd name and one of another kind, and leaves one of the same kind untracked. It answers
+		// the odd names, without the one that isn't UTF-8 where the file system refuses it.
+		public async Task<string[]> TrackAsync(string extension)
+		{
+			foreach (string program in new[] { "pnpm", "shellcheck", "shfmt" })
+			{
+				await WriteAsync($"bin/{program}", StandIn);
+			}
+
+			string[] names = [.. _oddNames.Select(name => name + extension)];
+			foreach (string name in names.Append("other.txt"))
+			{
+				await WriteAsync($"repo/{name}", "");
+			}
+
+			// .NET can't make this file: it has the byte 0xFF, which is no UTF-8, so a shell's printf does.
+			bool made = (await RunAsync($": >\"li$(printf '\\377')b{extension}\"")).ExitCode == 0;
+			await BashAsync("chmod +x ../bin/* && git init --quiet && git add --all");
+			await WriteAsync($"repo/untracked{extension}", "");
+			return
+			[
+				.. names.Select(name => Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(name))),
+				.. made ? [$"li\u00FFb{extension}"] : Array.Empty<string>(),
+			];
+		}
+
+		// Runs a command in the repository with the options the document's block sets.
+		public async Task BashAsync(string command)
+		{
+			(int exitCode, string errors) = await RunAsync($"set -euo pipefail\n{command}");
+			exitCode.Should().Be(0, errors);
+		}
+
+		// What the program was handed, over all its runs.
+		public async Task<string[]> ArgumentsAsync(string program)
+		{
+			byte[] record = await File.ReadAllBytesAsync(
+				Path.Combine(_root, $"bin/{program}.arguments"), TestContext.Current.CancellationToken);
+			return Encoding.Latin1.GetString(record).Split('\0')[..^1];
+		}
+
+		// .NET can't delete a file whose name isn't UTF-8 with its folder, so a shell removes it first.
+		public async ValueTask DisposeAsync()
+		{
+			await RunAsync("rm -f -- \"li$(printf '\\377')b\"*", CancellationToken.None);
+			Directory.Delete(_root, recursive: true);
+		}
+
+		private async Task WriteAsync(string path, string text)
+		{
+			string file = Path.Combine(_root, path);
+			Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+			await File.WriteAllTextAsync(file, text, TestContext.Current.CancellationToken);
+		}
+
+		private Task<(int ExitCode, string Errors)> RunAsync(string script) =>
+			RunAsync(script, TestContext.Current.CancellationToken);
+
+		private async Task<(int ExitCode, string Errors)> RunAsync(string script, CancellationToken cancellationToken)
+		{
+			ProcessStartInfo start = new("bash", ["-c", script])
+			{
+				RedirectStandardOutput = true,
+				RedirectStandardError = true,
+				WorkingDirectory = Directory.CreateDirectory(Path.Combine(_root, "repo")).FullName,
+			};
+
+			// The scratch repository is the only one the script may touch, and the person's own git settings and shell
+			// start file must not change what it does.
+			foreach (string name in start.Environment.Keys
+				.Where(key => key.StartsWith("GIT_", StringComparison.Ordinal)).ToList())
+			{
+				start.Environment.Remove(name);
+			}
+
+			start.Environment.Remove("BASH_ENV");
+			start.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
+			start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+			start.Environment["PATH"] =
+				Path.Combine(_root, "bin") + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+			using Process process =
+				Process.Start(start) ?? throw new InvalidOperationException("bash didn't start.");
+			Task<string> output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+			Task<string> errors = process.StandardError.ReadToEndAsync(cancellationToken);
+			await process.WaitForExitAsync(cancellationToken);
+			await output;
+			return (process.ExitCode, await errors);
+		}
 	}
 }
