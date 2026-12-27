@@ -2926,6 +2926,7 @@ public sealed class GateTests : IDisposable
 	[InlineData("a path both name", ProtectedOnGitHub, HumanOnGitHub, false, CiPath, SecurityFile, true)]
 	[InlineData("a person reviews, and both emptied", "", "", true, CiPath, SecurityFile, true)]
 	[InlineData("GitHub's blob has a byte order mark", "", "", false, CiPath, SecurityFile, true)]
+	[InlineData("GitHub's keys are in another letter case", "", "", false, CiPath, SecurityFile, true)]
 	[InlineData("no such file on GitHub", "", "", false, "", "", false)]
 	public async Task GateJobAsync_MainCheckoutsConfigIsNotGitHubs_NeverShortensTheProtectedOrHumanPaths(
 		string row, string handedProtected, string handedHuman, bool personReviews, string expectedProtected,
@@ -2952,6 +2953,14 @@ public sealed class GateTests : IDisposable
 			case "GitHub's blob has a byte order mark":
 				// The runner reads git's output as text, which drops the mark the id was made with.
 				MainCheckoutHas(shortened, onGitHub: "\uFEFF" + ConfigOnGitHub, answered: ConfigOnGitHub);
+				break;
+			case "GitHub's keys are in another letter case":
+				// The config's loader ignores the letter case of a key, so the Gate's own read of the lists does too.
+				MainCheckoutHas(
+					shortened,
+					onGitHub: ConfigOnGitHub
+						.Replace("\"protectedPaths\"", "\"ProtectedPaths\"", StringComparison.Ordinal)
+						.Replace("\"humanPaths\"", "\"HUMANPATHS\"", StringComparison.Ordinal));
 				break;
 			default:
 				MainCheckoutHas(shortened, onGitHub: ConfigOnGitHub);
