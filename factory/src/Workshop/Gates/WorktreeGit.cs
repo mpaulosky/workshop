@@ -734,13 +734,13 @@ internal static class WorktreeGit
 	}
 
 	/// <summary>
-	///   A file's or folder's path as a refusal or a Gate failure's message shows it: on one line and whole, however
-	///   long it is. A person reads the message in a terminal and in the issue's comment, where a line break or a
-	///   terminal escape in a name would pass for the Workshop's own words. Only a message gets this form: git, the
-	///   disk, the rules and <c>gate.json</c>'s own fields keep the real path.
+	///   Text from outside the Workshop as a message shows it: a file's or folder's path, a model's name or a line of
+	///   GitHub's tree, on one line and whole, however long it is. A person reads the message in a terminal and in the
+	///   issue's comment, where a line break or a terminal escape in the text would pass for the Workshop's own words.
+	///   Only a message gets this form: git, the disk, the rules and <c>gate.json</c>'s own fields keep the real text.
 	/// </summary>
-	/// <param name="path">The path, with U+FFFD in the place of each byte that isn't UTF-8.</param>
-	/// <returns>The path with a space for each character <see cref="HiddenText.BreaksOrHides" /> names.</returns>
+	/// <param name="path">The path, name or line, with U+FFFD in the place of each byte that isn't UTF-8.</param>
+	/// <returns>The text with a space for each character <see cref="HiddenText.BreaksOrHides" /> names.</returns>
 	internal static string Shown(string path)
 	{
 		return string.Concat(path.EnumerateRunes()

@@ -340,11 +340,25 @@
   A file whose name isn't UTF-8, which .NET reads with U+FFFD in it, fails the read with `Gate.GitFailed` before any git
   command (`<file> isn't UTF-8, so its changes can't be read.`): git can't be asked for that name, and would leave the
   file out of the id without a word.
-  A file's or folder's path in a refusal or a Gate failure's message, this read's and the worktree status's too, goes
-  through `WorktreeGit.Shown`: each character `HiddenText.BreaksOrHides` names, such as a line break or a terminal
-  escape, is one space, U+FFFD stays, and the path is never cut. A new message that names one calls it too, on the name
-  alone and never on git's own error. `gate.json`'s own path fields and the status's output keep the real names.
-  Then it makes a new bare repository in a folder only its user can open, made in the person's cache folder
+  A file's or folder's path in a refusal or a Gate failure's message, a model's name and a line of GitHub's tree can
+  hold a line break or a terminal escape, and these messages show it through `WorktreeGit.Shown`:
+  - this read's refusals of a file whose name isn't UTF-8, of a grafts file, and of the bare repository or an entry in
+    it;
+  - `WorktreeGit`'s own refusals, the worktree status's among them, for each path they name;
+  - `GitBranchChanges`'s two refusals of a grafts file, one that gives commits other parents and one that isn't a plain
+    file;
+  - `GitHubOriginCheck`'s refusals of a launch profile (each name) and of an entry of GitHub's tree it can't read;
+  - the Gate's `Gate.NoWorktree`, `Gate.NotJobBranch` (the worktree, not the branch), `Gate.DirtyWorktree`,
+    `Gate.BuildFileAbove`, `Gate.ProtectedPath`, `Gate.KindViolation`, `Gate.ReceivedSnapshot`, `Gate.SnapshotChanged`,
+    `Gate.LongLine`, `Gate.NotMeasured` and `Gate.LowCoverage`, and the log that a failed `checks.sh` on main names;
+  - the retro's line that says the total is incomplete (each model's name);
+  - `clean.cs`'s `KEPT local <branch>: checked out at <path>, outside .worktrees/` and `REMOVED worktree <path>`.
+
+  Any other message may print such text as it is. `Shown` gives one space for each character `HiddenText.BreaksOrHides`
+  names, such as a line break or a terminal escape, U+FFFD stays, and nothing is cut. A new message that names such text
+  calls it, on the name or line alone and never on git's own error. `gate.json`'s own path fields and the status's
+  output keep the real names.
+  Then the read makes a new bare repository in a folder only its user can open, made in the person's cache folder
   (`GateFolder.Cache()`, as the push's is, below, and removed the same way), fills it by fetching those two ids from the
   worktree with `transfer.fsckObjects=true`
   and `fetch.fsckObjects=true` (git asks the second first, so a person's own `false` there can't turn the check off), so

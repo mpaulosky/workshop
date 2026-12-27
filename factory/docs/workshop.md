@@ -402,12 +402,12 @@ pnpm install --frozen-lockfile
 
 # Lint: Markdown, HTML, YAML, workflows, shell scripts
 pnpm exec markdownlint-cli2 "**/*.md"
-pnpm exec html-validate $(git ls-files '*.html')
+git ls-files -z '*.html' | sed -z 's|^|./|' | xargs -0 pnpm exec html-validate
 yamllint -c .yamllint.yml .
 actionlint
 zizmor --offline --min-severity medium .github/
-shellcheck $(git ls-files '*.sh')
-shfmt -d $(git ls-files '*.sh')
+git ls-files -z '*.sh' | sed -z 's|^|./|' | xargs -0 shellcheck
+git ls-files -z '*.sh' | sed -z 's|^|./|' | xargs -0 shfmt -d
 
 # C#: restore, build with analyzers as errors, formatting and style
 dotnet restore Auth0Management.slnx --locked-mode

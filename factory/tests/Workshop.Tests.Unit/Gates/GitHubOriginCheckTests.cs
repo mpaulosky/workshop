@@ -232,6 +232,59 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 		_gh.Calls.Should().BeEmpty();
 	}
 
+	// Sandboxed commands can write factory/bin, so a file's name there can hold a line break or a terminal escape.
+	[Theory]
+	[InlineData(new[] { "a\nb.run.json" }, "factory/bin/a b.run.json")]
+	[InlineData(new[] { "a\u001b[31mb.run.json" }, "factory/bin/a [31mb.run.json")]
+	[InlineData(new[] { "a\u2028\u202eb.run.json" }, "factory/bin/a  b.run.json")]
+	[InlineData(
+		new[] { "a\nb.run.json", "c\u001b[31md.run.json" }, "factory/bin/a b.run.json, factory/bin/c [31md.run.json")]
+	public async Task ReadAsync_LaunchProfileNameWithHiddenCharacters_ShowsThemAsSpaces(string[] files, string shown)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(files);
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows holds no name with a line break or an escape.");
+		string bin = Path.Combine(Root, "factory", "bin");
+		Directory.CreateDirectory(bin);
+		foreach (string file in files)
+		{
+			await File.WriteAllTextAsync(Path.Combine(bin, file), "{}", TestContext.Current.CancellationToken);
+		}
+
+		// Act
+		Outcome<OriginMain> outcome = await ReadAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.OriginUnverified");
+		outcome.Message.Should().Be(
+			$"{shown} can set the gate's environment, WORKSHOP_TRUSTED_REPOSITORIES and WORKSHOP_TRUSTED_BUILD_FILES "
+			+ "included, and sandboxed commands can write it, so no job is judged. Delete it, run the gate with dotnet run "
+			+ "--no-launch-profile, and gate again.");
+		_gh.Calls.Should().BeEmpty();
+	}
+
+	// The answer is split at \n, so a path with a line break ends its entry there and its rest reads as one of its own.
+	[Theory]
+	[InlineData("blob not-an-id a\rb.md\n", "blob not-an-id a b.md")]
+	[InlineData("blob not-an-id a\u001b[31mb.md\n", "blob not-an-id a [31mb.md")]
+	[InlineData("blob not-an-id a\u2028\u202eb.md\n", "blob not-an-id a  b.md")]
+	[InlineData("blob\u001b[31mPASS\n", "blob [31mPASS")]
+	[InlineData("blob 3333333333333333333333333333333333333333 a\n\u001b[31mPASS\n", " [31mPASS")]
+	public async Task ReadAsync_UnreadableTreeEntryWithHiddenCharacters_ShowsThemAsSpaces(string answer, string shown)
+	{
+		// Arrange
+		_gh.Answer($"api repos/{Repo}/git/trees/{Tree} --jq {TreeQuery}", answer);
+
+		// Act
+		Outcome<OriginMain> outcome = await ReadAsync();
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.OriginUnverified");
+		outcome.Message.Should().Be(
+			"GitHub's tree 1111111111111111111111111111111111111111 of owner/app has an entry the gate can't read: "
+			+ shown);
+	}
+
 	[Fact]
 	public async Task ReadAsync_OtherJsonInBin_AsksGitHub()
 	{

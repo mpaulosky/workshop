@@ -44,8 +44,9 @@ public sealed class GitHubOriginCheck(
 	{
 		if (FindLaunchProfiles(repositoryRoot) is [_, ..] profiles)
 		{
+			string shown = string.Join(", ", profiles.Select(WorktreeGit.Shown));
 			return Unverified(
-				$"{string.Join(", ", profiles)} can set the gate's environment, {TrustedRepositories.Variable} and "
+				$"{shown} can set the gate's environment, {TrustedRepositories.Variable} and "
 				+ $"{TrustedBuildFiles.Variable} included, and sandboxed commands can write it, so no job is judged. Delete "
 				+ "it, run the gate with dotnet run --no-launch-profile, and gate again.");
 		}
@@ -147,7 +148,8 @@ public sealed class GitHubOriginCheck(
 			if (entry.Length != 3 || !IsObjectId(entry[1]))
 			{
 				return Outcome<List<string[]>>.Fail(
-					"Gate.OriginUnverified", $"GitHub's tree {tree} of {repository} has an entry the gate can't read: {line}");
+					"Gate.OriginUnverified",
+					$"GitHub's tree {tree} of {repository} has an entry the gate can't read: {WorktreeGit.Shown(line)}");
 			}
 
 			entries.Add(entry);
