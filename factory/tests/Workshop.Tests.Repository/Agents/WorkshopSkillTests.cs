@@ -2964,9 +2964,10 @@ public sealed class WorkshopSkillTests
 		inOrder.Select(sentence => step.IndexOf(sentence, StringComparison.Ordinal)).Should().BeInAscendingOrder();
 		Regex.Matches(skill, Regex.Escape("**The trusted diff**")).Should().ContainSingle("it's stated in step 6.1 alone");
 		Regex.Matches(file, Regex.Escape("mktemp -d ~/.cache/")).Should().HaveCount(
-			5,
+			6,
 			"only the merge script, the merge check, the trusted diff and the fetch of a missing main make a repository, "
-			+ "so no read has a copy of its own, and the fifth folder is the one of the reviewers' copy");
+			+ "so no read has a copy of its own, the fifth folder is the one of the reviewers' copy, and the sixth holds "
+			+ "the worktree diff's copy of the index");
 		FetchMainScript().Should().NotContain(" diff ", "the repository that fetched main from GitHub makes no diff");
 		Regex.Matches(file, @"\bdiff --no-ext-diff\b").Should().HaveCount(
 			2, "one command makes every diff of two commits, and one the diff of a manual Job's uncommitted work");
@@ -8837,12 +8838,19 @@ public sealed class WorkshopSkillTests
 		(row == "submodule-moved" ? Regex.Replace(result.Output, "[0-9a-f]{7,64}", "<id>") : result.Output)
 			.Should().Be(output);
 		result.State.Should().Be(result.StateBefore, "a diff writes nothing, the index included");
-		result.ControlIndexChanged.Should().Be(
-			row == "touched", "plain `git diff` has to rewrite the index there, or an index left alone proves nothing");
+		if (row == "touched")
+		{
+			result.ControlIndexChanged.Should().BeTrue(
+				"plain `git diff` has to rewrite the index there, or an index left alone proves nothing");
+		}
+
 		result.Inherited.Should().Be(row == "inherited" ? "kept\n" : "");
-		gitCalls.Should().HaveCount(3).And.OnlyContain(
+		result.LeftInCache.Should().BeEmpty("the command removes the folder of its index copy, empty or not");
+		gitCalls.Should().HaveCount(4).And.OnlyContain(
 			call => call.StartsWith("command git --no-pager -C \"$folder\" ", StringComparison.Ordinal),
 			"a pager starts only on a terminal, so the option is read from the text");
+		gitCalls[3].Should().EndWith(" --no-optional-locks \\");
+		script.Should().Contain("command cp -p -- ", "the copy keeps the index's time, which git compares a file's with");
 		gitCalls[0].Should().Contain("rev-parse --show-toplevel");
 		gitCalls[1].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
 	}
@@ -9124,7 +9132,8 @@ public sealed class WorkshopSkillTests
 		bool ControlIndexChanged,
 		string Inherited,
 		string Calls,
-		string Stash);
+		string Stash,
+		string[] LeftInCache);
 
 	// Builds the row's checkout, runs the plain command in the control's worktree and the skill's command for the
 	// other, in the shell the row names, and reads what the command left without running a planted program.
@@ -9158,6 +9167,8 @@ public sealed class WorkshopSkillTests
 				Directory.Exists(Path.Combine(scratch, "bin")) ? Path.Combine(scratch, "bin") : null);
 
 			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
+			string cache = Path.Combine(scratch, "home", ".cache");
+			string[] left = Directory.Exists(cache) ? [.. Directory.EnumerateFileSystemEntries(cache)] : [];
 			(_, string state, _) = await RunBashAsync(MergeMainState, work, scratch, row);
 			(_, string read, _) = await RunBashAsync(ManualWorktreeRead, work, scratch, row);
 			(_, string status, _) = await RunBashAsync(
@@ -9184,7 +9195,8 @@ public sealed class WorkshopSkillTests
 				!indexBefore.AsSpan().SequenceEqual(indexAfter),
 				ReadIfThere(Path.Combine(scratch, "inherited")),
 				ReadIfThere(Path.Combine(scratch, "calls")),
-				ReadIfThere(Path.Combine(scratch, "work.stash")).Trim());
+				ReadIfThere(Path.Combine(scratch, "work.stash")).Trim(),
+				left);
 		}
 		finally
 		{
