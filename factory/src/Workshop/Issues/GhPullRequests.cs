@@ -27,7 +27,8 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 
 	// Every list is read page by page to its end, and again when it has more than one page, until two reads hold the
 	// same items (GhCalls.ListAsync): the first page's call carries no page number, and a later one adds its own. The
-	// size asked for is the one that marks a last page.
+	// size asked for is the one that marks a last page. A list past GhCalls.MaxPages fails, but for the closed pull
+	// requests into main, which end there.
 	private static readonly string PageSize = string.Create(
 		CultureInfo.InvariantCulture, $"per_page={GhCalls.PageSize}");
 
@@ -73,8 +74,9 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	/// <inheritdoc />
 	public async Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken)
 	{
-		// GitHub has no "merged" state to ask for, so the closed ones are listed, every page of them, and the
-		// unmerged dropped. A page is full by the closed ones it holds, however few of them merged.
+		// GitHub has no "merged" state to ask for, so the closed ones are listed and the unmerged dropped. A page is
+		// full by the closed ones it holds, however few of them merged. The closed ones only grow in number, so past
+		// the page limit the list ends there instead of failing: the pages read are the most recently updated.
 		Outcome<List<GitHubPullRequest>> listed = await GhCalls.ListAsync(
 			gh,
 			Paged(
@@ -86,7 +88,8 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 			page => page,
 			pull => pull.Number,
 			"closed pull requests into main",
-			cancellationToken).ConfigureAwait(false);
+			cancellationToken,
+			endsAtLimit: true).ConfigureAwait(false);
 		return listed.Value is List<GitHubPullRequest> pulls
 			? Outcome<IReadOnlyList<MergedPull>>.Ok(
 				[
