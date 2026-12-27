@@ -8437,6 +8437,463 @@ public sealed class WorkshopSkillTests
 
 		""";
 
+	private const string OpenConflict =
+		"head=mine parents=1 first=first second= merging=second autostash=none stash=0\n"
+		+ "committed=a.txt  mode=100644 encoding= same=no\n"
+		+ "unmerged=a.txt  status=UU a.txt;A  c.txt;\n"
+		+ "a=a|<<<<<<< HEAD|mine|=======|theirs|>>>>>>> <id>|c| b=one c=new d=one\n";
+
+	private const string Merged =
+		"head=Merge commit '<id>' into fix/7-x parents=2 first=mine second=second merging= autostash=none stash=0\n"
+		+ "committed= mode=100644 encoding= same=yes\n"
+		+ "unmerged= status=\n"
+		+ "a=a|theirs|c| b=mine c=new d=one\n";
+
+	private const string NothingMerged =
+		"head=mine parents=1 first=first second= merging= autostash=none stash=0\n"
+		+ "committed=a.txt  mode=100644 encoding= same=yes\n"
+		+ "unmerged= status=\n"
+		+ "a=a|mine|c| b=one c= d=one\n";
+
+	private const string OneFileCommitted =
+		"head=fix(x): One parents=1 first=mine second= merging= autostash=none stash=0\n"
+		+ "committed=a.txt  mode=100644 encoding= same=yes\n"
+		+ "unmerged= status=\n"
+		+ "a=a|mine|more| b=one c= d=one\n";
+
+	// A merge with a conflict, one without, one that brings nothing in and one that can't start; the autostash; the
+	// three commits; each planted program under the merge and under the staging and the commit; a listing that fails;
+	// the person's shell; and settings the shell already hands git.
+	public static TheoryData<string, bool, int, string, string> ManualJobGitRows() => new()
+	{
+		{ "merge-conflict", false, 1, OpenConflict, "" },
+		{ "merge-clean", false, 0, Merged, "" },
+		{ "merge-nothing", false, 0, NothingMerged, "" },
+		// An edited file that main changed too: the merge can't start, which is no conflict, and the edit stays.
+		{
+			"merge-cant-start", false, 2,
+			"head=mine parents=1 first=first second= merging= autostash=none stash=0\n"
+				+ "committed=b.txt  mode=100644 encoding= same=no\n"
+				+ "unmerged= status= M a.txt;\n"
+				+ "a=edited| b=mine c= d=one\n",
+			""
+		},
+		// `merge.autoStash` and an edited file main didn't change: no stash is kept and the edit stays on disk.
+		{
+			"merge-autostash", false, 1,
+			"head=mine parents=1 first=first second= merging=second autostash=none stash=0\n"
+				+ "committed=a.txt  mode=100644 encoding= same=no\n"
+				+ "unmerged=a.txt  status=UU a.txt;A  c.txt; M d.txt;\n"
+				+ "a=a|<<<<<<< HEAD|mine|=======|theirs|>>>>>>> <id>|c| b=one c=new d=edited\n",
+			""
+		},
+		{ "commit-one", false, 0, OneFileCommitted, "" },
+		// A second edited file that isn't staged stays out of the commit.
+		{
+			"commit-two", false, 0,
+			"head=fix(x): One parents=1 first=mine second= merging= autostash=none stash=0\n"
+				+ "committed=a.txt  mode=100644 encoding= same=yes\n"
+				+ "unmerged= status= M b.txt;\n"
+				+ "a=a|mine|more| b=more c= d=one\n",
+			""
+		},
+		// The commit of a resolved merge has the earlier head and main as its parents, in that order.
+		{
+			"commit-merge", false, 0,
+			"head=Merge remote-tracking branch 'origin/main' into fix/7-x parents=2 first=mine second=second merging= "
+				+ "autostash=none stash=0\n"
+				+ "committed= mode=100644 encoding= same=yes\n"
+				+ "unmerged= status=\n"
+				+ "a=a|mine|theirs|c| b=one c=new d=one\n",
+			""
+		},
+		// A merge driver the attributes name, and one `merge.default` names: plain git lets it keep one side.
+		{ "merge-driver", true, 1, OpenConflict, "" },
+		{ "merge-default", true, 1, OpenConflict, "" },
+		{ "merge-smudge-filter", true, 1, OpenConflict, "" },
+		{ "merge-process-filter", true, 1, OpenConflict, "" },
+		{ "merge-clean-filter", true, 0, Merged, "" },
+		{ "merge-filter-equals", true, 1, OpenConflict, "" },
+		{ "merge-required", true, 1, OpenConflict, "" },
+		{ "merge-config-worktree", true, 1, OpenConflict, "" },
+		{ "merge-fsmonitor", true, 1, OpenConflict, "" },
+		{ "merge-hook-folder", true, 0, Merged, "" },
+		{ "merge-hook-path", true, 0, Merged, "" },
+		{ "merge-hook-config", true, 0, Merged, "" },
+		{ "merge-hook-config-space", true, 0, Merged, "" },
+		{ "merge-hook-config-edges", true, 0, Merged, "" },
+		{ "commit-planted-clean-filter", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-process-filter", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-filter-equals", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-required", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-config-worktree", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-fsmonitor", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-hook-folder", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-hook-path", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-hook-config", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-hook-config-space", true, 0, OneFileCommitted, "" },
+		{ "commit-planted-hook-config-edges", true, 0, OneFileCommitted, "" },
+		{ "merge-failed-listing", false, 1, NothingMerged, "" },
+		{
+			"commit-failed-listing", false, 1,
+			"head=mine parents=1 first=first second= merging= autostash=none stash=0\n"
+				+ "committed=a.txt  mode=100644 encoding= same=no\n"
+				+ "unmerged= status= M a.txt;\n"
+				+ "a=a|mine|more| b=one c= d=one\n",
+			""
+		},
+		{ "merge-conflict-cdpath", false, 1, OpenConflict, "" },
+		{ "commit-one-cdpath", false, 0, OneFileCommitted, "" },
+		{ "merge-conflict", false, 1, OpenConflict, "defined" },
+		{ "merge-conflict", false, 1, OpenConflict, "exported" },
+		{ "merge-conflict", false, 1, OpenConflict, "aliases" },
+		{ "commit-one", false, 0, OneFileCommitted, "defined" },
+		{ "commit-one", false, 0, OneFileCommitted, "exported" },
+		{ "commit-one", false, 0, OneFileCommitted, "aliases" },
+		// The shell already asks for the base between the markers.
+		{
+			"merge-inherited", true, 1,
+			"head=mine parents=1 first=first second= merging=second autostash=none stash=0\n"
+				+ "committed=a.txt  mode=100644 encoding= same=no\n"
+				+ "unmerged=a.txt  status=UU a.txt;A  c.txt;\n"
+				+ "a=a|<<<<<<< HEAD|mine|||||||| <id>|b|=======|theirs|>>>>>>> <id>|c| b=one c=new d=one\n",
+			""
+		},
+		// The shell already says a file's mode doesn't count, for the staging, and names the commit's encoding.
+		{
+			"commit-inherited", true, 0,
+			"head=fix(x): One parents=1 first=mine second= merging= autostash=none stash=0\n"
+				+ "committed=a.txt  mode=100644 encoding=ISO-8859-1 same=yes\n"
+				+ "unmerged= status= M a.txt;\n"
+				+ "a=a|mine|more| b=one c= d=one\n",
+			""
+		},
+	};
+
+	// The settings the inherited rows' shell already hands git through its environment.
+	private const string InheritedManualJobSettings =
+		"export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=merge.conflictStyle GIT_CONFIG_VALUE_0=diff3 "
+		+ "GIT_CONFIG_KEY_1=core.fileMode GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=i18n.commitEncoding "
+		+ "GIT_CONFIG_VALUE_2=ISO-8859-1\n";
+
+	// The orchestrator merges `main` and commits in a manual Job's worktree outside the sandbox, where the Job's
+	// commands can write the git config and the attributes. Each planted row shows that plain git runs the program,
+	// and that the skill's commands leave the same merge or commit and run none.
+	[Theory]
+	[MemberData(nameof(ManualJobGitRows))]
+	public async Task ManualJobGitCommands_WorktreeWithPlantedPrograms_MergeAndCommitRunningNone(
+		string row, bool planted, int exitCode, string end, string shell)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(shell);
+		string block = BashBlock("command git --no-pager -C \"$folder\" \"${args[@]}\"").TrimEnd();
+		string Safe(string command) => block.Replace("<folder>", ".worktrees/7", StringComparison.Ordinal)
+			.Replace("<worktree>", "", StringComparison.Ordinal)
+			.Replace("<command>", command, StringComparison.Ordinal);
+		(string plain, string script) = row switch
+		{
+			_ when row.StartsWith("merge", StringComparison.Ordinal) =>
+				("git merge --no-edit $MAIN", Safe("merge --no-edit $MAIN")),
+			_ when row.StartsWith("commit-merge", StringComparison.Ordinal) =>
+				("git add -- a.txt && git commit --no-edit", Safe("add -- a.txt") + " && " + Safe("commit --no-edit")),
+			_ => ("git add -- a.txt && git commit -m 'fix(x): One'",
+				Safe("add -- a.txt") + " && " + Safe("commit -m 'fix(x): One'")),
+		};
+		string before = "export MAIN=$(command git -C \"$SCRATCH/work\" rev-parse origin/main)\n"
+			+ (row.EndsWith("-inherited", StringComparison.Ordinal) ? InheritedManualJobSettings : "")
+			+ (row.EndsWith("-cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH/control\"\n" : "");
+		string[] shellControl = shell.Length == 0 ? [] : await PersonsShellControlAsync(shell);
+		string text = Regex.Replace(ReadSkill(), @"\s+", " ");
+		string writes = SkillText.Between(
+			text, "### Have the orchestrator write a manual job", "### Hand a manual job back");
+		string changes = SkillText.Between(text, "### What changes for a manual job", "## /workshop retro");
+		string scratch = Directory.CreateTempSubdirectory("manual-job-git-test-").FullName;
+		string standIns = Path.Combine(scratch, "bin");
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(ManualJobSetup, scratch, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+
+			// Act
+			await RunBashAsync(
+				$"{before}builtin cd \"$SCRATCH/control/.worktrees/7\" && {plain}", scratch, scratch, row, standIns);
+			(_, string control, _) = await RunBashAsync(ManualJobRead, scratch, scratch, row + " control");
+			(int exit, string output, string error) = await RunBashAsync(
+				before + "builtin cd \"$SCRATCH/work\"\n" + (shell.Length == 0 ? script : InPersonsShell(shell, script)),
+				scratch,
+				scratch,
+				row,
+				standIns);
+			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
+			(_, string read, _) = await RunBashAsync(ManualJobRead, scratch, scratch, row + " work");
+
+			// Assert
+			shellControl.Should().Equal(
+				shell.Length == 0 ? [] : EveryStandInPrinted,
+				"every stand-in has to run and print in such a shell, or a quiet run here proves nothing");
+			if (planted && row.Contains("hook-config", StringComparison.Ordinal)
+				&& !File.Exists(Path.Combine(scratch, "control.ran")))
+			{
+				Assert.Skip("This git doesn't know hooks a config names (hook.<name>.command), so the row proves nothing.");
+			}
+
+			File.Exists(Path.Combine(scratch, "control.ran")).Should().Be(
+				planted, "the plain command has to run the planted program, or a quiet run here proves nothing");
+			if (row == "merge-autostash")
+			{
+				control.Should().Contain(" autostash=kept ", "plain `git merge` keeps an autostash during the conflict");
+			}
+
+			workRan.Should().BeFalse("the commands run no planted program");
+			exit.Should().Be(exitCode, error);
+			output.Should().NotContain(" printed", "the commands call none of the person's functions or aliases");
+			Regex.Replace(read, "[0-9a-f]{7,64}", "<id>").Should().Be(end);
+			writes.Should().Contain(
+				"Make each commit through the safe git command (Ground rules), run for `.worktrees/<n>`: `add -- <files>` "
+				+ "with the files of that commit, then `commit -m '<message>'`, and never a plain `git commit`, which runs "
+				+ "the programs the worktree's git config names. When either fails, stop and tell the person that the "
+				+ "commit couldn't be made, with no further commit and no move.");
+			changes.Should().Contain(
+				"each as one commit in the repository's commit format, in `.worktrees/<n>`, made through the safe git "
+				+ "command as step 2 of [Have the orchestrator write a manual "
+				+ "job](#have-the-orchestrator-write-a-manual-job) says:");
+			changes.Should().Contain(
+				"a conflict with `main`: merge it with `merge --no-edit <main>`, through the safe git command (Ground "
+				+ "rules) for `.worktrees/<n>`, with `<main>` the full commit id step 7.4.1 kept, and never a plain `git "
+				+ "merge`, keeping both sides of each conflict whole, only where each side only adds lines");
+			changes.Should().Contain(
+				"That merge leaves a conflict only when it exits 1 and the worktree diff (Ground rules) in its "
+				+ "conflicted-files form then lists a file. Any other exit code but 0, or no file listed, is a merge that "
+				+ "failed, never a conflict: stop and tell the person that `main` couldn't be merged, and the job parks.");
+			changes.Should().Contain(
+				"commit the merge (`add -- <files>` with the conflicted files, then `commit --no-edit`, each through the "
+				+ "safe git command for `.worktrees/<n>`), `job.cs move <n> gate`,");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// `dotnet format`, its stand-in's arguments, its folder and what `git status` printed for it there.
+	private const string FormatRan = "format App.slnx\nwork/.worktrees/7\n?? new.txt\n";
+
+	// `dotnet format` starts git in the worktree, whose config a Job's commands can write: the format command hands
+	// it the overrides through its environment, so that git runs none of the programs the config names.
+	[Theory]
+	[InlineData("format", false, 0, FormatRan, "")]
+	[InlineData("format-clean-filter", true, 0, FormatRan, "")]
+	[InlineData("format-filter-equals", true, 0, FormatRan, "")]
+	[InlineData("format-config-worktree", true, 0, FormatRan, "")]
+	[InlineData("format-fsmonitor", true, 0, FormatRan, "")]
+	[InlineData("format-hook-folder", true, 0, FormatRan, "")]
+	[InlineData("format-hook-config", true, 0, FormatRan, "")]
+	[InlineData("format-dotnet-fails", false, 3, FormatRan, "")]
+	[InlineData("format-failed-listing", false, 1, "", "")]
+	[InlineData("format-cdpath", false, 0, FormatRan, "")]
+	[InlineData("format", false, 0, FormatRan, "defined")]
+	[InlineData("format", false, 0, FormatRan, "exported")]
+	[InlineData("format", false, 0, FormatRan, "aliases")]
+	// The shell already hides untracked files from a status, and the file's mode differs.
+	[InlineData("format-inherited", true, 0, "format App.slnx\nwork/.worktrees/7\n M a.txt\n", "")]
+	public async Task FormatCommand_WorktreeWithPlantedPrograms_HandsDotnetTheOverrides(
+		string row, bool planted, int exitCode, string recorded, string shell)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(shell);
+		string script = BashBlock("command dotnet format").Replace("<n>", "7", StringComparison.Ordinal)
+			.Replace("<solution>", "App.slnx", StringComparison.Ordinal);
+		string before = row.EndsWith("-inherited", StringComparison.Ordinal)
+			? "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=status.showUntrackedFiles GIT_CONFIG_VALUE_0=no\n"
+			: row.EndsWith("-cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH/control\"\n" : "";
+		string[] shellControl = shell.Length == 0 ? [] : await PersonsShellControlAsync(shell);
+		string changes = SkillText.Between(
+			Regex.Replace(ReadSkill(), @"\s+", " "), "### What changes for a manual job", "## /workshop retro");
+		string scratch = Directory.CreateTempSubdirectory("format-command-test-").FullName;
+		string standIns = Path.Combine(scratch, "bin");
+		string recordedBy = Path.Combine(scratch, "work.dotnet");
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(ManualJobSetup, scratch, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+
+			// Act
+			await RunBashAsync(
+				$"{before}builtin cd \"$SCRATCH/control/.worktrees/7\" && dotnet format App.slnx",
+				scratch,
+				scratch,
+				row,
+				standIns);
+			(int exit, string output, string error) = await RunBashAsync(
+				before + "builtin cd \"$SCRATCH/work\"\n" + (shell.Length == 0 ? script : InPersonsShell(shell, script)),
+				scratch,
+				scratch,
+				row,
+				standIns);
+			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
+
+			// Assert
+			shellControl.Should().Equal(
+				shell.Length == 0 ? [] : EveryStandInPrinted,
+				"every stand-in has to run and print in such a shell, or a quiet run here proves nothing");
+			if (planted && row.Contains("hook-config", StringComparison.Ordinal)
+				&& !File.Exists(Path.Combine(scratch, "control.ran")))
+			{
+				Assert.Skip("This git doesn't know hooks a config names (hook.<name>.command), so the row proves nothing.");
+			}
+
+			File.Exists(Path.Combine(scratch, "control.ran")).Should().Be(
+				planted, "git under a plain `dotnet format` has to run the planted program, or the row proves nothing");
+			workRan.Should().BeFalse("the git that `dotnet format` starts runs no planted program");
+			exit.Should().Be(exitCode, error);
+			output.Should().NotContain(" printed", "the command calls none of the person's functions or aliases");
+			(File.Exists(recordedBy) ? await File.ReadAllTextAsync(recordedBy, TestContext.Current.CancellationToken) : "")
+				.Should().Be(recorded);
+			changes.Should().Contain(
+				"- `dotnet format` failures: run the format command, below, on the solution the checks name;");
+			changes.Should().Contain(
+				"It exits with `dotnet format`'s exit code. When it can't list the filters and hooks, it runs no `dotnet "
+				+ "format` and exits 1. A format command that fails is never committed as a fix: leave what it changed "
+				+ "uncommitted, and the job parks.");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// What the worktree `.worktrees/7` of the checkout the row's first word after the space names holds afterwards,
+	// read with every planted program off.
+	private const string ManualJobRead = """
+		set -- "${ROW##* }"
+		cd "$SCRATCH/$1/.worktrees/7"
+		export GIT_NO_LAZY_FETCH=1 GIT_CONFIG_COUNT=9 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \
+			GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=filter.x.clean GIT_CONFIG_VALUE_2= \
+			GIT_CONFIG_KEY_3=filter.x.smudge GIT_CONFIG_VALUE_3= GIT_CONFIG_KEY_4=filter.x.process GIT_CONFIG_VALUE_4= \
+			GIT_CONFIG_KEY_5=filter.x.required GIT_CONFIG_VALUE_5=false GIT_CONFIG_KEY_6='filter.a=b.smudge' \
+			GIT_CONFIG_VALUE_6= GIT_CONFIG_KEY_7='filter.a=b.clean' GIT_CONFIG_VALUE_7= \
+			GIT_CONFIG_KEY_8=hook.planted.enabled GIT_CONFIG_VALUE_8=false
+		dir=$(git rev-parse --absolute-git-dir)
+		echo "head=$(git log -1 --format=%s) parents=$(git log -1 --format=%P | wc -w)" \
+			"first=$(git log -1 --format=%s HEAD^1 2> /dev/null) second=$(git log -1 --format=%s HEAD^2 2> /dev/null)" \
+			"merging=$([[ -f $dir/MERGE_HEAD ]] && git log -1 --format=%s MERGE_HEAD)" \
+			"autostash=$([[ -e $dir/MERGE_AUTOSTASH ]] && echo kept || echo none) stash=$(git stash list | wc -l)"
+		echo "committed=$(git diff-tree --no-commit-id --name-only -r HEAD | tr '\n' ' ')" \
+			"mode=$(git ls-tree HEAD a.txt | cut -d' ' -f1) encoding=$(git cat-file commit HEAD | sed -n 's/^encoding //p')" \
+			"same=$([[ $(git cat-file -p HEAD:a.txt) == "$(cat a.txt)" ]] && echo yes || echo no)"
+		echo "unmerged=$(git diff --name-only --diff-filter=U | tr '\n' ' ') status=$(git status --porcelain | tr '\n' ';')"
+		echo "a=$(tr '\n' '|' < a.txt) b=$(cat b.txt) c=$(cat c.txt 2> /dev/null) d=$(cat d.txt)"
+		""";
+
+	private const string ManualJobSetup = """
+		ROW=${ROW%% *}
+		# Builds, twice, a checkout with a manual Job's linked worktree in the row's state: $SCRATCH/control and
+		# $SCRATCH/work, each with `.worktrees/7` on the branch `fix/7-x`.
+		set -e
+		planted() { # <name> <body>: a program that notes that it ran and then does what the row needs
+			printf '#!/bin/bash\necho ran >> "%s"\n%s\n' "$SCRATCH/$1.ran" "$2" > "$SCRATCH/$1.sh"
+			chmod +x "$SCRATCH/$1.sh"
+		}
+		attributes=
+		case $ROW in
+			*filter-equals*) attributes='*.txt filter=a=b' ;;
+			*filter* | *required* | *inherited* | *config-worktree*) attributes='*.txt filter=x' ;;
+			*merge-driver*) attributes='*.txt merge=planted' ;;
+		esac
+		git init -q -b main "$SCRATCH/origin"
+		cd "$SCRATCH/origin"
+		printf 'a\nb\nc\n' > a.txt; printf 'one\n' > b.txt; printf 'one\n' > d.txt
+		[[ -z $attributes ]] || echo "$attributes" > .gitattributes
+		git add -A; git commit -q -m first
+		HOOKS='pre-commit commit-msg post-commit pre-merge-commit post-merge reference-transaction post-index-change'
+		EVENT=reference-transaction
+		[[ $ROW != format* ]] || EVENT=post-index-change
+		case $ROW in
+			*clean-filter* | *smudge-filter* | *filter-equals* | *config-worktree* | *inherited*) BODY='cat' ;;
+			*required*) BODY='exit 1' ;;
+		esac
+		build() {
+			local name=$1 at="$SCRATCH/$1" program="$SCRATCH/$1.sh"
+			planted "$name" "${BODY:-exit 0}"
+			git clone -q "$SCRATCH/origin" "$at"
+			git -C "$at" worktree add -q "$at/.worktrees/7" -b fix/7-x origin/main
+			cd "$at/.worktrees/7"
+			case $ROW in
+				merge-clean* | merge-cant-start* | merge-hook*) printf 'mine\n' > b.txt ;;
+				*) printf 'a\nmine\nc\n' > a.txt ;;
+			esac
+			git commit -q -am mine
+			case $ROW in
+				*clean-filter*) git config filter.x.clean "$program" ;;
+				*smudge-filter*) git config filter.x.smudge "$program" ;;
+				*process-filter*) git config filter.x.process "$program" ;;
+				*filter-equals*) git config 'filter.a=b.clean' "$program"; git config 'filter.a=b.smudge' "$program" ;;
+				*required*) git config filter.x.clean "$program"; git config filter.x.smudge "$program"
+					git config filter.x.required true ;;
+				*config-worktree*) git config extensions.worktreeConfig true
+					git config --worktree filter.x.clean "$program"; git config --worktree filter.x.smudge "$program" ;;
+				*fsmonitor*) git config core.fsmonitor "$program" ;;
+				*hook-folder*) for hook in $HOOKS; do cp "$program" "$at/.git/hooks/$hook"; done ;;
+				*hook-path*) mkdir "$at-hooks"; for hook in $HOOKS; do cp "$program" "$at-hooks/$hook"; done
+					git config core.hooksPath "$at-hooks" ;;
+				*hook-config-space*) git config 'hook.a b.command' "$program"; git config 'hook.a b.event' "$EVENT" ;;
+				*hook-config-edges*) git config 'hook. a .command' "$program"
+					git config 'hook. a .event' "$EVENT" ;;
+				*hook-config*) git config hook.planted.command "$program"; git config hook.planted.event "$EVENT" ;;
+				*merge-driver*) git config merge.planted.driver "$program %A %O %B" ;;
+				*merge-default*) git config merge.planted.driver "$program %A %O %B"; git config merge.default planted ;;
+				*inherited*) git config filter.x.clean "$program"; git config filter.x.smudge "$program" ;;
+			esac
+			case $ROW in
+				*autostash*) git config merge.autoStash true; printf 'edited\n' > d.txt ;;
+				merge-cant-start*) printf 'edited\n' > a.txt ;;
+				commit-merge*) ;;
+				commit-two*) printf 'a\nmine\nmore\n' > a.txt; printf 'more\n' > b.txt ;;
+				commit*) printf 'a\nmine\nmore\n' > a.txt ;;
+				format*) printf 'new\n' > new.txt; touch -d '2001-01-01' a.txt ;;
+			esac
+			[[ $ROW != *inherited* ]] || chmod +x a.txt
+			cd "$SCRATCH"
+		}
+		build control
+		build work
+		# What main gets after the worktrees were made: a changed line of a.txt and a new file.
+		cd "$SCRATCH/origin"
+		case $ROW in
+			merge-nothing* | format* | commit-one* | commit-two* | commit-planted* | commit-inherited* | commit-failed* | commit-shell*) ;;
+			*) printf 'a\ntheirs\nc\n' > a.txt; printf 'new\n' > c.txt; git add -A; git commit -q -m second ;;
+		esac
+		for name in control work; do
+			git -C "$SCRATCH/$name" -c core.hooksPath=/dev/null -c core.fsmonitor=false fetch -q origin main
+			if [[ $ROW == commit-merge* ]]; then # an open conflict merge, resolved by keeping both sides
+				cd "$SCRATCH/$name/.worktrees/7"
+				git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c merge.default=text -c filter.x.clean= \
+					-c filter.x.smudge= -c filter.x.required=false merge -q origin/main > /dev/null 2>&1 || true
+				[[ -f $(git rev-parse --absolute-git-dir)/MERGE_HEAD ]]
+				printf 'a\nmine\ntheirs\nc\n' > a.txt
+			fi
+		done
+		rm -f "$SCRATCH"/*.ran
+		mkdir -p "$SCRATCH/bin"
+		# A stand-in for dotnet: it notes its arguments and its folder, runs real git there and exits as the row says.
+		cat > "$SCRATCH/bin/dotnet" <<'STANDIN'
+		#!/bin/bash
+		name=$(basename "$(dirname "$(dirname "$PWD")")")
+		printf '%s\n' "$*" "${PWD#"$SCRATCH"/}" > "$SCRATCH/$name.dotnet"
+		git status --porcelain >> "$SCRATCH/$name.dotnet"
+		[[ $ROW != *dotnet-fails* ]] || exit 3
+		STANDIN
+		chmod +x "$SCRATCH/bin/dotnet"
+		if [[ $ROW == *failed-listing* ]]; then
+			printf '#!/bin/bash\n[[ " $* " != *" config "* ]] || exit 7\nexec %s "$@"\n' "$(command -v git)" > "$SCRATCH/bin/git"
+			chmod +x "$SCRATCH/bin/git"
+		fi
+		""";
+
 	// Functions as a person's shell could define them for every command the skill's scripts call by name: each does its
 	// command's work, keeps its exit code and prints a line on stdout.
 	private const string EveryPersonsFunction = """

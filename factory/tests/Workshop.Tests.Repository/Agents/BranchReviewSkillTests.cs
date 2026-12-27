@@ -404,7 +404,7 @@ public sealed class BranchReviewSkillTests
 	[Theory]
 	[InlineData("workshop", "- **A dirty or diverged main checkout**", "Then the options:",
 		"the files the status command (Ground rules) lists, leaving out the empty untracked ones")]
-	[InlineData("workshop", "### 0. Start", "2. `git fetch origin main`",
+	[InlineData("workshop", "### 0. Start", "2. Through the safe git command",
 		"the status command (Ground rules), run for `.`, may list only untracked files that are empty or links to "
 		+ "`/dev/null`, a sandbox's placeholders; otherwise stop and ask the person about the checkout")]
 	[InlineData("workshop", "### Have the orchestrator write a manual job", "### Hand a manual job back",
@@ -450,7 +450,7 @@ public sealed class BranchReviewSkillTests
 		+ "empty output never counts as clean.")]
 	[InlineData("workshop", "- **A dirty or diverged main checkout**", "Then the options:",
 		"or that the files couldn't be listed when that command fails")]
-	[InlineData("workshop", "### 0. Start", "2. `git fetch origin main`",
+	[InlineData("workshop", "### 0. Start", "2. Through the safe git command",
 		"When the command fails, stop too and ask the same way, and never go on: a status that fails never counts as "
 		+ "clean.")]
 	[InlineData("workshop", "### Have the orchestrator write a manual job", "### Hand a manual job back",
@@ -480,6 +480,737 @@ public sealed class BranchReviewSkillTests
 		place.Should().NotContain("must be empty").And.NotContain("status --porcelain` prints nothing");
 		place.Should().NotMatchRegex(
 			@"(?<!exits 0 and )(?<!must exit 0 and )prints? nothing", "empty output alone never means clean");
+	}
+
+	private const string Fetch = "fetch origin main";
+	private const string Pull = "pull --ff-only";
+	private const string Ahead = "log --oneline origin/main..HEAD";
+	private const string Behind = "log --oneline HEAD..origin/main";
+	private const string Commits = "log --format='%h %s%n%n%b' origin/main..HEAD";
+	private const string Diff = "diff origin/main...HEAD";
+	private const string Names = "diff --name-only origin/main...HEAD";
+
+	private const string Fetched = "head=first origin=second a=one c= status= stash=0\n";
+	private const string Pulled = "head=second origin=second a=two c=new status= stash=0\n";
+	private const string Unmoved = "head=first origin=first a=one c= status= stash=0\n";
+	private const string Local = "head=local origin=second a=one c= status= stash=0\n";
+
+	private const string PullPrinted =
+		"Updating <id>..<id>\nFast-forward\n a.txt | 2 +-\n c.txt | 1 +\n 2 files changed, 2 insertions(+), 1 deletion(-)\n"
+		+ " create mode 100644 c.txt\n";
+
+	private const string DiffPrinted =
+		"diff --git a/b.txt b/b.txt\nindex <id>..<id> 100644\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-one\n+mine\n";
+
+	// Each given command without a planted program, with its exact end; then each planted program under each command
+	// plain git runs it for; then the states where the command fails, the person's shell and the inherited setting.
+	public static TheoryData<string, string, bool, int, string, string, string> SafeGitRows() => new()
+	{
+		{ "fetch", Fetch, false, 0, "", Fetched, "" },
+		{ "pull", Pull, false, 0, PullPrinted, Pulled, "" },
+		{ "log", Ahead, false, 0, "<id> local\n", Local, "" },
+		{ "log", Behind, false, 0, "<id> second\n", Local, "" },
+		{ "log", Commits, false, 0, "<id> local\n\n\n", Local, "" },
+		{ "diff", Diff, false, 0, DiffPrinted, Local, "" },
+		{ "diff", Names, false, 0, "b.txt\n", Local, "" },
+		{ "log-empty", Ahead, false, 0, "", Unmoved, "" },
+		{ "diff-empty", Diff, false, 0, "", Unmoved, "" },
+		{ "fetch-hook-folder", Fetch, true, 0, "", Fetched, "" },
+		{ "fetch-hook-path", Fetch, true, 0, "", Fetched, "" },
+		{ "fetch-hook-config", Fetch, true, 0, "", Fetched, "" },
+		{ "fetch-hook-config-space", Fetch, true, 0, "", Fetched, "" },
+		{ "fetch-hook-config-edges", Fetch, true, 0, "", Fetched, "" },
+		{ "fetch-fsmonitor", Fetch, true, 0, "", Fetched, "" },
+		// A hook in a populated submodule's own hooks folder, and a commit that moves the submodule: nothing is
+		// fetched into the submodule.
+		{ "fetch-submodule-hook", Fetch, true, 0, "", Fetched + "sub=sub s=one new=no\n", "" },
+		{ "pull-clean-filter", Pull, true, 0, PullPrinted, Pulled, "" },
+		{ "pull-smudge-filter", Pull, true, 0, PullPrinted, Pulled, "" },
+		{ "pull-process-filter", Pull, true, 0, PullPrinted, Pulled, "" },
+		{ "pull-filter-equals", Pull, true, 0, PullPrinted, Pulled, "" },
+		// A required filter that fails: plain git refuses the pull, and the command still pulls.
+		{ "pull-required", Pull, true, 0, PullPrinted, Pulled, "" },
+		{ "pull-fsmonitor", Pull, true, 0, PullPrinted, Pulled, "" },
+		{ "pull-hook-folder", Pull, true, 0, PullPrinted, Pulled, "" },
+		{ "pull-hook-path", Pull, true, 0, PullPrinted, Pulled, "" },
+		{ "pull-hook-config", Pull, true, 0, PullPrinted, Pulled, "" },
+		{ "pull-hook-config-space", Pull, true, 0, PullPrinted, Pulled, "" },
+		{ "pull-hook-config-edges", Pull, true, 0, PullPrinted, Pulled, "" },
+		// `submodule.recurse` and a filter in the submodule's own config: the submodule's head and files stay.
+		{
+			"pull-submodule-filter", Pull, true, 0,
+			"Updating <id>..<id>\nFast-forward\n a.txt | 2 +-\n c.txt | 1 +\n sub   | 2 +-\n"
+				+ " 3 files changed, 3 insertions(+), 2 deletions(-)\n create mode 100644 c.txt\n",
+			Pulled + "sub=sub s=one new=no\n", ""
+		},
+		// `merge.autoStash`, an edit of a file main changed too, and a merge driver: no stash, and the edit stays.
+		{
+			"pull-autostash", Pull, true, 1, "Updating <id>..<id>\n",
+			"head=first origin=second a=edited c= status= M a.txt; stash=0\n", ""
+		},
+		{ "diff-external", Diff, true, 0, DiffPrinted, Local, "" },
+		{ "diff-driver-command", Diff, true, 0, DiffPrinted, Local, "" },
+		{ "diff-textconv", Diff, true, 0, DiffPrinted, Local, "" },
+		// The old side of the changed file is missing and a promisor remote names a program: nothing is fetched.
+		{ "diff-promisor", Diff, true, 128, "", "head=local origin=first a=one c= status= stash=0\n", "" },
+		{ "pull-diverged", Pull, false, 128, "", Local, "" },
+		{ "fetch-unreachable", Fetch, false, 128, "", Unmoved, "" },
+		{ "log-failed-listing", Ahead, false, 1, "", Local, "" },
+		{ "pull-failed-listing", Pull, false, 1, "", Unmoved, "" },
+		{ "pull-cdpath", Pull, false, 0, PullPrinted, Pulled, "" },
+		{ "pull", Pull, false, 0, PullPrinted, Pulled, "defined" },
+		{ "pull", Pull, false, 0, PullPrinted, Pulled, "exported" },
+		{ "pull", Pull, false, 0, PullPrinted, Pulled, "aliases" },
+		{ "log", Ahead, false, 0, "<id> local\n", Local, "defined" },
+		{ "log", Ahead, false, 0, "<id> local\n", Local, "exported" },
+		{ "log", Ahead, false, 0, "<id> local\n", Local, "aliases" },
+		// The shell already hands git the address the remote is reached by, and the config names a filter and a hook.
+		{ "fetch-inherited", Fetch, true, 0, "", Fetched, "" },
+		{ "pull-inherited", Pull, true, 0, PullPrinted, Pulled, "" },
+		// What `.claude/hooks/main-checkout.py` says to the command's own text in a main checkout.
+		{ "hook-allows-the-pull", Pull, false, 0, "", "", "" },
+		{ "hook-refuses-without-the-variable", Pull, false, 2, "", "", "" },
+		{ "hook-refuses-a-merge", "merge origin/main", false, 2, "", "", "" },
+	};
+
+	// A session fetches, pulls and reads logs and diffs outside the sandbox in checkouts whose git config sandboxed
+	// commands can write, so both skills state one command that does a given git command's work and runs none of the
+	// programs that config names.
+	[Theory]
+	[MemberData(nameof(SafeGitRows))]
+	public async Task SafeGitCommand_CheckoutWithPlantedPrograms_DoesTheWorkAndRunsNone(
+		string row, string command, bool planted, int exitCode, string printed, string end, string shell)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(command);
+		ArgumentNullException.ThrowIfNull(printed);
+		ArgumentNullException.ThrowIfNull(end);
+		ArgumentNullException.ThrowIfNull(shell);
+		string block = SafeGitCommand(WorkshopSkillPath);
+		string[] gitCalls = [.. Regex.Matches(block, @"(?<![./])\bgit\b[^\n]*").Select(call => call.Value)];
+		bool pull = command == Pull && row != "hook-refuses-without-the-variable";
+		string script = SafeGitScript(
+			block, row.StartsWith("hook-", StringComparison.Ordinal) ? "." : "work", "", command);
+		if (pull)
+		{
+			// The skill writes the pull's prefix before the last line's `command`.
+			script = script.Replace(
+				"\n  " + SafeGitLastLine, "\n  WORKSHOP_PULL=1 " + SafeGitLastLine, StringComparison.Ordinal);
+		}
+
+		string inherited = row.EndsWith("-inherited", StringComparison.Ordinal) ? InheritedAddress : "";
+		string[] shellControl = shell.Length == 0 ? [] : await WorkshopSkillTests.PersonsShellControlAsync(shell);
+		string scratch = Directory.CreateTempSubdirectory("safe-git-test-").FullName;
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(SafeGitSetup, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+
+			// Act
+			if (row.StartsWith("hook-", StringComparison.Ordinal))
+			{
+				System.Text.Json.Nodes.JsonObject input = new() { ["command"] = script };
+				System.Text.Json.Nodes.JsonObject hookEvent = new()
+				{
+					["tool_name"] = "Bash",
+					["tool_input"] = input,
+					["cwd"] = Path.Combine(scratch, "work-main"),
+				};
+				await File.WriteAllTextAsync(
+					Path.Combine(scratch, "event.json"), hookEvent.ToJsonString(), TestContext.Current.CancellationToken);
+				string hook = Path.Combine(RepositoryRoot.Find(), ".claude", "hooks", "main-checkout.py");
+				(int hookExit, _, string hookError) = await RunBashAsync(
+					$"python3 '{hook}' < \"$SCRATCH/event.json\"", scratch, row);
+
+				// Assert
+				hookExit.Should().Be(exitCode, hookError);
+				script.Should().Contain((pull ? "\n  WORKSHOP_PULL=1 " : "\n  ") + SafeGitLastLine + "\n)");
+				script.Should().Contain("\n  args=(" + command + ")\n");
+				return;
+			}
+
+			await RunBashAsync($"{inherited}cd \"$SCRATCH/control\" && git {command}", scratch, row);
+			(int exit, string output, string error) = await RunBashAsync(
+				(row == "pull-cdpath" ? "export CDPATH=\"$SCRATCH/control\"\n" : "") + inherited
+					+ (shell.Length == 0 ? script : WorkshopSkillTests.InPersonsShell(shell, script)),
+				scratch,
+				row);
+			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
+			(_, string read, _) = await RunBashAsync(SafeGitRead, scratch, row);
+
+			// Assert
+			shellControl.Should().Equal(
+				shell.Length == 0 ? [] : WorkshopSkillTests.EveryStandInPrinted,
+				"every stand-in has to run and print in such a shell, or a quiet run here proves nothing");
+			gitCalls.Should().Equal(
+				[
+					"git --no-pager -C \"$place\" config --name-only --get-regexp '^(filter|hook|merge)\\.' "
+						+ "|| [[ $? -eq 1 ]] \\",
+					"git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;",
+					"git --no-pager -C \"$folder\" \"${args[@]}\"",
+				],
+				"a pager starts only on a terminal, so the option is read from the text of the two git calls it makes");
+			block.Should().NotContain("WORKSHOP_PULL", "only the pull is written with the variable");
+			if (planted && row.Contains("hook-config", StringComparison.Ordinal)
+				&& !File.Exists(Path.Combine(scratch, "control.ran")))
+			{
+				Assert.Skip("This git doesn't know hooks a config names (hook.<name>.command), so the row proves nothing.");
+			}
+
+			File.Exists(Path.Combine(scratch, "control.ran")).Should().Be(
+				planted, "the plain command has to run the planted program, or a quiet run here proves nothing");
+			workRan.Should().BeFalse("the command runs no planted program");
+			exit.Should().Be(exitCode, error);
+			Regex.Replace(output, "[0-9a-f]{7,64}", "<id>").Should().Be(printed);
+			read.Should().Be(end);
+			SafeGitCommand(SkillPath).Should().Be(block, "both skills state the same command");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// The address the person's shell already hands git through its environment in the inherited rows, without which
+	// the remote can't be reached.
+	private const string InheritedAddress =
+		"export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\"url.$SCRATCH/.insteadOf\" GIT_CONFIG_VALUE_0=far:\n";
+
+	// The last line of the safe git command, which runs the given command.
+	private const string SafeGitLastLine = "command git --no-pager -C \"$folder\" \"${args[@]}\"";
+
+	// The safe git command for one folder and one git command, with the worktree a removal also lists.
+	private static string SafeGitScript(string block, string folder, string worktree, string command) =>
+		block.Replace("<folder>", folder, StringComparison.Ordinal)
+			.Replace("<worktree>", worktree, StringComparison.Ordinal)
+			.Replace("<command>", command, StringComparison.Ordinal);
+
+	// The one fenced bash block of a skill that is the safe git command, without the indentation it's written with.
+	private static string SafeGitCommand(string path)
+	{
+		string block = Regex.Matches(
+				File.ReadAllText(path), @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline)
+			.Select(match => match.Groups[1].Value)
+			.Should().ContainSingle(text => text.Contains(SafeGitLastLine, StringComparison.Ordinal)).Subject;
+		int indent = block.Length - block.TrimStart(' ').Length;
+		return string.Join('\n', block.Split('\n').Select(line => line.Length >= indent ? line[indent..] : line));
+	}
+
+	// What the work checkout holds afterwards, read with every planted program off.
+	private const string SafeGitRead = """
+		cd "$SCRATCH/work"
+		export GIT_NO_LAZY_FETCH=1 GIT_CONFIG_COUNT=7 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \
+			GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=filter.x.clean GIT_CONFIG_VALUE_2= \
+			GIT_CONFIG_KEY_3=filter.x.smudge GIT_CONFIG_VALUE_3= GIT_CONFIG_KEY_4=filter.x.process GIT_CONFIG_VALUE_4= \
+			GIT_CONFIG_KEY_5=filter.x.required GIT_CONFIG_VALUE_5=false GIT_CONFIG_KEY_6='filter.a=b.smudge' \
+			GIT_CONFIG_VALUE_6=
+		echo "head=$(git log -1 --format=%s) origin=$(git log -1 --format=%s origin/main) a=$(cat a.txt)" \
+			"c=$(cat c.txt 2> /dev/null) status=$(git status --porcelain --ignore-submodules=all | tr '\n' ';')" \
+			"stash=$(git stash list | wc -l)"
+		[[ ! -d sub ]] || echo "sub=$(git -C sub log -1 --format=%s) s=$(cat sub/s.txt)" \
+			"new=$(git -C sub cat-file -e "$(git -C "$SCRATCH/sub-origin" rev-parse HEAD)" 2> /dev/null && echo yes || echo no)"
+		""";
+
+	private const string SafeGitSetup = """
+		# Builds $SCRATCH/remote.git and, twice, a clone of it in the row's state: $SCRATCH/control and $SCRATCH/work.
+		set -e
+		planted() { # <name> <body>: a program that notes that it ran and then does what the row needs
+			printf '#!/bin/bash\necho ran >> "%s"\n%s\n' "$SCRATCH/$1.ran" "$2" > "$SCRATCH/$1.sh"
+			chmod +x "$SCRATCH/$1.sh"
+		}
+		attributes=
+		case $ROW in
+			*filter-equals*) attributes='*.txt filter=a=b' ;;
+			*filter* | *required* | *inherited*) attributes='*.txt filter=x' ;;
+			*textconv* | *driver-command*) attributes='*.txt diff=planted' ;;
+			*autostash*) attributes='*.txt merge=planted' ;;
+		esac
+		git init -q --bare -b main "$SCRATCH/remote.git"
+		git init -q -b main "$SCRATCH/author"
+		cd "$SCRATCH/author"
+		printf 'one\n' > a.txt; printf 'one\n' > b.txt
+		[[ -z $attributes ]] || echo "$attributes" > .gitattributes
+		if [[ $ROW == *submodule* ]]; then
+			git init -q -b main "$SCRATCH/sub-origin"; printf 'one\n' > "$SCRATCH/sub-origin/s.txt"
+			echo '*.txt filter=x' > "$SCRATCH/sub-origin/.gitattributes"
+			git -C "$SCRATCH/sub-origin" add -A; git -C "$SCRATCH/sub-origin" commit -q -m sub
+			git -c protocol.file.allow=always submodule --quiet add "$SCRATCH/sub-origin" sub
+		fi
+		git add -A; git commit -q -m first
+		git remote add origin "$SCRATCH/remote.git"; git push -q origin main
+		build() {
+			local name=$1 at="$SCRATCH/$1" program="$SCRATCH/$1.sh"
+			planted "$name" "${BODY:-exit 0}"
+			git clone -q "$SCRATCH/remote.git" "$at" 2> /dev/null
+			cd "$at"
+			if [[ $ROW == *submodule* ]]; then
+				git -c protocol.file.allow=always submodule --quiet update --init
+			fi
+			case $ROW in
+				*diverged* | log* | diff*)
+					[[ $ROW == *empty* ]] || { printf 'mine\n' > b.txt; git commit -q -am local; } ;;
+				hook-*) git init -q -b main "$at-main" ;;
+			esac
+			case $ROW in
+				*clean-filter*) git config filter.x.clean "$program"; touch -d '2001-01-01' a.txt ;;
+				*smudge-filter*) git config filter.x.smudge "$program" ;;
+				*process-filter*) git config filter.x.process "$program" ;;
+				*filter-equals*) git config 'filter.a=b.smudge' "$program" ;;
+				*required*) git config filter.x.clean "$program"; git config filter.x.smudge "$program"
+					git config filter.x.required true ;;
+				*fsmonitor*) git config core.fsmonitor "$program" ;;
+				*hook-folder*) for hook in $HOOKS; do cp "$program" ".git/hooks/$hook"; done ;;
+				*hook-path*) mkdir "$SCRATCH/$name-hooks"
+					for hook in $HOOKS; do cp "$program" "$SCRATCH/$name-hooks/$hook"; done
+					git config core.hooksPath "$SCRATCH/$name-hooks" ;;
+				*hook-config-space*) git config 'hook.a b.command' "$program"; git config 'hook.a b.event' "${HOOKS%% *}" ;;
+				*hook-config-edges*) git config 'hook. a .command' "$program"; git config 'hook. a .event' "${HOOKS%% *}" ;;
+				*hook-config*) git config hook.planted.command "$program"; git config hook.planted.event "${HOOKS%% *}" ;;
+				*external*) git config diff.external "$program" ;;
+				*driver-command*) git config diff.planted.command "$program" ;;
+				*textconv*) git config diff.planted.textconv "$program" ;;
+				*submodule-filter*) git config submodule.recurse true; git -C sub config filter.x.smudge "$program" ;;
+				*submodule-hook*) cp "$program" .git/modules/sub/hooks/reference-transaction ;;
+				*autostash*) git config merge.autoStash true; git config merge.planted.driver "$program %A %O %B"
+					printf 'edited\n' > a.txt ;;
+				*promisor*)
+					git config remote.far.url "$SCRATCH/$name-far"; git config remote.far.promisor true
+					git config remote.far.partialclonefilter blob:none; git config extensions.partialClone far
+					git config remote.far.uploadpack "$program"
+					blob=$(git rev-parse origin/main:b.txt); rm -f ".git/objects/${blob:0:2}/${blob:2}" ;;
+				*unreachable*) git remote set-url origin "$SCRATCH/gone.git" ;;
+				*inherited*) git remote set-url origin "far:remote.git"; git config filter.x.smudge "$program"
+					git config hook.planted.command "$program"; git config hook.planted.event reference-transaction ;;
+			esac
+			cd "$SCRATCH"
+		}
+		HOOKS='reference-transaction post-merge'
+		case $ROW in
+			*clean-filter* | *smudge-filter* | *filter-equals* | *submodule-filter* | *inherited*) BODY='cat' ;;
+			*textconv*) BODY='cat "$1"' ;;
+			*required*) BODY='exit 1' ;;
+		esac
+		build control
+		build work
+		# What main gets after the clones: a changed and a new file, and for a submodule row the submodule moved on.
+		cd "$SCRATCH/author"
+		case $ROW in
+			*empty*) ;;
+			*)
+				printf 'two\n' > a.txt; printf 'new\n' > c.txt
+				if [[ $ROW == *submodule* ]]; then
+					printf 'two\n' > "$SCRATCH/sub-origin/s.txt"; git -C "$SCRATCH/sub-origin" commit -q -am sub-two
+					git -C sub -c protocol.file.allow=always pull -q origin main 2> /dev/null
+				fi
+				git add -A; git commit -q -m second; git push -q origin main ;;
+		esac
+		case $ROW in
+			log* | diff*) # the lists and the diffs read what a fetch brought
+				for name in control work; do
+					[[ $ROW == *promisor* ]] || git -C "$SCRATCH/$name" -c core.hooksPath=/dev/null fetch -q origin main
+				done ;;
+		esac
+		rm -f "$SCRATCH"/*.ran
+		if [[ $ROW == *failed-listing* ]]; then
+			mkdir -p "$SCRATCH/bin"
+			printf '#!/bin/bash\n[[ " $* " != *" config "* ]] || exit 7\nexec %s "$@"\n' "$(command -v git)" > "$SCRATCH/bin/git"
+			chmod +x "$SCRATCH/bin/git"
+		fi
+		""";
+
+	// Each place that fetches, pulls or reads a log or a diff gives its command to the safe git command and says what a
+	// failed one means there; each skill states the command once and names plain git only where it forbids it.
+	[Theory]
+	[InlineData("workshop", "- **A dirty or diverged main checkout**", "Then the options:",
+		"and the commits the safe git command (Ground rules), run for `.`, lists with `log --oneline "
+		+ "origin/main..HEAD` and with `log --oneline HEAD..origin/main`, or that a list couldn't be made when that "
+		+ "command fails.")]
+	[InlineData("workshop", "### 0. Start", "Then `dotnet run --no-launch-profile factory/bin/clean.cs`",
+		"2. Through the safe git command (Ground rules), run for `.`: `fetch origin main`, then `WORKSHOP_PULL=1 git "
+		+ "pull --ff-only`, given as `pull --ff-only`. When the fetch fails, stop and ask, as in step 0.1, and never go "
+		+ "on to the pull; when the pull fails, the checkout has diverged: stop and ask, as in step 0.1.")]
+	[InlineData("workshop", "1. Bring in `main`, which another job's merge may have moved:", "**The merge script**",
+		"through the safe git command (Ground rules), run for `.`, `fetch origin main` and then `WORKSHOP_PULL=1 git "
+		+ "pull --ff-only`, given as `pull --ff-only`. When either fails, stop and ask, as in step 0.1, with no merge "
+		+ "and no gate. Otherwise refresh the baseline as in step 0.")]
+	[InlineData("workshop", "Refused with `Gate.OriginMismatch`", "Refused with `Gate.OriginUnverified`",
+		"run `fetch origin main` once, through the safe git command (Ground rules) for `.`, and gate again. When that "
+		+ "fetch fails, never gate again: stop and tell the person that `origin/main` couldn't be fetched.")]
+	[InlineData("workshop", "", "",
+		"Then, through the safe git command (Ground rules), run for `.`, `fetch origin main` and then `WORKSHOP_PULL=1 "
+		+ "git pull --ff-only`, given as `pull --ff-only` (when either fails, stop and ask, as in step 0.1, with no "
+		+ "merge), and refresh the baseline as in step 0.")]
+	[InlineData("workshop", "", "",
+		"Then `WORKSHOP_PULL=1 git pull --ff-only`, `clean.cs` (which removes the job's worktree and branch), and "
+		+ "`gate.cs --baseline`, in that order. The pull is given as `pull --ff-only` to the safe git command (Ground "
+		+ "rules), run for `.`: when it fails, stop and ask, as in step 0.1, with no `clean.cs` and no baseline.")]
+	[InlineData("workshop", "### Start a manual job", "### Have the orchestrator write a manual job",
+		"1. Step 0.1, then, through the safe git command (Ground rules), run for `.`, `fetch origin main` and then "
+		+ "`WORKSHOP_PULL=1 git pull --ff-only`, given as `pull --ff-only`. When either fails, stop and ask, as in step "
+		+ "0.1, with no job started.")]
+	[InlineData("workshop", "### Start a manual job", "### Have the orchestrator write a manual job",
+		"Run both through the safe git command (Ground rules), for `.`: `fetch origin main`, then `worktree add "
+		+ ".worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that the job's worktree "
+		+ "couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.")]
+	[InlineData("branch-review", "## 1. Find the change", "The status command, here and in section 5",
+		"2. Run `fetch origin main`, then `diff origin/main...HEAD`, each through the safe git command, for `.`. When "
+		+ "either fails, stop the review and tell the person that the change couldn't be read, and never say there's "
+		+ "nothing to review. An empty diff from a command that exited 0: say there's nothing to review and stop.")]
+	[InlineData("branch-review", "## 3. Lay out the folder", "## 4. Pick the reviewers",
+		"- `build.md`: what `log --format='%h %s%n%n%b' origin/main..HEAD` shows through the safe git command, for `.`, "
+		+ "under a line saying they are the branch's commits. - `review.diff`: what `diff origin/main...HEAD` shows "
+		+ "through the safe git command, for `.`. When either command fails, stop the review and tell the person, and "
+		+ "write neither file.")]
+	[InlineData("branch-review", "## 4. Pick the reviewers", "## 5. Get the app ready",
+		"so add them yourself from `diff --name-only origin/main...HEAD`, run through the safe git command for `.`: a "
+		+ "file matching `protectedPaths` or `humanPaths` adds `security`")]
+	[InlineData("branch-review", "## 4. Pick the reviewers", "## 5. Get the app ready",
+		"When that command fails, stop the review and tell the person: a list that couldn't be made never picks the "
+		+ "reviewers as if nothing protected changed.")]
+	public void Body_EveryPlainGitCommandInBothSkills_RunsThroughTheSafeCommand(
+		string skill, string start, string end, string says)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(start);
+		string text = File.ReadAllText(skill == "workshop" ? WorkshopSkillPath : SkillPath);
+		string[] allowed = skill == "workshop"
+			?
+			[
+				"never a plain `git diff", "it ends, since `git diff", "never a plain `git merge --abort",
+				"`WORKSHOP_PULL=1 git pull --ff-only", "`WORKSHOP_PULL=1 git pull --ff-only",
+				"`WORKSHOP_PULL=1 git pull --ff-only", "and a plain `git merge", "`WORKSHOP_PULL=1 git pull --ff-only",
+				"`WORKSHOP_PULL=1 git pull --ff-only", "`WORKSHOP_PULL=1 git pull --ff-only", "never a plain `git commit",
+				"never a plain `git merge",
+			]
+			: [];
+
+		// Act
+		string collapsed = Regex.Replace(text, @"\s+", " ");
+		string place = start.Length == 0 ? collapsed : SkillText.Between(collapsed, start, end);
+		string[] blocks =
+		[
+			.. Regex.Matches(text, @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline)
+				.Select(match => match.Groups[1].Value),
+		];
+		string prose = Regex.Replace(
+			Regex.Replace(text, @"^ *```bash\n.*?^ *```$", "", RegexOptions.Singleline | RegexOptions.Multiline),
+			@"\s+",
+			" ");
+		string[] named =
+		[
+			.. Regex.Matches(prose, @"(\S+ \S+ \S+ `|`\S+ )\bgit(?: -C \S+)* (?:fetch|pull|log|diff|merge|commit)(?![\w-])[^`]*")
+				.Select(match => match.Value)
+				.Select(found => found.StartsWith("`WORKSHOP_PULL=1 ", StringComparison.Ordinal)
+					? found
+					: found[(found.IndexOf(' ', StringComparison.Ordinal) + 1)..]),
+		];
+
+		// Assert
+		place.Should().Contain(says);
+		blocks.Should().ContainSingle(
+			block => block.Contains(SafeGitLastLine, StringComparison.Ordinal), "the skill states the command once");
+		blocks.Should().NotContain(
+			block => Regex.IsMatch(block, @"^\s*git ", RegexOptions.Multiline), "no block is a plain git command");
+		named.Should().Equal(
+			allowed,
+			"plain git is named only where a rule forbids it, where the merge script says why, and on the pull's own line");
+		Regex.Matches(prose, @"`(?:fetch|pull|log|diff) [^`]*`").Select(match => match.Value).Distinct().Should().Equal(
+			skill == "workshop"
+				?
+				[
+					"`log --oneline origin/main..HEAD`", "`log --oneline HEAD..origin/main`", "`fetch origin main`",
+					"`pull --ff-only`",
+				]
+				:
+				[
+					"`fetch origin main`", "`diff origin/main...HEAD`", "`log --format='%h %s%n%n%b' origin/main..HEAD`",
+					"`diff --name-only origin/main...HEAD`",
+				],
+			"these are the commands the skill gives the safe git command");
+	}
+
+	private const string AddBranch = "worktree add .worktrees/7 -b fix/7-x origin/main";
+	private const string AddDetached = "worktree add --detach .worktrees/7 HEAD";
+	private const string Remove = "worktree remove .worktrees/7";
+	private const string RemoveForced = "worktree remove --force .worktrees/7";
+
+	private const string OnABranch =
+		"listed=2 files=.git a.txt \nhead=first branch=fix/7-x upstream=refs/heads/main a=one stored=one\n";
+
+	private const string Detached =
+		"listed=2 files=.git a.txt b.txt \nhead=local branch= upstream= a=one stored=one\n";
+
+	private const string Gone = "listed=1 files=\n";
+	private const string OnlyTheFolder = "listed=1 files=kept.txt \n";
+
+	// Both adds and both removals without a planted program; the states a command refuses; each planted program
+	// under each command plain git runs it for; a listing that fails in either place; the person's shell; and a
+	// setting the shell already hands git.
+	public static TheoryData<string, string, bool, int, string, string> WorktreeRows() => new()
+	{
+		{ "add", AddBranch, false, 0, OnABranch, "" },
+		{ "add", AddDetached, false, 0, Detached, "" },
+		{ "remove", Remove, false, 0, Gone, "" },
+		{ "remove", RemoveForced, false, 0, Gone, "" },
+		{
+			"remove-changed", Remove, false, 128,
+			"listed=2 files=.git a.txt b.txt \nhead=local branch= upstream= a=edited stored=one\n", ""
+		},
+		{ "remove-changed", RemoveForced, false, 0, Gone, "" },
+		{
+			"remove-untracked", Remove, false, 128,
+			"listed=2 files=.git a.txt b.txt new.txt \nhead=local branch= upstream= a=one stored=one\n", ""
+		},
+		{ "remove-untracked", RemoveForced, false, 0, Gone, "" },
+		{ "add-exists", AddBranch, false, 128, OnlyTheFolder, "" },
+		{ "add-exists", AddDetached, false, 128, OnlyTheFolder, "" },
+		{ "add-smudge-filter", AddBranch, true, 0, OnABranch, "" },
+		{ "add-smudge-filter", AddDetached, true, 0, Detached, "" },
+		{ "add-process-filter", AddBranch, true, 0, OnABranch, "" },
+		{ "add-process-filter", AddDetached, true, 0, Detached, "" },
+		{ "add-filter-equals", AddBranch, true, 0, OnABranch, "" },
+		{ "add-filter-equals", AddDetached, true, 0, Detached, "" },
+		// A required filter that fails: plain git refuses the add, and the command still adds.
+		{ "add-required", AddBranch, true, 0, OnABranch, "" },
+		{ "add-required", AddDetached, true, 0, Detached, "" },
+		{ "add-fsmonitor", AddBranch, true, 0, OnABranch, "" },
+		{ "add-fsmonitor", AddDetached, true, 0, Detached, "" },
+		{ "add-hook-folder", AddBranch, true, 0, OnABranch, "" },
+		{ "add-hook-folder", AddDetached, true, 0, Detached, "" },
+		{ "add-hook-path", AddBranch, true, 0, OnABranch, "" },
+		{ "add-hook-path", AddDetached, true, 0, Detached, "" },
+		{ "add-hook-config", AddBranch, true, 0, OnABranch, "" },
+		{ "add-hook-config", AddDetached, true, 0, Detached, "" },
+		{ "add-hook-config-space", AddBranch, true, 0, OnABranch, "" },
+		{ "add-hook-config-space", AddDetached, true, 0, Detached, "" },
+		{ "add-hook-config-edges", AddBranch, true, 0, OnABranch, "" },
+		{ "add-hook-config-edges", AddDetached, true, 0, Detached, "" },
+		{ "remove-clean-filter", Remove, true, 0, Gone, "" },
+		{ "remove-filter-equals", Remove, true, 0, Gone, "" },
+		// A required filter that fails: plain git refuses the removal, and the command still removes.
+		{ "remove-required", Remove, true, 0, Gone, "" },
+		{ "remove-fsmonitor", Remove, true, 0, Gone, "" },
+		// A filter only the worktree's own `config.worktree` names, which a listing in the checkout doesn't show.
+		{ "remove-config-worktree", Remove, true, 0, Gone, "" },
+		{ "add-failed-listing", AddBranch, false, 1, Gone, "" },
+		{ "add-failed-listing", AddDetached, false, 1, Gone, "" },
+		{ "remove-failed-listing-checkout", Remove, false, 1, Detached, "" },
+		{ "remove-failed-listing-worktree", Remove, false, 1, Detached, "" },
+		{ "remove-failed-listing-worktree", RemoveForced, false, 1, Detached, "" },
+		{ "add-cdpath", AddBranch, false, 0, OnABranch, "" },
+		{ "remove-cdpath", Remove, false, 0, Gone, "" },
+		{ "add", AddBranch, false, 0, OnABranch, "defined" },
+		{ "add", AddBranch, false, 0, OnABranch, "exported" },
+		{ "add", AddBranch, false, 0, OnABranch, "aliases" },
+		{ "remove", Remove, false, 0, Gone, "defined" },
+		{ "remove", Remove, false, 0, Gone, "exported" },
+		{ "remove", Remove, false, 0, Gone, "aliases" },
+		// The shell already says a new branch tracks nothing, and the config names a filter.
+		{
+			"add-inherited", AddBranch, true, 0,
+			"listed=2 files=.git a.txt \nhead=first branch=fix/7-x upstream= a=one stored=one\n", ""
+		},
+		// The shell already says a file's mode doesn't count, the worktree's file has another mode, and the config names
+		// a filter.
+		{ "remove-inherited", Remove, true, 0, Gone, "" },
+	};
+
+	// A session adds and removes worktrees outside the sandbox in a checkout whose git config sandboxed commands can
+	// write: the safe git command makes the same worktree, or removes it, and runs none of the programs that config
+	// names.
+	[Theory]
+	[MemberData(nameof(WorktreeRows))]
+	public async Task WorktreeCommands_CheckoutWithPlantedPrograms_AddAndRemoveRunningNone(
+		string row, string command, bool planted, int exitCode, string end, string shell)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(command);
+		ArgumentNullException.ThrowIfNull(shell);
+		bool removal = command.StartsWith("worktree remove", StringComparison.Ordinal);
+		string script = SafeGitScript(SafeGitCommand(WorkshopSkillPath), ".", removal ? ".worktrees/7" : "", command);
+		string before = row.EndsWith("-inherited", StringComparison.Ordinal)
+			? "export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_0="
+				+ (removal ? "core.fileMode\n" : "branch.autoSetupMerge\n")
+			: row.EndsWith("-cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH/control\"\n" : "";
+		string[] shellControl = shell.Length == 0 ? [] : await WorkshopSkillTests.PersonsShellControlAsync(shell);
+		string scratch = Directory.CreateTempSubdirectory("worktree-commands-test-").FullName;
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(WorktreeSetup, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+
+			// Act
+			await RunBashAsync($"{before}builtin cd \"$SCRATCH/control\" && git {command}", scratch, row);
+			(int exit, string output, string error) = await RunBashAsync(
+				before + "builtin cd \"$SCRATCH/work\"\n"
+					+ (shell.Length == 0 ? script : WorkshopSkillTests.InPersonsShell(shell, script)),
+				scratch,
+				row);
+			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
+			(_, string read, _) = await RunBashAsync(WorktreeRead, scratch, row);
+
+			// Assert
+			shellControl.Should().Equal(
+				shell.Length == 0 ? [] : WorkshopSkillTests.EveryStandInPrinted,
+				"every stand-in has to run and print in such a shell, or a quiet run here proves nothing");
+			if (planted && row.Contains("hook-config", StringComparison.Ordinal)
+				&& !File.Exists(Path.Combine(scratch, "control.ran")))
+			{
+				Assert.Skip("This git doesn't know hooks a config names (hook.<name>.command), so the row proves nothing.");
+			}
+
+			File.Exists(Path.Combine(scratch, "control.ran")).Should().Be(
+				planted, "the plain command has to run the planted program, or a quiet run here proves nothing");
+			workRan.Should().BeFalse("the command runs no planted program");
+			exit.Should().Be(exitCode, error);
+			output.Should().NotContain(" printed", "the command calls none of the person's functions or aliases");
+			read.Should().Be(end);
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// What the work checkout's `.worktrees/7` is afterwards, read with the file monitor and the hooks off.
+	private const string WorktreeRead = """
+		cd "$SCRATCH/$1"
+		export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath \
+			GIT_CONFIG_VALUE_1=/dev/null
+		at=.worktrees/7
+		echo "listed=$(git worktree list --porcelain | grep -c '^worktree ') files=$(ls -A "$at" 2> /dev/null | grep -vx .gitattributes | tr '\n' ' ')"
+		[[ ! -e $at/.git ]] || echo "head=$(git -C "$at" log -1 --format=%s) branch=$(git -C "$at" branch --show-current)" \
+			"upstream=$(git -C "$at" config branch.fix/7-x.merge) a=$(cat "$at/a.txt")" \
+			"stored=$(git -C "$at" cat-file -p HEAD:a.txt)"
+		""";
+
+	private const string WorktreeSetup = """
+		# Builds, twice, a checkout in the row's state: $SCRATCH/control and $SCRATCH/work. A removal row's checkout has
+		# the worktree `.worktrees/7` already.
+		set -e
+		planted() { # <name> <body>: a program that notes that it ran and then does what the row needs
+			printf '#!/bin/bash\necho ran >> "%s"\n%s\n' "$SCRATCH/$1.ran" "$2" > "$SCRATCH/$1.sh"
+			chmod +x "$SCRATCH/$1.sh"
+		}
+		attributes=
+		case $ROW in
+			*filter-equals*) attributes='*.txt filter=a=b' ;;
+			*filter* | *required* | *inherited* | *config-worktree*) attributes='*.txt filter=x' ;;
+		esac
+		git init -q -b main "$SCRATCH/origin"
+		cd "$SCRATCH/origin"
+		printf 'one\n' > a.txt
+		[[ -z $attributes ]] || echo "$attributes" > .gitattributes
+		git add -A; git commit -q -m first
+		case $ROW in
+			*filter* | *config-worktree* | *inherited*) BODY='cat' ;;
+			*required*) BODY='exit 1' ;;
+		esac
+		build() {
+			local name=$1 at="$SCRATCH/$1" program="$SCRATCH/$1.sh"
+			planted "$name" "${BODY:-exit 0}"
+			git clone -q "$SCRATCH/origin" "$at"
+			cd "$at"
+			printf 'local\n' > b.txt; git add b.txt; git commit -q -m local
+			if [[ $ROW == remove* ]]; then
+				git worktree add -q --detach .worktrees/7 HEAD
+				case $ROW in
+					*changed*) printf 'edited\n' > .worktrees/7/a.txt ;;
+					*untracked*) printf 'new\n' > .worktrees/7/new.txt ;;
+					*inherited*) chmod +x .worktrees/7/a.txt ;;
+					*) touch -d '2001-01-01' .worktrees/7/a.txt ;;
+				esac
+			fi
+			[[ $ROW != *exists* ]] || { mkdir -p .worktrees/7; printf 'kept\n' > .worktrees/7/kept.txt; }
+			case $ROW in
+				*config-worktree*) git config extensions.worktreeConfig true
+					git -C .worktrees/7 config --worktree filter.x.clean "$program" ;;
+				*clean-filter*) git config filter.x.clean "$program" ;;
+				*smudge-filter*) git config filter.x.smudge "$program" ;;
+				*process-filter*) git config filter.x.process "$program" ;;
+				*filter-equals*) git config 'filter.a=b.smudge' "$program"; git config 'filter.a=b.clean' "$program" ;;
+				*required*) git config filter.x.smudge "$program"; git config filter.x.clean "$program"
+					git config filter.x.required true ;;
+				*fsmonitor*) git config core.fsmonitor "$program" ;;
+				*hook-folder*) cp "$program" .git/hooks/post-checkout; cp "$program" .git/hooks/reference-transaction ;;
+				*hook-path*) mkdir "$at-hooks"; cp "$program" "$at-hooks/post-checkout"
+					cp "$program" "$at-hooks/reference-transaction"; git config core.hooksPath "$at-hooks" ;;
+				*hook-config-space*) git config 'hook.a b.command' "$program"; git config 'hook.a b.event' post-checkout ;;
+				*hook-config-edges*) git config 'hook. a .command' "$program"; git config 'hook. a .event' post-checkout ;;
+				*hook-config*) git config hook.planted.command "$program"; git config hook.planted.event post-checkout ;;
+				add*inherited*) git config filter.x.smudge "$program" ;;
+				remove*inherited*) git config filter.x.clean "$program" ;;
+			esac
+			cd "$SCRATCH"
+		}
+		build control
+		build work
+		rm -f "$SCRATCH"/*.ran
+		if [[ $ROW == *failed-listing* ]]; then
+			mkdir -p "$SCRATCH/bin"
+			where=' -C . config '
+			[[ $ROW != *failed-listing-worktree* ]] || where=' -C .worktrees/7 config '
+			printf '#!/bin/bash\n[[ " $* " != *"%s"* ]] || exit 7\nexec %s "$@"\n' "$where" "$(command -v git)" \
+				> "$SCRATCH/bin/git"
+			chmod +x "$SCRATCH/bin/git"
+		fi
+		""";
+
+	// Each place that adds or removes a worktree gives the command to the safe git command and says what a failed one
+	// means there, and neither skill names a plain `git worktree add` or `git worktree remove`.
+	[Theory]
+	[InlineData("workshop", "### Start a manual job", "### Have the orchestrator write a manual job",
+		"Run both through the safe git command (Ground rules), for `.`: `fetch origin main`, then `worktree add "
+		+ ".worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that the job's worktree "
+		+ "couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.")]
+	[InlineData("workshop", "### End a manual job a reapply delivered", "### What changes for a manual job",
+		"list them for the person, and remove them only on their word. Remove the worktree with `worktree remove "
+		+ ".worktrees/<n>`, through the safe git command (Ground rules) for `.` with `<worktree>` `.worktrees/<n>`, and "
+		+ "never with `--force`. When it fails, leave the worktree in place and tell the person.")]
+	[InlineData("branch-review", "## 5. Get the app ready", "## 6. Run the reviewers",
+		"When there's no worktree there, add one at the branch's head: `worktree add --detach .worktrees/<n> HEAD`, "
+		+ "through the safe git command for `.`, and note that you made it. When the add fails, drop `ux` and `ui`, "
+		+ "saying why, and start no preview.")]
+	[InlineData("branch-review", "## 5. Get the app ready", "## 6. Run the reviewers",
+		"is left from an earlier branch review that was stopped: remove it with `worktree remove .worktrees/<n>`, "
+		+ "through the safe git command for `.` with `<worktree>` `.worktrees/<n>` and never with `--force`, add yours, "
+		+ "and say so. When the removal fails, leave it in place, drop `ux` and `ui`, and tell the person it's there.")]
+	[InlineData("branch-review", "## 7. Report and clean up", "2. Report:",
+		"1. Stop the preview host if you started it, remove a worktree you made (`worktree remove --force "
+		+ ".worktrees/<n>`, through the safe git command for `.` with `<worktree>` `.worktrees/<n>`; never one this "
+		+ "review didn't make, and when the removal fails, leave it in place and tell the person), and delete "
+		+ "`factory/jobs/<n>/`")]
+	public void Body_EveryWorktreeAddAndRemove_UsesTheSafeCommand(string skill, string start, string end, string says)
+	{
+		// Arrange
+		string text = Regex.Replace(File.ReadAllText(skill == "workshop" ? WorkshopSkillPath : SkillPath), @"\s+", " ");
+
+		// Act
+		string place = SkillText.Between(text, start, end);
+		string[] named =
+		[
+			.. Regex.Matches(text, @"\S+ (?:worktree add|worktree remove)\b[^`]*").Select(match => match.Value),
+		];
+
+		// Assert
+		place.Should().Contain(says);
+		named.Should().Equal(
+			skill == "workshop"
+				?
+				[
+					"a `worktree remove", "`worktree add .worktrees/<n> -b <branch> origin/main",
+					"with `worktree remove .worktrees/<n>",
+				]
+				:
+				[
+					"a `worktree remove", "head: `worktree add --detach .worktrees/<n> HEAD",
+					"with `worktree remove .worktrees/<n>", "(`worktree remove --force .worktrees/<n>",
+				],
+			"every add and removal in the file is one of these, and none is plain git's");
 	}
 
 	private static readonly string WorkshopSkillPath =
