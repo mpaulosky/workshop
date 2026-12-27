@@ -15,7 +15,8 @@ updates:
     schedule:
       interval: "weekly"
       day: "sunday"
-      time: "16:00"
+      time: "04:00"
+      timezone: "America/Los_Angeles"
     open-pull-requests-limit: 10
     # Conventional commits, like the repo's own: "chore(deps): bump ...".
     commit-message:
@@ -40,7 +41,8 @@ updates:
     schedule:
       interval: "weekly"
       day: "sunday"
-      time: "16:00"
+      time: "04:00"
+      timezone: "America/Los_Angeles"
     open-pull-requests-limit: 10
     # Conventional commits, like the repo's own: "chore(deps): bump ...".
     commit-message:
@@ -66,7 +68,8 @@ updates:
     schedule:
       interval: "weekly"
       day: "sunday"
-      time: "16:00"
+      time: "04:00"
+      timezone: "America/Los_Angeles"
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore"
@@ -88,7 +91,8 @@ updates:
     schedule:
       interval: "weekly"
       day: "sunday"
-      time: "16:00"
+      time: "04:00"
+      timezone: "America/Los_Angeles"
     open-pull-requests-limit: 10
     # Conventional commits, like the repo's own: "chore(deps): bump ...".
     commit-message:
@@ -115,7 +119,8 @@ updates:
     schedule:
       interval: "weekly"
       day: "sunday"
-      time: "16:00"
+      time: "04:00"
+      timezone: "America/Los_Angeles"
     open-pull-requests-limit: 10
     # Conventional commits, like the repo's own: "chore(deps): bump ...".
     commit-message:
