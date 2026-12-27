@@ -122,6 +122,12 @@ equals "turns off the MSBuild server on a machine that doesn't set it" '"0"' \
 	"$(jq -c .env.DOTNET_CLI_USE_MSBUILD_SERVER "$settings")"
 equals "turns off the SDK's background check of itself on a machine that doesn't set it" '"true"' \
 	"$(jq -c .env.DOTNET_SDK_VULNERABILITY_CHECK_DISABLE "$settings")"
+equals "turns off the unused skills and keeps repo-ci-baseline typeable" \
+	'["off","off","off","off","off","user-invocable-only"]' \
+	"$(jq -c '.skillOverrides as $s | [("android-widget-builder", "iphone-widget-builder", "computer-use",
+		"chrome-browser", "deep-research" | $s["anthropic-skills:" + .]), $s["repo-ci-baseline"]]' "$settings")"
+equals "turns off the unused frontend-design plugin" false \
+	"$(jq -c '.enabledPlugins["frontend-design@synced"]' "$settings")"
 equals "keeps a local Stop hook and adds no other hook" \
 	'{"Stop":[{"hooks":[{"type":"command","command":"local-stop.sh"}]}]}' "$(jq -c .hooks "$settings")"
 equals "keeps the machine's own sandbox grants as they are" '["docker *"]' \
