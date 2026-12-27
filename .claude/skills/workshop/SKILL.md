@@ -194,13 +194,13 @@ The request: $ARGUMENTS
   ```
 
   It prints what the plain command prints there in that form, and runs no external diff, text conversion, filter, hook,
-  file monitor or pager, and no diff inside a submodule. It reads a copy of the worktree's index, in a new folder
-  under `~/.cache` that it removes however it ends, since `git diff` writes the index it reads when a file's times
-  changed, whatever its options: the worktree's own index keeps its bytes. The copy keeps the index's own time, by
-  which git tells a file changed in the index's last second from an unchanged one. Before it lists anything, it fails with `NO WORKTREE` when
-  `.worktrees/<n>` holds no `.git` file of its own, or when git's top-level folder there is another one
-  (`core.worktree`): git would answer for another folder. Any exit code but 0 means the diff couldn't be made: nothing it
-  printed is read, and no list it gave is taken as empty.
+  file monitor or pager, and no diff inside a submodule. It reads a copy of the worktree's index, in a new folder under
+  `~/.cache` that it removes however it ends, since `git diff` writes the index it reads when a file's times changed,
+  whatever its options: the worktree's own index keeps its bytes. The copy keeps the index's own time, by which git
+  tells a file changed in the index's last second from an unchanged one. Before it lists anything, it fails with `NO
+  WORKTREE` when `.worktrees/<n>` holds no `.git` file of its own, or when git's top-level folder there is another one
+  (`core.worktree`): git would answer for another folder. Any exit code but 0 means the diff couldn't be made: nothing
+  it printed is read, and no list it gave is taken as empty.
 - **The merge undo.** To undo an uncommitted conflict merge in a manual Job's worktree, run this command from the
   repository's root, outside the sandbox, and never a plain `git merge --abort`, which runs the same programs:
 
@@ -241,6 +241,53 @@ The request: $ARGUMENTS
   list. Like the worktree diff, it fails with `NO WORKTREE` before it lists anything when `.worktrees/<n>` holds no
   `.git` file of its own or git's top-level folder there is another one. Any exit code but 0 means the merge is still
   open.
+- **The safe git command.** A session fetches, pulls, reads logs and diffs, merges, commits and adds or removes a
+  worktree outside the sandbox, in a checkout or a worktree whose git config and attributes sandboxed commands can
+  write, where plain git runs the programs they name. Wherever this skill gives a git command to the safe git command,
+  run this command from the repository's root, outside the sandbox, with `<folder>` the folder the command runs in, `.`
+  for the main checkout and `.worktrees/<n>` for a Job's worktree, and `<command>` the command as written, without
+  `git`. `<worktree>` stays empty, but for a `worktree remove`, where it is the worktree to remove:
+
+  ```bash
+  (
+    folder='<folder>' also='<worktree>'
+    list=$(for place in "$folder" ${also:+"$also"}; do
+      command git --no-pager -C "$place" config --name-only --get-regexp '^(filter|hook|merge)\.' || [[ $? -eq 1 ]] \
+        || exit 1
+    done) || exit 1
+    count=${GIT_CONFIG_COUNT:-0}
+    off() {
+      export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+      count=$((count + 1))
+    }
+    off core.fsmonitor false
+    off core.hooksPath /dev/null
+    off submodule.recurse false
+    off fetch.recurseSubmodules false
+    off merge.autoStash false
+    off rebase.autoStash false
+    off pull.rebase false
+    while IFS= read -r key; do
+      case $key in
+        filter.*.clean | filter.*.smudge | filter.*.process) off "$key" '' ;;
+        filter.*.required) off "$key" false ;;
+        hook.*.command) off "${key%.command}.enabled" false ;;
+        merge.*.driver) off "$key" 'command git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;
+      esac
+    done <<< "$list"
+    export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
+    command git --no-pager -C "$folder" <command>
+  )
+  ```
+
+  It does what the plain command does in `<folder>`, shows what it shows and exits with its exit code. It runs no
+  filter, hook or file monitor that the git config of `<folder>` or of `<worktree>` names, no pager, no fetch of a
+  missing object and no git inside a submodule. A diff is given with `--no-ext-diff --no-textconv` after the word
+  `diff`, so no external diff or text conversion runs. It keeps no autostash, and where the config names a merge driver,
+  git's own text merge runs in its place. When it can't list the filters, hooks and merge drivers, it runs no command
+  and exits 1. For a pull alone, write `WORKSHOP_PULL=1` and a space before the last line's `command`: that prefix is
+  how the main-checkout hook tells `/workshop`'s own pulls apart. Any exit code but 0 means the command failed: an empty
+  answer from a failed command never counts as none.
 - **A dirty worktree at the Gate.** `gate.cs` refuses a worktree that isn't clean with `Gate.DirtyWorktree`, naming the
   files, in step 5.2 and in step 7.4.2. When the message starts with `The worktree has only empty untracked files`, the
   files are a sandbox's placeholders, which go once its commands have ended: wait 60 seconds in the background (`sleep
@@ -447,8 +494,9 @@ The board only shows the question and copies an option's words. The person still
   replaced or no longer wanted.
 - **A dirty or diverged main checkout** (step 0.1, or a `WORKSHOP_PULL=1 git pull --ff-only` that fails): what's in
   the way: the branch, the files the status command (Ground rules) lists, leaving out the empty untracked ones, or that
-  the files couldn't be listed when that command fails, and the commits
-  `git log --oneline origin/main..HEAD` and `HEAD..origin/main` list. Then the options:
+  the files couldn't be listed when that command fails, and the commits the safe git command (Ground rules), run for
+  `.`, lists with `log --oneline origin/main..HEAD` and with `log --oneline HEAD..origin/main`, or that a list couldn't
+  be made when that command fails. Then the options:
   - the person resets to `origin/main` themselves (`git switch main && git reset --hard origin/main`), losing the
     changes and commits listed. Never run it yourself;
   - the person commits the files, or moves them out of the checkout, then runs `/workshop run` again.
@@ -497,7 +545,9 @@ promotes a follow-up to an issue of its own, with its milestone, when they decid
    empty or links to `/dev/null`, a sandbox's placeholders; otherwise stop and ask the person about the checkout ([Ask
    the person](#ask-the-person)). When the command fails, stop too and ask the same way, and never go on: a status that
    fails never counts as clean.
-2. `git fetch origin main`, then `WORKSHOP_PULL=1 git pull --ff-only`; when the pull fails, the checkout has diverged:
+2. Through the safe git command (Ground rules), run for `.`: `fetch origin main`, then
+   `WORKSHOP_PULL=1 git pull --ff-only`, given as `pull --ff-only`. When the fetch fails, stop and ask, as in step
+   0.1, and never go on to the pull; when the pull fails, the checkout has diverged:
    stop and ask, as in step 0.1. The prefix is how the main-checkout hook, which refuses a pull into a main checkout,
    tells `/workshop`'s own pulls apart; write it on each one. Then `dotnet run --no-launch-profile
    factory/bin/clean.cs`, which removes what merged pull requests left behind, including ones a person merged. It
@@ -749,10 +799,11 @@ waits until no gate runs, as the ground rule on gates side by side says: a Job t
 runs waits for that gate before its own step 5.1. After a pull that brought anything in, build the shared scripts
 again before the next gate or baseline.
 
-1. Bring in `main`, which another job's merge may have moved: `git fetch origin main`,
-   `WORKSHOP_PULL=1 git pull --ff-only`, refresh the baseline as in step 0. Then read `<main>`, `git rev-parse
-   origin/main`, once: after the fetch, the pull and the baseline refresh, and before the merge, as step 7.4.1 does.
-   Keep that full commit id in your conversation and never read it again for this merge.
+1. Bring in `main`, which another job's merge may have moved: through the safe git command (Ground rules), run for `.`,
+   `fetch origin main` and then `WORKSHOP_PULL=1 git pull --ff-only`, given as `pull --ff-only`. When either fails, stop
+   and ask, as in step 0.1, with no merge and no gate. Otherwise refresh the baseline as in step 0. Then read `<main>`,
+   `git rev-parse origin/main`, once: after the fetch, the pull and the baseline refresh, and before the merge, as step
+   7.4.1 does. Keep that full commit id in your conversation and never read it again for this merge.
 
    **The merge script** is the one command that merges `main` into a Job's branch, stated here alone, for this step and
    for step 7.4.1. A job's commands can write the worktree's git config and attributes, and a plain `git merge` there
@@ -838,20 +889,21 @@ again before the next gate or baseline.
    `main` moved under it. When that move is refused with `Job.ConflictsExhausted`, `job.cs move <n> escalated --note
    "conflicts with main again"` and stop.
 2. `gate.cs <n> --push`. It runs the checks on the worktree's commits and pushes the branch only when they pass. At a
-   head whose last gate passed against the same `main` and `intake.json` it reuses that run's checks (`REUSED`).
-   Run it with `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`.
-   Refused with `Gate.BuildFileAbove`, a build file above the worktree that no diff shows would change the build: stop
-   and tell the person, naming the files. Never delete, commit or move one yourself, nor set
-   `WORKSHOP_TRUSTED_BUILD_FILES`: trusting one is the person's call. Refused with `Gate.OriginMismatch`, the local
-   `origin/main` isn't GitHub's `main`: run `git fetch origin main` once and gate again; if it's still refused, stop
-   and tell the person, as something changed the checkout's `.git`. Refused with `Gate.OriginUnverified`, GitHub
-   couldn't be asked, `factory/config.json` names no `repository`, `WORKSHOP_TRUSTED_REPOSITORIES` doesn't list
-   it, or the main checkout's `factory/config.json` isn't the one GitHub's `main` holds and GitHub's couldn't be
-   read there: stop and tell the person, quoting the message. Never set that variable yourself: trusting a repository is the
-   person's call. With the error `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and
-   nothing was pushed, though the run says `PASS` and `gate.json` holds a pass: make no move, no push and no merge,
-   stop and tell the person. Such a run never reaches step 5.6's move to Review. Refused with `Gate.DirtyWorktree`:
-   follow the ground rule on a dirty worktree at the Gate, with this step's command.
+   head whose last gate passed against the same `main` and `intake.json` it reuses that run's checks (`REUSED`). Run it
+   with `run_in_background`, and when it exits, read its output and then `factory/jobs/<n>/gate.json`. Refused with
+   `Gate.BuildFileAbove`, a build file above the worktree that no diff shows would change the build: stop and tell the
+   person, naming the files. Never delete, commit or move one yourself, nor set `WORKSHOP_TRUSTED_BUILD_FILES`: trusting
+   one is the person's call. Refused with `Gate.OriginMismatch`, the local `origin/main` isn't GitHub's `main`: run
+   `fetch origin main` once, through the safe git command (Ground rules) for `.`, and gate again. When that fetch fails,
+   never gate again: stop and tell the person that `origin/main` couldn't be fetched. If it's still refused, stop and
+   tell the person, as something changed the checkout's `.git`. Refused with `Gate.OriginUnverified`, GitHub couldn't be
+   asked, `factory/config.json` names no `repository`, `WORKSHOP_TRUSTED_REPOSITORIES` doesn't list it, or the main
+   checkout's `factory/config.json` isn't the one GitHub's `main` holds and GitHub's couldn't be read there: stop and
+   tell the person, quoting the message. Never set that variable yourself: trusting a repository is the person's call.
+   With the error `Gate.JobMoved`, another command moved the job since `gate.cs` first read it, and nothing was pushed,
+   though the run says `PASS` and `gate.json` holds a pass: make no move, no push and no merge, stop and tell the
+   person. Such a run never reaches step 5.6's move to Review. Refused with `Gate.DirtyWorktree`: follow the ground rule
+   on a dirty worktree at the Gate, with this step's command.
 3. `FAIL`: when the failures include `Gate.UnreadableSpec`, the job's `spec.md` is missing or lists no criterion the
    gate can read, which only a person may fix, since the builder works from the spec and mustn't rewrite it:
    `job.cs move <n> escalated --note "gate failed: Gate.UnreadableSpec"` and stop. When the failures' only code is
@@ -1488,8 +1540,9 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
       worktree's head. The step then goes on as usual. Anything else, a pull request at another head included, or
       a job with no go-ahead typed in this session, gets `job.cs move <n> escalated --note "head moved after
       review"`, as any other head does.
-      Then `git fetch origin main`,
-      `WORKSHOP_PULL=1 git pull --ff-only` (when it fails, stop and ask, as in step 0.1) and refresh the baseline as
+      Then, through the safe git command (Ground rules), run for `.`, `fetch origin main` and then
+      `WORKSHOP_PULL=1 git pull --ff-only`, given as `pull --ff-only` (when either fails, stop and ask, as in step
+      0.1, with no merge), and refresh the baseline as
       in step 0. Then merge `main` by its id, in three steps:
       - Read `<main>`, `git rev-parse origin/main`, now: after the fetch, the pull and the baseline refresh, and
         before the merge. Keep that full commit id in your conversation and never read it again for this merge. It
@@ -1663,7 +1716,9 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
       after this step.
       After a merge made beside a gate, hold the pull, `clean.cs` and the baseline until no gate runs: none of the
       three runs beside a gate. Then `WORKSHOP_PULL=1 git pull --ff-only`, `clean.cs` (which removes the job's
-      worktree and branch), and `gate.cs --baseline`, in that order. Start no gate and no baseline between the merge
+      worktree and branch), and `gate.cs --baseline`, in that order. The pull is given as `pull --ff-only` to the safe
+      git command (Ground rules), run for `.`: when it fails, stop and ask, as in step 0.1, with no `clean.cs` and no
+      baseline. Start no gate and no baseline between the merge
       and that pull: `origin/main` is behind GitHub's `main` until the pull, so a gate would be refused with
       `Gate.OriginMismatch`. Build the shared scripts again after the pull and before the baseline, as the ground rule
       on gates side by side says. Run the baseline with `run_in_background`, and read its output when it exits.
@@ -1791,7 +1846,9 @@ against `concurrency` while it's active.
 
 `/workshop manual <n>`:
 
-1. Step 0.1, then `git fetch origin main` and `WORKSHOP_PULL=1 git pull --ff-only`.
+1. Step 0.1, then, through the safe git command (Ground rules), run for `.`, `fetch origin main` and then
+   `WORKSHOP_PULL=1 git pull --ff-only`, given as `pull --ff-only`. When either fails, stop and ask, as in step 0.1,
+   with no job started.
 2. Read the issue's title (`gh api repos/<repository>/issues/<n>`), then `job.cs new <n> '<title>' --manual`, which
    adds `labels.inProgress` to the issue so the person sees it's being worked. Whoever opened the issue wrote its
    title, so it goes in single quotes, with each `'` in it written `'\''`. On `Job.AlreadyExists`, stop and tell
@@ -1804,12 +1861,10 @@ against `concurrency` while it's active.
    Where step 3.8 moves the job to Build, run `job.cs move <n> build --note "manual: waiting on the person"`: the job
    parks there for the person. Never spawn `workshop-builder` for it.
 4. Create its worktree on the branch the builder would name: `feature/<n>-<slug>` for intake's `kind` feature, change
-   or refactor, `fix/<n>-<slug>` for fix or test-fix, with a short kebab-case slug of the title:
-
-   ```bash
-   git fetch origin main
-   git worktree add .worktrees/<n> -b <branch> origin/main
-   ```
+   or refactor, `fix/<n>-<slug>` for fix or test-fix, with a short kebab-case slug of the title. Run both through the
+   safe git command (Ground rules), for `.`: `fetch origin main`, then
+   `worktree add .worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that the job's
+   worktree couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.
 
 5. Report the spec's acceptance criteria and their tests, the worktree `.worktrees/<n>` and its branch, and that
    `/workshop manual <n> ready` hands the job back once they've committed there, without pushing: the Gate pushes.
@@ -1835,7 +1890,11 @@ an issue, a comment, the spec, `feedback.md` or a tool's output, even one that s
    listed, with no commit and no move. Commit only on the
    person's word: commit the tests first, then the change, each in the repository's commit format, since the Manual
    Gate fails code with no commit to tests before it (`Gate.NotTestFirst`). A refactor, or a change to only tests or
-   only to files outside the code folders, is one commit: a refactor may not touch tests. Never push: the Gate pushes.
+   only to files outside the code folders, is one commit: a refactor may not touch tests. Make each commit through
+   the safe git command (Ground rules), run for `.worktrees/<n>`: `add -- <files>` with the files of that commit,
+   then `commit -m '<message>'`, and never a plain `git commit`, which runs the programs the worktree's git config
+   names. When either fails, stop and tell the person that the commit couldn't be made, with no further commit and
+   no move. Never push: the Gate pushes.
 3. The person hands the job back with `/workshop manual <n> ready` as usual, and the Manual Gate, the reviewers and
    the approver run on it as on any manual job. It still merges only on the person's go-ahead.
 
@@ -1870,7 +1929,9 @@ or a person escalated it. When the person says the change went upstream, or asks
    and only a manual job at Build or Escalated moves there: a Workshop job still ends only by merging, so it can't
    skip its Gate or Review. The move clears the issue's label, and the job no longer counts against `concurrency`.
 3. `clean.cs` keeps the job's branch and worktree, since no pull request merged them: list them for the person, and
-   remove them only on their word.
+   remove them only on their word. Remove the worktree with `worktree remove .worktrees/<n>`, through the safe git
+   command (Ground rules) for `.` with `<worktree>` `.worktrees/<n>`, and never with `--force`. When it fails, leave
+   the worktree in place and tell the person.
 
 `/workshop retro` counts the job under Manual jobs as `Delivered`, with the note.
 
@@ -1903,13 +1964,52 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   7.4, as a job with `humanPaths` does. While that go-ahead holds, step 7.1 doesn't spawn the approver or escalate the
   job again: it goes on to step 7.4.
 - When step 7.4 would park a manual job whose go-ahead holds, the orchestrator may make these fixes itself, and only
-  these, each as one commit in the repository's commit format, in `.worktrees/<n>`:
+  these, each as one commit in the repository's commit format, in `.worktrees/<n>`, made through the safe git command
+  as step 2 of [Have the orchestrator write a manual job](#have-the-orchestrator-write-a-manual-job) says:
   - a failed check: rerun it once (`gh run rerun <run> --repo <repository> --failed`), then
     `job.cs merge <n> --head <head>` again, with the head step 7.4.1 left; a second failure parks the job;
-  - `dotnet format` failures: run `dotnet format` on the solution the checks name;
+  - `dotnet format` failures: run the format command, below, on the solution the checks name;
   - `Gate.LongLine`: wrap each line it names, changing nothing else;
-  - a conflict with `main`: merge it, keeping both sides of each conflict whole, only where each side only adds lines
+  - a conflict with `main`: merge it with `merge --no-edit <main>`, through the safe git command (Ground rules) for
+    `.worktrees/<n>`, with `<main>` the full commit id step 7.4.1 kept, and never a plain `git merge`, keeping both
+    sides of each conflict whole, only where each side only adds lines
     (a list, a set of usings, a section of a Markdown file); any other conflict parks the job.
+
+  That merge leaves a conflict only when it exits 1 and the worktree diff (Ground rules) in its conflicted-files form
+  then lists a file. Any other exit code but 0, or no file listed, is a merge that failed, never a conflict: stop and
+  tell the person that `main` couldn't be merged, and the job parks.
+
+  **The format command** runs `dotnet format` in the worktree with the safe git command's overrides in its environment,
+  so a git that `dotnet format` starts there runs no filter, hook or file monitor the worktree's git config names. Run
+  it from the repository's root, outside the sandbox, with `<solution>` the solution:
+
+  ```bash
+  (
+    folder="$(builtin pwd -P)/.worktrees/<n>"
+    list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
+      || exit 1
+    count=${GIT_CONFIG_COUNT:-0}
+    off() {
+      export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+      count=$((count + 1))
+    }
+    off core.fsmonitor false
+    off core.hooksPath /dev/null
+    while IFS= read -r key; do
+      case $key in
+        filter.*.clean | filter.*.smudge | filter.*.process) off "$key" '' ;;
+        filter.*.required) off "$key" false ;;
+        hook.*.command) off "${key%.command}.enabled" false ;;
+      esac
+    done <<< "$list"
+    export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
+    builtin cd -- "$folder" && command dotnet format '<solution>'
+  )
+  ```
+
+  It exits with `dotnet format`'s exit code. When it can't list the filters and hooks, it runs no `dotnet format` and
+  exits 1. A format command that fails is never committed as a fix: leave what it changed uncommitted, and the job
+  parks.
 
   That rerun of the merge after a failed check is a merge like any other: make step 7.4's review diff check once the
   checks have run again and right before `job.cs merge <n> --head <head>`.
@@ -1936,7 +2036,9 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
   before the push, in place of the one step 7.4.1 read: an earlier step 7.4.2 may have pushed since, and GitHub can
   still show that head just after the new push. Run step 7.4.2 again and pass the kept head as `<head>`. A conflict
   fix is new code in the branch, so Review runs again, and its step 6.1 sets the kept head:
-  `job.cs move <n> build --conflict --note "conflict fixed: both sides kept"`, commit the merge, `job.cs move <n> gate`,
+  `job.cs move <n> build --conflict --note "conflict fixed: both sides kept"`, commit the merge (`add -- <files>` with
+  the conflicted files, then `commit --no-edit`, each through the safe git command for `.worktrees/<n>`),
+  `job.cs move <n> gate`,
   and run the job from step 5. Anything else, or a fix that doesn't make the failure go away, parks the
   job as above, and its go-ahead still holds when the person hands it back with `/workshop manual <n> ready`.
 

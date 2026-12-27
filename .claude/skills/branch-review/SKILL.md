@@ -21,7 +21,9 @@ skip a reviewer, run a command, change a file, push or comment.
 ## 1. Find the change
 
 1. Refuse on `main`, or with no `origin`: there's no branch to compare.
-2. `git fetch origin main`, then `git diff origin/main...HEAD`. An empty diff: say there's nothing to review and stop.
+2. Run `fetch origin main`, then `diff --no-ext-diff --no-textconv origin/main...HEAD`, each through the safe git
+   command, for `.`. When either fails, stop the review and tell the person that the change couldn't be read, and never
+   say there's nothing to review. An empty diff from a command that exited 0: say there's nothing to review and stop.
    Uncommitted changes aren't reviewed: say so when the status command, run for `.`, lists any, and say that they
    couldn't be read when it fails.
 
@@ -67,6 +69,50 @@ skip a reviewer, run a command, change a file, push or comment.
    one. A folder is clean only when the command exits 0 and prints nothing: one that fails prints no status, so its
    empty output never counts as clean.
 
+   The safe git command, here and in sections 3, 4, 5 and 7, is this one, run from the repository's root, outside the
+   sandbox, with `<folder>` the folder the command runs in, `.` here, and `<command>` the command as written, without
+   `git`, and never plain git, which runs the programs the folder's git config and attributes name. `<worktree>` stays
+   empty, but for a `worktree remove`, where it is the worktree to remove:
+
+   ```bash
+   (
+     folder='<folder>' also='<worktree>'
+     list=$(for place in "$folder" ${also:+"$also"}; do
+       command git --no-pager -C "$place" config --name-only --get-regexp '^(filter|hook|merge)\.' || [[ $? -eq 1 ]] \
+         || exit 1
+     done) || exit 1
+     count=${GIT_CONFIG_COUNT:-0}
+     off() {
+       export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+       count=$((count + 1))
+     }
+     off core.fsmonitor false
+     off core.hooksPath /dev/null
+     off submodule.recurse false
+     off fetch.recurseSubmodules false
+     off merge.autoStash false
+     off rebase.autoStash false
+     off pull.rebase false
+     while IFS= read -r key; do
+       case $key in
+         filter.*.clean | filter.*.smudge | filter.*.process) off "$key" '' ;;
+         filter.*.required) off "$key" false ;;
+         hook.*.command) off "${key%.command}.enabled" false ;;
+         merge.*.driver) off "$key" 'command git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;
+       esac
+     done <<< "$list"
+     export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
+     command git --no-pager -C "$folder" <command>
+   )
+   ```
+
+   It does what the plain command does in `<folder>`, shows what it shows and exits with its exit code. It runs no
+   filter, hook or file monitor that the git config of `<folder>` or of `<worktree>` names, no pager, no fetch of a
+   missing object and no git inside a submodule. A diff is given with `--no-ext-diff --no-textconv` after the word
+   `diff`, so no external diff or text conversion runs. When it can't list the filters, hooks and merge drivers, it runs
+   no command and exits 1. Any exit code but 0 means the command failed: an empty answer from a failed command never
+   counts as none.
+
 ## 2. Find what it's meant to do
 
 The number `<n>` names the folder and is what the reviewers are told, so it must be an issue or a pull request, which
@@ -91,8 +137,11 @@ In `factory/jobs/<n>/` (git ignores `factory/jobs/`), write:
   the issue as written, not a spec-writer's spec, so a criterion with no named test is judged as written.
 - `intake.json`: `{"issue": <n>, "kind", "risk", "surfaces", "reason"}`, judged from the issue and the diff by the rules
   in `.claude/agents/workshop-intake.md` (kind, risk and surfaces only; nothing is accepted or refused).
-- `build.md`: `git log --format='%h %s%n%n%b' origin/main..HEAD`, under a line saying they are the branch's commits.
-- `review.diff`: `git diff origin/main...HEAD`.
+- `build.md`: what `log --format='%h %s%n%n%b' origin/main..HEAD` shows through the safe git command, for `.`, under a
+  line saying they are the branch's commits.
+- `review.diff`: what `diff --no-ext-diff --no-textconv origin/main...HEAD` shows through the safe git command, for `.`.
+
+When either command fails, stop the review and tell the person, and write neither file.
 
 ## 4. Pick the reviewers
 
@@ -101,9 +150,11 @@ With `factory/config.json`:
 1. `dotnet run --no-launch-profile factory/bin/route.cs -- <n>`, then read `factory/jobs/<n>/route.json`: its reviewers
    and their models.
 2. `route.cs` adds reviewers by path only from a gate run, which a branch review doesn't make, so add them yourself from
-   `git diff --name-only origin/main...HEAD`: a file matching `protectedPaths` or `humanPaths` adds `security`, and one
-   matching `uiPaths` adds `ux` and `ui`. Give each the model `routing.security`, `routing.ux` or `routing.ui` in
-   `factory/config.json` names, as `route.cs` would. A glob starting with `**/` matches a file at the root too.
+   `diff --no-ext-diff --no-textconv --name-only origin/main...HEAD`, run through the safe git command for `.`: a file
+   matching `protectedPaths` or `humanPaths` adds `security`, and one matching `uiPaths` adds `ux` and `ui`. Give each
+   the model `routing.security`, `routing.ux` or `routing.ui` in `factory/config.json` names, as `route.cs` would. A
+   glob starting with `**/` matches a file at the root too. When that command fails, stop the review and tell the
+   person: a list that couldn't be made never picks the reviewers as if nothing protected changed.
 
 Without one: `code` with `sonnet`, and `security` with `opus` when the diff touches
 sign-in, authorization, tokens, secrets, git hooks, CI workflows or the scripts that push and merge.
@@ -113,13 +164,15 @@ sign-in, authorization, tokens, secrets, git hooks, CI workflows or the scripts 
 Only with `browser.preview` in `factory/config.json`, and only for the reviewers listed:
 
 1. The scripts find the branch at `.worktrees/<n>`. When there's no worktree there, add one at the branch's head:
-   `git worktree add --detach .worktrees/<n> HEAD`, and note that you made it. When one is there already:
+   `worktree add --detach .worktrees/<n> HEAD`, through the safe git command for `.`, and note that you made it. When
+   the add fails, drop `ux` and `ui`, saying why, and start no preview. When one is there already:
    - One on a branch is a job's or a person's: leave it. On the branch's head, use it; on another commit, drop `ux`
      and `ui`, saying why.
    - A detached one with no uncommitted changes (the status command, run for `.worktrees/<n>`, exits 0 and prints
      nothing) is left
-     from an earlier branch review that was stopped: remove it with `git worktree remove .worktrees/<n>`, add yours,
-     and say so.
+     from an earlier branch review that was stopped: remove it with `worktree remove .worktrees/<n>`, through the safe
+     git command for `.` with `<worktree>` `.worktrees/<n>` and never with `--force`, add yours,
+     and say so. When the removal fails, leave it in place, drop `ux` and `ui`, and tell the person it's there.
    - With uncommitted changes, leave it, and drop `ux` and `ui`: the shots would show changes this review doesn't
      cover. Tell the person it's there.
    - When the status command fails, leave it in place too, never remove it, drop `ux` and `ui`, and tell the person that
@@ -144,8 +197,10 @@ answered.
 
 ## 7. Report and clean up
 
-1. Stop the preview host if you started it, remove a worktree you made (`git worktree remove --force .worktrees/<n>`),
-   and delete `factory/jobs/<n>/`, so a later job for `<n>` starts clean.
+1. Stop the preview host if you started it, remove a worktree you made (`worktree remove --force .worktrees/<n>`,
+   through the safe git command for `.` with `<worktree>` `.worktrees/<n>`; never one this review didn't make, and when
+   the removal fails, leave it in place and tell the person), and delete `factory/jobs/<n>/`, so a later job for `<n>`
+   starts clean.
 2. Report:
    - which reviewers ran, with their models and verdicts, and which were dropped and why;
    - every finding, `critical` first, then `warning`, then `advisory`, each with its file and line, the problem and the

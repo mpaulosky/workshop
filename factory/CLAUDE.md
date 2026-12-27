@@ -513,10 +513,10 @@
   skipped when a config is read as JSON and never when it's hashed. When that object can't be read, its bytes aren't
   the blob's, or they're no JSON object with both lists as lists of text, the job is refused with
   `Gate.OriginUnverified` too, naming `factory/config.json`, before the branch is read or a check runs. Where
-  GitHub's `main` holds no such file, the handed lists alone count. It reads `main` as the branch, and the blob ids at the root of
-  GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it
-  checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
-  baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
+  GitHub's `main` holds no such file, the handed lists alone count. It reads `main` as the branch, and the blob ids at
+  the root of GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the
+  commit it checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out.
+  The baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
   `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them: only
   those files are held to GitHub's own ids, a fresh checkout whose count may be recorded is held whole to the judged
   commit's tree id (below), and only the go-ahead's protected patch (`GitProtectedPatch`) is read from objects a fetch
