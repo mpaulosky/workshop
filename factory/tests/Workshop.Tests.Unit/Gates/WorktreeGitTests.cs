@@ -3976,10 +3976,9 @@ public sealed class WorktreeGitTests : IDisposable
 				SetMode(attributes, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
 				break;
 			case "an info folder that can't be searched":
-				// Nothing is at info/attributes, but the folder it would be in may be listed and not searched, so no
-				// look can tell.
+				// Nothing is at info/attributes. The folder it would be in loses its search permission below, once git
+				// has said where the file is: real git fails that lookup itself for such a folder.
 				File.Exists(attributes).Should().BeFalse();
-				SetMode(Path.GetDirectoryName(attributes)!, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 				break;
 			case "core.attributesFile with an empty value":
 				await GitAsync(real, root, "config", "core.attributesFile", string.Empty);
@@ -3997,7 +3996,19 @@ public sealed class WorktreeGitTests : IDisposable
 				break;
 		}
 
-		RecordingGit git = new(inherited);
+		RecordingGit git = new(inherited)
+		{
+			// Right before the lookup of the settings, the command between the place's lookups and the look at the disk.
+			Before = args =>
+			{
+				if (unsearchable && args.Contains("--show-scope"))
+				{
+					SetMode(Path.GetDirectoryName(attributes)!, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+				}
+
+				return Task.CompletedTask;
+			},
+		};
 
 		// Act
 		// On another thread and under a limit, so code that reads the pipe fails the test and doesn't hang it.
@@ -4034,6 +4045,12 @@ public sealed class WorktreeGitTests : IDisposable
 			call => call.Line.StartsWith($"-C|{named}|", StringComparison.Ordinal)
 				&& call.Line.EndsWith("|" + Status, StringComparison.Ordinal),
 			"the folder is refused before its git status runs");
+		if (unsearchable)
+		{
+			git.Calls.Should().Contain(
+				call => call.Line.EndsWith("|--git-path|info/attributes", StringComparison.Ordinal),
+				"git answered where the file is before the folder was closed");
+		}
 	}
 
 	// Real git reads a named pipe in the place of a .gitignore or of a HEAD and never comes back. Each command of a
