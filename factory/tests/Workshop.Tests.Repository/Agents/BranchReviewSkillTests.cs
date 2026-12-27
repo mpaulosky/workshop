@@ -522,6 +522,9 @@ public sealed class BranchReviewSkillTests
 		{ "fetch-hook-config-space", Fetch, true, 0, "", Fetched, "" },
 		{ "fetch-hook-config-edges", Fetch, true, 0, "", Fetched, "" },
 		{ "fetch-fsmonitor", Fetch, true, 0, "", Fetched, "" },
+		// Settings that make the fetch's own maintenance run git's gc, which asks the program `gc.recentObjectsHook`
+		// names once an unreachable object is past `gc.pruneExpire`.
+		{ "fetch-recent-objects", Fetch, true, 0, "", Fetched, "" },
 		// A hook in a populated submodule's own hooks folder, and a commit that moves the submodule: nothing is
 		// fetched into the submodule.
 		{ "fetch-submodule-hook", Fetch, true, 0, "", Fetched + "sub=sub s=one new=no\n", "" },
@@ -782,6 +785,13 @@ public sealed class BranchReviewSkillTests
 				*required*) git config filter.x.clean "$program"; git config filter.x.smudge "$program"
 					git config filter.x.required true ;;
 				*fsmonitor*) git config core.fsmonitor "$program" ;;
+				*recent-objects*)
+					git config maintenance.strategy gc; git config gc.auto 1; git config gc.autoPackLimit 1
+					git config gc.autoDetach false; git config gc.pruneExpire now
+					git config gc.recentObjectsHook "$program"
+					for text in first second; do # two packs, over the limit of one, and an unreachable object each
+						echo "$text" | git hash-object -w --stdin | git pack-objects -q .git/objects/pack/pack > /dev/null
+					done ;;
 				*hook-folder*) for hook in $HOOKS; do cp "$program" ".git/hooks/$hook"; done ;;
 				*hook-path*) mkdir "$SCRATCH/$name-hooks"
 					for hook in $HOOKS; do cp "$program" "$SCRATCH/$name-hooks/$hook"; done
