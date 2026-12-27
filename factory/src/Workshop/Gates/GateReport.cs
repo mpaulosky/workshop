@@ -60,9 +60,10 @@ namespace Workshop.Gates;
 /// </param>
 /// <param name="NoPersonReview">
 ///   Whether no person reviews this job's protected or <c>humanPaths</c> changes: the run passed, the job isn't a
-///   manual one, and the repository's <c>personReviewsProtected</c> is <see langword="false" />. Then <c>/workshop</c>
-///   and the approver skip a stop made only for a path. Left out when <see langword="false" />, as
-///   <paramref name="Held" /> is.
+///   manual one, and the repository's <c>personReviewsProtected</c> is <see langword="false" /> in a main checkout
+///   whose <c>factory/config.json</c> is the one GitHub's <c>main</c> holds. It's a record only: agents can write this
+///   file, so <c>/workshop</c> and the approver go by the line <c>gate.cs</c> prints, never by this field. Left out
+///   when <see langword="false" />, as <paramref name="Held" /> is.
 /// </param>
 public sealed record GateReport(
 	int Issue,

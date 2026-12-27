@@ -504,10 +504,19 @@
   (`factory/bin`, `factory/src`, their gitignored `obj/`) can be written by the same commands, and CI on GitHub,
   judging against the real `main`, stays the last check. A different or missing `origin/main` refuses it with
   `Gate.OriginMismatch`; no `repository`, one the list leaves out, GitHub out of reach or an answer it can't read, with
-  `Gate.OriginUnverified`. It reads `main` as the branch, and the blob ids at the root of
-  GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the commit it
-  checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out. The
-  baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
+  `Gate.OriginUnverified`. A job is also judged by the `protectedPaths` and `humanPaths` of the `factory/config.json`
+  GitHub's `main` holds, added to the ones `gate.cs` read from the main checkout's file, which sandboxed commands
+  can write: that file can name another path and never take one away. The Gate knows GitHub's file by its blob id.
+  It takes the lists from the main checkout's file when that is the blob, as it is or with LF endings, and otherwise
+  from the object with that id in the main checkout, read through `WorktreeGit`, so it's never fetched, and taken
+  only once its text hashes to the id, as the runner gave it or with a leading byte order mark put back. A mark is
+  skipped when a config is read as JSON and never when it's hashed. When that object can't be read, its bytes aren't
+  the blob's, or they're no JSON object with both lists as lists of text, the job is refused with
+  `Gate.OriginUnverified` too, naming `factory/config.json`, before the branch is read or a check runs. Where
+  GitHub's `main` holds no such file, the handed lists alone count. It reads `main` as the branch, and the blob ids at
+  the root of GitHub's tree too, with `.config/dotnet-tools.json`'s and `factory/checks.sh`'s. From then on it uses the
+  commit it checked, never the name `origin/main` again: the branch is compared with it, and the baseline checks it out.
+  The baseline's checked-out root build files, tool manifest and `checks.sh` must be GitHub's blobs, or it refuses with
   `Gate.OriginMismatch` before running anything. The rest of the gate still reads the objects as `.git` holds them: only
   those files are held to GitHub's own ids, a fresh checkout whose count may be recorded is held whole to the judged
   commit's tree id (below), and only the go-ahead's protected patch (`GitProtectedPatch`) is read from objects a fetch
@@ -596,8 +605,13 @@
   `--push` isn't held: it pushes the named protected changes, resting on no go-ahead, so a job stopped and resumed
   during the run still pushes, and a file intake didn't name still fails with `Gate.ProtectedPath`. Every passing run
   of a Workshop job then writes `noPersonReview` to `gate.json` (`GateReport.NoPersonReview`), pushed or not and
-  whatever it changed; a manual job's run never does, and the field is left out when it's `false`. `/workshop` and
-  the approver skip a stop made only for a path on that field alone.
+  whatever it changed; a manual job's run never does, and the field is left out when it's `false`.
+  `personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the file GitHub's
+  `main` holds: otherwise a person reviews, and the push is held. `gate.cs` prints `NO PERSON REVIEW <issue>` on such a
+  run, and `/workshop` and the approver go by that line, never by `gate.json`'s `noPersonReview`, which stays only as a
+  record. A worktree that isn't clean is refused with `Gate.DirtyWorktree`, which names the files, and `/workshop` waits
+  only when all of them are a sandbox's placeholders, untracked empty files or links to `/dev/null`: it runs the gate
+  again a minute apart, at most 30 runs, and stops for the person otherwise.
   `gate.cs <issue> --merge --push --head <commit>` judges and pushes only that commit: a worktree at another one is
   refused with `Gate.HeadMoved` before the checks run, and one that left it while they ran keeps its pass and pushes
   nothing, with the same code. So does one whose head git can't give after the checks, whatever it printed. The
@@ -667,8 +681,8 @@
   It lists the tests the checks reran and saw pass (`TestResults/flaky.tsv`) as `flakyTests` in `gate.json`, without
   failing.
   It lists the changed files that match `humanPaths` in `factory/config.json` as `humanPaths` in `gate.json`, without
-  failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver, and
-  not when `gate.json` has `noPersonReview`, where the approver judges them: a held
+  failing; only when no go-ahead holds does `/workshop` then escalate the job at Approve without the approver, and not
+  when the Gate's line says no person reviews, where the approver judges them: a held
   push's go-ahead decides them too. The one exception is a job at Approve for rulings, where the approver answers
   first, told so by `/workshop`'s own line. The ones that match
   `uiPaths` go into `gate.json` as `uiPaths`, also without failing.

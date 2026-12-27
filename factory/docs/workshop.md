@@ -625,7 +625,7 @@ decides its merge. With `true`:
    On a pass the job escalates with the note "protected paths: held for a person": the orchestrator shows the person
    the full diff, the reviews and the protected files, each with its tightening verdict (below), and comments a
    summary on the issue (the files, each with its tightening verdict and reasons, and the reviewers' verdicts, with
-   no diff). A job whose `gate.json` has `noPersonReview` isn't held, so it goes from Review to Approve like any
+   no diff). A job the Gate's line says no person reviews isn't held, so it goes from Review to Approve like any
    other, and the approver doesn't escalate a file `gate.json` lists in `protectedChanged` for its path alone.
 5. **The go-ahead.** `job.cs move <n> approve --go-ahead <head>` on a held job also records the `git patch-id
    --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with 3 lines of context and with 10, joined
@@ -648,9 +648,16 @@ decides its merge. With `true`:
    protected changes. A Merge Gate that holds pushes nothing, so the job escalates for a person again instead of
    merging.
 
+`personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the file GitHub's `main`
+holds: otherwise a person reviews, and the push is held. `gate.cs` prints `NO PERSON REVIEW <issue>` on such a run, and
+`/workshop` and the approver go by that line, never by `gate.json`'s `noPersonReview`, which stays only as a record. A
+worktree that isn't clean is refused with `Gate.DirtyWorktree`, which names the files, and `/workshop` waits only when
+all of them are a sandbox's placeholders, untracked empty files or links to `/dev/null`: it runs the gate again a
+minute apart, at most 30 runs, and stops for the person otherwise.
+
 A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` escalate at Approve only when no
-go-ahead holds and `gate.json` doesn't have `noPersonReview`, since the go-ahead on a held push is also the person's
-decision on them and, with `noPersonReview`, the approver judges them (the one exception is a job at Approve for
+go-ahead holds and the Gate's line doesn't say no person reviews, since the go-ahead on a held push is also the person's
+decision on them and, where it does, the approver judges them (the one exception is a job at Approve for
 rulings, where the approver answers first), and the owned files stay out
 of every job's reach. The Gate pushes outside the sandbox, and sandboxed commands can write the git config of the
 job's worktree and of its checkout: an SSH command, a credential helper, a remote's address, a hooks folder. So no
@@ -1039,14 +1046,14 @@ A manual job never takes the extra Rounds: its person gets the rulings and decid
 ## Escalate to a human
 
 A job whose branch changes a file matching `humanPaths` in `factory/config.json` (the sign-in, Admin access and
-Management API token files) escalates at Approve, without running the approver, only when no go-ahead holds and
-`gate.json` doesn't have `noPersonReview`: the Gate
+Management API token files) escalates at Approve, without running the approver, only when no go-ahead holds and the
+Gate's line doesn't say no person reviews: the Gate
 lists those files in `gate.json`, so the rule is the same for every job. The one exception is a job at Approve for
 rulings, where the approver answers first: review findings sent it there before a person is asked, and the files the
 Gate listed are then no reason for the approver to escalate on a `changes` answer. A held job's go-ahead on its push
 is also the
 person's decision on them, so right after its release the approver runs, told so, and its approval sends the job on to
-the merge. Where `personReviewsProtected` is `false`, the Gate writes `noPersonReview` and the approver runs instead:
+the merge. Where the Gate's line says no person reviews, the approver runs instead:
 a listed file's path alone is no reason for it to escalate, and what the change does to sign-in, authorization,
 tokens or secrets still is. The approver also escalates a change that touches sign-in, the Admin
 policy, the Management API's scopes or token handling elsewhere, `.github/`, a new package, a snapshot baseline the spec
