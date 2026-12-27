@@ -79,6 +79,7 @@ public sealed class GitBranchChangesTests
 		Git(
 			[
 				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
+				"--text", "--src-prefix=a/", "--dst-prefix=b/",
 				$"origin/main...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, "--- a/src/UI/Program.cs\n+++ b/src/UI/Program.cs\n@@ -4,0 +5 @@\n+app.Run();\n", string.Empty));
@@ -134,6 +135,7 @@ public sealed class GitBranchChangesTests
 		Git(
 			[
 				.. AsStored, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
+				"--text", "--src-prefix=a/", "--dst-prefix=b/",
 				$"{main}...{Head}", "--", "*.cs", "*.razor",
 			],
 			new CommandResult(0, string.Empty, string.Empty));
@@ -707,6 +709,63 @@ public sealed class GitBranchChangesTests
 		(await RealGit(git, root, "symbolic-ref", "HEAD")).Trim().Should().Be("refs/heads/decoy");
 	}
 
+	// With -diff, git calls the file binary and prints none of its lines, so a line too long would go unjudged.
+	[Fact]
+	public async Task ReadAsync_CommittedAttributeTurnsTheDiffOff_ReadsTheLongAddedLine()
+	{
+		// Arrange
+		const string line = "// 45678901234567890123456789012345678901234567890123456789"
+			+ "0123456789012345678901234567890123456789012345678901234567890!";
+		line.Length.Should().Be(121, "the line is one column over the limit of 120");
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		await WorktreeGitTests.Planted.CommitAttributeAsync(git, root, "*.cs -diff");
+		string main = (await RealGit(git, root, "rev-parse", "HEAD")).Trim();
+		await RealGit(git, root, "checkout", "-b", "branch");
+		await CommitFileAsync(git, root, "branch.cs", line);
+		(await RealGit(git, root, "diff", "-U0", main, "HEAD")).Split('\n')
+			.Should().Contain("Binary files /dev/null and b/branch.cs differ", "the attribute is in force")
+			.And.NotContain(printed => printed.StartsWith('+'), "plain git prints no added line");
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Added.Should().Equal(new AddedLine("branch.cs", 1, line));
+	}
+
+	// The file is in a folder named b, since one b/ is taken off the path git prints: with diff.noprefix, a file
+	// anywhere else is read under its real path either way.
+	[Theory]
+	[InlineData("diff.dstPrefix", "other/", "+++ other/b/branch.cs")]
+	[InlineData("diff.noprefix", "true", "+++ b/branch.cs")]
+	public async Task ReadAsync_ConfigChangesTheDiffsPrefixes_ReadsTheLineUnderItsRealPath(
+		string setting, string value, string plainHeader)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		ProcessCommandRunner git = new("git");
+		string root = await NewRepositoryAsync(git, folder);
+		string main = await CommitFileAsync(git, root, "start.txt", "start");
+		await RealGit(git, root, "checkout", "-b", "branch");
+		Directory.CreateDirectory(Path.Combine(root, "b"));
+		await CommitFileAsync(git, root, "b/branch.cs", "branch");
+		await RealGit(git, root, "config", setting, value);
+		(await RealGit(git, root, "diff", "-U0", main, "HEAD")).Split('\n')
+			.Should().Contain(plainHeader, "the setting is in force");
+		GitBranchChanges sut = new(git);
+
+		// Act
+		Outcome<BranchChanges> outcome = await sut.ReadAsync(root, main, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Added.Should().Equal(new AddedLine("b/branch.cs", 1, "branch"));
+	}
+
 	// The Gate reads a branch outside the sandbox, and a job's commands can write the worktree's git config, which
 	// names programs git runs by itself: none of them runs, and the read answers as it would without them.
 	[Theory]
@@ -867,7 +926,8 @@ public sealed class GitBranchChangesTests
 			(Read + "rev-parse|--git-path|info/grafts", null),
 			(Read + $"diff|-z|--name-status|--no-renames|{Diff}|origin/main...", WorktreeGitTests.Variables),
 			(
-				Read + $"diff|-U0|--no-color|{Diff}|--submodule=short|--no-renames|origin/main...|--|*.cs|*.razor",
+				Read + $"diff|-U0|--no-color|{Diff}|--submodule=short|--no-renames|--text|--src-prefix=a/|--dst-prefix=b/"
+					+ "|origin/main...|--|*.cs|*.razor",
 				WorktreeGitTests.Variables),
 			(Read + "merge-base|origin/main|", WorktreeGitTests.Variables),
 			(Read + "rev-list|--reverse|--no-merges|origin/main..", WorktreeGitTests.Variables),
