@@ -616,13 +616,14 @@ public sealed class GitProtectedPatchTests : IDisposable
 		after.Value.Should().Be(honest, "the id a person approved is {0}", approved);
 	}
 
-	// GIT_GRAFT_FILE names the file git reads its grafts from, so the seven commands that read commits (the two that
-	// resolve main and the head, each once and before init, the fetch, the two diffs, the ls-tree and the check of
-	// every object against its id, which comes after them) run with it naming a file that holds none. The lookups of
-	// the worktree's own grafts file run without it, since with it git
-	// would answer the variable's path, and init and patch-id read no commit.
+	// GIT_GRAFT_FILE names the file git reads its grafts from, and GIT_NO_LAZY_FETCH=1 keeps git from fetching an
+	// object that's missing. So the seven commands that read git's objects (the two that resolve main and the head,
+	// each once and before init, the fetch, the two diffs, the ls-tree and the check of every object against its id,
+	// which comes after them) run with the first naming a file that holds no grafts and the second set. The lookups of
+	// the worktree's own grafts file run without them, since with the first git would answer the variable's path, and
+	// init and patch-id read no object.
 	[Fact]
-	public async Task ReadAsync_ProtectedPatch_SetsTheGraftFileOnEveryObjectReadAndNoOtherCall()
+	public async Task ReadAsync_ProtectedPatch_SetsTheReadVariablesOnEveryObjectReadAndNoOtherCall()
 	{
 		// Arrange
 		RecordingGit git = new(Path.Combine(Tree, "no-grafts"));
@@ -636,18 +637,18 @@ public sealed class GitProtectedPatchTests : IDisposable
 		outcome.ErrorCode.Should().BeNull(outcome.Message);
 		outcome.Value.Should().NotBeEmpty();
 		git.Calls.Should().Equal(
-			("rev-parse", null),
-			("rev-parse", "/dev/null"),
-			("rev-parse", "/dev/null"),
-			("init", null),
-			("fetch", "/dev/null"),
-			("diff", "/dev/null"),
-			("patch-id", null),
-			("diff", "/dev/null"),
-			("patch-id", null),
-			("ls-tree", "/dev/null"),
-			("fsck", "/dev/null"),
-			("rev-parse", null));
+			("rev-parse", null, null),
+			("rev-parse", "/dev/null", "1"),
+			("rev-parse", "/dev/null", "1"),
+			("init", null, null),
+			("fetch", "/dev/null", "1"),
+			("diff", "/dev/null", "1"),
+			("patch-id", null, null),
+			("diff", "/dev/null", "1"),
+			("patch-id", null, null),
+			("ls-tree", "/dev/null", "1"),
+			("fsck", "/dev/null", "1"),
+			("rev-parse", null, null));
 	}
 
 	// Sandboxed commands can write the folder the checked repository is made in, so an object could be waiting in it
@@ -3325,9 +3326,9 @@ public sealed class GitProtectedPatchTests : IDisposable
 	}
 
 	// A scripted git that answers every command the read runs, however it's run, and keeps each one's name with the
-	// grafts file its environment named, or none, in the order it got them. A rev-parse run with an environment
-	// resolves a name, main's first and then the head's, each to a full id of its own; one run without is the lookup
-	// of the grafts file.
+	// grafts file and the GIT_NO_LAZY_FETCH its environment named, or none, in the order it got them. A rev-parse run
+	// with an environment resolves a name, main's first and then the head's, each to a full id of its own; one run
+	// without is the lookup of the grafts file.
 	private sealed class RecordingGit(string noGrafts) : IInputCommandRunner
 	{
 		private static readonly string[] Subcommands =
@@ -3335,7 +3336,7 @@ public sealed class GitProtectedPatchTests : IDisposable
 
 		private int _resolved;
 
-		public List<(string Command, string? GraftFile)> Calls { get; } = [];
+		public List<(string Command, string? GraftFile, string? NoLazyFetch)> Calls { get; } = [];
 
 		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 		{
@@ -3356,7 +3357,10 @@ public sealed class GitProtectedPatchTests : IDisposable
 		private CommandResult Answer(IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? environment)
 		{
 			string command = args.First(Subcommands.Contains);
-			Calls.Add((command, environment?.GetValueOrDefault("GIT_GRAFT_FILE")));
+			Calls.Add((
+				command,
+				environment?.GetValueOrDefault("GIT_GRAFT_FILE"),
+				environment?.GetValueOrDefault("GIT_NO_LAZY_FETCH")));
 			return command switch
 			{
 				"init" => InitOrFetch(args),
