@@ -59,7 +59,7 @@ No change identified. The whole `mustFix` list already reaches the builder, and 
 
 | Change | Why | Issue |
 | --- | --- | --- |
-| Track quality, speed and cost by stage and model ([below](#ongoing-track-the-workshops-work)) | Nothing breaks results down by model or stage today | - |
+| Track quality, speed and cost by stage and model ([below](#ongoing-track-the-workshops-work)) | Nothing breaks results down by model or stage today | #615 (telemetry only) |
 | Choose models from like-for-like results ([trial](#replay-trial-fable-and-opus-builders)) | Routing by risk never gives two models the same kind of job | - |
 
 **Order:** #611 comes after #609, which changes the same step. #598 splits `factory/CLAUDE.md`, so it waits on #609
@@ -110,7 +110,9 @@ A standing process that finds where the Workshop loses quality or time, and chan
   whether the spec reviewer could have seen it.
 
 **Where it comes from:** `retro.cs` already counts endings, Rounds, send-backs, escalations, findings and cost by role;
-`job.json` has each move's time and `route.json` each role's model. Missing: a breakdown by model, time per stage, and
+`job.json` has each move's time, and `route.json` the models of the spec-writer,
+spec reviewer, builder and reviewers, but not of intake, the approver or the researcher. Missing: a breakdown by model,
+time per stage, and
 a link from a later bug to the job that caused it. Those would be Workshop issues.
 
 **How it runs:**
@@ -129,9 +131,9 @@ a link from a later bug to the job that caused it. Those would be Workshop issue
 
 ## Replay trial: Fable and Opus builders
 
-**Status:** #370 is done. Seven of the other nine Opus builds have finished and two are running; none of the nine has
-been checked or graded. #303's build stopped before writing anything, since it needed GitHub, which a replay can't
-reach. Those nine weren't screened by Stage 1, and none was swapped out.
+**Status:** #370 is done. The other nine Opus builds have finished, and none of the nine has been checked or graded. The
+build for #303 stopped before writing anything, since it needed GitHub, which a replay can't reach. Those nine weren't
+screened by Stage 1, and none was swapped out.
 
 ### Question
 
@@ -143,7 +145,8 @@ Compare **first attempts only**. Fable's already exist: the commit each job's fi
 (`factory/jobs/<n>/gates/1/gate.json`, `head`). Only Opus has to build. Both start from the same spec and the same
 base: the merge base of that `head` and the gate's `main`.
 
-53 merged Fable jobs still have the spec, the first gate record and both commits in this clone.
+53 merged Fable jobs still had the spec, the first gate record and both commits in this clone. The draw was made from
+51 of them: #287 and #431 were left off its list, for no recorded reason.
 
 ### Jobs
 
@@ -195,12 +198,13 @@ In order of weight:
 
 Move `routing.builder.high` to `opus` (by issue) only if, across the ten pairs, Opus has no more critical findings,
 no more unmet criteria, at most one more failed check, at most 20% more warnings, and costs less. Otherwise keep
-Fable.
+Fable. Cost can only be compared on the five pairs that have a Fable builder cost.
 
 ### Cost
 
-Estimate made before #370: the recorded first-round Fable builds in this draw cost $1.45 to $5.11. At half the price
-per token, ten Opus builds might come to $10 to $30 if they use similar tokens, plus the grading.
+Estimate made before #370: the recorded first-round Fable builds in this draw cost $1.45 to $5.11. At half the input,
+output and cache-write price (cache reads cost the same), ten Opus builds might come to $10 to $30 if they use similar
+tokens, plus the grading.
 
 ### Limits
 
@@ -218,9 +222,10 @@ per token, ten Opus builds might come to $10 to $30 if they use similar tokens, 
 | Critical findings | 0 | 0 |
 | Security review | 1 warning | 1 advisory |
 | Code review | 1 advisory | none |
+| Unmet or untested criteria | not yet checked | not yet checked |
 | `checks.sh` and `apply.test.sh` (472) | pass | pass |
 | Build time | about 15 min | about 9 min |
-| Builder cost | $1.45 | $0.94 (about $0.72 at Fable's cache pricing) |
+| Builder cost | $1.45 | $0.94 (about $0.72 with 5-minute cache writes) |
 
 Both builds share the same two points (step 6 doesn't wait for an answer; `ADOPTING.md` lacks `needs-triage`), so the
 grade differences are reviewer variation.
