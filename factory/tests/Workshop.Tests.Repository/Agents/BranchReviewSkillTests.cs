@@ -487,8 +487,8 @@ public sealed class BranchReviewSkillTests
 	private const string Ahead = "log --oneline origin/main..HEAD";
 	private const string Behind = "log --oneline HEAD..origin/main";
 	private const string Commits = "log --format='%h %s%n%n%b' origin/main..HEAD";
-	private const string Diff = "diff origin/main...HEAD";
-	private const string Names = "diff --name-only origin/main...HEAD";
+	private const string Diff = "diff --no-ext-diff --no-textconv origin/main...HEAD";
+	private const string Names = "diff --no-ext-diff --no-textconv --name-only origin/main...HEAD";
 
 	private const string Fetched = "head=first origin=second a=one c= status= stash=0\n";
 	private const string Pulled = "head=second origin=second a=two c=new status= stash=0\n";
@@ -591,13 +591,7 @@ public sealed class BranchReviewSkillTests
 		string[] gitCalls = [.. Regex.Matches(block, @"(?<![./])\bgit\b[^\n]*").Select(call => call.Value)];
 		bool pull = command == Pull && row != "hook-refuses-without-the-variable";
 		string script = SafeGitScript(
-			block, row.StartsWith("hook-", StringComparison.Ordinal) ? "." : "work", "", command);
-		if (pull)
-		{
-			// The skill writes the pull's prefix before the last line's `command`.
-			script = script.Replace(
-				"\n  " + SafeGitLastLine, "\n  WORKSHOP_PULL=1 " + SafeGitLastLine, StringComparison.Ordinal);
-		}
+			block, row.StartsWith("hook-", StringComparison.Ordinal) ? "." : "work", "", command, pull);
 
 		string inherited = row.EndsWith("-inherited", StringComparison.Ordinal) ? InheritedAddress : "";
 		string[] shellControl = shell.Length == 0 ? [] : await WorkshopSkillTests.PersonsShellControlAsync(shell);
@@ -626,12 +620,14 @@ public sealed class BranchReviewSkillTests
 
 				// Assert
 				hookExit.Should().Be(exitCode, hookError);
-				script.Should().Contain((pull ? "\n  WORKSHOP_PULL=1 " : "\n  ") + SafeGitLastLine + "\n)");
-				script.Should().Contain("\n  args=(" + command + ")\n");
+				script.Should().EndWith(
+					(pull ? "\n  WORKSHOP_PULL=1 " : "\n  ") + "command git --no-pager -C \"$folder\" " + command + "\n)\n");
 				return;
 			}
 
-			await RunBashAsync($"{inherited}cd \"$SCRATCH/control\" && git {command}", scratch, row);
+			// The control is the command as plain git runs it, a diff without the two options included.
+			string plain = command.Replace(" --no-ext-diff --no-textconv", "", StringComparison.Ordinal);
+			await RunBashAsync($"{inherited}cd \"$SCRATCH/control\" && git {plain}", scratch, row);
 			(int exit, string output, string error) = await RunBashAsync(
 				(row == "pull-cdpath" ? "export CDPATH=\"$SCRATCH/control\"\n" : "") + inherited
 					+ (shell.Length == 0 ? script : WorkshopSkillTests.InPersonsShell(shell, script)),
@@ -649,7 +645,7 @@ public sealed class BranchReviewSkillTests
 					"git --no-pager -C \"$place\" config --name-only --get-regexp '^(filter|hook|merge)\\.' "
 						+ "|| [[ $? -eq 1 ]] \\",
 					"git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;",
-					"git --no-pager -C \"$folder\" \"${args[@]}\"",
+					"git --no-pager -C \"$folder\" <command>",
 				],
 				"a pager starts only on a terminal, so the option is read from the text of the two git calls it makes");
 			block.Should().NotContain("WORKSHOP_PULL", "only the pull is written with the variable");
@@ -679,11 +675,14 @@ public sealed class BranchReviewSkillTests
 		"export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\"url.$SCRATCH/.insteadOf\" GIT_CONFIG_VALUE_0=far:\n";
 
 	// The last line of the safe git command, which runs the given command.
-	private const string SafeGitLastLine = "command git --no-pager -C \"$folder\" \"${args[@]}\"";
+	private const string SafeGitLastLine = "command git --no-pager -C \"$folder\" <command>";
 
-	// The safe git command for one folder and one git command, with the worktree a removal also lists.
-	private static string SafeGitScript(string block, string folder, string worktree, string command) =>
-		block.Replace("<folder>", folder, StringComparison.Ordinal)
+	// The safe git command for one folder and one git command, with the worktree a removal also lists, and for a
+	// pull with the prefix the skill writes before the last line's `command`.
+	private static string SafeGitScript(
+		string block, string folder, string worktree, string command, bool pull = false) =>
+		block.Replace("\n  " + SafeGitLastLine, (pull ? "\n  WORKSHOP_PULL=1 " : "\n  ") + SafeGitLastLine, StringComparison.Ordinal)
+			.Replace("<folder>", folder, StringComparison.Ordinal)
 			.Replace("<worktree>", worktree, StringComparison.Ordinal)
 			.Replace("<command>", command, StringComparison.Ordinal);
 
@@ -855,17 +854,17 @@ public sealed class BranchReviewSkillTests
 		+ ".worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that the job's worktree "
 		+ "couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.")]
 	[InlineData("branch-review", "## 1. Find the change", "The status command, here and in section 5",
-		"2. Run `fetch origin main`, then `diff origin/main...HEAD`, each through the safe git command, for `.`. When "
-		+ "either fails, stop the review and tell the person that the change couldn't be read, and never say there's "
+		"2. Run `fetch origin main`, then `diff --no-ext-diff --no-textconv origin/main...HEAD`, each through the safe "
+		+ "git command, for `.`. When either fails, stop the review and tell the person that the change couldn't be read, and never say there's "
 		+ "nothing to review. An empty diff from a command that exited 0: say there's nothing to review and stop.")]
 	[InlineData("branch-review", "## 3. Lay out the folder", "## 4. Pick the reviewers",
 		"- `build.md`: what `log --format='%h %s%n%n%b' origin/main..HEAD` shows through the safe git command, for `.`, "
-		+ "under a line saying they are the branch's commits. - `review.diff`: what `diff origin/main...HEAD` shows "
-		+ "through the safe git command, for `.`. When either command fails, stop the review and tell the person, and "
+		+ "under a line saying they are the branch's commits. - `review.diff`: what `diff --no-ext-diff --no-textconv "
+		+ "origin/main...HEAD` shows through the safe git command, for `.`. When either command fails, stop the review and tell the person, and "
 		+ "write neither file.")]
 	[InlineData("branch-review", "## 4. Pick the reviewers", "## 5. Get the app ready",
-		"so add them yourself from `diff --name-only origin/main...HEAD`, run through the safe git command for `.`: a "
-		+ "file matching `protectedPaths` or `humanPaths` adds `security`")]
+		"so add them yourself from `diff --no-ext-diff --no-textconv --name-only origin/main...HEAD`, run through the "
+		+ "safe git command for `.`: a file matching `protectedPaths` or `humanPaths` adds `security`")]
 	[InlineData("branch-review", "## 4. Pick the reviewers", "## 5. Get the app ready",
 		"When that command fails, stop the review and tell the person: a list that couldn't be made never picks the "
 		+ "reviewers as if nothing protected changed.")]
@@ -901,10 +900,7 @@ public sealed class BranchReviewSkillTests
 		string[] named =
 		[
 			.. Regex.Matches(prose, @"(\S+ \S+ \S+ `|`\S+ )\bgit(?: -C \S+)* (?:fetch|pull|log|diff|merge|commit)(?![\w-])[^`]*")
-				.Select(match => match.Value)
-				.Select(found => found.StartsWith("`WORKSHOP_PULL=1 ", StringComparison.Ordinal)
-					? found
-					: found[(found.IndexOf(' ', StringComparison.Ordinal) + 1)..]),
+				.Select(match => match.Value),
 		];
 
 		// Assert
@@ -925,8 +921,9 @@ public sealed class BranchReviewSkillTests
 				]
 				:
 				[
-					"`fetch origin main`", "`diff origin/main...HEAD`", "`log --format='%h %s%n%n%b' origin/main..HEAD`",
-					"`diff --name-only origin/main...HEAD`",
+					"`fetch origin main`", "`diff --no-ext-diff --no-textconv origin/main...HEAD`",
+					"`log --format='%h %s%n%n%b' origin/main..HEAD`",
+					"`diff --no-ext-diff --no-textconv --name-only origin/main...HEAD`",
 				],
 			"these are the commands the skill gives the safe git command");
 	}
@@ -1078,11 +1075,11 @@ public sealed class BranchReviewSkillTests
 
 	// What the work checkout's `.worktrees/7` is afterwards, read with the file monitor and the hooks off.
 	private const string WorktreeRead = """
-		cd "$SCRATCH/$1"
+		cd "$SCRATCH/work"
 		export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath \
 			GIT_CONFIG_VALUE_1=/dev/null
 		at=.worktrees/7
-		echo "listed=$(git worktree list --porcelain | grep -c '^worktree ') files=$(ls -A "$at" 2> /dev/null | grep -vx .gitattributes | tr '\n' ' ')"
+		echo "listed=$(git worktree list --porcelain | grep -c '^worktree ') files=$(LC_ALL=C ls -A "$at" 2> /dev/null | grep -vx .gitattributes | tr '\n' ' ')"
 		[[ ! -e $at/.git ]] || echo "head=$(git -C "$at" log -1 --format=%s) branch=$(git -C "$at" branch --show-current)" \
 			"upstream=$(git -C "$at" config branch.fix/7-x.merge) a=$(cat "$at/a.txt")" \
 			"stored=$(git -C "$at" cat-file -p HEAD:a.txt)"
@@ -1193,7 +1190,7 @@ public sealed class BranchReviewSkillTests
 		string place = SkillText.Between(text, start, end);
 		string[] named =
 		[
-			.. Regex.Matches(text, @"\S+ (?:worktree add|worktree remove)\b[^`]*").Select(match => match.Value),
+			.. Regex.Matches(text, @"\S+ \(?`?(?:git )?worktree (?:add|remove)\b[^`]*").Select(match => match.Value),
 		];
 
 		// Assert
@@ -1202,13 +1199,13 @@ public sealed class BranchReviewSkillTests
 			skill == "workshop"
 				?
 				[
-					"a `worktree remove", "`worktree add .worktrees/<n> -b <branch> origin/main",
+					"a `worktree remove", "then `worktree add .worktrees/<n> -b <branch> origin/main",
 					"with `worktree remove .worktrees/<n>",
 				]
 				:
 				[
 					"a `worktree remove", "head: `worktree add --detach .worktrees/<n> HEAD",
-					"with `worktree remove .worktrees/<n>", "(`worktree remove --force .worktrees/<n>",
+					"with `worktree remove .worktrees/<n>", "made (`worktree remove --force .worktrees/<n>",
 				],
 			"every add and removal in the file is one of these, and none is plain git's");
 	}

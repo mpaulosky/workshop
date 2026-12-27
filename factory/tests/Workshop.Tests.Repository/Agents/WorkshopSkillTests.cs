@@ -284,7 +284,7 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		start.Should().Contain("job.cs new <n> '<title>' --manual").And.Contain("step 2").And.Contain("step 3")
-			.And.Contain("git worktree add .worktrees/<n> -b <branch> origin/main")
+			.And.Contain("`worktree add .worktrees/<n> -b <branch> origin/main`")
 			.And.Contain("job.cs move <n> build").And.Contain("Never spawn `workshop-builder`").And.Contain("Stop.");
 	}
 
@@ -1617,7 +1617,7 @@ public sealed class WorkshopSkillTests
 		// Arrange
 		string skill = ReadSkill();
 		const string before = "Keep it in your conversation as `<before>`.";
-		const string fetch = "`git fetch origin main`";
+		const string fetch = "`fetch origin main`";
 		const string pull = "`WORKSHOP_PULL=1 git pull --ff-only`";
 		const string baseline = "refresh the baseline as in step 0.";
 		const string mergesAnId = "Then merge `main` by its id, in three steps:";
@@ -8587,7 +8587,7 @@ public sealed class WorkshopSkillTests
 		// Arrange
 		ArgumentNullException.ThrowIfNull(row);
 		ArgumentNullException.ThrowIfNull(shell);
-		string block = BashBlock("command git --no-pager -C \"$folder\" \"${args[@]}\"").TrimEnd();
+		string block = BashBlock("command git --no-pager -C \"$folder\" <command>").TrimEnd();
 		string Safe(string command) => block.Replace("<folder>", ".worktrees/7", StringComparison.Ordinal)
 			.Replace("<worktree>", "", StringComparison.Ordinal)
 			.Replace("<command>", command, StringComparison.Ordinal);
@@ -8884,7 +8884,7 @@ public sealed class WorkshopSkillTests
 		#!/bin/bash
 		name=$(basename "$(dirname "$(dirname "$PWD")")")
 		printf '%s\n' "$*" "${PWD#"$SCRATCH"/}" > "$SCRATCH/$name.dotnet"
-		git status --porcelain >> "$SCRATCH/$name.dotnet"
+		command git status --porcelain >> "$SCRATCH/$name.dotnet"
 		[[ $ROW != *dotnet-fails* ]] || exit 3
 		STANDIN
 		chmod +x "$SCRATCH/bin/dotnet"
@@ -10358,7 +10358,7 @@ public sealed class WorkshopSkillTests
 		string skill = ReadSkill();
 
 		// Act
-		string rule = SkillText.Between(skill, "**The unpushed merge.**", "Then `git fetch origin main`,");
+		string rule = SkillText.Between(skill, "**The unpushed merge.**", "Then, through the safe git command");
 		string team = SkillText.Between(skill, "4. Only the head the reviewers saw merges.", "5. The lead asks the person");
 
 		// Assert
