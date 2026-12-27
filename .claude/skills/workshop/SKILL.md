@@ -153,7 +153,10 @@ The request: $ARGUMENTS
 
   ```bash
   (
-    folder='.worktrees/<n>'
+    folder="$(builtin pwd -P)/.worktrees/<n>"
+    [[ -f $folder/.git && ! -L $folder/.git && -s $folder/.git ]] \
+      && [[ $(command git --no-pager -C "$folder" rev-parse --show-toplevel 2> /dev/null) == "$folder" ]] \
+      || { builtin echo 'NO WORKTREE' >&2; exit 2; }
     list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
@@ -171,20 +174,34 @@ The request: $ARGUMENTS
       esac
     done <<< "$list"
     export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
-    command git --no-pager -C "$folder" --no-optional-locks \
+    command mkdir -p ~/.cache 2> /dev/null \
+      && own=$(command mktemp -d ~/.cache/workshop-worktree-diff.XXXXXX 2> /dev/null) || exit 1
+    trap 'command rm -rf -- "$own"' EXIT
+    command cp -p -- "$(command git --no-pager -C "$folder" rev-parse --absolute-git-dir)/index" "$own/index" || exit 1
+    GIT_INDEX_FILE="$own/index" command git --no-pager -C "$folder" --no-optional-locks \
       diff --no-ext-diff --no-textconv --submodule=short --ignore-submodules=dirty <form>
   )
   ```
 
   It prints what the plain command prints there in that form, and runs no external diff, text conversion, filter, hook,
-  file monitor or pager, and no diff inside a submodule. Any exit code but 0 means the diff couldn't be made: nothing it
+  file monitor or pager, and no diff inside a submodule. It reads a copy of the worktree's index, in a new folder
+  under `~/.cache` that it removes however it ends, since `git diff` writes the index it reads when a file's times
+  changed, whatever its options: the worktree's own index keeps its bytes. The copy keeps the index's own time, by
+  which git tells a file changed in the index's last second from an unchanged one. Before it lists anything, it fails with `NO WORKTREE` when
+  `.worktrees/<n>` holds no `.git` file of its own, or when git's top-level folder there is another one
+  (`core.worktree`): git would answer for another folder. Any exit code but 0 means the diff couldn't be made: nothing it
   printed is read, and no list it gave is taken as empty.
 - **The merge undo.** To undo an uncommitted conflict merge in a manual Job's worktree, run this command from the
   repository's root, outside the sandbox, and never a plain `git merge --abort`, which runs the same programs:
 
   ```bash
   (
-    folder='.worktrees/<n>'
+    folder="$(builtin pwd -P)/.worktrees/<n>"
+    [[ -f $folder/.git && ! -L $folder/.git && -s $folder/.git ]] \
+      && [[ $(command git --no-pager -C "$folder" rev-parse --show-toplevel 2> /dev/null) == "$folder" ]] \
+      || { builtin echo 'NO WORKTREE' >&2; exit 2; }
+    dir=$(command git --no-pager -C "$folder" rev-parse --absolute-git-dir) && [[ -f $dir/MERGE_HEAD ]] \
+      || { builtin echo 'NO MERGE' >&2; exit 1; }
     list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
@@ -203,12 +220,17 @@ The request: $ARGUMENTS
       esac
     done <<< "$list"
     export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
-    command git --no-pager -C "$folder" merge --abort
+    command git --no-pager -C "$folder" reset --merge
   )
   ```
 
   It leaves the head, the index and the files as they were before the merge, with no merge open, and starts no git
-  inside a submodule. Any exit code but 0 means the merge is still open.
+  inside a submodule. It undoes only a merge that is open, which the worktree's own `MERGE_HEAD` file says, never a
+  branch or a tag of that name: with none it fails with `NO MERGE` and changes nothing, staged changes included. It
+  never applies an autostash to the files, which would run a merge driver: one the merge kept goes to git's stash
+  list. Like the worktree diff, it fails with `NO WORKTREE` before it lists anything when `.worktrees/<n>` holds no
+  `.git` file of its own or git's top-level folder there is another one. Any exit code but 0 means the merge is still
+  open.
 - **A dirty worktree at the Gate.** `gate.cs` refuses a worktree that isn't clean with `Gate.DirtyWorktree`, naming the
   files, in step 5.2 and in step 7.4.2. When the message starts with `The worktree has only empty untracked files`, the
   files are a sandbox's placeholders, which go once its commands have ended: wait 60 seconds in the background (`sleep
