@@ -7,6 +7,8 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Text;
+
 using Workshop.Cleanup;
 using Workshop.Config;
 using Workshop.Issues;
@@ -516,11 +518,11 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		WorktreeGitTests.Planted planted = new(outside.Path);
 		string worktree = Path.Combine(_clone, ".worktrees", "7");
 		string file = Path.Combine(worktree, "work.txt");
-		string head = await BranchWithAFile("feature/7-hidden", "7");
+		await BranchWithAFile("feature/7-hidden", "7");
+		string head = await CommitAttribute("feature/7-hidden", worktree, "work.txt filter=planted");
 		Pull("feature/7-hidden", new BranchPull(20, Open: false, Merged: true, head));
 		await GitIn(
 			worktree, "config", "filter.planted.clean", planted.Program("planted", "cat > /dev/null\nprintf 'work\\n'"));
-		await WorktreeGitTests.Planted.AttributeAsync(_git, worktree, "work.txt filter=planted");
 		bool before = changed == "before the status";
 		if (before)
 		{
@@ -569,7 +571,8 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		using TempDirectory outside = new();
 		WorktreeGitTests.Planted planted = new(outside.Path);
 		string worktree = Path.Combine(_clone, ".worktrees", "8");
-		string head = await BranchWithAFile("feature/8-done", "8");
+		await BranchWithAFile("feature/8-done", "8");
+		string head = await CommitAttribute("feature/8-done", worktree, "work.txt filter=planted");
 		Pull("feature/8-done", new BranchPull(21, Open: false, Merged: true, head));
 		string marker = program switch { "fsmonitor" or "hook" => program, _ => "planted" };
 
@@ -581,7 +584,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 				touched = [];
 				break;
 			case "clean filter":
-				await planted.FilterAsync(_git, worktree, "work.txt");
+				await planted.FilterProgramAsync(_git, worktree, "work.txt");
 				break;
 			case "hook":
 				await planted.HookAsync(_git, worktree);
@@ -589,7 +592,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 				break;
 			default:
 				await Git("config", "extensions.worktreeConfig", "true");
-				await planted.FilterAsync(_git, worktree, "work.txt", worktreeConfig: true);
+				await planted.FilterProgramAsync(_git, worktree, "work.txt", worktreeConfig: true);
 				break;
 		}
 
@@ -612,13 +615,14 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		using TempDirectory outside = new();
 		WorktreeGitTests.Planted planted = new(outside.Path);
 		string worktree = Path.Combine(_clone, ".worktrees", "8");
-		string head = await BranchWithAFile("feature/8-done", "8");
+		await BranchWithAFile("feature/8-done", "8");
+		string head = await CommitAttribute("feature/8-done", worktree, "work.txt filter=");
 		Pull("feature/8-done", new BranchPull(21, Open: false, Merged: true, head));
 
 		// Planted once the trusted repository's branches are listed, before anything in the checkout is looked at.
 		WhenAskedFor("feature/8-done", async () =>
 		{
-			await planted.FilterAsync(_git, worktree, "work.txt", filter: string.Empty, marker: "empty");
+			await planted.FilterProgramAsync(_git, worktree, "work.txt", filter: string.Empty, marker: "empty");
 			await planted.ControlAsync(_git, worktree, ["empty"], ["work.txt"]);
 		});
 		WorktreeGitTests.RecordingGit git = new(_git);
@@ -1258,6 +1262,183 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		(await OriginBranches()).Should().Equal(atOrigin).And.Contain(["feature/1-done", "feature/2-other"]);
 	}
 
+	// git worktree prune drops the record of a worktree whose .git is gone, and with the record goes the only thing
+	// that says its branch is checked out: the next run would delete a merged branch whose worktree still holds work.
+	// So no prune runs while a worktree git lists has its folder on disk with no .git in it.
+	[Theory]
+	[InlineData("a trusted repository")]
+	[InlineData("no trusted repository")]
+	[InlineData("two worktrees, where only the later one lost its .git")]
+	[InlineData("a linked worktree outside .worktrees/")]
+	[InlineData("a .git deleted after the run's first listing")]
+	[InlineData("a listing before the prune that fails")]
+	[InlineData("a folder name with a line break")]
+	[InlineData("a folder name that isn't UTF-8")]
+	[InlineData("a parent folder that can't be searched")]
+	[InlineData("a dry run with a trusted repository")]
+	[InlineData("a dry run with no trusted repository")]
+	public async Task RunAsync_KeptWorktreeWhoseGitIsGone_KeepsItsRecordAndBranchOnEveryRun(string row)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		const string Kept = "feature/60-kept";
+		bool lineBreak = row == "a folder name with a line break";
+		Assert.SkipWhen(lineBreak && OperatingSystem.IsWindows(), "Windows holds no name with a line break.");
+		const string Utf8Name = "\"$0\"";
+		const string OddName = "\"$0$(printf '\\377')odd\"";
+		bool notUtf8 = row == "a folder name that isn't UTF-8";
+		bool locked = row == "a parent folder that can't be searched";
+		Assert.SkipWhen((notUtf8 || locked) && OperatingSystem.IsWindows(), "Windows holds no such name or mode.");
+		Assert.SkipWhen(locked && Environment.IsPrivilegedProcess, "Root searches a folder without the permission too.");
+		bool trusted = !lineBreak && !notUtf8 && !locked
+			&& !row.EndsWith("no trusted repository", StringComparison.Ordinal);
+		bool outside = row == "a linked worktree outside .worktrees/";
+		bool later = row == "a .git deleted after the run's first listing";
+		bool fails = row == "a listing before the prune that fails";
+		string[] args = row.StartsWith("a dry run", StringComparison.Ordinal) ? ["--dry-run"] : [];
+		if (row.StartsWith("two worktrees", StringComparison.Ordinal))
+		{
+			// Listed before the other one, and whole.
+			await Branch("feature/59-whole", worktree: "59");
+		}
+
+		// The folder as the test makes it, and as git lists it: .NET can't make a name that isn't UTF-8, so that folder
+		// is renamed afterwards, and reads back with U+FFFD in the byte's place.
+		string made = outside ? Path.Combine(_folder.Path, "elsewhere")
+			: locked ? Path.Combine(_folder.Path, "locked", "w")
+			: Path.Combine(_clone, ".worktrees", lineBreak ? "60\nodd" : "60");
+		string worktree = notUtf8 ? made + "\uFFFDodd" : made;
+		string head = await Branch(Kept);
+		await Git("worktree", "add", made, Kept);
+		Pull(Kept, new BranchPull(60, Open: false, Merged: true, head));
+		string unsaved = Path.Combine(made, "unsaved.txt");
+		await File.WriteAllTextAsync(unsaved, "work\n", TestContext.Current.CancellationToken);
+		if (later)
+		{
+			// GitHub is asked after the run listed the worktrees and before anything is removed.
+			WhenAskedFor(Kept, () =>
+			{
+				File.Delete(Path.Combine(worktree, ".git"));
+				return Task.CompletedTask;
+			});
+		}
+		else
+		{
+			File.Delete(Path.Combine(made, ".git"));
+		}
+
+		if (notUtf8)
+		{
+			// The record names the folder by its bytes, "60", the byte 0xFF and "odd".
+			Assert.SkipUnless(
+				await RenamedAsync(made, Utf8Name, OddName), "This file system refuses a name that isn't UTF-8.");
+			await File.WriteAllBytesAsync(
+				Path.Combine(_clone, ".git", "worktrees", "60", "gitdir"),
+				[.. Encoding.UTF8.GetBytes(made), 0xFF, .. Encoding.UTF8.GetBytes("odd/.git\n")],
+				TestContext.Current.CancellationToken);
+		}
+
+		// The folder is still there, but nothing in it can be looked at from outside.
+		string parent = Path.GetDirectoryName(made)!;
+		if (locked && !OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+		}
+
+		// Each run lists the worktrees when it starts and once more before the prune: the second listing is the one that
+		// fails.
+		int listings = 0;
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Answer = call => fails && call.Contains("list") && ++listings % 2 == 0
+				? new CommandResult(128, string.Empty, "fatal: the worktrees can't be listed\n")
+				: null,
+		};
+		string? repository = trusted ? GitBranchPushTests.Repository : null;
+		string line = outside ? $"KEPT local {Kept}: checked out at {worktree}, outside .worktrees/"
+			: trusted ? $"KEPT local {Kept}: its worktree has uncommitted changes"
+			: $"KEPT local {Kept}: no trusted repository can say whether it merged";
+
+		// Act
+		int first;
+		int printed;
+		int second;
+		try
+		{
+			first = await new CleanCli(
+					_clone, git, _pulls, _output, _error, repository, [GitBranchPushTests.Repository], _scratch.Path)
+				.RunAsync(args, TestContext.Current.CancellationToken);
+			printed = _output.ToString().Length;
+			second = await new CleanCli(
+					_clone, git, _pulls, _output, _error, repository, [GitBranchPushTests.Repository], _scratch.Path)
+				.RunAsync(args, TestContext.Current.CancellationToken);
+		}
+		finally
+		{
+			// So the file can be read back and the test's folder removed. The record keeps the name git listed.
+			if (locked && !OperatingSystem.IsWindows())
+			{
+				File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+
+			if (notUtf8)
+			{
+				await RenamedAsync(made, OddName, Utf8Name);
+			}
+		}
+
+		// Assert
+		first.Should().Be(0, _error.ToString());
+		second.Should().Be(0, _error.ToString());
+		(await Branches()).Should().Contain(Kept);
+		(await Git("worktree", "list", "--porcelain", "-z")).Split('\0').Should().Contain($"worktree {worktree}");
+		(await File.ReadAllTextAsync(unsaved, TestContext.Current.CancellationToken)).Should().Be("work\n");
+		git.Of("prune").Should().BeEmpty("a prune would drop the record that says the branch is checked out");
+		foreach (string run in (string[])[_output.ToString()[..printed], _output.ToString()[printed..]])
+		{
+			Lines(run).Where(printedLine => printedLine.Contains($" local {Kept}", StringComparison.Ordinal))
+				.Should().Equal(line);
+		}
+
+		if (fails)
+		{
+			listings.Should().Be(4, "each run lists the worktrees afresh right before the prune");
+		}
+	}
+
+	// The guard is only for a folder that is there without its .git: a worktree whose folder is gone has nothing left
+	// to keep, and its record is still dropped at the end of a run.
+	[Theory]
+	[InlineData("beside a whole worktree, with a trusted repository")]
+	[InlineData("beside a whole worktree, with no trusted repository")]
+	[InlineData("beside a whole worktree, in a bare repository")]
+	public async Task RunAsync_WorktreeWhoseFolderIsGone_PrunesItsRecord(string row)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		bool bare = row.EndsWith("in a bare repository", StringComparison.Ordinal);
+		string root = bare ? _origin : _clone;
+		string whole = Path.Combine(_folder.Path, "whole");
+		string gone = Path.Combine(_folder.Path, "gone");
+		await GitIn(root, "worktree", "add", whole, "-b", "feature/61-whole", "main");
+		await GitIn(root, "worktree", "add", gone, "-b", "feature/62-gone", "main");
+		Directory.Delete(gone, recursive: true);
+		WorktreeGitTests.RecordingGit git = new(_git);
+		CleanCli sut = new(
+			root, git, _pulls, _output, _error,
+			row.EndsWith("with a trusted repository", StringComparison.Ordinal) ? GitBranchPushTests.Repository : null,
+			[GitBranchPushTests.Repository], _scratch.Path);
+
+		// Act
+		int exitCode = await sut.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0, _error.ToString());
+		string[] listed = (await GitIn(root, "worktree", "list", "--porcelain", "-z")).Split('\0');
+		listed.Should().Contain($"worktree {whole}").And.NotContain($"worktree {gone}");
+		git.Of("prune").Should().ContainSingle();
+	}
+
 	[Theory]
 	[InlineData("a run that cleans")]
 	[InlineData("a git init that fails")]
@@ -1736,6 +1917,15 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		return head;
 	}
 
+	// Commits an attribute on a branch, in its worktree's .gitattributes, and pushes it: a status refuses an attribute
+	// no commit holds, and the branch's new head is the one its pull request merged.
+	private async Task<string> CommitAttribute(string branch, string worktree, string line)
+	{
+		await WorktreeGitTests.Planted.AttributeAsync(_git, worktree, line, committed: true);
+		await Git("push", "origin", branch);
+		return (await GitIn(worktree, "rev-parse", "HEAD")).Trim();
+	}
+
 	private Task<int> Clean(params string[] args)
 	{
 		return CleanWith(_git, args);
@@ -1754,6 +1944,15 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 		}
 
 		return head;
+	}
+
+	// Renames a folder with the shell, which can spell a name that isn't UTF-8, and answers whether it did. The
+	// folder's path is $0 in both names.
+	private static async Task<bool> RenamedAsync(string folder, string from, string to)
+	{
+		CommandResult moved = await new ProcessCommandRunner("sh").RunAsync(
+			["-c", $"mv {from} {to}", folder], CancellationToken.None);
+		return moved.ExitCode == 0;
 	}
 
 	private async Task<string> Commit(string message)
