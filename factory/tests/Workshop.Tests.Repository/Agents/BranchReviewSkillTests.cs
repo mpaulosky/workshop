@@ -159,7 +159,7 @@ public sealed class BranchReviewSkillTests
 		ArgumentNullException.ThrowIfNull(row);
 		ArgumentNullException.ThrowIfNull(shell);
 		string script = StatusCommand(WorkshopSkillPath);
-		string[] gitCalls = [.. Regex.Matches(script, @"\bgit\b[^\n]*").Select(call => call.Value)];
+		string[] gitCalls = [.. Regex.Matches(script, @"(?<![./])\bgit\b[^\n]*").Select(call => call.Value)];
 		string[] shellControl = shell.Length == 0 ? [] : await WorkshopSkillTests.PersonsShellControlAsync(shell);
 		string scratch = Directory.CreateTempSubdirectory("status-command-test-").FullName;
 		string work = row == "worktree-config" ? "work-linked" : "work";
