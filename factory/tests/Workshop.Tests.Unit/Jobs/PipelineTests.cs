@@ -2277,7 +2277,8 @@ public sealed class PipelineTests : IDisposable
 		}
 
 		_pulls.ListMergedAsync(Arg.Any<CancellationToken>()).Returns(
-			Outcome<IReadOnlyList<MergedPull>>.Ok([new MergedPull(6, "feature/42-first-half", FixedTime.Noon)]));
+			Outcome<IReadOnlyList<MergedPull>>.Ok(
+				[new MergedPull(6, "feature/42-first-half", FixedTime.Noon, InThisRepository: true)]));
 
 		// Act
 		string? errorCode = merge
