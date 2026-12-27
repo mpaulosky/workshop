@@ -64,11 +64,13 @@ public sealed class GitBranchChanges(ICommandRunner git) : IBranchChanges
 
 		// No context lines, so every line after a hunk's header is one it removes or adds. A submodule is shown by its
 		// commits, whatever diff.submodule says, so no diff is started in one.
+		// --text prints a file's lines though an attribute turns its diff off, which a committed .gitattributes can do,
+		// and the two prefixes are the ones GitDiff expects, whatever diff.dstPrefix and diff.noprefix say.
 		CommandResult lines = await ObjectsAsync(
 			worktree,
 			[
 				"diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--no-renames",
-				$"{main}...{judged}", "--", "*.cs", "*.razor",
+				"--text", "--src-prefix=a/", "--dst-prefix=b/", $"{main}...{judged}", "--", "*.cs", "*.razor",
 			],
 			cancellationToken).ConfigureAwait(false);
 		if (lines.ExitCode != 0)
