@@ -761,10 +761,11 @@ holds or releases a push, or skips a person. It judges four kinds of file, and a
   `permissions.allow`, `sandbox.filesystem.allowWrite`, `sandbox.filesystem.allowRead` or
   `sandbox.excludedCommands`, `sandbox.enabled` no longer true, and the file's removal. Any other key whose value
   differs, such as `hooks`, is `cantJudge`.
-- **Agents** (`.claude/agents/*.md`, the folder's own files). Only the frontmatter is read: a tool added to `tools`,
-  a new or changed `mcpServers` server, a `tools` list removed and a new agent without one `loosens`, a `tools` key
-  with no value or a blank one counting as no list; a change to any key but `name`, `description`, `model`, `tools`
-  and `mcpServers` is `cantJudge`. A deleted agent `tightens`.
+- **Agents** (`.claude/agents/*.md`, the folder's own files). In the frontmatter, a tool added to `tools`, a new or
+  changed `mcpServers` server, a `tools` list removed and a new agent without one `loosens`, a `tools` key with no
+  value or a blank one counting as no list; a change to any key but `name`, `description`, `model`, `tools` and
+  `mcpServers` is `cantJudge`. A change to an existing agent's text below the frontmatter is `cantJudge` when nothing
+  in the frontmatter loosens. A deleted agent `tightens`.
 - **`factory/checks.sh`**. The head must keep every non-blank line from before, as the same line in the same order:
   one removed or commented out `loosens`, naming its old line number, and so does the file's removal.
 
