@@ -8864,7 +8864,8 @@ public sealed class WorkshopSkillTests
 		# What main gets after the worktrees were made: a changed line of a.txt and a new file.
 		cd "$SCRATCH/origin"
 		case $ROW in
-			merge-nothing* | format* | commit-one* | commit-two* | commit-planted* | commit-inherited* | commit-failed* | commit-shell*) ;;
+			merge-nothing* | format* | commit-one* | commit-two* | commit-planted* | commit-inherited* \
+				| commit-failed* | commit-shell*) ;;
 			*) printf 'a\ntheirs\nc\n' > a.txt; printf 'new\n' > c.txt; git add -A; git commit -q -m second ;;
 		esac
 		for name in control work; do
@@ -8889,7 +8890,8 @@ public sealed class WorkshopSkillTests
 		STANDIN
 		chmod +x "$SCRATCH/bin/dotnet"
 		if [[ $ROW == *failed-listing* ]]; then
-			printf '#!/bin/bash\n[[ " $* " != *" config "* ]] || exit 7\nexec %s "$@"\n' "$(command -v git)" > "$SCRATCH/bin/git"
+			printf '#!/bin/bash\n[[ " $* " != *" config "* ]] || exit 7\nexec %s "$@"\n' "$(command -v git)" \
+				> "$SCRATCH/bin/git"
 			chmod +x "$SCRATCH/bin/git"
 		fi
 		""";

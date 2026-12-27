@@ -279,7 +279,8 @@ public sealed class BranchReviewSkillTests
 			(_, string control, _) = await RunBashAsync(
 				"""
 				job="$SCRATCH/control/.worktrees/7"
-				[[ $ROW != main-* && $ROW != cdpath-main && $ROW != linked-dot && $ROW != symlinked-* ]] || job="$SCRATCH/control"
+				[[ $ROW != main-* && $ROW != cdpath-main && $ROW != linked-dot && $ROW != symlinked-* ]] \
+					|| job="$SCRATCH/control"
 				echo "$(git -C "$job" rev-parse --show-toplevel) $(git -C "$job" rev-parse --absolute-git-dir)"
 				""",
 				scratch,
@@ -698,7 +699,10 @@ public sealed class BranchReviewSkillTests
 	// pull with the prefix the skill writes before the last line's `command`.
 	private static string SafeGitScript(
 		string block, string folder, string worktree, string command, bool pull = false) =>
-		block.Replace("\n  " + SafeGitLastLine, (pull ? "\n  WORKSHOP_PULL=1 " : "\n  ") + SafeGitLastLine, StringComparison.Ordinal)
+		block.Replace(
+			"\n  " + SafeGitLastLine,
+			(pull ? "\n  WORKSHOP_PULL=1 " : "\n  ") + SafeGitLastLine,
+			StringComparison.Ordinal)
 			.Replace("<folder>", folder, StringComparison.Ordinal)
 			.Replace("<worktree>", worktree, StringComparison.Ordinal)
 			.Replace("<command>", command, StringComparison.Ordinal);
@@ -726,7 +730,8 @@ public sealed class BranchReviewSkillTests
 			"c=$(cat c.txt 2> /dev/null) status=$(git status --porcelain --ignore-submodules=all | tr '\n' ';')" \
 			"stash=$(git stash list | wc -l)"
 		[[ ! -d sub ]] || echo "sub=$(git -C sub log -1 --format=%s) s=$(cat sub/s.txt)" \
-			"new=$(git -C sub cat-file -e "$(git -C "$SCRATCH/sub-origin" rev-parse HEAD)" 2> /dev/null && echo yes || echo no)"
+			"new=$(git -C sub cat-file -e "$(git -C "$SCRATCH/sub-origin" rev-parse HEAD)" 2> /dev/null \
+				&& echo yes || echo no)"
 		""";
 
 	private const string SafeGitSetup = """
@@ -834,7 +839,8 @@ public sealed class BranchReviewSkillTests
 		rm -f "$SCRATCH"/*.ran
 		if [[ $ROW == *failed-listing* ]]; then
 			mkdir -p "$SCRATCH/bin"
-			printf '#!/bin/bash\n[[ " $* " != *" config "* ]] || exit 7\nexec %s "$@"\n' "$(command -v git)" > "$SCRATCH/bin/git"
+			printf '#!/bin/bash\n[[ " $* " != *" config "* ]] || exit 7\nexec %s "$@"\n' "$(command -v git)" \
+				> "$SCRATCH/bin/git"
 			chmod +x "$SCRATCH/bin/git"
 		fi
 		""";
@@ -875,13 +881,14 @@ public sealed class BranchReviewSkillTests
 		+ "couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.")]
 	[InlineData("branch-review", "## 1. Find the change", "The status command, here and in section 5",
 		"2. Run `fetch origin main`, then `diff --no-ext-diff --no-textconv origin/main...HEAD`, each through the safe "
-		+ "git command, for `.`. When either fails, stop the review and tell the person that the change couldn't be read, and never say there's "
-		+ "nothing to review. An empty diff from a command that exited 0: say there's nothing to review and stop.")]
+		+ "git command, for `.`. When either fails, stop the review and tell the person that the change couldn't be read, "
+		+ "and never say there's nothing to review. An empty diff from a command that exited 0: say there's nothing to "
+		+ "review and stop.")]
 	[InlineData("branch-review", "## 3. Lay out the folder", "## 4. Pick the reviewers",
 		"- `build.md`: what `log --format='%h %s%n%n%b' origin/main..HEAD` shows through the safe git command, for `.`, "
 		+ "under a line saying they are the branch's commits. - `review.diff`: what `diff --no-ext-diff --no-textconv "
-		+ "origin/main...HEAD` shows through the safe git command, for `.`. When either command fails, stop the review and tell the person, and "
-		+ "write neither file.")]
+		+ "origin/main...HEAD` shows through the safe git command, for `.`. When either command fails, stop the review and "
+		+ "tell the person, and write neither file.")]
 	[InlineData("branch-review", "## 4. Pick the reviewers", "## 5. Get the app ready",
 		"so add them yourself from `diff --no-ext-diff --no-textconv --name-only origin/main...HEAD`, run through the "
 		+ "safe git command for `.`: a file matching `protectedPaths` or `humanPaths` adds `security`")]
@@ -919,7 +926,8 @@ public sealed class BranchReviewSkillTests
 			" ");
 		string[] named =
 		[
-			.. Regex.Matches(prose, @"(\S+ \S+ \S+ `|`\S+ )\bgit(?: -C \S+)* (?:fetch|pull|log|diff|merge|commit)(?![\w-])[^`]*")
+			.. Regex.Matches(prose, @"(\S+ \S+ \S+ `|`\S+ )\bgit(?: -C \S+)* (?:fetch|pull|log|diff|merge|commit)"
+					+ @"(?![\w-])[^`]*")
 				.Select(match => match.Value),
 		];
 
@@ -1099,7 +1107,8 @@ public sealed class BranchReviewSkillTests
 		export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath \
 			GIT_CONFIG_VALUE_1=/dev/null
 		at=.worktrees/7
-		echo "listed=$(git worktree list --porcelain | grep -c '^worktree ') files=$(LC_ALL=C ls -A "$at" 2> /dev/null | grep -vx .gitattributes | tr '\n' ' ')"
+		echo "listed=$(git worktree list --porcelain | grep -c '^worktree ')" \
+			"files=$(LC_ALL=C ls -A "$at" 2> /dev/null | grep -vx .gitattributes | tr '\n' ' ')"
 		[[ ! -e $at/.git ]] || echo "head=$(git -C "$at" log -1 --format=%s) branch=$(git -C "$at" branch --show-current)" \
 			"upstream=$(git -C "$at" config branch.fix/7-x.merge) a=$(cat "$at/a.txt")" \
 			"stored=$(git -C "$at" cat-file -p HEAD:a.txt)"
