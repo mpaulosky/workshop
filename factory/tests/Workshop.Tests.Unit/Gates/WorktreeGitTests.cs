@@ -4003,6 +4003,16 @@ public sealed class WorktreeGitTests : IDisposable
 			// Assert
 			asked.Should().Be(new CommandResult(0, " M one.txt\n", string.Empty));
 			scripted.Tokens.Should().HaveCountGreaterThan(3).And.OnlyContain(token => token.CanBeCanceled);
+
+			// The public overload only adds the platform and the system's clock to the overload below, which hands in no
+			// limit: asked with a clock that records, each command's timer is due at the usual limit.
+			RecordingTime clock = new(() => scripted.Calls.Count);
+			int before = scripted.Calls.Count;
+			CommandResult timed = await WorktreeGit.StatusAsync(
+				scripted, Worktree, OperatingSystem.IsWindows(), clock, CancellationToken.None);
+			timed.Should().Be(asked);
+			clock.Made.Should().HaveCount(before, "the same commands run, each with a timer of its own")
+				.And.OnlyContain(timer => timer.Due == TimeSpan.FromMinutes(2));
 			return;
 		}
 
@@ -4015,6 +4025,16 @@ public sealed class WorktreeGitTests : IDisposable
 			// Assert
 			removed.Should().Be(new CommandResult(128, string.Empty, "its worktree has uncommitted changes\n"));
 			scripted.Tokens.Should().HaveCountGreaterThan(3).And.OnlyContain(token => token.CanBeCanceled);
+
+			// As above: the removal's own status, asked through the overload the public one hands the platform and the
+			// system's clock to.
+			RecordingTime clock = new(() => scripted.Calls.Count);
+			int before = scripted.Calls.Count;
+			CommandResult timed = await WorktreeGit.RemoveUnchangedAsync(
+				scripted, "/repo", Worktree, OperatingSystem.IsWindows(), clock, CancellationToken.None);
+			timed.Should().Be(removed);
+			clock.Made.Should().HaveCount(before, "the same commands run, each with a timer of its own")
+				.And.OnlyContain(timer => timer.Due == TimeSpan.FromMinutes(2));
 			return;
 		}
 
@@ -5508,9 +5528,9 @@ public sealed class WorktreeGitTests : IDisposable
 
 		// A text conversion for the files a pattern names, which git diff runs before it compares them. Its marker is
 		// "textconv".
-		public async Task TextconvAsync(ICommandRunner git, string folder, string pattern, bool committed = false)
+		public async Task TextconvAsync(ICommandRunner git, string folder, string pattern)
 		{
-			await AttributeAsync(git, folder, $"{pattern} diff=planted", committed);
+			await AttributeAsync(git, folder, $"{pattern} diff=planted");
 			await GitAsync(git, folder, "config", "diff.planted.textconv", Program("textconv", "cat \"$1\""));
 		}
 
