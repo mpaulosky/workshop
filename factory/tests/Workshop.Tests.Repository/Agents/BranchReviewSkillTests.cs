@@ -548,6 +548,11 @@ public sealed class BranchReviewSkillTests
 			"pull-autostash", Pull, true, 1, "Updating <id>..<id>\n",
 			"head=first origin=second a=edited c= status= M a.txt; stash=0\n", ""
 		},
+		// The same edit with `pull.rebase` and `rebase.autoStash`, the other way a pull comes to stash.
+		{
+			"pull-autostash-rebase", Pull, true, 1, "Updating <id>..<id>\n",
+			"head=first origin=second a=edited c= status= M a.txt; stash=0\n", ""
+		},
 		{ "diff-external", Diff, true, 0, DiffPrinted, Local, "" },
 		{ "diff-driver-command", Diff, true, 0, DiffPrinted, Local, "" },
 		{ "diff-textconv", Diff, true, 0, DiffPrinted, Local, "" },
@@ -620,6 +625,10 @@ public sealed class BranchReviewSkillTests
 
 				// Assert
 				hookExit.Should().Be(exitCode, hookError);
+				string workshop = await File.ReadAllTextAsync(WorkshopSkillPath, TestContext.Current.CancellationToken);
+				Regex.Replace(workshop, @"\s+", " ").Should().Contain(
+					"For a pull alone, write `WORKSHOP_PULL=1` and a space before the last line's `command`: that prefix is "
+					+ "how the main-checkout hook tells `/workshop`'s own pulls apart.");
 				script.Should().EndWith(
 					(pull ? "\n  WORKSHOP_PULL=1 " : "\n  ") + "command git --no-pager -C \"$folder\" " + command + "\n)\n");
 				return;
@@ -662,6 +671,14 @@ public sealed class BranchReviewSkillTests
 			Regex.Replace(output, "[0-9a-f]{7,64}", "<id>").Should().Be(printed);
 			read.Should().Be(end);
 			SafeGitCommand(SkillPath).Should().Be(block, "both skills state the same command");
+			string[] skills = command.StartsWith("diff ", StringComparison.Ordinal) ? [WorkshopSkillPath, SkillPath] : [];
+			foreach (string skill in skills)
+			{
+				string text = await File.ReadAllTextAsync(skill, TestContext.Current.CancellationToken);
+				Regex.Replace(text, @"\s+", " ").Should().Contain(
+					"A diff is given with `--no-ext-diff --no-textconv` after the word `diff`, so no external diff or text "
+					+ "conversion runs.");
+			}
 		}
 		finally
 		{
@@ -772,6 +789,9 @@ public sealed class BranchReviewSkillTests
 				*textconv*) git config diff.planted.textconv "$program" ;;
 				*submodule-filter*) git config submodule.recurse true; git -C sub config filter.x.smudge "$program" ;;
 				*submodule-hook*) cp "$program" .git/modules/sub/hooks/reference-transaction ;;
+				*autostash-rebase*) git config pull.rebase true; git config rebase.autoStash true
+					git config merge.planted.driver "$program %A %O %B"
+					printf 'edited\n' > a.txt ;;
 				*autostash*) git config merge.autoStash true; git config merge.planted.driver "$program %A %O %B"
 					printf 'edited\n' > a.txt ;;
 				*promisor*)
