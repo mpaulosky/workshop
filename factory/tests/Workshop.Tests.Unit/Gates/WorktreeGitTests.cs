@@ -3858,6 +3858,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("a link to an empty plain file at info/attributes", "info/attributes")]
 	[InlineData("a folder at info/attributes", "info/attributes")]
 	[InlineData("an empty info/attributes of mode 444", "info/attributes")]
+	[InlineData("an info folder that can't be searched", "info/attributes")]
 	[InlineData("core.attributesFile with an empty value", "core.attributesFile")]
 	[InlineData("core.eol with an empty value", "core.eol")]
 	[InlineData("core.autocrlf in the repository and also inherited through GIT_CONFIG_COUNT", "core.autocrlf")]
@@ -3869,7 +3870,8 @@ public sealed class WorktreeGitTests : IDisposable
 		ArgumentNullException.ThrowIfNull(row);
 		ArgumentNullException.ThrowIfNull(setting);
 		bool linkOrPipe = row.Contains("link", StringComparison.Ordinal) || row.Contains("pipe", StringComparison.Ordinal);
-		bool readOnly = row.EndsWith("mode 444", StringComparison.Ordinal);
+		bool unsearchable = row == "an info folder that can't be searched";
+		bool readOnly = unsearchable || row.EndsWith("mode 444", StringComparison.Ordinal);
 		Assert.SkipWhen(linkOrPipe && OperatingSystem.IsWindows(), "A shell makes the pipe, and a link needs a privilege.");
 		Assert.SkipWhen(readOnly && OperatingSystem.IsWindows(), "Windows keeps no such mode.");
 		Assert.SkipWhen(readOnly && Environment.IsPrivilegedProcess, "Root writes a file without the permission too.");
@@ -3973,6 +3975,12 @@ public sealed class WorktreeGitTests : IDisposable
 				await File.WriteAllTextAsync(attributes, string.Empty, TestContext.Current.CancellationToken);
 				SetMode(attributes, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
 				break;
+			case "an info folder that can't be searched":
+				// Nothing is at info/attributes, but the folder it would be in may be listed and not searched, so no
+				// look can tell.
+				File.Exists(attributes).Should().BeFalse();
+				SetMode(Path.GetDirectoryName(attributes)!, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+				break;
 			case "core.attributesFile with an empty value":
 				await GitAsync(real, root, "config", "core.attributesFile", string.Empty);
 				break;
@@ -3993,9 +4001,22 @@ public sealed class WorktreeGitTests : IDisposable
 
 		// Act
 		// On another thread and under a limit, so code that reads the pipe fails the test and doesn't hang it.
-		CommandResult status = await Task
-			.Run(() => WorktreeGit.StatusAsync(git, worktree, TestContext.Current.CancellationToken))
-			.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+		CommandResult status;
+		try
+		{
+			status = await Task
+				.Run(() => WorktreeGit.StatusAsync(git, worktree, TestContext.Current.CancellationToken))
+				.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+		}
+		finally
+		{
+			if (unsearchable)
+			{
+				SetMode(
+					Path.GetDirectoryName(attributes)!,
+					UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
 
 		// Assert
 		if (setting.Length == 0)
