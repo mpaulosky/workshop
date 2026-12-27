@@ -115,12 +115,19 @@ The request: $ARGUMENTS
   still runs at once, without waiting for the gate. Nothing in the scripts holds a run to this rule: no lock counts
   the gates.
 - **The status command.** Wherever this skill reads what a checkout or a worktree holds uncommitted, run this command
-  outside the sandbox, with `<folder>` the folder, `.` for the main checkout, and never a plain `git status`, which runs
-  the programs the folder's git config names:
+  from the repository's root, outside the sandbox, with `<folder>` the folder, `.` for the main checkout and
+  `.worktrees/<n>` for a Job's worktree, and never a plain `git status`, which runs the programs the folder's git
+  config names:
 
   ```bash
   (
-    folder='<folder>'
+    given='<folder>'
+    folder=$(builtin pwd -P)
+    [[ $given == . ]] || folder+="/$given"
+    { [[ -f $folder/.git && ! -L $folder/.git && -s $folder/.git ]] \
+      || [[ $given == . && -d $folder/.git && ! -L $folder/.git ]]; } \
+      && [[ $(command git --no-pager -C "$folder" rev-parse --show-toplevel 2> /dev/null) == "$folder" ]] \
+      || { builtin echo 'NO WORKTREE' >&2; exit 2; }
     list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
@@ -144,7 +151,10 @@ The request: $ARGUMENTS
   ```
 
   It prints what `git status --porcelain --untracked-files=all` prints for the folder and runs no program its git config
-  names. A folder is clean only when the command exits 0 and prints nothing: one that fails prints no status, so its
+  names. Before it lists anything, it fails with `NO WORKTREE` on stderr and no output when git would answer for
+  another folder than the one it was given: a folder that holds no plain, non-empty `.git` file of its own, where for
+  `.` a `.git` folder of its own counts too, or one whose top-level folder, by its physical path, is another one.
+  A folder is clean only when the command exits 0 and prints nothing: one that fails prints no status, so its
   empty output never counts as clean.
 - **The worktree diff.** Wherever this skill shows or lists what a manual Job's worktree holds uncommitted, run this
   command from the repository's root, outside the sandbox, and never a plain `git diff`, which runs the programs the
