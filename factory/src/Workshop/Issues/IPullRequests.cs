@@ -29,16 +29,16 @@ public interface IPullRequests
 	Task<Outcome<IReadOnlyList<PullRequest>>> ListOpenAsync(CancellationToken cancellationToken);
 
 	/// <summary>
-	///   Lists the pull requests merged into <c>main</c> among all the closed ones, read to the last page, forks'
-	///   included. A pull request closed without merging is left out. Each says whether its head branch was in this
-	///   repository (<see cref="MergedPull.InThisRepository" />), marked as <see cref="ListOpenAsync" /> marks an open
-	///   one: a fork's, or one whose fork was deleted, isn't.
+	///   Lists the pull requests merged into <c>main</c> among the closed ones, forks' included. A pull request closed
+	///   without merging is left out. Past 50 pages of closed ones, it returns the merged ones of the first 50, the
+	///   most recently updated, from one read. Each says whether its head branch was in this repository
+	///   (<see cref="MergedPull.InThisRepository" />), marked as <see cref="ListOpenAsync" /> marks an open one: a
+	///   fork's, or one whose fork was deleted, isn't.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels the calls.</param>
 	/// <returns>
 	///   The merged pull requests, each once; <c>GitHub.Failed</c> or <c>GitHub.BadResponse</c> when any page fails;
-	///   <c>GitHub.TooManyPages</c> for more than 50 pages of closed ones; or <c>GitHub.ListChanged</c> when the
-	///   closed ones still change after 5 reads.
+	///   or <c>GitHub.ListChanged</c> when 50 pages of closed ones or fewer still change after 5 reads.
 	/// </returns>
 	Task<Outcome<IReadOnlyList<MergedPull>>> ListMergedAsync(CancellationToken cancellationToken);
 

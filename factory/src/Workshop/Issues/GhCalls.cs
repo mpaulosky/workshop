@@ -15,8 +15,9 @@ namespace Workshop.Issues;
 /// <summary>
 ///   The one mapping from a <c>gh</c> call to an <see cref="Outcome{T}" />, shared by the <c>gh</c> adapters: a non-zero
 ///   exit is <c>GitHub.Failed</c> with gh's error, an answer that isn't the expected JSON is
-///   <c>GitHub.BadResponse</c>, a list with more pages than <see cref="MaxPages" /> is <c>GitHub.TooManyPages</c>,
-///   and one that still changes after <see cref="MaxReads" /> reads is <c>GitHub.ListChanged</c>.
+///   <c>GitHub.BadResponse</c>, a list with more pages than <see cref="MaxPages" /> is <c>GitHub.TooManyPages</c>
+///   unless its caller lets it end there, and one that still changes after <see cref="MaxReads" /> reads is
+///   <c>GitHub.ListChanged</c>.
 /// </summary>
 internal static class GhCalls
 {
@@ -26,7 +27,8 @@ internal static class GhCalls
 	public const int PageSize = 100;
 
 	/// <summary>
-	///   The most pages a list may have. One more page is asked for, and must be empty.
+	///   The most pages read of a list. One more page is asked for, and an item on it puts the list past the limit: the
+	///   list fails, or ends at these pages when its caller lets it.
 	/// </summary>
 	public const int MaxPages = 50;
 
@@ -104,12 +106,14 @@ internal static class GhCalls
 	}
 
 	/// <summary>
-	///   Reads a list whole. A read asks for page after page until one holds fewer than <see cref="PageSize" /> items,
-	///   counted as GitHub returned them, so before the caller leaves any out. A list that is one page is done with
-	///   that one call. A longer one can change between two of its calls, which moves an item no call has read yet
-	///   onto a page already read, so it's read again, from page 1, until two reads in a row hold the same items, and
-	///   the later of the two is the list. A page that fails fails the whole list, and nothing more is asked for: a
-	///   list read in part would hide what its other pages hold.
+	///   Reads a list whole, or its first <see cref="MaxPages" /> pages when it has more and
+	///   <paramref name="endsAtLimit" /> is <c>true</c>. A read asks for page after page until one holds fewer than
+	///   <see cref="PageSize" /> items, counted as GitHub returned them, so before the caller leaves any out. A list
+	///   that is one page is done with that one call. A longer one can change between two of its calls, which moves
+	///   an item no call has read yet onto a page already read, so it's read again, from page 1, until two reads in a
+	///   row hold the same items, and the later of the two is the list. A read that ends at the limit is the list as
+	///   it is, with no further read to compare it with. A page that fails fails the whole list, and nothing more is
+	///   asked for: a list read in part would hide what its other pages hold.
 	/// </summary>
 	/// <typeparam name="TPage">A page's answer.</typeparam>
 	/// <typeparam name="TItem">An item of the list.</typeparam>
@@ -123,26 +127,35 @@ internal static class GhCalls
 	/// </param>
 	/// <param name="list">What the list holds, as a refusal names it.</param>
 	/// <param name="cancellationToken">Cancels the calls.</param>
+	/// <param name="endsAtLimit">
+	///   Whether a list with more than <see cref="MaxPages" /> pages ends at those, rather than failing.
+	/// </param>
 	/// <returns>
 	///   The last read's items in GitHub's order, repeats included; the failed page's <c>GitHub.Failed</c> or
 	///   <c>GitHub.BadResponse</c>, the latter also for an answer without its list; <c>GitHub.TooManyPages</c> when
-	///   page <see cref="MaxPages" /> plus one of any read holds an item; or <c>GitHub.ListChanged</c> when
-	///   <see cref="MaxReads" /> reads held no two in a row with the same items.
+	///   page <see cref="MaxPages" /> plus one of any read holds an item, unless <paramref name="endsAtLimit" /> is
+	///   <c>true</c>; or <c>GitHub.ListChanged</c> when <see cref="MaxReads" /> reads held no two in a row with the
+	///   same items.
 	/// </returns>
 	public static async Task<Outcome<List<TItem>>> ListAsync<TPage, TItem>(
 		ICommandRunner gh, Func<int, IReadOnlyList<string>> args, JsonTypeInfo<TPage> type,
 		Func<TPage, IReadOnlyList<TItem>?> items, Func<TItem, long> id, string list,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken, bool endsAtLimit = false)
 		where TPage : class
 	{
 		List<TItem>? before = null;
 		for (int read = 1; read <= MaxReads; read++)
 		{
 			Outcome<Pages<TItem>> outcome =
-				await ReadAsync(gh, args, type, items, list, cancellationToken).ConfigureAwait(false);
+				await ReadAsync(gh, args, type, items, list, endsAtLimit, cancellationToken).ConfigureAwait(false);
 			if (outcome.Value is not Pages<TItem> found)
 			{
 				return Carry<Pages<TItem>, List<TItem>>(outcome);
+			}
+
+			if (found.PastLimit)
+			{
+				return Outcome<List<TItem>>.Ok(found.Items);
 			}
 
 			// Only a first read of one page is whole by itself: no call came between two of its pages. A later read
@@ -160,10 +173,11 @@ internal static class GhCalls
 			$"GitHub's list of {list} kept changing over {MaxReads} reads, so it can't be read whole.");
 	}
 
-	// One read: every page from the first to the last, with how many pages were asked for.
+	// One read: every page from the first to the last, or to the limit when the list ends there.
 	private static async Task<Outcome<Pages<TItem>>> ReadAsync<TPage, TItem>(
 		ICommandRunner gh, Func<int, IReadOnlyList<string>> args, JsonTypeInfo<TPage> type,
-		Func<TPage, IReadOnlyList<TItem>?> items, string list, CancellationToken cancellationToken)
+		Func<TPage, IReadOnlyList<TItem>?> items, string list, bool endsAtLimit,
+		CancellationToken cancellationToken)
 		where TPage : class
 	{
 		List<TItem> all = [];
@@ -184,8 +198,9 @@ internal static class GhCalls
 			if (page > MaxPages)
 			{
 				// The pages before it were all full, so only an empty one ends the list within the limit.
-				return found.Count == 0
-					? Outcome<Pages<TItem>>.Ok(new Pages<TItem>(all, page))
+				bool pastLimit = found.Count > 0;
+				return !pastLimit || endsAtLimit
+					? Outcome<Pages<TItem>>.Ok(new Pages<TItem>(all, page, pastLimit))
 					: Outcome<Pages<TItem>>.Fail(
 						"GitHub.TooManyPages",
 						$"GitHub lists more than {MaxPages} pages of {list}, so the list can't be read whole.");
@@ -194,7 +209,7 @@ internal static class GhCalls
 			all.AddRange(found);
 			if (found.Count < PageSize)
 			{
-				return Outcome<Pages<TItem>>.Ok(new Pages<TItem>(all, page));
+				return Outcome<Pages<TItem>>.Ok(new Pages<TItem>(all, page, PastLimit: false));
 			}
 		}
 	}
@@ -229,7 +244,7 @@ internal static class GhCalls
 		return Outcome<T>.Fail(failed.ErrorCode ?? "GitHub.Failed", failed.Message ?? string.Empty);
 	}
 
-	// What one read of a list gave: its items as GitHub returned them, and how many pages it asked for, which is no
-	// count of the items.
-	private sealed record Pages<TItem>(List<TItem> Items, int PagesAsked);
+	// What one read of a list gave: its items as GitHub returned them, how many pages it asked for, which is no
+	// count of the items, and whether the list goes on past the limit, so that these are only its first pages.
+	private sealed record Pages<TItem>(List<TItem> Items, int PagesAsked, bool PastLimit);
 }
