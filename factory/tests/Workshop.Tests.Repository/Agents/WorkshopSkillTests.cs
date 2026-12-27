@@ -8806,6 +8806,12 @@ public sealed class WorkshopSkillTests
 	[InlineData("fsmonitor", "--name-only --diff-filter=U", "", true, 0, "")]
 	[InlineData("hook-folder", "--name-only --diff-filter=U", "", true, 0, "")]
 	[InlineData("failed-listing", "--name-only --diff-filter=U", "", false, 1, "")]
+	// A setting the shell already hands git through its environment still counts for the diff.
+	[InlineData("inherited", "", "", false, 0, DiffOfOne)]
+	// A tracked file whose times changed and whose bytes didn't, beside a changed one: plain git writes the index.
+	[InlineData("touched", "", "", false, 0, DiffOfOne)]
+	[InlineData("touched", "--name-only", "", false, 0, "a.txt\n")]
+	[InlineData("touched", "--name-only --diff-filter=U", "", false, 0, "")]
 	public async Task WorktreeDiffScript_WorktreeWithPlantedPrograms_ShowsTheChangesAndRunsNone(
 		string row, string form, string shell, bool planted, int exitCode, string output)
 	{
@@ -8830,10 +8836,15 @@ public sealed class WorkshopSkillTests
 		result.ExitCode.Should().Be(exitCode, result.Error);
 		(row == "submodule-moved" ? Regex.Replace(result.Output, "[0-9a-f]{7,64}", "<id>") : result.Output)
 			.Should().Be(output);
-		gitCalls.Should().HaveCount(2).And.OnlyContain(
+		result.State.Should().Be(result.StateBefore, "a diff writes nothing, the index included");
+		result.ControlIndexChanged.Should().Be(
+			row == "touched", "plain `git diff` has to rewrite the index there, or an index left alone proves nothing");
+		result.Inherited.Should().Be(row == "inherited" ? "kept\n" : "");
+		gitCalls.Should().HaveCount(3).And.OnlyContain(
 			call => call.StartsWith("command git --no-pager -C \"$folder\" ", StringComparison.Ordinal),
 			"a pager starts only on a terminal, so the option is read from the text");
-		gitCalls[0].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
+		gitCalls[0].Should().Contain("rev-parse --show-toplevel");
+		gitCalls[1].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
 	}
 
 	// A plain `git merge --abort` in a manual Job's worktree runs what its git config and attributes name. Each
@@ -8866,13 +8877,22 @@ public sealed class WorkshopSkillTests
 	// No merge is open, or the listing fails: nothing changes, and a merge that was open stays open.
 	[InlineData("no-merge", "", false, null)]
 	[InlineData("failed-listing", "", false, null)]
+	// No merge is open, with a staged change and an unstaged one, and then with a branch named `MERGE_HEAD`.
+	[InlineData("no-merge-changes", "", false, null)]
+	[InlineData("merge-head-branch", "", false, null)]
+	// The undo itself fails on an `index.lock` already there: the merge stays open.
+	[InlineData("index-lock", "", false, null)]
+	[InlineData("inherited", "", false, "")]
+	// A planted `MERGE_AUTOSTASH` whose changes clash with the head's, in a file the attributes give a merge driver:
+	// plain git applies the stash, which runs the driver, and the command leaves the stash for git to name.
+	[InlineData("autostash", "", true, "")]
 	public async Task AbortMergeScript_WorktreeWithPlantedPrograms_UndoesTheMergeAndRunsNone(
 		string row, string shell, bool planted, string? status)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(row);
 		ArgumentNullException.ThrowIfNull(shell);
-		string script = BashBlock("merge --abort");
+		string script = BashBlock("reset --merge");
 		string[] gitCalls = [.. Regex.Matches(script, @"command git[^\n]*").Select(call => call.Value)];
 
 		// Act
@@ -8885,27 +8905,158 @@ public sealed class WorkshopSkillTests
 			planted, "plain `git merge --abort` has to run the planted program, or a quiet run here proves nothing");
 		result.ShellControl.Should().Equal(result.ShellExpected, "every stand-in has to run and print in such a shell");
 		result.WorkRan.Should().BeFalse("the command runs no planted program");
-		gitCalls.Should().HaveCount(2).And.OnlyContain(
+		gitCalls.Should().HaveCount(4).And.OnlyContain(
 			call => call.StartsWith("command git --no-pager -C \"$folder\" ", StringComparison.Ordinal));
-		gitCalls[0].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
+		gitCalls[0].Should().Contain("rev-parse --show-toplevel");
+		gitCalls[1].Should().Contain("rev-parse --absolute-git-dir) && [[ -f $dir/MERGE_HEAD ]]");
+		gitCalls[2].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
+		gitCalls[3].Should().EndWith(" reset --merge");
+		script.Should().NotContain("merge --abort", "that command applies an autostash, which runs a merge driver");
+		result.Inherited.Should().Be(row == "inherited" ? "kept\n" : "");
 		if (status is null)
 		{
 			result.ExitCode.Should().NotBe(0);
 			result.Output.Should().BeEmpty();
 			result.State.Should().Be(result.StateBefore, "the head, the index, the files and the merge state stay");
-			result.StateBefore.Contains("MERGE_HEAD", StringComparison.Ordinal).Should().Be(row == "failed-listing");
+			result.StateBefore.Contains(".git/worktrees/7/MERGE_HEAD\n", StringComparison.Ordinal).Should().Be(
+				row is "failed-listing" or "index-lock");
 			return;
 		}
 
 		result.ExitCode.Should().Be(0, result.Error);
 		result.Output.Should().BeEmpty();
 		result.StateBefore.Should().Contain("MERGE_HEAD", "the row starts with an open merge");
-		result.Read.Should().Be(
-			$"HEAD={result.Before}\nBRANCH=ref: refs/heads/feature/7-job\nMERGE=\nA=branch\n"
-			+ $"FILES={(row == "placeholder" ? ".mcp.json " : "")}a.txt b.txt {(row == "submodule" ? "sub " : "")}\n"
-			+ $"SUB={(row == "submodule" ? "two" : "")}\n");
+		result.Read.Should().Be(UndoneMerge(result, row));
+		result.Stash.Should().MatchRegex(row == "autostash" ? "^[0-9a-f]{40}$" : "^$");
 		result.Status.Should().Be(status);
 	}
+
+	// What `ManualWorktreeRead` prints for a worktree whose merge was undone: the earlier head, no merge state, the
+	// head's files, and the planted stash still named by git.
+	private static string UndoneMerge(ManualWorktree result, string row) =>
+		$"HEAD={result.Before}\nBRANCH=ref: refs/heads/feature/7-job\nMERGE=\nA=branch\n"
+		+ $"B={(row == "autostash" ? "head" : "one")}\n"
+		+ $"FILES={(row == "placeholder" ? ".mcp.json " : "")}a.txt b.txt {(row == "submodule" ? "sub " : "")}\n"
+		+ $"SUB={(row == "submodule" ? "two" : "")}\nSTASH={result.Stash}\n";
+
+	// The four commands of a manual Job's worktree: the worktree diff in its three forms, and the merge undo.
+	private static readonly string[] ManualCommands =
+		["diff", "diff --name-only", "diff --name-only --diff-filter=U", "undo"];
+
+	// Each state in which git, run in `.worktrees/7`, answers for another folder or repository: the folder and the
+	// git dir plain git names there, and the merges open when the undo runs.
+	private static readonly (string Row, string PlainGit, string Merges)[] AnotherFolders =
+	[
+		("no-git", "control control/.git", ".git/MERGE_HEAD .git/worktrees/7/MERGE_HEAD"),
+		("no-git-core-worktree", "control/.worktrees/7 control/.git", ".git/MERGE_HEAD .git/worktrees/7/MERGE_HEAD"),
+		("empty-git-folder", "control/.worktrees/7 control/.git", ".git/MERGE_HEAD .git/worktrees/7/MERGE_HEAD"),
+		("core-worktree", "control-other control/.git/worktrees/7", ".git/worktrees/7/MERGE_HEAD"),
+		("link", "control-other control/.git/worktrees/control-other",
+			".git/worktrees/7/MERGE_HEAD .git/worktrees/work-other/MERGE_HEAD"),
+		("git-link", "control/.worktrees/7 control/.git/worktrees/control-other",
+			".git/worktrees/7/MERGE_HEAD .git/worktrees/work-other/MERGE_HEAD"),
+		("empty-git-file", "", ".git/worktrees/7/MERGE_HEAD"),
+		("symlinked-checkout", "", ".git/worktrees/7/MERGE_HEAD"),
+	];
+
+	public static TheoryData<string, string, string, string, string> AnotherFolderRows()
+	{
+		TheoryData<string, string, string, string, string> rows = [];
+		foreach (string command in ManualCommands)
+		{
+			foreach ((string row, string plainGit, string merges) in AnotherFolders)
+			{
+				rows.Add(row, command, plainGit, merges, "");
+			}
+		}
+
+		rows.Add("no-git", "undo", "control control/.git", ".git/MERGE_HEAD .git/worktrees/7/MERGE_HEAD", "cdpath");
+		return rows;
+	}
+
+	// git run in a worktree without a `.git` of its own answers for the checkout around it, a link at `.git` for
+	// another worktree, and `core.worktree` for the folder it names. Each of the four commands looks at both before
+	// it lists anything, and changes no folder: a merge open in the worktree or where git would answer stays open.
+	[Theory]
+	[MemberData(nameof(AnotherFolderRows))]
+	public async Task ManualWorktreeScripts_GitAnswersForAnotherFolder_FailAndChangeNoFolder(
+		string row, string command, string plainGit, string merges, string shell)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(command);
+		ArgumentNullException.ThrowIfNull(plainGit);
+		ArgumentNullException.ThrowIfNull(merges);
+		ArgumentNullException.ThrowIfNull(shell);
+		bool undo = command == "undo";
+		string script = undo
+			? BashBlock("reset --merge")
+			: BashBlock("--ignore-submodules=dirty <form>").Replace(
+				"<form>", command["diff".Length..].TrimStart(), StringComparison.Ordinal);
+		int listing = script.IndexOf("config --name-only", StringComparison.Ordinal);
+		int firstRead = undo ? script.IndexOf("rev-parse --absolute-git-dir", StringComparison.Ordinal) : listing;
+
+		// Act
+		ManualWorktree result = await RunInManualWorktreeAsync(
+			undo ? "abort" : "diff", script, AnotherFolderControl, row, shell);
+
+		// Assert
+		if (row == "symlinked-checkout")
+		{
+			result.ExitCode.Should().Be(0, result.Error);
+			result.Output.Should().Be(
+				command switch { "diff" => DiffOfOne, "diff --name-only" => "a.txt\n", _ => "" });
+			if (undo)
+			{
+				result.Read.Should().Be(UndoneMerge(result, row));
+			}
+			else
+			{
+				result.State.Should().Be(result.StateBefore);
+			}
+
+			return;
+		}
+
+		if (row == "empty-git-file")
+		{
+			result.Control.Should().Be(" \n", "plain git fails there by itself");
+			result.Calls.Should().BeEmpty("git is never asked in a folder whose `.git` is an empty file");
+		}
+		else
+		{
+			result.Control.Should().MatchRegex(
+				"^" + string.Join(
+					' ',
+					plainGit.Split(' ').Select(path => @"\S+/manual-worktree-test-[^/ ]+/" + Regex.Escape(path))) + "\n$",
+				"plain git there names another folder or another repository than the worktree's own");
+		}
+
+		plainGit.Should().NotBe("control/.worktrees/7 control/.git/worktrees/7");
+		result.ExitCode.Should().NotBe(0);
+		result.Error.Should().Be("NO WORKTREE\n");
+		result.Output.Should().BeEmpty();
+		result.State.Should().Be(
+			result.StateBefore,
+			"the worktree, the main checkout and the folder git would answer for keep head, index, files and open merge");
+		result.StateBefore.Should().Contain(" ./.worktrees/7");
+		if (undo)
+		{
+			result.StateBefore.Should().Contain(
+				"\n" + string.Join('\n', merges.Split(' ')) + "\n", "a merge is open in each place the undo could end one");
+		}
+
+		script.IndexOf("NO WORKTREE", StringComparison.Ordinal).Should().BeGreaterThan(0).And.BeLessThan(firstRead);
+		script.IndexOf("rev-parse --show-toplevel", StringComparison.Ordinal).Should().BeGreaterThan(0)
+			.And.BeLessThan(firstRead, "both looks stand before the listing, and in the undo before the look for a merge");
+		firstRead.Should().BeLessThanOrEqualTo(listing);
+	}
+
+	// Which folder and which repository plain git names in the control's worktree.
+	private const string AnotherFolderControl = """
+		job="$SCRATCH/control/.worktrees/7"
+		echo "$(git -C "$job" rev-parse --show-toplevel) $(git -C "$job" rev-parse --absolute-git-dir)"
+		""";
 
 	// The manual Job's sections read and undo with the two commands, never with plain git, and say what a failure of
 	// each means.
@@ -8968,7 +9119,12 @@ public sealed class WorkshopSkillTests
 		string Read,
 		string Status,
 		string[] ShellControl,
-		string[] ShellExpected);
+		string[] ShellExpected,
+		string Control,
+		bool ControlIndexChanged,
+		string Inherited,
+		string Calls,
+		string Stash);
 
 	// Builds the row's checkout, runs the plain command in the control's worktree and the skill's command for the
 	// other, in the shell the row names, and reads what the command left without running a planted program.
@@ -8985,12 +9141,17 @@ public sealed class WorkshopSkillTests
 			(int setupExit, string setup, string setupError) = await RunBashAsync(
 				$"KIND={kind}\n{ManualWorktreeSetup}", scratch, scratch, row);
 			setupExit.Should().Be(0, $"the scratch checkout should be set up:\n{setup}{setupError}");
-			await RunBashAsync(plain, scratch, scratch, row);
+			string controlIndex = Path.Combine(scratch, "control", ".git", "worktrees", "7", "index");
+			byte[] indexBefore = await File.ReadAllBytesAsync(controlIndex, TestContext.Current.CancellationToken);
+			(_, string control, _) = await RunBashAsync(plain, scratch, scratch, row);
+			byte[] indexAfter = await File.ReadAllBytesAsync(controlIndex, TestContext.Current.CancellationToken);
 			(_, string stateBefore, _) = await RunBashAsync(MergeMainState, work, scratch, row);
+			string prefix = (row == "inherited" ? InheritedSetting : "")
+				+ (row == "symlinked-checkout" ? "cd \"$SCRATCH/link\"\n" : "");
 
 			(int exitCode, string output, string error) = await RunBashAsync(
 				shell == "cdpath" ? "export CDPATH=\"$SCRATCH:$SCRATCH/work\"\n" + command
-					: persons ? InPersonsShell(shell, command) : command,
+					: persons ? InPersonsShell(shell, command) : prefix + command,
 				work,
 				scratch,
 				row,
@@ -9018,7 +9179,12 @@ public sealed class WorkshopSkillTests
 				read,
 				status,
 				persons ? await PersonsShellControlAsync(shell) : [],
-				persons ? EveryStandInPrinted : []);
+				persons ? EveryStandInPrinted : [],
+				control,
+				!indexBefore.AsSpan().SequenceEqual(indexAfter),
+				ReadIfThere(Path.Combine(scratch, "inherited")),
+				ReadIfThere(Path.Combine(scratch, "calls")),
+				ReadIfThere(Path.Combine(scratch, "work.stash")).Trim());
 		}
 		finally
 		{
@@ -9033,8 +9199,10 @@ public sealed class WorkshopSkillTests
 		echo "BRANCH=$(cat "$dir/HEAD")"
 		echo "MERGE=$(cd "$dir" && ls | grep -E '^(MERGE_|AUTO_MERGE)' | tr '\n' ' ')"
 		echo "A=$(cat .worktrees/7/a.txt)"
+		echo "B=$(cat .worktrees/7/b.txt)"
 		echo "FILES=$(cd .worktrees/7 && LC_ALL=C ls -A | grep -vE '^\.git' | tr '\n' ' ')"
 		echo "SUB=$(cat .worktrees/7/sub/a.txt 2>/dev/null)"
+		echo "STASH=$(git --git-dir=.git rev-parse -q --verify refs/stash; cat "$dir/MERGE_AUTOSTASH" 2>/dev/null)"
 		""";
 
 	private const string ManualWorktreeSetup = """
@@ -9059,6 +9227,7 @@ public sealed class WorkshopSkillTests
 				filter-with-equals) echo '*.txt filter=a=b' > .gitattributes ;;
 				*-filter | required-true | worktree-config) echo '*.txt filter=x' > .gitattributes ;;
 				driver-command | textconv) echo '*.txt diff=planted' > .gitattributes ;;
+				autostash) echo 'b.txt merge=planted' > .gitattributes ;;
 				submodule | submodule-moved)
 					git init -q -b main "$SCRATCH/$name-sub"; printf 'one\n' > "$SCRATCH/$name-sub/a.txt"
 					echo '*.txt filter=x' > "$SCRATCH/$name-sub/.gitattributes"
@@ -9070,11 +9239,15 @@ public sealed class WorkshopSkillTests
 			git worktree add -q .worktrees/7 -b feature/7-job
 			[[ $ROW != submodule* ]] || git -C "$job" -c protocol.file.allow=always submodule --quiet update --init
 			if [[ $KIND == abort || $ROW == conflict ]]; then
+				if [[ $ROW == autostash ]]; then
+					printf 'stashed\n' > "$job/b.txt"; git -C "$job" stash create > "$SCRATCH/$name.stash"
+					printf 'head\n' > "$job/b.txt"
+				fi
 				printf 'branch\n' > "$job/a.txt"; git -C "$job" commit -q -am job
 				printf 'main\n' > a.txt; printf 'new\n' > c.txt
 				[[ $ROW != submodule ]] || git -C sub -c protocol.file.allow=always pull -q origin main
 				git add -A; git commit -q -m main
-				[[ $ROW == no-merge ]] || git -C "$job" merge -q main > /dev/null 2>&1 || true
+				[[ $ROW == no-merge* || $ROW == merge-head-branch ]] || git -C "$job" merge -q main > /dev/null 2>&1 || true
 				[[ $ROW != submodule ]] || git -C "$job/sub" -c protocol.file.allow=always pull -q origin main
 				[[ $ROW != resolved ]] || { printf 'both\n' > "$job/a.txt"; git -C "$job" add a.txt; }
 			else
@@ -9082,6 +9255,7 @@ public sealed class WorkshopSkillTests
 					none) ;;
 					several) printf 'two\n' > "$job/a.txt"; printf 'three\n' > "$job/b.txt" ;;
 					hook-*) touch -d '2001-01-01' "$job/a.txt" ;;
+					touched) printf 'two\n' > "$job/a.txt"; touch -d '2001-01-01' "$job/b.txt" ;;
 					submodule) printf 'two\n' > "$job/sub/a.txt" ;;
 					submodule-moved) git -C "$job/sub" -c protocol.file.allow=always pull -q origin main ;;
 					*) printf 'two\n' > "$job/a.txt" ;;
@@ -9122,8 +9296,30 @@ public sealed class WorkshopSkillTests
 					git config remote.far.uploadpack "$program"
 					blob=$(git rev-parse HEAD:a.txt); rm -f ".git/objects/${blob:0:2}/${blob:2}" ;;
 				placeholder) : > "$job/.mcp.json" ;;
+				autostash) cp "$SCRATCH/$name.stash" .git/worktrees/7/MERGE_AUTOSTASH
+					git config merge.planted.driver "$program %A %O %B" ;;
+				no-merge-changes) printf 'staged\n' > "$job/b.txt"; git -C "$job" add b.txt
+					printf 'unstaged\n' > "$job/a.txt" ;;
+				merge-head-branch) git branch MERGE_HEAD main; printf 'staged\n' > "$job/b.txt"; git -C "$job" add b.txt ;;
+				index-lock) : > .git/worktrees/7/index.lock ;;
+				no-git) here; rm "$job/.git" ;;
+				no-git-core-worktree) here; rm "$job/.git"; git config core.worktree "$job" ;;
+				empty-git-folder) here; rm "$job/.git"; mkdir "$job/.git"; git config core.worktree "$job" ;;
+				core-worktree) mkdir "$SCRATCH/$name-other"; cp "$job"/*.txt "$SCRATCH/$name-other"
+					git config extensions.worktreeConfig true
+					git -C "$job" config --worktree core.worktree "$SCRATCH/$name-other" ;;
+				link) other; rm -rf "$job"; ln -s "$SCRATCH/$name-other" "$job" ;;
+				git-link) other; rm "$job/.git"; ln -s "$SCRATCH/$name-other/.git" "$job/.git" ;;
+				empty-git-file) : > "$job/.git" ;;
 			esac
 			cd "$SCRATCH"
+		}
+		here() { # for the undo, a merge open in the checkout itself, where git answers once the worktree's `.git` is gone
+			[[ $KIND != abort ]] || git merge -q feature/7-job > /dev/null 2>&1 || true
+		}
+		other() { # another worktree at the job's head, for the undo with a merge of main open in it too
+			git worktree add -q "$SCRATCH/$name-other" -b feature/8-other feature/7-job
+			[[ $KIND != abort ]] || git -C "$SCRATCH/$name-other" merge -q main > /dev/null 2>&1 || true
 		}
 		case $ROW in
 			clean-filter | smudge-filter | filter-with-equals | worktree-config | submodule) BODY='cat' ;;
@@ -9138,6 +9334,17 @@ public sealed class WorkshopSkillTests
 				> "$SCRATCH/bin/git"
 			chmod +x "$SCRATCH/bin/git"
 		fi
+		if [[ $ROW == inherited || $ROW == empty-git-file ]]; then
+			# A git that notes each call, and for the inherited row the setting the call's environment gives, and hands
+			# the call on to the real one.
+			mkdir "$SCRATCH/bin"
+			printf '#!/bin/bash\nreal=%q\necho "$*" >> "$SCRATCH/calls"\n' "$(command -v git)" > "$SCRATCH/bin/git"
+			printf '[[ $ROW != inherited ]] || "$real" config --get workshop.inherited > "$SCRATCH/inherited" 2>/dev/null\n' \
+				>> "$SCRATCH/bin/git"
+			printf 'exec "$real" "$@"\n' >> "$SCRATCH/bin/git"
+			chmod +x "$SCRATCH/bin/git"
+		fi
+		[[ $ROW != symlinked-checkout ]] || ln -s work "$SCRATCH/link"
 		""";
 
 	// Lines whose words this Job doesn't change stand whole and on one line, as on `main`: a line only wrapped
