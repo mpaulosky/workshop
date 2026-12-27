@@ -595,19 +595,16 @@ public sealed class ProcessDocsTests
 		string text = Raw(WorkshopDoc);
 
 		// Act
-		string[] substitutions =
-		[
-			.. Regex.Matches(text, @"\$\([^)]*\bls-files\b").Select(match => match.Value),
-			.. Regex.Matches(Fenced(text), @"`[^`]*\bls-files\b").Select(match => match.Value),
-		];
 		string[] commands = ListingCommands(text);
+		int mentions = Regex.Count(text, "ls-files");
 
 		// Assert
-		substitutions.Should().BeEmpty();
 		commands.Should().Equal(
 			_listingCommands,
 			(command, expected) => command.StartsWith(expected.Start, StringComparison.Ordinal)
 				&& command.EndsWith(expected.End, StringComparison.Ordinal));
+		mentions.Should().Be(
+			_listingCommands.Length, "only the three commands may name ls-files, however another would spell its listing");
 	}
 
 	[Theory]
@@ -815,8 +812,9 @@ public sealed class ProcessDocsTests
 				WorkingDirectory = Directory.CreateDirectory(Path.Combine(_root, "repo")).FullName,
 			};
 
-			// The scratch repository is the only one the script may touch, and the person's own git settings and shell
-			// start file must not change what it does.
+			// The scratch repository is the only one the script may touch, and the person's own git settings, ignore file
+			// and shell start file must not change what it does. Git reads the ignore file under XDG_CONFIG_HOME, or
+			// under HOME without it, even with no config file, so it gets a folder that holds none.
 			foreach (string name in start.Environment.Keys
 				.Where(key => key.StartsWith("GIT_", StringComparison.Ordinal)).ToList())
 			{
@@ -826,6 +824,7 @@ public sealed class ProcessDocsTests
 			start.Environment.Remove("BASH_ENV");
 			start.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
 			start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+			start.Environment["XDG_CONFIG_HOME"] = Path.Combine(_root, "config");
 			start.Environment["PATH"] =
 				Path.Combine(_root, "bin") + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
 			using Process process =
