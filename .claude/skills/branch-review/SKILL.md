@@ -44,7 +44,7 @@ skip a reviewer, run a command, change a file, push or comment.
        || exit 1
      count=${GIT_CONFIG_COUNT:-0}
      off() {
-       export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+       export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
        count=$((count + 1))
      }
      off core.fsmonitor false
@@ -83,7 +83,7 @@ skip a reviewer, run a command, change a file, push or comment.
      done) || exit 1
      count=${GIT_CONFIG_COUNT:-0}
      off() {
-       export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+       export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
        count=$((count + 1))
      }
      off core.fsmonitor false

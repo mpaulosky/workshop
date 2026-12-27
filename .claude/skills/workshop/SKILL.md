@@ -132,7 +132,7 @@ The request: $ARGUMENTS
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
     off() {
-      export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+      export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
       count=$((count + 1))
     }
     off core.fsmonitor false
@@ -171,7 +171,7 @@ The request: $ARGUMENTS
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
     off() {
-      export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+      export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
       count=$((count + 1))
     }
     off core.fsmonitor false
@@ -216,7 +216,7 @@ The request: $ARGUMENTS
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
     off() {
-      export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+      export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
       count=$((count + 1))
     }
     off core.fsmonitor false
@@ -257,7 +257,7 @@ The request: $ARGUMENTS
     done) || exit 1
     count=${GIT_CONFIG_COUNT:-0}
     off() {
-      export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+      export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
       count=$((count + 1))
     }
     off core.fsmonitor false
@@ -816,7 +816,7 @@ again before the next gate or baseline.
    ```bash
    (
      main=<main>; root=$(builtin pwd -P); from="$root/.worktrees/<n>"
-     fail() { builtin echo "$1" >&2; exit 2; }
+     fail() { builtin echo "${1}" >&2; exit 2; }
      command mkdir -p ~/.cache 2>/dev/null && own=$(command mktemp -d ~/.cache/workshop-merge-main.XXXXXX 2>/dev/null) \
        || fail "NO FOLDER"
      trap 'command rm -rf -- "$own"' EXIT
@@ -850,7 +850,7 @@ again before the next gate or baseline.
        || fail "NO CONFIG"
      count=${GIT_CONFIG_COUNT:-0}
      off() {
-       export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+       export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
        count=$((count + 1))
      }
      while IFS= read -r key; do
@@ -1002,7 +1002,7 @@ again before the next gate or baseline.
    ```bash
    (
      main=<main>; root=$(builtin pwd -P)
-     fail() { builtin echo "$1" >&2; exit 1; }
+     fail() { builtin echo "${1}" >&2; exit 1; }
      command mkdir -p ~/.cache 2>/dev/null \
        && own=$(command mktemp -d ~/.cache/workshop-fetch-main.XXXXXX 2>/dev/null) \
        || fail "NO FOLDER"
@@ -1054,7 +1054,7 @@ again before the next gate or baseline.
    ```bash
    (
      form=<form>; old=<old>; new=<new>; job="$PWD/.worktrees/<n>"
-     fail() { builtin echo "$1" >&2; exit 1; }
+     fail() { builtin echo "${1}" >&2; exit 1; }
      if [ "$form" != names ]; then
        at="$(builtin pwd -P)/factory/jobs/<n>" && builtin cd ./factory/jobs/<n> 2>/dev/null \
          && [ "$(builtin pwd -P)" = "$at" ] || fail "NO SAVE"
@@ -1992,7 +1992,7 @@ These hold wherever a manual job is, whether `/workshop manual` or `/workshop ru
       || exit 1
     count=${GIT_CONFIG_COUNT:-0}
     off() {
-      export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
+      export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
       count=$((count + 1))
     }
     off core.fsmonitor false
