@@ -25,10 +25,11 @@ public sealed class GhPullRequests(ICommandRunner gh) : IPullRequests
 	/// </summary>
 	internal const int MaxCheckSuites = 1000;
 
-	// Every list is read page by page to its end, and again when it has more than one page, until two reads hold the
+	// A list is read page by page to its end, and again when it has more than one page, until two reads hold the
 	// same items (GhCalls.ListAsync): the first page's call carries no page number, and a later one adds its own. The
-	// size asked for is the one that marks a last page. A list past GhCalls.MaxPages fails, but for the closed pull
-	// requests into main, which end there.
+	// size asked for is the one that marks a last page. A list past GhCalls.MaxPages fails, except the closed pull
+	// requests into main: past that limit they end at those pages and are taken from that one read, with no further
+	// read to compare it with.
 	private static readonly string PageSize = string.Create(
 		CultureInfo.InvariantCulture, $"per_page={GhCalls.PageSize}");
 
