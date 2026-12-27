@@ -376,6 +376,7 @@ public sealed partial class Gate(
 	private sealed record PathLists(IReadOnlyList<string> Protected, IReadOnlyList<string> Human)
 	{
 		// The two lists of a config that is a JSON object with both, each a list of text, or null for any other bytes.
+		// A key counts in any letter case.
 		public static PathLists? Read(ReadOnlySpan<byte> config)
 		{
 			try
@@ -395,9 +396,13 @@ public sealed partial class Gate(
 			}
 		}
 
+		// The list under this key, whatever the key's letter case, as the config's loader reads it: of keys that differ
+		// only in case the last one counts, as for a key written twice.
 		private static string[]? ListOf(JsonElement config, string name)
 		{
-			return config.TryGetProperty(name, out JsonElement list) && list.ValueKind == JsonValueKind.Array
+			JsonElement list = config.EnumerateObject()
+				.LastOrDefault(property => property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
+			return list.ValueKind == JsonValueKind.Array
 				&& list.EnumerateArray().All(entry => entry.ValueKind == JsonValueKind.String)
 					? [.. list.EnumerateArray().Select(entry => entry.GetString()!)]
 					: null;
