@@ -126,6 +126,7 @@ public sealed partial class CostCli(
 	{
 		if (job.Runs.Count == 0)
 		{
+			await PrintIncompleteAsync(job, cancellationToken).ConfigureAwait(false);
 			await WriteAsync($"NONE {job.Issue}: no agent runs named #{job.Issue} in {projectsFolder}", cancellationToken)
 				.ConfigureAwait(false);
 			return;
@@ -141,10 +142,21 @@ public sealed partial class CostCli(
 		}
 
 		await PrintUnpricedAsync(job.Unpriced, cancellationToken).ConfigureAwait(false);
+		await PrintIncompleteAsync(job, cancellationToken).ConfigureAwait(false);
 		await WriteAsync(
 			string.Create(
 				CultureInfo.InvariantCulture, $"TOTAL {job.Issue} ${job.TotalUsd:0.0000} ({job.Runs.Count} agent runs)"),
 			cancellationToken).ConfigureAwait(false);
+	}
+
+	private async Task PrintIncompleteAsync(JobCost job, CancellationToken cancellationToken)
+	{
+		if (job.MayBeTooLow)
+		{
+			await WriteAsync(
+				$"INCOMPLETE {job.Issue}: a link to an agent record leads to nothing, so the total may be too low",
+				cancellationToken).ConfigureAwait(false);
+		}
 	}
 
 	private async Task PrintUnpricedAsync(IEnumerable<string> models, CancellationToken cancellationToken)
