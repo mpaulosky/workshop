@@ -1176,22 +1176,24 @@ internal static class WorktreeGit
 	// Whether anything is in the place of the file of attributes but an empty plain file. It is never read: a link
 	// counts whatever it leads to, and any other entry is opened for reading and writing, though nothing is written,
 	// since opening a pipe only to read it waits for a writer. The handle then says what was opened. One that can't
-	// be opened that way, a folder or a file this user may not write, can't be looked at, so it counts too.
+	// be opened that way, a folder or a file this user may not write, can't be looked at, so it counts too. So does
+	// one whose place can't be looked at, as in a folder that can't be searched: only a place shown to hold nothing
+	// holds none.
 	private static bool HoldsAttributes(string folder, string full, string written)
 	{
 		string asWritten = Path.GetFullPath(written, Path.GetFullPath(folder));
-		if (new FileInfo(asWritten).LinkTarget is not null || new FileInfo(full).LinkTarget is not null)
-		{
-			return true;
-		}
-
-		if (!File.Exists(full) && !Directory.Exists(full))
-		{
-			return false;
-		}
-
 		try
 		{
+			if (new FileInfo(asWritten).LinkTarget is not null || new FileInfo(full).LinkTarget is not null)
+			{
+				return true;
+			}
+
+			if (IsThere(full) == false)
+			{
+				return false;
+			}
+
 			using SafeFileHandle handle = File.OpenHandle(full, FileMode.Open, FileAccess.ReadWrite);
 			return handle.Type != FileHandleType.RegularFile || RandomAccess.GetLength(handle) > 0;
 		}
