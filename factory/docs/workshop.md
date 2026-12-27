@@ -723,12 +723,12 @@ when it's empty, since it can't be looked at. Files git lists nowhere are found 
 folder that holds no `.git` but holds a file or a link, at any depth, is refused (`<folder> is no repository of its
 own, so its changes can't be read.`), and a folder named `.git` below the worktree that holds a file, whether or
 not it is a repository's, is reported as `?? <path>/` for the topmost folder that holds no tracked file, unless a
-committed `.gitignore` ignores it. A folder git only warns it could not open (`warning: could not open directory`, from `git
-status` or the listing of ignored files, both run with `LC_ALL=C`) fails the status with that warning, even when a
-committed rule ignores the folder. Every git command of a status has a time limit of 2 minutes: one that doesn't
-answer, as git doesn't on a named pipe in the place of a `.gitignore` or of a `HEAD`, is stopped and fails the
-status (`git didn't answer in time in <folder>, so its changes can't be read.`), and nothing else of it runs. The
-index that must not exist is named in the person's cache folder, never in `$TMPDIR`, which a job's commands can
+committed `.gitignore` ignores it. A folder git only warns it could not open (`warning: could not open directory`,
+from `git status` or the listing of ignored files, both run with `LC_ALL=C`) fails the status with that warning,
+even when a committed rule ignores the folder. Every git command of a status has a time limit of 2 minutes: one
+that doesn't answer, as git doesn't on a named pipe in the place of a `.gitignore` or of a `HEAD`, is stopped and
+fails the status (`git didn't answer in time in <folder>, so its changes can't be read.`), and nothing else of it runs.
+The index that must not exist is named in the person's cache folder, never in `$TMPDIR`, which a job's commands can
 write, and with no cache folder the status fails before any git command (`The person's cache folder is missing (no
 home folder), so <worktree>'s changes can't be read.`).
 The settings that make git compare less are set too, as one set of shared overrides on every command of the status
