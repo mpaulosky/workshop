@@ -600,12 +600,7 @@ branch, so a job can't turn its own review off. With `false`, steps 1 to 3 below
 didn't name included, but the Gate holds no push and steps 4 and 5 don't happen: a passing run's `gate.json` has
 `noPersonReview` instead, on every Workshop job, whatever it changed, and the reviewers, always with the security
 reviewer, and the approver judge the protected changes. A manual job's `gate.json` never has it, since its person
-decides its merge. `personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the
-file GitHub's `main` holds: otherwise a person reviews, and the push is held. `gate.cs` prints `NO PERSON REVIEW
-<issue>` on such a run, and `/workshop` and the approver go by that line, never by `gate.json`'s `noPersonReview`, which
-stays only as a record. A worktree that isn't clean is refused with `Gate.DirtyWorktree`, which names the files, and
-`/workshop` waits only when all of them are a sandbox's placeholders, untracked empty files or links to `/dev/null`: it
-runs the gate again a minute apart, at most 30 runs, and stops for the person otherwise. With `true`:
+decides its merge. With `true`:
 
 1. **The issue names them.** Only the issue body names protected files, each as an exact path, new files included, and
    marked as protected; a comment can't add one. Intake accepts such an issue only when its author has write access
@@ -652,6 +647,13 @@ runs the gate again a minute apart, at most 30 runs, and stops for the person ot
    merge go on as for any job, and a later Gate run on the job pushes without holding while the go-ahead covers its
    protected changes. A Merge Gate that holds pushes nothing, so the job escalates for a person again instead of
    merging.
+
+`personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the file GitHub's `main`
+holds: otherwise a person reviews, and the push is held. `gate.cs` prints `NO PERSON REVIEW <issue>` on such a run, and
+`/workshop` and the approver go by that line, never by `gate.json`'s `noPersonReview`, which stays only as a record. A
+worktree that isn't clean is refused with `Gate.DirtyWorktree`, which names the files, and `/workshop` waits only when
+all of them are a sandbox's placeholders, untracked empty files or links to `/dev/null`: it runs the gate again a
+minute apart, at most 30 runs, and stops for the person otherwise.
 
 A held job stays at Escalated, so it counts against `concurrency`; `humanPaths` escalate at Approve only when no
 go-ahead holds and the Gate's line doesn't say no person reviews, since the go-ahead on a held push is also the person's
