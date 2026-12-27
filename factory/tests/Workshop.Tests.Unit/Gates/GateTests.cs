@@ -1536,6 +1536,73 @@ public sealed class GateTests : IDisposable
 		}
 	}
 
+	// git worktree prune drops the record of every worktree whose .git is gone, a job's among them, and with it what
+	// says the job's branch is checked out. The Gate prunes only its own leftovers, so it skips the prune while another
+	// worktree's folder is there without a .git, and the count stands either way.
+	[Theory]
+	[InlineData("its .git deleted before the count", true)]
+	[InlineData("its .git deleted while the checks run", true)]
+	[InlineData("its folder gone", false)]
+	public async Task BaselineAsync_AnotherWorktreesGitIsGone_KeepsItsRecordAndTheCount(string other, bool kept)
+	{
+		// Arrange
+		using TempDirectory folder = new();
+		RealJob real = await RealJobAsync(folder.Path);
+		string others = real.Job.Worktree;
+		string record = $"worktree {others}\n";
+		(await RealGit(real.Git, real.Root, "worktree", "list", "--porcelain")).Should().Contain(record);
+		if (other == "its .git deleted before the count")
+		{
+			File.Delete(Path.Combine(others, ".git"));
+		}
+		else if (other == "its folder gone")
+		{
+			Directory.Delete(others, recursive: true);
+		}
+
+		WorktreeGitTests.RecordingGit git = new(real.Git);
+		string? worktree = null;
+		ICommandRunner scripts = Substitute.For<ICommandRunner>();
+		scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				worktree = Path.GetDirectoryName(Path.GetDirectoryName(call.Arg<IReadOnlyList<string>>()[0]))!;
+				if (other == "its .git deleted while the checks run")
+				{
+					File.Delete(Path.Combine(others, ".git"));
+				}
+
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+		Gate sut = new(
+			git, _branches, _checks, [], [], real.Folders, new FixedTime(FixedTime.Noon), FixedOrigin.At(real.Main),
+			scripts: scripts, scratchFolder: _scratch.Path);
+
+		// Act
+		Outcome<TestBaseline> outcome = await sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value.Should().Be(new TestBaseline(real.Main, 10), outcome.Message);
+		worktree.Should().NotBeNull();
+		string listed = await RealGit(real.Git, real.Root, "worktree", "list", "--porcelain");
+		listed.Should().NotContain(worktree, "the Gate's own worktree is removed whatever the guard says");
+		Directory.Exists(worktree).Should().BeFalse();
+		git.Of("remove").Should().ContainSingle();
+		int removed = git.Calls.FindIndex(call => call.Line.Contains("|worktree|remove|", StringComparison.Ordinal));
+		git.Calls.FindLastIndex(call => call.Line.Contains("|worktree|list|", StringComparison.Ordinal)).Should()
+			.BeGreaterThan(removed, "the guard asks once the Gate's own worktree is gone");
+		if (kept)
+		{
+			listed.Should().Contain(record, "its record is what says its branch is checked out");
+			git.Of("prune").Should().BeEmpty();
+		}
+		else
+		{
+			listed.Should().NotContain(record, "a worktree whose folder is gone has nothing left to keep");
+			git.Of("prune").Should().ContainSingle();
+		}
+	}
+
 	// The baseline adds its worktree outside the sandbox, in the checkout, whose git config sandboxed commands can
 	// write: a checkout runs filters and hooks, and fetches a blob the checkout lacks from a promisor remote.
 	[Theory]
@@ -3267,10 +3334,12 @@ public sealed class GateTests : IDisposable
 	}
 
 	// The tightening check gives the reason "not a file the check judges" only once git read the file from its commit.
-	// git can't be asked for a name that isn't UTF-8, so that file gets git's own error, which differs between versions.
+	// A tracked file whose name isn't UTF-8 can't be asked about by name, so whether it was edited can't be told: the
+	// worktree's status refuses it, and the gate judges nothing.
 	[Theory]
 	[MemberData(nameof(AwkwardFileNames.All), MemberType = typeof(AwkwardFileNames))]
-	public async Task GateJobAsync_ProtectedFileWithAnAwkwardName_ReportsItUnderItsRealName(string name)
+	public async Task GateJobAsync_ProtectedFileWithAnAwkwardName_ReportsItUnderItsRealNameOrRefusesOneNotUtf8(
+		string name)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(name);
@@ -3295,21 +3364,23 @@ public sealed class GateTests : IDisposable
 				Issue, merge: false, push: false, TestContext.Current.CancellationToken);
 
 			// Assert
+			if (!AwkwardFileNames.IsUtf8(name))
+			{
+				outcome.Value.Should().BeNull();
+				outcome.ErrorCode.Should().Be("Gate.GitFailed");
+				outcome.Message.Should().Be(
+					$"{real.Job.Worktree} has a tracked file whose path isn't UTF-8 (li\uFFFDb.log), so its changes "
+						+ "can't be read.");
+				return;
+			}
+
 			outcome.ErrorCode.Should().BeNull(outcome.Message);
 			GateReport report = real.Job.ReadGate().Value!;
 			report.ProtectedChanged.Should().Equal(name);
 			TighteningVerdict verdict = report.Tightening.Should().ContainSingle().Which;
 			verdict.Path.Should().Be(name);
 			verdict.Verdict.Should().Be("cantJudge");
-			string reason = verdict.Reasons.Should().ContainSingle().Which;
-			if (AwkwardFileNames.IsUtf8(name))
-			{
-				reason.Should().Be("not a file the check judges");
-			}
-			else
-			{
-				reason.Should().NotBeNullOrWhiteSpace().And.NotBe("not a file the check judges");
-			}
+			verdict.Reasons.Should().Equal("not a file the check judges");
 		}
 		finally
 		{
@@ -3588,7 +3659,11 @@ public sealed class GateTests : IDisposable
 		string worktree = real.Job.Worktree;
 		WorktreeGitTests.Planted planted = new(outside.Path);
 		await planted.FsmonitorAsync(real.Git, worktree);
-		await planted.FilterAsync(real.Git, worktree, ".gitignore");
+
+		// The attribute is the branch's own, in a committed .gitattributes: a status refuses one no commit holds. Its
+		// commit is the job's head from here on, the one the gate judges.
+		await planted.FilterAsync(real.Git, worktree, ".gitignore", committed: true);
+		string judged = (await RealGit(real.Git, worktree, "rev-parse", "HEAD")).Trim();
 		await planted.ControlAsync(real.Git, worktree, ["fsmonitor", "planted"], [".gitignore"]);
 		await planted.PromisorAsync(real.Git, worktree, "planted");
 		WorktreeGitTests.RecordingGit git = new(real.Git)
@@ -3597,7 +3672,7 @@ public sealed class GateTests : IDisposable
 			{
 				if (args.Contains("symbolic-ref"))
 				{
-					await WorktreeGitTests.DeleteObjectAsync(real.Git, worktree, real.Judged);
+					await WorktreeGitTests.DeleteObjectAsync(real.Git, worktree, judged);
 				}
 			},
 		};
@@ -3610,7 +3685,7 @@ public sealed class GateTests : IDisposable
 		// Assert
 		planted.Markers().Should().BeEmpty("no program the config names may run");
 		outcome.Value.Should().BeEquivalentTo(
-			new { Passed = true, Pushed = false, ErrorCode = "Gate.GitFailed", Head = real.Judged },
+			new { Passed = true, Pushed = false, ErrorCode = "Gate.GitFailed", Head = judged },
 			outcome.Message ?? outcome.Value?.Message ?? string.Join("; ", outcome.Value?.Failures ?? []));
 		real.Job.ReadGate().Value!.Tightening.Should().BeEquivalentTo(
 			[new TighteningVerdict(".github/workflows/ci.yml", "loosens", ["job build widens issues to write"])]);
@@ -3619,7 +3694,7 @@ public sealed class GateTests : IDisposable
 		git.Of("cat-file").Should().BeEquivalentTo(new (string, string?)[]
 		{
 			($"{read}cat-file|blob|{real.Main}:.github/workflows/ci.yml", WorktreeGitTests.Variables),
-			($"{read}cat-file|blob|{real.Judged}:.github/workflows/ci.yml", WorktreeGitTests.Variables),
+			($"{read}cat-file|blob|{judged}:.github/workflows/ci.yml", WorktreeGitTests.Variables),
 		});
 		git.Of("symbolic-ref").Should().Equal(($"{read}symbolic-ref|-q|HEAD", WorktreeGitTests.Variables));
 	}
@@ -5184,11 +5259,15 @@ public sealed class GateTests : IDisposable
 	}
 
 	// The branch's read calls the worktree dirty, and its status then answers this: the config names no filter and no
-	// core.worktree, and the index holds nothing, so git's own lines are the whole answer.
+	// core.worktree, sets no conversion and has no info/attributes at the path git answers, and the index holds
+	// nothing, so git's own lines are the whole answer.
 	private void Status(CommandResult status)
 	{
 		_changes = _changes with { Clean = false };
 		StatusCommand("config", new CommandResult(1, string.Empty, string.Empty));
+		StatusCommand(
+			"rev-parse",
+			new CommandResult(0, Path.Combine(Worktree, ".git", "info", "attributes") + "\n", string.Empty));
 		StatusCommand("ls-files", new CommandResult(0, string.Empty, string.Empty));
 		StatusCommand("status", status);
 	}
@@ -7510,10 +7589,15 @@ public sealed class GateTests : IDisposable
 		if (ran || end == "a checkout with one file missing")
 		{
 			string fresh = AddedWorktrees().Should().ContainSingle().Subject;
-			string git = $"-C|{_root.Path}|{WorktreeGitTests.Options}-c|core.hooksPath=/dev/null|worktree|";
+			string read = $"-C|{_root.Path}|{WorktreeGitTests.Options}";
+			string git = $"{read}-c|core.hooksPath=/dev/null|worktree|";
+
+			// The worktrees are listed before the prune, which drops a record only where that listing shows no worktree
+			// whose folder is still there without its .git.
 			Recorded("worktree").Should().Equal(
 				($"{git}add|--detach|{fresh}|{Head}", WorktreeGitTests.Variables),
 				($"{git}remove|--force|--force|{fresh}", WorktreeGitTests.Variables),
+				($"{read}worktree|list|--porcelain|-z", WorktreeGitTests.Variables),
 				($"{git}prune", WorktreeGitTests.Variables));
 		}
 

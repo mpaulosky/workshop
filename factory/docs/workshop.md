@@ -685,6 +685,13 @@ call without running `gh`, which would ask the repository `origin` names, and th
 `SKIPPED origin:` line and a `KEPT local` line for each local branch, asks for no pull request and deletes nothing,
 since only the repository the checkout's `origin` names could say what merged. Its `git branch -D`, `git worktree
 remove` and `git worktree prune` run in the checkout with no hook, from a hooks folder or named by the config itself.
+The prune, `clean.cs`'s and the Gate's after it removes its own worktree, is skipped while any worktree git lists,
+other than the main checkout, still has its folder on disk with no `.git` in it, wherever that folder is: git would
+drop that worktree's record too, and a later run would delete the branch kept for it. The worktrees are listed
+afresh right before the prune (`git worktree list --porcelain -z`), and a listing that fails skips it as well. A
+folder counts as still there unless it is shown to be gone, so one whose name isn't UTF-8, or that can't be looked
+at, as below a folder that can't be searched, skips the prune too. A worktree whose folder is gone still loses its
+record.
 Every other command it runs there goes through `WorktreeGit` too, on every path: the `git for-each-ref` and `git
 worktree list` each run starts with, and the `merge-base`.
 A job's commands can also hide uncommitted work from `git status`, so the status the Gate and `clean.cs` ask
@@ -703,6 +710,45 @@ an ignored folder holds, and never the folder alone, once the index names a file
 is asked about again against an index that holds nothing, where an ignored folder is listed alone. A repository
 inside the worktree that no committed rule ignores is reported as `?? <path>/`. A marked `.gitignore` that is no
 plain file on disk (a named pipe, a link, a folder) counts as changed and is never hashed.
+git's status trusts the size and times the index holds for a file, which a job's commands can make equal to an edited
+file's, so the status compares contents itself: every tracked plain file git's status didn't list and no mark covers
+is hashed with every filter off (`hash-object --no-filters`, and once more as git would store it only when that id
+isn't the index's, since a committed `.gitattributes` can convert it), and one whose contents aren't the index's is
+marked `M`. A file a committed `.gitattributes` converts, such as a CRLF checkout, isn't reported. A tracked path that
+is on disk and is no plain file is reported the same way and never opened or hashed, and a tracked path that can't be
+looked at, as in a folder its user may list but not search or with a name part too long for the file system, fails the
+status, edited or not, before anything is hashed (`<worktree> has a tracked path that can't be looked at (<path>), so
+its changes can't be read.`). Filters stay off, so a file whose committed contents only a filter program makes (Git
+LFS, for example) now always counts as changed, where the index's cached entry used to make it look clean. A tracked
+file whose name isn't UTF-8 can't be asked about by name and fails the status, as an untracked one does (`<worktree>
+has a tracked file whose path isn't UTF-8 (<path>), so its changes can't be read.`), so the Gate refuses a job whose
+branch holds one with `Gate.GitFailed`, where it used to judge it. A git conversion set outside a committed
+`.gitattributes`, in the worktree's or a populated submodule's own config or files, is refused before its `git status`
+runs (`<folder> sets a git conversion outside a committed .gitattributes (<setting>), so its changes can't be read.`):
+`info/attributes`, `core.attributesFile`, `core.autocrlf` or `core.eol`, the first of them in that order, in the
+scopes `local` and `worktree` whatever the value; the person's own config refuses nothing. An `info/attributes` counts
+when anything is in its place but an empty plain file, and it is never read: one its user may not open for writing is
+refused even when it's empty, since it can't be looked at. When git doesn't say where `info/attributes` is, answering
+a blank path, the status fails before `git status` runs (`git rev-parse printed no path for <folder>'s
+info/attributes, so its changes can't be read.`). Files git lists nowhere are found by a look at the disk: a
+submodule's folder that holds no `.git` but holds a file or a link, at any depth, is refused (`<folder> is no
+repository of its own, so its changes can't be read.`), and an entry named `.git` below the worktree's top level,
+whether or not it is a repository's, counts as uncommitted work unless a committed `.gitignore` ignores it: a folder
+that holds a file, and any other entry even when it's an empty file, a link or a named pipe, which is never opened or
+followed. It is reported for the topmost folder that holds no tracked file, or as `?? <path>/` for such a folder and
+`?? <path>` for any other entry beside tracked files. The name is compared as the status sets `core.ignoreCase`, so
+`.GIT` counts on macOS and Windows, and a name that only starts with `.git`, such as `.github`, never does. A folder
+whose name isn't UTF-8 can't be looked into, so it fails the status, even an empty one (`<worktree> has a folder whose
+path isn't UTF-8 (<path>), so its changes can't be read.`), unless git's status already lists it, a folder above it or
+anything in it, or a committed `.gitignore` ignores a folder above it. A folder git only warns it could not open
+(`warning: could not open directory`, from `git status` or the listing of ignored files, both run with `LC_ALL=C`)
+fails the status with that warning, even when a committed rule ignores the folder. Every git command of a status has a
+time limit of 2 minutes: one that doesn't answer, as git doesn't on a named pipe in the place of a `.gitignore` or of
+a `HEAD`, is stopped and fails the status (`git didn't answer in time in <folder>, so its changes can't be read.`),
+and nothing else of it runs.
+The index that must not exist is named in the person's cache folder, never in `$TMPDIR`, which a job's commands can
+write, and with no cache folder the status fails before any git command (`The person's cache folder is missing (no
+home folder), so <worktree>'s changes can't be read.`).
 The settings that make git compare less are set too, as one set of shared overrides on every command of the status
 that reads the index or the worktree: `core.excludesFile` (nothing), `core.fileMode` and `core.symlinks` (`true`,
 `false` on Windows), `core.trustctime` (`true`), `core.checkStat` (`default`), `core.untrackedCache` (`false`) and
@@ -720,9 +766,11 @@ for a repository is refused the same way. The Gate then fails the read, and `cle
 right before `git worktree remove`, does it list the filters and the hooks it turns off, so one written while that
 status ran is off too; a status lists its filters again the same way right before its own `git status` and right
 before `hash-object`, the commands of it that would run one, in a populated submodule's status as well. The
-removal then carries the shared overrides and `status.showUntrackedFiles=normal` for git's own check. Between that
-second status and the removal one gap remains: a file hidden in that moment by `info/exclude`, by an uncommitted
-`.gitignore` or by an index mark, which git's own check doesn't see. A filter or a hook written after the last
+removal then carries the shared overrides and `status.showUntrackedFiles=normal` for git's own check. The moment
+between the last status and `git worktree remove` is accepted: work hidden in it is deleted with the worktree, and
+`clean.cs` doesn't change how it removes one. That is a file hidden in that moment by `info/exclude`, by an
+uncommitted `.gitignore`, by an index mark or by an edit the index's cached entry covers, which git's own check
+doesn't see. A filter or a hook written after the last
 listing and before the command it guards (right before `git status`, `hash-object` or `git worktree remove`) isn't
 turned off either: no listing can close that moment.
 The baseline counts in a folder made in the same cache folder (`gate.cs` passes it; without one the count is refused
@@ -1077,13 +1125,14 @@ The terminal scrolls, so a question about a job is also saved for the board: aft
 `job.cs ask <n>` with the same question, options and suggestion as JSON on standard input, written to a file with the
 Write tool and never put in a shell command. `job.cs ask` checks it (it has text, at least one option, a `say` for each
 option, which is the exact words that choose it, and a `suggested` that names one of them), refuses a line break or a
-hidden character in any of the texts, since the Copy button would copy what the person can't see, and saves the typed
-record as `factory/jobs/<n>/question.json`. It also limits the size, so one question can't fill the board: a `question`
-takes at most 2000 characters, a `why` and each `say` 1000, and each `label` 200 (`Question.TooLong`), and a question
-has at most 10 options (`Question.TooManyOptions`). A question asked again in the same words leaves the file untouched,
-so it keeps its age; changed words make it a new question. Every move of the job deletes the file, and so does a
-`job.cs resume` that lifts its stop, and a `job.cs merge` or a `job.cs sync` that ends the job, so no question outlives
-its wait: a refused move, a refused resume, a refused merge and a sync that leaves the job waiting keep it.
+hidden character in any of the texts (`Question.HiddenText`), since the Copy button would copy what the person can't
+see, and saves the typed record as `factory/jobs/<n>/question.json`. It also limits the size, so one question can't fill
+the board: a `question` takes at most 2000 characters, a `why` and each `say` 1000, and each `label` 200
+(`Question.TooLong`), and a question has at most 10 options (`Question.TooManyOptions`). A question asked again in the
+same words leaves the file untouched, so it keeps its age; changed words make it a new question. Every move of the job
+deletes the file, and so does a `job.cs resume` that lifts its stop, and a `job.cs merge` or a `job.cs sync` that ends
+the job, so no question outlives its wait: a refused move, a refused resume, a refused merge and a sync that leaves the
+job waiting keep it.
 
 A damaged `question.json`, a folder in its place or a file that can't be opened, never stops a job. A read of it is
 `JobFile.Unreadable`, so the board shows the job without a question. `job.cs ask` refuses to write over it with
