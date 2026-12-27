@@ -10739,6 +10739,115 @@ public sealed class WorkshopSkillTests
 		result.LeftInCache.Should().BeEmpty("the real `rm` removes the check's repository");
 	}
 
+	private const string WorkshopSkillFile = ".claude/skills/workshop/SKILL.md";
+
+	private const string BranchReviewSkillFile = ".claude/skills/branch-review/SKILL.md";
+
+	// Loading a skill puts its arguments in the place of `$0`, `$1`, `$ARGUMENTS` and `$ARGUMENTS[0]`, inside a script
+	// too, so a shell function that reads `$1` gets the person's words instead of its own argument. `${1}` stays as is.
+	[Theory]
+	[InlineData(WorkshopSkillFile, new[] { "The request: $ARGUMENTS" })]
+	[InlineData(BranchReviewSkillFile, new string[0])]
+	public void Body_LoadedWithArguments_HoldsNoSubstitutablePositionalParameter(string file, string[] meant)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(file);
+		string[] lines = File.ReadAllLines(Path.Combine(RepositoryRoot.Find(), file));
+
+		// Act
+		string[] substituted = [.. lines.Where(line => Regex.IsMatch(line, @"\$([0-9]|ARGUMENTS)"))];
+
+		// Assert
+		substituted.Should().Equal(meant, "loading the skill would replace a parameter in any other line");
+	}
+
+	// A script's `fail` names the step that failed and ends the script, in a person's shell too, where a function or an
+	// alias can stand in for `echo`.
+	[Theory]
+	[InlineData("workshop-merge-main", "", 2)]
+	[InlineData("workshop-merge-main", "defined", 2)]
+	[InlineData("workshop-merge-main", "exported", 2)]
+	[InlineData("workshop-merge-main", "aliases", 2)]
+	[InlineData("workshop-fetch-main", "", 1)]
+	[InlineData("workshop-fetch-main", "defined", 1)]
+	[InlineData("workshop-fetch-main", "exported", 1)]
+	[InlineData("workshop-fetch-main", "aliases", 1)]
+	[InlineData("form=<form>", "", 1)]
+	[InlineData("form=<form>", "defined", 1)]
+	[InlineData("form=<form>", "exported", 1)]
+	[InlineData("form=<form>", "aliases", 1)]
+	public async Task FailFunction_CalledWithAMessage_PrintsItOnStderrAndExitsWithItsCode(
+		string marker, string shell, int exitCode)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(shell);
+		string fail = BashBlock(marker).Split('\n')
+			.Should().ContainSingle(line => line.TrimStart().StartsWith("fail()", StringComparison.Ordinal)).Subject;
+		string script = fail + "\nfail \"NO FETCH\"\nbuiltin echo \"went on\"\n";
+		string folder = Path.GetTempPath();
+
+		// Act
+		string[] control = shell.Length == 0 ? [] : await PersonsShellControlAsync(shell);
+		(int exited, string output, string error) = await RunBashAsync(
+			shell.Length == 0 ? script : InPersonsShell(shell, script), folder, folder, "fail");
+
+		// Assert
+		control.Should().Equal(
+			shell.Length == 0 ? [] : EveryStandInPrinted,
+			"each stand-in has to do its command's work and print, or a quiet run here proves nothing");
+		error.Should().Be("NO FETCH\n", "it prints the whole message, and no stand-in's line");
+		output.Should().BeEmpty("the message goes to stderr, and nothing after the call runs");
+		exited.Should().Be(exitCode);
+	}
+
+	// A script's `off` hands git one more setting through the environment, which is how the scripts turn off the filters
+	// and hooks a Job's commands may have planted: a setting that's lost or cut leaves that program on.
+	[Theory]
+	[InlineData(WorkshopSkillFile, 6, 0)]
+	[InlineData(WorkshopSkillFile, 6, 1)]
+	[InlineData(WorkshopSkillFile, 6, 2)]
+	[InlineData(WorkshopSkillFile, 6, 3)]
+	[InlineData(WorkshopSkillFile, 6, 4)]
+	[InlineData(WorkshopSkillFile, 6, 5)]
+	[InlineData(BranchReviewSkillFile, 2, 0)]
+	[InlineData(BranchReviewSkillFile, 2, 1)]
+	public async Task OffFunction_CalledTwice_ExportsEachKeyAndValueAtTheNextIndex(string file, int functions, int index)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(file);
+		string skill = await File.ReadAllTextAsync(
+			Path.Combine(RepositoryRoot.Find(), file), TestContext.Current.CancellationToken);
+		string[] found =
+		[
+			.. Regex.Matches(skill, @"^( *)off\(\) \{\n.*?^\1\}\n", RegexOptions.Singleline | RegexOptions.Multiline)
+				.Select(match => match.Value),
+		];
+		found.Should().HaveCount(functions, "each of the skill's functions has a row here");
+		string script = "count=4\n" + found[index] + """
+			off 'filter.a b=c.clean' ''
+			off merge.ours.driver 'command git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B'
+			builtin echo "count=$count"
+			command bash --noprofile --norc -c 'for name in GIT_CONFIG_{KEY,VALUE}_{4,5}; do
+				builtin echo "$name=[${!name-unset}]"
+			done'
+			""";
+		string folder = Path.GetTempPath();
+
+		// Act
+		(int exitCode, string output, string error) = await RunBashAsync(script, folder, folder, "off");
+
+		// Assert
+		output.Should().Be(
+			"count=6\n"
+			+ "GIT_CONFIG_KEY_4=[filter.a b=c.clean]\n"
+			+ "GIT_CONFIG_KEY_5=[merge.ours.driver]\n"
+			+ "GIT_CONFIG_VALUE_4=[]\n"
+			+ "GIT_CONFIG_VALUE_5=[command git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B]\n",
+			"a child process, as git is, gets both settings unchanged");
+		error.Should().BeEmpty();
+		exitCode.Should().Be(0);
+	}
+
 	private static string ReadSkill()
 	{
 		return ReadCollapsed(".claude/skills/workshop/SKILL.md");
