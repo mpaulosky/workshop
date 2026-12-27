@@ -25,6 +25,8 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 	private const string ToolsBlob = "4444444444444444444444444444444444444444";
 	private const string FactoryTree = "7777777777777777777777777777777777777777";
 	private const string ChecksBlob = "8888888888888888888888888888888888888888";
+	private const string ConfigBlob = "9999999999999999999999999999999999999999";
+	private const string RootConfigBlob = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 	private readonly TempDirectory _folder = new();
 	private readonly ProcessCommandRunner _git = new("git");
@@ -73,8 +75,10 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 		{
 			["nuget.config"] = NuGetBlob,
 			["a b.md"] = "5555555555555555555555555555555555555555",
+			["config.json"] = RootConfigBlob,
 			[".config/dotnet-tools.json"] = ToolsBlob,
 			["factory/checks.sh"] = ChecksBlob,
+			["factory/config.json"] = ConfigBlob,
 		});
 		_gh.Calls.Should().OnlyContain(call => call.StartsWith($"api repos/{Repo}/", StringComparison.Ordinal));
 	}
@@ -311,20 +315,23 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 		return new GitHubOriginCheck(_git, _gh, Repo, [Repo]).ReadAsync(Root, TestContext.Current.CancellationToken);
 	}
 
-	// GitHub's main is this commit, with a nuget.config and a .config folder holding a tool manifest at its root.
+	// GitHub's main is this commit, with a nuget.config and a .config folder holding a tool manifest at its root. A
+	// config.json stands at the root and in .config too, beside the one in factory, each with an id of its own.
 	private void GitHubMain(string commit)
 	{
 		_gh.Answer($"api repos/{Repo}/branches/main --jq {CommitQuery}", $"{commit} {Tree}\n");
 		_gh.Answer(
 			$"api repos/{Repo}/git/trees/{Tree} --jq {TreeQuery}",
 			$"blob {NuGetBlob} nuget.config\ntree {ConfigTree} .config\n"
-				+ $"blob 5555555555555555555555555555555555555555 a b.md\ntree {FactoryTree} factory\n");
+				+ $"blob 5555555555555555555555555555555555555555 a b.md\ntree {FactoryTree} factory\n"
+				+ $"blob {RootConfigBlob} config.json\n");
 		_gh.Answer(
 			$"api repos/{Repo}/git/trees/{FactoryTree} --jq {TreeQuery}",
-			$"blob {ChecksBlob} checks.sh\nblob 9999999999999999999999999999999999999999 config.json\n");
+			$"blob {ChecksBlob} checks.sh\nblob {ConfigBlob} config.json\n");
 		_gh.Answer(
 			$"api repos/{Repo}/git/trees/{ConfigTree} --jq {TreeQuery}",
-			$"blob {ToolsBlob} dotnet-tools.json\nblob 6666666666666666666666666666666666666666 other.json\n");
+			$"blob {ToolsBlob} dotnet-tools.json\nblob 6666666666666666666666666666666666666666 other.json\n"
+				+ "blob bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb config.json\n");
 	}
 
 	private async Task<string> Git(params string[] args)

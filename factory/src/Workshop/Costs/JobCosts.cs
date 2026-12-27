@@ -52,7 +52,8 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 		{
 			List<AgentRunCost> runs = [];
 			SortedSet<string> unpriced = new(StringComparer.Ordinal);
-			foreach ((string agent, string description, string transcript) in FindRuns(issue))
+			(IReadOnlyList<Run> found, bool mayBeTooLow) = FindRuns(issue);
+			foreach ((string agent, string description, string transcript) in found)
 			{
 				reading = transcript;
 				IReadOnlyList<TokenUsage> replies = Transcript.ReadUsage(
@@ -63,7 +64,7 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 			}
 
 			reading = null;
-			JobCost job = new(issue, runs.Sum(run => run.Usd), runs, [.. unpriced]);
+			JobCost job = new(issue, runs.Sum(run => run.Usd), runs, [.. unpriced], mayBeTooLow);
 			new JobFolders(repositoryRoot).For(issue).WriteCost(job);
 			return Outcome<JobCost>.Ok(job);
 		}
@@ -100,59 +101,83 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 
 	// Each run's transcript sits beside a meta file naming its agent type and description:
 	// <session>/subagents/agent-<id>.jsonl and agent-<id>.meta.json. A session's folder can link another session's
-	// transcripts, so each agent id is yielded once, from its first copy whose transcript exists. Links aren't skipped:
-	// one may be a run's only copy.
-	private IEnumerable<(string Agent, string Description, string Transcript)> FindRuns(int issue)
+	// records, so each agent id is counted once, from its first copy whose transcript exists. Links aren't skipped: one
+	// may be a run's only copy. A link to a record that is gone, with its session, can't say whose run it was, so without
+	// a complete copy of that agent's record it may be a run missing from any job's total.
+	private (IReadOnlyList<Run> Runs, bool MayBeTooLow) FindRuns(int issue)
 	{
 		if (!Directory.Exists(projectsFolder))
 		{
-			yield break;
+			return ([], false);
 		}
 
 		string prefix = string.Create(CultureInfo.InvariantCulture, $"#{issue} ");
-		IEnumerable<string> metas = Directory
-			.EnumerateFiles(projectsFolder, "agent-*.meta.json", SearchOption.AllDirectories)
-			.Order(StringComparer.Ordinal);
+		List<Run> runs = [];
+		// Each set holds transcript names, agent-<id>.jsonl, which stand for the agent.
 		HashSet<string> found = new(StringComparer.Ordinal);
-		foreach (string meta in metas)
+		HashSet<string> complete = new(StringComparer.Ordinal);
+		HashSet<string> dangling = new(
+			FilesNamed("agent-*.jsonl").Where(IsDanglingLink).Select(path => Path.GetFileName(path)),
+			StringComparer.Ordinal);
+		foreach (string meta in FilesNamed("agent-*.meta.json").Order(StringComparer.Ordinal))
 		{
-			if (ReadMeta(meta) is not (string agent, string description)
-				|| !agent.StartsWith(AgentPrefix, StringComparison.Ordinal)
-				|| !description.StartsWith(prefix, StringComparison.Ordinal))
+			string transcript = meta[..^".meta.json".Length] + ".jsonl";
+			string name = Path.GetFileName(transcript);
+			if (IsDanglingLink(meta))
+			{
+				dangling.Add(name);
+				continue;
+			}
+
+			if (ReadMeta(meta) is not (string agent, string description) || !TranscriptExists(transcript))
 			{
 				continue;
 			}
 
-			string transcript = meta[..^".meta.json".Length] + ".jsonl";
-			if (TranscriptExists(transcript) && found.Add(Path.GetFileName(transcript)))
+			complete.Add(name);
+			if (agent.StartsWith(AgentPrefix, StringComparison.Ordinal)
+				&& description.StartsWith(prefix, StringComparison.Ordinal)
+				&& found.Add(name))
 			{
-				yield return (agent, description, transcript);
+				runs.Add(new Run(agent, description, transcript));
 			}
 		}
+
+		return (runs, !dangling.IsSubsetOf(complete));
+	}
+
+	private IEnumerable<string> FilesNamed(string pattern)
+	{
+		return Directory.EnumerateFiles(projectsFolder, pattern, SearchOption.AllDirectories);
+	}
+
+	private static bool TranscriptExists(string path)
+	{
+		return File.Exists(path) && !IsGone(path);
+	}
+
+	private static bool IsDanglingLink(string path)
+	{
+		return new FileInfo(path).LinkTarget is not null && IsGone(path);
 	}
 
 	// On Unix File.Exists is true for a link whose target is gone, so the file is opened, which follows a link as the
 	// read does. File.ResolveLinkTarget doesn't: it takes a relative target's ".." from the path's text, which is wrong
-	// in a linked folder. A transcript that is there but can't be opened exists, so the read reports it.
-	private static bool TranscriptExists(string path)
+	// in a linked folder. A file that is there but can't be opened isn't gone, so the read reports it.
+	private static bool IsGone(string path)
 	{
-		if (!File.Exists(path))
-		{
-			return false;
-		}
-
 		try
 		{
-			using FileStream transcript = File.OpenRead(path);
-			return true;
+			using FileStream file = File.OpenRead(path);
+			return false;
 		}
 		catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
 		{
-			return false;
+			return true;
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 		{
-			return true;
+			return false;
 		}
 	}
 
@@ -175,6 +200,8 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 			return null;
 		}
 	}
+
+	private sealed record Run(string Agent, string Description, string Transcript);
 
 	private sealed class Unpriced(string errorCode, string message) : IJobCosts
 	{

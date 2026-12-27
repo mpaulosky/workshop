@@ -15,8 +15,8 @@ namespace Workshop.Gates;
 /// </summary>
 /// <param name="Commit">GitHub's <c>main</c>, which the local <c>origin/main</c> is.</param>
 /// <param name="RootBlobs">
-///   The blob ids at the root of its tree, <c>.config/dotnet-tools.json</c>'s and <c>factory/checks.sh</c>'s, by path
-///   as GitHub lists them.
+///   The blob ids at the root of its tree, <c>.config/dotnet-tools.json</c>'s, <c>factory/checks.sh</c>'s and
+///   <c>factory/config.json</c>'s, by path as GitHub lists them.
 /// </param>
 /// <param name="Tree">
 ///   The id GitHub names for that commit's tree, which is the same for two commits with the same files; none when it

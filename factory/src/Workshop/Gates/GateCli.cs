@@ -100,6 +100,12 @@ public sealed class GateCli(Gate gate, TextWriter output, TextWriter error)
 				.ConfigureAwait(false);
 		}
 
+		// Before a refused push's early return: the run passed either way, and /workshop goes by this line alone.
+		if (run.NoPersonReview)
+		{
+			await WriteAsync(output, $"NO PERSON REVIEW {issue}", cancellationToken).ConfigureAwait(false);
+		}
+
 		if (run.ErrorCode is not null)
 		{
 			return await RefuseAsync(run.ErrorCode, run.Message ?? string.Empty, cancellationToken).ConfigureAwait(false);
