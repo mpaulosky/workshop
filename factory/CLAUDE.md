@@ -924,16 +924,20 @@
   compared by contents: `hash-object --no-filters -- <path>…`, in the batches one command takes, and, only for the
   files whose id isn't the index's, `hash-object -- <path>…` after one more listing of the filters, with every
   filter off, since a committed `.gitattributes` can convert a file (a CRLF checkout, `text=auto`). A file is
-  unchanged when either id is the index's; any other, and one `hash-object` gave no id for, is its line marked `M`,
-  in the index's order, and a path git's status lists gets no second line. `hash-object` writes no object and the
-  index's bytes stay as they were. A path that is on disk and is no plain file (a named pipe, a link whatever it
-  leads to, a folder) is marked `M` too and is never opened or hashed; an empty file needs no `hash-object` and is
-  unchanged when the index holds the empty blob's id, in SHA-1 or SHA-256; and one that isn't on disk is git's own
-  status's to list. Filters stay off, so a file whose committed contents only a filter program makes (Git LFS, for
-  example) now always counts as changed, where the cached entry used to make it look clean. A tracked file whose
-  path isn't UTF-8, and that git's status doesn't list, can't be asked about by name and fails the status with
-  `<worktree> has a tracked file whose path isn't UTF-8 (<path>), so its changes can't be read.`, as an untracked
-  one does: the Gate refuses a job whose branch holds one with `Gate.GitFailed`, where it used to judge it.
+  unchanged when either id is the index's; any other, and one `hash-object` gave no id for, is its line marked `M`, in
+  the index's order, and a path git's status lists gets no second line. `hash-object` writes no object and the index's
+  bytes stay as they were. A path that is on disk and is no plain file (a named pipe, a link whatever it leads to, a
+  folder) is marked `M` too and is never opened or hashed; an empty file needs no `hash-object` and is unchanged when
+  the index holds the empty blob's id, in SHA-1 or SHA-256; one with nothing in its place, or below a folder that is
+  gone, is git's own status's to list; and a tracked path that can't be looked at, as in a folder its user may list
+  but not search or with a name part too long for the file system, fails the status, edited or not, before anything is
+  hashed (`<worktree> has a tracked path that can't be looked at (<path>), so its changes can't be read.`). A path
+  git's status lists, or one with an index mark, isn't looked at that way. Filters stay off, so a file whose committed
+  contents only a filter program makes (Git LFS, for example) now always counts as changed, where the cached entry
+  used to make it look clean. A tracked file whose path isn't UTF-8, and that git's status doesn't list, can't be
+  asked about by name and fails the status with `<worktree> has a tracked file whose path isn't UTF-8 (<path>), so its
+  changes can't be read.`, as an untracked one does: the Gate refuses a job whose branch holds one with
+  `Gate.GitFailed`, where it used to judge it.
   With a conversion a job's commands can write, a changed file can hash to what the index holds, so a worktree, or
   a populated submodule, that sets one outside a committed `.gitattributes` is refused before its `git status`
   runs, right after the look for `core.worktree`: `<folder> sets a git conversion outside a committed
@@ -941,26 +945,38 @@
   `core.attributesFile`, `core.autocrlf` or `core.eol`, spelled like that, the first in that order when several are
   set. The place of `info/attributes` is asked of git twice, as the grafts file's is (`rev-parse --git-path
   info/attributes`, with `--path-format=absolute` and without), so it is the common git dir's for a linked worktree
-  and a submodule's own for a
-  submodule; it counts when anything is in its place but an empty plain file, and it is never read: a link counts
-  whatever it leads to, and any other entry is opened for reading and writing, as `GitBranchChanges.HoldsGrafts`
-  does, and judged by the open handle's type and length, so a named pipe is never waited on. One that can't be
-  opened that way, such as an empty file its user may not write, can't be looked at and counts too. The three
-  settings are listed with their scopes (`config -z --show-scope --name-only --get-regexp
+  and a submodule's own for a submodule. An answer that is blank for either, an empty text, a line break alone or
+  spaces, fails the status before its `git status` runs: `git rev-parse printed no path for <folder>'s
+  info/attributes, so its changes can't be read.` The file counts when anything is in its place but an empty plain
+  file, and it is never read: a link counts whatever it leads to, and any other entry is opened for reading and
+  writing, as `GitBranchChanges.HoldsGrafts` does, and judged by the open handle's type and length, so a named pipe is
+  never waited on. One that can't be opened that way, such as an empty file its user may not write, can't be looked at
+  and counts too. The three settings are listed with their scopes (`config -z --show-scope --name-only --get-regexp
   ^core\.(attributesfile|autocrlf|eol)$`, exit 1 for none) and count in the scopes `local` and `worktree`, the files
   those include among them, whatever their value; the person's own, which a job's commands can't write, refuse
   nothing. A lookup that fails is the answer, with git's own exit code and error.
-  Files git lists nowhere get a look at the disk. A submodule's folder that holds no `.git` is unpopulated only
-  when it holds no file and no link at any depth, hidden ones included, with no link entered: otherwise, and when
-  it can't be listed, it is refused with `<folder> is no repository of its own, so its changes can't be read.`
-  before the `git status` of the folder whose index names it. A folder named `.git` below the worktree's top level
-  that holds a file, which git lists nothing in whether or not it is a repository's, is judged with the ignored
-  files, as a folder: one no committed `.gitignore` ignores is a line `?? <path>/` for the topmost folder that holds
-  no tracked file, once. The look enters no link and no submodule's place, opens no entry, and passes over a folder
-  it can't list, which git's own warning speaks for: when `git status` or the listing of ignored files exits 0 but
-  warns `warning: could not open directory`, on any line of its error, the status fails with exit code 128, no
-  output and that command's error text, even for a folder a committed rule ignores. Both commands run with
-  `LC_ALL=C`, so the person's language doesn't change the text, and any other warning fails nothing.
+  Files git lists nowhere get a look at the disk. A submodule's folder that holds no `.git` is unpopulated only when
+  it holds no file and no link at any depth, hidden ones included, with no link entered: otherwise, and when it can't
+  be listed, it is refused with `<folder> is no repository of its own, so its changes can't be read.` before the `git
+  status` of the folder whose index names it. An entry named `.git` below the worktree's top level, which git lists
+  nothing in or about whether or not it is a repository's, is judged with the ignored files: a real folder that holds
+  a file as a folder, and any other entry, a plain file even when it's empty, a link whatever it leads to or a named
+  pipe, as a file, never opened or followed. One no committed `.gitignore` ignores counts as uncommitted work: a line
+  for the topmost folder that holds no tracked file, once, or `?? <path>/` for such a folder and `?? <path>` for any
+  other entry when the folder it is in holds a tracked file. The name is compared as the status sets
+  `core.ignoreCase`: ignoring case on macOS and Windows, where `.GIT` counts too, and exactly elsewhere, where git
+  lists a `.GIT` itself. A name that only starts with `.git`, such as `.github`, is no such entry, and the look enters
+  folders whose names start with a dot. A folder whose name isn't UTF-8 can't be looked into for one, so it fails the
+  status whatever it holds, even when it's empty: `<worktree> has a folder whose path isn't UTF-8 (<path>), so its
+  changes can't be read.`, naming the topmost such folder with no slash at its end, and the submodule as `<worktree>`
+  in a populated submodule. Two such folders are no refusal: one git's status lists, itself, a folder above it or
+  anything in it, and one below a folder with a UTF-8 path that a committed `.gitignore` ignores. A committed rule
+  that names only the folder itself doesn't count, and a tracked file in the folder is refused as a tracked file. The
+  look enters no link and no submodule's place, opens no entry, and passes over a folder it can't list, which git's
+  own warning speaks for: when `git status` or the listing of ignored files exits 0 but warns `warning: could not open
+  directory`, on any line of its error, the status fails with exit code 128, no output and that command's error text,
+  even for a folder a committed rule ignores. Both commands run with `LC_ALL=C`, so the person's language doesn't
+  change the text, and any other warning fails nothing.
   The index that must not exist (above) is named directly in the person's cache folder (`GateFolder.Cache()`), as
   `workshop-no-index-<id>`, and nothing is made there: a name in `$TMPDIR`, which a job's commands can write, could
   be made a real index. A blank cache folder fails the status before any git command with `The person's cache
