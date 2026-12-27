@@ -3691,6 +3691,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("asked as Windows: lib/notes/.GIT/new.cs in a populated submodule", " M lib")]
 	[InlineData("asked as Windows: notes/.GIT/new.cs with a committed .gitignore naming notes/", "")]
 	[InlineData("asked as Windows: a committed, unchanged .github/kept.txt", "")]
+	[InlineData("asked as Windows: a committed, unchanged docs/.github/kept.txt", "")]
 	[InlineData("asked as not Windows: src/.GIT/new.cs where src/ holds a tracked file", "?? src/.GIT/")]
 	public async Task StatusAsync_FilesByAGitThatIsNoRepository_ReportsTheFolderOnce(string row, string lines)
 	{
@@ -3734,6 +3735,10 @@ public sealed class WorktreeGitTests : IDisposable
 				break;
 			case "asked as Windows: a committed, unchanged .github/kept.txt":
 				await CommitFileAsync(git, root, ".github/kept.txt", "kept\n");
+				break;
+			case "asked as Windows: a committed, unchanged docs/.github/kept.txt":
+				// Below the top level, where a name that only starts with .git isn't the worktree's own either.
+				await CommitFileAsync(git, root, "docs/.github/kept.txt", "kept\n");
 				break;
 			case "notes/a/.git/new.cs and notes/b/.git/new.cs":
 				await WriteAsync(root, "notes/a/.git/new.cs", "new\n");
