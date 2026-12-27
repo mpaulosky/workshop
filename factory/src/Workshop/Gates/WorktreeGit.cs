@@ -9,6 +9,8 @@
 
 using System.Globalization;
 
+using Microsoft.Win32.SafeHandles;
+
 using Workshop.Issues;
 
 namespace Workshop.Gates;
@@ -152,6 +154,36 @@ internal static class WorktreeGit
 	// How many bytes of paths one check-ignore gets as arguments: under what an operating system takes for one command.
 	private static readonly int s_batchBytes = OperatingSystem.IsWindows() ? 20_000 : 100_000;
 
+	// How long each git command of a status may take, when no limit is handed in. Real git waits for ever on a named
+	// pipe in the place of a file it reads, such as a .gitignore or a HEAD.
+	private static readonly TimeSpan s_limit = TimeSpan.FromMinutes(2);
+
+	// Lists the settings that convert a file's contents, by their whole names, which git lower-cases, and how a
+	// refusal spells each, in the order it names them. The file of attributes no commit holds comes before them.
+	private const string ConversionSettings = @"^core\.(attributesfile|autocrlf|eol)$";
+	private const string InfoAttributes = "info/attributes";
+	private static readonly string[] s_conversions = ["core.attributesFile", "core.autocrlf", "core.eol"];
+
+	// The ids of a blob that holds nothing, as SHA-1 and as SHA-256.
+	private static readonly string[] s_emptyBlobs =
+	[
+		"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+		"473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
+	];
+
+	// The modes of a plain file in the index, executable or not.
+	private static readonly string[] s_plainModes = ["100644", "100755"];
+
+	// How git's warning for a folder it couldn't list starts, in the language LC_ALL=C gives. git then exits 0 and
+	// leaves out what the folder holds.
+	private const string Language = "LC_ALL";
+	private const string CouldNotOpen = "warning: could not open directory ";
+
+	// Lists every entry of a folder: the hidden ones too, which a name that starts with a dot is, and no entry is
+	// left out without a word.
+	private static readonly EnumerationOptions s_everyEntry =
+		new() { AttributesToSkip = FileAttributes.None, IgnoreInaccessible = false };
+
 	/// <summary>The options every command on a worktree starts with, after <c>-C</c> and its folder.</summary>
 	public static IReadOnlyList<string> Options => s_options;
 
@@ -249,33 +281,90 @@ internal static class WorktreeGit
 	/// <param name="windows">Whether the platform is Windows.</param>
 	/// <param name="cancellationToken">Cancels the commands.</param>
 	/// <returns>The status, empty for a clean worktree, or the command that failed, or the refusal.</returns>
-	internal static async Task<CommandResult> StatusAsync(
+	internal static Task<CommandResult> StatusAsync(
 		ICommandRunner git, string worktree, bool windows, CancellationToken cancellationToken)
 	{
+		return StatusAsync(git, worktree, windows, TimeProvider.System, cancellationToken);
+	}
+
+	/// <summary>
+	///   The status as <see cref="StatusAsync(ICommandRunner, string, bool, CancellationToken)" /> gives it, with the
+	///   clock that times each command handed in. It hands in no limit, so each command gets the usual one, and it is
+	///   the one way from the public overloads to a status: the tests read the usual limit's value here.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="worktree">The worktree.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="time">The clock the limit is timed with.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>The status, empty for a clean worktree, or the command that failed, or the refusal.</returns>
+	internal static Task<CommandResult> StatusAsync(
+		ICommandRunner git, string worktree, bool windows, TimeProvider time, CancellationToken cancellationToken)
+	{
+		return StatusAsync(git, worktree, windows, null, time, GateFolder.Cache(), cancellationToken);
+	}
+
+	/// <summary>
+	///   The status as <see cref="StatusAsync(ICommandRunner, string, bool, CancellationToken)" /> gives it, with the
+	///   time limit of each command, the clock that times it and the person's cache folder handed in.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="worktree">The worktree.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="limit">How long each command may take, or null for the usual limit.</param>
+	/// <param name="time">The clock the limit is timed with.</param>
+	/// <param name="cacheFolder">The person's cache folder.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>The status, empty for a clean worktree, or the command that failed, or the refusal.</returns>
+	internal static async Task<CommandResult> StatusAsync(
+		ICommandRunner git, string worktree, bool windows, TimeSpan? limit, TimeProvider time, string cacheFolder,
+		CancellationToken cancellationToken)
+	{
+		// The index that must not exist is named there, where sandboxed commands can't write: with no such folder
+		// nothing is asked, since a name in the temporary folder could be made a real index.
+		if (string.IsNullOrWhiteSpace(cacheFolder))
+		{
+			return Refusal(
+				$"The person's cache folder is missing (no home folder), so {Shown(worktree)}'s changes can't be read.");
+		}
+
+		TimedGit timed = new(git, limit ?? s_limit, time, cancellationToken);
+		string noIndex = Path.Combine(cacheFolder, $"workshop-no-index-{Guid.NewGuid():N}");
+
 		// git run in a folder with no .git of its own answers for the repository around it, where a job's worktree is
 		// an ignored folder. Only the folder a status is asked for is looked at, and only on disk: a submodule's place
 		// has its own look, and with no repository above git is asked as before.
 		if (!Directory.Exists(worktree))
 		{
-			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+			return await WithinAsync(timed, worktree, windows, noIndex, cancellationToken).ConfigureAwait(false);
 		}
 
 		OwnGitKind own = OwnGitOf(worktree);
 		if (own == OwnGitKind.File || !InsideARepository(worktree))
 		{
-			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+			return await WithinAsync(timed, worktree, windows, noIndex, cancellationToken).ConfigureAwait(false);
 		}
 
 		// A folder with a HEAD only looks like a repository: git goes past one it doesn't take for a repository, as
 		// it does past none at all. So git is asked about that folder by name, before anything else, and any answer
-		// but success is the refusal, git's own error included.
+		// but success is the refusal, git's own error and an answer that didn't come in time included.
 		if (own == OwnGitKind.Folder
-			&& (await ReadAsync(git, worktree, s_ownGitDir, cancellationToken).ConfigureAwait(false)).ExitCode == 0)
+			&& (await ReadAsync(timed, worktree, s_ownGitDir, cancellationToken).ConfigureAwait(false)).ExitCode == 0)
 		{
-			return await StatusOfAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+			return await WithinAsync(timed, worktree, windows, noIndex, cancellationToken).ConfigureAwait(false);
 		}
 
 		return Refusal($"{Shown(worktree)} holds no {OwnGit} of its own, so its changes can't be read.");
+	}
+
+	// The status of the folder and its submodules, or the refusal for the command that didn't answer in time, whatever
+	// the status made of that command's answer.
+	private static async Task<CommandResult> WithinAsync(
+		TimedGit git, string worktree, bool windows, string noIndex, CancellationToken cancellationToken)
+	{
+		CommandResult status =
+			await StatusOfAsync(git, worktree, windows, noIndex, cancellationToken).ConfigureAwait(false);
+		return git.Late ?? status;
 	}
 
 	// What a folder's .git is on disk: a file, as a linked worktree and a submodule have, a folder, or none.
@@ -328,7 +417,7 @@ internal static class WorktreeGit
 
 	// The status of a folder that holds a .git of its own or lies in no repository, and of each populated submodule.
 	private static async Task<CommandResult> StatusOfAsync(
-		ICommandRunner git, string worktree, bool windows, CancellationToken cancellationToken)
+		ICommandRunner git, string worktree, bool windows, string noIndex, CancellationToken cancellationToken)
 	{
 		(CommandResult? unread, Dictionary<string, string> filtersOff) =
 			await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
@@ -341,6 +430,12 @@ internal static class WorktreeGit
 		if (elsewhere is not null)
 		{
 			return elsewhere;
+		}
+
+		CommandResult? converted = await ConversionAsync(git, worktree, cancellationToken).ConfigureAwait(false);
+		if (converted is not null)
+		{
+			return converted;
 		}
 
 		// The shared overrides go after the filter overrides, for every command that reads the index or the worktree.
@@ -408,7 +503,8 @@ internal static class WorktreeGit
 		// git starts a status of its own in a submodule to see whether it's dirty, with the submodule's config: it's
 		// told not to, and still reports one that is on another commit. The untracked-files mode is stated, so the
 		// config's doesn't count.
-		CommandResult status = await git.RunAsync(In(worktree, s_status), rules, cancellationToken).ConfigureAwait(false);
+		CommandResult status = Warned(await git
+			.RunAsync(In(worktree, s_status), InPlainLanguage(rules), cancellationToken).ConfigureAwait(false));
 		if (status.ExitCode != 0)
 		{
 			return status;
@@ -418,7 +514,8 @@ internal static class WorktreeGit
 		List<string> changed = [];
 		foreach ((string path, string folder) in populated)
 		{
-			CommandResult inner = await StatusOfAsync(git, folder, windows, cancellationToken).ConfigureAwait(false);
+			CommandResult inner =
+				await StatusOfAsync(git, folder, windows, noIndex, cancellationToken).ConfigureAwait(false);
 			if (inner.ExitCode != 0)
 			{
 				return inner;
@@ -430,17 +527,25 @@ internal static class WorktreeGit
 			}
 		}
 
+		Tracked tracked = new(index.Output);
+		HashSet<string> reported = PathsIn(status.Output);
 		(CommandResult? failed, List<string> hidden, HashSet<string> marked) = await HiddenAsync(
-			git, worktree, windows, new Tracked(index.Output), PathsIn(status.Output), rules, cancellationToken)
-			.ConfigureAwait(false);
+			git, worktree, windows, tracked, reported, rules, noIndex, cancellationToken).ConfigureAwait(false);
+		if (failed is not null)
+		{
+			return failed;
+		}
+
+		(failed, List<string> edited) = await EditedAsync(
+			git, worktree, windows, tracked, reported, marked, rules, cancellationToken).ConfigureAwait(false);
 		if (failed is not null)
 		{
 			return failed;
 		}
 
 		// A submodule whose entry has a mark has its one line already: the mark's, or git's own where git lists it.
-		IEnumerable<string> lines =
-			hidden.Concat(changed.Where(path => !marked.Contains(path)).Select(path => $" M {path}"));
+		IEnumerable<string> lines = hidden.Concat(edited.Select(path => $" M {path}"))
+			.Concat(changed.Where(path => !marked.Contains(path)).Select(path => $" M {path}"));
 		return status with { Output = status.Output + string.Concat(lines.Select(line => line + "\n")) };
 	}
 
@@ -498,6 +603,35 @@ internal static class WorktreeGit
 	}
 
 	/// <summary>
+	///   Drops git's records of the worktrees whose folder is gone (<c>git worktree prune</c>, with no hook), unless a
+	///   worktree git lists, other than the first one, the main checkout, still has its folder on disk with no
+	///   <c>.git</c> in it: git would drop that one's record too, and the branch it keeps would look free. A folder
+	///   counts as still there unless it is shown to be gone: one whose name isn't UTF-8, or that can't be looked at,
+	///   as below a folder that can't be searched, skips the prune too. The worktrees are listed afresh right before,
+	///   and a listing that fails prunes nothing either.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="checkout">The main checkout.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>A task that ends once the prune ran or was skipped.</returns>
+	public static async Task PruneAsync(ICommandRunner git, string checkout, CancellationToken cancellationToken)
+	{
+		// With -z each line of a record ends in NUL, so a folder's name that holds a line break stays whole.
+		CommandResult listed =
+			await ReadAsync(git, checkout, ["worktree", "list", "--porcelain", "-z"], cancellationToken)
+				.ConfigureAwait(false);
+		const string Folder = "worktree ";
+		bool lostItsGit = listed.Output.Split('\0')
+			.Where(line => line.StartsWith(Folder, StringComparison.Ordinal)).Skip(1)
+			.Select(line => line[Folder.Length..])
+			.Any(folder => !IsGone(folder) && !HasOwnGit(folder));
+		if (listed.ExitCode == 0 && !lostItsGit)
+		{
+			await ChangeAsync(git, checkout, ["worktree", "prune"], cancellationToken).ConfigureAwait(false);
+		}
+	}
+
+	/// <summary>
 	///   Removes a worktree as <c>git worktree remove</c> does without <c>--force</c>, which has git check it for
 	///   changes first: that check runs with every filter off too, as listed in the worktree itself, and the removal
 	///   with no hook, whether the checkout's config names it or the worktree's own. First the worktree's status is
@@ -532,11 +666,31 @@ internal static class WorktreeGit
 	/// <param name="windows">Whether the platform is Windows.</param>
 	/// <param name="cancellationToken">Cancels the commands.</param>
 	/// <returns>git's answer.</returns>
-	internal static async Task<CommandResult> RemoveUnchangedAsync(
+	internal static Task<CommandResult> RemoveUnchangedAsync(
 		ICommandRunner git, string checkout, string worktree, bool windows, CancellationToken cancellationToken)
 	{
+		return RemoveUnchangedAsync(git, checkout, worktree, windows, TimeProvider.System, cancellationToken);
+	}
+
+	/// <summary>
+	///   The removal as <see cref="RemoveUnchangedAsync(ICommandRunner, string, string, bool, CancellationToken)" />
+	///   makes it, with the clock that times each command of its own status handed in. It hands that status no limit,
+	///   so each command gets the usual one, and it is the one way from the public overload to the removal: the tests
+	///   read the usual limit's value here.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="checkout">The main checkout.</param>
+	/// <param name="worktree">The worktree to remove.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="time">The clock the status's limit is timed with.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>git's answer.</returns>
+	internal static async Task<CommandResult> RemoveUnchangedAsync(
+		ICommandRunner git, string checkout, string worktree, bool windows, TimeProvider time,
+		CancellationToken cancellationToken)
+	{
 		// Work a job's commands hid since the caller's status still shows here, as late as the Workshop can look.
-		CommandResult status = await StatusAsync(git, worktree, windows, cancellationToken).ConfigureAwait(false);
+		CommandResult status = await StatusAsync(git, worktree, windows, time, cancellationToken).ConfigureAwait(false);
 		if (status.ExitCode != 0)
 		{
 			return status;
@@ -832,17 +986,351 @@ internal static class WorktreeGit
 			}
 		}
 
-		string own = Path.Combine(folder, OwnGit);
-		if (!Directory.Exists(folder) || !(Path.Exists(own) || new FileInfo(own).LinkTarget is not null))
+		if (!Directory.Exists(folder))
 		{
 			return (null, null);
+		}
+
+		// git lists nothing inside a submodule's place, so with no .git there a file in it would show nowhere: only a
+		// place that holds no file and no link, at any depth, is unpopulated.
+		CommandResult refusal = Refusal($"{Shown(folder)} is no repository of its own, so its changes can't be read.");
+		if (!HasOwnGit(folder))
+		{
+			return (null, HoldsAFile(folder) ? refusal : null);
 		}
 
 		CommandResult top = await ReadAsync(git, folder, ["rev-parse", "--show-cdup"], cancellationToken)
 			.ConfigureAwait(false);
 		return top.ExitCode == 0 && string.IsNullOrWhiteSpace(top.Output)
 			? (folder, null)
-			: (null, Refusal($"{Shown(folder)} is no repository of its own, so its changes can't be read."));
+			: (null, refusal);
+	}
+
+	// Whether a folder git listed is shown to be gone: nothing is in its place, or a folder above it is missing. A
+	// name that isn't UTF-8 names no path that could be looked at, and a look that fails for any other reason, as
+	// below a folder that can't be searched, says nothing either, so neither is gone.
+	private static bool IsGone(string folder)
+	{
+		return !folder.Contains(NotUtf8, StringComparison.Ordinal) && IsThere(folder) == false;
+	}
+
+	// Whether anything is in a path's place, a link counting as it is: false only when it is shown to be gone, and
+	// null when the look fails for any other reason, as below a folder that can't be searched or for a name longer
+	// than a file system takes, which says nothing either way.
+	private static bool? IsThere(string path)
+	{
+		try
+		{
+			_ = File.GetAttributes(path);
+			return true;
+		}
+		catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+		{
+			return false;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
+	}
+
+	// Whether anything at all is in the place of a folder's own .git, a dangling link included.
+	private static bool HasOwnGit(string folder)
+	{
+		string own = Path.Combine(folder, OwnGit);
+		return Path.Exists(own) || new FileInfo(own).LinkTarget is not null;
+	}
+
+	// Whether a folder holds a file or a link, at any depth, hidden ones included. A link counts as it is and is never
+	// entered, and a folder that can't be listed counts as holding one, since nothing says it doesn't.
+	private static bool HoldsAFile(string folder)
+	{
+		try
+		{
+			return new DirectoryInfo(folder).EnumerateFileSystemInfos("*", s_everyEntry).Any(
+				entry => entry is not DirectoryInfo || entry.LinkTarget is not null || HoldsAFile(entry.FullName));
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return true;
+		}
+	}
+
+	// What git lists nowhere below the worktree's top level, in order: each entry named .git, and each folder whose
+	// name isn't UTF-8. git lists nothing in a folder named .git, whether or not it is a repository's, and nothing for
+	// a plain file, a link or a named pipe of that name, or for a folder that holds only one. A folder named .git that
+	// holds a file is its path with a slash at its end, and any other entry of that name its path alone: it is told
+	// by what it is in its folder, never opened, since it can be a named pipe, and no link is followed. The name is
+	// compared as git compares it under the status's core.ignoreCase, so ".GIT" counts where names ignore case. A
+	// folder whose name isn't UTF-8 can't be looked into, so it is listed apart and never entered. The worktree's own
+	// .git isn't an entry, and neither is anything in a submodule's place, which has its own look. A folder that
+	// can't be listed is passed over, which git's own warning speaks for.
+	private static (List<string> Entries, List<string> NotUtf8) UnlistedBelow(
+		string worktree, bool windows, Tracked tracked)
+	{
+		StringComparison names = windows || OperatingSystem.IsMacOS()
+			? StringComparison.OrdinalIgnoreCase
+			: StringComparison.Ordinal;
+		List<string> entries = [];
+		List<string> notUtf8 = [];
+		Stack<(string Folder, string Path)> open = new([(worktree, string.Empty)]);
+		while (open.TryPop(out (string Folder, string Path) next))
+		{
+			List<FileSystemInfo> held;
+			try
+			{
+				held = [.. new DirectoryInfo(next.Folder).EnumerateFileSystemInfos("*", s_everyEntry)];
+			}
+			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+			{
+				continue;
+			}
+
+			foreach (FileSystemInfo entry in held)
+			{
+				string path = next.Path.Length == 0 ? entry.Name : $"{next.Path}/{entry.Name}";
+				bool folder = entry is DirectoryInfo && entry.LinkTarget is null;
+				if (entry.Name.Equals(OwnGit, names))
+				{
+					if (next.Path.Length > 0 && (!folder || HoldsAFile(entry.FullName)))
+					{
+						entries.Add(folder ? path + "/" : path);
+					}
+				}
+				else if (folder && entry.Name.Contains(NotUtf8, StringComparison.Ordinal))
+				{
+					notUtf8.Add(path);
+				}
+				else if (folder && !tracked.IsSubmodule(path))
+				{
+					open.Push((entry.FullName, path));
+				}
+			}
+		}
+
+		entries.Sort(StringComparer.Ordinal);
+		notUtf8.Sort(StringComparer.Ordinal);
+		return (entries, notUtf8);
+	}
+
+	// The refusal for a folder whose own config or files set a conversion of contents outside a committed
+	// .gitattributes, or the lookup that failed, or null. A job's commands can write each of them, and with one a
+	// changed file can hash to what the index holds. The file of attributes is looked for where git reads it, which
+	// for a linked worktree is the common git dir, and the settings count in the folder's own config, the scopes
+	// "local" and "worktree" with what those files include, whatever their values: the person's own aren't a job's
+	// to write. git exits 1 when no config holds one.
+	private static async Task<CommandResult?> ConversionAsync(
+		ICommandRunner git, string folder, CancellationToken cancellationToken)
+	{
+		// Asked for twice, as the grafts file is: the full path is the one to open, and the path as git wrote it
+		// still names a link put in the file's place.
+		CommandResult full = await ReadAsync(
+				git, folder, ["rev-parse", "--path-format=absolute", "--git-path", InfoAttributes], cancellationToken)
+			.ConfigureAwait(false);
+		if (full.ExitCode != 0)
+		{
+			return full;
+		}
+
+		CommandResult written =
+			await ReadAsync(git, folder, ["rev-parse", "--git-path", InfoAttributes], cancellationToken)
+				.ConfigureAwait(false);
+		if (written.ExitCode != 0)
+		{
+			return written;
+		}
+
+		// Real git always answers a path. A blank one names no file that could be looked at, so it says nothing about
+		// whether one is there, and neither answer stands in for the other.
+		if (string.IsNullOrWhiteSpace(full.Output) || string.IsNullOrWhiteSpace(written.Output))
+		{
+			return Refusal(
+				$"git rev-parse printed no path for {Shown(folder)}'s info/attributes, so its changes can't be read.");
+		}
+
+		CommandResult set = await ReadAsync(
+				git, folder, ["config", "-z", "--show-scope", "--name-only", "--get-regexp", ConversionSettings],
+				cancellationToken)
+			.ConfigureAwait(false);
+		if (set.ExitCode is not (0 or 1))
+		{
+			return set;
+		}
+
+		// Each setting is its scope, a NUL, its name and a NUL.
+		string[] parts = set.ExitCode == 0 ? set.Output.Split('\0') : [];
+		HashSet<string> own = new(
+			Enumerable.Range(0, parts.Length / 2).Where(place => parts[2 * place] is "local" or WorktreeScope)
+				.Select(place => parts[(2 * place) + 1]),
+			StringComparer.OrdinalIgnoreCase);
+		string? setting = HoldsAttributes(folder, full.Output.TrimEnd('\r', '\n'), written.Output.TrimEnd('\r', '\n'))
+			? InfoAttributes
+			: Array.Find(s_conversions, own.Contains);
+		return setting is null
+			? null
+			: Refusal(
+				$"{Shown(folder)} sets a git conversion outside a committed .gitattributes ({setting}), so its changes "
+				+ "can't be read.");
+	}
+
+	// Whether anything is in the place of the file of attributes but an empty plain file. It is never read: a link
+	// counts whatever it leads to, and any other entry is opened for reading and writing, though nothing is written,
+	// since opening a pipe only to read it waits for a writer. The handle then says what was opened. One that can't
+	// be opened that way, a folder or a file this user may not write, can't be looked at, so it counts too. So does
+	// one whose place can't be looked at, as in a folder that can't be searched: only a place shown to hold nothing
+	// holds none.
+	private static bool HoldsAttributes(string folder, string full, string written)
+	{
+		string asWritten = Path.GetFullPath(written, Path.GetFullPath(folder));
+		try
+		{
+			if (new FileInfo(asWritten).LinkTarget is not null || new FileInfo(full).LinkTarget is not null)
+			{
+				return true;
+			}
+
+			if (IsThere(full) == false)
+			{
+				return false;
+			}
+
+			using SafeFileHandle handle = File.OpenHandle(full, FileMode.Open, FileAccess.ReadWrite);
+			return handle.Type != FileHandleType.RegularFile || RandomAccess.GetLength(handle) > 0;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return true;
+		}
+	}
+
+	// The variables with git's messages in the one language the warning is known in.
+	private static Dictionary<string, string> InPlainLanguage(Dictionary<string, string> variables)
+	{
+		return new Dictionary<string, string>(variables, StringComparer.Ordinal) { [Language] = "C" };
+	}
+
+	// The answer, or for one that exits 0 and warns that a folder couldn't be opened, on any line, a failure with
+	// that command's own error: what the folder holds is in none of its output.
+	private static CommandResult Warned(CommandResult answer)
+	{
+		return answer.ExitCode == 0
+			&& answer.Error.Split('\n').Any(line => line.StartsWith(CouldNotOpen, StringComparison.Ordinal))
+				? new CommandResult(Refused, string.Empty, answer.Error)
+				: answer;
+	}
+
+	// The tracked plain files whose contents aren't the index's, in the index's order, or the command that failed,
+	// or the refusal. git's status compares a file only when its size or times differ from the ones the index holds,
+	// which a job's commands can make equal, so every plain file git's status doesn't list and no mark covers is
+	// hashed: first as it is, with no conversion, and then, only when that id isn't the index's, as git would store
+	// it, with every filter off, since a committed .gitattributes can convert it. Either id being the index's is no
+	// change, and an id git didn't answer is one. The filters are listed once more right before that second
+	// hash-object, the one that would run a clean filter. A path that is on disk and is no plain file counts as
+	// changed and is never opened or hashed, as for a marked .gitignore; an empty file is compared by the id of the
+	// empty blob; and one that is shown to be gone is git's status's to list. Before any file is hashed, every path
+	// the index holds that git's status doesn't list and no mark covers, a link and a submodule's place too, is
+	// looked at: a look that fails without showing the path is gone, as below a folder that can't be searched, is a
+	// refusal, since git's status lists nothing for such a path and still exits 0.
+	private static async Task<(CommandResult? Failed, List<string> Edited)> EditedAsync(
+		ICommandRunner git, string worktree, bool windows, Tracked tracked, HashSet<string> reported,
+		HashSet<string> marked, Dictionary<string, string> rules, CancellationToken cancellationToken)
+	{
+		HashSet<string> edited = new(StringComparer.Ordinal);
+		List<string> plain = [];
+		List<(string Path, string Id)> compared =
+			[.. tracked.PlainFiles.Where(file => !reported.Contains(file.Path) && !marked.Contains(file.Path))];
+		if (TrackedNotUtf8(worktree, tracked, reported, marked) is { } unreadable)
+		{
+			return (unreadable, []);
+		}
+
+		// A name that isn't UTF-8 names no path that could be looked at: a plain file's was refused above, and a
+		// submodule's before its place was asked.
+		if (tracked.Paths.Find(path => !reported.Contains(path) && !marked.Contains(path)
+			&& !path.Contains(NotUtf8, StringComparison.Ordinal)
+			&& IsThere(Path.Combine([worktree, .. path.Split('/')])) is null) is { } unseen)
+		{
+			return (
+				Refusal(
+					$"{Shown(worktree)} has a tracked path that can't be looked at ({Shown(unseen)}), so its changes "
+					+ "can't be read."),
+				[]);
+		}
+
+		foreach ((string path, string id) in compared)
+		{
+			// The runtime gives a pipe, a socket and a device no length, so one of those is never hashed.
+			FileInfo entry = new(Path.Combine([worktree, .. path.Split('/')]));
+			if (entry.LinkTarget is not null || Directory.Exists(entry.FullName))
+			{
+				edited.Add(path);
+			}
+			else if (entry.Exists && entry.Length > 0)
+			{
+				plain.Add(path);
+			}
+			else if (entry.Exists && !s_emptyBlobs.Contains(id, StringComparer.Ordinal))
+			{
+				edited.Add(path);
+			}
+		}
+
+		(CommandResult? failed, List<string> differing) = await DifferingAsync(
+			git, worktree, tracked, plain, ["hash-object", "--no-filters", "--"], rules, cancellationToken)
+			.ConfigureAwait(false);
+		if (failed is null && differing.Count > 0)
+		{
+			(failed, Dictionary<string, string> off) =
+				await FiltersOffAsync(git, worktree, cancellationToken).ConfigureAwait(false);
+			if (failed is null)
+			{
+				Override(off, Shared(windows));
+				(failed, differing) = await DifferingAsync(
+					git, worktree, tracked, differing, ["hash-object", "--"], off, cancellationToken).ConfigureAwait(false);
+			}
+		}
+
+		edited.UnionWith(differing);
+		return (failed, [.. compared.Select(file => file.Path).Where(edited.Contains)]);
+	}
+
+	// The refusal for the first tracked plain file whose path isn't UTF-8, that git's status doesn't list and no mark
+	// covers, or null: it can't be handed to git as it was, and names no file that could be looked at.
+	private static CommandResult? TrackedNotUtf8(
+		string worktree, Tracked tracked, HashSet<string> reported, HashSet<string> marked)
+	{
+		string? path = tracked.PlainFiles.Select(file => file.Path).FirstOrDefault(
+			path => path.Contains(NotUtf8, StringComparison.Ordinal) && !reported.Contains(path)
+				&& !marked.Contains(path));
+		return path is null
+			? null
+			: Refusal(
+				$"{Shown(worktree)} has a tracked file whose path isn't UTF-8 ({Shown(path)}), so its changes "
+				+ "can't be read.");
+	}
+
+	// Which of these files hash to another id than the index holds, or the command that failed. hash-object answers
+	// one id for each path it's given, in their order, and a path it gave no id for wasn't compared, so it differs.
+	private static async Task<(CommandResult? Failed, List<string> Differing)> DifferingAsync(
+		ICommandRunner git, string worktree, Tracked tracked, List<string> paths, string[] command,
+		Dictionary<string, string> variables, CancellationToken cancellationToken)
+	{
+		List<string> differing = [];
+		foreach (List<string> batch in Batches(paths))
+		{
+			CommandResult hashed = await git
+				.RunAsync(In(worktree, [.. command, .. batch]), variables, cancellationToken).ConfigureAwait(false);
+			if (hashed.ExitCode != 0)
+			{
+				return (hashed, []);
+			}
+
+			string[] ids = hashed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+			differing.AddRange(
+				batch.Where((path, place) => place >= ids.Length || !tracked.HoldsAs(path, ids[place].Trim())));
+		}
+
+		return (null, differing);
 	}
 
 	// A refusal of the helper's own, as a command that failed.
@@ -857,7 +1345,7 @@ internal static class WorktreeGit
 	// The paths with a mark come with them, those git's status names included.
 	private static async Task<(CommandResult? Failed, List<string> Lines, HashSet<string> Marked)> HiddenAsync(
 		ICommandRunner git, string worktree, bool windows, Tracked tracked, HashSet<string> reported,
-		Dictionary<string, string> rules, CancellationToken cancellationToken)
+		Dictionary<string, string> rules, string noIndex, CancellationToken cancellationToken)
 	{
 		// git compares no file that has either mark with the worktree: "S" is skip-worktree, and a lower-case letter
 		// assume-unchanged, with or without it.
@@ -875,10 +1363,11 @@ internal static class WorktreeGit
 
 		// Every untracked file an ignore rule names, one by one, also inside a folder a rule names. A repository inside
 		// the worktree is one path that ends in a slash, which git never looks inside.
-		CommandResult others = await git
+		CommandResult others = Warned(await git
 			.RunAsync(
-				In(worktree, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"]), rules, cancellationToken)
-			.ConfigureAwait(false);
+				In(worktree, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"]), InPlainLanguage(rules),
+				cancellationToken)
+			.ConfigureAwait(false));
 		if (others.ExitCode != 0)
 		{
 			return (others, [], marks);
@@ -890,15 +1379,28 @@ internal static class WorktreeGit
 		// that ends in a slash can be a repository git listed too, each with the first file it stands in for, which a
 		// refusal names.
 		List<string> ignored = [];
-		Dictionary<string, string> standIns = new(StringComparer.Ordinal);
-		CommandResult Unreadable(string path)
+		Dictionary<string, CommandResult> standIns = new(StringComparer.Ordinal);
+		CommandResult Unreadable(string what, string path)
 		{
 			return Refusal(
-				$"{Shown(worktree)} has an untracked file whose path isn't UTF-8 ({Shown(path)}), so its "
+				$"{Shown(worktree)} has {what} whose path isn't UTF-8 ({Shown(path)}), so its "
 				+ "changes can't be read.");
 		}
 
-		foreach (string path in others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+		// An entry named .git is in none of git's listings, so each is judged with the ignored files, a folder as a
+		// folder and any other entry as a file: one no committed rule ignores is reported. A folder whose name isn't
+		// UTF-8 can't be looked into for one, so it is a refusal by itself, whatever it holds, unless git's status
+		// lists it, a folder above it or anything in it, or a committed rule ignores a folder above it. Those folders
+		// come first, so the refusal names the folder and not a file git listed inside it. A tracked file in one is
+		// refused as a tracked file, the refusal there has been so far.
+		(List<string> entries, List<string> notUtf8) = UnlistedBelow(worktree, windows, tracked);
+		IEnumerable<(string What, string Path)> unreadable = notUtf8
+			.Where(folder => !reported.Any(listed => listed.StartsWith(folder + "/", StringComparison.Ordinal)
+				|| (listed.EndsWith('/', StringComparison.Ordinal) && folder.StartsWith(listed, StringComparison.Ordinal))))
+			.Select(folder => ("a folder", folder))
+			.Concat(others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Concat(entries)
+				.Select(path => ("an untracked file", path)));
+		foreach ((string what, string path) in unreadable)
 		{
 			int bad = path.IndexOf(NotUtf8, StringComparison.Ordinal);
 			if (bad < 0)
@@ -907,13 +1409,14 @@ internal static class WorktreeGit
 				continue;
 			}
 
+			CommandResult refusal = TrackedNotUtf8(worktree, tracked, reported, marks) ?? Unreadable(what, path);
 			int slash = path.LastIndexOf('/', bad, StringComparison.Ordinal);
 			if (slash <= 0)
 			{
-				return (Unreadable(path), [], marks);
+				return (refusal, [], marks);
 			}
 
-			if (standIns.TryAdd(path[..(slash + 1)], path))
+			if (standIns.TryAdd(path[..(slash + 1)], refusal))
 			{
 				ignored.Add(path[..(slash + 1)]);
 			}
@@ -969,7 +1472,7 @@ internal static class WorktreeGit
 				// first folder a rule names, so info/exclude naming a folder hides the committed rule on a file in it,
 				// or on a folder that stands in for one.
 				(CommandResult? unlisted, HashSet<string> vouched) = await ByCommittedGitignoresAsync(
-					git, worktree, tracked, open, Committed, rules, cancellationToken).ConfigureAwait(false);
+					git, worktree, tracked, open, Committed, rules, noIndex, cancellationToken).ConfigureAwait(false);
 				if (unlisted is not null)
 				{
 					return (unlisted, [], marks);
@@ -979,7 +1482,7 @@ internal static class WorktreeGit
 				// nothing vouches for that file.
 				if (open.Find(path => standIns.ContainsKey(path) && !vouched.Contains(path)) is { } standIn)
 				{
-					return (Unreadable(standIns[standIn]), [], marks);
+					return (standIns[standIn], [], marks);
 				}
 
 				foreach (string hidden in open.Where(path => !vouched.Contains(path)))
@@ -1013,16 +1516,14 @@ internal static class WorktreeGit
 	// that aren't ignored, since git fails for a path under one.
 	private static async Task<(CommandResult? Failed, HashSet<string> Vouched)> ByCommittedGitignoresAsync(
 		ICommandRunner git, string worktree, Tracked tracked, List<string> paths, Func<string, bool> committed,
-		Dictionary<string, string> rules, CancellationToken cancellationToken)
+		Dictionary<string, string> rules, string noIndex, CancellationToken cancellationToken)
 	{
 		HashSet<string> vouched = new(StringComparer.Ordinal);
 		Dictionary<string, string> literal = new(rules, StringComparer.Ordinal) { [LiteralPaths] = "1" };
 
-		// A new name for each status, in a folder of the machine's own, so no file is there to be read as an index.
-		Dictionary<string, string> noIndex = new(literal, StringComparer.Ordinal)
-		{
-			[IndexFile] = Path.Combine(Path.GetTempPath(), $"workshop-no-index-{Guid.NewGuid():N}"),
-		};
+		// A new name for each status, directly in the person's cache folder, where a job's commands can't write, so
+		// no file is there to be read as an index.
+		Dictionary<string, string> empty = new(literal, StringComparer.Ordinal) { [IndexFile] = noIndex };
 		List<(string Path, string[] Parts)> walked = [.. paths.Select(path => (path, path.TrimEnd('/').Split('/')))];
 		for (int depth = 1; walked.Count > 0; depth++)
 		{
@@ -1043,7 +1544,7 @@ internal static class WorktreeGit
 				.Select(path => string.Join('/', path.Parts[..depth]))
 				.Where(reached => holding.Contains(reached + "/")).Distinct(StringComparer.Ordinal)];
 			(CommandResult? unasked, HashSet<string> alone, HashSet<string> filled) =
-				await ListedByGitignoresAsync(git, worktree, held, noIndex, cancellationToken).ConfigureAwait(false);
+				await ListedByGitignoresAsync(git, worktree, held, empty, cancellationToken).ConfigureAwait(false);
 			if (unasked is not null)
 			{
 				return (unasked, []);
@@ -1343,6 +1844,13 @@ internal static class WorktreeGit
 	{
 		private readonly Dictionary<string, string> _ids = new(StringComparer.Ordinal);
 		private readonly HashSet<string> _folders = new(StringComparer.Ordinal);
+		private readonly HashSet<string> _submodules = new(StringComparer.Ordinal);
+
+		// The plain files at stage 0, executable or not, each with its id, in the index's order.
+		public List<(string Path, string Id)> PlainFiles { get; } = [];
+
+		// Every path at stage 0, a link and a submodule too, in the index's order.
+		public List<string> Paths { get; } = [];
 
 		public Tracked(string index)
 		{
@@ -1359,6 +1867,16 @@ internal static class WorktreeGit
 				if (parts[2] == "0")
 				{
 					_ids[path] = parts[1];
+					Paths.Add(path);
+					if (s_plainModes.Contains(parts[0], StringComparer.Ordinal))
+					{
+						PlainFiles.Add((path, parts[1]));
+					}
+				}
+
+				if (parts[0] == SubmoduleMode)
+				{
+					_submodules.Add(path);
 				}
 
 				for (int slash = path.IndexOf('/', StringComparison.Ordinal); slash >= 0;
@@ -1372,6 +1890,11 @@ internal static class WorktreeGit
 		public bool Holds(string path)
 		{
 			return _ids.ContainsKey(path);
+		}
+
+		public bool IsSubmodule(string path)
+		{
+			return _submodules.Contains(path);
 		}
 
 		public bool HoldsAs(string path, string id)
@@ -1393,6 +1916,49 @@ internal static class WorktreeGit
 			}
 
 			return path;
+		}
+	}
+
+	// Runs each git command of a status under a time limit of its own, timed from right before it starts: one that
+	// doesn't answer in time is stopped, as the runner stops a cancelled one, and answered with a refusal that names
+	// the folder it ran in. Nothing runs after it. When the caller cancels, the cancel is thrown on as it is.
+	private sealed class TimedGit(ICommandRunner git, TimeSpan limit, TimeProvider time, CancellationToken caller)
+		: ICommandRunner
+	{
+		// The refusal for the command that didn't answer in time, once there is one.
+		public CommandResult? Late { get; private set; }
+
+		public Task<CommandResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
+		{
+			return WithinAsync(args, token => git.RunAsync(args, token));
+		}
+
+		public Task<CommandResult> RunAsync(
+			IReadOnlyList<string> args, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+		{
+			return WithinAsync(args, token => git.RunAsync(args, environment, token));
+		}
+
+		private async Task<CommandResult> WithinAsync(
+			IReadOnlyList<string> args, Func<CancellationToken, Task<CommandResult>> run)
+		{
+			if (Late is not null)
+			{
+				return Late;
+			}
+
+			using CancellationTokenSource timer = new(limit, time);
+			using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(caller, timer.Token);
+			try
+			{
+				return await run(either.Token).ConfigureAwait(false);
+			}
+			catch (OperationCanceledException) when (!caller.IsCancellationRequested && timer.IsCancellationRequested)
+			{
+				// Every command starts with -C and the folder it runs in.
+				Late = Refusal($"git didn't answer in time in {Shown(args[1])}, so its changes can't be read.");
+				return Late;
+			}
 		}
 	}
 }

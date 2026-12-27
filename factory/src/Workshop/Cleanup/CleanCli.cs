@@ -233,13 +233,14 @@ public sealed class CleanCli(
 		return Succeeded;
 	}
 
-	// Drops git's records of the worktrees whose folder is already gone, with no hook; a dry run changes nothing.
+	// Drops git's records of the worktrees whose folder is already gone, with no hook; a dry run changes nothing. No
+	// record is dropped while a worktree's folder is still there without its .git: its branch is kept for it, and
+	// without the record a later run would delete that branch.
 	private async Task PruneAsync(bool dryRun, CancellationToken cancellationToken)
 	{
 		if (!dryRun)
 		{
-			await WorktreeGit.ChangeAsync(git, repositoryRoot, ["worktree", "prune"], cancellationToken)
-				.ConfigureAwait(false);
+			await WorktreeGit.PruneAsync(git, repositoryRoot, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
