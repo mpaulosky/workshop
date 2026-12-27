@@ -142,6 +142,9 @@ public sealed class BranchReviewSkillTests
 	[InlineData("promisor", 128, "", true)]
 	// The listing of what to turn off fails though the status itself would work.
 	[InlineData("failed-listing", 1, "", false)]
+	// The shell already hands git `core.excludesFile` through its environment, and the folder's config names a filter
+	// and a hook: the file that setting ignores stays out of the status, so the command's overrides come after it.
+	[InlineData("inherited", 0, " M a.txt\n", true)]
 	// The person's shell, where each command the skills' scripts call by name is a function or an alias that prints.
 	[InlineData("clean", 0, "", false, "defined")]
 	[InlineData("clean", 0, "", false, "exported")]
@@ -176,9 +179,11 @@ public sealed class BranchReviewSkillTests
 
 			// Act
 			await RunBashAsync($"git -C \"$SCRATCH/{control}\" status --porcelain --untracked-files=all", scratch, row);
-			string command = script.Replace("<folder>", Path.Combine(scratch, work), StringComparison.Ordinal);
+			string command = script.Replace("<folder>", ".", StringComparison.Ordinal);
 			(int exit, string output, string error) = await RunBashAsync(
-				(row == "cdpath" ? "export CDPATH=\"$SCRATCH\"\n" : "")
+				$"cd \"$SCRATCH/{work}\"\n"
+					+ (row == "cdpath" ? "export CDPATH=\"$SCRATCH\"\n" : "")
+					+ (row == "inherited" ? InheritedExcludes : "")
 					+ (turnedOff is null ? "" : OverridesOfTheStatus)
 					+ (shell.Length == 0 ? command : WorkshopSkillTests.InPersonsShell(shell, command)),
 				scratch,
@@ -192,7 +197,7 @@ public sealed class BranchReviewSkillTests
 			shellControl.Should().Equal(
 				shell.Length == 0 ? [] : WorkshopSkillTests.EveryStandInPrinted,
 				"every stand-in has to run and print in such a shell, or a quiet run here proves nothing");
-			gitCalls.Should().HaveCount(2).And.OnlyContain(
+			gitCalls.Should().HaveCount(3).And.OnlyContain(
 				call => call.StartsWith("git --no-pager -C \"$folder\" ", StringComparison.Ordinal),
 				"a pager starts only on a terminal, so the option is read from the text of every git call");
 			if (planted && row.StartsWith("hook-config", StringComparison.Ordinal)
@@ -220,6 +225,157 @@ public sealed class BranchReviewSkillTests
 			Directory.Delete(scratch, recursive: true);
 		}
 	}
+
+	// The setting the person's shell already hands git through its environment in the inherited row.
+	private const string InheritedExcludes =
+		"export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=\"$SCRATCH/excludes\"\n";
+
+	// The folders plain git names in `.worktrees/7` in each state where it answers for another folder or repository,
+	// and how many times the command may ask git before it refuses: never before the look at the `.git` passes.
+	// git run in a worktree without a `.git` of its own answers for the checkout around it, a link at `.git` for
+	// another worktree, and `core.worktree` for the folder it names, so the status would be another folder's.
+	[Theory]
+	[InlineData("no-git", ".worktrees/7", "control control/.git", 0)]
+	[InlineData("no-git-core-worktree", ".worktrees/7", "control/.worktrees/7 control/.git", 0)]
+	[InlineData("empty-git-folder", ".worktrees/7", "control/.worktrees/7 control/.git", 0)]
+	[InlineData("core-worktree", ".worktrees/7", "control-other control/.git/worktrees/7", 1)]
+	[InlineData("link", ".worktrees/7", "control-other control/.git/worktrees/control-other", 1)]
+	[InlineData("git-link", ".worktrees/7", "control/.worktrees/7 control/.git/worktrees/control-other", 0)]
+	[InlineData("empty-git-file", ".worktrees/7", "", 0)]
+	// A repository of its own in the job's place: only a linked worktree's `.git` file counts there.
+	[InlineData("git-folder", ".worktrees/7", "control/.worktrees/7 control/.worktrees/7/.git", 0)]
+	// The main checkout, whose `.git` is a folder, and a linked worktree, each asked for as `.`.
+	[InlineData("main-clean", ".", "control control/.git", 3, "")]
+	[InlineData("main-changes", ".", "control control/.git", 3, " M a.txt\n?? main-new.txt\n")]
+	[InlineData("linked-dot", ".", "control control/.git", 3, " M a.txt\n?? new.txt\n")]
+	[InlineData("main-core-worktree", ".", "control-other control/.git", 1)]
+	[InlineData("cdpath-no-git", ".worktrees/7", "control control/.git", 0)]
+	[InlineData("cdpath-main", ".", "control control/.git", 3, " M a.txt\n?? main-new.txt\n")]
+	// A checkout reached through a symbolic link, with the shell's logical path naming the link.
+	[InlineData("symlinked-dot", ".", "control control/.git", 3, " M a.txt\n?? main-new.txt\n")]
+	[InlineData("symlinked-worktree", ".worktrees/7", "control control/.git", 3, " M a.txt\n?? new.txt\n")]
+	public async Task StatusCommand_GitAnswersForAnotherFolder_FailsBeforeTheListing(
+		string row, string folder, string plainGit, int gitCalls, string? printed = null)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(folder);
+		ArgumentNullException.ThrowIfNull(plainGit);
+		string script = StatusCommand(WorkshopSkillPath);
+		string from = row switch
+		{
+			"linked-dot" => "work/.worktrees/7",
+			"symlinked-dot" or "symlinked-worktree" => "link",
+			_ => "work",
+		};
+		string scratch = Directory.CreateTempSubdirectory("status-folder-test-").FullName;
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(AnotherFolderSetup, scratch, row);
+			setupExit.Should().Be(0, $"the scratch repository should be set up:\n{setupError}");
+
+			// Act
+			(_, string control, _) = await RunBashAsync(
+				"""
+				job="$SCRATCH/control/.worktrees/7"
+				[[ $ROW != main-* && $ROW != cdpath-main && $ROW != linked-dot && $ROW != symlinked-* ]] || job="$SCRATCH/control"
+				echo "$(git -C "$job" rev-parse --show-toplevel) $(git -C "$job" rev-parse --absolute-git-dir)"
+				""",
+				scratch,
+				row);
+			string[] outcomes = [];
+			foreach (string skill in new[] { WorkshopSkillPath, SkillPath })
+			{
+				File.Delete(Path.Combine(scratch, "calls"));
+				(int exit, string output, string error) = await RunBashAsync(
+					$"cd \"$SCRATCH/{from}\"\nexport NOTE_CALLS=1\n"
+						+ (row.StartsWith("cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH/work\"\n" : "")
+						+ StatusCommand(skill).Replace("<folder>", folder, StringComparison.Ordinal),
+					scratch,
+					row);
+				string calls = File.Exists(Path.Combine(scratch, "calls"))
+					? await File.ReadAllTextAsync(Path.Combine(scratch, "calls"), TestContext.Current.CancellationToken)
+					: "";
+				outcomes = [.. outcomes, $"{(exit == 0 ? "0" : "failed")}|{output}|{error}|{calls.Split('\n').Length - 1}"];
+				calls.Split('\n').Take(1).Where(call => call.Length > 0).Should().OnlyContain(
+					call => call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal),
+					"the look at the top-level folder is the first thing git is asked");
+			}
+
+			// Assert
+			if (row == "empty-git-file")
+			{
+				control.Should().Be(" \n", "plain git fails there by itself");
+			}
+			else
+			{
+				control.Should().MatchRegex(
+					"^" + string.Join(
+						' ',
+						plainGit.Split(' ').Select(path => @"\S+/status-folder-test-[^/ ]+/" + Regex.Escape(path))) + "\n$",
+					"plain git there names this folder and repository");
+			}
+
+			string expected = printed is null ? $"failed||NO WORKTREE\n|{gitCalls}" : $"0|{printed}||{gitCalls}";
+			outcomes.Should().Equal([expected, expected], "both skills' commands look before they list anything");
+			if (printed is null && folder != ".")
+			{
+				plainGit.Should().NotBe(
+					"control/.worktrees/7 control/.git/worktrees/7", "git has to answer for another folder or repository");
+			}
+
+			int listing = script.IndexOf("config --name-only", StringComparison.Ordinal);
+			script.IndexOf("NO WORKTREE", StringComparison.Ordinal).Should().BeGreaterThan(0).And.BeLessThan(listing);
+			script.IndexOf("rev-parse --show-toplevel", StringComparison.Ordinal).Should().BeGreaterThan(0)
+				.And.BeLessThan(listing, "both looks stand before the listing of the filters");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// Builds a checkout with a job's worktree twice, as control and work, in the row's state, and puts a `git` first
+	// in the PATH that notes each call of the command under test and hands it on.
+	private const string AnotherFolderSetup = """
+		set -e
+		build() {
+			local name=$1 at="$SCRATCH/$1" job="$SCRATCH/$1/.worktrees/7"
+			git init -q -b main "$at"
+			cd "$at"
+			echo .worktrees/ > .gitignore; printf 'one\n' > a.txt
+			git add -A; git commit -q -m first
+			git worktree add -q .worktrees/7 -b feature/7-job
+			[[ $ROW == main-clean ]] || { printf 'two\n' > "$job/a.txt"; printf 'new\n' > "$job/new.txt"; }
+			case $ROW in
+				no-git | cdpath-no-git) rm "$job/.git" ;;
+				no-git-core-worktree) rm "$job/.git"; git config core.worktree "$job" ;;
+				empty-git-folder) rm "$job/.git"; mkdir "$job/.git"; git config core.worktree "$job" ;;
+				core-worktree) mkdir "$SCRATCH/$name-other"; printf 'one\n' > "$SCRATCH/$name-other/a.txt"
+					cp .gitignore "$SCRATCH/$name-other"; git config extensions.worktreeConfig true
+					git -C "$job" config --worktree core.worktree "$SCRATCH/$name-other" ;;
+				link) git worktree add -q "$SCRATCH/$name-other" -b feature/8-other
+					rm -rf "$job"; ln -s "$SCRATCH/$name-other" "$job" ;;
+				git-link) git worktree add -q "$SCRATCH/$name-other" -b feature/8-other
+					rm "$job/.git"; ln -s "$SCRATCH/$name-other/.git" "$job/.git" ;;
+				empty-git-file) : > "$job/.git" ;;
+				git-folder) rm "$job/.git"; git init -q -b main "$job"; git -C "$job" add a.txt
+					git -C "$job" commit -q -m own; printf 'three\n' > "$job/a.txt" ;;
+				main-changes | cdpath-main | symlinked-dot) printf 'two\n' > a.txt; printf 'new\n' > main-new.txt ;;
+				main-core-worktree) mkdir "$SCRATCH/$name-other"; cp a.txt .gitignore "$SCRATCH/$name-other"
+					printf 'two\n' > a.txt; git config core.worktree "$SCRATCH/$name-other" ;;
+			esac
+			cd "$SCRATCH"
+		}
+		build control
+		build work
+		ln -s work "$SCRATCH/link"
+		mkdir "$SCRATCH/bin"
+		printf '#!/bin/bash\n[[ -z $NOTE_CALLS ]] || echo "$*" >> "$SCRATCH/calls"\nexec %q "$@"\n' "$(command -v git)" \
+			> "$SCRATCH/bin/git"
+		chmod +x "$SCRATCH/bin/git"
+		""";
 
 	// Puts a `git` first in the script's PATH that writes the overrides a `status` call gets, one `name=value` a line,
 	// to `$SCRATCH/overrides`, and then runs the real git.
@@ -360,7 +516,8 @@ public sealed class BranchReviewSkillTests
 			cd "$at"
 			printf 'one\n' > a.txt
 			case $ROW in
-				clean-filter | process-filter | required-true | worktree-config) echo '*.txt filter=x' > .gitattributes ;;
+				clean-filter | process-filter | required-true | worktree-config | inherited)
+					echo '*.txt filter=x' > .gitattributes ;;
 				filter-with-equals) echo '*.txt filter=a=b' > .gitattributes ;;
 			esac
 			git add -A && git commit -q -m first
@@ -371,6 +528,9 @@ public sealed class BranchReviewSkillTests
 					printf 's\n' > staged.txt; git add staged.txt ;;
 				fsmonitor) git config core.fsmonitor "$program"; printf 'two\n' > a.txt ;;
 				clean-filter) git config filter.x.clean "$program"; printf 'two\n' > a.txt ;;
+				inherited) git config filter.x.clean "$program"; git config hook.planted.command "$program"
+					git config hook.planted.event post-index-change; printf 'two\n' > a.txt
+					printf 'left out\n' > left-out.log; printf 'left-out.log\n' > "$SCRATCH/excludes" ;;
 				process-filter) git config filter.x.process "$program"; printf 'two\n' > a.txt ;;
 				filter-with-equals) git config 'filter.a=b.clean' "$program"; printf 'two\n' > a.txt ;;
 				required-true) git config filter.x.clean "$program"; git config filter.x.required true
@@ -405,7 +565,7 @@ public sealed class BranchReviewSkillTests
 			cd "$SCRATCH"
 		}
 		case $ROW in
-			clean-filter | filter-with-equals | worktree-config | submodule) BODY='cat' ;;
+			clean-filter | filter-with-equals | worktree-config | submodule | inherited) BODY='cat' ;;
 			required-true) BODY='exit 1' ;;
 		esac
 		build control
