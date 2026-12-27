@@ -289,6 +289,23 @@ internal static class WorktreeGit
 
 	/// <summary>
 	///   The status as <see cref="StatusAsync(ICommandRunner, string, bool, CancellationToken)" /> gives it, with the
+	///   clock that times each command handed in. It hands in no limit, so each command gets the usual one, and it is
+	///   the one way from the public overloads to a status: the tests read the usual limit's value here.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="worktree">The worktree.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="time">The clock the limit is timed with.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>The status, empty for a clean worktree, or the command that failed, or the refusal.</returns>
+	internal static Task<CommandResult> StatusAsync(
+		ICommandRunner git, string worktree, bool windows, TimeProvider time, CancellationToken cancellationToken)
+	{
+		throw new NotImplementedException();
+	}
+
+	/// <summary>
+	///   The status as <see cref="StatusAsync(ICommandRunner, string, bool, CancellationToken)" /> gives it, with the
 	///   time limit of each command, the clock that times it and the person's cache folder handed in.
 	/// </summary>
 	/// <param name="git">Runs <c>git</c>.</param>
@@ -679,6 +696,26 @@ internal static class WorktreeGit
 		return await git
 			.RunAsync(In(checkout, [.. s_noHooks, "worktree", "remove", worktree]), off, cancellationToken)
 			.ConfigureAwait(false);
+	}
+
+	/// <summary>
+	///   The removal as <see cref="RemoveUnchangedAsync(ICommandRunner, string, string, bool, CancellationToken)" />
+	///   makes it, with the clock that times each command of its own status handed in. It hands that status no limit,
+	///   so each command gets the usual one, and it is the one way from the public overload to the removal: the tests
+	///   read the usual limit's value here.
+	/// </summary>
+	/// <param name="git">Runs <c>git</c>.</param>
+	/// <param name="checkout">The main checkout.</param>
+	/// <param name="worktree">The worktree to remove.</param>
+	/// <param name="windows">Whether the platform is Windows.</param>
+	/// <param name="time">The clock the status's limit is timed with.</param>
+	/// <param name="cancellationToken">Cancels the commands.</param>
+	/// <returns>git's answer.</returns>
+	internal static Task<CommandResult> RemoveUnchangedAsync(
+		ICommandRunner git, string checkout, string worktree, bool windows, TimeProvider time,
+		CancellationToken cancellationToken)
+	{
+		throw new NotImplementedException();
 	}
 
 	/// <summary>
