@@ -5259,11 +5259,15 @@ public sealed class GateTests : IDisposable
 	}
 
 	// The branch's read calls the worktree dirty, and its status then answers this: the config names no filter and no
-	// core.worktree, and the index holds nothing, so git's own lines are the whole answer.
+	// core.worktree, sets no conversion and has no info/attributes at the path git answers, and the index holds
+	// nothing, so git's own lines are the whole answer.
 	private void Status(CommandResult status)
 	{
 		_changes = _changes with { Clean = false };
 		StatusCommand("config", new CommandResult(1, string.Empty, string.Empty));
+		StatusCommand(
+			"rev-parse",
+			new CommandResult(0, Path.Combine(Worktree, ".git", "info", "attributes") + "\n", string.Empty));
 		StatusCommand("ls-files", new CommandResult(0, string.Empty, string.Empty));
 		StatusCommand("status", status);
 	}
