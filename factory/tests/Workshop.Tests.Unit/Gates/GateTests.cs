@@ -2341,6 +2341,18 @@ public sealed class GateTests : IDisposable
 			0, "refs/feature/42-x\n", "",
 			"{0} is on refs/feature/42-x, not a branch of job 42 (feature/42-* or fix/42-*)."
 		},
+		{
+			0, "refs/heads/Feature/42-x\n", "",
+			"{0} is on Feature/42-x, not a branch of job 42 (feature/42-* or fix/42-*)."
+		},
+		{
+			0, "refs/heads/Fix/42-x\n", "",
+			"{0} is on Fix/42-x, not a branch of job 42 (feature/42-* or fix/42-*)."
+		},
+		{
+			0, "refs/Heads/feature/42-x\n", "",
+			"{0} is on refs/Heads/feature/42-x, not a branch of job 42 (feature/42-* or fix/42-*)."
+		},
 		{ 1, "", "", "{0} is on no branch." },
 		{ 128, "", "fatal: not a git repository\n", "fatal: not a git repository" },
 	};
