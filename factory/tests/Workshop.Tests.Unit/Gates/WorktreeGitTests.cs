@@ -4629,7 +4629,8 @@ public sealed class WorktreeGitTests : IDisposable
 		ArgumentNullException.ThrowIfNull(row);
 		const string Id = "3a45be5d1c0e8f6a1b2c3d4e5f60718293a4b5c6";
 		const string Denied = "one.txt: Permission denied\n";
-		bool scripted = row.Contains("scripted", StringComparison.Ordinal) || row.StartsWith("git's", StringComparison.Ordinal);
+		bool scripted = row.Contains("scripted", StringComparison.Ordinal)
+			|| row.StartsWith("git's", StringComparison.Ordinal);
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows keeps no such mode, and takes a longer name.");
 		Assert.SkipWhen(!scripted && Environment.IsPrivilegedProcess, "Root looks into a folder without the permission.");
 		PersonsGit real = OwnGit();
