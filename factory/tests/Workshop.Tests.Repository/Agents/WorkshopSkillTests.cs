@@ -10744,7 +10744,7 @@ public sealed class WorkshopSkillTests
 	private const string BranchReviewSkillFile = ".claude/skills/branch-review/SKILL.md";
 
 	// Loading a skill puts its arguments in the place of `$0`, `$1`, `$ARGUMENTS` and `$ARGUMENTS[0]`, inside a script
-	// too, so a shell function that reads `$1` gets the person's words instead of its own argument. `${1}` stays as it is.
+	// too, so a shell function that reads `$1` gets the person's words instead of its own argument. `${1}` stays as is.
 	[Theory]
 	[InlineData(WorkshopSkillFile, new[] { "The request: $ARGUMENTS" })]
 	[InlineData(BranchReviewSkillFile, new string[0])]
