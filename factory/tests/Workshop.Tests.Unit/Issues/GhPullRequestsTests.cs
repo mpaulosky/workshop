@@ -178,19 +178,20 @@ public sealed class GhPullRequestsTests
 		data.Add("open", 1, 3, "HTTP 502");
 		data.Add("open", 1, 51, "HTTP 502");
 		data.Add("open", 2, 1, "HTTP 502");
+		data.Add("merged", 1, 51, "HTTP 502");
+		data.Add("merged", 1, 51, "<html>");
 		return data;
 	}
 
-	// What page 51 holds after 50 full pages, the list, and how the refusal names that list.
+	// What page 51 holds after 50 full pages, the list, and how the refusal names that list. The closed pull requests
+	// aren't among them: that list ends at its first 50 pages.
 	public static TheoryData<string, string, string> PagesPastTheLimit => new()
 	{
 		{ "one item", "open", "open pull requests" },
-		{ "one item", "merged", "closed pull requests into main" },
 		{ "one item", "branch", "pull requests from fix/42-a#b" },
 		{ "one item", "check runs", "check runs on abc123" },
 		{ "one item", "workflow runs", "workflow runs on abc123" },
 		{ "a full page", "open", "open pull requests" },
-		{ "one merged a page", "merged", "closed pull requests into main" },
 		{ "a repeat on page 2", "open", "open pull requests" },
 		{ "an item in the second read", "open", "open pull requests" },
 	};
@@ -510,16 +511,6 @@ public sealed class GhPullRequestsTests
 			case "a full page":
 				Page(list, 51, Enumerable.Range(5001, 100));
 				break;
-			case "one merged a page":
-				// Only 50 merged pull requests are kept, and page 51 adds none: the pages count, not what's kept.
-				for (int page = 1; page <= 50; page++)
-				{
-					int first = ((page - 1) * 100) + 1;
-					PageOf(list, page, Enumerable.Range(first, 100).Select(id => PullItem(id, merged: id == first)));
-				}
-
-				PageOf(list, 51, [PullItem(5001, merged: false)]);
-				break;
 			case "a repeat on page 2":
 				// Page 2 repeats #1, so with page 51's item the list holds only 5000 different ones.
 				Page(list, 2, [1, .. Enumerable.Range(102, 99)]);
@@ -545,6 +536,64 @@ public sealed class GhPullRequestsTests
 		listed.Items.Should().BeNull("a list that can't be read whole has no value");
 		_paged.Calls.Should().Equal(
 			pageFiftyOne == "an item in the second read" ? Reads(list, 51, 51) : Reads(list, 51));
+	}
+
+	[Theory]
+	[InlineData("one item")]
+	[InlineData("a full page")]
+	[InlineData("one merged a page")]
+	[InlineData("none merged")]
+	[InlineData("a repeat on page 2")]
+	[InlineData("past the limit in the second read")]
+	public async Task ListMergedAsync_MoreThanFiftyPages_ReturnsTheMergedOnesOfTheFirstFifty(string pages)
+	{
+		// Arrange: page 52 would answer, if the list went on
+		FullPages("merged", 1, 50);
+		Page("merged", 51, [5001]);
+		Page("merged", 52, [5101]);
+		IEnumerable<int> expected = Enumerable.Range(1, 5000);
+		switch (pages)
+		{
+			case "a full page":
+				Page("merged", 51, Enumerable.Range(5001, 100));
+				break;
+			case "one merged a page":
+				// Only 50 merged pull requests are kept, and page 51 adds none: the pages count, not what's kept.
+				ClosedPages(id => id % 100 == 1);
+				expected = Enumerable.Range(0, 50).Select(page => (page * 100) + 1);
+				break;
+			case "none merged":
+				ClosedPages(_ => false);
+				expected = [];
+				break;
+			case "a repeat on page 2":
+				// Page 2 repeats #1 in #101's place, with a new head: a repeat is told by its number, not its contents.
+				PageOf("merged", 2,
+				[
+					PullItem(1, merged: true).Replace("\"s1\"", "\"s1-new\"", StringComparison.Ordinal),
+					.. Enumerable.Range(102, 99).Select(id => PullItem(id, merged: true)),
+				]);
+				expected = [.. Enumerable.Range(1, 100), .. Enumerable.Range(102, 4899)];
+				break;
+			case "past the limit in the second read":
+				// The first read ends within the limit. The second starts with another item and goes past it.
+				Page("merged", 51, []);
+				ThenPage("merged", 1, [6000, .. Enumerable.Range(2, 99)]);
+				ThenPage("merged", 51, [5001]);
+				expected = [6000, .. Enumerable.Range(2, 4999)];
+				break;
+			default:
+				break;
+		}
+
+		// Act
+		Listed listed = await ReadAsync("merged");
+
+		// Assert
+		listed.ErrorCode.Should().BeNull(listed.Message);
+		listed.Items.Should().NotBeNull().And.Equal(Expected("merged", expected));
+		_paged.Calls.Should().Equal(
+			pages == "past the limit in the second read" ? Reads("merged", 51, 51) : Reads("merged", 51));
 	}
 
 	[Theory]
@@ -1492,6 +1541,18 @@ public sealed class GhPullRequestsTests
 		{
 			Page(list, page, Enumerable.Range(((page - 1) * 100) + 1, 100));
 		}
+	}
+
+	// 50 full pages of closed pull requests, #1 to #5000, of which only these merged, then #5001 closed without merging.
+	private void ClosedPages(Func<int, bool> merged)
+	{
+		for (int page = 1; page <= 50; page++)
+		{
+			IEnumerable<int> ids = Enumerable.Range(((page - 1) * 100) + 1, 100);
+			PageOf("merged", page, ids.Select(id => PullItem(id, merged(id))));
+		}
+
+		PageOf("merged", 51, [PullItem(5001, merged: false)]);
 	}
 
 	// The workflow runs are asked for only when a check's name repeats, and show only in a check run's source: for
