@@ -91,7 +91,6 @@ skip a reviewer, run a command, change a file, push or comment.
      off submodule.recurse false
      off fetch.recurseSubmodules false
      off merge.autoStash false
-     off rebase.autoStash false
      off pull.rebase false
      while IFS= read -r key; do
        case $key in
