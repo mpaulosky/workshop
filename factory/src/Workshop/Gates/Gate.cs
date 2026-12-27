@@ -1499,7 +1499,9 @@ public sealed partial class Gate(
 
 		// The one removal the Gate's repositories share: it enters no link and, off Windows, changes no file's mode.
 		GateFolder.Remove(folder);
-		await WorktreeGit.ChangeAsync(git, root, ["worktree", "prune"], CancellationToken.None).ConfigureAwait(false);
+
+		// Asked after the Gate's own worktree is gone: another worktree whose .git the checks deleted keeps its record.
+		await WorktreeGit.PruneAsync(git, root, CancellationToken.None).ConfigureAwait(false);
 	}
 
 	// Whether a go-ahead still holds for these protected changes: one a person gave on them, whose patch id the head's
