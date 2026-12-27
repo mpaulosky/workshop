@@ -1011,23 +1011,26 @@ internal static class WorktreeGit
 	// below a folder that can't be searched, says nothing either, so neither is gone.
 	private static bool IsGone(string folder)
 	{
-		if (folder.Contains(NotUtf8, StringComparison.Ordinal))
-		{
-			return false;
-		}
+		return !folder.Contains(NotUtf8, StringComparison.Ordinal) && IsThere(folder) == false;
+	}
 
+	// Whether anything is in a path's place, a link counting as it is: false only when it is shown to be gone, and
+	// null when the look fails for any other reason, as below a folder that can't be searched or for a name longer
+	// than a file system takes, which says nothing either way.
+	private static bool? IsThere(string path)
+	{
 		try
 		{
-			_ = File.GetAttributes(folder);
-			return false;
+			_ = File.GetAttributes(path);
+			return true;
 		}
 		catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
 		{
-			return true;
+			return false;
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 		{
-			return false;
+			return null;
 		}
 	}
 
@@ -1053,46 +1056,61 @@ internal static class WorktreeGit
 		}
 	}
 
-	// The folders named .git below the worktree's top level that hold a file, each as its path with a slash at its
-	// end, in order. git lists nothing in a folder of that name, whether or not it is a repository's, so a file there
-	// shows in none of git's listings. The worktree's own .git isn't one of them, and neither is anything in a
-	// submodule's place, which has its own look. No link is entered, no entry is opened, since a .git can be a named
-	// pipe, and a folder that can't be listed is passed over, which git's own warning speaks for.
-	private static List<string> GitFoldersBelow(string worktree, Tracked tracked)
+	// What git lists nowhere below the worktree's top level, in order: each entry named .git, and each folder whose
+	// name isn't UTF-8. git lists nothing in a folder named .git, whether or not it is a repository's, and nothing for
+	// a plain file, a link or a named pipe of that name, or for a folder that holds only one. A folder named .git that
+	// holds a file is its path with a slash at its end, and any other entry of that name its path alone: it is told
+	// by what it is in its folder, never opened, since it can be a named pipe, and no link is followed. The name is
+	// compared as git compares it under the status's core.ignoreCase, so ".GIT" counts where names ignore case. A
+	// folder whose name isn't UTF-8 can't be looked into, so it is listed apart and never entered. The worktree's own
+	// .git isn't an entry, and neither is anything in a submodule's place, which has its own look. A folder that
+	// can't be listed is passed over, which git's own warning speaks for.
+	private static (List<string> Entries, List<string> NotUtf8) UnlistedBelow(
+		string worktree, bool windows, Tracked tracked)
 	{
-		List<string> found = [];
+		StringComparison names = windows || OperatingSystem.IsMacOS()
+			? StringComparison.OrdinalIgnoreCase
+			: StringComparison.Ordinal;
+		List<string> entries = [];
+		List<string> notUtf8 = [];
 		Stack<(string Folder, string Path)> open = new([(worktree, string.Empty)]);
 		while (open.TryPop(out (string Folder, string Path) next))
 		{
-			List<DirectoryInfo> folders;
+			List<FileSystemInfo> held;
 			try
 			{
-				folders = [.. new DirectoryInfo(next.Folder).EnumerateDirectories("*", s_everyEntry)];
+				held = [.. new DirectoryInfo(next.Folder).EnumerateFileSystemInfos("*", s_everyEntry)];
 			}
 			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 			{
 				continue;
 			}
 
-			foreach (DirectoryInfo folder in folders.Where(folder => folder.LinkTarget is null))
+			foreach (FileSystemInfo entry in held)
 			{
-				string path = next.Path.Length == 0 ? folder.Name : $"{next.Path}/{folder.Name}";
-				if (folder.Name != OwnGit)
+				string path = next.Path.Length == 0 ? entry.Name : $"{next.Path}/{entry.Name}";
+				bool folder = entry is DirectoryInfo && entry.LinkTarget is null;
+				if (entry.Name.Equals(OwnGit, names))
 				{
-					if (!tracked.IsSubmodule(path))
+					if (next.Path.Length > 0 && (!folder || HoldsAFile(entry.FullName)))
 					{
-						open.Push((folder.FullName, path));
+						entries.Add(folder ? path + "/" : path);
 					}
 				}
-				else if (next.Path.Length > 0 && HoldsAFile(folder.FullName))
+				else if (folder && entry.Name.Contains(NotUtf8, StringComparison.Ordinal))
 				{
-					found.Add(path + "/");
+					notUtf8.Add(path);
+				}
+				else if (folder && !tracked.IsSubmodule(path))
+				{
+					open.Push((entry.FullName, path));
 				}
 			}
 		}
 
-		found.Sort(StringComparer.Ordinal);
-		return found;
+		entries.Sort(StringComparer.Ordinal);
+		notUtf8.Sort(StringComparer.Ordinal);
+		return (entries, notUtf8);
 	}
 
 	// The refusal for a folder whose own config or files set a conversion of contents outside a committed
@@ -1120,6 +1138,14 @@ internal static class WorktreeGit
 		if (written.ExitCode != 0)
 		{
 			return written;
+		}
+
+		// Real git always answers a path. A blank one names no file that could be looked at, so it says nothing about
+		// whether one is there, and neither answer stands in for the other.
+		if (string.IsNullOrWhiteSpace(full.Output) || string.IsNullOrWhiteSpace(written.Output))
+		{
+			return Refusal(
+				$"git rev-parse printed no path for {Shown(folder)}'s info/attributes, so its changes can't be read.");
 		}
 
 		CommandResult set = await ReadAsync(
@@ -1153,12 +1179,7 @@ internal static class WorktreeGit
 	// be opened that way, a folder or a file this user may not write, can't be looked at, so it counts too.
 	private static bool HoldsAttributes(string folder, string full, string written)
 	{
-		if (full.Length == 0)
-		{
-			return false;
-		}
-
-		string asWritten = written.Length == 0 ? full : Path.GetFullPath(written, Path.GetFullPath(folder));
+		string asWritten = Path.GetFullPath(written, Path.GetFullPath(folder));
 		if (new FileInfo(asWritten).LinkTarget is not null || new FileInfo(full).LinkTarget is not null)
 		{
 			return true;
@@ -1204,7 +1225,10 @@ internal static class WorktreeGit
 	// change, and an id git didn't answer is one. The filters are listed once more right before that second
 	// hash-object, the one that would run a clean filter. A path that is on disk and is no plain file counts as
 	// changed and is never opened or hashed, as for a marked .gitignore; an empty file is compared by the id of the
-	// empty blob; and one that isn't on disk is git's status's to list.
+	// empty blob; and one that is shown to be gone is git's status's to list. Before any file is hashed, every path
+	// the index holds that git's status doesn't list and no mark covers, a link and a submodule's place too, is
+	// looked at: a look that fails without showing the path is gone, as below a folder that can't be searched, is a
+	// refusal, since git's status lists nothing for such a path and still exits 0.
 	private static async Task<(CommandResult? Failed, List<string> Edited)> EditedAsync(
 		ICommandRunner git, string worktree, bool windows, Tracked tracked, HashSet<string> reported,
 		HashSet<string> marked, Dictionary<string, string> rules, CancellationToken cancellationToken)
@@ -1213,18 +1237,26 @@ internal static class WorktreeGit
 		List<string> plain = [];
 		List<(string Path, string Id)> compared =
 			[.. tracked.PlainFiles.Where(file => !reported.Contains(file.Path) && !marked.Contains(file.Path))];
+		if (TrackedNotUtf8(worktree, tracked, reported, marked) is { } unreadable)
+		{
+			return (unreadable, []);
+		}
+
+		// A name that isn't UTF-8 names no path that could be looked at: a plain file's was refused above, and a
+		// submodule's before its place was asked.
+		if (tracked.Paths.Find(path => !reported.Contains(path) && !marked.Contains(path)
+			&& !path.Contains(NotUtf8, StringComparison.Ordinal)
+			&& IsThere(Path.Combine([worktree, .. path.Split('/')])) is null) is { } unseen)
+		{
+			return (
+				Refusal(
+					$"{Shown(worktree)} has a tracked path that can't be looked at ({Shown(unseen)}), so its changes "
+					+ "can't be read."),
+				[]);
+		}
+
 		foreach ((string path, string id) in compared)
 		{
-			// A path that isn't UTF-8 can't be handed to git as it was, and names no file that could be looked at.
-			if (path.Contains(NotUtf8, StringComparison.Ordinal))
-			{
-				return (
-					Refusal(
-						$"{Shown(worktree)} has a tracked file whose path isn't UTF-8 ({Shown(path)}), so its changes "
-						+ "can't be read."),
-					[]);
-			}
-
 			// The runtime gives a pipe, a socket and a device no length, so one of those is never hashed.
 			FileInfo entry = new(Path.Combine([worktree, .. path.Split('/')]));
 			if (entry.LinkTarget is not null || Directory.Exists(entry.FullName))
@@ -1258,6 +1290,21 @@ internal static class WorktreeGit
 
 		edited.UnionWith(differing);
 		return (failed, [.. compared.Select(file => file.Path).Where(edited.Contains)]);
+	}
+
+	// The refusal for the first tracked plain file whose path isn't UTF-8, that git's status doesn't list and no mark
+	// covers, or null: it can't be handed to git as it was, and names no file that could be looked at.
+	private static CommandResult? TrackedNotUtf8(
+		string worktree, Tracked tracked, HashSet<string> reported, HashSet<string> marked)
+	{
+		string? path = tracked.PlainFiles.Select(file => file.Path).FirstOrDefault(
+			path => path.Contains(NotUtf8, StringComparison.Ordinal) && !reported.Contains(path)
+				&& !marked.Contains(path));
+		return path is null
+			? null
+			: Refusal(
+				$"{Shown(worktree)} has a tracked file whose path isn't UTF-8 ({Shown(path)}), so its changes "
+				+ "can't be read.");
 	}
 
 	// Which of these files hash to another id than the index holds, or the command that failed. hash-object answers
@@ -1330,18 +1377,28 @@ internal static class WorktreeGit
 		// that ends in a slash can be a repository git listed too, each with the first file it stands in for, which a
 		// refusal names.
 		List<string> ignored = [];
-		Dictionary<string, string> standIns = new(StringComparer.Ordinal);
-		CommandResult Unreadable(string path)
+		Dictionary<string, CommandResult> standIns = new(StringComparer.Ordinal);
+		CommandResult Unreadable(string what, string path)
 		{
 			return Refusal(
-				$"{Shown(worktree)} has an untracked file whose path isn't UTF-8 ({Shown(path)}), so its "
+				$"{Shown(worktree)} has {what} whose path isn't UTF-8 ({Shown(path)}), so its "
 				+ "changes can't be read.");
 		}
 
-		// A folder named .git that holds a file is in none of git's listings, so each is judged with the ignored
-		// files, as a folder: one no committed rule ignores is reported.
-		foreach (string path in others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-			.Concat(GitFoldersBelow(worktree, tracked)))
+		// An entry named .git is in none of git's listings, so each is judged with the ignored files, a folder as a
+		// folder and any other entry as a file: one no committed rule ignores is reported. A folder whose name isn't
+		// UTF-8 can't be looked into for one, so it is a refusal by itself, whatever it holds, unless git's status
+		// lists it, a folder above it or anything in it, or a committed rule ignores a folder above it. Those folders
+		// come first, so the refusal names the folder and not a file git listed inside it. A tracked file in one is
+		// refused as a tracked file, the refusal there has been so far.
+		(List<string> entries, List<string> notUtf8) = UnlistedBelow(worktree, windows, tracked);
+		IEnumerable<(string What, string Path)> unreadable = notUtf8
+			.Where(folder => !reported.Any(listed => listed.StartsWith(folder + "/", StringComparison.Ordinal)
+				|| (listed.EndsWith('/', StringComparison.Ordinal) && folder.StartsWith(listed, StringComparison.Ordinal))))
+			.Select(folder => ("a folder", folder))
+			.Concat(others.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Concat(entries)
+				.Select(path => ("an untracked file", path)));
+		foreach ((string what, string path) in unreadable)
 		{
 			int bad = path.IndexOf(NotUtf8, StringComparison.Ordinal);
 			if (bad < 0)
@@ -1350,13 +1407,14 @@ internal static class WorktreeGit
 				continue;
 			}
 
+			CommandResult refusal = TrackedNotUtf8(worktree, tracked, reported, marks) ?? Unreadable(what, path);
 			int slash = path.LastIndexOf('/', bad, StringComparison.Ordinal);
 			if (slash <= 0)
 			{
-				return (Unreadable(path), [], marks);
+				return (refusal, [], marks);
 			}
 
-			if (standIns.TryAdd(path[..(slash + 1)], path))
+			if (standIns.TryAdd(path[..(slash + 1)], refusal))
 			{
 				ignored.Add(path[..(slash + 1)]);
 			}
@@ -1422,7 +1480,7 @@ internal static class WorktreeGit
 				// nothing vouches for that file.
 				if (open.Find(path => standIns.ContainsKey(path) && !vouched.Contains(path)) is { } standIn)
 				{
-					return (Unreadable(standIns[standIn]), [], marks);
+					return (standIns[standIn], [], marks);
 				}
 
 				foreach (string hidden in open.Where(path => !vouched.Contains(path)))
@@ -1789,6 +1847,9 @@ internal static class WorktreeGit
 		// The plain files at stage 0, executable or not, each with its id, in the index's order.
 		public List<(string Path, string Id)> PlainFiles { get; } = [];
 
+		// Every path at stage 0, a link and a submodule too, in the index's order.
+		public List<string> Paths { get; } = [];
+
 		public Tracked(string index)
 		{
 			foreach (string entry in index.Split('\0', StringSplitOptions.RemoveEmptyEntries))
@@ -1804,6 +1865,7 @@ internal static class WorktreeGit
 				if (parts[2] == "0")
 				{
 					_ids[path] = parts[1];
+					Paths.Add(path);
 					if (s_plainModes.Contains(parts[0], StringComparer.Ordinal))
 					{
 						PlainFiles.Add((path, parts[1]));
