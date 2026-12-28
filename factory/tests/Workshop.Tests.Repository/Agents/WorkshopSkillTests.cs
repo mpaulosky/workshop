@@ -9134,13 +9134,18 @@ public sealed class WorkshopSkillTests
 			foreach (string state in new[]
 			{
 				"main", "other", "other-worktree", "sibling", "commondir", "no-gitdir", "nested", "prefix",
+				"forged", "gitdir-link", "gitdir-other", "gitdir-name", "gitdir-pipe", "main-commondir",
 			})
 			{
 				rows.Add(state, look, "work", Job, Commit, false, null);
 			}
 
 			rows.Add("main", look, "work", Job, Commit, true, null);
-			rows.Add("sound", look, "work", Job, Commit, false, look.Split(' ')[0] switch
+			// The checkout the command is run from has a link in the place of its own `.git` file.
+			rows.Add("inner-link", look, "work/.worktrees/8", Job, Commit, false, null);
+			// A bare repository is no main checkout's `.git`.
+			rows.Add("bare", look, "bare-worktree", Job, Commit, false, null);
+			string done = look.Split(' ')[0] switch
 			{
 				"status" => " M a.txt\nA  new.txt\n|head=first merging=no",
 				"safe" => "[feature/7-job <id>] fix(x): One\n 1 file changed, 1 insertion(+)\n create mode 100644 new.txt\n"
@@ -9150,7 +9155,12 @@ public sealed class WorkshopSkillTests
 				"undo" => "|head=first merging=no",
 				"merge" => "|head=second merging=no",
 				_ => "|head=first merging=no dotnet=format App.slnx",
-			});
+			};
+			// The `gitdir` file may name the folder by a relative path or through a link: it's the same folder.
+			foreach (string state in new[] { "sound", "relative", "gitdir-logical" })
+			{
+				rows.Add(state, look, "work", Job, Commit, false, done);
+			}
 		}
 
 		foreach (string skill in new[] { "workshop", "branch-review" })
@@ -9162,17 +9172,6 @@ public sealed class WorkshopSkillTests
 				rows.Add(state, $"safe {skill}", "work/.worktrees/7", ".", Commit, false, null);
 			}
 
-			foreach (string state in new[]
-			{
-				"forged", "gitdir-link", "gitdir-other", "gitdir-pipe", "main-commondir",
-			})
-			{
-				rows.Add(state, $"status {skill}", "work", Job, "", false, null);
-			}
-
-			// The checkout the command is run from has a link in the place of its own `.git` file.
-			rows.Add("inner-link", $"status {skill}", "work/.worktrees/8", Job, "", false, null);
-			// A bare repository is no main checkout's `.git`.
 			rows.Add("bare", $"status {skill}", "bare-worktree", ".", "", false, null);
 			rows.Add("main", $"safe {skill}", "work", ".", "worktree remove --force .worktrees/7", false, null);
 			rows.Add("other", $"safe {skill}", "work", ".", "worktree remove --force .worktrees/7", false, null);
@@ -9344,7 +9343,7 @@ public sealed class WorkshopSkillTests
 		git -C "$SCRATCH/other" worktree repair .worktrees/7 > /dev/null
 		cd "$SCRATCH/work"
 		dir="$SCRATCH/work/.git" job="$SCRATCH/work/.worktrees/7" other="$SCRATCH/other/.git"
-		asked=work/.worktrees/7 own="$dir/worktrees/7"
+		asked=work/.worktrees/7 own="$dir/worktrees/7" theirs=$(git rev-parse origin/main)
 		git -C "$job" add new.txt
 		# The merge script needs a clean worktree, and makes `~/.cache` itself, though it leaves nothing in it.
 		if [[ $KIND == merge ]]; then
@@ -9368,11 +9367,13 @@ public sealed class WorkshopSkillTests
 			forged) printf '%s\n' "$job/.git" > "$other/worktrees/7/gitdir"; point "$other/worktrees/7" ;;
 			gitdir-link) mv "$own/gitdir" "$own/real"; ln -s real "$own/gitdir" ;;
 			gitdir-other) printf '%s\n' "$SCRATCH/other/.worktrees/7/.git" > "$own/gitdir" ;;
+			gitdir-name) printf '%s\n' "$job/a.txt" > "$own/gitdir" ;; # the right folder, and not its `.git`
 			gitdir-pipe) rm "$own/gitdir"; mkfifo "$own/gitdir" ;;
 			gitdir-logical) printf '%s\n' "$SCRATCH/link/.worktrees/7/.git" > "$own/gitdir" ;;
 			main-commondir) printf '%s\n' "$other" > "$dir/commondir"; asked=work ;;
 			bare) git clone -q --bare "$dir" "$SCRATCH/bare.git"; asked=bare-worktree
-				git -C "$SCRATCH/bare.git" worktree add -q "$SCRATCH/bare-worktree" main ;;
+				git -C "$SCRATCH/bare.git" worktree add -q "$SCRATCH/bare-worktree" main
+				git -C "$SCRATCH/bare.git" worktree add -q "$SCRATCH/bare-worktree/.worktrees/7" -b fix/7-bare main ;;
 			inner | inner-link) git worktree add -q .worktrees/8 -b fix/8-x
 				git worktree add -q .worktrees/8/.worktrees/7 -b fix/8-inner
 				if [[ $STATE == inner-link ]]; then
@@ -9383,8 +9384,9 @@ public sealed class WorkshopSkillTests
 			*) exit 1 ;;
 		esac
 		if [[ $KIND == undo ]]; then
-			for at in "$dir" "$other" "$other"/worktrees/7 "$dir"/worktrees*/7 "$dir"/worktrees/9 "$dir"/worktrees/a/b; do
-				[[ ! -e $at/HEAD ]] || git --git-dir="$dir" rev-parse origin/main > "$at/MERGE_HEAD"
+			for at in "$dir" "$other" "$other"/worktrees/7 "$dir"/worktrees*/7* "$dir"/worktrees/9 "$dir"/worktrees/a/b \
+				"$SCRATCH"/bare.git/worktrees/7; do
+				[[ ! -e $at/HEAD ]] || echo "$theirs" > "$at/MERGE_HEAD"
 			done
 		fi
 		echo "$asked" > "$SCRATCH/asked"
