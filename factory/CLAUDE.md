@@ -613,12 +613,13 @@
   one: its `TestResults` replace the worktree's, copied but for `checks-passed`, `checks-ignored` and `checks-files`,
   with the coverage report's file names changed to the worktree's, so the coverage rule, `flakyTests`, `gate.md` and a
   later run that reuses the checks read them. The report's names are changed before the copy starts. The copy goes into
-  a new folder under a name no one can guess, where each folder is checked not to be a link and each file is made only
-  where nothing stands at its name, and the finished folder is then moved into place as `TestResults`, so nothing
-  planted in the worktree is opened or entered. That folder (`workshop-results-<id>`) is made beside the worktree, in
-  `.worktrees/`, and removed when the copy or the move fails; the fresh run then can't stand in. Nor can it with a
-  report that can't be read: a link, one in a folder that is a link, one that isn't a plain file, an empty one, one
-  that's no XML or one its user may not read. When it can't stand in, `checks.sh --merge --in <worktree>` runs as for
+  a new folder in the person's cache folder, where sandboxed commands can't write, under a name no one can guess
+  (`workshop-results-<id>`). Each folder of it is checked not to be a link and each file is made only where nothing
+  stands at its name. The finished folder is then moved into place as `TestResults` in one step, so nothing is made in
+  or beside the worktree before that and nothing planted there is opened or entered. When that folder can't be made, or
+  the copy or the move fails, as a move between two file systems does, the copy is removed and the fresh run can't
+  stand in. Nor can it with a report that can't be read: a link, one in a folder that is a link, one that isn't a plain
+  file, an empty one, one that's no XML or one its user may not read. When it can't stand in, `checks.sh --merge --in <worktree>` runs as for
   any other run and alone gives the verdict, the count and `gate.log`. So none of the six fails a job, or changes its
   push or its hold. A record that can't be made changes nothing about the run, and one that can't be read, or isn't a
   plain file, counts as none.

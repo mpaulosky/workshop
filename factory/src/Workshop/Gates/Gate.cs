@@ -8,7 +8,6 @@
 // =============================================
 
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -68,10 +67,11 @@ namespace Workshop.Gates;
 ///   Runs a script by its path, as the baseline runs <c>origin/main</c>'s own <c>checks.sh</c>; bash when left out.
 /// </param>
 /// <param name="scratchFolder">
-///   Where the baseline, and a <c>--merge</c> run that may record its count, make the folder of their fresh checkout:
-///   the person's cache folder (<see cref="GateFolder.Cache" />), or a test's own. Left out or blank, every baseline
-///   count is refused with <c>Gate.GitFailed</c>, and a <c>--merge</c> run's checks run in the job's worktree and
-///   record nothing: the system's temporary folder, which sandboxed commands can write, is never a fallback.
+///   Where the baseline, and a <c>--merge</c> run that may record its count, make the folder of their fresh checkout,
+///   and where that run's results are copied before they're moved into the job's worktree: the person's cache folder
+///   (<see cref="GateFolder.Cache" />), or a test's own. Left out or blank, every baseline count is refused with
+///   <c>Gate.GitFailed</c>, and a <c>--merge</c> run's checks run in the job's worktree and record nothing: the
+///   system's temporary folder, which sandboxed commands can write, is never a fallback.
 /// </param>
 /// <param name="trustedBuildFiles">
 ///   The build files above the repository a person keeps on purpose (<see cref="TrustedBuildFiles" />), which a job's
@@ -1056,9 +1056,10 @@ public sealed partial class Gate(
 
 	// Puts the fresh checkout's test results in the place of the worktree's, where the coverage rule, the report and a
 	// later run that reuses these checks read them. False when there are none, or when they can't be put there. A
-	// process a job left running can plant a name in the worktree at any moment, and this runs outside the sandbox: so
-	// the report is changed before anything is made there, and the results are copied into a new folder beside the
-	// worktree, under a name no one can guess, which is then moved into place whole.
+	// process a job left running can plant a name in the worktree, or swap a folder there for a link, at any moment, and
+	// this runs outside the sandbox: so the report is changed first, and the results are copied into a new folder in the
+	// scratch folder, which sandboxed commands can't write. Only one move brings that folder into the worktree, whole.
+	// It fails between two file systems, and then nothing is copied there instead.
 	private bool TryPutResults(string fresh, string worktree)
 	{
 		DirectoryInfo results = new(Path.Combine(fresh, "TestResults"));
@@ -1068,12 +1069,18 @@ public sealed partial class Gate(
 		}
 
 		string place = Path.Combine(worktree, "TestResults");
-		string id = RandomNumberGenerator.GetHexString(32, lowercase: true);
-		string copy = Path.Combine(Path.GetDirectoryName(worktree)!, $"workshop-results-{id}");
+		string? copy = null;
 		try
 		{
 			string reportPath = Path.Combine(results.FullName, "coverage", "Cobertura.xml");
 			byte[]? report = ReadReportFor(worktree, reportPath, [fresh, PhysicalPath(fresh)]);
+			copy = GateFolder.Create(scratchFolder ?? string.Empty, "workshop-results-").Value;
+			if (copy is null)
+			{
+				return false;
+			}
+
+			CheckMade(copy);
 			CopyFolder(results, copy, PassRecords, reportPath, report);
 			// A link there goes as a link: neither delete enters what it leads to.
 			if (Directory.Exists(place))
@@ -1097,18 +1104,20 @@ public sealed partial class Gate(
 		finally
 		{
 			// Gone by now unless something failed.
-			GateFolder.Remove(copy);
+			if (copy is not null)
+			{
+				GateFolder.Remove(copy);
+			}
 		}
 	}
 
-	// Copies a folder but for these files at its top, with this in the report's place: a rename would fail between two
-	// filesystems. The job's own tests write there, so a link, which could bring over any file, ends the copy, and a
-	// file that says it's empty isn't opened, since a named pipe says so too and would hold the copy for ever. Nothing
-	// planted at a name of the copy is opened, entered or overwritten: a name that's taken ends it too.
+	// Copies what a folder holds into one just made, but for these files at its top, and with this in the report's
+	// place. The job's own tests write there, so a link, which could bring over any file, ends the copy, and a file that
+	// says it's empty isn't opened, since a named pipe says so too and would hold the copy for ever. Nothing that stands
+	// at a name of the copy is opened, entered or overwritten: a name that's taken ends it too.
 	private void CopyFolder(
 		DirectoryInfo from, string to, IReadOnlyList<string> leftOut, string reportPath, byte[]? report)
 	{
-		MakeFolder(to);
 		foreach (FileSystemInfo entry in from.EnumerateFileSystemInfos().Where(entry => !leftOut.Contains(entry.Name)))
 		{
 			string copy = Path.Combine(to, entry.Name);
@@ -1119,6 +1128,7 @@ public sealed partial class Gate(
 
 			if (entry is DirectoryInfo folder)
 			{
+				MakeFolder(copy);
 				CopyFolder(folder, copy, [], reportPath, report);
 				continue;
 			}
@@ -1150,6 +1160,12 @@ public sealed partial class Gate(
 		}
 
 		Directory.CreateDirectory(path);
+		CheckMade(path);
+	}
+
+	// Ends the copy unless a real folder stands where one was just made.
+	private void CheckMade(string path)
+	{
 		AtResultsStep?.Invoke(ResultsStep.FolderMade, path);
 		if (AttributesAt(path) is not FileAttributes made || made.HasFlag(FileAttributes.ReparsePoint))
 		{
