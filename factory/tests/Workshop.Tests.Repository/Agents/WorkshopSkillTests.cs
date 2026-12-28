@@ -8777,8 +8777,8 @@ public sealed class WorkshopSkillTests
 		$"head=fix(x): One parents=1 signed={program} main=first staged=\n";
 
 	// Each setting that names a signing program, under a commit; each place a job's commands can write it; the person's
-	// program handed on through the shell and in the system config; git's own default for each format; the other commands
-	// that sign or check a signature; and the person's signer failing.
+	// program handed on through the shell, in the system config and in a conditional include; git's own default for each
+	// format; the other commands that sign or check a signature; and the person's signer or the listing of it failing.
 	public static TheoryData<string, string, int, string, string> SigningRows() => new()
 	{
 		{ "gpg.program", "commit", 0, "person", SignedCommitBy("person") },
@@ -8791,6 +8791,9 @@ public sealed class WorkshopSkillTests
 		{ "gpg.program upper", "commit", 0, "person", SignedCommitBy("person") },
 		{ "gpg.program count", "commit", 0, "person", SignedCommitBy("person") },
 		{ "gpg.program system", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.program gitdir", "commit", 0, "person", SignedCommitBy("person") },
+		// The person's own command names the key, and their signer signs with that one.
+		{ "gpg.ssh.defaultKeyCommand own", "commit", 0, "person,keyer", SignedCommitBy("ssh-ed25519 keyer") },
 		{ "gpg.program default", "commit", 0, "gpg", SignedCommitBy("gpg") },
 		{ "gpg.ssh.program default", "commit", 0, "ssh-keygen", SignedCommitBy("ssh-keygen") },
 		{ "gpg.x509.program default", "commit", 0, "gpgsm", SignedCommitBy("gpgsm") },
@@ -8801,6 +8804,9 @@ public sealed class WorkshopSkillTests
 		{ "gpg.program", "log", 0, "person", "head=mine parents=1 signed=person main=first staged=\n" },
 		{ "gpg.program", "pull", 0, "person", "head=mine parents=1 signed= main=second staged=\n" },
 		{ "gpg.program fails", "commit", 128, "person", CommitUnsigned },
+		// The person's settings can't be listed: no signer runs and no commit is made, unsigned or not.
+		{ "gpg.program unlisted", "commit", 1, "", CommitUnsigned },
+		{ "gpg.program unlisted", "merge", 1, "", "head=mine parents=1 signed= main=first staged=\n" },
 	};
 
 	// A signing program runs outside the sandbox with the person's keys in reach, and a job's commands can write the
@@ -8811,6 +8817,7 @@ public sealed class WorkshopSkillTests
 		string planted, string command, int exitCode, string ran, string end)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(ran);
 		ArgumentNullException.ThrowIfNull(planted);
 		string block = BashBlock("command git --no-pager -C \"$folder\" <command>").TrimEnd();
 		string folder = command == "pull" ? "." : ".worktrees/7";
@@ -8823,6 +8830,8 @@ public sealed class WorkshopSkillTests
 			"merge" => ("git merge --no-edit $MAIN", Safe("merge --no-edit $MAIN")),
 			"log" => ("git log --oneline origin/main..HEAD", Safe("log --oneline origin/main..HEAD")),
 			"pull" => ("git pull --ff-only", Safe("pull --ff-only")),
+			// The setup staged the change here, so the commit itself has to refuse.
+			_ when planted.EndsWith(" unlisted", StringComparison.Ordinal) => (PlainCommit, Safe("commit -m 'fix(x): One'")),
 			_ => (PlainCommit, Safe("add -- a.txt") + " && " + Safe("commit -m 'fix(x): One'")),
 		};
 		string persons = planted.EndsWith(" system", StringComparison.Ordinal)
@@ -8870,6 +8879,7 @@ public sealed class WorkshopSkillTests
 				echo "head=$(git log -1 --format=%s) parents=$(git log -1 --format=%P | wc -w)" \
 					"signed=$(git cat-file commit HEAD | sed -n '/^gpgsig /{n;s/^ //p}')" \
 					"main=$(git log -1 --format=%s main) staged=$(git diff --cached --name-only | tr '\n' ' ')"
+				[[ ! -e $(git rev-parse --git-path MERGE_HEAD) ]] || echo merging
 				""",
 				scratch,
 				scratch,
@@ -8879,7 +8889,9 @@ public sealed class WorkshopSkillTests
 			File.Exists(Path.Combine(scratch, "control.ran")).Should().BeTrue(
 				"plain git has to run the planted program, or a quiet run here proves nothing");
 			exit.Should().Be(exitCode, error);
-			started.Should().Equal([ran], "only the person's program runs, or git's default when they name none");
+			started.Should().Equal(
+				ran.Split(',', StringSplitOptions.RemoveEmptyEntries),
+				"only the person's program runs, or git's default when they name none");
 			Regex.Replace(read, "[0-9a-f]{40}", "<id>").Should().Be(end);
 		}
 		finally
@@ -8888,7 +8900,7 @@ public sealed class WorkshopSkillTests
 		}
 	}
 
-	private static readonly string[] SigningStandIns = ["person", "gpg", "gpgsm", "ssh-keygen"];
+	private static readonly string[] SigningStandIns = ["person", "keyer", "gpg", "gpgsm", "ssh-keygen"];
 
 	private const string SigningSetup = """
 		# Builds the trusted repository, the person's config and, twice, a checkout with a manual Job's linked worktree:
@@ -8903,7 +8915,11 @@ public sealed class WorkshopSkillTests
 		[[ "$state $2" != "fails person" ]] || exit 1
 		signature() { printf -- '-----BEGIN %s-----\n%s\n-----END %s-----\n' "\$1" "$2" "\$1"; }
 		case " \$* " in
-			*" -Y sign "*) signature 'SSH SIGNATURE' > "\${@: -1}.sig" ;;
+			*" -Y sign "*) if [[ "$state" == own ]]; then # the signature holds the key it was given with -f
+					while [[ \$1 != -f ]]; do shift; done
+					printf -- '-----BEGIN SSH SIGNATURE-----\n%s\n-----END SSH SIGNATURE-----\n' "\$(cat "\$2")" \
+						> "\${@: -1}.sig"
+				else signature 'SSH SIGNATURE' > "\${@: -1}.sig"; fi ;;
 			*" --verify "*) printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 1234567890ABCDEF $2\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n' ;;
 			*" -bsau "*) cat > /dev/null; signature 'PGP SIGNATURE'
 				printf '\n[GNUPG:] SIG_CREATED D 1 8 00 1 1234567890ABCDEF\n' >&2 ;;
@@ -8913,7 +8929,7 @@ public sealed class WorkshopSkillTests
 			chmod +x "$1"
 		}
 		mkdir -p "$SCRATCH/bin" "$SCRATCH/trusted"
-		signer "$SCRATCH/person.sh" person
+		signer "$SCRATCH/person.sh" person; signer "$SCRATCH/keyer.sh" keyer
 		for name in gpg gpgsm ssh-keygen; do signer "$SCRATCH/bin/$name" "$name"; done
 		person() { git config --file "$SCRATCH/person" "$@"; }
 		person "url.$SCRATCH/.insteadOf" https://github.com/
@@ -8925,6 +8941,10 @@ public sealed class WorkshopSkillTests
 		case "$key $state" in
 			*" system") git config --file "$SCRATCH/system" gpg.program "$SCRATCH/person.sh" ;;
 			*" count" | *" default") ;;
+			*" gitdir") git config --file "$SCRATCH/there" gpg.program "$SCRATCH/person.sh"
+				person "includeIf.gitdir:$SCRATCH/work/.path" "$SCRATCH/there" ;;
+			gpg.ssh.defaultKeyCommand" own") person gpg.ssh.program "$SCRATCH/person.sh"
+				person gpg.ssh.defaultKeyCommand "$SCRATCH/keyer.sh" ;;
 			gpg.ssh.defaultKeyCommand*) person gpg.ssh.program "$SCRATCH/person.sh"
 				person gpg.ssh.defaultKeyCommand "$SCRATCH/person.sh" ;;
 			# One setting under two names: git takes the one the person wrote last.
@@ -8966,7 +8986,13 @@ public sealed class WorkshopSkillTests
 		if [[ $command == merge ]]; then # the merge needs the commit there, and `main` stays where it was
 			for name in control work; do git -C "$SCRATCH/$name" fetch -q --no-write-fetch-head "$remote" main; done
 		fi
-		for name in control work person gpg gpgsm ssh-keygen; do rm -f "${SCRATCH:?}/$name.ran"; done
+		for name in control work person keyer gpg gpgsm ssh-keygen; do rm -f "${SCRATCH:?}/$name.ran"; done
+		if [[ $state == unlisted ]]; then
+			[[ $command == merge ]] || git -C "$SCRATCH/work/.worktrees/7" add a.txt
+			printf '#!/bin/bash\n[[ " $* " != *" config --show-scope "* ]] || exit 7\nexec %q "$@"\n' "$(command -v git)" \
+				> "$SCRATCH/bin/git"
+			chmod +x "$SCRATCH/bin/git"
+		fi
 		""";
 
 	// git, and so `dotnet format`, run in a folder without a sound `.git` of its own answers for another one: the format
