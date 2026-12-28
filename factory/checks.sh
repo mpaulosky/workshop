@@ -302,7 +302,8 @@ enter_results() {
 }
 # Copies the file $1 to a new file named $2 in the folder the caller stands in. dd makes it with one call that fails
 # when anything stands at that name, a link to a pipe or a device too, where noclobber would open what that leads to.
-new_file() { dd if="$1" of="./$2" bs=1M conv=excl status=none; }
+# Any other argument goes to dd as it is.
+new_file() { dd if="$1" of="./$2" bs=1M conv=excl status=none "${@:3}"; }
 # A link in the folder's place goes by itself, with nothing behind it touched.
 [[ -d "$results" && ! -L "$results" ]] || rm -rf "$results"
 mkdir -p "$results"
@@ -398,29 +399,50 @@ enter_new_folder() {
 	fi
 }
 
-# Copies what the folder $1 holds into the folder the caller stands in, whose physical path is $2, and stops the caller
-# at the first entry it can't copy. Each entry is made only where nothing stands at its name, so nothing planted there
-# is opened, entered or replaced. A link is copied as a link, and a named pipe is made anew and never opened. A socket
-# or a device, which leads nowhere once its test ended, is left out with a warning.
+# What a folder is, whatever its name leads to later: its kind, its device and its inode number, read in one call. For a
+# link they're its own, not those of what it leads to.
+folder_id() { LC_ALL=C stat -c '%F %d %i' -- "$1"; }
+
+# Copies what the folder $1 holds into the folder the caller stands in, and stops the caller at the first entry it can't
+# copy. $2 is the folder's path as a message names it, $3 its folder_id from when the run made it or the copy looked at
+# it, and $4 the physical path of the folder the caller stands in.
+#
+# Without the person's cache folder the results are in the temporary folder, where a job's process can swap one at any
+# moment. So the folder is held open and has to be the one $3 says, and everything in it is reached through that, never
+# by its path again. A file is opened in a way that refuses a link and doesn't wait on a named pipe. One that no one
+# writes to then reads as an empty file, so the file is looked at once more after it.
+#
+# Each entry is made only where nothing stands at its name, so nothing planted there is opened, entered or replaced. A
+# link is copied as a link, and a named pipe is made anew and never opened. A socket or a device, which leads nowhere
+# once its test ended, is left out with a warning.
 copy_entries() {
-	local entry name target
-	for entry in "$1"/*; do
+	local entry name target id source_fd
+	if ! exec {source_fd}<"$1/." || [[ "$3" != "directory "* || "$(folder_id "/dev/fd/$source_fd/.")" != "$3" ]]; then
+		echo "checks.sh: $2 isn't the folder this run wrote its results in, so nothing is read there" >&2
+		exit 1
+	fi
+	for entry in "/dev/fd/$source_fd"/*; do
 		name="${entry##*/}"
 		if [[ -L "$entry" ]]; then
 			target="$(readlink -n -- "$entry" && printf .)" || exit
 			ln -sT -- "${target%.}" "./$name" || exit
 		elif [[ -d "$entry" ]]; then
 			if [[ ! -r "$entry" || ! -x "$entry" ]]; then
-				echo "checks.sh: $entry can't be read, so it can't be copied" >&2
+				echo "checks.sh: $2/$name can't be read, so it can't be copied" >&2
 				exit 1
 			fi
-			(enter_new_folder "$name" "$2/$name" && copy_entries "$entry" "$2/$name") || exit
+			id="$(folder_id "$entry")" || exit
+			(enter_new_folder "$name" "$4/$name" && copy_entries "$entry" "$2/$name" "$id" "$4/$name") || exit
 		elif [[ -f "$entry" ]]; then
-			new_file "$entry" "$name" || exit
+			new_file "$entry" "$name" iflag=nofollow,nonblock || exit
+			if [[ -L "$entry" || ! -f "$entry" ]]; then
+				echo "checks.sh: $2/$name isn't a plain file any more, so it can't be copied" >&2
+				exit 1
+			fi
 		elif [[ -p "$entry" ]]; then
 			mkfifo -- "./$name" || exit
 		else
-			echo "checks.sh: warning: $entry is no file, folder, link or named pipe, so it's left out" >&2
+			echo "checks.sh: warning: $2/$name is no file, folder, link or named pipe, so it's left out" >&2
 		fi
 	done
 }
@@ -441,7 +463,7 @@ bring_results() (
 	enter_results
 	enter_new_folder "$new" "$tree_path/TestResults/$new"
 	exec {new_fd}<. || exit
-	copy_entries "$own_results" "$tree_path/TestResults/$new"
+	copy_entries "$own_results" "$own_results" "$own_results_id" "$tree_path/TestResults/$new"
 	enter_results
 	for entry in "/dev/fd/$new_fd"/*; do
 		name="${entry##*/}"
@@ -499,9 +521,11 @@ skip() {
 
 # Where the test runs' own temporary folder goes and old leftovers are swept from.
 temporary="${TMPDIR:-/tmp}"
-# finish removes the two folders and stops the two processes these name, and asks whether the run passed, so they're set
-# here, before it can run: a caller's variables of the same names never count.
+# finish removes the two folders and stops the two processes these name, asks whether the run passed and compares the
+# results folder with own_results_id, so they're set here, before it can run: a caller's variables of the same names
+# never count.
 own_folder=""
+own_results_id=""
 passed=false
 run_folder=""
 test_group=""
@@ -603,6 +627,8 @@ sweep_cache
 own_folder="$(make_own_folder)"
 own_results="$own_folder/results"
 mkdir "$own_results"
+# Taken here, not when the copy starts, so a folder or a link put in its place by then is told apart.
+own_results_id="$(folder_id "$own_results")"
 
 # Reads the files of one kind, $1, that the patterns after it match into the array files: tracked and new (not ignored)
 # ones, so a check run before a commit sees new files too. NUL-separated, since git quotes an odd name otherwise and a
