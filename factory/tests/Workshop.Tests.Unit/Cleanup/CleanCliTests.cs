@@ -76,6 +76,38 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 	}
 
 	[Fact]
+	public async Task DisposeAsync_InitializedInstance_DeletesBothTemporaryFolders()
+	{
+		// Arrange
+		CleanCliTests instance = new();
+		await instance.InitializeAsync();
+
+		// Act
+		await instance.DisposeAsync();
+
+		// Assert
+		Directory.Exists(instance._folder.Path).Should().BeFalse();
+		Directory.Exists(instance._scratch.Path).Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task DisposeAsync_InitializedInstance_DisposesBothWriters()
+	{
+		// Arrange
+		CleanCliTests instance = new();
+		await instance.InitializeAsync();
+		Action writeOutput = () => instance._output.Write("text");
+		Action writeError = () => instance._error.Write("text");
+
+		// Act
+		await instance.DisposeAsync();
+
+		// Assert
+		writeOutput.Should().Throw<ObjectDisposedException>();
+		writeError.Should().Throw<ObjectDisposedException>();
+	}
+
+	[Fact]
 	public async Task RunAsync_MergedBranchWithACleanWorktree_RemovesItEverywhere()
 	{
 		// Arrange

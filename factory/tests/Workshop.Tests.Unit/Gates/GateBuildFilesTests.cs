@@ -67,6 +67,20 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 	}
 
 	[Fact]
+	public async Task DisposeAsync_InitializedInstance_DeletesItsTemporaryFolder()
+	{
+		// Arrange
+		GateBuildFilesTests instance = new();
+		await instance.InitializeAsync();
+
+		// Act
+		await instance.DisposeAsync();
+
+		// Assert
+		Directory.Exists(instance._folder.Path).Should().BeFalse();
+	}
+
+	[Fact]
 	public async Task GateJobAsync_RootFilesAsTheMergeBaseHasThem_Pass()
 	{
 		// Arrange

@@ -61,6 +61,20 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 	}
 
 	[Fact]
+	public async Task DisposeAsync_InitializedInstance_DeletesItsTemporaryFolder()
+	{
+		// Arrange
+		GitHubOriginCheckTests instance = new();
+		await instance.InitializeAsync();
+
+		// Act
+		await instance.DisposeAsync();
+
+		// Assert
+		Directory.Exists(instance._folder.Path).Should().BeFalse();
+	}
+
+	[Fact]
 	public async Task ReadAsync_LocalOriginMainIsGitHubs_GivesItsCommitAndRootBlobs()
 	{
 		// Arrange
