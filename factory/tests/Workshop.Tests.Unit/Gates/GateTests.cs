@@ -5250,7 +5250,7 @@ public sealed class GateTests : IDisposable
 		Directory.CreateDirectory(Path.GetDirectoryName(MainCheckoutsConfig)!);
 		File.WriteAllText(MainCheckoutsConfig, config);
 		_origin.Answer = Outcome<OriginMain>.Ok(new OriginMain(
-			Head, new Dictionary<string, string> { ["factory/config.json"] = BlobId(onGitHub) }));
+			Head, new Dictionary<string, string> { ["factory/config.json"] = BlobId(onGitHub) }, _mainsTree));
 		if (answered is not null && config.Replace("\r\n", "\n", StringComparison.Ordinal) != onGitHub)
 		{
 			GitAnswersBlob(onGitHub, answered);
@@ -8595,6 +8595,11 @@ public sealed class GateTests : IDisposable
 	[InlineData("", "M\0.claude/hooks-old/x.py\0", ".claude/hooks-old/x.py")]
 	[InlineData("", "M\0.claude/settings.json.bak\0", ".claude/settings.json.bak")]
 	[InlineData("", "M\0sub/.claude/settings.json\0", "sub/.claude/settings.json")]
+	[InlineData("", "M\0.claude/Hooks-old/x.py\0", ".claude/Hooks-old/x.py")]
+	[InlineData("", "M\0factory/workshop.json.bak\0", "factory/workshop.json.bak")]
+	[InlineData("", "M\0.github/hooks-old/x\0", ".github/hooks-old/x")]
+	[InlineData("", "M\0personal/settings.json.bak\0", "personal/settings.json.bak")]
+	[InlineData("", "M\0factory/bin-old/x.sh\0", "factory/bin-old/x.sh")]
 	public async Task GateJobAsync_JobsMayAddFilesAndUnnamedProtectedFiles_PassesAndListsThemAsAdded(
 		string named, string changed, string added)
 	{
@@ -8635,13 +8640,28 @@ public sealed class GateTests : IDisposable
 			new TighteningVerdict(".github/workflows/ci.yml", "loosens", ["job build widens issues to write"]));
 	}
 
-	// Its own settings and hooks are what holds an agent back, so only the issue can name one of them.
+	// Its own settings and hooks are what holds an agent back, and factory/workshop.json what lists the owned files, so
+	// only the issue can name one of them. A file system that ignores letter case reads another case as the same file,
+	// and an entry in a folder's place, such as a link, replaces every file under it. GateAdding's config lists the
+	// last five's patterns in gate.issueMustName, which the settings handed to the Gate leave out.
 	[Theory]
 	[InlineData("M", ".claude/settings.json")]
 	[InlineData("M", ".claude/settings.local.json")]
 	[InlineData("M", ".claude/hooks/on-stop.py")]
 	[InlineData("A", ".claude/hooks/lib/x.py")]
 	[InlineData("D", ".claude/hooks/on-stop.py")]
+	[InlineData("A", ".claude/Settings.json")]
+	[InlineData("A", ".claude/settings.LOCAL.json")]
+	[InlineData("A", ".claude/HOOKS/on-stop.py")]
+	[InlineData("A", ".claude/hooks")]
+	[InlineData("A", ".claude/Hooks")]
+	[InlineData("M", "factory/workshop.json")]
+	[InlineData("A", "factory/Workshop.json")]
+	[InlineData("M", ".github/hooks/pre-push")]
+	[InlineData("A", ".github/Hooks/pre-push")]
+	[InlineData("A", ".github/hooks")]
+	[InlineData("M", "personal/settings.json")]
+	[InlineData("A", "personal/Settings.json")]
 	public async Task GateJobAsync_JobsMayAddFilesAndAnUnnamedSafetyFile_StillFailsNamingIt(string status, string path)
 	{
 		// Arrange
@@ -8677,22 +8697,29 @@ public sealed class GateTests : IDisposable
 		(await ListInGateJsonAsync("addedFiles")).Should().BeNull();
 	}
 
+	// Owned here are the folder factory/bin/ and the file factory/engine.json, each in any letter case, and an entry in
+	// the folder's place.
 	[Theory]
-	[InlineData("factory/bin/tool.sh")]
-	[InlineData("")]
-	public async Task GateJobAsync_JobsMayAddFilesAndAnOwnedFile_StillFailsNamingIt(string named)
+	[InlineData("factory/bin/tool.sh", "factory/bin/tool.sh")]
+	[InlineData("", "factory/bin/tool.sh")]
+	[InlineData("", "factory/Bin/tool.sh")]
+	[InlineData("", "factory/engine.json")]
+	[InlineData("", "factory/Engine.json")]
+	[InlineData("", "factory/bin")]
+	[InlineData("", "factory/BIN")]
+	public async Task GateJobAsync_JobsMayAddFilesAndAnOwnedFile_StillFailsNamingIt(string named, string changed)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(named);
 		Gate sut = GateAdding();
 		await MarkedJobAsync(Listed(named));
-		Diff("M\0factory/bin/tool.sh\0M\0src/UI/Program.cs\0");
+		Diff($"M\0{changed}\0M\0src/UI/Program.cs\0");
 
 		// Act
 		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Value!.Failures.Should().BeEquivalentTo([NotNamed("factory/bin/tool.sh")]);
+		outcome.Value!.Failures.Should().BeEquivalentTo([NotNamed(changed)]);
 		(await ListInGateJsonAsync("addedFiles")).Should().BeNull();
 		(await ListInGateJsonAsync("protectedChanged")).Should().BeEmpty();
 	}
@@ -8821,6 +8848,115 @@ public sealed class GateTests : IDisposable
 			counts ? Array.Empty<GateFailure>() : [NotNamed(".github/workflows/ci.yml")]);
 		(await ListInGateJsonAsync("addedFiles")).Should().BeEquivalentTo(
 			counts ? [".github/workflows/ci.yml"] : (string[]?)null);
+	}
+
+	// Sandboxed commands can write the factory/workshop.json gate.cs read the owned files from too, and a missing one
+	// reads as nothing owned, so a job adds files only while it's the one GitHub's main holds and says what is owned, or
+	// GitHub's main has none. A real git lists the main checkout's objects, which those commands can write as well.
+	[Theory]
+	[InlineData("GitHub's", true)]
+	[InlineData("CRLF of GitHub's LF", true)]
+	[InlineData("none on GitHub, none here", true)]
+	[InlineData("none on GitHub, one here", true)]
+	[InlineData("missing", false)]
+	[InlineData("empty", false)]
+	[InlineData("differs", false)]
+	[InlineData("a link to the right bytes", false)]
+	[InlineData("a named pipe", false)]
+	[InlineData("GitHub's, and isn't JSON", false)]
+	[InlineData("GitHub's, and lists nothing owned", false)]
+	[InlineData("GitHub names no tree", false)]
+	[InlineData("GitHub's tree isn't here", false)]
+	[InlineData("a root tree planted under GitHub's id", false)]
+	[InlineData("a factory tree planted under GitHub's id", false)]
+	public async Task GateJobAsync_JobsMayAddFiles_CountsOnlyWhenTheCheckoutsOwnedFilesAreGitHubs(
+		string record, bool counts)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Rows put a link and a named pipe in the file's place.");
+		ArgumentNullException.ThrowIfNull(record);
+		string? onGitHub = record switch
+		{
+			"GitHub's, and isn't JSON" => "{ \"owned\": [\"factory/bin/\"]",
+			"GitHub's, and lists nothing owned" => "{ \"version\": \"v0.3.13\" }\n",
+			_ when record.StartsWith("none on GitHub", StringComparison.Ordinal) => null,
+			_ => OwnedRecord,
+		};
+		Gate sut = await GateAddingWithOwnedAsync(onGitHub);
+		switch (record)
+		{
+			case "CRLF of GitHub's LF":
+				await WriteOwnedAsync(OwnedRecord.Replace("\n", "\r\n", StringComparison.Ordinal));
+				break;
+			case "none on GitHub, one here":
+				await WriteOwnedAsync(OwnedRecord);
+				break;
+			case "missing":
+				File.Delete(MainCheckoutsOwned);
+				break;
+			case "empty":
+				await WriteOwnedAsync(string.Empty);
+				break;
+			case "differs":
+				await WriteOwnedAsync("{ \"owned\": [] }\n");
+				break;
+			case "a link to the right bytes":
+				string elsewhere = Path.Combine(_tested.Path, "workshop.json");
+				File.Move(MainCheckoutsOwned, elsewhere);
+				File.CreateSymbolicLink(MainCheckoutsOwned, elsewhere);
+				break;
+			case "a named pipe":
+				File.Delete(MainCheckoutsOwned);
+				CommandResult pipe = await new ProcessCommandRunner("mkfifo").RunAsync(
+					[MainCheckoutsOwned], TestContext.Current.CancellationToken);
+				pipe.ExitCode.Should().Be(0, pipe.Error);
+				break;
+			case "GitHub names no tree":
+				MainsTreeIs(null);
+				break;
+			case "GitHub's tree isn't here":
+				MainsTreeIs("1111111111111111111111111111111111111111");
+				break;
+			case "a root tree planted under GitHub's id":
+				await PlantTreeAsync(_mainsTree!);
+				break;
+			case "a factory tree planted under GitHub's id":
+				await PlantTreeAsync(await MainCheckoutsGitAsync("rev-parse", $"{_mainsTree}:factory"));
+				break;
+			default:
+				break;
+		}
+
+		await MarkedJobAsync();
+		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
+
+		// Act: on another thread and under a time limit, which only a Gate that opens the named pipe runs into
+		Outcome<GateRun> outcome = await WithinPipeWaitAsync(
+			() => sut.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken));
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull(outcome.Message);
+		outcome.Value!.Failures.Should().BeEquivalentTo(
+			counts ? Array.Empty<GateFailure>() : [NotNamed(".github/workflows/ci.yml")]);
+		(await ListInGateJsonAsync("addedFiles")).Should().BeEquivalentTo(
+			counts ? [".github/workflows/ci.yml"] : (string[]?)null);
+	}
+
+	// The list gate.cs read is empty when the file was missing at that moment, so GitHub's own list counts too.
+	[Fact]
+	public async Task GateJobAsync_JobsMayAddFilesAndAFileOnlyGitHubsRecordOwns_StillFailsNamingIt()
+	{
+		// Arrange
+		Gate sut = await GateAddingWithOwnedAsync("{ \"owned\": [null, \"\", \"factory/engine/\"] }\n");
+		await MarkedJobAsync();
+		Diff("M\0factory/engine/run.cs\0M\0global.json\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEquivalentTo([NotNamed("factory/engine/run.cs")]);
+		(await ListInGateJsonAsync("addedFiles")).Should().Equal("global.json");
 	}
 
 	// The move to Spec records whether the issue's author can write, so only the latest one says so. A listed file it
@@ -8959,25 +9095,109 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => CommandOf(args) == "push"), Arg.Any<CancellationToken>());
 	}
 
+	// What git mktree names a tree that holds only an empty README.md.
+	private const string TreeWithNoOwnedFiles = "f93e3a1a1525fb5b91020da86e44810c87a2d7bc";
+	private const string OwnedRecord = "{\n\t\"owned\": [\"factory/bin/\"]\n}\n";
+
+	private string? _mainsTree;
+
+	private string MainCheckoutsOwned => Path.Combine(_root.Path, "factory", "workshop.json");
+
+	private Task WriteOwnedAsync(string content)
+	{
+		return File.WriteAllTextAsync(MainCheckoutsOwned, content, TestContext.Current.CancellationToken);
+	}
+
+	// GitHub's answer for main, with this id for its tree.
+	private void MainsTreeIs(string? tree)
+	{
+		_mainsTree = tree;
+		_origin.Answer = Outcome<OriginMain>.Ok(_origin.Answer.Value! with { Tree = tree });
+	}
+
+	// GateAdding in a main checkout that is a real repository, with this factory/workshop.json, or none, in it and in
+	// the tree GitHub's main names.
+	private async Task<Gate> GateAddingWithOwnedAsync(string? record)
+	{
+		Gate sut = GateAdding();
+		ProcessCommandRunner real = new("git");
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args => args.Contains("ls-tree")),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(call => real.RunAsync(
+				call.Arg<IReadOnlyList<string>>(), call.Arg<IReadOnlyDictionary<string, string>>(),
+				call.Arg<CancellationToken>()));
+		await MainCheckoutsGitAsync("init", "--quiet");
+		await MainCheckoutsGitAsync("add", "factory/config.json");
+		if (record is not null)
+		{
+			await WriteOwnedAsync(record);
+			await MainCheckoutsGitAsync("add", "factory/workshop.json");
+		}
+
+		MainsTreeIs(await MainCheckoutsGitAsync("write-tree"));
+		return sut;
+	}
+
+	// Puts the bytes of a tree with no factory folder, and so no factory/workshop.json, where git keeps the tree with
+	// this id, as a sandboxed command could.
+	private async Task PlantTreeAsync(string id)
+	{
+		string readme = Path.Combine(_root.Path, "README.md");
+		await File.WriteAllTextAsync(readme, string.Empty, TestContext.Current.CancellationToken);
+		await MainCheckoutsGitAsync("read-tree", "--empty");
+		await MainCheckoutsGitAsync("add", "README.md");
+		string planted = await MainCheckoutsGitAsync("write-tree");
+		planted.Should().Be(TreeWithNoOwnedFiles);
+		string objects = Path.Combine(_root.Path, ".git", "objects");
+		string place = Path.Combine(objects, id[..2], id[2..]);
+		File.Delete(place);
+		File.Copy(Path.Combine(objects, planted[..2], planted[2..]), place);
+		(await MainCheckoutsGitAsync("ls-tree", "--name-only", id)).Should().Be("README.md", "git doesn't check the id");
+	}
+
+	private async Task<string> MainCheckoutsGitAsync(params string[] args)
+	{
+		CommandResult result = await new ProcessCommandRunner("git").RunAsync(
+			["-C", _root.Path, .. args], TestContext.Current.CancellationToken);
+		result.ExitCode.Should().Be(0, result.Error);
+		return result.Output.Trim();
+	}
+
 	// A Gate that protects the agents' files too and is handed gate.jobsMayAddFiles, or no gate settings at all, in a
-	// main checkout whose config is GitHub's and says the same.
+	// main checkout whose config is GitHub's and says the same, beside a gate.issueMustName the Gate isn't handed.
+	// GitHub's main has no factory/workshop.json.
 	private Gate GateAdding(bool? mayAdd = true, bool? personReviews = false)
 	{
+		_mainsTree = TreeWithNoOwnedFiles;
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args[1] == _root.Path && args.Contains("ls-tree") && args[args.Count - 1] == TreeWithNoOwnedFiles),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(
+				0, "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\tREADME.md\0", string.Empty));
 		string config = ConfigAdding(mayAdd, personReviews);
 		MainCheckoutHas(config, onGitHub: config);
 		return new Gate(
-			_git, _branches, _checks, ["factory/**", "global.json", ".github/**", "**/.claude/**"], [], _folders,
-			new FixedTime(FixedTime.Noon), _origin, mayAdd is bool on ? new GateSettings { JobsMayAddFiles = on } : null,
-			ownedFiles: ["factory/bin/"], protectedPatch: _patch, scripts: _scripts, scratchFolder: _scratch.Path,
+			_git, _branches, _checks, ["factory/**", "global.json", ".github/**", "**/.claude/**", "personal/**"], [],
+			_folders, new FixedTime(FixedTime.Noon), _origin, mayAdd is bool on ? new GateSettings { JobsMayAddFiles = on } : null,
+			ownedFiles: ["factory/bin/", "factory/engine.json"], protectedPatch: _patch, scripts: _scripts,
+			scratchFolder: _scratch.Path,
 			branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
 			personReviewsProtected: personReviews ?? true);
 	}
 
-	// A whole config with these two settings, each left out when it's null.
+	// A whole config with these two settings, each left out when it's null, and with the gate section the paths it keeps
+	// back.
 	private static string ConfigAdding(bool? mayAdd, bool? personReviews)
 	{
 		const string saysFalse = "\"personReviewsProtected\": false,";
-		string gate = mayAdd is bool on ? $"\"gate\": {{ \"jobsMayAddFiles\": {(on ? "true" : "false")} }}," : string.Empty;
+		const string keptBack = "\"issueMustName\": [\".github/hooks/**\", \"personal/settings.json\"]";
+		string gate = mayAdd is bool on
+			? $"\"gate\": {{ {keptBack}, \"jobsMayAddFiles\": {(on ? "true" : "false")} }},"
+			: string.Empty;
 		string review = personReviews is bool reviews
 			? $"\"personReviewsProtected\": {(reviews ? "true" : "false")},"
 			: string.Empty;

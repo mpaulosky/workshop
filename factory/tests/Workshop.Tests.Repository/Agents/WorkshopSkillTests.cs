@@ -11571,8 +11571,15 @@ public sealed class WorkshopSkillTests
 		+ "protected files it may add.")]
 	[InlineData(
 		"3. `FAIL`:", "4. `PASS` then `PUSHED`:",
-		"Where `gate.jobsMayAddFiles` is `true`, `Gate.ProtectedPath` names only a safety file the issue doesn't name, a "
-		+ "file the Workshop owns, or a file of a job whose author's write access wasn't recorded.")]
+		"Where `gate.jobsMayAddFiles` is `true`, `Gate.ProtectedPath` names only a file that still needs the issue to name "
+		+ "it (`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json` and the "
+		+ "paths `gate.issueMustName` lists), a file the Workshop owns, a file of a job whose author's write access wasn't "
+		+ "recorded, or any the issue doesn't name while the main checkout's `factory/config.json` or "
+		+ "`factory/workshop.json` isn't the one GitHub's `main` holds.")]
+	[InlineData(
+		"5. `PASS` then `HELD`:", "6. Otherwise, and never after `Gate.JobMoved`",
+		"the branch changed the protected files intake's `protectedFiles` names or, where `gate.jobsMayAddFiles` is `true`, "
+		+ "ones the issue doesn't name (`gate.json`'s `protectedChanged` lists both), and nothing was pushed")]
 	public void Body_StepsWhereJobsMayAddFiles_SayWhatTheSettingChanges(string start, string end, string sentence)
 	{
 		// Arrange

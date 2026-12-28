@@ -779,6 +779,49 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value.Should().BeNull();
 	}
 
+	// A repository can only add to the paths an issue must name: the Claude Code settings and hooks, and the record of
+	// the files the Workshop owns, are kept back whatever it lists.
+	[Theory]
+	[InlineData(null, "")]
+	[InlineData("{}", "")]
+	[InlineData("{ \"issueMustName\": [] }", "")]
+	[InlineData("{ \"issueMustName\": [\"deploy/**\", \"me.json\"] }", ",deploy/**,me.json")]
+	public void Load_IssueMustNameSetOrLeftOut_AddsItToThePathsAlwaysKeptBack(string? gate, string added)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(added);
+		string path = Write(gate is null ? ValidJson : WithGate(gate));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		string.Join(',', outcome.Value!.GateRules.OnlyByIssue).Should().Be(
+			".claude/settings.json,.claude/settings.local.json,.claude/hooks/**,factory/workshop.json" + added);
+	}
+
+	[Theory]
+	[InlineData("\"deploy/**\"")]
+	[InlineData("true")]
+	[InlineData("[1]")]
+	[InlineData("[null]")]
+	[InlineData("[\"\"]")]
+	[InlineData("[\"deploy/**\", \" \"]")]
+	public void Load_IssueMustNameNotAListOfGlobs_FailsNamingIt(string setting)
+	{
+		// Arrange
+		string path = Write(WithGate($"{{ \"issueMustName\": {setting} }}"));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain("issueMustName");
+		outcome.Value.Should().BeNull();
+	}
+
 	private static string WithGate(string gate)
 	{
 		return ValidJson.Replace("\"browser\":", $"\"gate\": {gate},\n\t\"browser\":", StringComparison.Ordinal);

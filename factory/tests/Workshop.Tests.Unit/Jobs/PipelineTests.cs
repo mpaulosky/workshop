@@ -3597,6 +3597,41 @@ public sealed class PipelineTests : IDisposable
 		await _issues.Received(1).ReadAuthorAsync(42, Arg.Any<CancellationToken>());
 	}
 
+	// No later move asks GitHub again, so the person hears now that a failed call left the job unmarked. An author who
+	// can't write is no failure, and a move that isn't saved leaves nothing to warn of.
+	[Theory]
+	[InlineData(null, false,
+		"Job 42 is at Spec, but its author's write access couldn't be read, so this job can add no protected file: "
+		+ "GitHub.Failed: gh: Bad credentials (HTTP 401)")]
+	[InlineData("read", false, null)]
+	[InlineData("write", false, null)]
+	[InlineData(null, true, null)]
+	public async Task MoveAsync_ToSpecWhereJobsMayAddFilesAndTheAuthorCantBeRead_WarnsOfIt(
+		string? permission, bool stopped, string? warning)
+	{
+		// Arrange
+		AtIntake("""{ "kind": "change" }""");
+		Author(AnswerOf(permission));
+		Pipeline sut = Adding();
+		if (stopped)
+		{
+			_issues.ReadAuthorAsync(42, Arg.Any<CancellationToken>()).Returns(_ =>
+			{
+				Job now = _jobs.For(42).ReadJob().Value!;
+				_jobs.For(42).WriteJob(now.Stop(FixedTime.Noon, "hold on").Value!);
+				return AnswerOf(permission);
+			});
+		}
+
+		// Act
+		Outcome<Job> moved = await sut.MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be(stopped ? "Job.Stopped" : null);
+		sut.CommentWarning.Should().Be(warning);
+	}
+
 	[Theory]
 	[InlineData("read", "Job.UntrustedAuthor")]
 	[InlineData("none", "Job.UntrustedAuthor")]
