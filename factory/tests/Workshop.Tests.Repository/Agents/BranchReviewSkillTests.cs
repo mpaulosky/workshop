@@ -667,7 +667,7 @@ public sealed class BranchReviewSkillTests
 					"git --no-pager -C \"$at\" rev-parse --absolute-git-dir 2> /dev/null) == \"$at/.git\" ]]; } \\",
 					"git --no-pager -C \"$place\" config --name-only --get-regexp '^(filter|hook|merge)\\.' "
 						+ "|| [[ $? -eq 1 ]] \\",
-					"git --no-pager -C \"${places[0]}\" config --show-scope -z --get-regexp \\",
+					"git --no-pager -C \"${places[0]}\" config --show-scope -z --get-regexp \"$kinds\" \\",
 					"git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;",
 					"git --no-pager --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file \"\"",
 					"git --no-pager -C \"${places[0]}\" pull \"${options[@]}\" -- \"$own/git\" refs/heads/main",
@@ -2269,9 +2269,10 @@ public sealed class BranchReviewSkillTests
 			git config --file "$inc" filter.x.smudge "$program"
 			case $ROW in
 				*if-filter) git config 'includeIf.gitdir:**/worktrees/**.path' "$inc" ;;
+				# The event is one of the git that writes the new worktree's files, which reads that worktree's config.
 				if-hook) git config --file "$inc" --unset filter.x.smudge
 					git config --file "$inc" hook.planted.command "$program hook"
-					git config --file "$inc" hook.planted.event post-checkout
+					git config --file "$inc" hook.planted.event post-index-change
 					git config 'includeIf.gitdir:**/worktrees/**.path' "$inc" ;;
 				if-onbranch) git config includeIf.onbranch:never.path "$inc" ;;
 				if-upper) printf '[INCLUDEIF "gitdir:/nowhere/"]\n\tPATH = %s\n' "$inc" >> .git/config ;;
