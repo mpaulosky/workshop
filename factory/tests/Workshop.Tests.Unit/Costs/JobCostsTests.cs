@@ -672,6 +672,11 @@ public sealed class JobCostsTests : IAsyncDisposable
 			string target = Path.Combine(_root.Path, "elsewhere", "transcripts", "agent-a1.jsonl");
 			File.Delete(target);
 			await PipeAsync(target);
+			// Where the link would lead if its ".." climbed from the path's text.
+			string misread = Path.Combine(_projects.Path, "session-1", "transcripts");
+			Directory.CreateDirectory(misread);
+			await File.WriteAllTextAsync(
+				Path.Combine(misread, "agent-a1.jsonl"), s_fourDollars, TestContext.Current.CancellationToken);
 		}
 		else
 		{
