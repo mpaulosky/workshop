@@ -8729,14 +8729,24 @@ public sealed class GateTests : IDisposable
 		(await ListInGateJsonAsync("protectedChanged")).Should().BeEmpty();
 	}
 
-	// The author's write access alone lets a job add nothing: the repository has to say so.
+	// The author's write access alone lets a job add nothing: the repository has to say so. The settings handed to the
+	// Gate have to say it too, though the main checkout's config is GitHub's and says true.
 	[Theory]
-	[InlineData(false)]
-	[InlineData(null)]
-	public async Task GateJobAsync_JobsMayAddFilesOffOrLeftOut_FailsAnUnnamedProtectedFileAsBefore(bool? mayAdd)
+	[InlineData(false, false)]
+	[InlineData(null, false)]
+	[InlineData(false, true)]
+	[InlineData(null, true)]
+	public async Task GateJobAsync_JobsMayAddFilesOffOrLeftOut_FailsAnUnnamedProtectedFileAsBefore(
+		bool? mayAdd, bool configsSayTrue)
 	{
 		// Arrange
 		Gate sut = GateAdding(mayAdd);
+		if (configsSayTrue)
+		{
+			string config = ConfigAdding(true, false);
+			MainCheckoutHas(config, onGitHub: config);
+		}
+
 		await MarkedJobAsync();
 		Diff("M\0.github/workflows/ci.yml\0M\0src/UI/Program.cs\0");
 
