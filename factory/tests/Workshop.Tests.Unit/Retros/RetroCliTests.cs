@@ -555,6 +555,60 @@ public sealed class RetroCliTests : IDisposable
 		CountsByFile().Should().Equal(counts);
 	}
 
+	// The names hold spaces, so a listed name can stand whole inside a longer one.
+	[Theory]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "docs/my notes.md: x",
+		"- docs/my notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "my notes.md: x",
+		"- docs/my notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "my notes.md or my notes.md",
+		"- docs/my notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "my notes.md and notes.md",
+		"- docs/my notes.md: 1 (#1)", "- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "notes.md and my notes.md",
+		"- docs/my notes.md: 1 (#1)", "- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "xmy notes.md",
+		"- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "My notes.md",
+		"- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/notes.md", "docs/notes.md copy" }, "notes.md copy: x",
+		"- docs/notes.md copy: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/notes.md", "docs/notes.md copy" }, "notes.md copyx",
+		"- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/notes.md", "docs/my notes.md old" }, "my notes.md old",
+		"- docs/my notes.md old: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md old" }, "my notes.md old",
+		"- docs/my notes.md: 1 (#1)", "- docs/notes.md old: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/notes.md", "my docs/notes.md" }, "my docs/notes.md: x",
+		"- my docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "a/my notes.md", "b/my notes.md", "docs/notes.md" }, "my notes.md: x")]
+	public async Task RunAsync_FollowUpNamingAFileInsideALongerName_CountsOnlyTheLongerOne(
+		string[] files, string followUp, params string[] counts)
+	{
+		// Arrange
+		Tracked(files);
+		ApprovedJob(1, followUp);
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		CountsByFile().Should().Equal(counts);
+	}
+
 	// Each approval is its decision and the file its follow-up names, or text that isn't JSON, or null for none.
 	[Theory]
 	[InlineData(null, "approve src/Alpha.cs", "- src/Alpha.cs: 1 (#1)")]
