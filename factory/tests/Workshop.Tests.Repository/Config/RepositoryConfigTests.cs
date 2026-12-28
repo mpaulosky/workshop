@@ -191,8 +191,9 @@ public sealed class RepositoryConfigTests
 			+ "and in `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, "
 			+ "`factory/workshop.json` and the paths `gate.issueMustName` lists still need the issue to name them, and a "
 			+ "file the Workshop owns is always refused. The Gate compares every changed path with both in any letter case, "
-			+ "also one no protected path matches. The issue's author needs write access, which the move to Spec records as `JobEvent.AuthorCanWrite`. The setting counts "
-			+ "only when the main checkout's `factory/config.json` is the file GitHub's `main` holds, and its "
+			+ "also one no protected path matches. The issue's author needs write access, which the move to Spec "
+			+ "records as `JobEvent.AuthorCanWrite`. The setting counts only when the main checkout's `factory/config.json` "
+			+ "is the file GitHub's `main` holds, and its "
 			+ "`factory/workshop.json` is too, or GitHub's `main` has none: while that `factory/workshop.json` isn't, a "
 			+ "protected file the issue names is refused too.");
 	}

@@ -934,9 +934,15 @@ public sealed partial class Gate(
 	}
 
 	// The protected paths among the changed ones, the ones of them the job may add, and every one it may change.
-	private async Task<(IReadOnlyList<string> Touched, string[] Added, IReadOnlyList<string> Allowed)> JudgeProtectedAsync(
-		GateJob job, string[] changed, IReadOnlyList<string> patterns, GateSettings rulesOnGitHub, string? configOnGitHub,
-		string? tree, CancellationToken cancellationToken)
+	private async Task<(IReadOnlyList<string> Touched, string[] Added, IReadOnlyList<string> Allowed)>
+		JudgeProtectedAsync(
+			GateJob job,
+			string[] changed,
+			IReadOnlyList<string> patterns,
+			GateSettings rulesOnGitHub,
+			string? configOnGitHub,
+			string? tree,
+			CancellationToken cancellationToken)
 	{
 		IReadOnlyList<string> touched = ProtectedPaths.Touched(patterns, changed);
 		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead.

@@ -8854,8 +8854,9 @@ public sealed class GateTests : IDisposable
 
 	// Sandboxed commands can write the factory/workshop.json gate.cs read the owned files from too, and a missing one
 	// reads as nothing owned, so a job adds files, and changes the ones its issue names, only while it's the one GitHub's
-	// main holds and says what is owned, or GitHub's main has none. A real git lists the main checkout's trees, but in the last two rows, where it answers as
-	// a git would that didn't look whether an object those commands wrote is the one its id names.
+	// main holds and says what is owned, or GitHub's main has none. A real git lists the main checkout's trees, but in
+	// the last two rows, where it answers as a git would that didn't look whether an object those commands wrote is the
+	// one its id names.
 	[Theory]
 	[InlineData("GitHub's", true)]
 	[InlineData("CRLF of GitHub's LF", true)]
