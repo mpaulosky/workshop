@@ -1715,10 +1715,7 @@ for row in "--docs" "no .slnx"; do
 done
 
 # Whatever a test run can leave, in the results folder itself and in a folder there.
-name="brings over whatever a test run leaves"
-new_row
-touch "$work/tests-pass"
-cat >"$work/leave" <<'FAKE'
+cat >"$work/leave-all" <<'FAKE'
 #!/usr/bin/env bash
 set -e
 mkdir -p "$1/in here"
@@ -1738,8 +1735,7 @@ for into in "$1" "$1/in here"; do
 	mkfifo pipe
 done
 FAKE
-chmod +x "$work/leave"
-mkdir "$work/odd" && "$work/leave" "$work/odd"
+chmod +x "$work/leave-all"
 # Each entry a test run left, with its kind, where it leads and its checksum, and not the ones every run writes.
 left_state() {
 	local others=(-path ./.started -o -path './checks-*' -o -path './Fx.Tests.*' -o -path ./steps.tsv
@@ -1750,14 +1746,27 @@ left_state() {
 		find . -mindepth 1 \( "${others[@]}" \) -prune -o -type f -exec sha256sum -z -- {} +
 	) | LC_ALL=C sort -z | tr '\0\n' '\n\001'
 }
-# A copy that opens the pipe would wait again as the run exits, which only KILL ends.
-row_env+=(timeout -k 10 90)
-row_checks
-equals "$name (the exit code)" 0 "$code"
-equals "$name (it was left)" 5242887 "$(stat -c %s "$work/odd/in here/large.txt")"
-equals "$name" "$(left_state "$work/odd")" "$(left_state "$own")"
-check "$name (the large file)" cmp "$work/odd/large.txt" "$own/large.txt"
-nothing_left
+for row in "the caller's environment as it is" "BASHOPTS=failglob in the caller's environment"; do
+	name="brings over whatever a test run leaves: $row"
+	new_row
+	touch "$work/tests-pass"
+	cp "$work/leave-all" "$work/leave"
+	mkdir "$work/odd" && "$work/leave" "$work/odd"
+	if [[ "$row" == BASHOPTS* ]]; then
+		row_env+=(BASHOPTS=failglob)
+		# The script's other patterns each need a match, or failglob ends the run before the copy.
+		mkdir -p "$rerun_dir/factory/bin" && echo "return;" >"$rerun_dir/factory/bin/matched.cs"
+	fi
+	# A copy that opens the pipe would wait again as the run exits, which only KILL ends.
+	row_env+=(timeout -k 10 90)
+	row_checks
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (it was left)" 5242887 "$(stat -c %s "$work/odd/in here/large.txt")"
+	equals "$name" "$(left_state "$work/odd")" "$(left_state "$own")"
+	check "$name (the large file)" cmp "$work/odd/large.txt" "$own/large.txt"
+	nothing_left
+	[[ "$row" != BASHOPTS* ]] || rm -r "$rerun_dir/factory"
+done
 
 # Where a run writes its results until it brings them over. Each run has a flaky test, so all four programs write.
 cache_target="$work/cache-target"
@@ -3431,10 +3440,13 @@ check "$name" grep -qF -- "its TestResults replace the worktree's, copied but fo
  checks-files, with the coverage report's file names changed to the worktree's" <<<"$text"
 check "$name (and no longer the old sentence)" lacks "copied but for checks-passed and checks-ignored"
 name="factory/CLAUDE.md says how the Gate brings the results over"
-check "$name" grep -qF -- "The report's names are changed before the copy starts. The copy goes into a new folder under a\
- name no one can guess, where each folder is checked not to be a link and each file is made only where nothing stands at\
- its name, and the finished folder is then moved into place as TestResults, so nothing planted in the worktree is opened\
- or entered." <<<"$text"
+check "$name" grep -qF -- "The report's names are changed before the copy starts. The copy goes into a new folder in the\
+ person's cache folder, where sandboxed commands can't write, under a name no one can guess (workshop-results-<id>). Each\
+ folder of it is checked not to be a link and each file is made only where nothing stands at its name. The finished\
+ folder is then moved into place as TestResults in one step, so nothing is made in or beside the worktree before that and\
+ nothing planted there is opened or entered. When that folder can't be made, or the copy or the move fails, as a move\
+ between two file systems does, the copy is removed and the fresh run can't stand in." <<<"$text"
+check "$name (and no longer beside the worktree)" lacks "is made beside the worktree, in .worktrees/"
 name="factory/checks.sh no longer says noclobber follows no link"
 text="$(evened <"$source_dir/factory/checks.sh")"
 check "$name" lacks "With noclobber the shell makes the file itself or fails, so it follows no link."

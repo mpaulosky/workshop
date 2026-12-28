@@ -6926,7 +6926,6 @@ public sealed class GateTests : IDisposable
 	[InlineData("over a link")]
 	[InlineData("no report, and no code changed")]
 	[InlineData("no report, and code changed")]
-	[InlineData("from another filesystem")]
 	[InlineData("from a scratch folder behind a link")]
 	public async Task GateJobAsync_FreshRunStandsIn_PutsItsResultsInTheJobsWorktree(string how)
 	{
@@ -6937,7 +6936,6 @@ public sealed class GateTests : IDisposable
 		EarlierResults(results, reports ? 0 : 1);
 		using TempDirectory outside = new();
 		string linked = Path.Combine(outside.Path, "linked");
-		string? shared = null;
 		switch (how)
 		{
 			case "over a link":
@@ -6948,9 +6946,6 @@ public sealed class GateTests : IDisposable
 				break;
 			case "no report, and no code changed":
 				Diff("M\0docs/notes.md\0");
-				break;
-			case "from another filesystem":
-				_freshIn = shared = InSharedMemory();
 				break;
 			case "from a scratch folder behind a link":
 				// The checks run at the folder's physical path, so the report names that one.
@@ -6964,54 +6959,44 @@ public sealed class GateTests : IDisposable
 			? fresh.Replace(_freshIn!, _scratch.Path, StringComparison.Ordinal)
 			: fresh, reports);
 
-		try
+		// Act
+		Outcome<GateRun> first = await MergeGateAsync(_tested.Path, push: false);
+		int calls = _checkCalls.Count;
+		Outcome<GateRun> second = await MergeGateAsync(_tested.Path, push: false);
+
+		// Assert
+		bool passes = how != "no report, and code changed";
+		first.Value!.Failures.Select(failure => failure.Code)
+			.Should().Equal(passes ? Array.Empty<string>() : ["Gate.NoCoverage"]);
+		_checkCalls.Should().NotContain($"--merge --in {Worktree}");
+		(await ReadRecordAsync()).Should().Be(passes ? $"{Tree} 12\n" : EarlierRecord);
+		string[] files = reports
+			? [".started", "attachments/checks-files", "checks-files.txt", "coverage/Cobertura.xml", "flaky.tsv",
+				"summary.md"]
+			: [".started", "attachments/checks-files", "checks-files.txt", "flaky.tsv", "summary.md"];
+		FilesIn(results).Should().Equal(files);
+		new DirectoryInfo(results).LinkTarget.Should().BeNull();
+		Folder.ReadGate().Value!.FlakyTests.Should().Equal("UI.Tests.Unit: UI.Tests.Unit.PageTests.Loads");
+		(await File.ReadAllTextAsync(Folder.GateSummaryPath, TestContext.Current.CancellationToken))
+			.Should().Be("## The fresh run\n");
+		if (reports)
 		{
-			// Act
-			Outcome<GateRun> first = await MergeGateAsync(_tested.Path, push: false);
-			int calls = _checkCalls.Count;
-			Outcome<GateRun> second = await MergeGateAsync(_tested.Path, push: false);
-
-			// Assert
-			bool passes = how != "no report, and code changed";
-			first.Value!.Failures.Select(failure => failure.Code)
-				.Should().Equal(passes ? Array.Empty<string>() : ["Gate.NoCoverage"]);
-			_checkCalls.Should().NotContain($"--merge --in {Worktree}");
-			(await ReadRecordAsync()).Should().Be(passes ? $"{Tree} 12\n" : EarlierRecord);
-			string[] files = reports
-				? [".started", "attachments/checks-files", "checks-files.txt", "coverage/Cobertura.xml", "flaky.tsv",
-					"summary.md"]
-				: [".started", "attachments/checks-files", "checks-files.txt", "flaky.tsv", "summary.md"];
-			FilesIn(results).Should().Equal(files);
-			new DirectoryInfo(results).LinkTarget.Should().BeNull();
-			Folder.ReadGate().Value!.FlakyTests.Should().Equal("UI.Tests.Unit: UI.Tests.Unit.PageTests.Loads");
-			(await File.ReadAllTextAsync(Folder.GateSummaryPath, TestContext.Current.CancellationToken))
-				.Should().Be("## The fresh run\n");
-			if (reports)
-			{
-				XDocument.Load(CoveragePath).Descendants("class").Select(file => (string?)file.Attribute("filename"))
-					.Should().Equal([$"{Worktree}/src/UI/Program.cs"], "the fresh checkout its paths named is gone");
-			}
-
-			if (passes)
-			{
-				second.Value.Should().BeEquivalentTo(
-					new { Passed = true, Tests = 12, ReusedFrom = (DateTimeOffset?)FixedTime.Noon });
-				_checkCalls.Should().HaveCount(calls, "the second run reuses the first one's checks");
-			}
-
-			if (how == "over a link")
-			{
-				FilesIn(linked).Should().Equal("kept.txt");
-				(await File.ReadAllTextAsync(Path.Combine(linked, "kept.txt"), TestContext.Current.CancellationToken))
-					.Should().Be("kept");
-			}
+			XDocument.Load(CoveragePath).Descendants("class").Select(file => (string?)file.Attribute("filename"))
+				.Should().Equal([$"{Worktree}/src/UI/Program.cs"], "the fresh checkout its paths named is gone");
 		}
-		finally
+
+		if (passes)
 		{
-			if (shared is not null)
-			{
-				Directory.Delete(shared, recursive: true);
-			}
+			second.Value.Should().BeEquivalentTo(
+				new { Passed = true, Tests = 12, ReusedFrom = (DateTimeOffset?)FixedTime.Noon });
+			_checkCalls.Should().HaveCount(calls, "the second run reuses the first one's checks");
+		}
+
+		if (how == "over a link")
+		{
+			FilesIn(linked).Should().Equal("kept.txt");
+			(await File.ReadAllTextAsync(Path.Combine(linked, "kept.txt"), TestContext.Current.CancellationToken))
+				.Should().Be("kept");
 		}
 	}
 
@@ -7099,8 +7084,8 @@ public sealed class GateTests : IDisposable
 		}
 	}
 
-	// A process a job left running can plant a name where the Gate's copy goes, which is outside the sandbox: the copy
-	// ends there, whatever stands at the name, and the job's worktree is judged by a run of its own.
+	// A job's commands can't write the scratch folder the Gate's copy is made in. Should a name stand there all the same,
+	// the copy ends at it, whatever it is, and the job's worktree is judged by a run of its own.
 	[Theory]
 	[InlineData("a link to a file", "flaky.tsv")]
 	[InlineData("a link to a name that isn't there", "flaky.tsv")]
@@ -7247,7 +7232,7 @@ public sealed class GateTests : IDisposable
 					break;
 			}
 
-			before = [.. Everything(outside.Path), .. EntriesByTheWorktree()];
+			before = [.. Everything(outside.Path), .. EntriesByTheWorktree(), .. EntriesInTheScratchFolder()];
 			return run;
 		};
 		List<string> made = [];
@@ -7255,7 +7240,7 @@ public sealed class GateTests : IDisposable
 		string[]? atTheRun = null;
 		_worktreeRun = () =>
 		{
-			atTheRun = [.. Everything(outside.Path), .. EntriesByTheWorktree()];
+			atTheRun = [.. Everything(outside.Path), .. EntriesByTheWorktree(), .. EntriesInTheScratchFolder()];
 			return WorktreeResults();
 		};
 
@@ -7273,21 +7258,44 @@ public sealed class GateTests : IDisposable
 	[InlineData("a copy that failed at a planted file", 13)]
 	[InlineData("a new folder swapped for a link", 13)]
 	[InlineData("a move that failed", 13)]
+	[InlineData("earlier results that can't be removed", 13)]
+	[UnsupportedOSPlatform("windows")]
 	public async Task GateJobAsync_ResultsCopied_LeavesNoNewFolderAndNeverReusesItsName(string how, int tests)
 	{
 		// Arrange
 		using TempDirectory outside = await RunInBothPlacesAsync();
+		bool locks = how == "earlier results that can't be removed";
+		Assert.SkipWhen(
+			locks && Environment.IsPrivilegedProcess, "Root changes a folder without write permission too.");
+		string locked = Path.Combine(Worktree, "TestResults", "locked");
+		if (locks)
+		{
+			LockWhileTheResultsAreBrought(locked);
+		}
+
 		string[] before = Everything(outside.Path);
 		using TempDirectory aside = new();
 		string[] beside = EntriesByTheWorktree();
 		beside.Should().Contain(Path.Combine(Worktree, "TestResults"));
+		string[] scratch = EntriesInTheScratchFolder();
 		List<string> copies = [];
+		List<string> files = [];
+		int moves = 0;
 		bool made = false;
 		_atResultsStep = (step, path) =>
 		{
-			if (step == Gate.ResultsStep.BeforeMove && how == "a move that failed")
+			if (step == Gate.ResultsStep.FileWritten)
 			{
-				Plant("a real folder", path, outside.Path);
+				files.Add(Path.GetRelativePath(copies[^1], path));
+			}
+
+			if (step == Gate.ResultsStep.BeforeMove)
+			{
+				moves++;
+				if (how == "a move that failed")
+				{
+					Plant("a real folder", path, outside.Path);
+				}
 			}
 
 			if (step != Gate.ResultsStep.FolderMade || made)
@@ -7309,26 +7317,45 @@ public sealed class GateTests : IDisposable
 			}
 		};
 
-		// Act
-		Outcome<GateRun> first = await MergeGateAsync(_tested.Path, push: true);
-		string[] afterFirst = EntriesByTheWorktree();
-		File.Delete(Path.Combine(Folder.Path, "gate.json"));
-		made = false;
-		Outcome<GateRun> second = await MergeGateAsync(_tested.Path, push: true);
-
-		// Assert
-		foreach (Outcome<GateRun> outcome in new[] { first, second })
+		try
 		{
-			outcome.Value.Should().BeEquivalentTo(
-				new { Passed = true, Pushed = true, ErrorCode = (string?)null, Tests = tests }, outcome.Message);
-		}
+			// Act
+			Outcome<GateRun> first = await MergeGateAsync(_tested.Path, push: true);
+			string[] afterFirst = EntriesByTheWorktree();
+			string[] scratchAfterFirst = EntriesInTheScratchFolder();
+			File.Delete(Path.Combine(Folder.Path, "gate.json"));
+			made = false;
+			Outcome<GateRun> second = await MergeGateAsync(_tested.Path, push: true);
 
-		copies.Should().HaveCount(2).And.OnlyHaveUniqueItems().And.AllSatisfy(
-			copy => copy.Should().MatchRegex("[^0-9a-f][0-9a-f]{32}$"));
-		copies[0][^32..].Should().NotBe(copies[1][^32..]);
-		afterFirst.Should().Equal(beside);
-		EntriesByTheWorktree().Should().Equal(beside);
-		Everything(outside.Path).Should().Equal(before);
+			// Assert
+			foreach (Outcome<GateRun> outcome in new[] { first, second })
+			{
+				outcome.Value.Should().BeEquivalentTo(
+					new { Passed = true, Pushed = true, ErrorCode = (string?)null, Tests = tests }, outcome.Message);
+			}
+
+			copies.Should().HaveCount(2).And.OnlyHaveUniqueItems().And.AllSatisfy(
+				copy => copy.Should().MatchRegex("[^0-9a-f][0-9a-f]{32}$"));
+			copies[0][^32..].Should().NotBe(copies[1][^32..]);
+			afterFirst.Should().Equal(beside);
+			EntriesByTheWorktree().Should().Equal(beside);
+			scratchAfterFirst.Should().Equal(scratch);
+			EntriesInTheScratchFolder().Should().Equal(scratch);
+			Everything(outside.Path).Should().Equal(before);
+			if (locks)
+			{
+				files.Order(StringComparer.Ordinal).Should().Equal(
+					s_copiedFiles.Concat(s_copiedFiles).Order(StringComparer.Ordinal), "each run's copy was whole");
+				moves.Should().Be(0, "the earlier results still stand where it would go");
+			}
+		}
+		finally
+		{
+			if (Directory.Exists(locked))
+			{
+				Writable(locked, true);
+			}
+		}
 	}
 
 	[Fact]
@@ -7359,6 +7386,152 @@ public sealed class GateTests : IDisposable
 		report.Should().NotContain(AddedWorktrees().Should().ContainSingle().Subject);
 		Everything(outside.Path).Should().Equal(before);
 	}
+
+	// The copy is made where a job's commands can't write, so there's no folder of it they could swap for a link: until
+	// the one move, the worktree and the folder it's in stay as the fresh run left them.
+	[Fact]
+	[UnsupportedOSPlatform("windows")]
+	public async Task GateJobAsync_ResultsCopied_MakesTheWholeCopyInTheScratchFolder()
+	{
+		// Arrange
+		using TempDirectory outside = await RunInBothPlacesAsync();
+		string results = Path.Combine(Worktree, "TestResults");
+		string beside = Path.GetDirectoryName(Worktree)!;
+		string[] scratch = EntriesInTheScratchFolder();
+		string[] before = [];
+		AfterTheFreshRun(() => before = StateByTheWorktree());
+		List<(Gate.ResultsStep Step, string Path, bool Stands)> steps = [];
+		List<string[]> states = [];
+		FileStream? held = null;
+		_atResultsStep = (step, path) =>
+		{
+			steps.Add((step, path, step == Gate.ResultsStep.FolderMade ? Directory.Exists(path) : File.Exists(path)));
+			states.Add(StateByTheWorktree());
+			if (step == Gate.ResultsStep.BeforeMove)
+			{
+				// Only a move brings over this very file, and none can stop beside the worktree on its way.
+				held = new FileStream(
+					Path.Combine(steps[0].Path, "checks-files.txt"), FileMode.Append, FileAccess.Write,
+					FileShare.ReadWrite | FileShare.Delete);
+				Writable(beside, false);
+			}
+		};
+
+		try
+		{
+			// Act
+			Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: true);
+
+			// Assert
+			string copy = steps[0].Path;
+			Path.GetDirectoryName(copy).Should().Be(_scratch.Path);
+			Path.GetFileName(copy).Should().MatchRegex("^workshop-results-[0-9a-f]{32}$");
+			Made(Gate.ResultsStep.FolderMade).Should().Equal(".", "attachments", "attachments/deep", "coverage");
+			Made(Gate.ResultsStep.FileWritten).Should().Equal(s_copiedFiles);
+			steps.SkipLast(1).Should().OnlyContain(step => step.Stands);
+			steps[^1].Should().Be((Gate.ResultsStep.BeforeMove, results, false));
+			states.SkipLast(1).Should().AllSatisfy(state => state.Should().Equal(before));
+			states[^1].Should().Equal(WithoutResults(before));
+			outcome.Value.Should().BeEquivalentTo(
+				new { Passed = true, Pushed = true, ErrorCode = (string?)null, Tests = 12 }, outcome.Message);
+			_checkCalls.Should().NotContain($"--merge --in {Worktree}");
+			FilesIn(results).Should().Equal(s_copiedFiles);
+			EntriesInTheScratchFolder().Should().Equal(scratch);
+			await held!.WriteAsync(", moved"u8.ToArray(), TestContext.Current.CancellationToken);
+			await held.FlushAsync(TestContext.Current.CancellationToken);
+			(await File.ReadAllTextAsync(
+				Path.Combine(results, "checks-files.txt"), TestContext.Current.CancellationToken))
+				.Should().Be("the tests' own, moved");
+
+			string[] Made(Gate.ResultsStep made)
+			{
+				return [.. steps.Where(step => step.Step == made).Select(step => Path.GetRelativePath(copy, step.Path))
+					.Order(StringComparer.Ordinal)];
+			}
+		}
+		finally
+		{
+			Writable(beside, true);
+			if (held is not null)
+			{
+				await held.DisposeAsync();
+			}
+		}
+	}
+
+	[Theory]
+	[InlineData("a scratch folder its user may no longer write")]
+	[InlineData("a scratch folder on another file system")]
+	[UnsupportedOSPlatform("windows")]
+	public async Task GateJobAsync_ResultsCopyCantBeMadeOrMoved_JudgesTheJobsWorktreeAndLeavesNoCopy(string why)
+	{
+		// Arrange
+		using TempDirectory outside = await RunInBothPlacesAsync();
+		bool moves = why == "a scratch folder on another file system";
+		Assert.SkipWhen(
+			!moves && Environment.IsPrivilegedProcess, "Root changes a folder without write permission too.");
+		string? shared = moves ? InSharedMemory() : null;
+		_freshIn = shared;
+		string[] scratch = EntriesInTheScratchFolder();
+		string[] before = [];
+		AfterTheFreshRun(() =>
+		{
+			before = StateByTheWorktree();
+			if (!moves)
+			{
+				Writable(_scratch.Path, false);
+			}
+		});
+		List<(Gate.ResultsStep Step, string Path)> steps = [];
+		_atResultsStep = (step, path) => steps.Add((step, path));
+		string[]? atTheRun = null;
+		string[]? scratchAtTheRun = null;
+		_worktreeRun = () =>
+		{
+			atTheRun = StateByTheWorktree();
+			scratchAtTheRun = EntriesInTheScratchFolder();
+			return WorktreeResults();
+		};
+
+		try
+		{
+			// Act
+			Outcome<GateRun> outcome = await MergeGateAsync(_tested.Path, push: true);
+
+			// Assert
+			if (moves)
+			{
+				Path.GetDirectoryName(steps[0].Path).Should().Be(shared);
+				steps.Where(step => step.Step == Gate.ResultsStep.FileWritten)
+					.Select(step => Path.GetRelativePath(steps[0].Path, step.Path)).Order(StringComparer.Ordinal)
+					.Should().Equal(s_copiedFiles);
+				steps[^1].Should().Be((Gate.ResultsStep.BeforeMove, Path.Combine(Worktree, "TestResults")));
+			}
+			else
+			{
+				steps.Should().BeEmpty("no folder is made anywhere else");
+			}
+
+			atTheRun.Should().Equal(moves ? WithoutResults(before) : before);
+			scratchAtTheRun.Should().Equal(scratch);
+			await JudgedInTheWorktreeAsync(outcome);
+		}
+		finally
+		{
+			Writable(_scratch.Path, true);
+			if (shared is not null)
+			{
+				Directory.Delete(shared, recursive: true);
+			}
+		}
+	}
+
+	// The files of a recording run's fresh results that are brought over, below the results' folder.
+	private static readonly string[] s_copiedFiles =
+	[
+		".started", "attachments/checks-files", "attachments/deep/file", "checks-files.txt", "coverage/Cobertura.xml",
+		"flaky.tsv", "summary.md",
+	];
 
 	// A recording run whose fresh results hold a folder two levels down too, with results of an earlier run in the
 	// worktree and a run there that writes its own. Outside them is a folder with a file, a folder and a named pipe.
@@ -7446,6 +7619,61 @@ public sealed class GateTests : IDisposable
 	{
 		return [.. new[] { Path.GetDirectoryName(Worktree)!, Worktree }
 			.SelectMany(Directory.EnumerateFileSystemEntries).Order(StringComparer.Ordinal)];
+	}
+
+	// The entries of the scratch folder but for the fresh checkout's own folder, which is there until its run was judged.
+	private string[] EntriesInTheScratchFolder()
+	{
+		return [.. Directory.EnumerateFileSystemEntries(_freshIn ?? _scratch.Path)
+			.Where(entry => !Path.GetFileName(entry).StartsWith("workshop-merge-tests-", StringComparison.Ordinal))
+			.Order(StringComparer.Ordinal)];
+	}
+
+	// The entries of the folder the job's worktree is in, and all the worktree holds.
+	private string[] StateByTheWorktree()
+	{
+		return [
+			.. Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(Worktree)!).Order(StringComparer.Ordinal),
+			.. Everything(Worktree)];
+	}
+
+	// The same without the worktree's results.
+	private string[] WithoutResults(string[] state)
+	{
+		string results = Path.Combine(Worktree, "TestResults");
+		return [.. state.Where(entry =>
+			entry != results && !entry.StartsWith(results + "/", StringComparison.Ordinal))];
+	}
+
+	// Does this once the fresh run has ended, before the Gate brings its results over.
+	private void AfterTheFreshRun(Action then)
+	{
+		Func<string, CommandResult> run = _freshRun;
+		_freshRun = fresh =>
+		{
+			CommandResult ended = run(fresh);
+			then();
+			return ended;
+		};
+	}
+
+	// Has a folder with a file in it, which its user may not write, stand among the earlier results from the end of the
+	// fresh run until the checks start in the job's worktree.
+	[UnsupportedOSPlatform("windows")]
+	private void LockWhileTheResultsAreBrought(string folder)
+	{
+		AfterTheFreshRun(() =>
+		{
+			Directory.CreateDirectory(folder);
+			File.WriteAllText(Path.Combine(folder, "kept.txt"), "kept");
+			Writable(folder, false);
+		});
+		Func<CommandResult> run = _worktreeRun;
+		_worktreeRun = () =>
+		{
+			Writable(folder, true);
+			return run();
+		};
 	}
 
 	// The fresh run gave nothing to judge: the job passes on the run in its worktree, and nothing is recorded.
