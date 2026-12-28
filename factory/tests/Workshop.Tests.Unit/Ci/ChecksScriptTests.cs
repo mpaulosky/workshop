@@ -1162,7 +1162,7 @@ public sealed class ChecksScriptTests : IDisposable
 		}
 	}
 
-	// Each name is a shell's printf format, with a lint problem in its file, and beside it stands a clean file at the path
+	// Each name is a shell's printf format, with a lint problem in its file, and beside it is a clean file at the path
 	// the linter reads in its place: one U+FFFD for each sequence that isn't UTF-8, whatever its length. A "|" stands
 	// between two names.
 	[Theory]
