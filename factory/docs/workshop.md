@@ -434,6 +434,8 @@ dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .
   yamllint, actionlint, zizmor, shellcheck and shfmt are installed on the machine; `checks.sh` stops with a clear
   message naming any that's missing.
 - The linters skip what doesn't exist yet: no workflows means no actionlint run.
+- A Markdown file whose path holds a line break fails the Markdown step, which names it with the line break escaped,
+  since markdownlint-cli2 passes over such a name without a word.
 - The line-width step leaves out the Workshop's own files, which `factory/workshop.json`'s `owned` lists: applying or
   updating the Workshop adds their lines, which the repository can't change. An update's PR carries its new list, and
   the Checks on that PR read it from the PR's own checkout. A job's Gate reads the main checkout's list, and a job

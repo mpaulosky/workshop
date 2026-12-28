@@ -1127,14 +1127,17 @@
   A folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
   the checks' result.
 - `checks.sh` reads the files it lints with `git ls-files -z` and hands each to its linter as `./<path>`, so a name that
-  starts with `-`, holds a space or a line break, or that git would quote arrives whole. actionlint alone gets `--` and
-  then the bare paths, since the settings by path in its own config don't match `./<path>`. Each kind's files are listed
-  right before its lint, and a `git ls-files` that fails fails the run there, with git's own error, a failed step
-  `Listing the <kind> files` and no later lint, whether or not the repository has that kind's linter. Every git command
-  it runs in the tree goes through `tree_git`, which turns off `core.fsmonitor` and, with `GIT_NO_LAZY_FETCH=1`, the
-  fetch of a missing object, so none runs a program the tree's git config names. For a promisor remote's program that
-  takes a git that knows `GIT_NO_LAZY_FETCH`: an older one ignores the variable. Both are set for that one command and
-  never exported. A caller's exported `noclobber` doesn't count (`set +o noclobber`), so each list replaces the last.
+  starts with `-`, holds a space or a line break, or that git would quote arrives whole. The one exception is a Markdown
+  file whose path holds a line break, which markdownlint-cli2 passes over without a word: the Markdown step fails before
+  the linter starts, naming each such file once with the line break escaped (bash's `printf '%q'`). actionlint alone
+  gets `--` and then the bare paths, since the settings by path in its own config don't match `./<path>`. Each kind's
+  files are listed right before its lint, and a `git ls-files` that fails fails the run there, with git's own error, a
+  failed step `Listing the <kind> files` and no later lint, whether or not the repository has that kind's linter. Every
+  git command it runs in the tree goes through `tree_git`, which turns off `core.fsmonitor` and, with
+  `GIT_NO_LAZY_FETCH=1`, the fetch of a missing object, so none runs a program the tree's git config names. For a
+  promisor remote's program that takes a git that knows `GIT_NO_LAZY_FETCH`: an older one ignores the variable. Both are
+  set for that one command and never exported. A caller's exported `noclobber` doesn't count (`set +o noclobber`), so
+  each list replaces the last.
 - `AwkwardFileNames` (`Workshop.Tests.Unit`) is the one list of file names a program can misread: an option, a pathspec,
   a pattern, a quoted name, one with a space at its start, one with a line break and one that isn't UTF-8. A test of new
   code that hands file names on takes its rows from it, so add a name there and not in one test. `TempDirectory`, which
