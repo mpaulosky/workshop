@@ -750,7 +750,7 @@ public static class Tightening
 			}
 		}
 
-		// A new agent's name, description and model change nothing.
+		// A new agent's name, description and model aren't judged.
 		string[] skipped = before is null ? [.. s_grantKeys, .. s_describingKeys] : s_grantKeys;
 		IEnumerable<string> keys = now.Map!.Concat(was.Map!).Select(entry => entry.Key).Distinct(StringComparer.Ordinal);
 		foreach (string key in keys.Where(key => !skipped.Contains(key, StringComparer.Ordinal)))

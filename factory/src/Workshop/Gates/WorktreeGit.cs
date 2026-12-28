@@ -1798,6 +1798,7 @@ internal static class WorktreeGit
 
 	/// <summary>
 	///   Decodes a path git put in quotes: C's escapes, and three octal digits for each byte of a character's UTF-8.
+	///   Any other backslash before a digit is dropped, and the digits stay as they are.
 	/// </summary>
 	/// <param name="quoted">The text from the path's opening quote on, which may go on after its closing one.</param>
 	/// <returns>The path it stands for, and where the text after its closing quote starts.</returns>
@@ -1819,7 +1820,8 @@ internal static class WorktreeGit
 			}
 
 			char escaped = quoted[place++];
-			if (escaped is >= '0' and <= '7' && place + 1 < quoted.Length)
+			if (place + 1 < quoted.Length
+				&& quoted.AsSpan(place - 1, 3) is [>= '0' and <= '3', >= '0' and <= '7', >= '0' and <= '7'])
 			{
 				bytes.Add(Convert.ToByte(quoted.Substring(place - 1, 3), 8));
 				place += 2;
