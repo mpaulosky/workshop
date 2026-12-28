@@ -1075,8 +1075,10 @@
   skipped. A named pipe, or a link to one, in a record's place is skipped and marked the same way, and never waited on.
   Unless another session's folder has a complete, readable copy of that agent's record, nothing says whose run it was,
   so every job priced from that projects folder gets `mayBeTooLow` in its `cost.json`, and `cost.cs <issue>` prints an
-  `INCOMPLETE` line before its `TOTAL` or `NONE`. Only a meta file, or a transcript of the priced job, that is a plain
-  file with content, or a link to one, and can't be opened still fails the cost.
+  `INCOMPLETE` line before its `TOTAL` or `NONE`. Any other meta file, or transcript of the priced job, that is there
+  but can't be opened still fails the cost, also when it's a link that can't be followed (a loop, or a target in a
+  folder that can't be searched). Two kinds of file can't be told from a pipe, so they are skipped and marked too: an
+  empty file its user may not write, and a file its user may not write behind a link whose target's name isn't UTF-8.
   `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
   of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
   `isSidechain`, so no agent run is counted twice.
