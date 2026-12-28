@@ -64,11 +64,12 @@ For the 32 open items that count, from 9 jobs:
 
 | Way | Estimate |
 | --- | --- |
-| Each of the 9 jobs takes one or two more Rounds | $14 to $90 |
+| Each of the 9 jobs returns to the spec once or twice | $24 to $112 |
 | Later, one job for each source job | $25 to $76 |
 | Later, one job for each item | $86 to $272 |
 
-- Rolling back costs about the same as batching later, and much less than one job per item.
+- Rolling back costs about the same as batching later at the low end, and up to half as much again at the high end.
+  It's cheaper than one job per item, though the two ranges overlap.
 - It isn't bounded by itself: a review can find something new each Round. Jobs of four or more Rounds cost $26 at the
   median, ten times a one-Round job. Keep a Round limit, and do the search in the Spec step first.
 - These figures are low. They leave out the lead session, and a team builder's session isn't counted (#631).
@@ -122,7 +123,7 @@ The whole `mustFix` list already reaches the builder, and #611 keeps it in a fil
 | Change | Why | Issue |
 | --- | --- | --- |
 | Send a leftover back to the spec, not to follow-ups ([rule](#the-rule-what-falls-out-goes-back-to-the-spec)) | Filed leftovers build the backlog | - |
-| Give each `follow-up` ruling its cause, from the table above | The causes had to be read by hand | - |
+| Until the rule lands, give each `follow-up` ruling its cause | The causes had to be read by hand | - |
 
 ### 7. Pull request and merge
 
@@ -194,7 +195,9 @@ about $0.50 to write into an agent's cache and $0.02 each turn, so about $1.50 f
 of $5.20. Loading them only in the Spec step would cost much less. Not expected to close the gap alone: it's mostly cases
 and places inside files the spec already names.
 
-**Monitor it.** At each release, count follow-ups by file. A file that shows up in 5 or more jobs gets added to the list.
+**Monitor it.** At each release, count by file the leftovers sent back to the spec and any follow-ups still filed. A
+file that shows up in 5 or more jobs gets added to the list. #634 settles that number, and whether it applies to the
+counts so far.
 
 The five above were picked from review findings. Counted by the follow-ups themselves (every item in #471, ticked or
 not), only two of them lead: `SKILL.md` (14 jobs) and `Gate.cs` (7). Also at 5 or more are `factory/CLAUDE.md` (8),
