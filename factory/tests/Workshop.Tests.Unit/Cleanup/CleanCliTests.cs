@@ -1938,8 +1938,8 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 			: [.. Enumerable.Repeat(
 				"error: could not lock config file .git/config: File exists\nwarning: update of config-file failed", 2)];
 		string output = _output.ToString().ReplaceLineEndings("\n");
-		output[output.IndexOf("DELETED local", StringComparison.Ordinal)..].Should().StartWith(
-			$"DELETED local {First} (was {firstTip})\nWARNING local {First}: {errors[0]}\n"
+		output.Should().Contain(
+			$"\nDELETED local {First} (was {firstTip})\nWARNING local {First}: {errors[0]}\n"
 			+ $"DELETED local {Second} (was {secondTip})\nWARNING local {Second}: {errors[1]}\n"
 			+ $"DELETED origin {First} (was {firstTip})\n");
 		Regex.Count(output, " local ").Should().Be(4, "each branch has its two lines and no other");
