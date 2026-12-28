@@ -3597,13 +3597,17 @@ public sealed class PipelineTests : IDisposable
 		await _issues.Received(1).ReadAuthorAsync(42, Arg.Any<CancellationToken>());
 	}
 
-	// The Gate asks again before the job adds a file, and the person hears now that GitHub couldn't be asked. An author
-	// who can't write is no failure, a move that isn't saved leaves nothing to warn of, and a cancel is no failed call:
-	// it's thrown on, and nothing moves.
+	// The Gate asks again before the job adds a file, and the person hears now that GitHub couldn't be asked. When the
+	// comment on the issue fails too, both lines stay. An author who can't write is no failure, a move that isn't saved
+	// leaves nothing to warn of, and a cancel is no failed call: it's thrown on, and nothing moves.
 	[Theory]
 	[InlineData(null, "answers",
 		"Job 42 is at Spec, but its author's write access couldn't be read, so the Gate has to ask again before this job "
 		+ "adds a protected file: GitHub.Failed: gh: Bad credentials (HTTP 401)")]
+	[InlineData(null, "answers, and the comment fails",
+		"Job 42 is at Spec, but its author's write access couldn't be read, so the Gate has to ask again before this job "
+		+ "adds a protected file: GitHub.Failed: gh: Bad credentials (HTTP 401)\n"
+		+ "Job 42 is at Spec, but its issue wasn't commented: GitHub.Failed: HTTP 502")]
 	[InlineData("read", "answers", null)]
 	[InlineData("write", "answers", null)]
 	[InlineData(null, "answers after a person stopped the job", null)]
@@ -3630,6 +3634,11 @@ public sealed class PipelineTests : IDisposable
 				return AnswerOf(permission);
 			});
 		}
+		else if (lookup == "answers, and the comment fails")
+		{
+			_issues.CommentAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		}
 
 		// Act
 		Task<Outcome<Job>> moving = sut.MoveAsync(
@@ -3644,6 +3653,7 @@ public sealed class PipelineTests : IDisposable
 		else
 		{
 			(await moving).ErrorCode.Should().Be(stopped ? "Job.Stopped" : null);
+			_jobs.For(42).ReadJob().Value!.Stage.Should().Be(stopped ? JobStage.Intake : JobStage.Spec);
 		}
 
 		sut.CommentWarning.Should().Be(warning);

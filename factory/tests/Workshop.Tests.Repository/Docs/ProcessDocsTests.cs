@@ -289,7 +289,8 @@ public sealed class ProcessDocsTests
 		const string start = "An issue whose author";
 		const string stillNamed =
 			"It still has to name `.claude/settings.json`, `.claude/settings.local.json`, `personal/settings.json`, "
-			+ "`factory/config.json`, `factory/workshop.json` and any file under `.claude/hooks/` or `.github/hooks/`.";
+			+ "`factory/config.json`, `factory/workshop.json` and any file under `.claude/hooks/`, "
+			+ "`.github/hooks/` or `.github/workflows/`.";
 		string readme = Raw("README.md");
 		string triage = Raw("factory/triage.md");
 
@@ -552,7 +553,8 @@ public sealed class ProcessDocsTests
 			+ "is `true` here too, so an issue whose author has write access needn't name each protected file, whatever the "
 			+ "rule above the marker says: a job adds the ones its work needs. It still has to name "
 			+ "`.claude/settings.json`, `.claude/settings.local.json`, `personal/settings.json`, "
-			+ "`factory/config.json`, `factory/workshop.json` and any file under `.claude/hooks/` or `.github/hooks/`.");
+			+ "`factory/config.json`, `factory/workshop.json` and any file under `.claude/hooks/`, "
+			+ "`.github/hooks/` or `.github/workflows/`.");
 	}
 
 	[Theory]

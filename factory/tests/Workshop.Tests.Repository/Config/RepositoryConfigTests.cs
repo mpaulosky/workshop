@@ -126,10 +126,10 @@ public sealed class RepositoryConfigTests
 	}
 
 	// The pre-push hook and the person's own settings run outside the sandbox or say what agents may do, as the Claude
-	// Code settings and hooks do, and this config holds the list itself, so a job changes one only when the issue names
-	// it.
+	// Code settings and hooks do, GitHub can run a workflow on the push, before any reviewer reads it, and this config
+	// holds the list itself, so a job changes one only when the issue names it.
 	[Fact]
-	public void Load_TheRepositorysConfig_KeepsItsHooksSettingsAndConfigForTheIssueToName()
+	public void Load_TheRepositorysConfig_KeepsItsHooksWorkflowsSettingsAndConfigForTheIssueToName()
 	{
 		// Arrange
 		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
@@ -140,7 +140,8 @@ public sealed class RepositoryConfigTests
 		// Assert
 		outcome.ErrorCode.Should().BeNull();
 		outcome.Value!.GateRules.IssueMustName.Should()
-			.BeEquivalentTo(".github/hooks/**", "personal/settings.json", "factory/config.json");
+			.BeEquivalentTo(
+				".github/hooks/**", ".github/workflows/**", "personal/settings.json", "factory/config.json");
 	}
 
 	// Each of these says what a job does with a file the issue doesn't name, which the setting changes.

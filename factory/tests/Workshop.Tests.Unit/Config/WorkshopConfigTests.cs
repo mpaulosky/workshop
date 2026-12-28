@@ -802,6 +802,7 @@ public sealed class WorkshopConfigTests : IDisposable
 	}
 
 	[Theory]
+	[InlineData("null")]
 	[InlineData("\"deploy/**\"")]
 	[InlineData("true")]
 	[InlineData("[1]")]
@@ -820,6 +821,26 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.ErrorCode.Should().Be("Config.Invalid");
 		outcome.Message.Should().Contain("issueMustName");
 		outcome.Value.Should().BeNull();
+	}
+
+	// The loader reads a key in any letter case and takes the last of a key written twice, so a null is looked for the
+	// same way.
+	[Theory]
+	[InlineData("\"GATE\": { \"IssueMustName\": null }", "Config.Invalid")]
+	[InlineData("\"gate\": { \"issueMustName\": [\"deploy/**\"], \"issueMustName\": null }", "Config.Invalid")]
+	[InlineData("\"gate\": { \"issueMustName\": null, \"issueMustName\": [\"deploy/**\"] }", null)]
+	[InlineData("\"gate\": { \"issueMustName\": null }, \"gate\": {}", null)]
+	[InlineData("\"gate\": null", null)]
+	public void Load_ANullIssueMustName_IsRefusedOnlyWhereTheLoaderWouldReadIt(string gate, string? expected)
+	{
+		// Arrange
+		string path = Write(ValidJson.Replace("\"browser\":", $"{gate},\n\t\"browser\":", StringComparison.Ordinal));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(expected);
 	}
 
 	private static string WithGate(string gate)
