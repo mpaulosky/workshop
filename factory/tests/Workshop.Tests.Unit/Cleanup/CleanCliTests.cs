@@ -64,6 +64,7 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 
 	public ValueTask DisposeAsync()
 	{
+		Dispose();
 		return ValueTask.CompletedTask;
 	}
 

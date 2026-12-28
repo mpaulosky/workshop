@@ -58,6 +58,7 @@ public sealed class GateBuildFilesTests : IAsyncLifetime, IDisposable
 
 	public ValueTask DisposeAsync()
 	{
+		Dispose();
 		return ValueTask.CompletedTask;
 	}
 

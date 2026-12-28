@@ -52,6 +52,7 @@ public sealed class GitHubOriginCheckTests : IAsyncLifetime, IDisposable
 
 	public ValueTask DisposeAsync()
 	{
+		Dispose();
 		return ValueTask.CompletedTask;
 	}
 
