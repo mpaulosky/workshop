@@ -9676,6 +9676,61 @@ public sealed class WorkshopSkillTests
 		});
 	}
 
+	// The rows above need main's commit signed every time. A signer that exits before git has written it the whole commit
+	// fails the signing now and then for a small commit, and every time for one larger than a pipe holds.
+	[Fact]
+	public async Task MergeMainSetup_CommitLargerThanAPipeHolds_SignsMainsCommit()
+	{
+		// Arrange
+		const string row = "verify-signatures";
+		const int added = 4194304;
+		const string signature =
+			"gpgsig -----BEGIN PGP SIGNATURE-----\n \n made-up\n -----END PGP SIGNATURE-----\n";
+		string scratch = Directory.CreateTempSubdirectory("merge-main-signer-test-").FullName;
+		string config = Path.Combine(scratch, "large.gitconfig");
+
+		try
+		{
+			(int hookExit, _, string hookError) = await RunBashAsync(
+				$$"""
+				set -e
+				mkdir "$SCRATCH/large-hooks"
+				printf '#!/bin/bash\nhead -c {{added}} /dev/zero | tr "\\0" x >> "$1"\n' \
+					> "$SCRATCH/large-hooks/prepare-commit-msg"
+				chmod +x "$SCRATCH/large-hooks/prepare-commit-msg"
+				git config --file "$SCRATCH/large.gitconfig" core.hooksPath "$SCRATCH/large-hooks"
+				""",
+				scratch,
+				scratch,
+				row);
+			hookExit.Should().Be(0, $"the hook that enlarges each commit should be set up:\n{hookError}");
+
+			// Act
+			(int setupExit, _, string setupError) = await RunBashAsync(
+				MergeMainSetup, scratch, scratch, row, gitConfig: config);
+
+			// Assert
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+			foreach (string name in new[] { "control", "work" })
+			{
+				string checkout = Path.Combine(scratch, name);
+				(_, string size, _) = await RunBashAsync("git cat-file -s HEAD", checkout, scratch, row);
+				(_, string header, _) = await RunBashAsync(
+					"git cat-file commit HEAD | sed -n '/^gpgsig /,/-----END PGP SIGNATURE-----/p'",
+					checkout,
+					scratch,
+					row);
+				int.Parse(size, System.Globalization.CultureInfo.InvariantCulture).Should().BeGreaterThan(
+					added, $"main's commit in {name} has to be larger than a pipe holds, or this proves nothing");
+				header.Should().Be(signature, $"main's commit in {name} is signed by the stand-in");
+			}
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
 	// A merge that can't be made changes nothing, so nothing is left to abort, and only a conflict prints CONFLICT:
 	// any other failure would otherwise send the Job back to Build for a conflict it doesn't have.
 	[Theory]
