@@ -2090,8 +2090,8 @@ against `concurrency` while it's active.
 4. Create its worktree on the branch the builder would name: `feature/<n>-<slug>` for intake's `kind` feature, change
    or refactor, `fix/<n>-<slug>` for fix or test-fix, with a short kebab-case slug of the title. Run both through the
    safe git command (Ground rules), for `.`: `fetch origin main`, then
-   `worktree add .worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that the job's
-   worktree couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.
+   `worktree add --no-track .worktrees/<n> -b <branch> origin/main`. When either fails, stop and tell the person that
+   the job's worktree couldn't be made, with no move to Build or to any other Stage, and never go on to step 5.
 
 5. Report the spec's acceptance criteria and their tests, the worktree `.worktrees/<n>` and its branch, and that
    `/workshop manual <n> ready` hands the job back once they've committed there, without pushing: the Gate pushes.

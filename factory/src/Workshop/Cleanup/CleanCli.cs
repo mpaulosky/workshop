@@ -25,7 +25,8 @@ namespace Workshop.Cleanup;
 ///   <c>WORKSHOP_TRUSTED_REPOSITORIES</c> lists the repository <c>factory/config.json</c> names. With none it touches
 ///   no remote, keeps every local branch and says so. Every command in the checkout runs through
 ///   <see cref="WorktreeGit" />, the two that list its branches and worktrees included, and the ones that change it
-///   with every hook off.
+///   with every hook off. A branch git deleted with an error, as when a sandboxed command's lock keeps the branch's
+///   section in the config, gets a <c>WARNING local</c> line with that error under its <c>DELETED local</c> line.
 /// </summary>
 /// <param name="repositoryRoot">The main checkout.</param>
 /// <param name="git">Runs <c>git</c>.</param>
@@ -217,9 +218,19 @@ public sealed class CleanCli(
 
 		foreach ((string branch, string tip) in localTips)
 		{
-			string? kept = await KeepAsync(tip, pulls[branch], local: true, trusted, cancellationToken).ConfigureAwait(false)
-				?? await RemoveLocalAsync(branch, checkouts, dryRun, cancellationToken).ConfigureAwait(false);
+			string warning = string.Empty;
+			string? kept = await KeepAsync(tip, pulls[branch], local: true, trusted, cancellationToken).ConfigureAwait(false);
+			if (kept is null)
+			{
+				(kept, warning) = await RemoveLocalAsync(branch, checkouts, dryRun, cancellationToken).ConfigureAwait(false);
+			}
+
 			await ReportAsync("local", branch, tip, kept, dryRun, cancellationToken).ConfigureAwait(false);
+			if (warning.Length > 0)
+			{
+				await output.WriteLineAsync($"WARNING local {branch}: {warning}".AsMemory(), cancellationToken)
+					.ConfigureAwait(false);
+			}
 		}
 
 		foreach ((string branch, string tip) in remoteTips)
@@ -311,7 +322,8 @@ public sealed class CleanCli(
 			.ExitCode == 0;
 	}
 
-	private async Task<string?> RemoveLocalAsync(
+	// Why the branch stayed, or null when it's gone, and then what git still wrote as an error, or nothing.
+	private async Task<(string? Kept, string Warning)> RemoveLocalAsync(
 		string branch, List<(string Path, string? Branch)> checkouts, bool dryRun, CancellationToken cancellationToken)
 	{
 		string? path = checkouts.FirstOrDefault(checkout => checkout.Branch == branch).Path;
@@ -321,12 +333,12 @@ public sealed class CleanCli(
 			string mainCheckout = checkouts[0].Path;
 			if (path == mainCheckout)
 			{
-				return "checked out in the main checkout";
+				return ("checked out in the main checkout", string.Empty);
 			}
 
 			if (!path.StartsWith(new JobFolders(mainCheckout).WorktreesFolder + "/", StringComparison.Ordinal))
 			{
-				return $"checked out at {WorktreeGit.Shown(path)}, outside .worktrees/";
+				return ($"checked out at {WorktreeGit.Shown(path)}, outside .worktrees/", string.Empty);
 			}
 
 			// clean.cs runs outside the sandbox, and a job's commands can write the git config its worktree uses: the
@@ -341,7 +353,7 @@ public sealed class CleanCli(
 			CommandResult status = await WorktreeGit.StatusAsync(git, path, cancellationToken).ConfigureAwait(false);
 			if (status.ExitCode != 0 || status.Output.Trim().Length > 0)
 			{
-				return "its worktree has uncommitted changes";
+				return ("its worktree has uncommitted changes", string.Empty);
 			}
 
 			if (!dryRun)
@@ -350,7 +362,7 @@ public sealed class CleanCli(
 					.RemoveUnchangedAsync(git, repositoryRoot, path, cancellationToken).ConfigureAwait(false);
 				if (removed.ExitCode != 0)
 				{
-					return removed.Error.Trim();
+					return (removed.Error.Trim(), string.Empty);
 				}
 
 				await output.WriteLineAsync($"REMOVED worktree {WorktreeGit.Shown(path)}".AsMemory(), cancellationToken)
@@ -360,13 +372,16 @@ public sealed class CleanCli(
 
 		if (dryRun)
 		{
-			return null;
+			return (null, string.Empty);
 		}
 
-		// Deleting a branch runs the reference-transaction hook, which the checkout's config can name.
+		// git deletes the branch before it removes the branch's section from the config, and exits 0 when it can't write
+		// the config, as while a sandboxed command's placeholder locks it: its error is the only sign. Deleting a
+		// branch runs the reference-transaction hook, which the checkout's config can name.
 		CommandResult deleted = await WorktreeGit
 			.ChangeAsync(git, repositoryRoot, ["branch", "-D", branch], cancellationToken).ConfigureAwait(false);
-		return deleted.ExitCode == 0 ? null : deleted.Error.Trim();
+		string error = deleted.Error.Trim();
+		return deleted.ExitCode == 0 ? (null, error) : (error, string.Empty);
 	}
 
 	private async Task<string?> RemoveRemoteAsync(
