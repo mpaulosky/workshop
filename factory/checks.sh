@@ -23,10 +23,12 @@
 #
 # The lints run where the repository has them: Markdown and HTML when package.json lists markdownlint-cli2 and
 # html-validate, YAML when there's a .yamllint.yml, workflows when .github/workflows/ has any, and shell scripts when
-# git tracks any. Each file goes to its linter as ./<path>, whatever its name holds, but to actionlint, whose settings by
-# path don't match that form: it gets -- and then the bare paths. The one exception is a Markdown file whose path holds a
-# line break: markdownlint-cli2 passes over it without a word, so the Markdown step fails, naming it. When git can't list
-# one kind's files, the run fails there, naming the kind, whether or not the repository has its linter.
+# git tracks any. Each file goes to its linter as ./<path>, whatever its name holds, but to two of them. actionlint's
+# settings by path don't match that form, so it gets -- and then the bare paths. markdownlint-cli2 reads ./<path> as a
+# pattern, and a backslash in it as a slash, so it could pass over the file or lint another: it gets :./<path>, its form
+# for a literal path. Even so it passes over a path that holds a line break without a word, so the Markdown step fails on
+# one, naming it. When git can't list one kind's files, the run fails there, naming the kind, whether or not the
+# repository has its linter.
 #
 # The tree's git config can name programs, and any command run there can write it. So each git command here turns the
 # file monitor and the fetch of missing objects off, and none runs a program that config names. For a promisor remote's
@@ -730,7 +732,7 @@ list_files Markdown '*.md'
 if dev_dependency markdownlint-cli2 && ((${#files[@]} > 0)); then
 	step "Markdown"
 	refuse_line_breaks
-	pnpm exec markdownlint-cli2 "${files[@]/#/./}"
+	pnpm exec markdownlint-cli2 "${files[@]/#/:./}"
 else
 	skip "Markdown (no markdownlint-cli2 in package.json, or no Markdown)"
 fi

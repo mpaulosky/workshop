@@ -407,7 +407,7 @@ set -euo pipefail
 pnpm install --frozen-lockfile
 
 # Lint: Markdown, HTML, YAML, workflows, shell scripts
-pnpm exec markdownlint-cli2 "**/*.md"
+git ls-files -z '*.md' | sed -z 's|^|:./|' | xargs -0 pnpm exec markdownlint-cli2
 git ls-files -z '*.html' | sed -z 's|^|./|' | xargs -0 pnpm exec html-validate
 yamllint -c .yamllint.yml .
 actionlint
@@ -435,7 +435,9 @@ dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .
   message naming any that's missing.
 - The linters skip what doesn't exist yet: no workflows means no actionlint run.
 - A Markdown file whose path holds a line break fails the Markdown step, which names it with the line break escaped,
-  since markdownlint-cli2 passes over such a name without a word.
+  since markdownlint-cli2 passes over such a name without a word. Every other Markdown file is handed on as a literal
+  path, `:./<path>`, so a backslash or a bracket in its name is never read as a pattern. A name that isn't UTF-8 fails
+  the step too, since the linter can't open the file, unless the linter's settings ignore it.
 - The line-width step leaves out the Workshop's own files, which `factory/workshop.json`'s `owned` lists: applying or
   updating the Workshop adds their lines, which the repository can't change. An update's PR carries its new list, and
   the Checks on that PR read it from the PR's own checkout. A job's Gate reads the main checkout's list, and a job
