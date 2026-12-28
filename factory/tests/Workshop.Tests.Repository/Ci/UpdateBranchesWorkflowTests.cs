@@ -46,8 +46,8 @@ public sealed partial class UpdateBranchesWorkflowTests
 
 	// The stand-in gh. It reads world.json beside it, and appends each call to calls.log and each write to writes.jsonl,
 	// a write it then fails too. Like gh, it runs the --jq filter on each page, prints a null as an empty line, and
-	// prints a refused call's answer on its output, unfiltered, and nothing there when the connection fails, as it does for
-	// a lookup of the comments that fails. It fails any call, option or field it doesn't know.
+	// prints a refused call's answer on its output, unfiltered. A lookup of the comments fails as a lost connection does,
+	// with nothing on its output. It fails any call, option or field it doesn't know.
 	private const string StandInGh = """
 		#!/usr/bin/env bash
 		set -euo pipefail
