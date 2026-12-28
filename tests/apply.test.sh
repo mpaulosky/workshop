@@ -859,7 +859,8 @@ part "checks.sh reruns a failed test once"
 # writes, it runs $work/at-<restore, build, test, rerun, tool or summary> when that's there, and after it wrote, it
 # leaves $work/waiting and waits when $work/wait names it. A test run, a rerun, ReportGenerator and the summary each
 # note in $work/folders the run's folder they were told to write in, its mode and their TMPDIR, and a first test run
-# notes in $work/held what the temporary and the cache folder hold.
+# notes in $work/held what the temporary and the cache folder hold. A first test run also runs $work/leave, when it's
+# there, with its results folder. Once the summary is written, $work/at-summarized runs when it's there.
 mkdir -p "$work/dotnet-bin" "$work/reports" "$work/home"
 # Every run of checks.sh in this part gets a HOME of the test's own, so none touches the person's cache folder.
 export PERSON_HOME="${HOME:-}" HOME="$work/home"
@@ -915,7 +916,10 @@ run)
 	# A copy of checks.sh alone has no summary.cs beside it, so it gets the Workshop's.
 	args=()
 	for arg in "$@"; do args+=("${arg/#"$FAKE_WORK/limited/"/"$FAKE_SOURCE/"}"); done
-	HOME="$PERSON_HOME" TMPDIR="$FAKE_WORK" exec "$REAL_DOTNET" "${args[@]}"
+	export HOME="$PERSON_HOME" TMPDIR="$FAKE_WORK"
+	[[ "$*" == *summary.cs* && "$*" != *--failed* && -x "$FAKE_WORK/at-summarized" ]] || exec "$REAL_DOTNET" "${args[@]}"
+	"$REAL_DOTNET" "${args[@]}" || exit
+	at summarized
 	;;
 restore) at restore ;;
 build)
@@ -986,6 +990,7 @@ test)
 	[[ ! -e "$FAKE_WORK/wait-early" ]] || wait_at test
 	mkdir -p "$results/attachments"
 	echo "left by $name" >"$results/attachments/$left"
+	[[ ! -x "$FAKE_WORK/leave" ]] || "$FAKE_WORK/leave" "$results"
 	wait_at test
 	echo "coverage of $name" >"$results/$coverage"
 	[[ "$outcome" == failed ]] || exit 0
@@ -1069,7 +1074,9 @@ cp "$source_dir/factory/checks.sh" "$work/limited/factory/checks.sh"
 echo '{ "checks": { "slowTestTimeoutSeconds": 2 } }' >"$work/limited/factory/config.json"
 printf '#!/bin/sh\nexit 0\n' >"$work/dotnet-bin/docker"
 # Right after the run makes TestResults/, swaps it once when $work/at-start is there, and notes that it did. Right after
-# the first folder is made in TestResults/, the same goes for that folder and $work/at-made.
+# the first folder is made in TestResults/, the same goes for that folder and $work/at-made. Right after the folder that
+# $work/below names is made below a new-* folder there (that folder itself when it's empty), runs $work/at-below with
+# the folder's path, once, and notes that path in $work/planted-in.
 cat >"$work/dotnet-bin/mkdir" <<FAKE
 #!/bin/sh
 "$(command -v mkdir)" "\$@" || exit
@@ -1083,6 +1090,78 @@ esac
 if [ -x "$work/at-made" ] && [ "\$(readlink -f "\$(dirname "\$made")")" = "$(readlink -f "$rerun_dir")/TestResults" ]; then
 	rm "$work/at-made" && mv "\$made" "$moved" && ln -s "$outside" "\$made" && touch "$work/swapped"
 fi
+[ -x "$work/at-below" ] || exit 0
+full="\$(readlink -f "\$made")"
+case "\$full" in "$(readlink -f "$rerun_dir")/TestResults/new-"*)
+	below="\${full#"$(readlink -f "$rerun_dir")/TestResults/new-"}"
+	case "\$below" in */*) below="\${below#*/}" ;; *) below="" ;; esac
+	if [ "\$below" = "\$(cat "$work/below")" ]; then
+		"$(command -v mv)" "$work/at-below" "$work/below-now" && "$work/below-now" "\$full" &&
+			printf '%s\n' "\$full" >"$work/planted-in"
+	fi
+	;;
+esac
+FAKE
+# Right after the run cleared TestResults/, runs $work/at-cleared, once, and notes that it did.
+cat >"$work/dotnet-bin/find" <<FAKE
+#!/bin/sh
+"$(command -v find)" "\$@"
+code=\$?
+if [ -x "$work/at-cleared" ] && [ "\$(pwd -P)" = "$(readlink -f "$rerun_dir")/TestResults" ]; then
+	"$(command -v mv)" "$work/at-cleared" "$work/cleared-now" && "$work/cleared-now" && touch "$work/swapped"
+fi
+exit "\$code"
+FAKE
+# Once the list of a pass's files goes to its new file in TestResults/, runs $work/at-listed with the suffix that file
+# shares with the pass's other two records, once, before that list is written, and notes that it did. Any other sort is
+# the real one.
+cat >"$work/dotnet-bin/sort" <<FAKE
+#!/usr/bin/env bash
+[[ -x "$work/at-listed" && "\$*" == *"-k 3"* ]] || exec "$(command -v sort)" "\$@"
+"$(command -v mv)" "$work/at-listed" "$work/listed-now"
+"$(command -v sort)" "\$@" >"$work/sorted" || exit
+for ((tries = 0; tries < 100; tries++)); do
+	list="\$(echo "$own/checks-files."*)"
+	if [[ -e "\$list" ]]; then
+		"$work/listed-now" "\${list##*/checks-files.}" && printf '%s\n' "\${list##*/checks-files.}" >"$work/planted-in"
+		break
+	fi
+	sleep 0.1
+done
+cat "$work/sorted"
+FAKE
+# Right before a file named as $work/open says is opened to be read, runs $work/at-open, once, and notes that it did.
+# dd and mkfifo are held to what the uutils ones take and say, which Ubuntu has: no argument that isn't UTF-8, and no
+# name in dd's error.
+only_utf8='printf "%s\n" "$@" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 ||
+	{ echo "error: invalid UTF-8 was detected in one or more arguments" >&2 && exit 1; }'
+cat >"$work/dotnet-bin/dd" <<FAKE
+#!/bin/sh
+$only_utf8
+for arg; do
+	case "\$arg" in if=*) read="\${arg##*/}" ;; esac
+done
+if [ -x "$work/at-open" ] && [ "\$read" = "\$(cat "$work/open")" ]; then
+	"$(command -v mv)" "$work/at-open" "$work/open-now" && "$work/open-now" && touch "$work/swapped"
+fi
+"$(command -v dd)" "\$@" 2>/dev/null || { echo "dd: it failed" >&2 && exit 1; }
+FAKE
+# What makes a named pipe under any name, which Ubuntu's mkfifo doesn't.
+printf '#!/usr/bin/env python3\nimport os, sys\nfor name in sys.argv[1:]: os.mkfifo(name)\n' >"$work/any-pipe"
+chmod +x "$work/any-pipe"
+cat >"$work/dotnet-bin/mkfifo" <<FAKE
+#!/bin/sh
+$only_utf8
+exec "$(command -v mkfifo)" "\$@"
+FAKE
+# The same for a file that tar reads, which its last argument names.
+cat >"$work/dotnet-bin/tar" <<FAKE
+#!/bin/sh
+for read; do :; done
+if [ -x "$work/at-open" ] && [ "\${read##*/}" = "\$(cat "$work/open")" ]; then
+	"$(command -v mv)" "$work/at-open" "$work/open-now" && "$work/open-now" && touch "$work/swapped"
+fi
+exec "$(command -v tar)" "\$@"
 FAKE
 # Right before the first of these that runs from inside TestResults/ does its work, runs $work/at-inside, once.
 for tool in rm mv; do
@@ -1122,11 +1201,11 @@ new="\$(find "$own" -mindepth 1 -maxdepth 1 -type d ! -name rerun ! -name covera
 mv "\$new" "$moved" && ln -s "$outside" "\$new"
 FAKE
 # What arms a swap: the fakes above act only from then on.
-for event in inside made; do
+for event in inside made below open; do
 	printf '#!/bin/sh\ncp "%s" "%s"\n' "$work/to-arm" "$work/at-$event" >"$work/arm-$event"
 done
 chmod +x "$work/dotnet-bin/"* "$work/"{plant-links,plant-folders,plant-attachments,swap,replace,remove,make-attachments} \
-	"$work/"{swap-attachments,swap-new,arm-inside,arm-made}
+	"$work/"{swap-attachments,swap-new,arm-inside,arm-made,arm-below,arm-open}
 
 # happens ACTION EVENT...: what the row has happen as each of the events starts.
 happens() {
@@ -1136,8 +1215,8 @@ happens() {
 }
 new_row() {
 	local name
-	rm -rf "$own" "$moved" "$outside" "$row_tmp" "$row_home" "$work/"{at-*,inside-now,to-arm,swapped} \
-		"$work/"{wait,wait-early,waiting,tests-pass,two-projects,folders,held,build.log,seen}
+	rm -rf "$own" "$moved" "$outside" "$row_tmp" "$row_home" "$work/"{at-*,{inside,below,cleared,listed,open}-now,to-arm,swapped} \
+		"$work/"{below,open,swapped-in,first,planted-in,leave,left,odd,sorted} "$work/"{wait,wait-early,waiting,tests-pass,two-projects,folders,held,build.log,seen}
 	mkdir -p "$outside/rerun" "$outside/coverage" "$outside/attachments" "$row_tmp" "$row_home"
 	for name in "${result_names[@]}" victim; do echo "kept: $name" >"$outside/$name"; done
 	find "$outside" -exec touch -d @1000000000 {} +
@@ -1314,7 +1393,17 @@ expect_flaky() {
 	steps=$'flaky dotnet test Fx.Tests\npassed Coverage (merged)'
 	trx=failed.trx merged=$'merged\ncoverage of Fx.Tests' expected=0
 }
-# The files a row expects, and no others, each with its text.
+# Each folder that these files need, one a line.
+folders_of() {
+	local file
+	for file in "$@"; do
+		while [[ "$file" == */* ]]; do
+			file="${file%/*}"
+			printf '%s\n' "$file"
+		done
+	done | LC_ALL=C sort -u
+}
+# The files a row expects, and no others, each with its text, and the folders they need, and no others.
 results_kept() {
 	local file text there=("${files[@]}")
 	if [[ "$expected" == "not 0" ]]; then not_zero; else equals "$name (the exit code)" "$expected" "$code"; fi
@@ -1322,6 +1411,8 @@ results_kept() {
 	[[ "$expected" != 0 ]] || there+=(checks-passed checks-ignored checks-files)
 	equals "$name" "$(printf '%s f\n' .started steps.tsv summary.md "${there[@]}" | LC_ALL=C sort)" \
 		"$(cd "$own" && find . -mindepth 1 ! -type d -printf '%P %y\n' | LC_ALL=C sort)"
+	equals "$name (the folders)" "$(folders_of "${there[@]}")" \
+		"$(cd "$own" && find . -mindepth 1 -type d -printf '%P\n' | LC_ALL=C sort)"
 	equals "$name (steps.tsv)" "$steps" "$(own_steps)"
 	for file in "${files[@]}"; do
 		case "$file" in
@@ -1377,6 +1468,539 @@ for row in "a flaky test" "a folder of the same name already there" "a test that
 	esac
 	if [[ "$row" == *interrupted* ]]; then interrupted_checks; else row_checks; fi
 	results_kept
+done
+
+# What stands at a name the run is about to make in TestResults/, planted there right before. Each row starts with an
+# empty folder and a named pipe outside too. The test holds the pipe open both ways, so a write into it would succeed.
+new_planted_row() {
+	new_row
+	touch "$work/tests-pass"
+	mkdir "$outside/empty" && mkfifo "$outside/pipe"
+	exec {pipe_fd}<>"$outside/pipe"
+	find "$outside" -exec touch -d @1000000000 {} +
+	untouched="$(folder_state "$outside")"
+}
+# plants COMMAND [EVENT...]: what runs, with the folder just made as $1, as the event starts. The text of the command is
+# a shell script's, so its paths are quoted there.
+plants() {
+	printf '#!/bin/sh\nset -e\n%s\n' "$1" >"$work/to-arm"
+	chmod +x "$work/to-arm"
+	shift
+	(($# == 0)) || happens to-arm "$@"
+}
+# The command that makes what a row plants, KIND, at the path NAME.
+kind_at() {
+	case "$1" in
+	*"link to a plain file"*) echo "ln -s '$outside/victim' \"$2\"" ;;
+	*"link to a name that isn't there") echo "ln -s '$outside/missing' \"$2\"" ;;
+	*"link to a named pipe") echo "ln -s '$outside/pipe' \"$2\"" ;;
+	*"link to /dev/null") echo "ln -s /dev/null \"$2\"" ;;
+	*"link to a folder"*) echo "ln -s '$outside/empty' \"$2\"" ;;
+	"a plain file") echo "echo planted >\"$2\" && touch -d @1000000000 \"$2\"" ;;
+	esac
+}
+# What a row planted, as it stands now: its kind, where it leads, its size, its time (a plain file's only, since a link's
+# is the time it was made) and its text (a plain file's only, so no pipe is waited on).
+planted_state() {
+	find "$1" -maxdepth 0 \( -type f -printf '%y %s %T@ ' -o -printf '%y %l' \) 2>/dev/null || echo "gone"
+	[[ ! -f "$1" || -L "$1" ]] || cat "$1"
+}
+# What planted_state says of a kind that nothing touched.
+planted_as() {
+	case "$1" in
+	*"link to a plain file"*) echo "l $outside/victim" ;;
+	*"link to a name that isn't there") echo "l $outside/missing" ;;
+	*"link to a named pipe") echo "l $outside/pipe" ;;
+	*"link to /dev/null") echo "l /dev/null" ;;
+	*"link to a folder"*) echo "l $outside/empty" ;;
+	"a plain file") echo "f 8 1000000000.0000000000 planted" ;;
+	esac
+}
+# Nothing outside changed, and no byte arrived in the pipe.
+nothing_outside() {
+	local bytes
+	equals "$name" "$untouched" "$(folder_state "$outside")"
+	bytes="$({ dd if="$outside/pipe" iflag=nonblock bs=64k count=1 status=none 2>/dev/null || true; } | wc -c)"
+	equals "$name (no byte in the pipe)" 0 "$((bytes))"
+	exec {pipe_fd}>&-
+}
+# The run failed by itself, and recorded no pass.
+stopped() {
+	nothing_outside
+	not_zero
+	check "$name (it isn't stopped by the time limit)" test "$code" -ne 124
+	check "$name (no record of a pass)" test ! -e "$own/checks-passed" -a ! -L "$own/checks-passed"
+}
+# Where the row's plant went, so a row whose plant never ran fails.
+planted_in() { cat "$work/planted-in" 2>/dev/null || echo "$work/planted nowhere"; }
+
+for row in "a link to a plain file" "a link to a name that isn't there" "a link to a named pipe" "a link to /dev/null" \
+	"a plain file" "a link to a plain file, as the run exits"; do
+	name="opens nothing planted in the new folder: $row"
+	new_planted_row
+	: >"$work/below"
+	plants "$(kind_at "$row" "\$1/steps.tsv")"
+	if [[ "$row" == *exits ]]; then happens arm-below summary; else happens to-arm below; fi
+	row_checks
+	equals "$name (what was planted stays as it was)" "$(planted_as "$row")" "$(planted_state "$(planted_in)/steps.tsv")"
+	check "$name (steps.tsv in TestResults/ is a plain file)" test -f "$own/steps.tsv" -a ! -L "$own/steps.tsv"
+	check "$name (steps.tsv isn't what was planted)" test "$(own_text steps.tsv)" != planted
+	contains "$name (names it)" "steps.tsv" "$errors"
+	if [[ "$row" == *exits ]]; then
+		nothing_outside
+		equals "$name (the exit code)" 0 "$code"
+		equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+		contains "$name (warns)" "couldn't bring the results into" "$errors"
+		equals "$name (no Summary: line)" "" "$(grep '^Summary:' <<<"$out$errors" || true)"
+	else
+		stopped
+	fi
+done
+
+for row in "a link to a folder at coverage" "a real folder at coverage" "a link to a plain file at coverage/Summary.txt" \
+	"coverage swapped for a link" "a folder two levels down swapped for a link"; do
+	name="enters no folder in the new one that this run didn't make: $row"
+	new_planted_row
+	swap="mv \"\$1\" '$moved' && ln -s '$outside/empty' \"\$1\""
+	# shellcheck disable=SC2016 # the scripts' own $1
+	case "$row" in
+	"a link to a folder"*) below="" && plants "$(kind_at "$row" '$1/coverage')" below ;;
+	*real*) below="" && plants 'mkdir "$1/coverage"' below ;;
+	*Summary.txt) below=coverage && plants "$(kind_at "$row" '$1/Summary.txt')" below ;;
+	coverage*) below=coverage && plants "$swap" below ;;
+	*"two levels down"*)
+		below=attachments/deep && plants "$swap" below
+		printf '#!/bin/sh\nmkdir "$1/attachments/deep" && echo deep >"$1/attachments/deep/file"\n' >"$work/leave"
+		chmod +x "$work/leave"
+		;;
+	esac
+	echo "$below" >"$work/below"
+	row_checks
+	check "$name (it was planted)" test -e "$work/planted-in"
+	stopped
+done
+
+for row in "a link to a plain file" "a link to a name that isn't there" "a link to a named pipe" "a link to /dev/null" \
+	"a plain file"; do
+	name="opens nothing planted where the run's start goes: $row"
+	new_planted_row
+	plants "$(kind_at "$row" "$own/.started")" cleared
+	row_checks
+	check "$name (it was planted)" test -e "$work/swapped"
+	equals "$name (what was planted stays as it was)" "$(planted_as "$row")" "$(planted_state "$own/.started")"
+	contains "$name (names it)" ".started" "$errors"
+	stopped
+done
+
+# leaves COMMAND: what a first test run leaves besides its own files, with its results folder as $1.
+leaves() {
+	printf '#!/bin/sh\nset -e\n%s\n' "$1" >"$work/leave"
+	chmod +x "$work/leave"
+}
+# shellcheck disable=SC2016 # the script's own $1
+one_of_each='ln -s some/target "$1/left-link" && mkfifo "$1/left-pipe" && : >"$1/left-empty"'
+# Two names that aren't UTF-8, which not every program takes.
+odd_file=$'odd-\xff.txt' odd_pipe=$'odd-pipe-\xff'
+
+for row in "a link to a folder where a link goes" "a link to a folder where a named pipe goes" \
+	"a link to a plain file where an empty file goes" "a link to a plain file where a file with an odd name goes" \
+	"a link to a plain file where a named pipe with an odd name goes"; do
+	name="makes no link, pipe or empty file at a name planted in the new folder: $row"
+	new_planted_row
+	leaves "$one_of_each"
+	case "$row" in
+	*"a file with an odd name goes") taken="$odd_file" && leaves "echo text >\"\$1/$taken\"" ;;
+	*"pipe with an odd name goes") taken="$odd_pipe" && leaves "'$work/any-pipe' \"\$1/$taken\"" ;;
+	*"a link goes") taken=left-link ;;
+	*"pipe goes") taken=left-pipe ;;
+	*) taken=left-empty ;;
+	esac
+	: >"$work/below"
+	plants "$(kind_at "$row" "\$1/$taken")" below
+	row_checks
+	equals "$name (what was planted stays as it was)" "$(planted_as "$row")" "$(planted_state "$(planted_in)/$taken")"
+	contains "$name (names it)" "$taken" "$errors"
+	stopped
+done
+
+# The copy made as the run exits, after the pass was recorded: each row's plant fails before one is.
+for row in "a link to a folder at coverage" "a link to a plain file at coverage/Summary.txt" \
+	"a link to a folder where a link goes" "a link to a folder where a named pipe goes"; do
+	name="ends the copy made as the run exits at a planted name: $row"
+	new_planted_row
+	leaves "$one_of_each"
+	below=""
+	case "$row" in
+	*Summary.txt) below=coverage taken=Summary.txt ;;
+	*coverage) taken=coverage ;;
+	*"a link goes") taken=left-link ;;
+	*) taken=left-pipe ;;
+	esac
+	echo "$below" >"$work/below"
+	plants "[ -f '$own/checks-passed' ] && $(kind_at "$row" "\$1/$taken")"
+	happens arm-below summary
+	row_checks
+	equals "$name (what was planted stays as it was)" "$(planted_as "$row")" "$(planted_state "$(planted_in)/$taken")"
+	nothing_outside
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+	contains "$name (names it)" "/$taken" "$errors"
+	contains "$name (warns)" "couldn't bring the results into" "$errors"
+	equals "$name (no Summary: line)" "" "$(grep '^Summary:' <<<"$out$errors" || true)"
+	check "$name (coverage is a real folder)" test -d "$own/coverage" -a ! -L "$own/coverage"
+	equals "$name (coverage/Summary.txt)" "fake text summary" "$(own_text coverage/Summary.txt)"
+	equals "$name (the link)" "l some/target" "$(planted_state "$own/left-link")"
+	check "$name (the named pipe)" test -p "$own/left-pipe" -a ! -L "$own/left-pipe"
+done
+
+for row in "one at the top that can't be listed" "one in attachments that can't be searched"; do
+	name="ends the copy at a folder its user can't read: $row"
+	# Root may read any folder.
+	((EUID != 0)) || continue
+	new_planted_row
+	case "$row" in
+	*top*) locked=locked mode=300 ;;
+	*) locked=attachments/locked mode=600 ;;
+	esac
+	leaves "mkdir \"\$1/$locked\" && echo text >\"\$1/$locked/file\" && chmod $mode \"\$1/$locked\" && touch '$work/left'"
+	row_checks
+	# The run can't remove its own folder with that one in it, so its mode comes back wherever it stands.
+	find "$row_home" "$own" -type d -name locked -prune -exec chmod 700 {} +
+	check "$name (it was left)" test -e "$work/left"
+	contains "$name (names it)" "/results/$locked can't be read" "$errors"
+	stopped
+done
+
+for row in "a socket" "a character device"; do
+	name="leaves a socket or a device out of the results: $row"
+	new_row
+	touch "$work/tests-pass"
+	# shellcheck disable=SC2016 # the scripts' own $1
+	case "$row" in
+	*socket)
+		odd=attachments/a-socket
+		# A socket's path is short, so it's bound at a name in the folder itself.
+		leaves 'cd "$1/attachments" && python3 -c '"'"'import socket; socket.socket(socket.AF_UNIX).bind("a-socket")'"'"
+		echo "[ -S \"\$1/$odd\" ] && echo after >\"\$1/attachments/b-file\" && touch '$work/left'" >>"$work/leave"
+		;;
+	*)
+		odd=a-device
+		# Only root makes one, and not in every container.
+		mknod "$work/probe" c 1 3 2>/dev/null || continue
+		rm "$work/probe"
+		leaves "mknod \"\$1/$odd\" c 1 3 && echo after >\"\$1/b-file\" && touch '$work/left'"
+		;;
+	esac
+	row_checks
+	check "$name (it was left)" test -e "$work/left"
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+	equals "$name (warns, naming it)" 2 "$(grep -c "/results/$odd .*it's left out" <<<"$errors" || true)"
+	contains "$name (the Summary: line)" $'\n'"Summary: " "$out"
+	equals "$name (nothing at its name)" gone "$(planted_state "$own/$odd")"
+	equals "$name (what comes after it)" after "$(own_text "$(dirname "$odd")/b-file")"
+done
+
+for record in checks-ignored checks-passed; do
+	for row in "a link to a named pipe" "a link to /dev/null" "a link to a plain file"; do
+		name="opens nothing planted where a pass's records go: $row at $record"
+		new_planted_row
+		plants "$(kind_at "$row" "$own/$record.\$1")" listed
+		row_checks
+		planted="$record.$(planted_in)"
+		equals "$name (what was planted stays as it was)" "$(planted_as "$row")" "$(planted_state "$own/$planted")"
+		contains "$name (names it)" "$planted" "$errors"
+		stopped
+		for file in checks-ignored checks-files; do
+			check "$name (nothing at $file)" test ! -e "$own/$file" -a ! -L "$own/$file"
+		done
+	done
+done
+
+# The build writes 3,000 ignored files, each with a path of 100 characters, so each list takes several reads of a pipe.
+name="writes a pass's long records whole"
+new_row
+touch "$work/tests-pass"
+excludes="$rerun_dir/.git/info/exclude"
+mkdir -p "$(dirname "$excludes")" && touch "$excludes" && cp "$excludes" "$work/excludes"
+echo /many/ >>"$excludes"
+printf 'many/%095d\n' {1..3000} >"$work/many"
+cat >"$work/to-arm" <<FAKE
+#!/usr/bin/env bash
+mkdir "$rerun_dir/many"
+while IFS= read -r path; do echo x >"$rerun_dir/\$path"; done <"$work/many"
+FAKE
+chmod +x "$work/to-arm" && happens to-arm build
+row_checks
+equals "$name (the exit code)" 0 "$code"
+for record in checks-ignored checks-files; do
+	check "$name ($record is long)" test "$(stat -c %s "$own/$record")" -gt 262144
+	equals "$name ($record ends in a NUL)" 00 "$(tail -c 1 "$own/$record" | od -An -tx1 | tr -d ' ')"
+	# An entry of checks-files has a time and a size before its path.
+	check "$name ($record)" cmp "$work/many" <(tr '\0' '\n' <"$own/$record" | sed -E 's/^[0-9.]+ [0-9]+ //' |
+		grep '^many/.' | LC_ALL=C sort)
+done
+rm -rf "$rerun_dir/many"
+cp "$work/excludes" "$excludes"
+
+# The two short runs, where the order of the copy and the record shows only when the copy fails.
+for row in "--docs" "no .slnx"; do
+	name="brings the results over before it records a pass: $row"
+	new_planted_row
+	happens swap-new made
+	if [[ "$row" == --docs ]]; then row_args=(--docs); else mv "$rerun_dir/Fx.slnx" "$work/Fx.slnx"; fi
+	row_checks
+	[[ "$row" == --docs ]] || mv "$work/Fx.slnx" "$rerun_dir/Fx.slnx"
+	check "$name (it was swapped)" test -e "$work/swapped"
+	stopped
+done
+
+# Whatever a test run can leave, in the results folder itself and in a folder there.
+cat >"$work/leave-all" <<'FAKE'
+#!/usr/bin/env bash
+set -e
+mkdir -p "$1/in here"
+for into in "$1" "$1/in here"; do
+	cd "$into"
+	: >empty.txt
+	mkdir -p "empty folder" one/two
+	echo two >one/two/down.txt
+	printf 'a\0b\0\0c' >nul.bin
+	seq 1 1000000 | head -c 5242887 >large.txt
+	for odd in .hidden -n " spaced" $'line\nbreak' $'not-utf8-\xff' $'back\\tslash-\xff'; do
+		echo "text of $odd" >"./$odd.txt"
+	done
+	for odd in .folder -p " folder" $'folder\nbreak' $'folder ends\n' $'folder-\xff'; do
+		mkdir "./$odd" && echo "text in $odd" >"./$odd/file"
+	done
+	ln -s one to-folder
+	ln -s $'no/such place\n' to-nowhere
+	ln -s $'no/such-\xff' $'to-\xff'
+	"${0%/*}/any-pipe" pipe $'pipe-\xff' $'pipe\\tslash-\xff'
+done
+FAKE
+chmod +x "$work/leave-all"
+# Each entry a test run left, with its kind, where it leads and its checksum, and not the ones every run writes.
+left_state() {
+	local others=(-path ./.started -o -path './checks-*' -o -path './Fx.Tests.*' -o -path ./steps.tsv
+		-o -path ./summary.md -o -path ./attachments -o -path ./coverage)
+	(
+		cd "$1"
+		find . -mindepth 1 \( "${others[@]}" \) -prune -o -printf '%P %y %l\0'
+		find . -mindepth 1 \( "${others[@]}" \) -prune -o -type f -exec sha256sum -z -- {} +
+	) | LC_ALL=C sort -z | tr '\0\n' '\n\001'
+}
+for row in "the caller's environment as it is" "BASHOPTS=failglob in the caller's environment" \
+	"TAR_OPTIONS in the caller's environment"; do
+	name="brings over whatever a test run leaves: $row"
+	new_row
+	touch "$work/tests-pass"
+	cp "$work/leave-all" "$work/leave"
+	mkdir "$work/odd" && "$work/leave" "$work/odd"
+	if [[ "$row" == BASHOPTS* ]]; then
+		row_env+=(BASHOPTS=failglob)
+		# The script's other patterns each need a match, or failglob ends the run before the copy.
+		mkdir -p "$rerun_dir/factory/bin" && echo "return;" >"$rerun_dir/factory/bin/matched.cs"
+	fi
+	# Either tar of a pair that takes this leaves out all it's given.
+	[[ "$row" != TAR_OPTIONS* ]] || row_env+=(TAR_OPTIONS='--exclude=*')
+	# A copy that opens the pipe would wait again as the run exits, which only KILL ends.
+	row_env+=(timeout -k 10 90)
+	row_checks
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (it was left)" 5242887 "$(stat -c %s "$work/odd/in here/large.txt")"
+	equals "$name" "$(left_state "$work/odd")" "$(left_state "$own")"
+	check "$name (the large file)" cmp "$work/odd/large.txt" "$own/large.txt"
+	nothing_left
+	[[ "$row" != BASHOPTS* ]] || rm -r "$rerun_dir/factory"
+done
+
+# A name that would be a path once its escapes are read: \057 is a slash, so it would lead through the link that the
+# folder beside it holds. It starts with a dot, so it's copied before that folder.
+escaped=$'.\\057z-\xff\\057to-outside\\057victim'
+for row in "a file" "a named pipe"; do
+	name="reads nothing through a link that an escape in a name leads to: $row"
+	new_row
+	touch "$work/tests-pass"
+	leaves "mkdir \"\$1/"$'z-\xff'"\" && ln -s '$outside' \"\$1/"$'z-\xff'"/to-outside\""
+	case "$row" in
+	*file) echo "echo 'text of its own' >\"\$1/\"'$escaped'" >>"$work/leave" ;;
+	*) echo "'$work/any-pipe' \"\$1/\"'$escaped'" >>"$work/leave" ;;
+	esac
+	row_checks
+	equals "$name (no text from outside)" "" "$(find "$own" -type f -exec grep -l 'kept: ' {} +)"
+	equals "$name (nothing outside changed)" "$untouched" "$(folder_state "$outside")"
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (the link)" "l $outside" "$(planted_state "$own/"$'z-\xff/to-outside')"
+	case "$row" in
+	*file) equals "$name (its own text)" "text of its own" "$(own_text "$escaped")" ;;
+	*) check "$name (the named pipe)" test -p "$own/$escaped" -a ! -L "$own/$escaped" ;;
+	esac
+	nothing_left
+done
+
+# The run's own results, swapped while the copy reads them. Without a cache folder they're in the row's temporary folder,
+# which a job can write.
+new_swapped_row() {
+	local file
+	new_planted_row
+	# A copy that waits on a pipe would wait again as the run exits, which only KILL ends.
+	row_env=(HOME= timeout -k 10 60)
+	mkdir "$outside/attachments/d-folder" "$outside/attachments/deep" "$outside/run"
+	ln -s outside/target "$outside/attachments/c-link"
+	for file in swapped.txt attachments/{a-file,swapped.txt,d-folder/file,deep/file}; do
+		echo "kept: $file" >"$outside/$file"
+	done
+	cp -a "$outside" "$work/copy-of-outside" && mv "$work/copy-of-outside" "$outside/run/results"
+	find "$outside" -exec touch -h -d @1000000000 {} +
+	untouched="$(folder_state "$outside")"
+}
+# The command that moves what the run keeps at NAME in its own folder aside and then makes something at that path, which
+# MAKE does with it as $at, and notes the path that NAMED has there.
+swaps() {
+	local name="$1" make="$2" named="${3:-$1}"
+	cat <<SWAP
+for own_folder in '$row_tmp'/workshop-run.*; do [ ! -d "\$own_folder/results" ] || break; done
+at="\$own_folder$name"
+mv "\$at" '$row_tmp/aside'
+$make
+printf '%s\n' "\$own_folder$named" >'$work/swapped-in'
+SWAP
+}
+# The swap happened in the row's temporary folder, nothing outside was read or changed, and the run names what it was.
+swap_checks() {
+	swapped_in="$(cat "$work/swapped-in" 2>/dev/null || echo "swapped nowhere")"
+	check "$name (it was swapped in the run's own folder)" test "${swapped_in#"$row_tmp/workshop-run."}" != "$swapped_in"
+	equals "$name (no text from outside)" "" "$(find "$own" -type f -exec grep -l 'kept: ' {} +)"
+	equals "$name (no link's target from outside)" "" "$(find "$own" -type l -lname outside/target)"
+	check "$name (nothing waits)" test "$code" -ne 124 -a "$code" -ne 137
+}
+# The copy made as the run exits failed, after a pass that stands.
+exit_copy_failed() {
+	nothing_outside
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+	contains "$name (warns)" "couldn't bring the results into" "$errors"
+	equals "$name (no Summary: line)" "" "$(grep '^Summary:' <<<"$out$errors" || true)"
+}
+if_passed="[ -f '$own/checks-passed' ]"
+
+for row in "a file at the top for a link" "a file in attachments for a link" "a file at the top for a pipe no one writes to" \
+	"a file at the top for a pipe held open both ways" "a file at the top for a link, as the run exits" \
+	"a file at the top for a pipe no one writes to, as the run exits" "a file with an odd name for a link" \
+	"a file with an odd name for a pipe no one writes to"; do
+	name="reads nothing through a result file swapped after it was looked at: $row"
+	new_swapped_row
+	file=swapped.txt
+	[[ "$row" != *"in attachments"* ]] || file=attachments/swapped.txt
+	[[ "$row" != *"odd name"* ]] || file="$odd_file"
+	leaves "echo 'text of its own' >\"\$1/$file\""
+	echo "${file##*/}" >"$work/open"
+	# shellcheck disable=SC2016 # the script's own $at
+	case "$row" in
+	*link*) make="ln -s '$outside/victim' \"\$at\"" ;;
+	*"no one writes to"*) make="'$work/any-pipe' \"\$at\"" ;;
+	*) make="ln '$outside/pipe' \"\$at\"" ;;
+	esac
+	swap="$(swaps "/results/$file" "$make")"
+	if [[ "$row" == *exits ]]; then
+		plants "$if_passed"$'\n'"$swap"
+		happens arm-open summary
+	else
+		plants "$swap" open
+	fi
+	row_checks
+	swap_checks
+	check "$name (it was swapped as it was opened)" test -e "$work/swapped"
+	contains "$name (names it)" "/${file##*/}" "$errors"
+	if [[ "$row" == *exits ]]; then
+		exit_copy_failed
+		equals "$name (what was brought over before)" "text of its own" "$(own_text "$file")"
+	else
+		stopped
+	fi
+done
+
+for row in "a folder before it's read" "a folder two levels down before it's read" \
+	"the results folder as the last copy starts" "a folder that was entered" "the results folder before the last copy" \
+	"the run's own folder before the last copy" "a folder before it's read, as the run exits"; do
+	name="reads nothing through a results folder swapped for a link: $row"
+	new_swapped_row
+	# shellcheck disable=SC2016 # the script's own $1
+	leaves 'cd "$1/attachments" && mkdir deep d-folder && echo "deep text" >deep/file && echo "text in it" >d-folder/file'
+	echo "echo 'first text' >a-file && ln -s some/target c-link" >>"$work/leave"
+	below=attachments
+	swap="$(swaps /results/attachments "ln -s '$outside/attachments' \"\$at\"")"
+	whole="$(swaps /results "ln -s '$outside' \"\$at\"")"
+	case "$row" in
+	"a folder before it's read") plants "$swap" below ;;
+	*"two levels down"*)
+		below=attachments/deep
+		plants "$(swaps /results/attachments/deep "ln -s '$outside/attachments/deep' \"\$at\"")" below
+		;;
+	*"last copy starts") below="" && plants "$if_passed"$'\n'"$whole" && happens arm-below summary ;;
+	*entered)
+		echo a-file >"$work/open"
+		plants "$swap" open
+		cat >"$work/at-summary" <<PUT_BACK
+#!/bin/sh
+cp -a '$own/attachments' '$work/first'
+at="\$(cat '$work/swapped-in')"
+rm "\$at" && mv '$row_tmp/aside' "\$at"
+PUT_BACK
+		chmod +x "$work/at-summary"
+		;;
+	"the results folder before"*) plants "$if_passed"$'\n'"$whole" summarized ;;
+	"the run's own"*)
+		plants "$if_passed"$'\n'"$(swaps "" "ln -s '$outside/run' \"\$at\"" /results)" summarized
+		;;
+	*exits) plants "$if_passed"$'\n'"$swap" && happens arm-below summary ;;
+	esac
+	echo "$below" >"$work/below"
+	row_checks
+	swap_checks
+	case "$row" in
+	*entered)
+		nothing_outside
+		check "$name (it was swapped as its first file was opened)" test -e "$work/swapped"
+		equals "$name (the exit code)" 0 "$code"
+		equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+		equals "$name (what the first copy brought over)" \
+			$'a-file:first text\nd-folder/file:text in it\ndeep/file:deep text\nshot.txt:left by Fx.Tests' \
+			"$(cd "$work/first" && grep -r '' . | sed 's|^\./||' | LC_ALL=C sort)"
+		equals "$name (the link the first copy brought over)" "l some/target" "$(planted_state "$work/first/c-link")"
+		continue
+		;;
+	*exits | *"last copy"*)
+		exit_copy_failed
+		equals "$name (attachments/shot.txt)" "left by Fx.Tests" "$(own_text attachments/shot.txt)"
+		;;
+	*) stopped ;;
+	esac
+	contains "$name (names it)" "$swapped_in" "$errors"
+done
+
+for row in "a TMPDIR that is a link to a folder" "a relative TMPDIR"; do
+	name="brings the results over from a temporary folder: $row"
+	new_row
+	touch "$work/tests-pass"
+	# shellcheck disable=SC2016 # the script's own $1
+	leaves 'mkdir "$1/attachments/deep" && echo "deep text" >"$1/attachments/deep/file"'
+	# shellcheck disable=SC2016 # the script's own $1
+	echo 'echo "only read" >"$1/read-only.txt" && chmod 444 "$1/read-only.txt"' >>"$work/leave"
+	case "$row" in
+	*link*) ln -s "$row_tmp" "$row_home/tmp" && row_env=(HOME= TMPDIR="$row_home/tmp") ;;
+	*) row_env=(HOME= TMPDIR=../row-tmp) ;;
+	esac
+	row_checks
+	noted="$(cut -f2 "$work/folders" | sort -u)"
+	equals "$name (its results are kept there)" "$(readlink -f "$row_tmp")" "${noted%/workshop-run.*}"
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+	contains "$name (the Summary: line)" $'\n'"Summary: " "$out"
+	equals "$name (a file two folders down)" "deep text" "$(own_text attachments/deep/file)"
+	equals "$name (a file its user may only read)" "only read" "$(own_text read-only.txt)"
+	nothing_left
 done
 
 # Where a run writes its results until it brings them over. Each run has a flaky test, so all four programs write.
@@ -3024,9 +3648,10 @@ unlisted_judged="With a list, a file it doesn't name is new whatever its times, 
  moved in whole. With no list, a file made before that start in a folder moved in after it isn't seen either."
 follows_paragraph() { [[ "$text" == *"$how_judged"*"$unlisted_judged"* ]]; }
 lacks() { [[ "$text" != *"$1"* ]]; }
+# A file's text without backticks and a comment's leading #, and with every line break and run of spaces as one space.
+evened() { tr -d '`' | sed 's/^[[:space:]]*#*//' | tr -s '[:space:]' ' '; }
 for file in .claude/hooks/on-stop.py factory/checks.sh factory/docs/workshop.md factory/CLAUDE.md; do
-	# Without backticks and a comment's leading #, and with every line break and run of spaces as one space.
-	text="$(tr -d '`' <"$source_dir/$file" | sed 's/^[[:space:]]*#*//' | tr -s '[:space:]' ' ')"
+	text="$(evened <"$source_dir/$file")"
 	check "$file says how a file the list doesn't name is judged" follows_paragraph
 	name="$file says what the last widening changed"
 	case "$file" in
@@ -3043,6 +3668,33 @@ for file in .claude/hooks/on-stop.py factory/checks.sh factory/docs/workshop.md 
 	check "$name" grep -qF -- "$how_judged" <<<"$text"
 	check "$name (and no longer by folders)" \
 		test 0 = "$(grep -cF 'a folder stands in for what was removed from it' <<<"$text" || true)"
+done
+name="factory/CLAUDE.md says which records the Gate leaves out"
+text="$(evened <"$source_dir/factory/CLAUDE.md")"
+check "$name" grep -qF -- "its TestResults replace the worktree's, copied but for checks-passed, checks-ignored and\
+ checks-files, with the coverage report's file names changed to the worktree's" <<<"$text"
+check "$name (and no longer the old sentence)" lacks "copied but for checks-passed and checks-ignored"
+name="factory/CLAUDE.md says how the Gate brings the results over"
+check "$name" grep -qF -- "The report's names are changed before the copy starts. The copy goes into a new folder in the\
+ person's cache folder, where sandboxed commands can't write, under a name no one can guess (workshop-results-<id>). Each\
+ folder of it is checked not to be a link and each file is made only where nothing stands at its name. The finished\
+ folder is then moved into place as TestResults in one step, so nothing is made in or beside the worktree before that and\
+ nothing planted there is opened or entered. When that folder can't be made, or the copy or the move fails, as a move\
+ between two file systems does, the copy is removed and the fresh run can't stand in." <<<"$text"
+check "$name (and no longer beside the worktree)" lacks "is made beside the worktree, in .worktrees/"
+name="factory/checks.sh no longer says noclobber follows no link"
+text="$(evened <"$source_dir/factory/checks.sh")"
+check "$name" lacks "With noclobber the shell makes the file itself or fails, so it follows no link."
+# The comment right above write_new: every line since the last one that is no comment.
+text="$(awk '/^write_new\(\)/ { print above; exit } /^#/ { above = above $0 "\n"; next } { above = "" }' \
+	"$source_dir/factory/checks.sh" | evened)"
+contains "$name (and says how a record is made)" "made only where nothing stands at its name" "$text"
+copied_how="Each folder of that copy, a nested one too, is checked once it's entered, and each file in it, and .started,\
+ is made only where nothing stands at its name, so nothing planted there is opened or written through."
+for file in factory/checks.sh factory/CLAUDE.md; do
+	# Of a script, only its header: the comments above its first command.
+	text="$(sed '/^set /q' "$source_dir/$file" | evened)"
+	check "$file says how the results are copied" grep -qF -- "$copied_how" <<<"$text"
 done
 export HOME="$persons_home"
 rm -rf "$stop_work"
