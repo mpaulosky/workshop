@@ -1122,18 +1122,19 @@
   scratch folders tests leave behind don't pile up in the temporary folder, which the Gate's look above a worktree
   lists. Its `EXIT` trap removes the folder with all it holds however the run ends (passed, failed, interrupted or
   stopped at the slow tier's limit), after it stops the process group of the test run still going, fast or slow.
+  Each dotnet build leaves an empty folder in its temporary folder, so a run's builds share one folder of the run's own,
+  which goes with all it holds after the last build, or as the run ends if that comes first. It's another
+  `workshop-run.<random>` directly in `${TMPDIR:-/tmp}`, made right before the first build, and no other command gets it
+  as its `TMPDIR`. The `EXIT` trap stops a build that's still going before it removes the folder, since a build that
+  outlives the run would make it again.
   Each run but `--list` also sweeps `${TMPDIR:-/tmp}` once, before its first step, `--docs` and a tree with no `.slnx`
   included. The sweep removes only an item that meets every condition: it's directly in that folder, the current user
   owns it, its own last-modified time is over 2 hours ago (a folder's own, not its contents'), it isn't a link, and it's
-  a file named `CodeCoverage.*`, a folder named `workshop-tests-<32 lowercase hex digits>` or `workshop-run.*`, or an
-  empty folder with a six-character name. From the temporary folder it also removes an empty folder that is the current
-  user's, hasn't changed for 2 hours and is named by exactly six ASCII letters or digits, and never one that holds
-  anything by then. `dotnet build` leaves one such folder behind for each project or solution it's run on. The sweep
-  takes them with `rmdir`, which looks and removes in one step, and keeps one it can't read. It follows
-  `${TMPDIR:-/tmp}` itself when that's a link. From the person's cache folder (`.cache` in `HOME`), where the run's own
-  results folder goes, it removes only such old `workshop-run.*` folders, and nothing, without a word, when it can't
-  write there. A relative `TMPDIR` counts from the tree, and an exported `noglob` or `GLOBIGNORE` doesn't count. A
-  folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
+  a file named `CodeCoverage.*` or a folder named `workshop-tests-<32 lowercase hex digits>` or `workshop-run.*`. It
+  follows `${TMPDIR:-/tmp}` itself when that's a link. From the person's cache folder (`.cache` in `HOME`), where the
+  run's own results folder goes, it removes only such old `workshop-run.*` folders, and nothing, without a word, when it
+  can't write there. A relative `TMPDIR` counts from the tree, and an exported `noglob` or `GLOBIGNORE` doesn't count.
+  A folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
   the checks' result.
 - `checks.sh` reads the files it lints with `git ls-files -z` and hands each to its linter as `./<path>`, so a name that
   starts with `-`, holds a space or a line break, or that git would quote arrives whole. Two linters get another form.

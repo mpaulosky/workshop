@@ -60,11 +60,14 @@
 # in ${TMPDIR:-/tmp}, which goes with all it holds however the run ends, after a test run that's still going is stopped.
 # A relative TMPDIR counts from the tree. Each run but --list also starts by sweeping old test leftovers out of
 # ${TMPDIR:-/tmp}: the coverage files (CodeCoverage.*) and folders (workshop-tests-<32 hex digits>, workshop-run.*)
-# directly in it that are the current user's and haven't changed for 2 hours, and no link. From the temporary folder it
-# also removes an empty folder that is the current user's, hasn't changed for 2 hours and is named by exactly six ASCII
-# letters or digits, and never one that holds anything by then. dotnet build leaves one behind for each project or
-# solution it's run on. From the person's cache folder it sweeps only such workshop-run.* folders, and nothing when it
-# can't write there. Trouble with removing any of them is a warning and never changes the checks' result.
+# directly in it that are the current user's and haven't changed for 2 hours, and no link. From the person's cache
+# folder it sweeps only such workshop-run.* folders, and nothing when it can't write there. Trouble with removing either
+# is a warning and never changes the checks' result.
+#
+# Each dotnet build leaves an empty folder in its temporary folder, so a run's builds share one folder of the run's own,
+# which goes with all it holds after the last build, or as the run ends if that comes first. It's another new
+# workshop-run.<random> directly in ${TMPDIR:-/tmp}, made right before the first build, and no other command gets it as
+# its TMPDIR. A run that ends during a build stops the build first, since one that goes on would make the folder again.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
@@ -565,15 +568,16 @@ skip() {
 	printf '\n--> skipped: %s\n' "$*"
 }
 
-# Where the test runs' own temporary folder goes and old leftovers are swept from.
+# Where the builds' and the test runs' own temporary folders go and old leftovers are swept from.
 temporary="${TMPDIR:-/tmp}"
-# finish removes the two folders and stops the two processes these name, asks whether the run passed and compares the
+# finish removes the three folders and stops the two processes these name, asks whether the run passed and compares the
 # results folder with own_results_id, so they're set here, before it can run: a caller's variables of the same names
 # never count.
 own_folder=""
 own_results_id=""
 passed=false
 run_folder=""
+build_folder=""
 test_group=""
 limited_watchdog=""
 
@@ -601,20 +605,45 @@ make_own_folder() {
 	fi
 }
 
+# Stops a test run's process group: TERM, then KILL once 10 seconds pass with any of it left. A run that has only just
+# started may not have its group yet, and a build has none, so then its one process gets the signal.
+stop_group() {
+	local tries
+	signal_group TERM "$1" || return 0
+	for ((tries = 0; tries < 100; tries++)); do
+		signal_group 0 "$1" || return 0
+		sleep 0.1
+	done
+	signal_group KILL "$1" || true
+}
+
+signal_group() { kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" -- "$2" 2>/dev/null; }
+
+# Removes the builds' temporary folder, when there is one. Its name is cleared only after that, so finish
+# still removes it when the run is interrupted here, and one that can't be removed gets no second warning.
+remove_build_folder() {
+	[[ -n "$build_folder" ]] || return 0
+	rm -rf -- "$build_folder" 2>/dev/null ||
+		echo "checks.sh: warning: couldn't remove $build_folder, the builds' temporary folder; the checks' result" \
+			"stands" >&2
+	build_folder=""
+}
+
 # Writes the summary, brings the results into TestResults/ and removes the temporary folders whatever happened, and never
 # changes the checks' exit code.
 finish() {
 	local code=$? output summarized=true
 	set +e
 	# A test run, fast or slow, is in its own process group, which an interrupt to the checks doesn't reach, and a slow
-	# one's watchdog would otherwise outlive the checks.
+	# one's watchdog would otherwise outlive the checks. So would a build when only the checks get the signal.
 	if [[ -n "$limited_watchdog" ]]; then
 		kill -TERM "$limited_watchdog" 2>/dev/null
 	fi
 	if [[ -n "$test_group" ]]; then
 		stop_group "$test_group"
 	fi
-	# After the group is stopped, so nothing in it makes the folder again.
+	# After the group or the build is stopped, so nothing in it makes its folder again.
+	remove_build_folder
 	if [[ -n "$run_folder" ]] && ! rm -rf -- "$run_folder" 2>/dev/null; then
 		echo "checks.sh: warning: couldn't remove $run_folder, the test runs' temporary folder; the checks' result" \
 			"stands" >&2
@@ -648,24 +677,12 @@ trap finish EXIT
 # it. In the C locale [0-9a-f] is only those characters. Leftovers can number hundreds of thousands, so find hands them
 # to rm in batches, and it fails when one rm does. Another run may sweep at the same time: what it removed first is no
 # failure.
-#
-# A folder named by six letters or digits can be any program's, so it goes only when it's empty. rmdir finds that out and
-# removes it in one step, so nothing put in it meanwhile is lost. It would remove one that can't be read too, which no
-# one can see is empty, so -readable keeps that. find's own -empty fails on a folder another run just removed.
 sweep_leftovers() {
-	local digits six remove_empty
+	local digits
 	digits="$(printf '[0-9a-f]%.0s' {1..32})"
-	six="$(printf '[0-9A-Za-z]%.0s' {1..6})"
-	# shellcheck disable=SC2016 # sh expands it, not this script
-	remove_empty='code=0
-		for folder; do
-			rmdir --ignore-fail-on-non-empty -- "$folder" || [ ! -e "$folder" ] || code=1
-		done
-		exit "$code"'
 	LC_ALL=C find -H "$temporary" -ignore_readdir_race -mindepth 1 -maxdepth 1 -user "$EUID" -mmin +120 \
-		\( -type d -name "$six" -readable -exec sh -c "$remove_empty" sh {} + -o \
 		\( -type f -name 'CodeCoverage.*' -o -type d \( -name "workshop-tests-$digits" -o -name 'workshop-run.*' \) \) \
-		-exec rm -rf -- {} + \) 2>/dev/null ||
+		-exec rm -rf -- {} + 2>/dev/null ||
 		echo "checks.sh: warning: couldn't remove every old test leftover in $temporary; the checks' result stands" >&2
 }
 sweep_leftovers
@@ -934,16 +951,33 @@ if printf '%s\n' "${runs[@]}" | awk -F'\t' '$2 ~ /(^|,)docker$/ { found = 1 } EN
 	fi
 fi
 
+# Runs dotnet build with the arguments given and build_folder as its TMPDIR. It runs in the background, where bash would
+# have it ignore INT and QUIT, so finish can stop it as it stops a test run. Once it ended its number can be another
+# process's, so finish may not signal it then.
+build() {
+	local code=0
+	(
+		trap - INT QUIT
+		TMPDIR="$build_folder" exec dotnet build "$@"
+	) &
+	test_group=$!
+	wait "$test_group" || code=$?
+	test_group=""
+	return "$code"
+}
+
 step "dotnet build"
-dotnet build "$solution" -c Release --no-restore -warnaserror -p:UseSharedCompilation=false
+build_folder="$(make_folder)"
+build "$solution" -c Release --no-restore -warnaserror -p:UseSharedCompilation=false
 
 # The Workshop's scripts are file-based apps outside the solution, so they're built on their own.
 for script in factory/bin/*.cs; do
 	[[ -f "$script" ]] || continue
 	step "dotnet build $script"
 	# Directory.Build.props already treats warnings as errors; file-based builds refuse -warnaserror.
-	dotnet build "$script" -c Release
+	build "$script" -c Release
 done
+remove_build_folder
 
 step "dotnet format"
 dotnet format "$solution" --verify-no-changes --no-restore
@@ -957,20 +991,6 @@ for line in "${runs[@]}"; do
 	step "Playwright Chromium for $name"
 	"$copy_root/factory/install-chromium.sh" "$(dirname "$project")"
 done
-
-# Stops a test run's process group: TERM, then KILL once 10 seconds pass with any of it left. A run that has only just
-# started may not have its group yet, so then its one process gets the signal.
-stop_group() {
-	local tries
-	signal_group TERM "$1" || return 0
-	for ((tries = 0; tries < 100; tries++)); do
-		signal_group 0 "$1" || return 0
-		sleep 0.1
-	done
-	signal_group KILL "$1" || true
-}
-
-signal_group() { kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" -- "$2" 2>/dev/null; }
 
 # Runs a test project's `dotnet test` (the arguments after the tier and the log) with run_folder as its TMPDIR, in its
 # own session and process group, which finish stops whole when the checks are interrupted. With a log, the run's output
