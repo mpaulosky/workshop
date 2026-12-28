@@ -10,7 +10,9 @@ name: Update Branches
 # The update is made with RELEASE_PR_PAT, since a branch updated with GITHUB_TOKEN starts no CI and so would never
 # merge. Without the PAT the run logs a notice and changes nothing. A push to main made with GITHUB_TOKEN starts no
 # workflow either, so this runs after merges made by a person or with the PAT; workflow_dispatch runs it by hand.
-# Dependabot's pull requests are left alone: Dependabot rebases its own. Pull requests from forks are left alone too.
+#
+# Dependabot's pull requests are never updated here: on one into main this comments "@dependabot rebase", once per
+# head, so Dependabot keeps managing it. Pull requests from forks are left alone.
 "on":
   push:
     branches: [main]
@@ -45,16 +47,37 @@ jobs:
             echo "::notice::RELEASE_PR_PAT is not set, so no branch is updated: one updated with GITHUB_TOKEN starts no CI. Give the release environment RELEASE_PR_PAT to keep auto-merge pull requests up to date."
             exit 0
           fi
+          # Whose comments count as this workflow's: the PAT's own account. Left empty when GitHub doesn't say.
+          login=$(gh api user --jq '.login // empty') || login=""
           gh pr list --repo "$REPO" --state open --limit 100 \
-            --json number,headRefOid,autoMergeRequest,isCrossRepository,author \
-            --jq '.[] | select(.autoMergeRequest != null and (.isCrossRepository | not))
-                  | select(.author.login != "app/dependabot" and .author.login != "dependabot[bot]")
-                  | "\(.number) \(.headRefOid)"' |
-            while read -r number head; do
+            --json number,headRefOid,autoMergeRequest,isCrossRepository,author,baseRefName \
+            --jq 'def dependabot: .author.login == "app/dependabot" or .author.login == "dependabot[bot]";
+                  .[] | select(.autoMergeRequest != null and (.isCrossRepository | not))
+                  | select((dependabot | not) or .baseRefName == "main")
+                  | "\(.number) \(.headRefOid) \(dependabot)"' |
+            while read -r number head dependabot; do
               # Behind when main has commits the head lacks: compare's ahead_by counts them.
               behind=$(gh api "repos/$REPO/compare/$head...$MAIN_SHA" --jq '.ahead_by')
               if [[ "$behind" == "0" ]]; then
                 echo "#$number is up to date"
+                continue
+              fi
+              # Dependabot stops managing a branch that another account updates, so it's asked to rebase its own.
+              if [[ "$dependabot" == "true" ]]; then
+                marker="<!-- update-branches: $head -->"
+                if [[ -z "$login" ]] || ! asked=$(LOGIN="$login" MARKER="$marker" \
+                  gh api --paginate "repos/$REPO/issues/$number/comments?per_page=100" \
+                  --jq '.[] | select(.user.login == env.LOGIN and (.body // "" | contains(env.MARKER))) | .id'); then
+                  echo "::warning::#$number is $behind behind main, and whether Dependabot was already asked to rebase it couldn't be read."
+                elif [[ -n "$asked" ]]; then
+                  echo "#$number is $behind behind main: Dependabot was already asked to rebase it"
+                # -f, since -F would read a value that starts with @ as a file's name.
+                elif gh api "repos/$REPO/issues/$number/comments" --silent \
+                  -f body="@dependabot rebase"$'\n\n'"$marker"; then
+                  echo "#$number was $behind behind main: asked Dependabot to rebase it"
+                else
+                  echo "::warning::#$number is $behind behind main and Dependabot couldn't be asked to rebase it."
+                fi
                 continue
               fi
               # Pinned to the head read above, so a push to the branch meanwhile isn't merged over.
