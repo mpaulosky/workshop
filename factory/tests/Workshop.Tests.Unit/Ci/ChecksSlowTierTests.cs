@@ -30,7 +30,14 @@ namespace Workshop.Tests.Unit.Ci;
 // prompt does. How each ended goes to the file asked, and whether a program the run starts ignores INT or QUIT.
 //
 // A fifth hang, hang-until-told, writes the file hanging, waits for the file go-on, whatever signal comes, and exits 0.
-// The fake dotnet's build does that too when the file build says so.
+//
+// Each fake build writes a line to the file builds: what it builds, its TMPDIR, that folder's mode and what it holds.
+// It then leaves an empty folder with a six-character name and a folder with a file in its TMPDIR, and a folder that
+// can't be emptied when the file build-locks exists. The file build says how the solution's build ends, and
+// build.<script> how a script's does: fail, or hang-until-told, which makes a folder in its TMPDIR once it's told, as a
+// real build that outlives its run does. Each fake command writes its name and its TMPDIR to the file commands, the
+// summary's run its results folder to the file results, and each test run whether the builds' folder is there or gone to
+// the file builds-folder.
 [UnsupportedOSPlatform("windows")]
 public sealed class ChecksSlowTierTests : IDisposable
 {
@@ -45,6 +52,9 @@ public sealed class ChecksSlowTierTests : IDisposable
 			: >"$fake/hanging"
 			until [[ -f "$fake/go-on" ]]; do sleep 0.1; done
 		}
+		command="$1"
+		[[ "$1" != tool ]] || command="tool $2"
+		printf '%s\t%s\n' "$command" "$TMPDIR" >>"$fake/commands"
 		case "$1" in
 		sln)
 			printf 'Project(s)\n----------\n'
@@ -54,9 +64,28 @@ public sealed class ChecksSlowTierTests : IDisposable
 			echo '{"Properties":{"IsTestProject":"true","IsTestingPlatformApplication":"false"}}'
 			;;
 		build)
-			[[ "$(cat "$fake/build" 2>/dev/null)" != hang-until-told ]] || wait_until_told
+			held="$(shopt -s dotglob nullglob && cd "$TMPDIR" && printf '%s ' *)"
+			printf '%s\t%s\t%s\t%s\n' "$2" "$TMPDIR" "$(stat -c %a "$TMPDIR")" "${held% }" >>"$fake/builds"
+			number="$(($(wc -l <"$fake/builds")))"
+			mkdir "$TMPDIR/build$number" "$TMPDIR/filled-$number"
+			: >"$TMPDIR/filled-$number/file"
+			if [[ -f "$fake/build-locks" ]]; then
+				mkdir "$TMPDIR/locked"
+				: >"$TMPDIR/locked/one"
+				chmod 500 "$TMPDIR/locked"
+			fi
+			behaviour="$fake/build"
+			[[ "$2" != *.cs ]] || behaviour="$fake/build.$(basename "$2")"
+			case "$(cat "$behaviour" 2>/dev/null)" in
+			hang-until-told)
+				wait_until_told
+				mkdir -p "$TMPDIR/late"
+				;;
+			fail) exit 1 ;;
+			esac
 			;;
 		run)
+			[[ "$5" == --failed ]] || echo "$5" >>"$fake/results"
 			for arg in "$@"; do
 				[[ "$arg" == --failed ]] && echo Tests.A.Hangs
 			done
@@ -73,6 +102,8 @@ public sealed class ChecksSlowTierTests : IDisposable
 			name="$(basename "$project" .csproj)"
 			held="$(shopt -s dotglob nullglob && cd "$TMPDIR" && printf '%s ' *)"
 			printf '%s\t%s\n' "$TMPDIR" "${held% }" >>"$fake/temporary"
+			built_in="$(head -n 1 "$fake/builds" | cut -f 2)"
+			if [[ -e "$built_in" ]]; then echo there; else echo gone; fi >>"$fake/builds-folder"
 			if [[ ! -f "$fake/coverage" ]]; then
 				(shopt -s nullglob && cd "$fake/../temporary" && printf '%s\n' CodeCoverage.*) >"$fake/coverage"
 			fi
@@ -150,8 +181,8 @@ public sealed class ChecksSlowTierTests : IDisposable
 	// The TMPDIR checks.sh is started with.
 	private string Temporary => Path.Combine(_scratch.Path, "temporary");
 
-	// The empty folder of six letters among the old leftovers.
-	private string EmptyLeftover => Path.Combine(Temporary, "abcdef");
+	// The person's home folder, for a run that gets one.
+	private string Home => Path.Combine(_scratch.Path, "home");
 
 	public void Dispose()
 	{
@@ -398,6 +429,190 @@ public sealed class ChecksSlowTierTests : IDisposable
 		Directory.EnumerateFileSystemEntries(Temporary, "workshop-run.*").Should().BeEmpty();
 	}
 
+	[Theory]
+	[InlineData("build", "pass", "pass", 3, 0)]
+	[InlineData("build", "pass", "fail", 3, 1)]
+	[InlineData("build", "fail", "pass", 1, 1)]
+	[InlineData("build.second.cs", "fail", "pass", 3, 1)]
+	[InlineData("build", "hang-until-told", "pass", 1, null)]
+	[InlineData("build.first.cs", "hang-until-told", "pass", 2, null)]
+	public async Task Checks_HoweverTheBuildsEnd_LeavesNothingInTheTemporaryFolder(
+		string build, string behaviour, string tests, int builds, int? expected)
+	{
+		// Arrange: with no exit code expected, the run is interrupted. env undoes a signal the tests were started
+		// ignoring, which bash couldn't handle.
+		await SetUpAsync(null, Fast);
+		await ScriptsAsync();
+		await BehaveAsync(build, behaviour);
+		await BehaveAsync("Domain.Tests.Unit", tests);
+		await BehaveAsync("Domain.Tests.Unit.rerun", tests);
+
+		// Act
+		using Process checks = Start(
+			"env", ["--default-signal=TERM", "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
+		if (expected is null)
+		{
+			await UntilAsync(() => File.Exists(Path.Combine(FakeBin, "hanging")));
+			(int signalled, string signalOutput, string signalErrors) =
+				await RunAsync(Tree, "kill", ["-TERM", checks.Id.ToString(CultureInfo.InvariantCulture)]);
+			signalled.Should().Be(0, signalOutput + signalErrors);
+			await BehaveAsync("go-on", "");
+		}
+
+		(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
+
+		// Assert
+		if (expected == 0)
+		{
+			exitCode.Should().Be(0, output + errors);
+		}
+		else
+		{
+			exitCode.Should().NotBe(0, output + errors);
+		}
+
+		string[] all = ["Tree.slnx", "factory/bin/first.cs", "factory/bin/second.cs"];
+		(await BuildsAsync()).Select(each => each.Target).Should().Equal(all.Take(builds));
+		Directory.EnumerateFileSystemEntries(Temporary).Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Checks_EachBuild_GetsTheRunsOwnNewTemporaryFolder(bool relative)
+	{
+		// Arrange: a relative TMPDIR counts from the tree.
+		await SetUpAsync(null, Fast);
+		await ScriptsAsync();
+		string earlier = Path.Combine(Temporary, "workshop-run.earlier");
+		Directory.CreateDirectory(earlier);
+		await File.WriteAllTextAsync(Path.Combine(earlier, "file"), "", TestContext.Current.CancellationToken);
+
+		// Act
+		(int exitCode, string output, string errors) =
+			await ChecksAtHomeAsync($"TMPDIR={(relative ? "../temporary" : Temporary)}");
+
+		// Assert
+		exitCode.Should().Be(0, output + errors);
+		(string Target, string Folder, string Mode, string Held)[] builds = await BuildsAsync();
+		builds.Select(build => build.Target).Should().Equal(
+			"Tree.slnx", "factory/bin/first.cs", "factory/bin/second.cs");
+		string folder = builds.Select(build => build.Folder).Distinct().Should().ContainSingle().Which;
+		Path.IsPathFullyQualified(folder).Should().BeTrue(folder);
+		Path.GetDirectoryName(Path.GetFullPath(folder)).Should().Be(Temporary);
+		Path.GetFileName(folder).Should().MatchRegex("^workshop-run\\.[A-Za-z0-9]+$").And.NotBe("workshop-run.earlier");
+		builds[0].Held.Should().BeEmpty();
+		builds.Should().OnlyContain(build => build.Mode == "700");
+		(await GivenAsync()).Should().ContainSingle().Which.Folder.Should().NotBe(folder);
+		string results = (await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "results"), TestContext.Current.CancellationToken)).Should().ContainSingle().Which;
+		$"{results}/".Should().NotStartWith($"{folder}/");
+		$"{folder}/".Should().NotStartWith($"{results}/");
+		File.Exists(Path.Combine(earlier, "file")).Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task Checks_CommandsOtherThanTheBuilds_DoNotGetTheBuildsFolder()
+	{
+		// Arrange: a tool manifest without reportgenerator, so the tools are restored and no coverage is merged.
+		await SetUpAsync(null, Fast);
+		await ScriptsAsync();
+		await File.WriteAllTextAsync(
+			Path.Combine(Tree, "dotnet-tools.json"), "{}\n", TestContext.Current.CancellationToken);
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksAsync("--in", Tree);
+
+		// Assert
+		exitCode.Should().Be(0, output + errors);
+		string[] seen = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "builds-folder"), TestContext.Current.CancellationToken);
+		seen.Should().Equal("gone");
+		(string Command, string Folder)[] commands =
+		[
+			.. (await File.ReadAllLinesAsync(Path.Combine(FakeBin, "commands"), TestContext.Current.CancellationToken))
+				.Select(line => line.Split('\t')).Select(parts => (parts[0], parts[1])),
+		];
+		string[] others = ["restore", "tool restore", "sln", "msbuild", "format", "run"];
+		commands.Select(each => each.Command).Distinct().Should().BeEquivalentTo([.. others, "build", "test"]);
+		commands.Where(each => others.Contains(each.Command)).Should().OnlyContain(each => each.Folder == Temporary);
+	}
+
+	[Fact]
+	public async Task Checks_BuildFolderCannotBeMade_FailsWithoutABuild()
+	{
+		// Arrange
+		await SetUpAsync(null, Fast);
+		await ScriptsAsync();
+		await ExecutableAsync(
+			"mktemp",
+			"""
+			#!/usr/bin/env bash
+			: >"$(dirname "$0")/mktemp-ran"
+			echo "mktemp: the stand-in fails" >&2
+			exit 1
+
+			""");
+
+		// Act
+		(int exitCode, string output, string errors) = await ChecksAtHomeAsync();
+
+		// Assert
+		File.Exists(Path.Combine(FakeBin, "mktemp-ran")).Should().BeTrue(output + errors);
+		exitCode.Should().NotBe(0, output + errors);
+		File.Exists(Path.Combine(FakeBin, "builds")).Should().BeFalse();
+		File.Exists(Path.Combine(FakeBin, "calls")).Should().BeFalse();
+		File.Exists(Path.Combine(Tree, "TestResults", "checks-passed")).Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData("pass", "pass", 0)]
+	[InlineData("pass", "fail", 1)]
+	[InlineData("fail", "pass", null)]
+	public async Task Checks_BuildFolderCannotBeRemoved_WarnsOnceAndKeepsTheExitCode(
+		string build, string tests, int? expected)
+	{
+		// Arrange: with no exit code expected, any but 0 will do.
+		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root removes a folder without write permission too.");
+		await SetUpAsync(null, Fast);
+		await BehaveAsync("build", build);
+		await BehaveAsync("build-locks", "");
+		await BehaveAsync("Domain.Tests.Unit", tests);
+		await BehaveAsync("Domain.Tests.Unit.rerun", tests);
+
+		try
+		{
+			// Act
+			(int exitCode, string output, string errors) = await ChecksAtHomeAsync();
+
+			// Assert
+			if (expected is null)
+			{
+				exitCode.Should().NotBe(0, output + errors);
+			}
+			else
+			{
+				exitCode.Should().Be(expected, output + errors);
+			}
+
+			string folder = (await BuildsAsync()).Should().ContainSingle().Which.Folder;
+			errors.Split('\n').Where(line => line.Contains("warning", StringComparison.Ordinal)).Should().Equal(
+				$"checks.sh: warning: couldn't remove {folder}, the builds' temporary folder; the checks' result stands");
+			(output + errors).Should().NotContain(Path.Combine(folder, "locked"));
+			Directory.GetDirectories(Temporary, "workshop-run.*").Should().Equal(folder);
+			Directory.GetDirectories(Path.Combine(Home, ".cache"), "workshop-run.*").Should().BeEmpty();
+			output.Split('\n').Should().ContainSingle(line => line.StartsWith("Summary: ", StringComparison.Ordinal));
+			File.Exists(Path.Combine(Tree, "TestResults", "steps.tsv")).Should().BeTrue();
+		}
+		finally
+		{
+			foreach (string locked in Directory.GetDirectories(Temporary, "locked", SearchOption.AllDirectories))
+			{
+				File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+			}
+		}
+	}
+
 	[Fact]
 	public async Task Checks_FastRunFails_KeepsItsExitCodeAndOutput()
 	{
@@ -422,24 +637,31 @@ public sealed class ChecksSlowTierTests : IDisposable
 	[Fact]
 	public async Task Checks_RunFolderCannotBeMade_FailsWithoutATestRun()
 	{
-		// Arrange
+		// Arrange: the first folder is the builds', and the test runs' is the second.
 		await SetUpAsync(null, Fast);
 		await ExecutableAsync(
 			"mktemp",
 			"""
 			#!/usr/bin/env bash
-			: >"$(dirname "$0")/mktemp-ran"
+			fake="$(dirname "$0")"
+			if [[ ! -f "$fake/mktemp-passed-on" ]]; then
+				: >"$fake/mktemp-passed-on"
+				PATH="${PATH#*:}"
+				exec mktemp "$@"
+			fi
+			: >"$fake/mktemp-ran"
 			echo "mktemp: the stand-in fails" >&2
 			exit 1
 
 			""");
 
 		// Act
-		(int exitCode, string output, string errors) = await ChecksAsync("--in", Tree);
+		(int exitCode, string output, string errors) = await ChecksAtHomeAsync();
 
 		// Assert
 		File.Exists(Path.Combine(FakeBin, "mktemp-ran")).Should().BeTrue(output + errors);
 		exitCode.Should().NotBe(0, output + errors);
+		(await BuildsAsync()).Select(build => build.Target).Should().Equal("Tree.slnx");
 		File.Exists(Path.Combine(FakeBin, "calls")).Should().BeFalse();
 		File.Exists(Path.Combine(Tree, "TestResults", "checks-passed")).Should().BeFalse();
 	}
@@ -464,8 +686,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 		// Assert
 		exitCode.Should().Be(0, output + errors);
 		output.Split('\n')[0].Should().Be(first);
-		Directory.EnumerateFileSystemEntries(Temporary).Should().HaveCount(files.Length + 1);
-		Directory.Exists(EmptyLeftover).Should().BeTrue();
+		Directory.EnumerateFileSystemEntries(Temporary).Should().HaveCount(files.Length);
 		foreach (string file in files)
 		{
 			File.Exists(file).Should().BeTrue(file);
@@ -733,11 +954,13 @@ public sealed class ChecksSlowTierTests : IDisposable
 	[Fact]
 	public async Task Checks_CallersVariablesNamedAsItsOwn_TouchesNothingTheyName()
 	{
-		// Arrange: a run that ends before it has a test run, with the caller's own folder and processes in the variables
-		// the checks' exit reads.
+		// Arrange: a run that ends before it has a build or a test run, with the caller's own folders and processes in the
+		// variables the checks' exit reads.
 		await SetUpAsync(null, Fast);
 		string folder = Path.Combine(_scratch.Path, "callers");
 		Directory.CreateDirectory(folder);
+		string buildFolder = Path.Combine(_scratch.Path, "callers-build");
+		Directory.CreateDirectory(buildFolder);
 		using Process first = Start("sleep", ["300"]);
 		using Process second = Start("sleep", ["300"]);
 		try
@@ -748,6 +971,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 				"env",
 				[
 					$"run_folder={folder}",
+					$"build_folder={buildFolder}",
 					$"test_group={first.Id.ToString(CultureInfo.InvariantCulture)}",
 					$"limited_watchdog={second.Id.ToString(CultureInfo.InvariantCulture)}",
 					"bash", Path.Combine(Copy, "factory", "checks.sh"), "--docs", "--in", Tree,
@@ -757,6 +981,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 			exitCode.Should().Be(0, output + errors);
 			errors.Should().NotContain("stop_group", "there's no test run to stop");
 			Directory.Exists(folder).Should().BeTrue();
+			Directory.Exists(buildFolder).Should().BeTrue();
 			// A process that was signalled is seen to end a moment later.
 			await Task.Delay(500, TestContext.Current.CancellationToken);
 			first.HasExited.Should().BeFalse("test_group is the checks' own");
@@ -884,7 +1109,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 	}
 
 	// One leftover of each name the sweep removes, last changed 2 hours and 5 minutes ago. Returns the file each one is
-	// or holds, so nothing for EmptyLeftover, which holds none.
+	// or holds.
 	private async Task<string[]> OldLeftoversAsync()
 	{
 		string[] folders =
@@ -900,10 +1125,9 @@ public sealed class ChecksSlowTierTests : IDisposable
 			await File.WriteAllTextAsync(file, "kept", TestContext.Current.CancellationToken);
 		}
 
-		Directory.CreateDirectory(EmptyLeftover);
 		DateTime old = DateTime.UtcNow.AddMinutes(-125);
 		File.SetLastWriteTimeUtc(coverage, old);
-		foreach (string folder in folders.Append(EmptyLeftover))
+		foreach (string folder in folders)
 		{
 			Directory.SetLastWriteTimeUtc(folder, old);
 		}
@@ -917,6 +1141,25 @@ public sealed class ChecksSlowTierTests : IDisposable
 		string[] lines = await File.ReadAllLinesAsync(
 			Path.Combine(FakeBin, "temporary"), TestContext.Current.CancellationToken);
 		return [.. lines.Select(line => line.Split('\t')).Select(parts => (parts[0], parts[1]))];
+	}
+
+	// Two scripts in the tree's factory/bin, which checks.sh builds one by one.
+	private async Task ScriptsAsync()
+	{
+		string folder = Path.Combine(Tree, "factory", "bin");
+		Directory.CreateDirectory(folder);
+		foreach (string name in new[] { "first.cs", "second.cs" })
+		{
+			await File.WriteAllTextAsync(Path.Combine(folder, name), "", TestContext.Current.CancellationToken);
+		}
+	}
+
+	// What each fake build built, its TMPDIR, and that folder's mode and what it held as the build started, in order.
+	private async Task<(string Target, string Folder, string Mode, string Held)[]> BuildsAsync()
+	{
+		string[] lines = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "builds"), TestContext.Current.CancellationToken);
+		return [.. lines.Select(line => line.Split('\t')).Select(parts => (parts[0], parts[1], parts[2], parts[3]))];
 	}
 
 	private Task BehaveAsync(string name, string behaviour)
@@ -934,6 +1177,16 @@ public sealed class ChecksSlowTierTests : IDisposable
 	private Task<(int ExitCode, string Output, string Errors)> ChecksAsync(params string[] args)
 	{
 		return RunAsync(Tree, "bash", [Path.Combine(Copy, "factory", "checks.sh"), .. args]);
+	}
+
+	// The checks with a home folder of their own, so the run's own folder goes into its .cache, and with the environment
+	// variables given.
+	private Task<(int ExitCode, string Output, string Errors)> ChecksAtHomeAsync(params string[] variables)
+	{
+		return RunAsync(
+			Tree,
+			"env",
+			[$"HOME={Home}", .. variables, "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree]);
 	}
 
 	// The line --list prints right after its restore line.

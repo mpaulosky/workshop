@@ -35,9 +35,6 @@ public sealed class ChecksScriptTests : IDisposable
 	private const string TestFolder31 = "workshop-tests-0123456789abcdef0123456789abcde";
 	private const string TestFolder = TestFolder31 + "f";
 
-	// A name of six ASCII letters or digits, as the empty folders have that dotnet build leaves behind.
-	private const string SixCharacters = "abcdef";
-
 	// How checks.sh starts the line that names a Markdown file with a line break in its path.
 	private const string PassedOver = "checks.sh: markdownlint-cli2 passes over a file name with a line break, "
 		+ "so rename this Markdown file: ";
@@ -56,8 +53,6 @@ public sealed class ChecksScriptTests : IDisposable
 		"./-q.md", "./a b.md", "./café.md", ":./a[b].md", "./:x.md", ":./:!x.md", "./ x.md", ":./a\"b.md", "./a -> b.md",
 		@":./a\nb.md", "./new é.md", ":./li\uFFFDb.md",
 	];
-
-	private const UnixFileMode OwnersAll = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
 	private readonly TempDirectory _scratch = new();
 	private readonly string _copy = FindCopy();
@@ -285,7 +280,7 @@ public sealed class ChecksScriptTests : IDisposable
 	[Fact]
 	public async Task Checks_OldLeftoverOfAnotherUser_IsKept()
 	{
-		// Arrange
+		// Arrange: a find that asks for another user's items wherever the sweep asks for the current user's.
 		await EmptyTreeAsync();
 		(string Name, string Type)[] items =
 			[("CodeCoverage.abc", "file"), (TestFolder, "folder"), ("workshop-run.abc", "folder")];
@@ -294,9 +289,22 @@ public sealed class ChecksScriptTests : IDisposable
 			await ItemAsync(Path.Combine(Temporary, name), type, Old);
 		}
 
-		string empty = Path.Combine(Temporary, SixCharacters);
-		await EmptyFolderAsync(empty, Old);
-		await FindAsAnotherUserAsync();
+		await StandInAsync(
+			"find",
+			"""
+			args=()
+			previous=""
+			for arg in "$@"; do
+				if [[ "$previous" == -user || "$previous" == -uid ]]; then
+					arg=$((EUID + 1))
+					: >"$(dirname "$0")/replaced"
+				fi
+				args+=("$arg")
+				previous="$arg"
+			done
+			PATH="${PATH#*:}"
+			exec find "${args[@]}"
+			""");
 
 		// Act
 		(int exitCode, string output) = await ChecksAsync();
@@ -308,9 +316,6 @@ public sealed class ChecksScriptTests : IDisposable
 		{
 			(await HoldsAsync(Path.Combine(Temporary, name), type)).Should().BeTrue(name);
 		}
-
-		Directory.Exists(empty).Should().BeTrue();
-		Directory.EnumerateFileSystemEntries(empty).Should().BeEmpty();
 	}
 
 	[Theory]
@@ -544,92 +549,15 @@ public sealed class ChecksScriptTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData(false, "abcdef")]
-	[InlineData(false, "ABCDEF")]
-	[InlineData(false, "012345")]
-	// Each end of each range.
-	[InlineData(false, "azAZ09")]
-	[InlineData(false, "abcdef", "ABCDEF", "012345")]
-	[InlineData(true, "abcdef")]
-	public async Task Checks_OldEmptySixCharacterFolder_IsRemoved(bool throughLink, params string[] names)
-	{
-		// Arrange
-		ArgumentNullException.ThrowIfNull(names);
-		await EmptyTreeAsync();
-		foreach (string name in names)
-		{
-			await EmptyFolderAsync(Path.Combine(Temporary, name), Old);
-		}
-
-		string link = Path.Combine(_scratch.Path, "link");
-		Directory.CreateSymbolicLink(link, Temporary);
-
-		// Act
-		(int exitCode, string output) = await ChecksAsync(temporary: throughLink ? link : Temporary);
-
-		// Assert
-		exitCode.Should().Be(0, output);
-		Directory.EnumerateFileSystemEntries(Temporary).Should().BeEmpty();
-		WarningsIn(output).Should().BeEmpty();
-	}
-
-	[Theory]
-	[InlineData(SixCharacters, "empty folder", Young)]
-	// Not empty.
-	[InlineData(SixCharacters, "folder with a file", Old)]
-	[InlineData(SixCharacters, "folder with a hidden file", Old)]
-	[InlineData(SixCharacters, "folder with a folder", Old)]
-	[InlineData(SixCharacters, "folder with a dead link", Old)]
-	// Another name.
-	[InlineData("abcde", "empty folder", Old)]
-	[InlineData("abcdefg", "empty folder", Old)]
-	[InlineData("abc-ef", "empty folder", Old)]
-	[InlineData("abc_ef", "empty folder", Old)]
-	[InlineData("abc.ef", "empty folder", Old)]
-	[InlineData("abc ef", "empty folder", Old)]
-	[InlineData("abcd\u00e9", "empty folder", Old)]
-	// Another type.
-	[InlineData(SixCharacters, "empty file", Old)]
-	[InlineData(SixCharacters, "link to an empty folder", Old)]
-	// One folder deeper.
-	[InlineData("other/" + SixCharacters, "empty folder", Old)]
-	public async Task Checks_SixCharacterFolderThatMissesOneCondition_IsKept(string name, string kind, int minutes)
+	[InlineData("abcdef")]
+	[InlineData("ABCDEF")]
+	[InlineData("012345")]
+	public async Task Checks_OldEmptySixCharacterFolder_IsKept(string name)
 	{
 		// Arrange
 		await EmptyTreeAsync();
-		string item = Path.Combine(Temporary, name);
-		string target = Path.Combine(_scratch.Path, "target");
-		await EmptyFolderAsync(target, Old);
-		Directory.CreateDirectory(kind is "empty file" or "link to an empty folder" ? Temporary : item);
-		switch (kind)
-		{
-			case "folder with a file":
-				await File.WriteAllTextAsync(Path.Combine(item, "file"), "kept", TestContext.Current.CancellationToken);
-				break;
-			case "folder with a hidden file":
-				await File.WriteAllTextAsync(Path.Combine(item, ".file"), "kept", TestContext.Current.CancellationToken);
-				break;
-			case "folder with a folder":
-				Directory.CreateDirectory(Path.Combine(item, "folder"));
-				break;
-			case "folder with a dead link":
-				File.CreateSymbolicLink(Path.Combine(item, "link"), "nowhere");
-				break;
-			case "empty file":
-				await File.WriteAllBytesAsync(item, [], TestContext.Current.CancellationToken);
-				break;
-			case "link to an empty folder":
-				Directory.CreateSymbolicLink(item, target);
-				break;
-		}
-
-		await AgeAsync(item, minutes);
-		string parent = Path.GetDirectoryName(item)!;
-		if (parent != Temporary)
-		{
-			await AgeAsync(parent, Old);
-		}
-
+		string folder = Path.Combine(Temporary, name);
+		await EmptyFolderAsync(folder);
 		string swept = Path.Combine(Temporary, "CodeCoverage.swept");
 		await ItemAsync(swept, "file", Old);
 
@@ -638,183 +566,9 @@ public sealed class ChecksScriptTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0, output);
-		WarningsIn(output).Should().BeEmpty();
 		File.Exists(swept).Should().BeFalse();
-		Path.Exists(item).Should().BeTrue();
-		File.Exists(item).Should().Be(kind == "empty file");
-		new FileInfo(item).LinkTarget.Should().Be(kind == "link to an empty folder" ? target : null);
-		Directory.Exists(target).Should().BeTrue();
-		string[] held = kind == "empty file" ? [] : [.. Directory.EnumerateFileSystemEntries(item).Select(HeldAs)];
-		held.Should().Equal(kind switch
-		{
-			"folder with a file" => ["file: kept"],
-			"folder with a hidden file" => [".file: kept"],
-			"folder with a folder" => ["folder/"],
-			"folder with a dead link" => ["link -> nowhere"],
-			_ => [],
-		});
-
-		static string HeldAs(string path)
-		{
-			string name = Path.GetFileName(path);
-			return new FileInfo(path).LinkTarget is { } leadsTo ? $"{name} -> {leadsTo}"
-				: Directory.Exists(path) ? $"{name}/"
-				: $"{name}: {File.ReadAllText(path)}";
-		}
-	}
-
-	[Fact]
-	public async Task Checks_SixCharacterFolderFilledDuringTheSweep_IsKeptWithItsContents()
-	{
-		// Arrange: whichever program removes the folder, something is put in it right before.
-		await EmptyTreeAsync();
-		string folder = Path.Combine(Temporary, SixCharacters);
-		await EmptyFolderAsync(folder, Old);
-		foreach (string program in new[] { "rmdir", "rm" })
-		{
-			await BeforeRemovingAsync(program, """printf 'just written' >"$arg/file" """);
-		}
-
-		// Act
-		(int exitCode, string output) = await ChecksAsync();
-
-		// Assert
-		exitCode.Should().Be(0, output);
-		File.Exists(Path.Combine(StandIns, "raced")).Should().BeTrue();
-		Directory.EnumerateFileSystemEntries(folder).Should().Equal(Path.Combine(folder, "file"));
-		string held = await File.ReadAllTextAsync(
-			Path.Combine(folder, "file"), TestContext.Current.CancellationToken);
-		held.Should().Be("just written");
-	}
-
-	[Theory]
-	[InlineData("before the look")]
-	[InlineData("before the removal")]
-	public async Task Checks_AnotherSweepRemovesASixCharacterFolderFirst_WarnsOfNothing(string moment)
-	{
-		// Arrange
-		await EmptyTreeAsync();
-		string folder = Path.Combine(Temporary, SixCharacters);
-		await EmptyFolderAsync(folder, Old);
-		if (moment == "before the look")
-		{
-			await StandInAsync(
-				"find",
-				"""
-				args=()
-				for arg in "$@"; do
-					if [[ "$arg" == -readable || "$arg" == -empty ]]; then
-						args+=(-exec touch "$(dirname "$0")/raced" \; -exec rmdir {} \;)
-					fi
-					args+=("$arg")
-				done
-				PATH="${PATH#*:}"
-				exec find "${args[@]}"
-				""");
-		}
-		else
-		{
-			await BeforeRemovingAsync("rmdir", """rmdir "$arg" """);
-		}
-
-		// Act
-		(int exitCode, string output) = await ChecksAsync();
-
-		// Assert
-		exitCode.Should().Be(0, output);
-		File.Exists(Path.Combine(StandIns, "raced")).Should().BeTrue();
-		Directory.Exists(folder).Should().BeFalse();
+		Directory.Exists(folder).Should().BeTrue();
 		WarningsIn(output).Should().BeEmpty();
-	}
-
-	[Theory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public async Task Checks_SixCharacterFolderCannotBeRemoved_WarnsOnceAndPasses(bool withCoverageFile)
-	{
-		// Arrange: a home folder of its own, so the run's own folder never has to go into the locked one.
-		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root removes a folder without write permission too.");
-		await EmptyTreeAsync();
-		string folder = Path.Combine(Temporary, SixCharacters);
-		await EmptyFolderAsync(folder, Old);
-		if (withCoverageFile)
-		{
-			await ItemAsync(Path.Combine(Temporary, "CodeCoverage.abc"), "file", Old);
-		}
-
-		File.SetUnixFileMode(Temporary, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-		try
-		{
-			// Act
-			(int exitCode, string output) = await ChecksAsync(home: Path.Combine(_scratch.Path, "home"));
-
-			// Assert
-			exitCode.Should().Be(0, output);
-			WarningsIn(output).Should().Equal(SweepWarning);
-			output.Should().NotContain(SixCharacters).And.NotContain("CodeCoverage.abc");
-			Directory.Exists(folder).Should().BeTrue();
-		}
-		finally
-		{
-			File.SetUnixFileMode(Temporary, OwnersAll);
-		}
-	}
-
-	[Fact]
-	public async Task Checks_UnreadableSixCharacterFolderOfAnotherUser_IsKeptWithoutAWarning()
-	{
-		// Arrange
-		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root reads any folder.");
-		await EmptyTreeAsync();
-		string folder = Path.Combine(Temporary, SixCharacters);
-		await EmptyFolderAsync(folder, Old);
-		await FindAsAnotherUserAsync();
-		File.SetUnixFileMode(folder, UnixFileMode.None);
-		try
-		{
-			// Act
-			(int exitCode, string output) = await ChecksAsync();
-
-			// Assert
-			exitCode.Should().Be(0, output);
-			File.Exists(Path.Combine(StandIns, "replaced")).Should().BeTrue();
-			Directory.Exists(folder).Should().BeTrue();
-			WarningsIn(output).Should().BeEmpty();
-		}
-		finally
-		{
-			File.SetUnixFileMode(folder, OwnersAll);
-		}
-	}
-
-	[Fact]
-	public async Task Checks_UnreadableSixCharacterFolder_IsKept()
-	{
-		// Arrange: no one can see that it's empty.
-		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root reads any folder.");
-		await EmptyTreeAsync();
-		string folder = Path.Combine(Temporary, SixCharacters);
-		await EmptyFolderAsync(folder, Old);
-		File.SetUnixFileMode(folder, UnixFileMode.None);
-		string swept = Path.Combine(Temporary, "CodeCoverage.swept");
-		await ItemAsync(swept, "file", Old);
-		try
-		{
-			// Act
-			(int exitCode, string output) = await ChecksAsync();
-
-			// Assert
-			exitCode.Should().Be(0, output);
-			File.Exists(swept).Should().BeFalse();
-			Directory.Exists(folder).Should().BeTrue();
-		}
-		finally
-		{
-			if (Directory.Exists(folder))
-			{
-				File.SetUnixFileMode(folder, OwnersAll);
-			}
-		}
 	}
 
 	[Fact]
@@ -823,9 +577,9 @@ public sealed class ChecksScriptTests : IDisposable
 		// Arrange
 		await EmptyTreeAsync();
 		string home = Path.Combine(_scratch.Path, "home");
-		string folder = Path.Combine(home, ".cache", SixCharacters);
+		string folder = Path.Combine(home, ".cache", "abcdef");
 		string swept = Path.Combine(home, ".cache", "workshop-run.abc");
-		await EmptyFolderAsync(folder, Old);
+		await EmptyFolderAsync(folder);
 		await ItemAsync(swept, "folder", Old);
 
 		// Act
@@ -837,52 +591,32 @@ public sealed class ChecksScriptTests : IDisposable
 		Directory.Exists(folder).Should().BeTrue();
 	}
 
-	[Fact]
-	public async Task Checks_LocaleWithMoreLettersFromAToZ_SweepsOnlyAsciiNames()
-	{
-		// Arrange: a computer without this locale still shows the one each find over the temporary folder runs in.
-		await EmptyTreeAsync();
-		string folder = Path.Combine(Temporary, "abcd\u00e9");
-		await EmptyFolderAsync(folder, Old);
-		await StandInAsync(
-			"find",
-			"""
-			[[ "$*" == *"$TMPDIR"* ]] && echo "$LC_ALL" >>"$(dirname "$0")/locales"
-			PATH="${PATH#*:}"
-			exec find "$@"
-			""");
-
-		// Act
-		(int exitCode, string output) = await ChecksAsync(locale: "en_US.UTF-8");
-
-		// Assert
-		exitCode.Should().Be(0, output);
-		Directory.Exists(folder).Should().BeTrue();
-		string[] locales = await File.ReadAllLinesAsync(
-			Path.Combine(StandIns, "locales"), TestContext.Current.CancellationToken);
-		locales.Should().NotBeEmpty().And.OnlyContain(locale => locale == "C");
-	}
-
 	[Theory]
 	[InlineData("checks.sh")]
 	[InlineData("CLAUDE.md")]
-	public async Task Documents_SweepOfTheTemporaryFolder_NameTheEmptySixCharacterFolders(string document)
+	public async Task Documents_FoldersDotnetBuildLeaves_SayOnceWhatTheRunDoes(string document)
 	{
 		// Arrange
-		const string Sentence = "From the temporary folder it also removes an empty folder that is the current user's, "
-			+ "hasn't changed for 2 hours and is named by exactly six ASCII letters or digits, and never one that holds "
-			+ "anything by then.";
+		const string Sentence = "Each dotnet build leaves an empty folder in its temporary folder, so a run's builds "
+			+ "share one folder of the run's own, which goes with all it holds after the last build, or as the run ends "
+			+ "if that comes first.";
+		bool script = document == "checks.sh";
 
 		// Act
-		IEnumerable<string> lines = await File.ReadAllLinesAsync(
+		string[] lines = await File.ReadAllLinesAsync(
 			Path.Combine(_copy, "factory", document), TestContext.Current.CancellationToken);
-		if (document == "checks.sh")
-		{
-			lines = lines.TakeWhile(line => line != "set -euo pipefail").Select(line => line.TrimStart('#'));
-		}
 
-		// Assert
-		Regex.Replace(string.Join(' ', lines), @"\s+", " ").Should().Contain(Sentence);
+		// Assert: a word broken after its hyphen still counts.
+		string described = OnOneLine(script ? lines.TakeWhile(line => line != "set -euo pipefail") : lines);
+		Regex.Count(described, Regex.Escape(Sentence)).Should().Be(1);
+		OnOneLine(lines).Should().NotMatchRegex(
+			"(?i)six- ?character|six characters|6- ?character|six ASCII|six letters");
+
+		string OnOneLine(IEnumerable<string> text)
+		{
+			IEnumerable<string> words = script ? text.Select(line => Regex.Replace(line, @"^\s*#+", "")) : text;
+			return Regex.Replace(string.Join(' ', words), @"\s+", " ");
+		}
 	}
 
 	[Fact]
@@ -1769,6 +1503,12 @@ public sealed class ChecksScriptTests : IDisposable
 		await AgeAsync(path, minutes);
 	}
 
+	private static async Task EmptyFolderAsync(string path)
+	{
+		Directory.CreateDirectory(path);
+		await AgeAsync(path, Old);
+	}
+
 	private static async Task<bool> HoldsAsync(string path, string type)
 	{
 		string file = type == "folder" ? Path.Combine(path, "file") : path;
@@ -1783,52 +1523,6 @@ public sealed class ChecksScriptTests : IDisposable
 		(int exitCode, string output) = await RunAsync(
 			Path.GetDirectoryName(path)!, "touch", "-h", "-d", $"@{time}", path);
 		exitCode.Should().Be(0, output);
-	}
-
-	private static async Task EmptyFolderAsync(string path, int minutes)
-	{
-		Directory.CreateDirectory(path);
-		await AgeAsync(path, minutes);
-	}
-
-	// A find that asks for another user's items wherever the sweep asks for the current user's.
-	private async Task FindAsAnotherUserAsync()
-	{
-		await StandInAsync(
-			"find",
-			"""
-			args=()
-			previous=""
-			for arg in "$@"; do
-				if [[ "$previous" == -user || "$previous" == -uid ]]; then
-					arg=$((EUID + 1))
-					: >"$(dirname "$0")/replaced"
-				fi
-				args+=("$arg")
-				previous="$arg"
-			done
-			PATH="${PATH#*:}"
-			exec find "${args[@]}"
-			""");
-	}
-
-	// A stand-in that runs a command right before the program removes the six-character folder, whose path is in $arg.
-	private Task BeforeRemovingAsync(string program, string command)
-	{
-		return StandInAsync(
-			program,
-			$$"""
-			self="$(basename "$0")"
-			stand_ins="$(dirname "$0")"
-			PATH="${PATH#*:}"
-			for arg in "$@"; do
-				if [[ "$arg" == */{{SixCharacters}} ]]; then
-					: >"$stand_ins/raced"
-					{{command.TrimEnd()}}
-				fi
-			done
-			exec "$self" "$@"
-			""");
 	}
 
 	// A bash script that runs in place of a program checks.sh calls.
