@@ -1299,7 +1299,8 @@ public sealed class ChecksSlowTierTests : IDisposable
 			File.CreateSymbolicLink(Path.Combine(programs, Path.GetFileName(program)), program);
 		}
 
-		return [$"PATH={FakeBin}:{programs}", .. variables, "bash", Path.Combine(Copy, "factory", "checks.sh"), "--in", Tree];
+		string checks = Path.Combine(Copy, "factory", "checks.sh");
+		return [$"PATH={FakeBin}:{programs}", .. variables, "bash", checks, "--in", Tree];
 	}
 
 	// The process ID of the fake build that hangs alone.
