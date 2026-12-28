@@ -110,6 +110,46 @@ public sealed class RepositoryConfigTests
 		outcome.Value!.PersonReviewsProtected.Should().BeFalse();
 	}
 
+	// The issues here come from people who can write, so a job adds the files its work needs without asking.
+	[Fact]
+	public void Load_TheRepositorysConfig_LetsJobsAddFiles()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.GateRules.JobsMayAddFiles.Should().BeTrue();
+	}
+
+	[Theory]
+	[InlineData("factory/docs/workshop.md", " ## Protected paths ", " ## ")]
+	[InlineData("factory/CLAUDE.md", " - `gate.cs` runs the main checkout's `checks.sh", " - `Gate` (")]
+	public void Docs_JobsMayAddFiles_SayWhatItAllowsAndWhatItDoesnt(string file, string start, string end)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(start);
+		string text = ReadCollapsed(file);
+
+		// Act
+		int from = text.IndexOf(start, StringComparison.Ordinal);
+		from.Should().BeGreaterThanOrEqualTo(0, $"{file} should have {start}");
+		int to = text.IndexOf(end, from + start.Length, StringComparison.Ordinal);
+		to.Should().BeGreaterThan(from, $"{file} should have {end} after {start}");
+
+		// Assert
+		text[from..to].Should().Contain(
+			"With `gate.jobsMayAddFiles` `true` in `factory/config.json`, `false` when left out, a Workshop job may also "
+			+ "change or add a protected file the issue doesn't name. The Gate lists each in `gate.json` as `addedFiles` "
+			+ "and in `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json` and `.claude/hooks/**` "
+			+ "still need the issue to name them, a file the Workshop owns is always refused, and the issue's author needs "
+			+ "write access, which the move to Spec records as `JobEvent.AuthorCanWrite`. The setting counts only when the "
+			+ "main checkout's `factory/config.json` is the file GitHub's `main` holds.");
+	}
+
 	// With the setting off, the repository's own docs would be wrong to say a person reads each protected change.
 	[Theory]
 	[InlineData("CLAUDE.md", "Don't arm auto-merge on a pull request that changes")]
@@ -164,7 +204,7 @@ public sealed class RepositoryConfigTests
 		text[from..to].Should().Contain("`personReviewsProtected`")
 			.And.Contain("no person reads a protected diff before the push")
 			.And.Contain("a `humanPaths` change doesn't stop at Approve")
-			.And.Contain("The issue still has to name each protected file");
+			.And.Contain("needn't name each protected file");
 	}
 
 	// A file's text with each run of whitespace as one space, so a pinned sentence holds however its lines wrap.

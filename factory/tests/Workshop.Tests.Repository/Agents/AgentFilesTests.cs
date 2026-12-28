@@ -2621,6 +2621,53 @@ public sealed partial class AgentFilesTests
 				+ "Gate can check.");
 	}
 
+	private const string WhereJobsMayAddFiles =
+		"This section counts only where `gate.jobsMayAddFiles` is `true` in `factory/config.json`, and never on a "
+		+ "manual job, whose rules stay as they are elsewhere in this file. Left out, the setting is `false`, and the "
+		+ "rules elsewhere in this file stand alone. Where it's `true`, a job may change or add a protected file the "
+		+ "issue doesn't name, with no question and no approval, and this section wins over a rule that says otherwise. "
+		+ "Two kinds stay as they are: `.claude/settings.json`, `.claude/settings.local.json` and `.claude/hooks/**`, "
+		+ "which only the issue body can name, and the files the Workshop owns, which no job changes.";
+
+	// The four agents that decide which protected files a job changes say the same of the setting, and then what it
+	// changes for their own part. The section is compared whole, so nothing is dropped from it or added to it.
+	[Theory]
+	[InlineData(
+		"workshop-intake",
+		"Don't ask for a protected file the body doesn't name, and don't list it in `protectedFiles`: that list still "
+		+ "holds only what the body names. Still ask when the change needs one of `.claude/settings.json`, "
+		+ "`.claude/settings.local.json` or `.claude/hooks/**` that the body doesn't name. Still reject an issue whose "
+		+ "change needs any protected file when its author's `permission` isn't `admin` or `write`.")]
+	[InlineData(
+		"workshop-spec-writer",
+		"Name each protected file the job needs under `## Files` and mark it `(protected)`, on a first spec, a "
+		+ "send-back for tests and a widening alike, whether or not a list you were given names it. Write `BLOCKED:` for "
+		+ "a protected file only when it's one of the two kinds above.")]
+	[InlineData(
+		"workshop-builder",
+		"When the work the spec asks for needs a protected file its Files don't mark `(protected)`, change it, and name "
+		+ "it in `build.md` with why the work needs it. Stop with `STATUS: BLOCKED` for a protected file only when it's "
+		+ "one of the two kinds above.")]
+	[InlineData(
+		"workshop-approver",
+		"A fix that needs a protected file the issue doesn't name is neither escalated nor made a follow-up for that "
+		+ "alone: rule it as any other, unless the file is one of the two kinds above, which still escalates. The files "
+		+ "your prompt lists as added are ones the issue doesn't name, so judge for each whether the job's work needs it, "
+		+ "and answer `changes` for one it doesn't. Every other rule on protected files stays: a changed one that "
+		+ "`gate.json` lists in neither `protectedChanged` nor `addedFiles` still escalates, and so does a listed one "
+		+ "that needs a person's go-ahead it doesn't have.")]
+	public void Instructions_WhereJobsMayAddFiles_SayWhatChangesAndWhatStays(string agent, string own)
+	{
+		// Arrange
+		string text = File.ReadAllText(AgentPath(agent)).ReplaceLineEndings("\n");
+
+		// Act
+		string[] section = Blocks(Section(text, "## Where jobs may add files"));
+
+		// Assert
+		section.Should().Equal("## Where jobs may add files", WhereJobsMayAddFiles, own);
+	}
+
 	// A level-2 section of a Markdown file with \n line endings, from its heading's own line to the next such heading or
 	// the file's end.
 	internal static string Section(string text, string heading)

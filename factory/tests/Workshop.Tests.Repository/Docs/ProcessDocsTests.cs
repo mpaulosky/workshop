@@ -143,8 +143,8 @@ public sealed class ProcessDocsTests
 		"factory/src/Workshop/Gates/ProtectedPaths.cs",
 		"public static class ProtectedPaths",
 		"<summary> Matches changed paths against <c>protectedPaths</c> in <c>factory/config.json</c>: the paths a job "
-		+ "changes only when intake names the file, and then only after a person's review where "
-		+ "<c>personReviewsProtected</c> is <c>true</c>. </summary>")]
+		+ "changes only when intake names the file or <c>gate.jobsMayAddFiles</c> lets the job add it, and then only after "
+		+ "a person's review where <c>personReviewsProtected</c> is <c>true</c>. </summary>")]
 	[InlineData(
 		"factory/src/Workshop/Dashboards/StageIndicators.cs",
 		"private static List<JobIndicator> Intake(JobFolder folder)",
@@ -487,8 +487,10 @@ public sealed class ProcessDocsTests
 		note.Should().Be(
 			"- **Protected paths:** `personReviewsProtected` is `false` in this repository's `factory/config.json`, so "
 			+ "here no person reads a protected diff before the push and a `humanPaths` change doesn't stop at Approve: "
-			+ "the reviewers, always with the security reviewer, and the approver judge it. The issue still has to name "
-			+ "each protected file, as the rule above the marker says.");
+			+ "the reviewers, always with the security reviewer, and the approver judge it. `gate.jobsMayAddFiles` "
+			+ "is `true` here too, so an issue whose author has write access needn't name each protected file, whatever the "
+			+ "rule above the marker says: a job adds the ones its work needs. It still has to name "
+			+ "`.claude/settings.json`, `.claude/settings.local.json` and any file under `.claude/hooks/`.");
 	}
 
 	[Theory]
