@@ -12359,7 +12359,7 @@ public sealed class WorkshopSkillTests
 		""";
 
 	private const string PersonsMilestoneCadence = """
-		export CDPATH=/ RELEASE_CADENCE=milestone cadence=milestone merged= look=theirs
+		export CDPATH=/ RELEASE_CADENCE=milestone cadence=milestone merged=theirs look=theirs
 
 		""";
 
