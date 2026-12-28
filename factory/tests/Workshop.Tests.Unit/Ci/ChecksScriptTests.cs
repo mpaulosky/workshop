@@ -684,7 +684,8 @@ public sealed class ChecksScriptTests : IDisposable
 
 	// markdownlint-cli2 passes over a path that holds a line break without a word, so the Markdown step fails on one. A
 	// "|" stands between two names, and U+FFFD in a name for the byte 0xFF, as in AwkwardFileNames. The xpg_echo row's
-	// file is tracked too, and its run has that shell option, with which echo turns an escaped line break into a real one.
+	// file is tracked too, and its run has that shell option, with which echo turns an escaped line break into a real
+	// one.
 	[Theory]
 	[InlineData("tracked", "a\nb.md", @"$'a\nb.md'")]
 	[InlineData("new", "a\nb.md", @"$'a\nb.md'")]
