@@ -9515,10 +9515,12 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		string half = ((char)0xD800).ToString();
+		string otherHalf = ((char)0xDC00).ToString();
 
 		// Act
 		IReadOnlyList<string> standing = ProtectedPaths.StandingFor(
-			[".claude/hooks/**"], [$".Claude/hooks/{half}.py", $"notes/{half}.md"]);
+			[".claude/hooks/**", $"rules/{half}.md"],
+			[$".Claude/hooks/{half}.py", $"notes/{half}.md", $"rules/{otherHalf}.md"]);
 
 		// Assert
 		standing.Should().Equal($".Claude/hooks/{half}.py");
