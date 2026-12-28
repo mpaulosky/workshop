@@ -81,13 +81,15 @@ This section counts only where `gate.jobsMayAddFiles` is `true` in `factory/conf
 whose rules stay as they are elsewhere in this file. Left out, the setting is `false`, and the rules elsewhere in this
 file stand alone. Where it's `true`, a job may change or add a protected file the issue doesn't name, with no question
 and no approval, and this section wins over a rule that says otherwise. Two kinds stay as they are:
-`.claude/settings.json`, `.claude/settings.local.json` and `.claude/hooks/**`, which only the issue body can name, and
-the files the Workshop owns, which no job changes.
+`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json` and the paths
+`gate.issueMustName` in `factory/config.json` lists, which only the issue body can name, and the files the Workshop
+owns, which no job changes.
 
 Don't ask for a protected file the body doesn't name, and don't list it in `protectedFiles`: that list still holds
 only what the body names. Still ask when the change needs one of `.claude/settings.json`,
-`.claude/settings.local.json` or `.claude/hooks/**` that the body doesn't name. Still reject an issue whose change
-needs any protected file when its author's `permission` isn't `admin` or `write`.
+`.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json` or the paths `gate.issueMustName` lists that
+the body doesn't name. Still reject an issue whose change needs any protected file when its author's `permission` isn't
+`admin` or `write`.
 
 ## Your answer
 

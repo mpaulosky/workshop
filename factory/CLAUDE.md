@@ -452,7 +452,8 @@
   refuses one without `admin` or `write` with `Job.UntrustedAuthor`, a GitHub call that fails with its error, and an
   `intake.json` it can't read, leaving the job at Intake. With `gate.jobsMayAddFiles` `true` and no file listed, an
   author who can't write, or a GitHub call that fails, refuses nothing: the move goes on without recording
-  `JobEvent.AuthorCanWrite`, and the Gate lets the job add no file. A 404 there reads as `none`, since an
+  `JobEvent.AuthorCanWrite`, and the Gate lets the job add no file; the failed call leaves a line in the move's
+  warning (`Pipeline.CommentWarning`). A 404 there reads as `none`, since an
   organisation's member may not be the repository's collaborator. The move records the files it checked
   (`JobEvent.ProtectedFiles`), and the Gate and the go-ahead's protected patch trust only those of the files
   `intake.json` lists (`Job.TrustedProtectedFiles`): one it lists after the move, or on a job whose `job.json` can't
@@ -632,10 +633,12 @@
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`.
   With `gate.jobsMayAddFiles` `true` in `factory/config.json`, `false` when left out, a Workshop job may also change
   or add a protected file the issue doesn't name. The Gate lists each in `gate.json` as `addedFiles` and in
-  `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json` and `.claude/hooks/**` still need the
-  issue to name them, a file the Workshop owns is always refused, and the issue's author needs write access, which the
-  move to Spec records as `JobEvent.AuthorCanWrite`. The setting counts only when the main checkout's
-  `factory/config.json` is the file GitHub's `main` holds.
+  `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`,
+  `factory/workshop.json` and the paths `gate.issueMustName` lists still need the issue to name them, a file the
+  Workshop owns is always refused, and an added file is compared with both in any letter case. The issue's author needs
+  write access, which the move to Spec records as `JobEvent.AuthorCanWrite`. The setting counts only when the main
+  checkout's `factory/config.json` is the file GitHub's `main` holds, and its `factory/workshop.json` is too, or
+  GitHub's `main` has none.
   Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same
   protected patch the head has now. A patch it can't read holds the push. That hold is for a repository where a
@@ -643,7 +646,8 @@
   `true` when left out, and a value that isn't `true` or `false` is refused with `Config.Invalid`). `gate.cs` reads
   it from the main checkout's config and hands it to `Gate`, never from the job's worktree. With `false`, a passing
   `--push` isn't held: it pushes the named protected changes, resting on no go-ahead, so a job stopped and resumed
-  during the run still pushes, and a file intake didn't name still fails with `Gate.ProtectedPath`. Every passing run
+  during the run still pushes, and a file intake didn't name still fails with `Gate.ProtectedPath`, unless
+  `gate.jobsMayAddFiles` lets the job add it. Every passing run
   of a Workshop job then writes `noPersonReview` to `gate.json` (`GateReport.NoPersonReview`), pushed or not and
   whatever it changed; a manual job's run never does, and the field is left out when it's `false`.
   `personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the file GitHub's

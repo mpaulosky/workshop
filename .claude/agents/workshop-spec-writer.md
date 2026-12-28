@@ -176,8 +176,9 @@ This section counts only where `gate.jobsMayAddFiles` is `true` in `factory/conf
 whose rules stay as they are elsewhere in this file. Left out, the setting is `false`, and the rules elsewhere in this
 file stand alone. Where it's `true`, a job may change or add a protected file the issue doesn't name, with no question
 and no approval, and this section wins over a rule that says otherwise. Two kinds stay as they are:
-`.claude/settings.json`, `.claude/settings.local.json` and `.claude/hooks/**`, which only the issue body can name, and
-the files the Workshop owns, which no job changes.
+`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json` and the paths
+`gate.issueMustName` in `factory/config.json` lists, which only the issue body can name, and the files the Workshop
+owns, which no job changes.
 
 Name each protected file the job needs under `## Files` and mark it `(protected)`, on a first spec, a send-back for
 tests and a widening alike, whether or not a list you were given names it. Write `BLOCKED:` for a protected file only

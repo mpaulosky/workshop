@@ -164,7 +164,8 @@ public sealed record Job(
 	[JsonIgnore]
 	public bool AuthorCanWrite => Track == JobTrack.Workshop && LastSpec is { AuthorCanWrite: true };
 
-	private JobEvent? LastSpec => History.LastOrDefault(move => move.To == JobStage.Spec);
+	/// <summary>Gets the job's latest move to <see cref="JobStage.Spec" />, or none when it never got there.</summary>
+	internal JobEvent? LastSpec => History.LastOrDefault(move => move.To == JobStage.Spec);
 
 	/// <summary>
 	///   Narrows the protected files intake lists to the ones trusted as listed: on a Workshop job, only those its last

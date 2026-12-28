@@ -20,11 +20,12 @@ namespace Workshop.Gates;
 public static class ProtectedPaths
 {
 	/// <summary>
-	///   Gets the patterns of the Claude Code settings and hooks, which hold an agent back: a job changes one only when
-	///   its issue names it, whatever <c>gate.jobsMayAddFiles</c> says.
+	///   Gets the patterns a job changes only when its issue names the file, in every repository and whatever
+	///   <c>gate.jobsMayAddFiles</c> says: the Claude Code settings and hooks, which hold an agent back, and
+	///   <c>factory/workshop.json</c>, whose list says which files the Workshop owns.
 	/// </summary>
-	public static IReadOnlyList<string> HoldingAgents { get; } =
-		[".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/**"];
+	public static IReadOnlyList<string> KeptBack { get; } =
+		[".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/**", "factory/workshop.json"];
 
 	/// <summary>
 	///   Returns the paths that match any pattern, in their given order. In a pattern, <c>**/</c> matches any number of
@@ -40,11 +41,27 @@ public static class ProtectedPaths
 	{
 		ArgumentNullException.ThrowIfNull(patterns);
 		ArgumentNullException.ThrowIfNull(paths);
-		Regex[] matchers = [.. patterns.Select(ToRegex)];
+		Regex[] matchers = [.. patterns.Select(pattern => ToRegex(pattern))];
 		return [.. paths.Where(path => matchers.Any(matcher => matcher.IsMatch(path)))];
 	}
 
-	private static Regex ToRegex(string pattern)
+	/// <summary>
+	///   Returns the paths that could stand for a file a pattern matches, in their given order: the ones
+	///   <see cref="Touched" /> gives, in any letter case, since a file system that ignores it reads both as one file, and
+	///   an entry in the place of a folder whose files a pattern matches, such as a link at <c>.claude/hooks</c>.
+	/// </summary>
+	/// <param name="patterns">The patterns, such as <c>.claude/hooks/**</c>.</param>
+	/// <param name="paths">Repository-relative paths with <c>/</c> separators.</param>
+	/// <returns>The paths among <paramref name="paths" /> that stand for such a file.</returns>
+	public static IReadOnlyList<string> StandingFor(IReadOnlyList<string> patterns, IEnumerable<string> paths)
+	{
+		ArgumentNullException.ThrowIfNull(patterns);
+		ArgumentNullException.ThrowIfNull(paths);
+		Regex[] matchers = [.. patterns.Select(pattern => ToRegex(pattern, RegexOptions.IgnoreCase))];
+		return [.. paths.Where(path => matchers.Any(matcher => matcher.IsMatch(path) || matcher.IsMatch(path + "/")))];
+	}
+
+	private static Regex ToRegex(string pattern, RegexOptions options = RegexOptions.None)
 	{
 		StringBuilder regex = new("^");
 		for (int i = 0; i < pattern.Length; i++)
@@ -73,7 +90,7 @@ public static class ProtectedPaths
 		// Singleline makes . match a line break; \z is the very end, where $ also matches before a final line break.
 		return new Regex(
 			regex.Append(@"\z").ToString(),
-			RegexOptions.CultureInvariant | RegexOptions.Singleline,
+			options | RegexOptions.CultureInvariant | RegexOptions.Singleline,
 			TimeSpan.FromSeconds(1));
 	}
 }

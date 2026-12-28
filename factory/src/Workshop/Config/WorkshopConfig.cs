@@ -20,8 +20,9 @@ namespace Workshop.Config;
 /// <param name="MaxBuildRounds">How many build rounds a job gets before a person is asked.</param>
 /// <param name="Labels">The issue labels.</param>
 /// <param name="ProtectedPaths">
-///   Globs of the paths a job changes only when intake names the file, and then only after a person's review, unless
-///   <paramref name="PersonReviewsProtected" /> is <see langword="false" />.
+///   Globs of the paths a job changes only when intake names the file or <see cref="GateSettings.JobsMayAddFiles" />
+///   lets the job add it, and then only after a person's review, unless <paramref name="PersonReviewsProtected" /> is
+///   <see langword="false" />.
 /// </param>
 /// <param name="HumanPaths">
 ///   Globs of the paths whose change a person decides on: a job that changes one is escalated at Approve, unless
@@ -197,6 +198,11 @@ public sealed record WorkshopConfig(
 		if (config.Gate?.TestFolders is { } tests && !AreFolders(tests))
 		{
 			return "gate.testFolders needs a list of folders, each ending in /";
+		}
+
+		if (config.Gate?.IssueMustName is { } byIssue && byIssue.Any(string.IsNullOrWhiteSpace))
+		{
+			return "gate.issueMustName needs a list of non-empty globs";
 		}
 
 		if (config.ProtectedPaths is null)

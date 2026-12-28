@@ -7,7 +7,11 @@
 	"concurrency": 4,
 	"maxBuildRounds": 3,
 	"gate": {
-		"jobsMayAddFiles": true
+		"jobsMayAddFiles": true,
+		"issueMustName": [
+			".github/hooks/**",
+			"personal/settings.json"
+		]
 	},
 	"labels": {
 		"queue": "workshop",

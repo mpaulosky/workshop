@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using Workshop.Gates;
+
 namespace Workshop.Config;
 
 /// <summary>
@@ -27,17 +29,27 @@ namespace Workshop.Config;
 /// </param>
 /// <param name="JobsMayAddFiles">
 ///   Whether a Workshop job may change or add a protected file its issue doesn't name, when the issue's author has
-///   write access: never the Claude Code settings and hooks (<see cref="Gates.ProtectedPaths.HoldingAgents" />) and
-///   never a file the Workshop owns. Left out, <c>false</c>.
+///   write access: never one of <see cref="OnlyByIssue" /> and never a file the Workshop owns. Left out, <c>false</c>.
+/// </param>
+/// <param name="IssueMustName">
+///   Globs of the protected paths beside <see cref="ProtectedPaths.KeptBack" /> that only an issue may name, whatever
+///   <paramref name="JobsMayAddFiles" /> says; left out, none.
 /// </param>
 public sealed record GateSettings(
 	int MaxLineWidth = 120,
 	IReadOnlyList<string>? CodeFolders = null,
 	IReadOnlyList<string>? TestFolders = null,
-	bool JobsMayAddFiles = false)
+	bool JobsMayAddFiles = false,
+	IReadOnlyList<string>? IssueMustName = null)
 {
 	/// <summary>Lines stop at 120 columns, the code is under <c>src/</c> and the tests under <c>tests/</c>.</summary>
 	public static GateSettings Default { get; } = new();
+
+	/// <summary>
+	///   Globs of the protected paths a job changes only when its issue names the file: the ones every repository keeps
+	///   back, then its own <see cref="IssueMustName" />.
+	/// </summary>
+	public IReadOnlyList<string> OnlyByIssue => [.. ProtectedPaths.KeptBack, .. IssueMustName ?? []];
 
 	/// <summary>The code folders: <see cref="CodeFolders" />, or <c>src/</c> when it's left out.</summary>
 	public IReadOnlyList<string> Code => CodeFolders ?? ["src/"];

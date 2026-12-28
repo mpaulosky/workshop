@@ -1107,8 +1107,11 @@ again before the next gate or baseline.
    round"` and stop. When the failures include `Gate.ProtectedPath` and the job's last move to Build
    (`job.cs show <n>`) was for it too, the builder changed a protected file the issue doesn't name twice:
    `job.cs move <n> escalated --note "gate failed again: Gate.ProtectedPath"` and stop.
-   Where `gate.jobsMayAddFiles` is `true`, `Gate.ProtectedPath` names only a safety file the issue doesn't name, a
-   file the Workshop owns, or a file of a job whose author's write access wasn't recorded.
+   Where `gate.jobsMayAddFiles` is `true`, `Gate.ProtectedPath` names only a file that still needs the issue to name it
+   (`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json` and the paths
+   `gate.issueMustName` lists), a file the Workshop owns, a file of a job whose author's write access wasn't recorded,
+   or any the issue doesn't name while the main checkout's `factory/config.json` or `factory/workshop.json` isn't the
+   one GitHub's `main` holds.
 4. `PASS` then `PUSHED`: open the pull request with one command, run outside the sandbox. `<title>` is
    `<type>(<scope>): <Summary>` and `<body>` the body's text, each from your conversation and each in single quotes
    with every `'` in it written `'\''`, since both carry the issue's words:
@@ -1145,9 +1148,10 @@ again before the next gate or baseline.
    `PullRequest.MilestoneNotSet`, the pull request is open without its milestone: run the same command again, which
    only sets it. Refused with `GitHub.ServerError` after its last try, or with another of GitHub's failures, stop and
    tell the person, quoting the message.
-5. `PASS` then `HELD`: the branch changed the protected files intake's `protectedFiles` names (`gate.json`'s
-   `protectedChanged`), and nothing was pushed, so open no pull request (one opened in an earlier Round keeps its old
-   head): a person reads the change first (step 6.8). `job.cs move <n> review`.
+5. `PASS` then `HELD`: the branch changed the protected files intake's `protectedFiles` names or, where
+   `gate.jobsMayAddFiles` is `true`, ones the issue doesn't name (`gate.json`'s `protectedChanged` lists both), and
+   nothing was pushed, so open no pull request (one opened in an earlier Round keeps its old head): a person reads the
+   change first (step 6.8). `job.cs move <n> review`.
 6. Otherwise, and never after `Gate.JobMoved` (step 5.2), `job.cs move <n> review`.
 
 After a run that passed and wasn't held, when `gate.json`'s `addedFiles` names any and you haven't commented that same
