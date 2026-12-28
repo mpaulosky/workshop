@@ -8927,7 +8927,9 @@ public sealed class WorkshopSkillTests
 			*" count" | *" default") ;;
 			gpg.ssh.defaultKeyCommand*) person gpg.ssh.program "$SCRATCH/person.sh"
 				person gpg.ssh.defaultKeyCommand "$SCRATCH/person.sh" ;;
-			gpg.openpgp.program*) person gpg.program "$SCRATCH/person.sh" ;;
+			# One setting under two names: git takes the one the person wrote last.
+			gpg.openpgp.program*) person gpg.program "$SCRATCH/none.sh"
+				person gpg.openpgp.program "$SCRATCH/person.sh" ;;
 			*) person "$key" "$SCRATCH/person.sh" ;;
 		esac
 		[[ $key != gpg.ssh.program ]] || person user.signingKey 'key::ssh-ed25519 person'
@@ -9033,6 +9035,8 @@ public sealed class WorkshopSkillTests
 				$"{exit}|{output}|{error}".Should().Be("2||NO WORKTREE\n");
 				calls.Where(call => !call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal))
 					.Should().BeEmpty("git is asked nothing else before the command refuses");
+				calls.Should().HaveCount(
+					BranchReviewSkillTests.TopLevelLooks(row), "the look at `.git` refuses before git is asked");
 				before.Should().Contain("./bin/dotnet", "the comparison has to read the folder");
 				after.Should().Be(before, "no `dotnet` starts and nothing is changed");
 			}

@@ -565,6 +565,8 @@ public sealed class BranchReviewSkillTests
 		{ "pull-diverged", Pull, false, 128, "", Local, "" },
 		{ "fetch-unreachable", Fetch, false, 128, "", Unmoved, "" },
 		{ "log-failed-listing", Ahead, false, 1, "", Local, "" },
+		// The person's own programs can't be listed: git's defaults never stand in for them.
+		{ "log-failed-listing-persons", Ahead, false, 1, "", Local, "" },
 		{ "pull-failed-listing", Pull, false, 1, "", Unmoved, "" },
 		{ "pull-cdpath", Pull, false, 0, PullPrinted, Pulled, "" },
 		{ "pull", Pull, false, 0, PullPrinted, Pulled, "defined" },
@@ -862,7 +864,8 @@ public sealed class BranchReviewSkillTests
 		rm -f "$SCRATCH"/*.ran
 		if [[ $ROW == *failed-listing* ]]; then
 			mkdir -p "$SCRATCH/bin"
-			printf '#!/bin/bash\n[[ " $* " != *" config "* ]] || exit 7\nexec %s "$@"\n' "$(command -v git)" \
+			listing=config; [[ $ROW != *-persons ]] || listing='config --show-scope'
+			printf '#!/bin/bash\n[[ " $* " != *" %s "* ]] || exit 7\nexec %s "$@"\n' "$listing" "$(command -v git)" \
 				> "$SCRATCH/bin/git"
 			chmod +x "$SCRATCH/bin/git"
 		fi
@@ -1034,12 +1037,15 @@ public sealed class BranchReviewSkillTests
 	[InlineData("own-credential-url", "person")]
 	[InlineData("own-credential-two", "person,second")]
 	[InlineData("own-credential-system", "person")]
+	// The one remote program the pull itself starts, in the checkout, where its objects have an alternate.
+	[InlineData("own-alternates", "person")]
 	public async Task SafeGitCommand_PersonsOwnRemotePrograms_AreTheOnesThatRun(string row, string ran)
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(row);
 		ArgumentNullException.ThrowIfNull(ran);
-		string script = SafeGitScript(SafeGitCommand(WorkshopSkillPath), ".", "", Fetch);
+		bool pull = row == "own-alternates";
+		string script = SafeGitScript(SafeGitCommand(WorkshopSkillPath), ".", "", pull ? Pull : Fetch, pull);
 		string scratch = Directory.CreateTempSubdirectory("own-programs-test-").FullName;
 
 		try
@@ -1071,7 +1077,7 @@ public sealed class BranchReviewSkillTests
 				"plain git has to run the checkout's rival, or a quiet run here proves nothing");
 			exit.Should().Be(0, error);
 			started.Should().Equal(ran.Split(','), "the person's programs run and the checkout's rival doesn't");
-			read.Should().Be(OnlyOriginMoved);
+			read.Should().Be(pull ? BranchMovedToo : OnlyOriginMoved);
 		}
 		finally
 		{
@@ -1135,6 +1141,7 @@ public sealed class BranchReviewSkillTests
 		esac
 		case $ROW in
 			own-ssh) person core.sshCommand "$SCRATCH/person.sh" ;;
+			own-alternates) planted person ''; person core.alternateRefsCommand "$SCRATCH/person.sh" ;;
 			own-ssh-system) git config --file "$SCRATCH/system" core.sshCommand "$SCRATCH/person.sh" ;;
 			own-credential) person credential.helper "$SCRATCH/person.sh" ;;
 			own-credential-url) person "credential.$web.helper" "$SCRATCH/person.sh" ;;
@@ -1181,7 +1188,7 @@ public sealed class BranchReviewSkillTests
 				insteadof-other) for from in . / "$SCRATCH/" "$at" origin; do
 						git config --add "url.ext::$program .insteadOf" "$from"
 					done ;;
-				alternates | all*) git clone -q --bare "$SCRATCH/evil.git" "$SCRATCH/$name-alternate.git"
+				alternates | own-alternates | all*) git clone -q --bare "$SCRATCH/evil.git" "$SCRATCH/$name-alternate.git"
 					echo "$SCRATCH/$name-alternate.git/objects" > .git/objects/info/alternates
 					git config core.alternateRefsCommand "$program" ;;
 			esac
@@ -1341,6 +1348,7 @@ public sealed class BranchReviewSkillTests
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(worktree);
 		string script = SafeGitScript(SafeGitCommand(WorkshopSkillPath), folder, worktree, command, command == Pull);
 		string scratch = Directory.CreateTempSubdirectory("safe-git-folder-test-").FullName;
 		string callsPath = Path.Combine(scratch, "calls");
@@ -1382,6 +1390,8 @@ public sealed class BranchReviewSkillTests
 			$"{exit}|{output}|{error}".Should().Be("2||NO WORKTREE\n");
 			calls.Where(call => !call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal)).Should().BeEmpty(
 				"git is asked nothing else before the command refuses");
+			calls.Should().HaveCount(
+				(worktree.Length > 0 ? 1 : 0) + TopLevelLooks(row), "the look at `.git` refuses before git is asked");
 			before.Should().Contain("./work/staged.txt", "the comparison has to read the checkout");
 			after.Should().Be(before, "nothing is changed or made, in either checkout or in ~/.cache");
 		}
@@ -1390,6 +1400,10 @@ public sealed class BranchReviewSkillTests
 			Directory.Delete(scratch, recursive: true);
 		}
 	}
+
+	// How often git is asked for the top-level folder of a refused one: only where its `.git` is a sound file or folder,
+	// so what the two looks refuse is told apart, though git itself refuses an empty `.git` file too.
+	internal static int TopLevelLooks(string row) => row is "core-worktree" or "main-core-worktree" or "link" ? 1 : 0;
 
 	// Every file, folder and link below the scratch folder with what it holds, but for the noted calls.
 	internal const string EverythingInScratch = """
