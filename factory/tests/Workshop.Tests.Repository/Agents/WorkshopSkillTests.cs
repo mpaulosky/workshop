@@ -2964,10 +2964,10 @@ public sealed class WorkshopSkillTests
 		inOrder.Select(sentence => step.IndexOf(sentence, StringComparison.Ordinal)).Should().BeInAscendingOrder();
 		Regex.Matches(skill, Regex.Escape("**The trusted diff**")).Should().ContainSingle("it's stated in step 6.1 alone");
 		Regex.Matches(file, Regex.Escape("mktemp -d ~/.cache/")).Should().HaveCount(
-			6,
-			"only the merge script, the merge check, the trusted diff and the fetch of a missing main make a repository, "
-			+ "so no read has a copy of its own, the fifth folder is the one of the reviewers' copy, and the sixth holds "
-			+ "the worktree diff's copy of the index");
+			7,
+			"only the merge script, the merge check, the trusted diff, the fetch of a missing main and the safe git "
+			+ "command's fetch make a repository, so no read has a copy of its own, the sixth folder is the one of the "
+			+ "reviewers' copy, and the seventh holds the worktree diff's copy of the index");
 		FetchMainScript().Should().NotContain(" diff ", "the repository that fetched main from GitHub makes no diff");
 		Regex.Matches(file, @"\bdiff --no-ext-diff\b").Should().HaveCount(
 			2, "one command makes every diff of two commits, and one the diff of a manual Job's uncommitted work");
