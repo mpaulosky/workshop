@@ -8978,23 +8978,28 @@ public sealed class GateTests : IDisposable
 	// protectedPaths compares a path as git does, so none of these is one of them: a folder in another letter case, and
 	// deploy/key.txt, which only gate.issueMustName lists. Each kind of path an unnamed change may not reach is here:
 	// the ones every repository keeps back, this one's own, and the owned folder and file. .Claude-old is only close.
+	// The issue naming an owned one, as in the last two rows, changes nothing.
 	[Theory]
-	[InlineData(".Claude/settings.json")]
-	[InlineData(".CLAUDE/settings.local.json")]
-	[InlineData(".Claude/hooks/on-stop.py")]
-	[InlineData(".Claude/hooks")]
-	[InlineData("Factory/workshop.json")]
-	[InlineData(".GitHub/hooks/pre-push")]
-	[InlineData("Personal/settings.json")]
-	[InlineData("deploy/key.txt")]
-	[InlineData("Factory/bin/tool.sh")]
-	[InlineData("FACTORY/BIN")]
-	[InlineData("Factory/engine.json")]
-	public async Task GateJobAsync_JobsMayAddFilesAndAKeptBackPathNoProtectedPathMatches_FailsNamingIt(string path)
+	[InlineData("", ".Claude/settings.json")]
+	[InlineData("", ".CLAUDE/settings.local.json")]
+	[InlineData("", ".Claude/hooks/on-stop.py")]
+	[InlineData("", ".Claude/hooks")]
+	[InlineData("", "Factory/workshop.json")]
+	[InlineData("", ".GitHub/hooks/pre-push")]
+	[InlineData("", "Personal/settings.json")]
+	[InlineData("", "deploy/key.txt")]
+	[InlineData("", "Factory/bin/tool.sh")]
+	[InlineData("", "FACTORY/BIN")]
+	[InlineData("", "Factory/engine.json")]
+	[InlineData("Factory/bin/tool.sh", "Factory/bin/tool.sh")]
+	[InlineData("FACTORY/BIN", "FACTORY/BIN")]
+	public async Task GateJobAsync_JobsMayAddFilesAndAKeptBackPathNoProtectedPathMatches_FailsNamingIt(
+		string named, string path)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(named);
 		Gate sut = GateAdding();
-		await MarkedJobAsync();
+		await MarkedJobAsync(Listed(named));
 		Diff($"A\0{path}\0A\0.Claude-old/settings.json\0M\0global.json\0M\0src/UI/Program.cs\0");
 
 		// Act
