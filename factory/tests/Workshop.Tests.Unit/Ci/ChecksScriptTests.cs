@@ -557,7 +557,7 @@ public sealed class ChecksScriptTests : IDisposable
 		// Arrange
 		await EmptyTreeAsync();
 		string folder = Path.Combine(Temporary, name);
-		await EmptyFolderAsync(folder);
+		await OldEmptyFolderAsync(folder);
 		string swept = Path.Combine(Temporary, "CodeCoverage.swept");
 		await ItemAsync(swept, "file", Old);
 
@@ -579,7 +579,7 @@ public sealed class ChecksScriptTests : IDisposable
 		string home = Path.Combine(_scratch.Path, "home");
 		string folder = Path.Combine(home, ".cache", "abcdef");
 		string swept = Path.Combine(home, ".cache", "workshop-run.abc");
-		await EmptyFolderAsync(folder);
+		await OldEmptyFolderAsync(folder);
 		await ItemAsync(swept, "folder", Old);
 
 		// Act
@@ -1503,7 +1503,7 @@ public sealed class ChecksScriptTests : IDisposable
 		await AgeAsync(path, minutes);
 	}
 
-	private static async Task EmptyFolderAsync(string path)
+	private static async Task OldEmptyFolderAsync(string path)
 	{
 		Directory.CreateDirectory(path);
 		await AgeAsync(path, Old);
