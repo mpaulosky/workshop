@@ -46,7 +46,8 @@ public sealed partial class UpdateBranchesWorkflowTests
 
 	// The stand-in gh. It reads world.json beside it, and appends each call to calls.log and each write to writes.jsonl,
 	// a write it then fails too. Like gh, it runs the --jq filter on each page, prints a null as an empty line, and
-	// prints a refused call's answer on its output, unfiltered. It fails any call, option or field it doesn't know.
+	// prints a refused call's answer on its output, unfiltered, and nothing there when the connection fails, as it does for
+	// a lookup of the comments that fails. It fails any call, option or field it doesn't know.
 	private const string StandInGh = """
 		#!/usr/bin/env bash
 		set -euo pipefail
@@ -66,6 +67,10 @@ public sealed partial class UpdateBranchesWorkflowTests
 		refuse() {
 			[[ "$silent" == true ]] || echo '{"message":"Refused","status":"403"}'
 			echo "gh: Refused (HTTP 403)" >&2
+			exit 1
+		}
+		disconnect() {
+			echo "error connecting to api.github.com" >&2
 			exit 1
 		}
 		ask() { jq -rc "$@" "$world"; }
@@ -171,11 +176,11 @@ public sealed partial class UpdateBranchesWorkflowTests
 			[[ -n "$pull" ]] || fail "unknown pull request: $route"
 			if [[ "$method" == GET ]]; then
 				reading="$(jq -r .reading <<<"$pull")"
-				[[ "$reading" != Fails ]] || refuse
+				[[ "$reading" != Fails ]] || disconnect
 				pages="$(jq '.comments | length' <<<"$pull")"
 				for ((page = 0; page < pages; page++)); do
 					jq -c --argjson page "$page" '.comments[$page]' <<<"$pull" | answer
-					[[ "$reading" != FailsAfterFirstPage ]] || refuse
+					[[ "$reading" != FailsAfterFirstPage ]] || disconnect
 					[[ "$paginate" == true ]] || break
 				done
 			else
