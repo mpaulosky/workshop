@@ -860,7 +860,7 @@ part "checks.sh reruns a failed test once"
 # leaves $work/waiting and waits when $work/wait names it. A test run, a rerun, ReportGenerator and the summary each
 # note in $work/folders the run's folder they were told to write in, its mode and their TMPDIR, and a first test run
 # notes in $work/held what the temporary and the cache folder hold. A first test run also runs $work/leave, when it's
-# there, with its results folder.
+# there, with its results folder. Once the summary is written, $work/at-summarized runs when it's there.
 mkdir -p "$work/dotnet-bin" "$work/reports" "$work/home"
 # Every run of checks.sh in this part gets a HOME of the test's own, so none touches the person's cache folder.
 export PERSON_HOME="${HOME:-}" HOME="$work/home"
@@ -916,7 +916,10 @@ run)
 	# A copy of checks.sh alone has no summary.cs beside it, so it gets the Workshop's.
 	args=()
 	for arg in "$@"; do args+=("${arg/#"$FAKE_WORK/limited/"/"$FAKE_SOURCE/"}"); done
-	HOME="$PERSON_HOME" TMPDIR="$FAKE_WORK" exec "$REAL_DOTNET" "${args[@]}"
+	export HOME="$PERSON_HOME" TMPDIR="$FAKE_WORK"
+	[[ "$*" == *summary.cs* && "$*" != *--failed* && -x "$FAKE_WORK/at-summarized" ]] || exec "$REAL_DOTNET" "${args[@]}"
+	"$REAL_DOTNET" "${args[@]}" || exit
+	at summarized
 	;;
 restore) at restore ;;
 build)
@@ -1127,6 +1130,17 @@ for ((tries = 0; tries < 100; tries++)); do
 done
 cat "$work/sorted"
 FAKE
+# Right before a file named as $work/open says is opened to be read, runs $work/at-open, once, and notes that it did.
+cat >"$work/dotnet-bin/dd" <<FAKE
+#!/bin/sh
+for arg; do
+	case "\$arg" in if=*) read="\${arg##*/}" ;; esac
+done
+if [ -x "$work/at-open" ] && [ "\$read" = "\$(cat "$work/open")" ]; then
+	"$(command -v mv)" "$work/at-open" "$work/open-now" && "$work/open-now" && touch "$work/swapped"
+fi
+exec "$(command -v dd)" "\$@"
+FAKE
 # Right before the first of these that runs from inside TestResults/ does its work, runs $work/at-inside, once.
 for tool in rm mv; do
 	cat >"$work/dotnet-bin/$tool" <<FAKE
@@ -1165,11 +1179,11 @@ new="\$(find "$own" -mindepth 1 -maxdepth 1 -type d ! -name rerun ! -name covera
 mv "\$new" "$moved" && ln -s "$outside" "\$new"
 FAKE
 # What arms a swap: the fakes above act only from then on.
-for event in inside made below; do
+for event in inside made below open; do
 	printf '#!/bin/sh\ncp "%s" "%s"\n' "$work/to-arm" "$work/at-$event" >"$work/arm-$event"
 done
 chmod +x "$work/dotnet-bin/"* "$work/"{plant-links,plant-folders,plant-attachments,swap,replace,remove,make-attachments} \
-	"$work/"{swap-attachments,swap-new,arm-inside,arm-made,arm-below}
+	"$work/"{swap-attachments,swap-new,arm-inside,arm-made,arm-below,arm-open}
 
 # happens ACTION EVENT...: what the row has happen as each of the events starts.
 happens() {
@@ -1179,8 +1193,8 @@ happens() {
 }
 new_row() {
 	local name
-	rm -rf "$own" "$moved" "$outside" "$row_tmp" "$row_home" "$work/"{at-*,{inside,below,cleared,listed}-now,to-arm,swapped} \
-		"$work/"{below,planted-in,leave,left,odd,sorted} "$work/"{wait,wait-early,waiting,tests-pass,two-projects,folders,held,build.log,seen}
+	rm -rf "$own" "$moved" "$outside" "$row_tmp" "$row_home" "$work/"{at-*,{inside,below,cleared,listed,open}-now,to-arm,swapped} \
+		"$work/"{below,open,swapped-in,first,planted-in,leave,left,odd,sorted} "$work/"{wait,wait-early,waiting,tests-pass,two-projects,folders,held,build.log,seen}
 	mkdir -p "$outside/rerun" "$outside/coverage" "$outside/attachments" "$row_tmp" "$row_home"
 	for name in "${result_names[@]}" victim; do echo "kept: $name" >"$outside/$name"; done
 	find "$outside" -exec touch -d @1000000000 {} +
@@ -1766,6 +1780,168 @@ for row in "the caller's environment as it is" "BASHOPTS=failglob in the caller'
 	check "$name (the large file)" cmp "$work/odd/large.txt" "$own/large.txt"
 	nothing_left
 	[[ "$row" != BASHOPTS* ]] || rm -r "$rerun_dir/factory"
+done
+
+# The run's own results, swapped while the copy reads them. Without a cache folder they're in the row's temporary folder,
+# which a job can write.
+new_swapped_row() {
+	local file
+	new_planted_row
+	# A copy that waits on a pipe would wait again as the run exits, which only KILL ends.
+	row_env=(HOME= timeout -k 10 60)
+	mkdir "$outside/attachments/d-folder" "$outside/attachments/deep" "$outside/run"
+	ln -s outside/target "$outside/attachments/c-link"
+	for file in swapped.txt attachments/{a-file,swapped.txt,d-folder/file,deep/file}; do
+		echo "kept: $file" >"$outside/$file"
+	done
+	cp -a "$outside" "$work/copy-of-outside" && mv "$work/copy-of-outside" "$outside/run/results"
+	find "$outside" -exec touch -h -d @1000000000 {} +
+	untouched="$(folder_state "$outside")"
+}
+# The command that moves what the run keeps at NAME in its own folder aside and then makes something at that path, which
+# MAKE does with it as $at, and notes the path that NAMED has there.
+swaps() {
+	local name="$1" make="$2" named="${3:-$1}"
+	cat <<SWAP
+for own_folder in '$row_tmp'/workshop-run.*; do [ ! -d "\$own_folder/results" ] || break; done
+at="\$own_folder$name"
+mv "\$at" '$row_tmp/aside'
+$make
+printf '%s\n' "\$own_folder$named" >'$work/swapped-in'
+SWAP
+}
+# The swap happened in the row's temporary folder, nothing outside was read or changed, and the run names what it was.
+swap_checks() {
+	swapped_in="$(cat "$work/swapped-in" 2>/dev/null || echo "swapped nowhere")"
+	check "$name (it was swapped in the run's own folder)" test "${swapped_in#"$row_tmp/workshop-run."}" != "$swapped_in"
+	equals "$name (no text from outside)" "" "$(find "$own" -type f -exec grep -l 'kept: ' {} +)"
+	equals "$name (no link's target from outside)" "" "$(find "$own" -type l -lname outside/target)"
+	check "$name (nothing waits)" test "$code" -ne 124 -a "$code" -ne 137
+}
+# The copy made as the run exits failed, after a pass that stands.
+exit_copy_failed() {
+	nothing_outside
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+	contains "$name (warns)" "couldn't bring the results into" "$errors"
+	equals "$name (no Summary: line)" "" "$(grep '^Summary:' <<<"$out$errors" || true)"
+}
+if_passed="[ -f '$own/checks-passed' ]"
+
+for row in "a file at the top for a link" "a file in attachments for a link" "a file at the top for a pipe no one writes to" \
+	"a file at the top for a pipe held open both ways" "a file at the top for a link, as the run exits" \
+	"a file at the top for a pipe no one writes to, as the run exits"; do
+	name="reads nothing through a result file swapped after it was looked at: $row"
+	new_swapped_row
+	file=swapped.txt
+	[[ "$row" != *"in attachments"* ]] || file=attachments/swapped.txt
+	leaves "echo 'text of its own' >\"\$1/$file\""
+	echo swapped.txt >"$work/open"
+	# shellcheck disable=SC2016 # the script's own $at
+	case "$row" in
+	*link*) make="ln -s '$outside/victim' \"\$at\"" ;;
+	*"no one writes to"*) make='mkfifo "$at"' ;;
+	*) make="ln '$outside/pipe' \"\$at\"" ;;
+	esac
+	swap="$(swaps "/results/$file" "$make")"
+	if [[ "$row" == *exits ]]; then
+		plants "$if_passed"$'\n'"$swap"
+		happens arm-open summary
+	else
+		plants "$swap" open
+	fi
+	row_checks
+	swap_checks
+	check "$name (it was swapped as it was opened)" test -e "$work/swapped"
+	contains "$name (names it)" "/swapped.txt" "$errors"
+	if [[ "$row" == *exits ]]; then
+		exit_copy_failed
+		equals "$name (what was brought over before)" "text of its own" "$(own_text "$file")"
+	else
+		stopped
+	fi
+done
+
+for row in "a folder before it's read" "a folder two levels down before it's read" \
+	"the results folder as the last copy starts" "a folder that was entered" "the results folder before the last copy" \
+	"the run's own folder before the last copy" "a folder before it's read, as the run exits"; do
+	name="reads nothing through a results folder swapped for a link: $row"
+	new_swapped_row
+	# shellcheck disable=SC2016 # the script's own $1
+	leaves 'cd "$1/attachments" && mkdir deep d-folder && echo "deep text" >deep/file && echo "text in it" >d-folder/file'
+	echo "echo 'first text' >a-file && ln -s some/target c-link" >>"$work/leave"
+	below=attachments
+	swap="$(swaps /results/attachments "ln -s '$outside/attachments' \"\$at\"")"
+	whole="$(swaps /results "ln -s '$outside' \"\$at\"")"
+	case "$row" in
+	"a folder before it's read") plants "$swap" below ;;
+	*"two levels down"*)
+		below=attachments/deep
+		plants "$(swaps /results/attachments/deep "ln -s '$outside/attachments/deep' \"\$at\"")" below
+		;;
+	*"last copy starts") below="" && plants "$if_passed"$'\n'"$whole" && happens arm-below summary ;;
+	*entered)
+		echo a-file >"$work/open"
+		plants "$swap" open
+		cat >"$work/at-summary" <<PUT_BACK
+#!/bin/sh
+cp -a '$own/attachments' '$work/first'
+at="\$(cat '$work/swapped-in')"
+rm "\$at" && mv '$row_tmp/aside' "\$at"
+PUT_BACK
+		chmod +x "$work/at-summary"
+		;;
+	"the results folder before"*) plants "$if_passed"$'\n'"$whole" summarized ;;
+	"the run's own"*)
+		plants "$if_passed"$'\n'"$(swaps "" "ln -s '$outside/run' \"\$at\"" /results)" summarized
+		;;
+	*exits) plants "$if_passed"$'\n'"$swap" && happens arm-below summary ;;
+	esac
+	echo "$below" >"$work/below"
+	row_checks
+	swap_checks
+	case "$row" in
+	*entered)
+		nothing_outside
+		check "$name (it was swapped as its first file was opened)" test -e "$work/swapped"
+		equals "$name (the exit code)" 0 "$code"
+		equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+		equals "$name (what the first copy brought over)" \
+			$'a-file:first text\nd-folder/file:text in it\ndeep/file:deep text\nshot.txt:left by Fx.Tests' \
+			"$(cd "$work/first" && grep -r '' . | sed 's|^\./||' | LC_ALL=C sort)"
+		equals "$name (the link the first copy brought over)" "l some/target" "$(planted_state "$work/first/c-link")"
+		continue
+		;;
+	*exits | *"last copy"*)
+		exit_copy_failed
+		equals "$name (attachments/shot.txt)" "left by Fx.Tests" "$(own_text attachments/shot.txt)"
+		;;
+	*) stopped ;;
+	esac
+	contains "$name (names it)" "$swapped_in" "$errors"
+done
+
+for row in "a TMPDIR that is a link to a folder" "a relative TMPDIR"; do
+	name="brings the results over from a temporary folder: $row"
+	new_row
+	touch "$work/tests-pass"
+	# shellcheck disable=SC2016 # the script's own $1
+	leaves 'mkdir "$1/attachments/deep" && echo "deep text" >"$1/attachments/deep/file"'
+	# shellcheck disable=SC2016 # the script's own $1
+	echo 'echo "only read" >"$1/read-only.txt" && chmod 444 "$1/read-only.txt"' >>"$work/leave"
+	case "$row" in
+	*link*) ln -s "$row_tmp" "$row_home/tmp" && row_env=(HOME= TMPDIR="$row_home/tmp") ;;
+	*) row_env=(HOME= TMPDIR=../row-tmp) ;;
+	esac
+	row_checks
+	noted="$(cut -f2 "$work/folders" | sort -u)"
+	equals "$name (its results are kept there)" "$(readlink -f "$row_tmp")" "${noted%/workshop-run.*}"
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (checks-passed)" "full $(git -C "$rerun_dir" rev-parse HEAD)" "$(own_text checks-passed)"
+	contains "$name (the Summary: line)" $'\n'"Summary: " "$out"
+	equals "$name (a file two folders down)" "deep text" "$(own_text attachments/deep/file)"
+	equals "$name (a file its user may only read)" "only read" "$(own_text read-only.txt)"
+	nothing_left
 done
 
 # Where a run writes its results until it brings them over. Each run has a flaky test, so all four programs write.
