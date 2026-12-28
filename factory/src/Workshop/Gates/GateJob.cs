@@ -29,8 +29,8 @@ namespace Workshop.Gates;
 /// </param>
 /// <param name="MayAddFiles">
 ///   Whether <c>gate.jobsMayAddFiles</c> is on in the config the Gate was handed and the job's move to Spec recorded an
-///   author with write access, so a Workshop job may change protected files intake didn't list too. It counts only while
-///   that config is the one GitHub's <c>main</c> holds.
+///   author with write access, so a Workshop job may change protected files intake didn't list too. It counts only
+///   while that config is the one GitHub's <c>main</c> holds.
 /// </param>
 internal sealed record GateJob(
 	JobKind? Kind, bool Ui, bool Merge, bool Manual = false, IReadOnlyList<string>? ProtectedFiles = null,

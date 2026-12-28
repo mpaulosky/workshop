@@ -157,8 +157,8 @@ public sealed record Job(
 	}
 
 	/// <summary>
-	///   Gets a value indicating whether a Workshop job's last move to <see cref="JobStage.Spec" /> found that the issue's
-	///   author can write to the repository (<see cref="JobEvent.AuthorCanWrite" />), without which
+	///   Gets a value indicating whether a Workshop job's last move to <see cref="JobStage.Spec" /> found that the
+	///   issue's author can write to the repository (<see cref="JobEvent.AuthorCanWrite" />), without which
 	///   <c>gate.jobsMayAddFiles</c> lets the job add nothing.
 	/// </summary>
 	[JsonIgnore]

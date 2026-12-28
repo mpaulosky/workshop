@@ -26,9 +26,9 @@ namespace Workshop.Config;
 ///   a refactor may change none. Left out, <c>tests/</c>.
 /// </param>
 /// <param name="JobsMayAddFiles">
-///   Whether a Workshop job may change or add a protected file its issue doesn't name, when the issue's author has write
-///   access: never the Claude Code settings and hooks (<see cref="Gates.ProtectedPaths.HoldingAgents" />) and never a
-///   file the Workshop owns. Left out, <c>false</c>.
+///   Whether a Workshop job may change or add a protected file its issue doesn't name, when the issue's author has
+///   write access: never the Claude Code settings and hooks (<see cref="Gates.ProtectedPaths.HoldingAgents" />) and
+///   never a file the Workshop owns. Left out, <c>false</c>.
 /// </param>
 public sealed record GateSettings(
 	int MaxLineWidth = 120,
