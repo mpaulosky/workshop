@@ -439,9 +439,10 @@ dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .
   hands a name that holds a backslash or a glob character (one of `* ? [ ] { } ( ) | ! "`), in a folder's name too, or
   that isn't UTF-8, on as a literal path, `:./<path>`, so it's never read as a pattern, and every other name as
   `./<path>`. For a name in the literal form a bare folder name in the linter's `ignores` and its `gitignore` setting
-  don't count, while a pattern such as `docs/**` does. A name that isn't UTF-8 fails the step, since the linter can't
-  open the file, unless the linter's settings ignore it. Files gone from disk, and links that lead to nothing or to a
-  folder, are left out.
+  don't count, while a pattern such as `docs/**` does. A name that isn't UTF-8 fails the step: the linter reads U+FFFD
+  in place of what isn't UTF-8, so it can't open the file, unless its settings ignore it. When a file is at the path it
+  reads, it would lint that one instead, so `checks.sh` fails the step itself and names the file, ignored or not. Files
+  gone from disk, and links that lead to nothing or to a folder, are left out.
 - The line-width step leaves out the Workshop's own files, which `factory/workshop.json`'s `owned` lists: applying or
   updating the Workshop adds their lines, which the repository can't change. An update's PR carries its new list, and
   the Checks on that PR read it from the PR's own checkout. A job's Gate reads the main checkout's list, and a job
