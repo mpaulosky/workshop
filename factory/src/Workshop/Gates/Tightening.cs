@@ -73,7 +73,11 @@ public static class Tightening
 
 	private static readonly string[] s_settingsObjects = ["permissions", "sandbox", "sandbox.filesystem"];
 	private static readonly string[] s_riskyTriggers = ["pull_request_target", "workflow_run"];
-	private static readonly string[] s_agentKeys = ["name", "description", "model", "tools", "mcpServers"];
+
+	// The agent keys judged by what they give the agent, and the ones that count only in an agent that was there before.
+	private static readonly string[] s_grantKeys = ["tools", "mcpServers"];
+	private static readonly string[] s_describingKeys = ["name", "description", "model"];
+
 	private static readonly Permissions s_none = new(null, []);
 	private static readonly SearchValues<char> s_hex = SearchValues.Create("0123456789abcdefABCDEF");
 	private static readonly SearchValues<char> s_blockIndicators = SearchValues.Create("+-123456789");
@@ -746,8 +750,10 @@ public static class Tightening
 			}
 		}
 
+		// A new agent's name, description and model change nothing.
+		string[] skipped = before is null ? [.. s_grantKeys, .. s_describingKeys] : s_grantKeys;
 		IEnumerable<string> keys = now.Map!.Concat(was.Map!).Select(entry => entry.Key).Distinct(StringComparer.Ordinal);
-		foreach (string key in keys.Where(key => !s_agentKeys.Contains(key, StringComparer.Ordinal)))
+		foreach (string key in keys.Where(key => !skipped.Contains(key, StringComparer.Ordinal)))
 		{
 			if (Get(now, key)?.Text != Get(was, key)?.Text)
 			{

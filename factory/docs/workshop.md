@@ -821,8 +821,9 @@ holds or releases a push, or skips a person. It judges four kinds of file, and a
 - **Agents** (`.claude/agents/*.md`, the folder's own files). In the frontmatter, a tool added to `tools`, a new or
   changed `mcpServers` server, a `tools` list removed and a new agent without one `loosens`, a `tools` key with no
   value or a blank one counting as no list; a change to any key but `name`, `description`, `model`, `tools` and
-  `mcpServers` is `cantJudge`. A change to an existing agent's text below the frontmatter is `cantJudge` when nothing
-  in the frontmatter loosens. A deleted agent `tightens`.
+  `mcpServers` is `cantJudge`. A change to an existing agent's `name`, `description` or `model`, one added or removed
+  included, is `cantJudge` when nothing in the frontmatter loosens. A change to an existing agent's text below the
+  frontmatter is `cantJudge` when nothing in the frontmatter loosens. A deleted agent `tightens`.
 - **`factory/checks.sh`**. The head must keep every non-blank line from before, as the same line in the same order:
   one removed or commented out `loosens`, naming its old line number, and so does the file's removal.
 
