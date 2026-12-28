@@ -505,6 +505,36 @@ public sealed class RetroCliTests : IDisposable
 		lines.Where(line => line.Contains("incomplete", StringComparison.Ordinal)).Should().ContainSingle();
 	}
 
+	// A model's name comes from a session's transcript, and a line break or a terminal escape in it would pass for the
+	// report's own words. The names are still sorted as they are: a line break sorts before a space.
+	[Theory]
+	[InlineData(new[] { "nova\n2" }, "nova 2")]
+	[InlineData(new[] { "nova\u001b[31m2" }, "nova [31m2")]
+	[InlineData(new[] { "nova\u2028\u202e2" }, "nova  2")]
+	[InlineData(new[] { "a b", "a\nc" }, "a c, a b")]
+	[InlineData(new[] { "alpha-9", "zeta\n\u001b[31m1" }, "alpha-9, zeta  [31m1")]
+	public async Task RunAsync_UnpricedModelNamesWithHiddenCharacters_ShowsThemAsSpaces(string[] models, string named)
+	{
+		// Arrange
+		Job(1, "feature", (JobStage.Intake, JobStage.Spec, null));
+		Unpriced(1, models);
+
+		// Act
+		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().IndexOfAny(['\u001b', '\u2028', '\u202e']).Should().Be(-1);
+		string[] lines = Lines();
+		string sentence = $"The total is incomplete. Models with no price, counted as $0: {named}.";
+		int total = Array.IndexOf(lines, "$1.25 over the 1 job with a cost.json.");
+		total.Should().BePositive();
+		lines[(total + 1)..(total + 3)].Should().Equal(sentence, "### By role");
+		string[] parts = ["nova", "alpha", "zeta", "[31m"];
+		lines.Where(line => line != sentence && parts.Any(part => line.Contains(part, StringComparison.Ordinal)))
+			.Should().BeEmpty();
+	}
+
 	[Theory]
 	[InlineData("an empty list")]
 	[InlineData("no list")]

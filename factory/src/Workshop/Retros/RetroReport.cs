@@ -12,6 +12,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 using Workshop.Costs;
+using Workshop.Gates;
 using Workshop.Jobs;
 
 namespace Workshop.Retros;
@@ -168,8 +169,8 @@ public static partial class RetroReport
 		];
 		if (unpriced.Length > 0)
 		{
-			report.AppendLine(Invariant(
-				$"The total is incomplete. Models with no price, counted as $0: {string.Join(", ", unpriced)}."));
+			string shown = string.Join(", ", unpriced.Select(WorktreeGit.Shown));
+			report.AppendLine(Invariant($"The total is incomplete. Models with no price, counted as $0: {shown}."));
 		}
 
 		Heading(report, "### By role");
