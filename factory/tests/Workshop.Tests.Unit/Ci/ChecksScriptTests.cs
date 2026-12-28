@@ -948,9 +948,28 @@ public sealed class ChecksScriptTests : IDisposable
 		// Assert
 		exitCode.Should().NotBe(0, output);
 		(await StepsAsync()).Should().Contain(("failed", "Markdown"));
-		string[] problems = LinesWithTheProblem(output);
-		problems.Should().NotBeEmpty(output);
-		problems.Select(line => line.Split(':')[0]).Should().AllBe(name);
+		FilesWithTheProblem(output).Should().NotBeEmpty(output).And.AllBe(name);
+	}
+
+	// As a pattern, a name with brackets matches itself and the other file too. That one is ignored by git, so it isn't
+	// the run's to lint, and its problem shows whether the linter reached it.
+	[Theory]
+	[InlineData("a[b].md", "ab.md")]
+	[InlineData("a[b]/page.md", "ab/page.md")]
+	public async Task Checks_MarkdownNameThatAlsoMatchesAnIgnoredFile_ReportsOnlyTheListedOne(string name, string ignored)
+	{
+		// Arrange
+		await RealMarkdownLinterAsync("docs/blogs/**");
+		await CommitAsync(
+			"files", [(".gitignore", ignored + "\n"), (name, TwoBlankLines), (ignored, TwoBlankLines)]);
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().NotBe(0, output);
+		(await StepsAsync()).Should().Contain(("failed", "Markdown"));
+		FilesWithTheProblem(output).Should().NotBeEmpty(output).And.AllBe(name);
 	}
 
 	// The linter reads the name with U+FFFD in the byte's place, so it can't open the file, which has no lint problem.
@@ -998,7 +1017,7 @@ public sealed class ChecksScriptTests : IDisposable
 			// Assert
 			exitCode.Should().Be(0, output);
 			(await StepsAsync()).Should().Contain(("passed", "Markdown"));
-			LinesWithTheProblem(output).Should().BeEmpty();
+			FilesWithTheProblem(output).Should().BeEmpty();
 		}
 		finally
 		{
@@ -1353,9 +1372,14 @@ public sealed class ChecksScriptTests : IDisposable
 			]);
 	}
 
-	private static string[] LinesWithTheProblem(string output)
+	// The file each line that reports TwoBlankLines' problem names, which stands before the line's first colon.
+	private static string[] FilesWithTheProblem(string output)
 	{
-		return [.. output.Split('\n').Where(line => line.Contains("MD012", StringComparison.Ordinal))];
+		return
+		[
+			.. output.Split('\n').Where(line => line.Contains("MD012", StringComparison.Ordinal))
+				.Select(line => line.Split(':')[0]),
+		];
 	}
 
 	private Task WriteInTreeAsync(string name, string text)
