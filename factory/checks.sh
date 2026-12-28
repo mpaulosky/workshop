@@ -62,9 +62,9 @@
 # ${TMPDIR:-/tmp}: the coverage files (CodeCoverage.*) and folders (workshop-tests-<32 hex digits>, workshop-run.*)
 # directly in it that are the current user's and haven't changed for 2 hours, and no link. From the temporary folder it
 # also removes an empty folder that is the current user's, hasn't changed for 2 hours and is named by exactly six ASCII
-# letters or digits, and never one that holds anything by then. dotnet build leaves one behind each time it runs. From
-# the person's cache folder it sweeps only such workshop-run.* folders, and nothing when it can't write there. Trouble
-# with removing any of them is a warning and never changes the checks' result.
+# letters or digits, and never one that holds anything by then. dotnet build leaves one behind for each project or
+# solution it's run on. From the person's cache folder it sweeps only such workshop-run.* folders, and nothing when it
+# can't write there. Trouble with removing any of them is a warning and never changes the checks' result.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
