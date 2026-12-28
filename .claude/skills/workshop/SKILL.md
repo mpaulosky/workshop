@@ -1913,13 +1913,20 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
       starts at once, without waiting for it. `job.cs merge` says which it is: before starting a gate, run this step
       for a Job whose merge gate passed, and a refusal that sends it to this step's wait shows it isn't ready yet.
    4. `MERGED`: the merge starts the Release workflow, which opens a blog pull request from `docs/release-notes` that
-      merges itself. Wait in the background for it to merge, since `main` takes only up-to-date branches; the wait
-      exits 0 once it has, and 1 after 30 minutes:
+      merges itself. Wait in the background for it to merge, since `main` takes only up-to-date branches. When the
+      repository's `RELEASE_CADENCE` variable is `milestone`, no merge opens one, so the script skips the wait and exits
+      0 at once. A skipped wait is no failure: go on with the rest of this step. Otherwise, the variable being unset or
+      unreadable included, it exits 0 once the pull request has merged, and 1 after 15 minutes:
 
       ```bash
-      for i in $(seq 30); do
-        gh pr list --repo <repository> --state merged --search 'Add release blog for PR #<pr> in:title' --json number --jq '.[].number' \
-          | grep -q . && exit 0
+      # A failed read can still print something, so only a read that succeeded counts.
+      cadence=$(timeout 30 gh api 'repos/<repository>/actions/variables/RELEASE_CADENCE' --jq .value 2>/dev/null) \
+        || cadence=
+      [ "$cadence" = milestone ] && exit 0
+      for look in $(seq 15); do
+        merged=$(timeout 30 gh pr list --repo <repository> --state merged \
+          --search 'Add release blog for PR #<pr> in:title' --json number --jq '.[].number' 2>/dev/null) \
+          && [ -n "$merged" ] && exit 0
         sleep 60
       done; exit 1
       ```
