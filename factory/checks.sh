@@ -46,15 +46,16 @@
 # where origin/main doesn't resolve, as in CI's shallow checkout, where the branch shares no commit with it, as in that
 # checkout after a build fetched origin, and under --docs.
 #
-# Each `dotnet test`, a rerun of failed tests too, runs in its own session, and so in its own process group, which is
-# stopped whole when the checks are interrupted. That session has no terminal, as on CI: what the run prints still
-# reaches the caller's, but a program in it that opens /dev/tty, such as a password prompt, gets an error and never
-# waits. That takes setsid, from util-linux or busybox: macOS has none of its own, so the checks stop there, naming it,
-# before the build. Only a slow-tier run has a time limit: checks.slowTestTimeoutSeconds in this copy's
-# factory/config.json, never DIR's, so a job can't change the number, and 1800 seconds without one. Past it the whole
-# group is stopped, KILL following TERM, and the step fails naming the project, without a rerun, whatever the run's exit
-# code. The fast tier has no limit, and a project's own references decide its tier, so the limit guards against a hang,
-# not against a job that moves its tests out of the slow tier.
+# Each `dotnet build` and each `dotnet test`, a rerun of failed tests too, runs in its own session, and so in its own
+# process group, which is stopped whole when the checks are interrupted. That session has no terminal, as on CI: what
+# the run prints still reaches the caller's, but a program in it that opens /dev/tty, such as a password prompt, gets an
+# error and never waits. That takes setsid, from util-linux or busybox, which macOS doesn't come with. Without it the
+# checks stop before the build, naming it, when they have tests to start. With none to start they go on, and an
+# interrupted run then stops only a build's own process, not what that started. Only a slow-tier run has a time limit:
+# checks.slowTestTimeoutSeconds in this copy's factory/config.json, never DIR's, so a job can't change the number, and
+# 1800 seconds without one. Past it the whole group is stopped, KILL following TERM, and the step fails naming the
+# project, without a rerun, whatever the run's exit code. The fast tier has no limit, and a project's own references
+# decide its tier, so the limit guards against a hang, not against a job that moves its tests out of the slow tier.
 #
 # Every `dotnet test` of one run, a rerun too, gets the same new folder as its TMPDIR: workshop-run.<random>, directly
 # in ${TMPDIR:-/tmp}, which goes with all it holds however the run ends, after a test run that's still going is stopped.
@@ -63,6 +64,12 @@
 # directly in it that are the current user's and haven't changed for 2 hours, and no link. From the person's cache
 # folder it sweeps only such workshop-run.* folders, and nothing when it can't write there. Trouble with removing either
 # is a warning and never changes the checks' result.
+#
+# Each dotnet build leaves an empty folder in its temporary folder, so a run's builds share one folder of the run's own,
+# which goes with all it holds after the last build, or as the run ends if that comes first. It's another new
+# workshop-run.<random> directly in ${TMPDIR:-/tmp}, made right before the first build, and no other command gets it as
+# its TMPDIR. A run that ends during a build stops the build's group first, since what goes on would make the folder
+# again.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
@@ -93,7 +100,7 @@
 # its name, so nothing planted there is opened or written through. See factory/docs/workshop.md, "Checks".
 set -euo pipefail
 # A caller can hand its job control on (bash -m, or an exported SHELLOPTS). With it, every background job leads a group
-# of its own, setsid then forks and exits 0 at once, and a failed test run would count as passed.
+# of its own, setsid then forks and exits 0 at once, and a failed build or test run would count as passed.
 set +m
 # A caller's exported BASHOPTS can turn this on, and then a pattern such as *.md would take BIG.MD too.
 shopt -u nocasematch
@@ -563,15 +570,16 @@ skip() {
 	printf '\n--> skipped: %s\n' "$*"
 }
 
-# Where the test runs' own temporary folder goes and old leftovers are swept from.
+# Where the builds' and the test runs' own temporary folders go and old leftovers are swept from.
 temporary="${TMPDIR:-/tmp}"
-# finish removes the two folders and stops the two processes these name, asks whether the run passed and compares the
+# finish removes the three folders and stops the two processes these name, asks whether the run passed and compares the
 # results folder with own_results_id, so they're set here, before it can run: a caller's variables of the same names
-# never count.
+# never count. test_group is the process ID of the build or the test run that's going, which names its group too.
 own_folder=""
 own_results_id=""
 passed=false
 run_folder=""
+build_folder=""
 test_group=""
 limited_watchdog=""
 
@@ -599,20 +607,47 @@ make_own_folder() {
 	fi
 }
 
+# Stops the process group of a build or a test run: TERM, then KILL once 10 seconds pass with any of it left. One that
+# has only just started may not have its group yet, and a build started without setsid never has one, so then its one
+# process gets the signal.
+stop_group() {
+	local tries
+	signal_group TERM "$1" || return 0
+	for ((tries = 0; tries < 100; tries++)); do
+		signal_group 0 "$1" || return 0
+		sleep 0.1
+	done
+	signal_group KILL "$1" || true
+}
+
+signal_group() { kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" -- "$2" 2>/dev/null; }
+
+# Removes the builds' temporary folder, when there is one. Its name is cleared only after that, so finish
+# still removes it when the run is interrupted here, and one that can't be removed gets no second warning.
+remove_build_folder() {
+	[[ -n "$build_folder" ]] || return 0
+	rm -rf -- "$build_folder" 2>/dev/null ||
+		echo "checks.sh: warning: couldn't remove $build_folder, the builds' temporary folder; the checks'" \
+			"result stands" >&2
+	build_folder=""
+}
+
 # Writes the summary, brings the results into TestResults/ and removes the temporary folders whatever happened, and never
 # changes the checks' exit code.
 finish() {
 	local code=$? output summarized=true
 	set +e
-	# A test run, fast or slow, is in its own process group, which an interrupt to the checks doesn't reach, and a slow
-	# one's watchdog would otherwise outlive the checks.
+	# A build and a test run, fast or slow, are each in a process group of their own, which an interrupt to the checks
+	# doesn't reach, and a slow run's watchdog would otherwise outlive the checks. So would a build without a group when
+	# only the checks get the signal.
 	if [[ -n "$limited_watchdog" ]]; then
 		kill -TERM "$limited_watchdog" 2>/dev/null
 	fi
 	if [[ -n "$test_group" ]]; then
 		stop_group "$test_group"
 	fi
-	# After the group is stopped, so nothing in it makes the folder again.
+	# After the group, or a build without one, is stopped, so nothing in it makes its folder again.
+	remove_build_folder
 	if [[ -n "$run_folder" ]] && ! rm -rf -- "$run_folder" 2>/dev/null; then
 		echo "checks.sh: warning: couldn't remove $run_folder, the test runs' temporary folder; the checks' result" \
 			"stands" >&2
@@ -920,16 +955,34 @@ if printf '%s\n' "${runs[@]}" | awk -F'\t' '$2 ~ /(^|,)docker$/ { found = 1 } EN
 	fi
 fi
 
+# Runs dotnet build with the arguments given and build_folder as its TMPDIR, in its own session and process group where
+# there's a setsid, as run_tests does. It runs in the background so finish can stop it, and the trap line undoes bash's
+# ignoring of INT and QUIT there. Once it ended its number can be another process's, so finish may not signal it then.
+build() {
+	local code=0 session=(setsid)
+	command -v setsid >/dev/null 2>&1 || session=()
+	(
+		trap - INT QUIT
+		TMPDIR="$build_folder" exec "${session[@]}" dotnet build "$@"
+	) &
+	test_group=$!
+	wait "$test_group" || code=$?
+	test_group=""
+	return "$code"
+}
+
 step "dotnet build"
-dotnet build "$solution" -c Release --no-restore -warnaserror -p:UseSharedCompilation=false
+build_folder="$(make_folder)"
+build "$solution" -c Release --no-restore -warnaserror -p:UseSharedCompilation=false
 
 # The Workshop's scripts are file-based apps outside the solution, so they're built on their own.
 for script in factory/bin/*.cs; do
 	[[ -f "$script" ]] || continue
 	step "dotnet build $script"
 	# Directory.Build.props already treats warnings as errors; file-based builds refuse -warnaserror.
-	dotnet build "$script" -c Release
+	build "$script" -c Release
 done
+remove_build_folder
 
 step "dotnet format"
 dotnet format "$solution" --verify-no-changes --no-restore
@@ -943,20 +996,6 @@ for line in "${runs[@]}"; do
 	step "Playwright Chromium for $name"
 	"$copy_root/factory/install-chromium.sh" "$(dirname "$project")"
 done
-
-# Stops a test run's process group: TERM, then KILL once 10 seconds pass with any of it left. A run that has only just
-# started may not have its group yet, so then its one process gets the signal.
-stop_group() {
-	local tries
-	signal_group TERM "$1" || return 0
-	for ((tries = 0; tries < 100; tries++)); do
-		signal_group 0 "$1" || return 0
-		sleep 0.1
-	done
-	signal_group KILL "$1" || true
-}
-
-signal_group() { kill -s "$1" -- "-$2" 2>/dev/null || kill -s "$1" -- "$2" 2>/dev/null; }
 
 # Runs a test project's `dotnet test` (the arguments after the tier and the log) with run_folder as its TMPDIR, in its
 # own session and process group, which finish stops whole when the checks are interrupted. With a log, the run's output
