@@ -8852,7 +8852,8 @@ public sealed class GateTests : IDisposable
 
 	// Sandboxed commands can write the factory/workshop.json gate.cs read the owned files from too, and a missing one
 	// reads as nothing owned, so a job adds files only while it's the one GitHub's main holds and says what is owned, or
-	// GitHub's main has none. A real git lists the main checkout's objects, which those commands can write as well.
+	// GitHub's main has none. A real git lists the main checkout's trees, but in the last two rows, where it answers as
+	// a git would that didn't look whether an object those commands wrote is the one its id names.
 	[Theory]
 	[InlineData("GitHub's", true)]
 	[InlineData("CRLF of GitHub's LF", true)]
@@ -8867,8 +8868,8 @@ public sealed class GateTests : IDisposable
 	[InlineData("GitHub's, and lists nothing owned", false)]
 	[InlineData("GitHub names no tree", false)]
 	[InlineData("GitHub's tree isn't here", false)]
-	[InlineData("a root tree planted under GitHub's id", false)]
-	[InlineData("a factory tree planted under GitHub's id", false)]
+	[InlineData("another root tree listed for GitHub's id", false)]
+	[InlineData("another factory tree listed for GitHub's id", false)]
 	public async Task GateJobAsync_JobsMayAddFiles_CountsOnlyWhenTheCheckoutsOwnedFilesAreGitHubs(
 		string record, bool counts)
 	{
@@ -8917,11 +8918,11 @@ public sealed class GateTests : IDisposable
 			case "GitHub's tree isn't here":
 				MainsTreeIs("1111111111111111111111111111111111111111");
 				break;
-			case "a root tree planted under GitHub's id":
-				await PlantTreeAsync(_mainsTree!);
+			case "another root tree listed for GitHub's id":
+				ListsNoOwnedFiles(_mainsTree!);
 				break;
-			case "a factory tree planted under GitHub's id":
-				await PlantTreeAsync(await MainCheckoutsGitAsync("rev-parse", $"{_mainsTree}:factory"));
+			case "another factory tree listed for GitHub's id":
+				ListsNoOwnedFiles(await MainCheckoutsGitAsync("rev-parse", $"{_mainsTree}:factory"));
 				break;
 			default:
 				break;
@@ -9140,21 +9141,16 @@ public sealed class GateTests : IDisposable
 		return sut;
 	}
 
-	// Puts the bytes of a tree with no factory folder, and so no factory/workshop.json, where git keeps the tree with
-	// this id, as a sandboxed command could.
-	private async Task PlantTreeAsync(string id)
+	// git's answer for this tree: a listing of one with no factory folder, and so with no factory/workshop.json.
+	private void ListsNoOwnedFiles(string tree)
 	{
-		string readme = Path.Combine(_root.Path, "README.md");
-		await File.WriteAllTextAsync(readme, string.Empty, TestContext.Current.CancellationToken);
-		await MainCheckoutsGitAsync("read-tree", "--empty");
-		await MainCheckoutsGitAsync("add", "README.md");
-		string planted = await MainCheckoutsGitAsync("write-tree");
-		planted.Should().Be(TreeWithNoOwnedFiles);
-		string objects = Path.Combine(_root.Path, ".git", "objects");
-		string place = Path.Combine(objects, id[..2], id[2..]);
-		File.Delete(place);
-		File.Copy(Path.Combine(objects, planted[..2], planted[2..]), place);
-		(await MainCheckoutsGitAsync("ls-tree", "--name-only", id)).Should().Be("README.md", "git doesn't check the id");
+		_git.RunAsync(
+				Arg.Is<IReadOnlyList<string>>(args =>
+					args[1] == _root.Path && args.Contains("ls-tree") && args[args.Count - 1] == tree),
+				Arg.Any<IReadOnlyDictionary<string, string>>(),
+				Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(
+				0, "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\tREADME.md\0", string.Empty));
 	}
 
 	private async Task<string> MainCheckoutsGitAsync(params string[] args)
@@ -9171,13 +9167,7 @@ public sealed class GateTests : IDisposable
 	private Gate GateAdding(bool? mayAdd = true, bool? personReviews = false)
 	{
 		_mainsTree = TreeWithNoOwnedFiles;
-		_git.RunAsync(
-				Arg.Is<IReadOnlyList<string>>(args =>
-					args[1] == _root.Path && args.Contains("ls-tree") && args[args.Count - 1] == TreeWithNoOwnedFiles),
-				Arg.Any<IReadOnlyDictionary<string, string>>(),
-				Arg.Any<CancellationToken>())
-			.Returns(new CommandResult(
-				0, "100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\tREADME.md\0", string.Empty));
+		ListsNoOwnedFiles(TreeWithNoOwnedFiles);
 		string config = ConfigAdding(mayAdd, personReviews);
 		MainCheckoutHas(config, onGitHub: config);
 		return new Gate(
