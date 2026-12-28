@@ -167,29 +167,32 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 
 	// Whether it's a named pipe, or a link to one, found without waiting: opening a pipe only to read it waits for a
 	// writer, and opening it for reading and writing doesn't. A pipe's length is 0, so a file with content is never
-	// opened here. An empty file that this user may not write can't be told from a pipe, and counts as one.
+	// opened here unless its length can't be found. Then, or when it's empty, a file that this user may not write can't
+	// be told from a pipe, and counts as one.
 	private static bool IsPipe(string path)
 	{
-		string file;
 		try
 		{
 			// A link's Length is its own, not its target's.
-			file = RealPath(path);
-			if (new FileInfo(file).Length > 0)
+			if (new FileInfo(RealPath(path)).Length > 0)
 			{
 				return false;
 			}
 		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		catch (UnauthorizedAccessException)
 		{
-			// Nothing is there, or it can't be looked at: IsGone or the read says which.
+			// Its folder can't be searched, so the read is refused too, and reports it.
 			return false;
+		}
+		catch (IOException)
+		{
+			// Nothing is there, or RealPath can't say where it is: opening the path itself does.
 		}
 
 		try
 		{
 			using SafeFileHandle handle = File.OpenHandle(
-				file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+				path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
 			return handle.Type == FileHandleType.Pipe;
 		}
 		catch (UnauthorizedAccessException)
@@ -202,12 +205,13 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 		}
 	}
 
-	// The path with every symbolic link in it followed, each from its folder's real place, as opening it does. A loop
-	// of links throws IOException.
+	// Where the link at this path leads, with every symbolic link on the way followed, each from its folder's real place,
+	// as opening it does; the path itself when it's no link. A loop of links throws IOException, and so does a link whose
+	// target's name isn't UTF-8: .NET reads U+FFFD in it, which names another file or none.
 	private static string RealPath(string path)
 	{
 		int links = 0;
-		return Follow(Path.GetFullPath(path));
+		return new FileInfo(path).LinkTarget is null ? path : Follow(Path.GetFullPath(path));
 
 		string Follow(string current)
 		{
@@ -234,8 +238,8 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 				return real;
 			}
 
-			return ++links > 40
-				? throw new IOException($"Too many symbolic links in {path}.")
+			return ++links > 40 || target.Contains('\uFFFD', StringComparison.Ordinal)
+				? throw new IOException($"The links in {path} can't be followed.")
 				: Follow(Path.Combine(folder, target));
 		}
 	}
