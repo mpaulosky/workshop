@@ -850,8 +850,9 @@ holds or releases a push, or skips a person. It judges four kinds of file, and a
 - **Agents** (`.claude/agents/*.md`, the folder's own files). In the frontmatter, a tool added to `tools`, a new or
   changed `mcpServers` server, a `tools` list removed and a new agent without one `loosens`, a `tools` key with no
   value or a blank one counting as no list; a change to any key but `name`, `description`, `model`, `tools` and
-  `mcpServers` is `cantJudge`. A change to an existing agent's text below the frontmatter is `cantJudge` when nothing
-  in the frontmatter loosens. A deleted agent `tightens`.
+  `mcpServers` is `cantJudge`. A change to an existing agent's `name`, `description` or `model`, one added or removed
+  included, is `cantJudge` when nothing in the frontmatter loosens. A change to an existing agent's text below the
+  frontmatter is `cantJudge` when nothing in the frontmatter loosens. A deleted agent `tightens`.
 - **`factory/checks.sh`**. The head must keep every non-blank line from before, as the same line in the same order:
   one removed or commented out `loosens`, naming its old line number, and so does the file's removal.
 
@@ -1110,11 +1111,13 @@ covers the fast tier: the first test that signs in comes with the slow tier (ste
 | `triage` | `ANTHROPIC_API_KEY` | `triage.yml`, for the proposal on each new issue | `main` | With `triage.yml` in place |
 | `security-audit` | `SECURITY_AUDIT_TOKEN` | No workflow in the Workshop's own repository | `main` | 2026-12-21, before any workflow reads it |
 
-`update-branches.yml` reads `RELEASE_PR_PAT` too. `main` takes only up-to-date branches, and every merge leaves the
-other open pull requests behind, so on each push to `main` it updates every open pull request that has auto-merge
-armed and is behind, pinned to its head. Arming auto-merge on a pull request a person merges, such as a manual job's,
-then means "keep this current and merge it". It leaves Dependabot's pull requests and forks' alone, and without the
-PAT it only logs a notice, since a branch updated with `GITHUB_TOKEN` starts no CI.
+`update-branches.yml` reads `RELEASE_PR_PAT` too. `main` takes only up-to-date branches, and every merge leaves
+the other open pull requests behind, so on each push to `main` it goes through every open pull request that has
+auto-merge armed and is behind. It updates the branch, pinned to its head, except on Dependabot's: on those into
+`main` it comments `@dependabot rebase`, once per head, so Dependabot keeps managing them. Arming auto-merge on a
+pull request a person merges, such as a manual job's, then means "keep this current and merge it". It leaves
+forks' pull requests alone, and without the PAT it only logs a notice, since a branch updated with `GITHUB_TOKEN`
+starts no CI and Dependabot takes commands from a person, not from `GITHUB_TOKEN`.
 
 No environment has required reviewers or a wait timer: on a private repository GitHub offers only branch rules and
 secrets. Once the repository is public they become available, and stay optional.

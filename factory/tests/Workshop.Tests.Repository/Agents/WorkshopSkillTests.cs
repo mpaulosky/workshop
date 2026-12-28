@@ -5621,6 +5621,38 @@ public sealed class WorkshopSkillTests
 		review.Should().Contain("each with its tightening verdict");
 	}
 
+	[Fact]
+	public void Docs_AgentTextBelowTheFrontmatter_IsCantJudgeWhenNothingInTheFrontmatterLoosens()
+	{
+		// Arrange
+		string docs = ReadCollapsed("factory/docs/workshop.md");
+
+		// Act
+		string agents = SkillText.Between(docs, "- **Agents**", "- **`factory/checks.sh`**");
+
+		// Assert
+		agents.Should().Contain(
+			". A change to an existing agent's text below the frontmatter is `cantJudge` when nothing in the "
+			+ "frontmatter loosens. A deleted agent `tightens`.");
+		docs.Should().NotContainEquivalentOf("Only the frontmatter is read");
+	}
+
+	[Fact]
+	public void Docs_ExistingAgentsNameDescriptionOrModel_IsCantJudgeWhenNothingInTheFrontmatterLoosens()
+	{
+		// Arrange
+		string docs = ReadCollapsed("factory/docs/workshop.md");
+
+		// Act
+		string agents = SkillText.Between(docs, "- **Agents**", "- **`factory/checks.sh`**");
+
+		// Assert
+		agents.Should().Contain(
+			". A change to an existing agent's `name`, `description` or `model`, one added or removed included, is "
+			+ "`cantJudge` when nothing in the frontmatter loosens. A change to an existing agent's text below the "
+			+ "frontmatter");
+	}
+
 	// The move to Rejected comments the note and closes the issue itself, so neither step may do it a second time.
 	[Fact]
 	public void Body_RejectAndDrop_LeaveTheCommentAndTheCloseToTheMove()
