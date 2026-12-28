@@ -9371,7 +9371,28 @@ public sealed class GateTests : IDisposable
 		standing.Should().Equal($".Claude/hooks/{half}.py");
 	}
 
-	// What gate.cs read turns the checks on though GitHub's config doesn't, and so does its own list. The exact letter
+	// A folder's own wildcard matches one there, and a pattern that starts with one names no folder to stand above it.
+	[Theory]
+	[InlineData("vault/*/key.txt", "vault", true)]
+	[InlineData("vault/*/key.txt", "vault/prod", true)]
+	[InlineData("vault/**/key.txt", "vault", true)]
+	[InlineData("vault/**/key.txt", "vault/notes.md", false)]
+	[InlineData("**/keys/key.txt", "notes.md", false)]
+	[InlineData("*/key.txt", "notes.md", false)]
+	public void StandingFor_AnEntryAboveAPatternWithAWildcard_StandsForItOnlyBelowANamedFolder(
+		string pattern, string path, bool stands)
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<string> standing = ProtectedPaths.StandingFor([pattern], [path]);
+
+		// Assert
+		standing.Should().Equal(stands ? [path] : []);
+	}
+
+	// What gate.cs read turns the checks on though GitHub's config doesn't, and so does its own list, whatever GitHub's
+	// config says. The exact letter
 	// case of factory/bin is one the older check of a listed file already refuses.
 	[Theory]
 	[InlineData("says false", "", ".Claude/settings.json")]
@@ -9380,6 +9401,7 @@ public sealed class GateTests : IDisposable
 	[InlineData("isn't there", "", ".Claude/settings.json")]
 	[InlineData("isn't there", "factory/Bin/tool.sh", "factory/Bin/tool.sh")]
 	[InlineData("isn't there", "", "deploy/handed.txt")]
+	[InlineData("says true", "", "deploy/handed.txt")]
 	public async Task GateJobAsync_JobsMayAddFilesOnlyInTheHandedSettings_StillFailsAKeptBackOrOwnedPath(
 		string onGitHub, string named, string changed)
 	{
@@ -9390,7 +9412,7 @@ public sealed class GateTests : IDisposable
 		{
 			MainCheckoutHas(ConfigAdding(true, false), onGitHub: ConfigAdding(false, false));
 		}
-		else
+		else if (onGitHub == "isn't there")
 		{
 			_origin.Answer = Outcome<OriginMain>.Ok(
 				new OriginMain(Head, new Dictionary<string, string>(), _mainsTree));
