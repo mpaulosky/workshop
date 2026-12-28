@@ -1395,6 +1395,58 @@ public sealed class BranchReviewSkillTests
 		esac
 		""";
 
+	// The server reads whatever a request line names, so a path that leads out of its folder has to find nothing there.
+	[Theory]
+	[InlineData("/inside.txt", "HTTP/1.1 200 OK", "inside")]
+	[InlineData("/deep/../inside.txt", "HTTP/1.1 200 OK", "inside")]
+	[InlineData("/missing.txt", "HTTP/1.1 404 Not Found", "")]
+	[InlineData("/../outside.txt", "HTTP/1.1 404 Not Found", "")]
+	[InlineData("/deep/../../outside.txt", "HTTP/1.1 404 Not Found", "")]
+	// A folder whose name starts as the served one's does.
+	[InlineData("/../served-not/outside.txt", "HTTP/1.1 404 Not Found", "")]
+	[InlineData("/moved/../info/refs", "HTTP/1.1 404 Not Found", "")]
+	public async Task LoopbackRepository_RequestedPath_IsReadOnlyInsideTheServedFolder(
+		string path, string status, string body)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(body);
+		CancellationToken cancel = TestContext.Current.CancellationToken;
+		string scratch = Directory.CreateTempSubdirectory("loopback-test-").FullName;
+
+		try
+		{
+			string served = Path.Combine(scratch, "served");
+			Directory.CreateDirectory(Path.Combine(served, "deep"));
+			await File.WriteAllTextAsync(Path.Combine(served, "inside.txt"), "inside", cancel);
+			foreach (string outside in new[] { "outside.txt", "served-not/outside.txt", "info/refs" })
+			{
+				string file = Path.Combine(scratch, outside);
+				Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+				await File.WriteAllTextAsync(file, "outside", cancel);
+			}
+
+			await using LoopbackRepository server = new(served);
+
+			// Act
+			// Sent by hand, since an HTTP client takes the `..` out of a path before it asks.
+			using System.Net.Sockets.TcpClient client = new();
+			await client.ConnectAsync(System.Net.IPAddress.Loopback, server.Port, cancel);
+			await client.GetStream().WriteAsync(
+				System.Text.Encoding.ASCII.GetBytes(
+					$"GET {path} HTTP/1.1\r\nAuthorization: Basic cGVyc29uOnJpZ2h0\r\n\r\n"),
+				cancel);
+			using StreamReader reader = new(client.GetStream());
+			string answer = await reader.ReadToEndAsync(cancel);
+
+			// Assert
+			answer.Should().Be($"{status}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
 	// The trusted repository over HTTP on this machine alone, as plain files, for `person` and `right` and no one else.
 	private sealed class LoopbackRepository : IAsyncDisposable
 	{
