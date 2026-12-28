@@ -23,9 +23,11 @@ public sealed class JobFoldersTests : IDisposable
 	// How long a call may take before it counts as waiting on a named pipe for ever.
 	private static readonly TimeSpan s_pipeWait = TimeSpan.FromSeconds(30);
 
-	private static readonly JobQuestion s_earlier = new("Merge it now?", [new QuestionOption("Go ahead", "go ahead")], 0, null);
+	private static readonly JobQuestion s_earlier =
+		new("Merge it now?", [new QuestionOption("Go ahead", "go ahead")], 0, null);
 
-	private static readonly JobQuestion s_new = new("Drop the job?", [new QuestionOption("Drop it", "drop it")], 0, null);
+	private static readonly JobQuestion s_new =
+		new("Drop the job?", [new QuestionOption("Drop it", "drop it")], 0, null);
 
 	private readonly TempDirectory _root = new();
 
