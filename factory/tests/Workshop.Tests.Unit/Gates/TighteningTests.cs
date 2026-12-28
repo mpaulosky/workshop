@@ -46,6 +46,20 @@ public sealed class TighteningTests
 
 	private const string ChangesTheText = "changes the text below the frontmatter";
 
+	private const string ChangesName = "changes frontmatter key name";
+	private const string ChangesDescription = "changes frontmatter key description";
+	private const string ChangesModel = "changes frontmatter key model";
+
+	// An agent with a name, a description and a model, which each row about them changes in one way.
+	private static readonly string s_named = Lines(
+		"---",
+		"name: helper",
+		"description: Reads the code",
+		"model: sonnet",
+		"tools: Read, Grep",
+		"---",
+		"Never push.");
+
 	// The text below an agent's frontmatter, which each row about it changes in one way.
 	private static readonly string s_agent = AgentWithText("tools: Read", "Stop on a failing test.", "Never push.");
 
@@ -644,7 +658,7 @@ public sealed class TighteningTests
 		{
 			AgentWithText("tools: Read", "Never push."),
 			AgentWithText("model: opus", "Push when done."),
-			["removes the tools list", ChangesTheText]
+			["removes the tools list", "changes frontmatter key model", ChangesTheText]
 		},
 		{
 			AgentWithText("tools: Read", "Never push."),
@@ -656,14 +670,97 @@ public sealed class TighteningTests
 	public static TheoryData<string?, string?> AgentsWithTheSameText => new()
 	{
 		{ s_agent, s_agent },
-		{ s_agent, s_agent.Replace("description: Reads the code", "description: Reads it", StringComparison.Ordinal) },
-		{ s_agent, s_agent.Replace("tools: Read", "model: opus\ntools: Read", StringComparison.Ordinal) },
 		{ s_agent, s_agent.Replace("\n", "\r\n", StringComparison.Ordinal) },
 		{ s_agent, "\uFEFF" + s_agent },
 
 		// A new agent and a deleted one have no other text to compare with.
 		{ null, AgentWithText("tools: []", "Never push.") },
 		{ s_agent, null },
+	};
+
+	public static TheoryData<string, string, string[]> AgentKeyChanges => new()
+	{
+		{ s_named, Named("name: helper", "name: reader"), [ChangesName] },
+		{ s_named, Named("description: Reads the code", "description: Runs anything"), [ChangesDescription] },
+		{ s_named, Named("model: sonnet", "model: opus"), [ChangesModel] },
+		{ Named("model: sonnet\n", string.Empty), s_named, [ChangesModel] },
+		{ s_named, Named("model: sonnet\n", string.Empty), [ChangesModel] },
+		{ s_named, Named("description: Reads the code\n", string.Empty), [ChangesDescription] },
+		{ s_named, Named("description: Reads the code", "description:"), [ChangesDescription] },
+		{ s_named, Named("description: Reads the code", "description: reads the code"), [ChangesDescription] },
+
+		// The reader keeps no value for a block scalar, only the entry's lines.
+		{
+			Named("description: Reads the code", "description: |\n  Reads the code"),
+			Named("description: Reads the code", "description: |\n  Runs anything"),
+			[ChangesDescription]
+		},
+		{
+			s_named,
+			Named(
+				"name: helper\ndescription: Reads the code\nmodel: sonnet",
+				"name: reader\ndescription: Runs anything\nmodel: opus"),
+			[ChangesName, ChangesDescription, ChangesModel]
+		},
+
+		// Something else changes too: the tools tighten, or the text below the frontmatter differs.
+		{
+			s_named,
+			Named(
+				"description: Reads the code\nmodel: sonnet\ntools: Read, Grep",
+				"description: Runs anything\nmodel: sonnet\ntools: Read"),
+			[ChangesDescription]
+		},
+		{
+			s_named,
+			Named("description: Reads the code", "description: Runs anything")
+				.Replace("Never push.", "Push when done.", StringComparison.Ordinal),
+			[ChangesDescription, ChangesTheText]
+		},
+	};
+
+	public static TheoryData<string, string, string[]> AgentLooseningsWithKeyChanges => new()
+	{
+		{
+			s_named,
+			Named(
+				"description: Reads the code\nmodel: sonnet\ntools: Read, Grep",
+				"description: Runs anything\nmodel: sonnet\ntools: Read, Grep, Bash"),
+			["adds tool Bash", ChangesDescription]
+		},
+		{
+			s_named,
+			Named("name: helper", "name: reader\nmcpServers:\n  playwright:\n    command: npx"),
+			["adds mcpServers server playwright", ChangesName]
+		},
+		{
+			s_named,
+			Named("model: sonnet\ntools: Read, Grep", "model: opus"),
+			["removes the tools list", ChangesModel]
+		},
+
+		// The key's change is no loosening of its own, so its reason stays after an earlier key's that can't be judged.
+		{
+			s_named,
+			Named(
+				"description: Reads the code\nmodel: sonnet\ntools: Read, Grep",
+				"permissionMode: default\ndescription: Runs anything\nmodel: sonnet\ntools: Read, Grep, Bash"),
+			["adds tool Bash", "changes frontmatter key permissionMode", ChangesDescription]
+		},
+	};
+
+	public static TheoryData<string?, string?, string, string[]> NewAndDeletedAgents => new()
+	{
+		{ null, Named("tools: Read, Grep", "tools: []"), "tightens", [] },
+		{ null, Named("tools: Read, Grep", "tools: Read"), "loosens", ["adds tool Read"] },
+		{ null, Named("tools: Read, Grep\n", string.Empty), "loosens", ["has no tools list"] },
+		{
+			null,
+			Named("tools: Read, Grep", "tools: []\npermissionMode: default"),
+			"cantJudge",
+			["changes frontmatter key permissionMode"]
+		},
+		{ s_named, null, "tightens", [] },
 	};
 
 	public static TheoryData<string?, string?, string, string[]> ChecksForms => new()
@@ -985,6 +1082,48 @@ public sealed class TighteningTests
 		judged.Should().BeEquivalentTo(new TighteningVerdict(Agent, "tightens", []), Strictly);
 	}
 
+	[Theory]
+	[MemberData(nameof(AgentKeyChanges))]
+	public void Judge_ExistingAgentsNameDescriptionOrModelChanges_ReportsCantJudge(
+		string before, string after, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Agent, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Agent, "cantJudge", reasons), Strictly);
+	}
+
+	[Theory]
+	[MemberData(nameof(AgentLooseningsWithKeyChanges))]
+	public void Judge_AgentLoosensAndItsNameDescriptionOrModelChanges_ReportsLoosens(
+		string before, string after, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Agent, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Agent, "loosens", reasons), Strictly);
+	}
+
+	[Theory]
+	[MemberData(nameof(NewAndDeletedAgents))]
+	public void Judge_NewOrDeletedAgentWithANameDescriptionAndModel_KeepsItsVerdict(
+		string? before, string? after, string verdict, string[] reasons)
+	{
+		// Arrange
+
+		// Act
+		TighteningVerdict judged = Tightening.Judge(Agent, before, after);
+
+		// Assert
+		judged.Should().BeEquivalentTo(new TighteningVerdict(Agent, verdict, reasons), Strictly);
+	}
+
 	// A removed line that others repeat is the one named, and a script too long to table still names it.
 	[Theory]
 	[MemberData(nameof(ChecksForms))]
@@ -1142,6 +1281,13 @@ public sealed class TighteningTests
 	{
 		s_settings.Should().Contain(value);
 		return s_settings.Replace(value, replacement, StringComparison.Ordinal);
+	}
+
+	// The agent with a name, a description and a model, with some of its text replaced.
+	private static string Named(string value, string replacement)
+	{
+		s_named.Should().Contain(value);
+		return s_named.Replace(value, replacement, StringComparison.Ordinal);
 	}
 
 	// An agent whose frontmatter has these lines after its name and description.
