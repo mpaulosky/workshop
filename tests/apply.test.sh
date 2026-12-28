@@ -1131,15 +1131,34 @@ done
 cat "$work/sorted"
 FAKE
 # Right before a file named as $work/open says is opened to be read, runs $work/at-open, once, and notes that it did.
+# dd and mkfifo are held to what the uutils ones take and say, which Ubuntu has: no argument that isn't UTF-8, and no
+# name in dd's error.
+only_utf8='printf "%s\n" "$@" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 ||
+	{ echo "error: invalid UTF-8 was detected in one or more arguments" >&2 && exit 1; }'
 cat >"$work/dotnet-bin/dd" <<FAKE
 #!/bin/sh
+$only_utf8
 for arg; do
 	case "\$arg" in if=*) read="\${arg##*/}" ;; esac
 done
 if [ -x "$work/at-open" ] && [ "\$read" = "\$(cat "$work/open")" ]; then
 	"$(command -v mv)" "$work/at-open" "$work/open-now" && "$work/open-now" && touch "$work/swapped"
 fi
-exec "$(command -v dd)" "\$@"
+"$(command -v dd)" "\$@" 2>/dev/null || { echo "dd: it failed" >&2 && exit 1; }
+FAKE
+cat >"$work/dotnet-bin/mkfifo" <<FAKE
+#!/bin/sh
+$only_utf8
+exec "$(command -v mkfifo)" "\$@"
+FAKE
+# The same for a file that tar reads, which its last argument names.
+cat >"$work/dotnet-bin/tar" <<FAKE
+#!/bin/sh
+for read; do :; done
+if [ -x "$work/at-open" ] && [ "\${read##*/}" = "\$(cat "$work/open")" ]; then
+	"$(command -v mv)" "$work/at-open" "$work/open-now" && "$work/open-now" && touch "$work/swapped"
+fi
+exec "$(command -v tar)" "\$@"
 FAKE
 # Right before the first of these that runs from inside TestResults/ does its work, runs $work/at-inside, once.
 for tool in rm mv; do
@@ -1577,13 +1596,18 @@ leaves() {
 }
 # shellcheck disable=SC2016 # the script's own $1
 one_of_each='ln -s some/target "$1/left-link" && mkfifo "$1/left-pipe" && : >"$1/left-empty"'
+# Two names that aren't UTF-8, which not every program takes.
+odd_file=$'odd-\xff.txt' odd_pipe=$'odd-pipe-\xff'
 
 for row in "a link to a folder where a link goes" "a link to a folder where a named pipe goes" \
-	"a link to a plain file where an empty file goes"; do
+	"a link to a plain file where an empty file goes" "a link to a plain file where a file with an odd name goes" \
+	"a link to a plain file where a named pipe with an odd name goes"; do
 	name="makes no link, pipe or empty file at a name planted in the new folder: $row"
 	new_planted_row
 	leaves "$one_of_each"
 	case "$row" in
+	*"a file with an odd name goes") taken="$odd_file" && leaves "echo text >\"\$1/$taken\"" ;;
+	*"pipe with an odd name goes") taken="$odd_pipe" && leaves "'$(command -v mkfifo)' \"\$1/$taken\"" ;;
 	*"a link goes") taken=left-link ;;
 	*"pipe goes") taken=left-pipe ;;
 	*) taken=left-empty ;;
@@ -1746,9 +1770,12 @@ for into in "$1" "$1/in here"; do
 	done
 	ln -s one to-folder
 	ln -s $'no/such place\n' to-nowhere
-	mkfifo pipe
+	ln -s $'no/such-\xff' $'to-\xff'
+	MKFIFO pipe $'pipe-\xff'
 done
 FAKE
+# The real one, which takes any name.
+sed -i "s|MKFIFO|'$(command -v mkfifo)'|" "$work/leave-all"
 chmod +x "$work/leave-all"
 # Each entry a test run left, with its kind, where it leads and its checksum, and not the ones every run writes.
 left_state() {
@@ -1830,13 +1857,15 @@ if_passed="[ -f '$own/checks-passed' ]"
 
 for row in "a file at the top for a link" "a file in attachments for a link" "a file at the top for a pipe no one writes to" \
 	"a file at the top for a pipe held open both ways" "a file at the top for a link, as the run exits" \
-	"a file at the top for a pipe no one writes to, as the run exits"; do
+	"a file at the top for a pipe no one writes to, as the run exits" "a file with an odd name for a link" \
+	"a file with an odd name for a pipe no one writes to"; do
 	name="reads nothing through a result file swapped after it was looked at: $row"
 	new_swapped_row
 	file=swapped.txt
 	[[ "$row" != *"in attachments"* ]] || file=attachments/swapped.txt
+	[[ "$row" != *"odd name"* ]] || file="$odd_file"
 	leaves "echo 'text of its own' >\"\$1/$file\""
-	echo swapped.txt >"$work/open"
+	echo "${file##*/}" >"$work/open"
 	# shellcheck disable=SC2016 # the script's own $at
 	case "$row" in
 	*link*) make="ln -s '$outside/victim' \"\$at\"" ;;
@@ -1853,7 +1882,7 @@ for row in "a file at the top for a link" "a file in attachments for a link" "a 
 	row_checks
 	swap_checks
 	check "$name (it was swapped as it was opened)" test -e "$work/swapped"
-	contains "$name (names it)" "/swapped.txt" "$errors"
+	contains "$name (names it)" "/${file##*/}" "$errors"
 	if [[ "$row" == *exits ]]; then
 		exit_copy_failed
 		equals "$name (what was brought over before)" "text of its own" "$(own_text "$file")"
