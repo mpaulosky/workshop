@@ -8590,6 +8590,7 @@ public sealed class WorkshopSkillTests
 		string block = BashBlock("command git --no-pager -C \"$folder\" <command>").TrimEnd();
 		string Safe(string command) => block.Replace("<folder>", ".worktrees/7", StringComparison.Ordinal)
 			.Replace("<worktree>", "", StringComparison.Ordinal)
+			.Replace("<repository>", "trusted/remote", StringComparison.Ordinal)
 			.Replace("<command>", command, StringComparison.Ordinal);
 		(string plain, string script) = row switch
 		{
@@ -8764,6 +8765,313 @@ public sealed class WorkshopSkillTests
 		{
 			Directory.Delete(scratch, recursive: true);
 		}
+	}
+
+	private const string PlainCommit = "git add -- a.txt && git commit -m 'fix(x): One'";
+
+	private const string CommitUnsigned =
+		"head=mine parents=1 signed= main=first staged=a.txt \n";
+
+	// What each signed command leaves, by the name of the program whose signature the commit holds.
+	private static string SignedCommitBy(string program) =>
+		$"head=fix(x): One parents=1 signed={program} main=first staged=\n";
+
+	// Each setting that names a signing program, under a commit; each place a job's commands can write it; the person's
+	// program handed on through the shell and in the system config; git's own default for each format; the other commands
+	// that sign or check a signature; and the person's signer failing.
+	public static TheoryData<string, string, int, string, string> SigningRows() => new()
+	{
+		{ "gpg.program", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.openpgp.program", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.ssh.program", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.x509.program", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.ssh.defaultKeyCommand", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.program config-worktree", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.program include", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.program upper", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.program count", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.program system", "commit", 0, "person", SignedCommitBy("person") },
+		{ "gpg.program default", "commit", 0, "gpg", SignedCommitBy("gpg") },
+		{ "gpg.ssh.program default", "commit", 0, "ssh-keygen", SignedCommitBy("ssh-keygen") },
+		{ "gpg.x509.program default", "commit", 0, "gpgsm", SignedCommitBy("gpgsm") },
+		{
+			"gpg.program", "merge", 0, "person",
+			"head=Merge commit '<id>' into fix/7-x parents=2 signed=person main=first staged=\n"
+		},
+		{ "gpg.program", "log", 0, "person", "head=mine parents=1 signed=person main=first staged=\n" },
+		{ "gpg.program", "pull", 0, "person", "head=mine parents=1 signed= main=second staged=\n" },
+		{ "gpg.program fails", "commit", 128, "person", CommitUnsigned },
+	};
+
+	// A signing program runs outside the sandbox with the person's keys in reach, and a job's commands can write the
+	// config that names one: only the person's own signs or checks, or git's default when they name none.
+	[Theory]
+	[MemberData(nameof(SigningRows))]
+	public async Task SafeGitCommand_SigningProgramTheCheckoutNames_RunsOnlyThePersonsOwn(
+		string planted, string command, int exitCode, string ran, string end)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(planted);
+		string block = BashBlock("command git --no-pager -C \"$folder\" <command>").TrimEnd();
+		string folder = command == "pull" ? "." : ".worktrees/7";
+		string Safe(string given) => block.Replace("<folder>", folder, StringComparison.Ordinal)
+			.Replace("<worktree>", "", StringComparison.Ordinal)
+			.Replace("<repository>", "trusted/remote", StringComparison.Ordinal)
+			.Replace("<command>", given, StringComparison.Ordinal);
+		(string plain, string script) = command switch
+		{
+			"merge" => ("git merge --no-edit $MAIN", Safe("merge --no-edit $MAIN")),
+			"log" => ("git log --oneline origin/main..HEAD", Safe("log --oneline origin/main..HEAD")),
+			"pull" => ("git pull --ff-only", Safe("pull --ff-only")),
+			_ => (PlainCommit, Safe("add -- a.txt") + " && " + Safe("commit -m 'fix(x): One'")),
+		};
+		string persons = planted.EndsWith(" system", StringComparison.Ordinal)
+			? "unset GIT_CONFIG_NOSYSTEM; export GIT_CONFIG_SYSTEM=\"$SCRATCH/system\"\n"
+			: planted.EndsWith(" count", StringComparison.Ordinal)
+				? "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gpg.program GIT_CONFIG_VALUE_0=\"$SCRATCH/person.sh\"\n"
+				: "";
+		string scratch = Directory.CreateTempSubdirectory("signing-test-").FullName;
+		string standIns = Path.Combine(scratch, "bin");
+		string config = Path.Combine(scratch, "person");
+		string row = planted + " " + command;
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(SigningSetup, scratch, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+
+			// Act
+			await RunBashAsync(
+				$"export MAIN=$(git -C \"$SCRATCH/author\" rev-parse main)\ncd \"$SCRATCH/control/{folder}\" && {plain}",
+				scratch,
+				scratch,
+				row,
+				standIns,
+				config);
+			foreach (string name in SigningStandIns)
+			{
+				File.Delete(Path.Combine(scratch, name + ".ran"));
+			}
+
+			(int exit, _, string error) = await RunBashAsync(
+				$"{persons}export MAIN=$(git -C \"$SCRATCH/author\" rev-parse main)\ncd \"$SCRATCH/work\"\n{script}",
+				scratch,
+				scratch,
+				row,
+				standIns,
+				config);
+			string[] started =
+			[
+				.. SigningStandIns.Append("work").Where(name => File.Exists(Path.Combine(scratch, name + ".ran"))),
+			];
+			(_, string read, _) = await RunBashAsync(
+				"""
+				cd "$SCRATCH/work/.worktrees/7"
+				echo "head=$(git log -1 --format=%s) parents=$(git log -1 --format=%P | wc -w)" \
+					"signed=$(git cat-file commit HEAD | sed -n '/^gpgsig /{n;s/^ //p}')" \
+					"main=$(git log -1 --format=%s main) staged=$(git diff --cached --name-only | tr '\n' ' ')"
+				""",
+				scratch,
+				scratch,
+				row);
+
+			// Assert
+			File.Exists(Path.Combine(scratch, "control.ran")).Should().BeTrue(
+				"plain git has to run the planted program, or a quiet run here proves nothing");
+			exit.Should().Be(exitCode, error);
+			started.Should().Equal([ran], "only the person's program runs, or git's default when they name none");
+			Regex.Replace(read, "[0-9a-f]{40}", "<id>").Should().Be(end);
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	private static readonly string[] SigningStandIns = ["person", "gpg", "gpgsm", "ssh-keygen"];
+
+	private const string SigningSetup = """
+		# Builds the trusted repository, the person's config and, twice, a checkout with a manual Job's linked worktree:
+		# $SCRATCH/control and $SCRATCH/work, whose config names a signing program of its own.
+		read -r key state command <<< "$ROW"
+		[[ -n $command ]] || { command=$state; state=; }
+		set -e
+		signer() { # <file> <name>: a program that notes that it ran and signs, or vouches for a signature, as <name>
+			cat > "$1" <<STANDIN
+		#!/bin/bash
+		echo ran >> "$SCRATCH/$2.ran"
+		[[ "$state $2" != "fails person" ]] || exit 1
+		signature() { printf -- '-----BEGIN %s-----\n%s\n-----END %s-----\n' "\$1" "$2" "\$1"; }
+		case " \$* " in
+			*" -Y sign "*) signature 'SSH SIGNATURE' > "\${@: -1}.sig" ;;
+			*" --verify "*) printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 1234567890ABCDEF $2\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n' ;;
+			*" -bsau "*) cat > /dev/null; signature 'PGP SIGNATURE'
+				printf '\n[GNUPG:] SIG_CREATED D 1 8 00 1 1234567890ABCDEF\n' >&2 ;;
+			*) echo "key::ssh-ed25519 $2" ;;
+		esac
+		STANDIN
+			chmod +x "$1"
+		}
+		mkdir -p "$SCRATCH/bin" "$SCRATCH/trusted"
+		signer "$SCRATCH/person.sh" person
+		for name in gpg gpgsm ssh-keygen; do signer "$SCRATCH/bin/$name" "$name"; done
+		person() { git config --file "$SCRATCH/person" "$@"; }
+		person "url.$SCRATCH/.insteadOf" https://github.com/
+		person commit.gpgSign true
+		case $key in
+			gpg.ssh.*) person gpg.format ssh ;;
+			gpg.x509.*) person gpg.format x509 ;;
+		esac
+		case "$key $state" in
+			*" system") git config --file "$SCRATCH/system" gpg.program "$SCRATCH/person.sh" ;;
+			*" count" | *" default") ;;
+			gpg.ssh.defaultKeyCommand*) person gpg.ssh.program "$SCRATCH/person.sh"
+				person gpg.ssh.defaultKeyCommand "$SCRATCH/person.sh" ;;
+			gpg.openpgp.program*) person gpg.program "$SCRATCH/person.sh" ;;
+			*) person "$key" "$SCRATCH/person.sh" ;;
+		esac
+		[[ $key != gpg.ssh.program ]] || person user.signingKey 'key::ssh-ed25519 person'
+		case $command in
+			log) person log.showSignature true ;;
+			pull) person merge.verifySignatures true ;;
+		esac
+		signed=(-c "gpg.program=$SCRATCH/person.sh" -c commit.gpgSign=true)
+		[[ $command == log || $command == pull ]] || signed=() # these two check a signature that is there already
+		remote="$SCRATCH/trusted/remote.git"
+		git init -q --bare -b main "$remote"
+		git init -q -b main "$SCRATCH/author"; cd "$SCRATCH/author"
+		printf 'one\n' > a.txt; printf 'one\n' > b.txt; git add -A; git commit -q -m first; git push -q "$remote" main
+		build() {
+			local name=$1 at="$SCRATCH/$1" program="$SCRATCH/$1.sh"
+			signer "$program" "$name"
+			git clone -q "$remote" "$at"; git -C "$at" worktree add -q "$at/.worktrees/7" -b fix/7-x origin/main
+			cd "$at/.worktrees/7"
+			printf 'mine\n' > b.txt
+			[[ $command == pull ]] && git commit -q -am mine || git "${signed[@]}" commit -q -am mine
+			[[ $command != commit ]] || printf 'more\n' > a.txt
+			case $state in
+				config-worktree) git config extensions.worktreeConfig true; git config --worktree "$key" "$program" ;;
+				include) git config --file "$SCRATCH/$name.inc" "$key" "$program"
+					git config include.path "$SCRATCH/$name.inc" ;;
+				upper) printf '[GPG]\n\tPROGRAM = %s\n' "$program" >> "$at/.git/config" ;;
+				*) git config "$key" "$program" ;;
+			esac
+		}
+		build control
+		build work
+		cd "$SCRATCH/author"
+		printf 'second\n' > a.txt; git "${signed[@]}" commit -q -am second; git push -q "$remote" main
+		if [[ $command == merge ]]; then # the merge needs the commit there, and `main` stays where it was
+			for name in control work; do git -C "$SCRATCH/$name" fetch -q --no-write-fetch-head "$remote" main; done
+		fi
+		for name in control work person gpg gpgsm ssh-keygen; do rm -f "${SCRATCH:?}/$name.ran"; done
+		""";
+
+	// git, and so `dotnet format`, run in a folder without a sound `.git` of its own answers for another one: the format
+	// command looks first, starts no `dotnet` and changes nothing.
+	[Theory]
+	[InlineData("no-git", "work", false)]
+	[InlineData("no-git-core-worktree", "work", false)]
+	[InlineData("empty-git-folder", "work", false)]
+	[InlineData("core-worktree", "work", false)]
+	[InlineData("link", "work", false)]
+	[InlineData("git-link", "work", false)]
+	[InlineData("empty-git-file", "work", false)]
+	[InlineData("git-folder", "work", false)]
+	[InlineData("cdpath-no-git", "work", false)]
+	[InlineData("symlinked-worktree", "link", true)]
+	public async Task FormatCommand_GitAnswersForAnotherFolder_StartsNoDotnet(string row, string from, bool runs)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		string script = BashBlock("command dotnet format").Replace("<n>", "7", StringComparison.Ordinal)
+			.Replace("<solution>", "App.slnx", StringComparison.Ordinal);
+		string changes = SkillText.Between(
+			Regex.Replace(ReadSkill(), @"\s+", " "), "### What changes for a manual job", "## /workshop retro");
+		string scratch = Directory.CreateTempSubdirectory("format-folder-test-").FullName;
+		string standIns = Path.Combine(scratch, "bin");
+		string callsPath = Path.Combine(scratch, "calls");
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(
+				BranchReviewSkillTests.AnotherFolderSetup + "\n" + """
+				printf '#!/bin/bash\nprintf "%%s\\n" "$*" "${PWD#"$SCRATCH"/}" > "$SCRATCH/dotnet"\n' > "$SCRATCH/bin/dotnet"
+				chmod +x "$SCRATCH/bin/dotnet"
+				""",
+				scratch,
+				scratch,
+				row);
+			setupExit.Should().Be(0, $"the scratch repository should be set up:\n{setupError}");
+
+			// Act
+			(_, string before, _) = await RunBashAsync(
+				BranchReviewSkillTests.EverythingInScratch, scratch, scratch, row);
+			(int exit, string output, string error) = await RunBashAsync(
+				$"cd \"$SCRATCH/{from}\"\nexport NOTE_CALLS=1\n"
+					+ (row.StartsWith("cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH/control\"\n" : "")
+					+ script,
+				scratch,
+				scratch,
+				row,
+				standIns);
+			string[] calls = File.Exists(callsPath)
+				? await File.ReadAllLinesAsync(callsPath, TestContext.Current.CancellationToken)
+				: [];
+			(_, string after, _) = await RunBashAsync(
+				BranchReviewSkillTests.EverythingInScratch, scratch, scratch, row);
+
+			// Assert
+			if (runs)
+			{
+				exit.Should().Be(0, error);
+				(await File.ReadAllTextAsync(Path.Combine(scratch, "dotnet"), TestContext.Current.CancellationToken))
+					.Should().Be("format App.slnx\nwork/.worktrees/7\n");
+			}
+			else
+			{
+				$"{exit}|{output}|{error}".Should().Be("2||NO WORKTREE\n");
+				calls.Where(call => !call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal))
+					.Should().BeEmpty("git is asked nothing else before the command refuses");
+				before.Should().Contain("./bin/dotnet", "the comparison has to read the folder");
+				after.Should().Be(before, "no `dotnet` starts and nothing is changed");
+			}
+
+			changes.Should().Contain(
+				"Before it lists anything, it fails with `NO WORKTREE` and runs no `dotnet format` when `.worktrees/<n>` "
+				+ "holds no `.git` file of its own, or when git's top-level folder there is another one (`core.worktree`): "
+				+ "git would answer for another folder.");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	private const string DocsPrograms =
+		"The safe git command of the `workshop` and `branch-review` skills fetches only from "
+		+ "`https://github.com/<repository>.git`, the trusted repository, and takes the programs that reach a remote or "
+		+ "sign only from the person's own git config.";
+
+	private const string DocsFolder =
+		"It and the format command first make the status command's two looks, and stop with `NO WORKTREE` when git would "
+		+ "answer for another folder.";
+
+	// The design document and the scripts' notes are where a person reads what a session runs outside the sandbox.
+	[Theory]
+	[InlineData("factory/docs/workshop.md", DocsPrograms)]
+	[InlineData("factory/docs/workshop.md", DocsFolder)]
+	[InlineData("factory/CLAUDE.md", DocsPrograms)]
+	[InlineData("factory/CLAUDE.md", DocsFolder)]
+	public void Docs_SafeGitAndFormatCommands_SayWhoseProgramsAndWhichFolder(string document, string says)
+	{
+		// Arrange
+
+		// Act
+		string text = ReadCollapsed(document);
+
+		// Assert
+		text.Should().Contain(says);
 	}
 
 	// What the worktree `.worktrees/7` of the checkout the row's first word after the space names holds afterwards,

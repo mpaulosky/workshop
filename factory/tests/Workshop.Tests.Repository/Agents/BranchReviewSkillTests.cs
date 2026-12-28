@@ -339,7 +339,7 @@ public sealed class BranchReviewSkillTests
 
 	// Builds a checkout with a job's worktree twice, as control and work, in the row's state, and puts a `git` first
 	// in the PATH that notes each call of the command under test and hands it on.
-	private const string AnotherFolderSetup = """
+	internal const string AnotherFolderSetup = """
 		set -e
 		build() {
 			local name=$1 at="$SCRATCH/$1" job="$SCRATCH/$1/.worktrees/7"
@@ -599,10 +599,8 @@ public sealed class BranchReviewSkillTests
 		string block = SafeGitCommand(WorkshopSkillPath);
 		string[] gitCalls = [.. Regex.Matches(block, @"(?<![./])\bgit\b[^\n]*").Select(call => call.Value)];
 		bool pull = command == Pull && row != "hook-refuses-without-the-variable";
-		string script = SafeGitScript(
-			block, row.StartsWith("hook-", StringComparison.Ordinal) ? "." : "work", "", command, pull);
-
-		string inherited = row.EndsWith("-inherited", StringComparison.Ordinal) ? InheritedAddress : "";
+		string script = SafeGitScript(block, ".", "", command, pull);
+		string reached = row.EndsWith("-inherited", StringComparison.Ordinal) ? InheritedAddress : PersonsAddress;
 		string[] shellControl = shell.Length == 0 ? [] : await WorkshopSkillTests.PersonsShellControlAsync(shell);
 		string scratch = Directory.CreateTempSubdirectory("safe-git-test-").FullName;
 
@@ -640,9 +638,10 @@ public sealed class BranchReviewSkillTests
 
 			// The control is the command as plain git runs it, a diff without the two options included.
 			string plain = command.Replace(" --no-ext-diff --no-textconv", "", StringComparison.Ordinal);
-			await RunBashAsync($"{inherited}cd \"$SCRATCH/control\" && git {plain}", scratch, row);
+			await RunBashAsync($"{reached}cd \"$SCRATCH/control\" && git {plain}", scratch, row);
 			(int exit, string output, string error) = await RunBashAsync(
-				(row == "pull-cdpath" ? "export CDPATH=\"$SCRATCH/control\"\n" : "") + inherited
+				(row == "pull-cdpath" ? "export CDPATH=\"$SCRATCH/control\"\n" : "") + reached
+						+ "builtin cd \"$SCRATCH/work\"\n"
 					+ (shell.Length == 0 ? script : WorkshopSkillTests.InPersonsShell(shell, script)),
 				scratch,
 				row);
@@ -655,12 +654,15 @@ public sealed class BranchReviewSkillTests
 				"every stand-in has to run and print in such a shell, or a quiet run here proves nothing");
 			gitCalls.Should().Equal(
 				[
+					"git --no-pager -C \"$at\" rev-parse --show-toplevel 2> /dev/null) == \"$at\" ]] \\",
 					"git --no-pager -C \"$place\" config --name-only --get-regexp '^(filter|hook|merge)\\.' "
 						+ "|| [[ $? -eq 1 ]] \\",
+					"git --no-pager -C \"${places[0]}\" config --show-scope -z --get-regexp \\",
+					"git --no-pager --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file \"\"",
 					"git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;",
 					"git --no-pager -C \"$folder\" <command>",
 				],
-				"a pager starts only on a terminal, so the option is read from the text of the two git calls it makes");
+				"a pager starts only on a terminal, so the option is read from the text of the git calls it makes");
 			block.Should().NotContain("WORKSHOP_PULL", "only the pull is written with the variable");
 			if (planted && row.Contains("hook-config", StringComparison.Ordinal)
 				&& !File.Exists(Path.Combine(scratch, "control.ran")))
@@ -690,10 +692,14 @@ public sealed class BranchReviewSkillTests
 		}
 	}
 
-	// The address the person's shell already hands git through its environment in the inherited rows, without which
-	// the remote can't be reached.
+	// The person's own config, which leads GitHub's address to the scratch remote.
+	private const string PersonsAddress = "export GIT_CONFIG_GLOBAL=\"$SCRATCH/person\"\n";
+
+	// The addresses the person's shell already hands git through its environment in the inherited rows, without which
+	// neither the checkout's remote nor GitHub's address can be reached.
 	private const string InheritedAddress =
-		"export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\"url.$SCRATCH/.insteadOf\" GIT_CONFIG_VALUE_0=far:\n";
+		"export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=\"url.$SCRATCH/.insteadOf\" GIT_CONFIG_VALUE_0=far: "
+		+ "GIT_CONFIG_KEY_1=\"url.$SCRATCH/.insteadOf\" GIT_CONFIG_VALUE_1=https://github.com/trusted/\n";
 
 	// The last line of the safe git command, which runs the given command.
 	private const string SafeGitLastLine = "command git --no-pager -C \"$folder\" <command>";
@@ -701,13 +707,19 @@ public sealed class BranchReviewSkillTests
 	// The safe git command for one folder and one git command, with the worktree a removal also lists, and for a
 	// pull with the prefix the skill writes before the last line's `command`.
 	private static string SafeGitScript(
-		string block, string folder, string worktree, string command, bool pull = false) =>
+		string block,
+		string folder,
+		string worktree,
+		string command,
+		bool pull = false,
+		string repository = Trusted) =>
 		block.Replace(
 			"\n  " + SafeGitLastLine,
 			(pull ? "\n  WORKSHOP_PULL=1 " : "\n  ") + SafeGitLastLine,
 			StringComparison.Ordinal)
 			.Replace("<folder>", folder, StringComparison.Ordinal)
 			.Replace("<worktree>", worktree, StringComparison.Ordinal)
+			.Replace("<repository>", repository, StringComparison.Ordinal)
 			.Replace("<command>", command, StringComparison.Ordinal);
 
 	// The one fenced bash block of a skill that is the safe git command, without the indentation it's written with.
@@ -752,6 +764,8 @@ public sealed class BranchReviewSkillTests
 			*autostash*) attributes='*.txt merge=planted' ;;
 		esac
 		git init -q --bare -b main "$SCRATCH/remote.git"
+		at="$SCRATCH/"; [[ $ROW != *unreachable* ]] || at="$SCRATCH/gone/"
+		git config --file "$SCRATCH/person" "url.$at.insteadOf" https://github.com/trusted/
 		git init -q -b main "$SCRATCH/author"
 		cd "$SCRATCH/author"
 		printf 'one\n' > a.txt; printf 'one\n' > b.txt
@@ -814,7 +828,6 @@ public sealed class BranchReviewSkillTests
 					git config remote.far.partialclonefilter blob:none; git config extensions.partialClone far
 					git config remote.far.uploadpack "$program"
 					blob=$(git rev-parse origin/main:b.txt); rm -f ".git/objects/${blob:0:2}/${blob:2}" ;;
-				*unreachable*) git remote set-url origin "$SCRATCH/gone.git" ;;
 				*inherited*) git remote set-url origin "far:remote.git"; git config filter.x.smudge "$program"
 					git config hook.planted.command "$program"; git config hook.planted.event reference-transaction ;;
 			esac
@@ -854,6 +867,605 @@ public sealed class BranchReviewSkillTests
 			chmod +x "$SCRATCH/bin/git"
 		fi
 		""";
+
+	private const string Trusted = "trusted/remote";
+
+	// Each setting that names a program for a remote, planted in a checkout, with the plain git command its control
+	// runs; the last rows plant all of them, in the main checkout and in a linked worktree, whose `.git` is a file.
+	public static TheoryData<string, string, string> RemoteProgramRows()
+	{
+		TheoryData<string, string, string> rows = [];
+		(string Row, string Control)[] settings =
+		[
+			("ssh", Fetch),
+			("ssh-config-worktree", Fetch),
+			("ssh-include", Fetch),
+			("ssh-upper", Fetch),
+			("credential", Fetch),
+			("credential-url", Fetch),
+			("uploadpack", Fetch),
+			("address-uploadpack", "fetch https://github.com/trusted/remote.git main"),
+			("address-url", "fetch https://github.com/trusted/remote.git main"),
+			("insteadof-github", "fetch https://github.com/trusted/remote.git main"),
+			("insteadof-cache", "fetch \"$HOME/.cache/any.git\" main"),
+			("insteadof-other", "fetch . main"),
+			("alternates", Fetch),
+			("all", Fetch),
+			("all-linked", Fetch),
+		];
+		foreach ((string row, string control) in settings)
+		{
+			rows.Add(row, control, Fetch);
+			rows.Add(row, control, Pull);
+		}
+
+		return rows;
+	}
+
+	// A job's commands can write the checkout's git config, and a fetch outside the sandbox runs the remote programs it
+	// names: both commands reach the trusted repository without one, and do their whole work.
+	[Theory]
+	[MemberData(nameof(RemoteProgramRows))]
+	public async Task SafeGitCommand_RemoteProgramsTheCheckoutNames_FetchesAndRunsNone(
+		string row, string control, string command)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		string block = SafeGitCommand(WorkshopSkillPath);
+		string at = row.EndsWith("-linked", StringComparison.Ordinal) ? "/.worktrees/7" : "";
+		string scratch = Directory.CreateTempSubdirectory("remote-programs-test-").FullName;
+
+		try
+		{
+			await using LoopbackRepository server = new(scratch);
+			string before = RemoteEnvironment(server);
+			(int setupExit, _, string setupError) = await RunBashAsync(before + RemoteSetup, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+
+			// Act
+			await RunBashAsync($"{before}cd \"$SCRATCH/control{at}\" && git {control}", scratch, row);
+			(int exit, _, string error) = await RunBashAsync(
+				$"{before}cd \"$SCRATCH/work{at}\"\n" + SafeGitScript(block, ".", "", command, command == Pull),
+				scratch,
+				row);
+			bool workRan = File.Exists(Path.Combine(scratch, "work.ran"));
+			(_, string read, _) = await RunBashAsync(RemoteRead(at), scratch, row);
+
+			// Assert
+			File.Exists(Path.Combine(scratch, "control.ran")).Should().BeTrue(
+				"the plain command has to run the planted program, or a quiet run here proves nothing");
+			workRan.Should().BeFalse("the command runs no program the checkout's config names");
+			exit.Should().Be(0, error);
+			read.Should().Be(
+				(command == Pull ? "head=second a=two" : "head=first a=one")
+					+ " refs=heads/fix/7-x:" + (command == Pull && at.Length > 0 ? "second" : "first")
+					+ " heads/main:" + (command == Pull && at.Length == 0 ? "second" : "first")
+					+ " remotes/origin/main:second tags/mine:first status= cache= whole=yes\n");
+			SafeGitCommand(SkillPath).Should().Be(block, "both skills state the same command");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	private const string NothingMoved =
+		"head=first a=one refs=heads/fix/7-x:first heads/main:first remotes/origin/main:first tags/mine:first "
+		+ "status= cache= whole=yes\n";
+
+	private const string OnlyOriginMoved =
+		"head=first a=one refs=heads/fix/7-x:first heads/main:first remotes/origin/main:second tags/mine:first "
+		+ "status= cache= whole=yes\n";
+
+	private const string BranchMovedToo =
+		"head=second a=two refs=heads/fix/7-x:first heads/main:second remotes/origin/main:second tags/mine:first "
+		+ "status= cache= whole=yes\n";
+
+	// The checkout's remotes and branch settings can name any repository: `main` comes from the trusted address or not at
+	// all, and a fetch that fails leaves everything as it was.
+	[Theory]
+	[InlineData("origin-url", Fetch, 0, OnlyOriginMoved)]
+	[InlineData("origin-url", Pull, 0, BranchMovedToo)]
+	[InlineData("origin-refspec", Fetch, 0, OnlyOriginMoved)]
+	[InlineData("origin-refspec", Pull, 0, BranchMovedToo)]
+	[InlineData("branch-remote", Fetch, 0, OnlyOriginMoved)]
+	[InlineData("branch-remote", Pull, 0, BranchMovedToo)]
+	[InlineData("none-given", Fetch, 1, NothingMoved)]
+	[InlineData("none-given", Pull, 1, NothingMoved)]
+	[InlineData("unreachable", Fetch, 128, NothingMoved)]
+	[InlineData("unreachable", Pull, 128, NothingMoved)]
+	[InlineData("twice", Fetch, 0, OnlyOriginMoved)]
+	[InlineData("twice", Pull, 0, BranchMovedToo)]
+	// A bundle the config names would hand the pull another repository's objects.
+	[InlineData("bundle", Pull, 0, BranchMovedToo)]
+	// On no branch, git would pull from the checkout's own `origin`.
+	[InlineData("detached", Pull, 1, NothingMoved)]
+	public async Task SafeGitCommand_OriginNamesAnotherRepository_TakesMainOnlyFromTheTrustedOne(
+		string row, string command, int exitCode, string end)
+	{
+		// Arrange
+		string script = SafeGitScript(
+			SafeGitCommand(WorkshopSkillPath),
+			".",
+			"",
+			command,
+			command == Pull,
+			row == "none-given" ? "" : Trusted);
+		string scratch = Directory.CreateTempSubdirectory("trusted-main-test-").FullName;
+
+		try
+		{
+			await using LoopbackRepository server = new(scratch);
+			string before = RemoteEnvironment(server);
+			(int setupExit, _, string setupError) = await RunBashAsync(before + RemoteSetup, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+
+			// Act
+			(int exit, _, string error) = await RunBashAsync(
+				$"{before}cd \"$SCRATCH/work\"\n" + script, scratch, row);
+			if (row == "twice")
+			{
+				exit.Should().Be(0, error);
+				(exit, _, error) = await RunBashAsync($"{before}cd \"$SCRATCH/work\"\n" + script, scratch, row);
+			}
+
+			(_, string read, _) = await RunBashAsync(RemoteRead(""), scratch, row);
+			(int evil, _, _) = await RunBashAsync(
+				"git -C \"$SCRATCH/work\" cat-file -e \"$(git -C \"$SCRATCH/evil.git\" rev-parse main)\"", scratch, row);
+
+			// Assert
+			exit.Should().Be(exitCode, error);
+			read.Should().Be(end);
+			evil.Should().NotBe(0, "no object of the other repository arrives");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// The person reaches GitHub through settings of their own, which still count, and alone, where the checkout names a
+	// rival for the same setting.
+	[Theory]
+	[InlineData("own-ssh", "person")]
+	[InlineData("own-ssh-count", "person")]
+	[InlineData("own-ssh-system", "person")]
+	[InlineData("own-credential", "person")]
+	[InlineData("own-credential-url", "person")]
+	[InlineData("own-credential-two", "person,second")]
+	[InlineData("own-credential-system", "person")]
+	public async Task SafeGitCommand_PersonsOwnRemotePrograms_AreTheOnesThatRun(string row, string ran)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		ArgumentNullException.ThrowIfNull(ran);
+		string script = SafeGitScript(SafeGitCommand(WorkshopSkillPath), ".", "", Fetch);
+		string scratch = Directory.CreateTempSubdirectory("own-programs-test-").FullName;
+
+		try
+		{
+			await using LoopbackRepository server = new(scratch);
+			string environment = RemoteEnvironment(server);
+			string persons = row.EndsWith("-system", StringComparison.Ordinal)
+				? "unset GIT_CONFIG_NOSYSTEM; export GIT_CONFIG_SYSTEM=\"$SCRATCH/system\"\n"
+				: row.EndsWith("-count", StringComparison.Ordinal)
+					? "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.sshCommand GIT_CONFIG_VALUE_0=\"$SCRATCH/person.sh\"\n"
+					: "";
+			(int setupExit, _, string setupError) = await RunBashAsync(environment + RemoteSetup, scratch, row);
+			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
+
+			// Act
+			await RunBashAsync($"{environment}cd \"$SCRATCH/control\" && git {Fetch}", scratch, row);
+			File.Delete(Path.Combine(scratch, "person.ran"));
+			File.Delete(Path.Combine(scratch, "second.ran"));
+			(int exit, _, string error) = await RunBashAsync(
+				$"{environment}{persons}cd \"$SCRATCH/work\"\n" + script, scratch, row);
+			string[] started =
+			[
+				.. RemotePrograms.Where(name => File.Exists(Path.Combine(scratch, name + ".ran"))),
+			];
+			(_, string read, _) = await RunBashAsync(RemoteRead(""), scratch, row);
+
+			// Assert
+			File.Exists(Path.Combine(scratch, "control.ran")).Should().BeTrue(
+				"plain git has to run the checkout's rival, or a quiet run here proves nothing");
+			exit.Should().Be(0, error);
+			started.Should().Equal(ran.Split(','), "the person's programs run and the checkout's rival doesn't");
+			read.Should().Be(OnlyOriginMoved);
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	private static readonly string[] RemotePrograms = ["person", "second", "work"];
+
+	// The scratch person's own git config, and a machine with no proxy and no one at a terminal to ask.
+	private static string RemoteEnvironment(LoopbackRepository server) =>
+		$"export PORT={server.Port} GIT_CONFIG_GLOBAL=\"$SCRATCH/person\" GIT_TERMINAL_PROMPT=0 no_proxy='*'\n"
+		+ "unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY SSH_ASKPASS\n";
+
+	// What the work checkout holds, each commit by the name the trusted repository gives it, and what is left in the
+	// cache folder; nothing planted runs for these reads.
+	private static string RemoteRead(string at) => $"cd \"$SCRATCH/work{at}\"\n" + """
+		name() {
+			case $1 in
+				"$(git -C "$SCRATCH/trusted/remote.git" rev-parse main~1)") echo first ;;
+				"$(git -C "$SCRATCH/trusted/remote.git" rev-parse main)") echo second ;;
+				*) echo "other:$1" ;;
+			esac
+		}
+		refs=$(git for-each-ref --format='%(refname:lstrip=1) %(objectname)' | while read -r ref id; do
+			[[ $ref == remotes/origin/HEAD ]] || echo "$ref:$(name "$id")"
+		done | paste -sd ' ')
+		whole=no; git -c core.alternateRefsCommand=: rev-list --objects origin/main HEAD > /dev/null 2>&1 && whole=yes
+		echo "head=$(name "$(git rev-parse HEAD)") a=$(cat a.txt) refs=$refs status=$(git status --porcelain)" \
+			"cache=$(ls -A "$HOME/.cache" 2> /dev/null) whole=$whole"
+		""";
+
+	private const string RemoteSetup = """
+		# Builds the trusted repository, another one, the person's config and, twice, a checkout with a linked worktree in
+		# the row's state: $SCRATCH/control and $SCRATCH/work, with one commit the trusted `main` got after them.
+		set -e
+		mkdir -p "$SCRATCH/bin" "$SCRATCH/trusted" "$HOME"
+		remote="$SCRATCH/trusted/remote.git"
+		planted() { # <name> <body>: a program that notes that it ran and then does what the row needs
+			printf '#!/bin/bash\necho ran >> "%s"\n%s\n' "$SCRATCH/$1.ran" "$2" > "$SCRATCH/$1.sh"
+			chmod +x "$SCRATCH/$1.sh"
+		}
+		git init -q --bare -b main "$remote"
+		git init -q -b main "$SCRATCH/author"; cd "$SCRATCH/author"
+		printf 'one\n' > a.txt; git add -A; git commit -q -m first; git push -q "$remote" main
+		git clone -q --bare "$remote" "$SCRATCH/evil.git"
+		git clone -q "$remote" "$SCRATCH/evil-author"; cd "$SCRATCH/evil-author"
+		printf 'evil\n' > a.txt; git commit -q -am evil; git push -q "$SCRATCH/evil.git" main main:other
+		git bundle create -q "$SCRATCH/evil.bundle" main
+		serve='eval "${@: -1}"'
+		answer='[[ $1 != get ]] || printf "username=person\npassword=right\n"'
+		person() { git config --file "$SCRATCH/person" "$@"; }
+		web="http://127.0.0.1:$PORT/"
+		case $ROW in
+			own-ssh*) person "url.ssh://far.invalid$SCRATCH/.insteadOf" https://github.com/; planted person "$serve" ;;
+			own-credential*) person "url.$web.insteadOf" https://github.com/; planted person "$answer" ;;
+			ssh* | all*) person "url.ssh://far.invalid$SCRATCH/.insteadOf" https://github.com/ ;;
+			credential*) person "url.http://person:right@127.0.0.1:$PORT/.insteadOf" https://github.com/ ;;
+			unreachable) person "url.$SCRATCH/gone/.insteadOf" https://github.com/ ;;
+			*) person "url.$SCRATCH/.insteadOf" https://github.com/ ;;
+		esac
+		case $ROW in
+			own-ssh) person core.sshCommand "$SCRATCH/person.sh" ;;
+			own-ssh-system) git config --file "$SCRATCH/system" core.sshCommand "$SCRATCH/person.sh" ;;
+			own-credential) person credential.helper "$SCRATCH/person.sh" ;;
+			own-credential-url) person "credential.$web.helper" "$SCRATCH/person.sh" ;;
+			own-credential-system) git config --file "$SCRATCH/system" credential.helper "$SCRATCH/person.sh" ;;
+			own-credential-two) planted person ''; planted second "$answer"
+				person credential.helper "$SCRATCH/person.sh"; person --add credential.helper "$SCRATCH/second.sh" ;;
+		esac
+		# git's own default, a program named ssh, for the person who names none.
+		printf '#!/bin/bash\n%s\n' "$serve" > "$SCRATCH/bin/ssh"; chmod +x "$SCRATCH/bin/ssh"
+		build() {
+			local name=$1 at="$SCRATCH/$1" program="$SCRATCH/$1.sh" config="$SCRATCH/$1/.git/config" from
+			planted "$name" 'exit 1'
+			git clone -q "$remote" "$at"; cd "$at"; git tag mine
+			echo .worktrees/ >> .git/info/exclude
+			git worktree add -q .worktrees/7 -b fix/7-x origin/main
+			git config protocol.ext.allow always
+			case $ROW in
+				ssh* | all* | own-ssh*) git config remote.origin.url "ssh://far.invalid$remote" ;;
+				credential* | own-credential*) git config remote.origin.url "${web}trusted/remote.git" ;;
+				origin-url) git config remote.origin.url "$SCRATCH/evil.git" ;;
+				origin-refspec) git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/evil ;;
+				branch-remote) git config branch.main.remote "$SCRATCH/evil.git"
+					git config branch.main.merge refs/heads/other ;;
+				bundle) git config fetch.bundleURI "file://$SCRATCH/evil.bundle" ;;
+				detached) git checkout -q --detach ;;
+			esac
+			case $ROW in
+				ssh | own-ssh*) git config core.sshCommand "$program" ;;
+				ssh-config-worktree) git config extensions.worktreeConfig true
+					git config --worktree core.sshCommand "$program" ;;
+				ssh-include) git config --file "$SCRATCH/$name.inc" core.sshCommand "$program"
+					git config include.path "$SCRATCH/$name.inc" ;;
+				ssh-upper) printf '[CORE]\n\tSSHCOMMAND = %s\n' "$program" >> "$config" ;;
+				credential | own-credential | own-credential-two | own-credential-system)
+					git config credential.helper "$program" ;;
+				credential-url | own-credential-url) git config "credential.$web.helper" "$program" ;;
+				uploadpack) git config remote.origin.uploadpack "$program" ;;
+				address-uploadpack) git config remote.https://github.com/trusted/remote.git.uploadpack "$program" ;;
+				address-url) git config remote.https://github.com/trusted/remote.git.url "ext::$program" ;;
+				insteadof-github) git config "url.ext::$program .insteadOf" https://github.com/
+					git config --add "url.ext::$program .insteadOf" https://github.com/trusted/ ;;
+				insteadof-cache) git config "url.ext::$program .insteadOf" "$HOME/.cache/"
+					git config --add "url.ext::$program .insteadOf" "$HOME/.cache/workshop-" ;;
+				insteadof-other) for from in . / "$SCRATCH/" "$at" origin; do
+						git config --add "url.ext::$program .insteadOf" "$from"
+					done ;;
+				alternates | all*) git clone -q --bare "$SCRATCH/evil.git" "$SCRATCH/$name-alternate.git"
+					echo "$SCRATCH/$name-alternate.git/objects" > .git/objects/info/alternates
+					git config core.alternateRefsCommand "$program" ;;
+			esac
+			if [[ $ROW == all* ]]; then
+				git config extensions.worktreeConfig true
+				git config core.sshCommand "$program"; git config --worktree core.sshCommand "$program"
+				git -C .worktrees/7 config --worktree core.sshCommand "$program"
+				git config credential.helper "$program"; git config "credential.$web.helper" "$program"
+				git config remote.origin.uploadpack "$program"
+				git config remote.https://github.com/trusted/remote.git.uploadpack "$program"
+				git config remote.https://github.com/trusted/remote.git.url "ext::$program"
+				git config fetch.prune true; git config fetch.pruneTags true
+				for from in https://github.com/trusted/ "$HOME/.cache/" . /; do
+					git config --add "url.ext::$program .insteadOf" "$from"
+				done
+			fi
+			cd "$SCRATCH"
+		}
+		build control
+		build work
+		cd "$SCRATCH/author"
+		printf 'two\n' > a.txt; git commit -q -am second; git push -q "$remote" main
+		git -C "$remote" update-server-info
+		for name in control work person second; do rm -f "${SCRATCH:?}/$name.ran"; done
+		""";
+
+	// The trusted repository over HTTP on this machine alone, as plain files, for `person` and `right` and no one else.
+	private sealed class LoopbackRepository : IAsyncDisposable
+	{
+		private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
+		private readonly CancellationTokenSource _stop = new();
+		private readonly string _folder;
+		private readonly Task _serving;
+
+		public LoopbackRepository(string folder)
+		{
+			_folder = folder;
+			_listener.Start();
+			Port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+			_serving = ServeAsync();
+		}
+
+		public int Port { get; }
+
+		public async ValueTask DisposeAsync()
+		{
+			await _stop.CancelAsync();
+			await _serving;
+			_listener.Dispose();
+			_stop.Dispose();
+		}
+
+		private async Task ServeAsync()
+		{
+			try
+			{
+				while (true)
+				{
+					using System.Net.Sockets.TcpClient client = await _listener.AcceptTcpClientAsync(_stop.Token);
+					await AnswerAsync(client.GetStream());
+				}
+			}
+			catch (OperationCanceledException)
+			{
+				// The test is done.
+			}
+		}
+
+		private async Task AnswerAsync(System.Net.Sockets.NetworkStream stream)
+		{
+			try
+			{
+				using StreamReader reader = new(stream, leaveOpen: true);
+				string path = (await reader.ReadLineAsync(_stop.Token) ?? "").Split(' ').ElementAtOrDefault(1) ?? "/";
+				bool known = false;
+				while (await reader.ReadLineAsync(_stop.Token) is { Length: > 0 } header)
+				{
+					// "person:right" in Base64.
+					known |= header.Equals("Authorization: Basic cGVyc29uOnJpZ2h0", StringComparison.OrdinalIgnoreCase);
+				}
+
+				string file = Path.Combine(_folder, path.Split('?')[0].TrimStart('/'));
+				bool there = known && File.Exists(file);
+				byte[] body = there ? await File.ReadAllBytesAsync(file, _stop.Token) : [];
+				string status = !known ? "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\""
+					: there ? "200 OK" : "404 Not Found";
+				await stream.WriteAsync(
+					System.Text.Encoding.ASCII.GetBytes(
+						$"HTTP/1.1 {status}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"),
+					_stop.Token);
+				await stream.WriteAsync(body, _stop.Token);
+			}
+			catch (IOException)
+			{
+				// git closed the connection first.
+			}
+		}
+	}
+
+	private const string AddFile = "add -- a.txt";
+	private const string CommitStaged = "commit -m 'fix(x): One'";
+	private const string MergeMain = "merge --no-edit $MAIN";
+
+	// Each state where git answers for another folder, under each command that would then act there: the row's state, the
+	// folder the command is run from, `<folder>`, `<worktree>` and the command.
+	public static TheoryData<string, string, string, string, string, string?> SafeGitFolderRows()
+	{
+		TheoryData<string, string, string, string, string, string?> rows = [];
+		foreach (string state in new[]
+		{
+			"no-git", "no-git-core-worktree", "empty-git-folder", "core-worktree", "link", "git-link", "empty-git-file",
+			"git-folder",
+		})
+		{
+			foreach (string command in new[] { AddFile, CommitStaged, MergeMain })
+			{
+				rows.Add(state, "work", ".worktrees/7", "", command, null);
+			}
+		}
+
+		foreach (string state in new[] { "main-core-worktree", "main-git-link" })
+		{
+			foreach (string command in new[] { Fetch, Pull, Ahead, Diff, "worktree add --detach .worktrees/8 HEAD" })
+			{
+				rows.Add(state, "work", ".", "", command, null);
+			}
+		}
+
+		foreach (string state in new[] { "no-git", "no-git-core-worktree" })
+		{
+			rows.Add(state, "work/.worktrees/7", ".", "", Fetch, null);
+			rows.Add(state, "work/.worktrees/7", ".", "", CommitStaged, null);
+		}
+
+		foreach (string state in new[] { "no-git", "core-worktree", "git-link" })
+		{
+			rows.Add(state, "work", ".", ".worktrees/7", Remove, null);
+			rows.Add(state, "work", ".", ".worktrees/7", RemoveForced, null);
+		}
+
+		rows.Add("cdpath-no-git", "work", ".worktrees/7", "", AddFile, null);
+		rows.Add("main-clean", "work", ".", "", Pull, "head=second origin=second staged=staged.txt ");
+		rows.Add("linked-dot", "work/.worktrees/7", ".", "", AddFile, "head=first origin=first staged=a.txt ");
+		rows.Add("symlinked-dot", "link", ".", "", Fetch, "head=first origin=second staged=staged.txt ");
+		rows.Add("symlinked-worktree", "link", ".worktrees/7", "", AddFile, "head=first origin=first staged=a.txt ");
+		rows.Add("changes", "work", ".worktrees/7", "", AddFile, "head=first origin=first staged=a.txt ");
+		rows.Add("cdpath-main", "work", ".", "", Fetch, "head=first origin=second staged=staged.txt ");
+		return rows;
+	}
+
+	// git run in a folder without a sound `.git` of its own answers for another one, so a commit or a fetch meant for a
+	// job's worktree would change the main checkout: the command looks first and changes nothing anywhere.
+	[Theory]
+	[MemberData(nameof(SafeGitFolderRows))]
+	public async Task SafeGitCommand_GitAnswersForAnotherFolder_FailsBeforeAnythingActs(
+		string row, string from, string folder, string worktree, string command, string? done)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(row);
+		string script = SafeGitScript(SafeGitCommand(WorkshopSkillPath), folder, worktree, command, command == Pull);
+		string scratch = Directory.CreateTempSubdirectory("safe-git-folder-test-").FullName;
+		string callsPath = Path.Combine(scratch, "calls");
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(
+				AnotherFolderSetup + "\n" + ActingFolderSetup, scratch, row);
+			setupExit.Should().Be(0, $"the scratch repository should be set up:\n{setupError}");
+
+			// Act
+			(_, string before, _) = await RunBashAsync(EverythingInScratch, scratch, row);
+			(int exit, string output, string error) = await RunBashAsync(
+				"export MAIN=$(git -C \"$SCRATCH/trusted/remote.git\" rev-parse main)\n"
+					+ $"cd \"$SCRATCH/{from}\"\nexport NOTE_CALLS=1 GIT_CONFIG_GLOBAL=\"$SCRATCH/person\"\n"
+					+ (row.StartsWith("cdpath", StringComparison.Ordinal) ? "export CDPATH=\"$SCRATCH/control\"\n" : "")
+					+ script,
+				scratch,
+				row);
+			string[] calls = File.Exists(callsPath)
+				? await File.ReadAllLinesAsync(callsPath, TestContext.Current.CancellationToken)
+				: [];
+			(_, string after, _) = await RunBashAsync(EverythingInScratch, scratch, row);
+			(_, string read, _) = await RunBashAsync(
+				$"cd \"$SCRATCH/{from}/{folder}\"\n"
+					+ "echo \"head=$(git log -1 --format=%s) origin=$(git log -1 --format=%s origin/main)\" "
+					+ "\"staged=$(git diff --cached --name-only | tr '\\n' ' ')\"",
+				scratch,
+				row);
+
+			// Assert
+			if (done is not null)
+			{
+				exit.Should().Be(0, error);
+				read.Should().Be(done + "\n", "the command's work is done");
+				return;
+			}
+
+			$"{exit}|{output}|{error}".Should().Be("2||NO WORKTREE\n");
+			calls.Where(call => !call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal)).Should().BeEmpty(
+				"git is asked nothing else before the command refuses");
+			before.Should().Contain("./work/staged.txt", "the comparison has to read the checkout");
+			after.Should().Be(before, "nothing is changed or made, in either checkout or in ~/.cache");
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// Every file, folder and link below the scratch folder with what it holds, but for the noted calls.
+	internal const string EverythingInScratch = """
+		cd "$SCRATCH"
+		find . -not -path ./calls -printf '%y %p %l\n' | grep -v '^d \. $' | LC_ALL=C sort
+		find . -type f -not -path ./calls -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+		""";
+
+	// Gives the work checkout something to act on: a trusted `main` with a commit it hasn't merged, and a staged change.
+	private const string ActingFolderSetup = """
+		dir="$SCRATCH/work/.git"
+		mkdir "$SCRATCH/trusted" "$SCRATCH/home"
+		git clone -q --bare "$dir" "$SCRATCH/trusted/remote.git"
+		git clone -q "$SCRATCH/trusted/remote.git" "$SCRATCH/author"
+		printf 'second\n' > "$SCRATCH/author/second.txt"
+		git -C "$SCRATCH/author" add -A; git -C "$SCRATCH/author" commit -q -m second
+		git -C "$SCRATCH/author" push -q origin main
+		git config --file "$SCRATCH/person" "url.$SCRATCH/.insteadOf" https://github.com/
+		main() { git --git-dir="$dir" --work-tree="$SCRATCH/work" "$@"; }
+		main update-ref refs/remotes/origin/main refs/heads/main
+		main config remote.origin.url "$SCRATCH/trusted/remote.git"
+		main config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+		main config branch.main.remote origin; main config branch.main.merge refs/heads/main
+		case $ROW in # a merge needs the commit there; the other rows leave it to the fetch
+			main-* | *-dot | cdpath-main) ;;
+			*) main fetch -q --no-write-fetch-head "$SCRATCH/trusted/remote.git" main ;;
+		esac
+		printf 'staged\n' > "$SCRATCH/work/staged.txt"
+		(cd "$SCRATCH/work"; main add staged.txt)
+		[[ $ROW != main-git-link ]] || { mv "$dir" "$SCRATCH/moved.git"; ln -s "$SCRATCH/moved.git" "$dir"; }
+		""";
+
+	private const string FetchesOnlyFrom =
+		"It fetches only from `https://github.com/<repository>.git`, for a pull too, never from a remote the checkout "
+		+ "names, and sets `origin/main` to the `main` it got.";
+
+	private const string RunsNoRemoteProgram =
+		"It runs no remote or signing program that the git config of `<folder>` or of `<worktree>` names "
+		+ "(`core.sshCommand`, `credential.helper`, `remote.<name>.uploadpack`, an `insteadOf` helper, "
+		+ "`core.alternateRefsCommand` or `gpg.program`): it takes those only from the person's own git config.";
+
+	private const string LooksFirst =
+		"Before it lists anything, it fails with `NO WORKTREE` on stderr and runs no command when git would answer for "
+		+ "another folder than `<folder>` or `<worktree>`, by the status command's two looks.";
+
+	// A session goes by the text beside the command: what it fetches from, whose programs run, when it stops, and that
+	// with no trusted repository there is no fetch at all.
+	[Theory]
+	[InlineData("workshop", FetchesOnlyFrom)]
+	[InlineData("workshop", RunsNoRemoteProgram)]
+	[InlineData("workshop", LooksFirst)]
+	[InlineData("workshop",
+		"`<repository>` is the `repository` the main checkout's `factory/config.json` names, read and trusted by step "
+		+ "6.1's rule: with none, or one that rule doesn't trust, run no fetch and no pull, and stop and tell the person.")]
+	[InlineData("branch-review", FetchesOnlyFrom)]
+	[InlineData("branch-review", RunsNoRemoteProgram)]
+	[InlineData("branch-review", LooksFirst)]
+	[InlineData("branch-review",
+		"`<repository>` is the `repository` the checkout's `factory/config.json` names. It counts only when it's an "
+		+ "`owner/name` and an entry of the person's `WORKSHOP_TRUSTED_REPOSITORIES` is the same whole name, ignoring "
+		+ "case. Read that list from your session's environment, never from a file; its entries are separated by spaces "
+		+ "or commas. With none, or one the list leaves out, run no fetch: stop the review and tell the person.")]
+	public void Body_SafeGitCommand_SaysWhereItFetchesAndWhoseProgramsRun(string skill, string says)
+	{
+		// Arrange
+		bool workshop = skill == "workshop";
+		string text = Regex.Replace(File.ReadAllText(workshop ? WorkshopSkillPath : SkillPath), @"\s+", " ");
+
+		// Act
+		string description = workshop
+			? SkillText.Between(text, "- **The safe git command.**", "- **A dirty worktree at the Gate.**")
+			: SkillText.Between(text, "The safe git command, here and in sections", "## 2. Find what it's meant to do");
+
+		// Assert
+		description.Should().Contain(says);
+	}
 
 	// Each place that fetches, pulls or reads a log or a diff gives its command to the safe git command and says what a
 	// failed one means there; each skill states the command once and names plain git only where it forbids it.
@@ -1188,8 +1800,9 @@ public sealed class BranchReviewSkillTests
 		rm -f "$SCRATCH"/*.ran
 		if [[ $ROW == *failed-listing* ]]; then
 			mkdir -p "$SCRATCH/bin"
-			where=' -C . config '
-			[[ $ROW != *failed-listing-worktree* ]] || where=' -C .worktrees/7 config '
+			at=$(cd "$SCRATCH/work" && pwd -P)
+			[[ $ROW != *failed-listing-worktree* ]] || at+=/.worktrees/7
+			where=" -C $at config "
 			printf '#!/bin/bash\n[[ " $* " != *"%s"* ]] || exit 7\nexec %s "$@"\n' "$where" "$(command -v git)" \
 				> "$SCRATCH/bin/git"
 			chmod +x "$SCRATCH/bin/git"
