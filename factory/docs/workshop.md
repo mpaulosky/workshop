@@ -661,11 +661,12 @@ the reviewers, always with the security reviewer, and the approver judge the pro
 With `gate.jobsMayAddFiles` `true` in `factory/config.json`, `false` when left out, a Workshop job may also change or
 add a protected file the issue doesn't name. The Gate lists each in `gate.json` as `addedFiles` and in
 `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json`
-and the paths `gate.issueMustName` lists still need the issue to name them, a file the Workshop owns is always refused,
-and an added file is compared with both in any letter case. The issue's author needs write access, which the move to
-Spec records as `JobEvent.AuthorCanWrite`. The setting counts only when the main checkout's `factory/config.json` is the
-file GitHub's `main` holds, and its `factory/workshop.json` is too, or GitHub's `main` has none. Steps 1 to 3 above
-don't stop a file the setting lets a job add.
+and the paths `gate.issueMustName` lists still need the issue to name them, and a file the Workshop owns is always
+refused. The Gate compares every changed path with both in any letter case, also one no protected path matches. The
+issue's author needs write access, which the move to Spec records as `JobEvent.AuthorCanWrite`. The setting counts only
+when the main checkout's `factory/config.json` is the file GitHub's `main` holds, and its `factory/workshop.json` is
+too, or GitHub's `main` has none: while that `factory/workshop.json` isn't, a protected file the issue names is refused
+too. Steps 1 to 3 above don't stop a file the setting lets a job add.
 
 `personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the file GitHub's `main`
 holds: otherwise a person reviews, and the push is held. `gate.cs` prints `NO PERSON REVIEW <issue>` on such a run, and

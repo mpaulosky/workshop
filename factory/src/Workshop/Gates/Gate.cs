@@ -323,7 +323,7 @@ public sealed partial class Gate(
 	}
 
 	// The files the Workshop owns by the factory/workshop.json GitHub's main holds: none when it holds no such file, and
-	// null when that can't be told, so a job adds no protected file. The main checkout's file has to be that blob and
+	// null when that can't be told, so a job changes no protected file. The main checkout's file has to be that blob and
 	// list them. The blob's id comes from the trees below the one GitHub names for main, each of which counts only once
 	// its entries hash to its id, since sandboxed commands can write the checkout's .git too.
 	private async Task<IReadOnlyList<string>?> ReadTrustedOwnedAsync(string? tree, CancellationToken cancellationToken)
@@ -427,10 +427,10 @@ public sealed partial class Gate(
 		}
 	}
 
-	// The protected and human paths of the config GitHub's main holds, or null when they can't be read. They come
-	// from the main checkout's file when that is the blob, and otherwise from the object with that id in the main
-	// checkout, which is never fetched and counts only once its bytes hash to the id: sandboxed commands can write
-	// the checkout's .git as they can the file.
+	// The protected and human paths of the config GitHub's main holds, with its gate section, or null when the paths
+	// can't be read. They come from the main checkout's file when that is the blob, and otherwise from the object with
+	// that id in the main checkout, which is never fetched and counts only once its bytes hash to the id: sandboxed
+	// commands can write the checkout's .git as they can the file.
 	private async Task<PathLists?> ReadGitHubsListsAsync(string blob, CancellationToken cancellationToken)
 	{
 		if (await ReadCheckoutsFileAsync(ConfigFile, blob, cancellationToken).ConfigureAwait(false) is byte[] own
@@ -461,8 +461,9 @@ public sealed partial class Gate(
 		return bytes.AsSpan().StartsWith(s_mark) ? bytes.AsSpan(s_mark.Length) : bytes;
 	}
 
-	// A config's protectedPaths and humanPaths.
-	private sealed record PathLists(IReadOnlyList<string> Protected, IReadOnlyList<string> Human)
+	// A config's protectedPaths and humanPaths, and its gate section, the default one when the config can't be loaded
+	// whole.
+	private sealed record PathLists(IReadOnlyList<string> Protected, IReadOnlyList<string> Human, GateSettings Rules)
 	{
 		// The two lists of a config that is a JSON object with both, each a list of text, or null for any other bytes.
 		// A key counts in any letter case.
@@ -476,12 +477,25 @@ public sealed partial class Gate(
 				return !reader.Read() && document.RootElement.ValueKind == JsonValueKind.Object
 					&& ListOf(document.RootElement, "protectedPaths") is string[] protectedPaths
 					&& ListOf(document.RootElement, "humanPaths") is string[] humanPaths
-						? new PathLists(protectedPaths, humanPaths)
+						? new PathLists(protectedPaths, humanPaths, RulesOf(config))
 						: null;
 			}
 			catch (JsonException)
 			{
 				return null;
+			}
+		}
+
+		private static GateSettings RulesOf(ReadOnlySpan<byte> config)
+		{
+			try
+			{
+				return JsonSerializer.Deserialize(config, WorkshopJson.Default.WorkshopConfig)?.GateRules
+					?? GateSettings.Default;
+			}
+			catch (JsonException)
+			{
+				return GateSettings.Default;
 			}
 		}
 
@@ -773,6 +787,7 @@ public sealed partial class Gate(
 		string? configOnGitHub = main.RootBlobs.GetValueOrDefault(ConfigFile);
 		IReadOnlyList<string> protectedByEither = protectedPaths;
 		IReadOnlyList<string> humanByEither = humanPaths;
+		GateSettings rulesOnGitHub = GateSettings.Default;
 		if (configOnGitHub is not null)
 		{
 			if (await ReadGitHubsListsAsync(configOnGitHub, cancellationToken).ConfigureAwait(false) is not PathLists lists)
@@ -786,6 +801,7 @@ public sealed partial class Gate(
 
 			protectedByEither = [.. protectedPaths.Union(lists.Protected, StringComparer.Ordinal)];
 			humanByEither = [.. humanPaths.Union(lists.Human, StringComparer.Ordinal)];
+			rulesOnGitHub = lists.Rules;
 		}
 
 		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, main.Commit, cancellationToken)
@@ -817,19 +833,10 @@ public sealed partial class Gate(
 
 		List<GateFailure> failures = [];
 		IReadOnlyList<ChangedFile> changed = branch.Changed;
-		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedByEither, changed.Select(file => file.Path));
-		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead. A
-		// Workshop job may change the ones intake listed, exactly, and never a file the Workshop owns. It may add others
-		// where gate.jobsMayAddFiles says so.
-		string[] unlisted = [.. touched.Except(job.ProtectedFiles ?? [], StringComparer.Ordinal)];
-		string[] added = job.MayAddFiles && unlisted.Length > 0
-			? await AddedAsync(unlisted, configOnGitHub, main.Tree, cancellationToken).ConfigureAwait(false)
-			: [];
-		IReadOnlyList<string> protectedChanged = job.Manual
-			? touched
-			: [.. touched.Where(path =>
-				((job.ProtectedFiles ?? []).Contains(path, StringComparer.Ordinal) && !OwnedFiles.Contains(_owned, path))
-				|| added.Contains(path, StringComparer.Ordinal))];
+		(IReadOnlyList<string> touched, string[] added, IReadOnlyList<string> protectedChanged) =
+			await JudgeProtectedAsync(
+				job, [.. changed.Select(file => file.Path)], protectedByEither, rulesOnGitHub, configOnGitHub, main.Tree,
+				cancellationToken).ConfigureAwait(false);
 		string[] refused = [.. touched.Except(protectedChanged, StringComparer.Ordinal)];
 		if (refused.Length > 0)
 		{
@@ -926,26 +933,72 @@ public sealed partial class Gate(
 			configOnGitHub));
 	}
 
+	// The protected paths among the changed ones, the ones of them the job may add, and every one it may change.
+	private async Task<(IReadOnlyList<string> Touched, string[] Added, IReadOnlyList<string> Allowed)> JudgeProtectedAsync(
+		GateJob job, string[] changed, IReadOnlyList<string> patterns, GateSettings rulesOnGitHub, string? configOnGitHub,
+		string? tree, CancellationToken cancellationToken)
+	{
+		IReadOnlyList<string> touched = ProtectedPaths.Touched(patterns, changed);
+		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead.
+		if (job.Manual)
+		{
+			return (touched, [], touched);
+		}
+
+		// A Workshop job may change the ones intake listed, exactly, and never a file the Workshop owns.
+		string[] listed = [.. touched.Intersect(job.ProtectedFiles ?? [], StringComparer.Ordinal)
+			.Where(path => !OwnedFiles.Contains(_owned, path))];
+		if (!_settings.JobsMayAddFiles && !rulesOnGitHub.JobsMayAddFiles)
+		{
+			return (touched, [], listed);
+		}
+
+		// Where either config lets jobs add files, a path that only stands for one kept back or owned counts as
+		// protected too, and a file is owned by GitHub's list as by the one gate.cs read. While GitHub's can't be told,
+		// any protected path may stand for an owned one, and the job may change none.
+		IReadOnlyList<string>? ownedOnGitHub = await ReadTrustedOwnedAsync(tree, cancellationToken).ConfigureAwait(false);
+		string[] owned = [.. _owned.Concat(ownedOnGitHub ?? []).Select(PatternOf)];
+		string[] keptBack =
+		[
+			.. _settings.OnlyByIssue, .. rulesOnGitHub.OnlyByIssue, .. owned, .. ownedOnGitHub is null ? patterns : [],
+		];
+		HashSet<string> either = [.. touched, .. ProtectedPaths.StandingFor(keptBack, changed)];
+		touched = [.. changed.Where(either.Contains)];
+		if (ownedOnGitHub is null)
+		{
+			return (touched, [], []);
+		}
+
+		listed = [.. touched.Intersect(job.ProtectedFiles ?? [], StringComparer.Ordinal)];
+		listed = [.. listed.Except(ProtectedPaths.StandingFor(owned, listed), StringComparer.Ordinal)];
+		string[] unlisted = [.. touched.Except(job.ProtectedFiles ?? [], StringComparer.Ordinal)];
+		string[] added = job.MayAddFiles && unlisted.Length > 0
+			? await AddedAsync(unlisted, configOnGitHub, owned, cancellationToken).ConfigureAwait(false)
+			: [];
+		return (touched, added, [.. touched.Where(path => listed.Contains(path) || added.Contains(path))]);
+	}
+
 	// The ones of these protected files, which intake didn't list, that the job may add: not a path only an issue may
 	// name, nor a file the Workshop owns, which no job changes, each in any letter case and with what stands in a
-	// folder's place. Sandboxed commands can write the config and the owned files' list gate.cs read, so a job adds
-	// files only while the main checkout's config is the one GitHub's main holds and says so itself, and while GitHub's
-	// main says what the Workshop owns. Files owned by either list are refused.
+	// folder's place. Sandboxed commands can write the config gate.cs read, so a job adds files only while the main
+	// checkout's config is the one GitHub's main holds and says so itself.
 	private async Task<string[]> AddedAsync(
-		string[] unlisted, string? configOnGitHub, string? tree, CancellationToken cancellationToken)
+		string[] unlisted, string? configOnGitHub, string[] ownedPatterns, CancellationToken cancellationToken)
 	{
 		if (await ReadTrustedConfigAsync(configOnGitHub, cancellationToken).ConfigureAwait(false)
-				is not { GateRules: { JobsMayAddFiles: true } rules }
-			|| await ReadTrustedOwnedAsync(tree, cancellationToken).ConfigureAwait(false) is not { } owned)
+				is not { GateRules: { JobsMayAddFiles: true } rules })
 		{
 			return [];
 		}
 
-		// An owned line ending in a slash is a folder.
-		IEnumerable<string> ownedPatterns = _owned.Concat(owned)
-			.Select(entry => entry.EndsWith('/', StringComparison.Ordinal) ? entry + "**" : entry);
 		return [.. unlisted.Except(
 			ProtectedPaths.StandingFor([.. rules.OnlyByIssue, .. ownedPatterns], unlisted), StringComparer.Ordinal)];
+	}
+
+	// The pattern of an owned.txt line, in which one ending in a slash is a folder.
+	private static string PatternOf(string owned)
+	{
+		return owned.EndsWith('/', StringComparison.Ordinal) ? owned + "**" : owned;
 	}
 
 	// Each protected file the branch changed, from where the branch left main to its head: the base the changed-file

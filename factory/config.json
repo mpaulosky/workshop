@@ -10,7 +10,8 @@
 		"jobsMayAddFiles": true,
 		"issueMustName": [
 			".github/hooks/**",
-			"personal/settings.json"
+			"personal/settings.json",
+			"factory/config.json"
 		]
 	},
 	"labels": {
