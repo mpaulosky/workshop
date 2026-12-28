@@ -35,9 +35,9 @@ namespace Workshop.Tests.Unit.Ci;
 // It then leaves an empty folder with a six-character name and a folder with a file in its TMPDIR, and a folder that
 // can't be emptied when the file build-locks exists. The file build says how the solution's build ends, and
 // build.<script> how a script's does: fail, or hang-until-told, which makes a folder in its TMPDIR once it's told, as a
-// real build that outlives its run does. Each fake command writes its name and its TMPDIR to the file commands, the
-// summary's run its results folder to the file results, and each test run whether the builds' folder is there or gone to
-// the file builds-folder.
+// real build that outlives its run does. Each fake command writes its name and its TMPDIR to the file commands, and the
+// summary's run its results folder to the file results. Each test run writes whether the builds' folder is there or
+// gone to the file builds-folder.
 [UnsupportedOSPlatform("windows")]
 public sealed class ChecksSlowTierTests : IDisposable
 {
@@ -462,13 +462,13 @@ public sealed class ChecksSlowTierTests : IDisposable
 		(int exitCode, string output, string errors) = await FinishAsync(checks, "checks.sh");
 
 		// Assert
-		if (expected == 0)
+		if (expected is null)
 		{
-			exitCode.Should().Be(0, output + errors);
+			exitCode.Should().NotBe(0, output + errors);
 		}
 		else
 		{
-			exitCode.Should().NotBe(0, output + errors);
+			exitCode.Should().Be(expected, output + errors);
 		}
 
 		string[] all = ["Tree.slnx", "factory/bin/first.cs", "factory/bin/second.cs"];
@@ -488,26 +488,40 @@ public sealed class ChecksSlowTierTests : IDisposable
 		Directory.CreateDirectory(earlier);
 		await File.WriteAllTextAsync(Path.Combine(earlier, "file"), "", TestContext.Current.CancellationToken);
 
-		// Act
-		(int exitCode, string output, string errors) =
-			await ChecksAtHomeAsync($"TMPDIR={(relative ? "../temporary" : Temporary)}");
+		string variable = $"TMPDIR={(relative ? "../temporary" : Temporary)}";
+
+		// Act: two runs, since only a second one shows a name that's the same each time.
+		(int exitCode, string output, string errors) = await ChecksAtHomeAsync(variable);
+		(int secondExitCode, string secondOutput, string secondErrors) = await ChecksAtHomeAsync(variable);
 
 		// Assert
 		exitCode.Should().Be(0, output + errors);
+		secondExitCode.Should().Be(0, secondOutput + secondErrors);
 		(string Target, string Folder, string Mode, string Held)[] builds = await BuildsAsync();
-		builds.Select(build => build.Target).Should().Equal(
-			"Tree.slnx", "factory/bin/first.cs", "factory/bin/second.cs");
-		string folder = builds.Select(build => build.Folder).Distinct().Should().ContainSingle().Which;
-		Path.IsPathFullyQualified(folder).Should().BeTrue(folder);
-		Path.GetDirectoryName(Path.GetFullPath(folder)).Should().Be(Temporary);
-		Path.GetFileName(folder).Should().MatchRegex("^workshop-run\\.[A-Za-z0-9]+$").And.NotBe("workshop-run.earlier");
-		builds[0].Held.Should().BeEmpty();
+		string[] targets = ["Tree.slnx", "factory/bin/first.cs", "factory/bin/second.cs"];
+		builds.Select(build => build.Target).Should().Equal([.. targets, .. targets]);
 		builds.Should().OnlyContain(build => build.Mode == "700");
-		(await GivenAsync()).Should().ContainSingle().Which.Folder.Should().NotBe(folder);
-		string results = (await File.ReadAllLinesAsync(
-			Path.Combine(FakeBin, "results"), TestContext.Current.CancellationToken)).Should().ContainSingle().Which;
-		$"{results}/".Should().NotStartWith($"{folder}/");
-		$"{folder}/".Should().NotStartWith($"{results}/");
+		string[] testRuns = [.. (await GivenAsync()).Select(call => call.Folder)];
+		string[] results = await File.ReadAllLinesAsync(
+			Path.Combine(FakeBin, "results"), TestContext.Current.CancellationToken);
+		testRuns.Should().HaveCount(2);
+		results.Should().HaveCount(2);
+		string[] folders = [builds[0].Folder, builds[3].Folder];
+		folders.Should().OnlyHaveUniqueItems();
+		for (int run = 0; run < 2; run++)
+		{
+			string folder = folders[run];
+			builds.Skip(3 * run).Take(3).Should().OnlyContain(build => build.Folder == folder);
+			builds[3 * run].Held.Should().BeEmpty();
+			Path.IsPathFullyQualified(folder).Should().BeTrue(folder);
+			Path.GetDirectoryName(Path.GetFullPath(folder)).Should().Be(Temporary);
+			Path.GetFileName(folder).Should().MatchRegex("^workshop-run\\.[A-Za-z0-9]+$")
+				.And.NotBe("workshop-run.earlier");
+			testRuns[run].Should().NotBe(folder);
+			$"{results[run]}/".Should().NotStartWith($"{folder}/");
+			$"{folder}/".Should().NotStartWith($"{results[run]}/");
+		}
+
 		File.Exists(Path.Combine(earlier, "file")).Should().BeTrue();
 	}
 
