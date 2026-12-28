@@ -11611,11 +11611,10 @@ public sealed class WorkshopSkillTests
 		"3. `FAIL`:", "4. `PASS` then `PUSHED`:",
 		"Where `gate.jobsMayAddFiles` is `true`, `Gate.ProtectedPath` names only a file that still needs the issue to name "
 		+ "it (`.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json` and the "
-		+ "paths `gate.issueMustName` lists), a file the Workshop owns, each also in another letter case, under a "
-		+ "look-alike name or as an entry in the place of a folder above it, a file of a job whose author's write access "
-		+ "GitHub didn't confirm, any the issue doesn't name while the main checkout's "
-		+ "`factory/config.json` isn't the one GitHub's `main` holds, or any at all while its `factory/workshop.json` "
-		+ "isn't.")]
+		+ "paths `gate.issueMustName` lists), a file the Workshop owns, a protected file of a job whose author's write "
+		+ "access GitHub didn't confirm, any the issue doesn't name while the main checkout's `factory/config.json` isn't "
+		+ "the one GitHub's `main` holds, or any at all while its `factory/workshop.json` isn't. Each of these counts also "
+		+ "in another letter case, under a look-alike name or as an entry in the place of a folder above it.")]
 	[InlineData(
 		"5. `PASS` then `HELD`:", "6. Otherwise, and never after `Gate.JobMoved`",
 		"the branch changed the protected files intake's `protectedFiles` names or, where `gate.jobsMayAddFiles` is `true`"

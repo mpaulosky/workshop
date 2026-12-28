@@ -8975,9 +8975,9 @@ public sealed class GateTests : IDisposable
 		(await ListInGateJsonAsync("addedFiles")).Should().Equal("global.json");
 	}
 
-	// protectedPaths compares a path as git does, so none of these is one of them: a folder in another letter case, and
-	// deploy/key.txt, which only gate.issueMustName lists. Each kind of path an unnamed change may not reach is here:
-	// the ones every repository keeps back, this one's own, and the owned folder and file. .Claude-old is only close.
+	// No protected path matches one of these by its exact name: a folder in another letter case, and deploy/key.txt, which
+	// only gate.issueMustName lists. Each kind of path an unnamed change may not reach is here: the ones every repository
+	// keeps back, this one's own, and the owned folder and file. .Claude-old is only close.
 	// The issue naming an owned one, as in the last two rows, changes nothing.
 	[Theory]
 	[InlineData("", ".Claude/settings.json")]
@@ -9030,9 +9030,10 @@ public sealed class GateTests : IDisposable
 	}
 
 	// The setting, not the author's write access, turns both checks on: a job GitHub says may add nothing is held to them
-	// too.
+	// too. No protected path stands behind deploy/key.txt, so only the kept-back paths refuse it.
 	[Theory]
 	[InlineData("", ".Claude/settings.json")]
+	[InlineData("", "deploy/key.txt")]
 	[InlineData("factory/engine/run.cs", "factory/engine/run.cs")]
 	public async Task GateJobAsync_JobsMayAddFilesAndAnUnmarkedJob_StillFailsAKeptBackOrOwnedPath(
 		string named, string changed)
@@ -9072,21 +9073,164 @@ public sealed class GateTests : IDisposable
 	}
 
 	// Sandboxed commands can write the main checkout's config, so one that turns the setting off and empties the list
-	// doesn't turn the check off while GitHub's says otherwise.
-	[Fact]
-	public async Task GateJobAsync_JobsMayAddFilesOnlyInGitHubsConfig_StillFailsAKeptBackPathInAnotherFolderCase()
+	// doesn't turn the check off while GitHub's says otherwise. Only GitHub's list keeps either path back, and no
+	// protected path stands behind Deploy/key.txt.
+	[Theory]
+	[InlineData(".GitHub/hooks/pre-push")]
+	[InlineData("Deploy/key.txt")]
+	public async Task GateJobAsync_JobsMayAddFilesOnlyInGitHubsConfig_StillFailsAKeptBackPathInAnotherFolderCase(
+		string changed)
 	{
 		// Arrange
 		Gate sut = GateAdding(mayAdd: null);
 		MainCheckoutHas(ConfigAdding(null, false), onGitHub: ConfigAdding(true, false));
 		await MarkedJobAsync();
-		Diff("A\0.GitHub/hooks/pre-push\0M\0src/UI/Program.cs\0");
+		Diff($"A\0{changed}\0M\0src/UI/Program.cs\0");
 
 		// Act
 		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
 
 		// Assert
-		outcome.Value!.Failures.Should().BeEquivalentTo([NotNamed(".GitHub/hooks/pre-push")]);
+		outcome.Value!.Failures.Should().BeEquivalentTo([NotNamed(changed)]);
+	}
+
+	// Another name some file system reads as a protected file's, or an entry in the place of a folder above one, counts as
+	// that file. intake's list still goes by the exact name, so an issue that names global.json doesn't name Global.json.
+	// secrets/** is only in the protectedPaths of GitHub's config.
+	[Theory]
+	[InlineData("", "Global.json")]
+	[InlineData("", ".GitHub/workflows/ci.yml")]
+	[InlineData("", "Secrets/note.txt")]
+	[InlineData("", "global.j\u017fon")]
+	[InlineData("", "\uff50ersonal/notes.md")]
+	[InlineData("", "glo\u200cbal.json")]
+	[InlineData("", "docs/agents")]
+	[InlineData("", "Docs/Agents")]
+	[InlineData("", "docs")]
+	[InlineData("Global.json", "Global.json")]
+	[InlineData("global.json", "Global.json")]
+	[InlineData("global.json", "global.j\u017fon")]
+	public async Task GateJobAsync_JobsMayAddFilesAndAPathStandingForAProtectedOne_ListsItAsAdded(
+		string named, string changed)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(named);
+		Gate sut = GateAdding();
+		await MarkedJobAsync(Listed(named));
+		Diff($"A\0{changed}\0{NearProtectedPaths}M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEmpty();
+		(await ListInGateJsonAsync("protectedChanged")).Should().Equal(changed);
+		(await ListInGateJsonAsync("addedFiles")).Should().BeEquivalentTo(named == changed ? null : new[] { changed });
+	}
+
+	// The same paths by an author who can't write. A message shows a hidden character as a space.
+	[Theory]
+	[InlineData("", "Global.json", "Global.json")]
+	[InlineData("", ".GitHub/workflows/ci.yml", ".GitHub/workflows/ci.yml")]
+	[InlineData("", "Secrets/note.txt", "Secrets/note.txt")]
+	[InlineData("", "global.j\u017fon", "global.j\u017fon")]
+	[InlineData("", "\uff50ersonal/notes.md", "\uff50ersonal/notes.md")]
+	[InlineData("", "glo\u200cbal.json", "glo bal.json")]
+	[InlineData("", "docs/agents", "docs/agents")]
+	[InlineData("", "Docs/Agents", "Docs/Agents")]
+	[InlineData("", "docs", "docs")]
+	[InlineData("global.json", "Global.json", "Global.json")]
+	[InlineData("global.json", "global.j\u017fon", "global.j\u017fon")]
+	public async Task
+		GateJobAsync_JobsMayAddFilesAndAPathStandingForAProtectedOneByAnAuthorWhoCantWrite_FailsNamingIt(
+			string named, string changed, string shown)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(named);
+		Gate sut = GateAdding();
+		await MarkedJobAsync(Listed(named));
+		GhAnswers(Printed("read"));
+		Diff($"A\0{changed}\0{NearProtectedPaths}M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEquivalentTo([NotNamed(shown)]);
+		(await ListInGateJsonAsync("protectedChanged")).Should().BeEmpty();
+		(await GateJsonAsync()).Should().NotContain("addedFiles");
+	}
+
+	// Either config turns the comparison on, and only both let a job add a file, so the path is refused.
+	[Theory]
+	[InlineData("only the handed one, and GitHub's says false")]
+	[InlineData("only the handed one, and GitHub has none")]
+	[InlineData("only GitHub's")]
+	public async Task GateJobAsync_JobsMayAddFilesInOneConfigOnly_FailsAPathStandingForAProtectedOne(string turnsItOn)
+	{
+		// Arrange
+		Gate sut = GateAddingInOneConfig(turnsItOn);
+		await MarkedJobAsync();
+		Diff("A\0Global.json\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEquivalentTo([NotNamed("Global.json")]);
+		(await ListInGateJsonAsync("protectedChanged")).Should().BeEmpty();
+	}
+
+	// GitHub's config lists access/** in humanPaths and the list handed to the Gate has logins/**. Who the author is
+	// doesn't matter here: the list only says what a person, or the approver, decides on.
+	[Theory]
+	[InlineData("both", "write", "Access/rules.md")]
+	[InlineData("both", "write", "Logins/rules.md")]
+	[InlineData("both", "write", "acce\u017fs/rules.md")]
+	[InlineData("both", "write", "Access")]
+	[InlineData("both", "read", "Access/rules.md")]
+	[InlineData("only the handed one, and GitHub's says false", "write", "Access/rules.md")]
+	[InlineData("only GitHub's", "write", "Access/rules.md")]
+	public async Task GateJobAsync_JobsMayAddFilesAndAPathStandingForAHumanOne_ListsItInHumanPaths(
+		string turnsItOn, string permission, string changed)
+	{
+		// Arrange
+		Gate sut = GateAddingInOneConfig(turnsItOn);
+		await MarkedJobAsync();
+		GhAnswers(Printed(permission));
+		string[] listed = changed == "Access" ? [changed] : [changed, "access/exact.md"];
+		Diff(string.Concat(
+			listed.Concat(["access-old/rules.md", "sub/access/rules.md"]).Select(path => $"A\0{path}\0")));
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEmpty();
+		(await ListInGateJsonAsync("humanPaths")).Should().Equal(listed);
+	}
+
+	[Theory]
+	[InlineData(false, JobTrack.Workshop)]
+	[InlineData(null, JobTrack.Workshop)]
+	[InlineData(true, JobTrack.Manual)]
+	public async Task GateJobAsync_JobsMayAddFilesOffOrAManualJob_ComparesProtectedAndHumanPathsExactly(
+		bool? mayAdd, JobTrack track)
+	{
+		// Arrange
+		Gate sut = GateAdding(mayAdd);
+		await MarkedJobAsync();
+		Folder.WriteJob(Folder.ReadJob().Value! with { Track = track });
+		Diff("A\0Global.json\0A\0docs/agents\0A\0Access/rules.md\0M\0src/UI/Program.cs\0");
+
+		// Act
+		Outcome<GateRun> outcome = await sut.GateJobAsync(Issue, false, false, TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.Value!.Failures.Should().BeEmpty();
+		(await ListInGateJsonAsync("protectedChanged")).Should().BeEmpty();
+		(await ListInGateJsonAsync("humanPaths")).Should().BeEmpty();
+		(await GateJsonAsync()).Should().NotContain("addedFiles");
 	}
 
 	// While nothing says what the Workshop owns, a protected path in another letter case may stand for an owned file.
@@ -9544,6 +9688,9 @@ public sealed class GateTests : IDisposable
 
 	// What git mktree names a tree that holds only an empty README.md.
 	private const string TreeWithNoOwnedFiles = "f93e3a1a1525fb5b91020da86e44810c87a2d7bc";
+	// Added files whose names only start or end like a protected one's, or resemble none.
+	private const string NearProtectedPaths =
+		"A\0Global.json.bak\0A\0sub/Global.json\0A\0docs/agents-old/x.md\0A\0docs-old\0A\0docs/größe.md\0";
 	private const string OnlyGitHubOwnsTheEngine = "{ \"owned\": [null, \"\", \"factory/engine/\"] }\n";
 	private const string OwnedRecord = "{\n\t\"owned\": [\"factory/bin/\"]\n}\n";
 
@@ -9622,7 +9769,8 @@ public sealed class GateTests : IDisposable
 		string config = ConfigAdding(mayAdd, personReviews, repository);
 		MainCheckoutHas(config, onGitHub: config);
 		return new Gate(
-			_git, _branches, _checks, ["factory/**", "global.json", ".github/**", "**/.claude/**", "personal/**"], [],
+			_git, _branches, _checks,
+			["factory/**", "global.json", ".github/**", "**/.claude/**", "personal/**", "docs/agents/**"], ["logins/**"],
 			_folders, new FixedTime(FixedTime.Noon), _origin,
 			mayAdd is bool on ? new GateSettings { JobsMayAddFiles = on, IssueMustName = handedMustName ?? [] } : null,
 			ownedFiles: ["factory/bin/", "factory/engine.json", "tools/run/"], protectedPatch: _patch, scripts: _scripts,
@@ -9630,6 +9778,29 @@ public sealed class GateTests : IDisposable
 			branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
 			personReviewsProtected: personReviews ?? true, gh: handsInGh ? _gh : null,
 			trustedRepositories: handsInGh ? trusted ?? [Repository] : null);
+	}
+
+	// GateAdding with the setting on in both configs, or in only one of the handed settings and GitHub's.
+	private Gate GateAddingInOneConfig(string turnsItOn)
+	{
+		Gate sut = GateAdding(mayAdd: turnsItOn == "only GitHub's" ? null : true);
+		switch (turnsItOn)
+		{
+			case "only the handed one, and GitHub's says false":
+				MainCheckoutHas(ConfigAdding(true, false), onGitHub: ConfigAdding(false, false));
+				break;
+			case "only the handed one, and GitHub has none":
+				_origin.Answer = Outcome<OriginMain>.Ok(
+					new OriginMain(Head, new Dictionary<string, string>(), _mainsTree));
+				break;
+			case "only GitHub's":
+				MainCheckoutHas(ConfigAdding(null, false), onGitHub: ConfigAdding(true, false));
+				break;
+			default:
+				break;
+		}
+
+		return sut;
 	}
 
 	// What gh prints for who opened issue 42 in octo/app, octocat unless a test says otherwise, and for that login's
@@ -9652,7 +9823,7 @@ public sealed class GateTests : IDisposable
 	}
 
 	// A whole config with these settings, each left out when it's null, and with the gate section the paths it keeps
-	// back.
+	// back. It protects and lists for a person a folder each that the lists handed to the Gate leave out.
 	private static string ConfigAdding(bool? mayAdd, bool? personReviews, string? repository = Repository)
 	{
 		const string saysFalse = "\"personReviewsProtected\": false,";
@@ -9666,7 +9837,9 @@ public sealed class GateTests : IDisposable
 			? $"\"personReviewsProtected\": {(reviews ? "true" : "false")},"
 			: string.Empty;
 		string asked = repository is null ? string.Empty : $"\"repository\": \"{repository}\",";
-		return ConfigWithoutAPersonsReview.Replace(saysFalse, gate + review + asked, StringComparison.Ordinal);
+		return ConfigWithoutAPersonsReview.Replace(saysFalse, gate + review + asked, StringComparison.Ordinal)
+			.Replace("[ \"factory/**\" ]", "[ \"factory/**\", \"secrets/**\" ]", StringComparison.Ordinal)
+			.Replace("\"humanPaths\": []", "\"humanPaths\": [ \"access/**\" ]", StringComparison.Ordinal);
 	}
 
 	// A Workshop job whose move to Spec checked these files and found that the issue's author can write.
