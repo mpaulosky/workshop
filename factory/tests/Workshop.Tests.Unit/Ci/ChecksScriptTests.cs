@@ -798,7 +798,8 @@ public sealed class ChecksScriptTests : IDisposable
 	}
 
 	// The linter reads :./<path> as a literal path, and ./<path> as a pattern, which its settings can leave out by a bare
-	// folder name. So only a name it could misread gets the first form. U+FFFD stands for the byte 0xFF.
+	// folder name. So only a name it could misread gets the first form. U+FFFD stands for the byte 0xFF. The rows with \u
+	// or \U escapes for two characters hold the first and the last one of a range of UTF-8's lead bytes.
 	[Theory]
 	[InlineData(@"a\b.md", @":./a\b.md")]
 	[InlineData("a*b.md", ":./a*b.md")]
@@ -825,6 +826,15 @@ public sealed class ChecksScriptTests : IDisposable
 	[InlineData("a\u2027b.md", "./a\u2027b.md")]
 	[InlineData("café.md", "./café.md")]
 	[InlineData("café.md", "./café.md", "C")]
+	[InlineData("a\u00A1\u07FFb.md", "./a\u00A1\u07FFb.md")]
+	[InlineData("a\u0800\u0FFFb.md", "./a\u0800\u0FFFb.md")]
+	[InlineData("a\u1000\uCFFFb.md", "./a\u1000\uCFFFb.md")]
+	[InlineData("a\uD000\uD7FFb.md", "./a\uD000\uD7FFb.md")]
+	[InlineData("a\uE000\uFFFCb.md", "./a\uE000\uFFFCb.md")]
+	[InlineData("a😀b.md", "./a😀b.md")]
+	[InlineData("a\U00010000\U0003FFFDb.md", "./a\U00010000\U0003FFFDb.md")]
+	[InlineData("a\U00040000\U000FFFFDb.md", "./a\U00040000\U000FFFFDb.md")]
+	[InlineData("a\U00100000\U0010FFFDb.md", "./a\U00100000\U0010FFFDb.md")]
 	public async Task Checks_MarkdownNameByItsCharacters_GetsTheFormTheLinterReadsRight(
 		string name, string handed, string locale = "C.UTF-8")
 	{
@@ -1164,7 +1174,9 @@ public sealed class ChecksScriptTests : IDisposable
 
 	// Each name is a shell's printf format, with a lint problem in its file, and beside it is a clean file at the path
 	// the linter reads in its place: one U+FFFD for each sequence that isn't UTF-8, whatever its length. A "|" stands
-	// between two names.
+	// between two names. The settings ignore docs/blogs/, which doesn't keep the file there from failing the step. After
+	// the first rows come characters cut off at each end of their lead byte's range, and then forms that are too long for
+	// their character or past the last one, whose bytes each count.
 	[Theory]
 	[InlineData("tracked", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
 	[InlineData("C locale", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
@@ -1176,6 +1188,28 @@ public sealed class ChecksScriptTests : IDisposable
 	[InlineData("tracked", @"li\342\200b.md", "li\uFFFDb.md", @"$'li\342\200b.md'")]
 	[InlineData("tracked", @"li\360\237\230b.md", "li\uFFFDb.md", @"$'li\360\237\230b.md'")]
 	[InlineData("tracked", @"li\355\240\200b.md", "li\uFFFD\uFFFD\uFFFDb.md", @"$'li\355\240\200b.md'")]
+	[InlineData("beside a link to /dev/null", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("tracked", @"docs/blogs/li\377b.md", "docs/blogs/li\uFFFDb.md", @"$'docs/blogs/li\377b.md'")]
+	[InlineData("tracked", @"li\340\240b\340\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\340\240b\340\277c.md'")]
+	[InlineData("tracked", @"li\341\200b\354\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\341\200b\354\277c.md'")]
+	[InlineData("tracked", @"li\355\200b\355\237c.md", "li\uFFFDb\uFFFDc.md", @"$'li\355\200b\355\237c.md'")]
+	[InlineData("tracked", @"li\356\200b\357\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\356\200b\357\277c.md'")]
+	[InlineData("tracked", @"li\360\220b\360\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\360\220b\360\277c.md'")]
+	[InlineData("tracked", @"li\360\220\200b\360\277\277c.md", "li\uFFFDb\uFFFDc.md",
+		@"$'li\360\220\200b\360\277\277c.md'")]
+	[InlineData("tracked", @"li\361\200b\363\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\361\200b\363\277c.md'")]
+	[InlineData("tracked", @"li\361\200\200b\363\277\277c.md", "li\uFFFDb\uFFFDc.md",
+		@"$'li\361\200\200b\363\277\277c.md'")]
+	[InlineData("tracked", @"li\364\200b\364\217c.md", "li\uFFFDb\uFFFDc.md", @"$'li\364\200b\364\217c.md'")]
+	[InlineData("tracked", @"li\364\200\200b\364\217\277c.md", "li\uFFFDb\uFFFDc.md",
+		@"$'li\364\200\200b\364\217\277c.md'")]
+	[InlineData("tracked", @"li\301\277b.md", "li\uFFFD\uFFFDb.md", @"$'li\301\277b.md'")]
+	[InlineData("tracked", @"li\340\200\200b.md", "li\uFFFD\uFFFD\uFFFDb.md", @"$'li\340\200\200b.md'")]
+	[InlineData("tracked", @"li\340\237\277b.md", "li\uFFFD\uFFFD\uFFFDb.md", @"$'li\340\237\277b.md'")]
+	[InlineData("tracked", @"li\360\200\200\200b.md", "li\uFFFD\uFFFD\uFFFD\uFFFDb.md", @"$'li\360\200\200\200b.md'")]
+	[InlineData("tracked", @"li\360\217\277\277b.md", "li\uFFFD\uFFFD\uFFFD\uFFFDb.md", @"$'li\360\217\277\277b.md'")]
+	[InlineData("tracked", @"li\364\220\200\200b.md", "li\uFFFD\uFFFD\uFFFD\uFFFDb.md", @"$'li\364\220\200\200b.md'")]
+	[InlineData("tracked", @"li\365\200\200\200b.md", "li\uFFFD\uFFFD\uFFFD\uFFFDb.md", @"$'li\365\200\200\200b.md'")]
 	public async Task Checks_MarkdownNameThatIsNotUtf8BesideTheFileTheLinterReads_FailsNamingTheFile(
 		string state, string names, string others, string shown)
 	{
@@ -1189,6 +1223,11 @@ public sealed class ChecksScriptTests : IDisposable
 			foreach (string name in names.Split('|'))
 			{
 				await WriteByPrintfAsync(name, TwoBlankLines);
+			}
+
+			if (state == "beside a link to /dev/null")
+			{
+				File.CreateSymbolicLink(Path.Combine(Tree, others), "/dev/null");
 			}
 
 			string ignored = state == "beside one git ignores" ? others + "\n" : "";
@@ -1726,12 +1765,12 @@ public sealed class ChecksScriptTests : IDisposable
 		listed.Output.Trim().Should().Be("3", listed.Error);
 	}
 
-	// Removes what these tests make at the tree's root whose names aren't UTF-8, all of which start with "li". .NET can't
-	// do that as it deletes the tree.
+	// Removes what these tests make in the tree whose names aren't UTF-8, all of which start with "li". .NET can't do that
+	// as it deletes the tree.
 	private async Task RemoveNotUtf8EntriesAsync()
 	{
 		await new ProcessCommandRunner("sh").RunAsync(
-			["-c", "LC_ALL=C find \"$0\" -mindepth 1 -maxdepth 1 -name 'li*' -exec rm -rf {} +", Tree],
+			["-c", "LC_ALL=C find \"$0\" -mindepth 1 -name 'li*' -prune -exec rm -rf {} +", Tree],
 			CancellationToken.None);
 	}
 
