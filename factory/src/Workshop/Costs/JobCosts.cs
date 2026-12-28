@@ -104,9 +104,8 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 	// Each run's transcript sits beside a meta file naming its agent type and description:
 	// <session>/subagents/agent-<id>.jsonl and agent-<id>.meta.json. A session's folder can link another session's
 	// records, so each agent id is counted once, from its first copy whose transcript exists. Links aren't skipped: one
-	// may be a run's only copy. A record that is lost, a link whose target is gone with its session or a named pipe in the
-	// record's place, can't say whose run it was, so without a complete copy of that agent's record it may be a run
-	// missing from any job's total.
+	// may be a run's only copy. A lost record can't say whose run it was, so without a complete copy of that agent's
+	// record it may be a run missing from any job's total.
 	private (IReadOnlyList<Run> Runs, bool MayBeTooLow) FindRuns(int issue)
 	{
 		if (!Directory.Exists(projectsFolder))
@@ -159,7 +158,8 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 		return File.Exists(path) && !IsLost(path);
 	}
 
-	// Looks for a pipe first, since IsGone opens the file.
+	// Whether nothing can be read in the record's place: a link whose target is gone, as when its session was deleted,
+	// or a named pipe. It looks for a pipe first, since IsGone opens the file.
 	private static bool IsLost(string path)
 	{
 		return IsPipe(path) || (new FileInfo(path).LinkTarget is not null && IsGone(path));
@@ -242,7 +242,8 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 
 	// On Unix File.Exists is true for a link whose target is gone, so the file is opened, which follows a link as the
 	// read does. File.ResolveLinkTarget doesn't: it takes a relative target's ".." from the path's text, which is wrong
-	// in a linked folder. A named pipe would make the open wait, so IsPipe has ruled one out by now. A file that is there but can't be opened isn't gone, so the read reports it.
+	// in a linked folder. A named pipe would make the open wait, so IsPipe has ruled one out by now. A file that is
+	// there but can't be opened isn't gone, so the read reports it.
 	private static bool IsGone(string path)
 	{
 		try
