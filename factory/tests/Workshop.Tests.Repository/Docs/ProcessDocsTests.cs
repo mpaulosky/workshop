@@ -654,6 +654,25 @@ public sealed class ProcessDocsTests
 		}
 	}
 
+	[Theory]
+	[InlineData(
+		"One that isn't a plain file, such as a named pipe or a link to one, counts as one that can't be opened, and is "
+		+ "never waited on.")]
+	[InlineData(
+		"`gate.log`, `gate.md`, `factory/jobs/main-tests.log` and `factory/jobs/dashboard.html` are written through "
+		+ "`JobJson.WriteText` too.")]
+	public void GuardedJobFiles_FactoryClaude_SaysHowTheyAreReadAndWritten(string sentence)
+	{
+		// Arrange
+		string text = Raw(EngineNotes);
+
+		// Act
+		string block = Bullet(text, AskBullet);
+
+		// Assert
+		block.Should().Contain(AfterASentence(sentence));
+	}
+
 	[Fact]
 	public void ByHandLintCommands_ListedFiles_ArePassedNulSeparated()
 	{

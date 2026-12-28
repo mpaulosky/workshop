@@ -16,6 +16,7 @@ using Workshop.Config;
 using Workshop.Gates;
 using Workshop.Issues;
 using Workshop.Jobs;
+using Workshop.Tests.Unit.Jobs;
 
 namespace Workshop.Tests.Unit.Gates;
 
@@ -1912,6 +1913,28 @@ public sealed class GateTests : IDisposable
 			Arg.Is<IReadOnlyList<string>>(args => IsRemoveOf(args, worktree)),
 			Arg.Is<IReadOnlyDictionary<string, string>>(variables => AreTheVariables(variables)),
 			Arg.Any<CancellationToken>());
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task BaselineAsync_ChecksFailWithALinkAtTheLogsName_ReplacesTheLinkAndLeavesItsTarget(bool targetExists)
+	{
+		// Arrange
+		MainCheckout();
+		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, "Test run summary: Failed!\n", "error CS1002: ; expected\n"));
+		string log = Path.Combine(_folders.Root, "main-tests.log");
+		PlantedLink link = new(log, Path.Combine(_pushes.Path, "other.txt"), targetExists);
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.ChecksFailed");
+		link.ShouldBeReplacedAndItsTargetLeft();
+		(await File.ReadAllTextAsync(log, TestContext.Current.CancellationToken))
+			.Should().Be("Test run summary: Failed!\nerror CS1002: ; expected\n");
 	}
 
 	[Fact]
