@@ -10,6 +10,8 @@
 using System.Globalization;
 
 using Workshop.Costs;
+using Workshop.Gates;
+using Workshop.Issues;
 using Workshop.Jobs;
 
 namespace Workshop.Retros;
@@ -19,9 +21,10 @@ namespace Workshop.Retros;
 ///   prints it as Markdown for <c>/workshop retro</c> to read. It only reads.
 /// </summary>
 /// <param name="jobs">The Workshop's jobs.</param>
+/// <param name="git">Runs <c>git</c>, to list the repository's tracked files.</param>
 /// <param name="output">Where the report goes.</param>
 /// <param name="error">Where refusals and usage go.</param>
-public sealed class RetroCli(JobFolders jobs, TextWriter output, TextWriter error)
+public sealed class RetroCli(JobFolders jobs, ICommandRunner git, TextWriter output, TextWriter error)
 {
 	private const int Reported = 0;
 	private const int NoJobs = 1;
@@ -32,7 +35,7 @@ public sealed class RetroCli(JobFolders jobs, TextWriter output, TextWriter erro
 	///   Reports on every job, or on those since an issue or a day.
 	/// </summary>
 	/// <param name="args">Nothing, or <c>--since</c> and an issue number or a date.</param>
-	/// <param name="cancellationToken">Cancels the writes.</param>
+	/// <param name="cancellationToken">Cancels the listing and the writes.</param>
 	/// <returns>0 with a report, 1 when no job matches, 2 when the arguments were wrong.</returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
@@ -66,7 +69,9 @@ public sealed class RetroCli(JobFolders jobs, TextWriter output, TextWriter erro
 			return NoJobs;
 		}
 
-		await output.WriteAsync(RetroReport.Write(read).AsMemory(), cancellationToken).ConfigureAwait(false);
+		CommandResult listing = await WorktreeGit
+			.ReadAsync(git, jobs.RepositoryRoot, ["ls-files", "-z"], cancellationToken).ConfigureAwait(false);
+		await output.WriteAsync(RetroReport.Write(read, listing).AsMemory(), cancellationToken).ConfigureAwait(false);
 		return Reported;
 	}
 

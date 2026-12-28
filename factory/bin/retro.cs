@@ -4,6 +4,7 @@
 // The Workshop's retro: dotnet run --no-launch-profile factory/bin/retro.cs -- [--since <issue> | --since
 // <yyyy-mm-dd>]. It counts what happened to the jobs, from their folders, and prints Markdown for /workshop retro. The
 // counting lives in Workshop.Retros, where the tests cover it; this file only finds the repository and wires it up.
+using Workshop.Issues;
 using Workshop.Jobs;
 using Workshop.Retros;
 
@@ -20,5 +21,6 @@ if (root is null)
 	return 1;
 }
 
-return await new RetroCli(new JobFolders(root.FullName), Console.Out, Console.Error)
+return await new RetroCli(
+		new JobFolders(root.FullName), new ProcessCommandRunner("git"), Console.Out, Console.Error)
 	.RunAsync(args, CancellationToken.None).ConfigureAwait(false);

@@ -7,9 +7,14 @@
 // Project Name :  Workshop.Tests.Unit
 // =============================================
 
+using System.Globalization;
+using System.Text.Json;
+
 using Workshop.Costs;
+using Workshop.Issues;
 using Workshop.Jobs;
 using Workshop.Retros;
+using Workshop.Tests.Unit.Gates;
 
 namespace Workshop.Tests.Unit.Retros;
 
@@ -28,12 +33,17 @@ public sealed class RetroCliTests : IDisposable
 	private readonly StringWriter _output = new();
 	private readonly StringWriter _error = new();
 	private readonly JobFolders _jobs;
+	private readonly WorktreeGitTests.RecordingGit _git;
 	private readonly RetroCli _cli;
+
+	// What git answers when the retro lists the repository's files, or null to ask real git.
+	private CommandResult? _listing = new(0, string.Empty, string.Empty);
 
 	public RetroCliTests()
 	{
 		_jobs = new JobFolders(_root.Path);
-		_cli = new RetroCli(_jobs, _output, _error);
+		_git = new WorktreeGitTests.RecordingGit(new ProcessCommandRunner("git")) { Answer = _ => _listing };
+		_cli = new RetroCli(_jobs, _git, _output, _error);
 	}
 
 	public void Dispose()
@@ -435,6 +445,347 @@ public sealed class RetroCliTests : IDisposable
 			"- #1: Rename Y");
 	}
 
+	// Each job is its number and its follow-ups, split at "|". Job #9 is a manual one with no follow-ups, so a section
+	// always comes after this one.
+	[Theory]
+	[InlineData(
+		new[] { "src/Alpha.cs", "src/Beta.cs" }, new[] { "1|Rename Y" },
+		new[] { "1 follow-up from 1 of 1 approved job.", "- #1: Rename Y" },
+		new string[0])]
+	[InlineData(
+		new[] { "src/Alpha.cs", "src/Beta.cs" }, new[] { "1|src/Beta.cs: x", "2" },
+		new[] { "1 follow-up from 1 of 2 approved jobs.", "- #1: src/Beta.cs: x" },
+		new[] { "- src/Beta.cs: 1 (#1)" })]
+	[InlineData(
+		new[] { "src/beta.cs", "src/Alpha.cs", "src/Zeta.cs", "src/gamma.cs" },
+		new[] { "1|src/beta.cs: x|src/gamma.cs: x", "2|gamma.cs and Zeta.cs" },
+		new[]
+		{
+			"3 follow-ups from 2 of 2 approved jobs.", "- #1: src/beta.cs: x", "- #1: src/gamma.cs: x",
+			"- #2: gamma.cs and Zeta.cs",
+		},
+		new[] { "- src/gamma.cs: 2 (#1, #2)", "- src/Zeta.cs: 1 (#2)", "- src/beta.cs: 1 (#1)" })]
+	[InlineData(
+		new[] { "src/Alpha.cs", "src/Beta.cs" },
+		new[] { "1|src/Alpha.cs: split Alpha.cs|src/Alpha.cs: x|Beta.cs: x", "2|Beta.cs: x" },
+		new[]
+		{
+			"4 follow-ups from 2 of 2 approved jobs.", "- #1: src/Alpha.cs: split Alpha.cs", "- #1: src/Alpha.cs: x",
+			"- #1: Beta.cs: x", "- #2: Beta.cs: x",
+		},
+		new[] { "- src/Beta.cs: 2 (#1, #2)", "- src/Alpha.cs: 1 (#1)" })]
+	public async Task RunAsync_FollowUpsNamingFiles_CountsEachJobOncePerFileMostJobsFirst(
+		string[] files, string[] jobs, string[] followUps, string[] counts)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(jobs);
+		Tracked(files);
+		foreach (string[] job in jobs.Select(job => job.Split('|')))
+		{
+			ApprovedJob(int.Parse(job[0], CultureInfo.InvariantCulture), job[1..]);
+		}
+
+		ApprovedJob(9);
+		MakeManual(9);
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		string[] lines = Lines();
+		lines[Array.IndexOf(lines, "## Follow-ups")..(Array.IndexOf(lines, "## Manual jobs") + 1)].Should().Equal(
+			["## Follow-ups", .. followUps, "## Follow-ups by file", .. counts, "## Manual jobs"]);
+	}
+
+	// The files git lists are split at spaces.
+	[Theory]
+	[InlineData("src/Gates/Gate.cs", "src/Gates/Gate.cs: x", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "src/Gates/Gate.cs:160 x", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "in `src/Gates/Gate.cs`", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs: x", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "split Gate.cs.", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "split Gate.cs. Then more", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "(Gate.cs)", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "(split Gate.cs.)", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "MyGate.cs and Gate.cs", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "MyGate.cs")]
+	[InlineData("src/Gates/Gate.cs", "2Gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "\u00e9Gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "\U0001d4b3Gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "My-Gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "My_Gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "My.Gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "Gate.csproj")]
+	[InlineData("src/Gates/Gate.cs", "src/Gates/Gate.csproj")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs2")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs\u00e9")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs\U0001d4b3")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs.bak")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs.1")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs._x")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs.\u00e9")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs.\U0001d4b3")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs-old")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs_old")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs/x")]
+	[InlineData("src/Gates/Gate.cs", "gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "SRC/Gates/Gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "Gates/Gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "seed/src/Gates/Gate.cs")]
+	[InlineData("src/Gates/Gate.cs", "")]
+	[InlineData("src/Gates/Gate.cs bin/gate.cs", "Gate.cs", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("a/SKILL.md b/SKILL.md", "SKILL.md")]
+	[InlineData("a/SKILL.md b/SKILL.md", "a/SKILL.md", "- a/SKILL.md: 1 (#1)")]
+	[InlineData("CLAUDE.md factory/CLAUDE.md", "CLAUDE.md", "- CLAUDE.md: 1 (#1)")]
+	[InlineData("CLAUDE.md factory/CLAUDE.md", "factory/CLAUDE.md", "- factory/CLAUDE.md: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs src/Gates/Gate.cs src/Gates/Gate.cs", "Gate.cs", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData(".gitignore", ".gitignore: x", "- .gitignore: 1 (#1)")]
+	public async Task RunAsync_FollowUpText_CountsOnlyTheFilesItNames(
+		string files, string followUp, params string[] counts)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(files);
+		Tracked(files.Split(' '));
+		ApprovedJob(1, followUp);
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		CountsByFile().Should().Equal(counts);
+	}
+
+	// The names hold spaces, so a listed name can stand whole inside a longer one.
+	[Theory]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "docs/my notes.md: x",
+		"- docs/my notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "my notes.md: x",
+		"- docs/my notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "my notes.md or my notes.md",
+		"- docs/my notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "my notes.md and notes.md",
+		"- docs/my notes.md: 1 (#1)", "- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "notes.md and my notes.md",
+		"- docs/my notes.md: 1 (#1)", "- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "xmy notes.md",
+		"- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md" }, "My notes.md",
+		"- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/notes.md", "docs/notes.md copy" }, "notes.md copy: x",
+		"- docs/notes.md copy: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/notes.md", "docs/notes.md copy" }, "notes.md copyx",
+		"- docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/notes.md", "docs/my notes.md old" }, "my notes.md old",
+		"- docs/my notes.md old: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/my notes.md", "docs/notes.md old" }, "my notes.md old",
+		"- docs/my notes.md: 1 (#1)", "- docs/notes.md old: 1 (#1)")]
+	[InlineData(
+		new[] { "docs/notes.md", "my docs/notes.md" }, "my docs/notes.md: x",
+		"- my docs/notes.md: 1 (#1)")]
+	[InlineData(
+		new[] { "a/my notes.md", "b/my notes.md", "docs/notes.md" }, "my notes.md: x")]
+	public async Task RunAsync_FollowUpNamingAFileInsideALongerName_CountsOnlyTheLongerOne(
+		string[] files, string followUp, params string[] counts)
+	{
+		// Arrange
+		Tracked(files);
+		ApprovedJob(1, followUp);
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		CountsByFile().Should().Equal(counts);
+	}
+
+	// Each approval is its decision and the file its follow-up names, or text that isn't JSON, or null for none.
+	[Theory]
+	[InlineData(null, "approve src/Alpha.cs", "- src/Alpha.cs: 1 (#1)")]
+	[InlineData(null, "changes src/Alpha.cs")]
+	[InlineData(null, "escalate src/Alpha.cs")]
+	[InlineData("approve src/Alpha.cs", "changes src/Beta.cs")]
+	[InlineData("changes src/Alpha.cs", "approve src/Beta.cs", "- src/Beta.cs: 1 (#1)")]
+	[InlineData("approve src/Alpha.cs", "approve src/Beta.cs", "- src/Beta.cs: 1 (#1)")]
+	[InlineData(null, "unreadable")]
+	[InlineData(null, null)]
+	public async Task RunAsync_ApprovalsOfSeveralKinds_CountsFilesOnlyFromALastApprovalThatApproves(
+		string? firstRound, string? lastRound, params string[] counts)
+	{
+		// Arrange
+		Tracked("src/Alpha.cs", "src/Beta.cs");
+		Job(1, "feature", (JobStage.Spec, JobStage.Build, null), (JobStage.Approve, JobStage.Build, "must fix"));
+		foreach ((string name, string? approval) in
+			(ReadOnlySpan<(string, string?)>)[("rounds/1/approval.json", firstRound), ("approval.json", lastRound)])
+		{
+			switch (approval?.Split(' '))
+			{
+				case [string decision, string file]:
+					WriteApproval(1, name, decision, file);
+					break;
+				case [string text]:
+					WriteAnswer(1, name, text);
+					break;
+				default:
+					break;
+			}
+		}
+
+		// Act
+		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		CountsByFile().Should().Equal(counts);
+	}
+
+	[Fact]
+	public async Task RunAsync_ManualJobsFollowUps_CountByFileButStayOutOfFollowUps()
+	{
+		// Arrange
+		Tracked("src/Alpha.cs");
+		ApprovedJob(1, "src/Alpha.cs: split it");
+		ApprovedJob(2, "src/Alpha.cs: rename it");
+		MakeManual(2);
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		CountsByFile().Should().Equal("- src/Alpha.cs: 2 (#1, #2)");
+		Section("## Follow-ups").Should().Equal(
+			"1 follow-up from 1 of 1 approved job.", "- #1: src/Alpha.cs: split it");
+	}
+
+	[Fact]
+	public async Task RunAsync_SinceIssue_CountsFollowUpsByFileOnlyForTheJobsKept()
+	{
+		// Arrange
+		Tracked("src/Alpha.cs");
+		ApprovedJob(5, "src/Alpha.cs: x");
+		ApprovedJob(6, "src/Alpha.cs: x");
+		ApprovedJob(7, "src/Alpha.cs: x");
+
+		// Act
+		await _cli.RunAsync(["--since", "6"], TestContext.Current.CancellationToken);
+
+		// Assert
+		CountsByFile().Should().Equal("- src/Alpha.cs: 2 (#6, #7)");
+	}
+
+	[Fact]
+	public async Task RunAsync_RealRepository_ListsItsTrackedFilesWithTheProtections()
+	{
+		// Arrange
+		_listing = null;
+		await WorktreeGitTests.NewRepositoryAsync(new ProcessCommandRunner("git"), _root.Path, "src/Tracked.cs");
+		await File.WriteAllTextAsync(
+			Path.Combine(_root.Path, "src", "Untracked.cs"), "x\n", TestContext.Current.CancellationToken);
+		ApprovedJob(1, "src/Tracked.cs and src/Untracked.cs: x");
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		CountsByFile().Should().Equal("- src/Tracked.cs: 1 (#1)");
+		_git.Calls.Should().Equal(
+			($"-C|{_root.Path}|{WorktreeGitTests.Options}ls-files|-z", WorktreeGitTests.Variables));
+	}
+
+	// The names in a folder, and one in the root, where a space at the name's start is at the start of what git prints.
+	public static TheoryData<string> AwkwardPaths =>
+	[
+		.. AwkwardFileNames.Utf8.Select(row => "docs/" + row.Data), "docs/a\\b.log", "docs/a\u001b[31mb.log", " x.log",
+	];
+
+	[Theory]
+	[MemberData(nameof(AwkwardPaths))]
+	public async Task RunAsync_TrackedFileWithAnAwkwardName_CountsItOnOneLine(string path)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(path);
+		Assert.SkipWhen(
+			OperatingSystem.IsWindows() && (path[0] == ' ' || path.AsSpan().IndexOfAny('\\', '\u001b') >= 0),
+			"Windows can't hold this name.");
+		_listing = null;
+		await WorktreeGitTests.NewRepositoryAsync(new ProcessCommandRunner("git"), _root.Path, path);
+		ApprovedJob(1, $"In `{path}`: x");
+
+		// Act
+		await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		CountsByFile().Should().Equal($"- {path.Replace('\n', ' ').Replace('\u001b', ' ')}: 1 (#1)");
+	}
+
+	[Theory]
+	[InlineData(128, "", "fatal: index file corrupt\n", "(exit code 128). fatal: index file corrupt")]
+	[InlineData(128, "", "error: bad signature\nfatal: index file corrupt\n",
+		"(exit code 128). error: bad signature fatal: index file corrupt")]
+	[InlineData(1, "", "", "(exit code 1).")]
+	[InlineData(1, "", "\n", "(exit code 1).")]
+	[InlineData(1, "", "  ", "(exit code 1).")]
+	[InlineData(128, "src/Alpha.cs\0", "fatal: index file corrupt\n", "(exit code 128). fatal: index file corrupt")]
+	public async Task RunAsync_GitCantListTheFiles_SaysSoInsteadOfCounting(
+		int gitsExitCode, string printed, string gitsError, string why)
+	{
+		// Arrange
+		_listing = new CommandResult(gitsExitCode, printed, gitsError);
+		ApprovedJob(1, "src/Alpha.cs: x");
+		WriteAnswer(1, "review-code.json", "not json");
+		ApprovedJob(9);
+		MakeManual(9);
+
+		// Act
+		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(0);
+		CountsByFile().Should().Equal($"The files weren't counted: git couldn't list them {why}");
+		Section("## Follow-ups").Should().Equal(
+			"1 follow-up from 1 of 1 approved job.", "- #1: src/Alpha.cs: x");
+		Section("## Manual jobs").Should().NotBeEmpty();
+		Section("## Not counted").Should().Equal("- #1 review-code.json");
+	}
+
+	// retro.cs is the only place that builds the RetroCli a person runs: with another program's runner, or none, it
+	// would list no files.
+	[Fact]
+	public void RetroScript_RetroCli_GetsRealGitAsItsRequiredRunner()
+	{
+		// Arrange
+		DirectoryInfo? folder = new(AppContext.BaseDirectory);
+		while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "factory", "bin", "retro.cs")))
+		{
+			folder = folder.Parent;
+		}
+
+		string script = File.ReadAllText(Path.Combine(folder!.FullName, "factory", "bin", "retro.cs"));
+
+		// Act: the script with its comments and whitespace left out
+		string code = string.Concat(
+			script.Split('\n').Select(line => line.Split("//")[0])
+				.SelectMany(line => line.Where(c => !char.IsWhiteSpace(c))));
+
+		// Assert
+		code.Should().Contain(
+			"returnawaitnewRetroCli(newJobFolders(root.FullName),newProcessCommandRunner(\"git\"),Console.Out,Console.Error)"
+			+ ".RunAsync(args,");
+		typeof(RetroCli).GetConstructors().Should().ContainSingle().Which.GetParameters()
+			.Should().ContainSingle(parameter => parameter.ParameterType == typeof(ICommandRunner))
+			.Which.IsOptional.Should().BeFalse();
+	}
+
 	[Fact]
 	public async Task RunAsync_SinceIssue_LeavesOutEarlierJobs()
 	{
@@ -650,6 +1001,52 @@ public sealed class RetroCliTests : IDisposable
 	private string[] Lines()
 	{
 		return _output.ToString().Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+	}
+
+	// The lines under a heading, up to the next section, without the blank ones. They aren't trimmed, so a space at a
+	// line's end shows.
+	private string[] Section(string heading)
+	{
+		string[] lines = _output.ToString().ReplaceLineEndings("\n").Split('\n');
+		int start = Array.IndexOf(lines, heading);
+		start.Should().BeGreaterThanOrEqualTo(0, $"the report has the section {heading}");
+		return
+		[
+			.. lines.Skip(start + 1).TakeWhile(line => !line.StartsWith("## ", StringComparison.Ordinal))
+				.Where(line => line.Length > 0),
+		];
+	}
+
+	private string[] CountsByFile()
+	{
+		return Section("## Follow-ups by file");
+	}
+
+	// Has git list these files as the repository's tracked ones.
+	private void Tracked(params string[] files)
+	{
+		_listing = new CommandResult(0, string.Concat(files.Select(file => file + "\0")), string.Empty);
+	}
+
+	// A merged job whose one approval approves, with these follow-ups.
+	private void ApprovedJob(int issue, params string[] followUps)
+	{
+		Job(issue, "feature", (JobStage.Approve, JobStage.Merged, "merged"));
+		WriteApproval(issue, "approval.json", "approve", followUps);
+	}
+
+	private void MakeManual(int issue)
+	{
+		_jobs.For(issue).WriteJob(_jobs.For(issue).ReadJob().Value! with { Track = JobTrack.Manual });
+	}
+
+	private void WriteApproval(int issue, string name, string decision, params string[] followUps)
+	{
+		string texts = string.Join(", ", followUps.Select(followUp => $"\"{JsonEncodedText.Encode(followUp)}\""));
+		WriteAnswer(issue, name, $$"""
+			{ "issue": {{issue}}, "decision": "{{decision}}", "reason": "r", "mustFix": [],
+			  "followUps": [{{texts}}] }
+			""");
 	}
 
 	private void Job(int issue, string? kind, params (JobStage From, JobStage To, string? Note)[] moves)
