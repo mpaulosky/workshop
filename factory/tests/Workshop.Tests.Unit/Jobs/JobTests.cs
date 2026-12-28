@@ -1347,6 +1347,27 @@ public class JobTests
 		built.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 4, ExtraRounds = 1 });
 	}
 
+	// Only the build right after the widening that gave the extra Rounds starts the next Round, not every later one.
+	[Fact]
+	public void MoveTo_BuildAfterAnOrdinaryWideningOfAJobWithExtraRounds_KeepsTheRound()
+	{
+		// Arrange
+		Job widenedAgain = WithLeftovers(JobStage.Approve, round: 3, widenings: 0, extraRoundsGiven: false)
+			.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: a case", widen: true, extraRounds: true).Value!
+			.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "spec ready").Value!
+			.MoveTo(JobStage.Gate, MaxRounds, FixedTime.Noon, "built").Value!
+			.MoveTo(JobStage.Review, MaxRounds, FixedTime.Noon, "gate passed").Value!
+			.MoveTo(JobStage.Approve, MaxRounds, FixedTime.Noon, "reviewed").Value!
+			.MoveTo(JobStage.Spec, MaxRounds, FixedTime.Noon, "approver: another case", widen: true).Value!;
+
+		// Act
+		Outcome<Job> built = widenedAgain.MoveTo(JobStage.Build, MaxRounds, FixedTime.Noon, "spec ready");
+
+		// Assert
+		widenedAgain.Should().BeEquivalentTo(new { Stage = JobStage.Spec, Round = 4 });
+		built.Value.Should().BeEquivalentTo(new { Stage = JobStage.Build, Round = 4 });
+	}
+
 	[Theory]
 	[InlineData(JobStage.Gate)]
 	[InlineData(JobStage.Review)]
