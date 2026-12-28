@@ -1042,12 +1042,12 @@
   same way, a `.git` deleted, or a marked `.gitignore` replaced, after the look at the disk and before the command
   that follows it isn't seen. Neither does it stop a submodule written between a lookup and the status that
   follows it, by a process a job's commands left running.
+- The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
+  Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
 - The safe git command of the `workshop` and `branch-review` skills fetches only from
   `https://github.com/<repository>.git`, the trusted repository, and takes the programs that reach a remote or sign only
   from the person's own git config. It and the format command first make the status command's two looks, and stop with
   `NO WORKTREE` when git would answer for another folder.
-- The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
-  Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
 - `shoot.cs` runs the job's preview host (`browser.preview.project`; with no `browser.preview` it prints `NONE`) on its
   UI port (`browser` in `factory/config.json`: each
   job gets `portBase + portStride * issue`, plus 0 for the builder, 1 for UX and 2 for UI) and shoots each changed page,
