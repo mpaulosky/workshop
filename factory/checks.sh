@@ -60,9 +60,11 @@
 # in ${TMPDIR:-/tmp}, which goes with all it holds however the run ends, after a test run that's still going is stopped.
 # A relative TMPDIR counts from the tree. Each run but --list also starts by sweeping old test leftovers out of
 # ${TMPDIR:-/tmp}: the coverage files (CodeCoverage.*) and folders (workshop-tests-<32 hex digits>, workshop-run.*)
-# directly in it that are the current user's and haven't changed for 2 hours, and no link. From the person's cache
-# folder it sweeps only such workshop-run.* folders, and nothing when it can't write there. Trouble with removing either
-# is a warning and never changes the checks' result.
+# directly in it that are the current user's and haven't changed for 2 hours, and no link. From the temporary folder it
+# also removes an empty folder that is the current user's, hasn't changed for 2 hours and is named by exactly six ASCII
+# letters or digits, and never one that holds anything by then. dotnet build leaves one behind each time it runs. From
+# the person's cache folder it sweeps only such workshop-run.* folders, and nothing when it can't write there. Trouble
+# with removing any of them is a warning and never changes the checks' result.
 #
 # It never rewrites files: no --fix and no snapshot accept. Steps for things the repository doesn't have yet are
 # skipped and say so.
@@ -646,12 +648,24 @@ trap finish EXIT
 # it. In the C locale [0-9a-f] is only those characters. Leftovers can number hundreds of thousands, so find hands them
 # to rm in batches, and it fails when one rm does. Another run may sweep at the same time: what it removed first is no
 # failure.
+#
+# A folder named by six letters or digits can be any program's, so it goes only when it's empty. rmdir finds that out and
+# removes it in one step, so nothing put in it meanwhile is lost. It would remove one that can't be read too, which no
+# one can see is empty, so -readable keeps that. find's own -empty fails on a folder another run just removed.
 sweep_leftovers() {
-	local digits
+	local digits six remove_empty
 	digits="$(printf '[0-9a-f]%.0s' {1..32})"
+	six="$(printf '[0-9A-Za-z]%.0s' {1..6})"
+	# shellcheck disable=SC2016 # sh expands it, not this script
+	remove_empty='code=0
+		for folder; do
+			rmdir --ignore-fail-on-non-empty -- "$folder" || [ ! -e "$folder" ] || code=1
+		done
+		exit "$code"'
 	LC_ALL=C find -H "$temporary" -ignore_readdir_race -mindepth 1 -maxdepth 1 -user "$EUID" -mmin +120 \
+		\( -type d -name "$six" -readable -exec sh -c "$remove_empty" sh {} + -o \
 		\( -type f -name 'CodeCoverage.*' -o -type d \( -name "workshop-tests-$digits" -o -name 'workshop-run.*' \) \) \
-		-exec rm -rf -- {} + 2>/dev/null ||
+		-exec rm -rf -- {} + \) 2>/dev/null ||
 		echo "checks.sh: warning: couldn't remove every old test leftover in $temporary; the checks' result stands" >&2
 }
 sweep_leftovers

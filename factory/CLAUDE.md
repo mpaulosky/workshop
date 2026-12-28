@@ -1125,10 +1125,13 @@
   Each run but `--list` also sweeps `${TMPDIR:-/tmp}` once, before its first step, `--docs` and a tree with no `.slnx`
   included. The sweep removes only an item that meets every condition: it's directly in that folder, the current user
   owns it, its own last-modified time is over 2 hours ago (a folder's own, not its contents'), it isn't a link, and it's
-  a file named `CodeCoverage.*` or a folder named `workshop-tests-<32 lowercase hex digits>` or `workshop-run.*`. It
-  follows `${TMPDIR:-/tmp}` itself when that's a link. From the person's cache folder (`.cache` in `HOME`), where the
-  run's own results folder goes, it removes only such old `workshop-run.*` folders, and nothing, without a word, when it
-  can't write there. A relative `TMPDIR` counts from the tree, and an exported `noglob` or `GLOBIGNORE` doesn't count.
+  a file named `CodeCoverage.*`, a folder named `workshop-tests-<32 lowercase hex digits>` or `workshop-run.*`, or an
+  empty folder with a six-character name. From the temporary folder it also removes an empty folder that is the current
+  user's, hasn't changed for 2 hours and is named by exactly six ASCII letters or digits, and never one that holds
+  anything by then. `dotnet build` leaves one such folder behind each time it runs. The sweep takes them with `rmdir`,
+  which looks and removes in one step, and keeps one it can't read. It follows `${TMPDIR:-/tmp}` itself when that's a
+  link. From the person's cache folder (`.cache` in `HOME`), where the run's own results folder goes, it removes only
+  such old `workshop-run.*` folders, and nothing, without a word, when it can't write there. A relative `TMPDIR` counts from the tree, and an exported `noglob` or `GLOBIGNORE` doesn't count.
   A folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
   the checks' result.
 - `checks.sh` reads the files it lints with `git ls-files -z` and hands each to its linter as `./<path>`, so a name that
