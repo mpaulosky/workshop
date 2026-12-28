@@ -1765,8 +1765,8 @@ public sealed class ChecksScriptTests : IDisposable
 		listed.Output.Trim().Should().Be("3", listed.Error);
 	}
 
-	// Removes what these tests make in the tree whose names aren't UTF-8, all of which start with "li". .NET can't do that
-	// as it deletes the tree.
+	// Removes what these tests make in the tree whose names aren't UTF-8, all of which start with "li". .NET can't do
+	// that as it deletes the tree.
 	private async Task RemoveNotUtf8EntriesAsync()
 	{
 		await new ProcessCommandRunner("sh").RunAsync(
