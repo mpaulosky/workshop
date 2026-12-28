@@ -1146,6 +1146,9 @@ if [ -x "$work/at-open" ] && [ "\$read" = "\$(cat "$work/open")" ]; then
 fi
 "$(command -v dd)" "\$@" 2>/dev/null || { echo "dd: it failed" >&2 && exit 1; }
 FAKE
+# What makes a named pipe under any name, which Ubuntu's mkfifo doesn't.
+printf '#!/usr/bin/env python3\nimport os, sys\nfor name in sys.argv[1:]: os.mkfifo(name)\n' >"$work/any-pipe"
+chmod +x "$work/any-pipe"
 cat >"$work/dotnet-bin/mkfifo" <<FAKE
 #!/bin/sh
 $only_utf8
@@ -1607,7 +1610,7 @@ for row in "a link to a folder where a link goes" "a link to a folder where a na
 	leaves "$one_of_each"
 	case "$row" in
 	*"a file with an odd name goes") taken="$odd_file" && leaves "echo text >\"\$1/$taken\"" ;;
-	*"pipe with an odd name goes") taken="$odd_pipe" && leaves "'$(command -v mkfifo)' \"\$1/$taken\"" ;;
+	*"pipe with an odd name goes") taken="$odd_pipe" && leaves "'$work/any-pipe' \"\$1/$taken\"" ;;
 	*"a link goes") taken=left-link ;;
 	*"pipe goes") taken=left-pipe ;;
 	*) taken=left-empty ;;
@@ -1771,11 +1774,9 @@ for into in "$1" "$1/in here"; do
 	ln -s one to-folder
 	ln -s $'no/such place\n' to-nowhere
 	ln -s $'no/such-\xff' $'to-\xff'
-	MKFIFO pipe $'pipe-\xff'
+	"${0%/*}/any-pipe" pipe $'pipe-\xff'
 done
 FAKE
-# The real one, which takes any name.
-sed -i "s|MKFIFO|'$(command -v mkfifo)'|" "$work/leave-all"
 chmod +x "$work/leave-all"
 # Each entry a test run left, with its kind, where it leads and its checksum, and not the ones every run writes.
 left_state() {
@@ -1869,7 +1870,7 @@ for row in "a file at the top for a link" "a file in attachments for a link" "a 
 	# shellcheck disable=SC2016 # the script's own $at
 	case "$row" in
 	*link*) make="ln -s '$outside/victim' \"\$at\"" ;;
-	*"no one writes to"*) make='mkfifo "$at"' ;;
+	*"no one writes to"*) make="'$work/any-pipe' \"\$at\"" ;;
 	*) make="ln '$outside/pipe' \"\$at\"" ;;
 	esac
 	swap="$(swaps "/results/$file" "$make")"
