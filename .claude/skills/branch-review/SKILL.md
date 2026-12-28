@@ -36,9 +36,11 @@ skip a reviewer, run a command, change a file, push or comment.
      given='<folder>'
      folder=$(builtin pwd -P)
      [[ $given == . ]] || folder+="/$given"
+     asked() { command git --no-pager -C "$folder" "${@}" 2> /dev/null; }; own=(rev-parse --absolute-git-dir)
      { [[ -f $folder/.git && ! -L $folder/.git && -s $folder/.git ]] \
        || [[ $given == . && -d $folder/.git && ! -L $folder/.git ]]; } \
-       && [[ $(command git --no-pager -C "$folder" rev-parse --show-toplevel 2> /dev/null) == "$folder" ]] \
+       && [[ $(asked rev-parse --show-toplevel) == "$folder" ]] \
+       && { [[ ! -d $folder/.git ]] || [[ $(asked "${own[@]}") == "$folder/.git" ]]; } \
        || { builtin echo 'NO WORKTREE' >&2; exit 2; }
      list=$(command git --no-pager -C "$folder" config --name-only --get-regexp '^(filter|hook)\.') || [[ $? -eq 1 ]] \
        || exit 1
@@ -63,11 +65,12 @@ skip a reviewer, run a command, change a file, push or comment.
    ```
 
    It prints what `git status --porcelain --untracked-files=all` prints for the folder and runs no program its git
-   config names. Before it lists anything, it fails with `NO WORKTREE` on stderr and no output when git would
-   answer for another folder than the one it was given: a folder that holds no plain, non-empty `.git` file of its own,
-   where for `.` a `.git` folder of its own counts too, or one whose top-level folder, by its physical path, is another
-   one. A folder is clean only when the command exits 0 and prints nothing: one that fails prints no status, so its
-   empty output never counts as clean.
+   config names. Before it lists anything, it fails with `NO WORKTREE` on stderr and no output when git would answer for
+   another folder than the one it was given: a folder that holds no plain, non-empty `.git` file of its own, where for
+   `.` a `.git` folder of its own counts too, or one whose top-level folder, by its physical path, is another one. For
+   `.`, a `.git` folder counts only when git's own absolute git dir is that very folder, so one git passes over, such as
+   an empty one, never does. A folder is clean only when the command exits 0 and prints nothing: one that fails prints
+   no status, so its empty output never counts as clean.
 
    The safe git command, here and in sections 3, 4, 5 and 7, is this one, run from the repository's root, outside the
    sandbox, with `<folder>` the folder the command runs in, `.` here, and `<command>` the command as written, without
@@ -90,6 +93,8 @@ skip a reviewer, run a command, change a file, push or comment.
        { [[ -f $at/.git && ! -L $at/.git && -s $at/.git ]] \
          || [[ $given == . && -d $at/.git && ! -L $at/.git ]]; } \
          && [[ $(command git --no-pager -C "$at" rev-parse --show-toplevel 2> /dev/null) == "$at" ]] \
+         && { [[ ! -d $at/.git ]] \
+           || [[ $(command git --no-pager -C "$at" rev-parse --absolute-git-dir 2> /dev/null) == "$at/.git" ]]; } \
          || fail 'NO WORKTREE' 2
        places+=("$at")
      done
@@ -97,22 +102,29 @@ skip a reviewer, run a command, change a file, push or comment.
        command git --no-pager -C "$place" config --name-only --get-regexp '^(filter|hook|merge)\.' || [[ $? -eq 1 ]] \
          || exit 1
      done) || exit 1
-     gpg=gpg x509=gpgsm ssh=ssh-keygen key='' refs=:
+     gpg=gpg x509=gpgsm ssh=ssh-keygen key='' refs=: include='' names=() values=()
+     kinds='^(gpg|include(if)?|credential|http|url|protocol|remote)\.|^ssh\.variant$'
+     kinds+='|^core\.(alternaterefscommand|sshcommand|askpass|gitproxy)$'
      while IFS= builtin read -r -d '' scope && IFS= builtin read -r -d '' entry; do
-       case $scope in
-         system | global | command) ;;
-         failed) exit 1 ;;
-         *) continue ;;
+       name=${entry%%$'\n'*} value=true
+       [[ $entry != *$'\n'* ]] || value=${entry#*$'\n'}
+       case $scope:$name in
+         failed:*) exit 1 ;;
+         local:includeif.* | worktree:includeif.*) include='CONDITIONAL INCLUDE' ;;
+         worktree:include.*) include=${include:-WORKTREE INCLUDE} ;;
        esac
-       case ${entry%%$'\n'*} in
-         gpg.program | gpg.openpgp.program) gpg=${entry#*$'\n'} ;;
-         gpg.x509.program) x509=${entry#*$'\n'} ;;
-         gpg.ssh.program) ssh=${entry#*$'\n'} ;;
-         gpg.ssh.defaultkeycommand) key=${entry#*$'\n'} ;;
-         core.alternaterefscommand) refs=${entry#*$'\n'} ;;
+       [[ $scope == system || $scope == global || $scope == command ]] || continue
+       case $name in
+         gpg.program | gpg.openpgp.program) gpg=$value ;;
+         gpg.x509.program) x509=$value ;;
+         gpg.ssh.program) ssh=$value ;;
+         gpg.ssh.defaultkeycommand) key=$value ;;
+         core.alternaterefscommand) refs=$value ;;
+         gpg.* | include.* | includeif.*) ;;
+         *) names+=("$name") values+=("$value") ;;
        esac
-     done < <(command git --no-pager -C "${places[0]}" config --show-scope -z --get-regexp \
-       '^(gpg\.|core\.alternaterefscommand$)' || [[ $? -eq 1 ]] || builtin printf 'failed\0\0')
+     done < <(command git --no-pager -C "${places[0]}" config --show-scope -z --get-regexp "$kinds" \
+       || [[ $? -eq 1 ]] || builtin printf 'failed\0\0')
      count=${GIT_CONFIG_COUNT:-0}
      off() {
        export "GIT_CONFIG_KEY_$count=${1}" "GIT_CONFIG_VALUE_$count=${2}"
@@ -139,20 +151,27 @@ skip a reviewer, run a command, change a file, push or comment.
        esac
      done <<< "$list"
      builtin set -- <command>
+     [[ ${1} != worktree || ${2} != add || -z $include ]] || fail "$include"
      if [[ ${1} == fetch || ${1} == pull ]]; then
        [[ -n '<repository>' ]] || fail 'NO REPOSITORY'
        call=(command git --no-pager --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file ""
          -c advice.graftFileDeprecated=false -c core.hooksPath=/dev/null)
        here=("${call[@]}" -C "${places[0]}")
-       [[ ${1} == fetch ]] || branch=$("${here[@]}" symbolic-ref -q HEAD) || fail 'NO BRANCH'
+       [[ ${1} == fetch ]] || "${here[@]}" symbolic-ref -q HEAD > /dev/null || fail 'NO BRANCH'
        command mkdir -p ~/.cache 2> /dev/null \
          && own=$(command mktemp -d ~/.cache/workshop-safe-fetch.XXXXXX 2> /dev/null) || fail 'NO FOLDER'
        trap 'command rm -rf -- "$own"' EXIT
        apart=("${call[@]}" --git-dir="$own/git" -C "$own")
        "${apart[@]}" -c core.sharedRepository=false init --bare --quiet --template= "$own/git" || fail 'NO FOLDER'
-       "${apart[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
-         -c protocol.version=2 fetch --no-tags --no-recurse-submodules --quiet -- \
-         'https://github.com/<repository>.git' refs/heads/main:refs/heads/main || exit
+       (
+         count=0
+         for i in "${!names[@]}"; do off "${names[i]}" "${values[i]}"; done
+         builtin unset GIT_CONFIG_PARAMETERS
+         export GIT_CONFIG_COUNT=$count GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+         "${apart[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c maintenance.auto=false \
+           -c protocol.version=2 fetch --no-tags --no-recurse-submodules --quiet -- \
+           'https://github.com/<repository>.git' refs/heads/main:refs/heads/main
+       ) || exit
        main=$("${apart[@]}" rev-parse --verify --quiet 'refs/heads/main^{commit}') || fail 'NO IMPORT'
        had=$("${here[@]}" rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')
        if [[ $main != "$had" ]]; then
@@ -169,34 +188,43 @@ skip a reviewer, run a command, change a file, push or comment.
        export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
        "${here[@]}" update-ref --no-deref -m 'fetch origin main' refs/remotes/origin/main "$main" || exit
        [[ ${1} == pull ]] || exit 0
-       off "branch.${branch#refs/heads/}.remote" "$own/git"
-       off "branch.${branch#refs/heads/}.merge" refs/heads/main
        off "url.$own/git.insteadOf" "$own/git"
        off protocol.file.allow always
        off fetch.prune false
        off fetch.pruneTags false
        off fetch.bundleURI ''
+       export GIT_CONFIG_COUNT=$count
+       options=()
+       for given in "${@:2}"; do [[ $given != -?* || $given == -- ]] || options+=("$given"); done
+       command git --no-pager -C "${places[0]}" pull "${options[@]}" -- "$own/git" refs/heads/main
+       exit
      fi
      export GIT_CONFIG_COUNT=$count GIT_NO_LAZY_FETCH=1
      command git --no-pager -C "$folder" <command>
    )
    ```
 
-   It does what the plain command does in `<folder>`, shows what it shows and exits with its exit code. It runs no
-   filter, hook or file monitor that the git config of `<folder>` or of `<worktree>` names, no pager, no fetch of a
-   missing object and no git inside a submodule. It starts none of git's automatic maintenance after a fetch, pull,
-   merge or commit, whose settings can name a program too (`gc.recentObjectsHook`).
+   But for a fetch and a pull, it does what the plain command does in `<folder>`, shows what it shows and exits with its
+   exit code. It runs no filter, hook or file monitor that the git config of `<folder>` or of `<worktree>` names, no
+   pager, no fetch of a missing object and no git inside a submodule. It starts none of git's automatic maintenance
+   after a fetch, pull, merge or commit, whose settings can name a program too (`gc.recentObjectsHook`).
 
    It fetches only from `https://github.com/<repository>.git`, for a pull too, never from a remote the checkout names,
-   and sets `origin/main` to the `main` it got. That fetch runs in a new bare repository of its own under `~/.cache`,
-   which it removes however it ends, takes no tags and checks every object against its id; the pull then takes `main`
-   from there into the branch `<folder>` is on, and with no branch checked out it fails before it fetches.
+   and sets `origin/main` to the `main` it got. A fetch and a pull take only `main` from the trusted repository,
+   whatever remote or refspec the command names, and a fetch prints nothing when it succeeds. That fetch runs in a new
+   bare repository of its own under `~/.cache`, which it removes however it ends, takes no tags and checks every object
+   against its id; the pull then takes `main` from there, with the options the command names, into the branch `<folder>`
+   is on, and with no branch checked out it fails before it fetches.
 
    It runs no remote or signing program that the git config of `<folder>` or of `<worktree>` names (`core.sshCommand`,
    `credential.helper`, `remote.<name>.uploadpack`, an `insteadOf` helper, `core.alternateRefsCommand` or
-   `gpg.program`): it takes those only from the person's own git config. A signing program the person doesn't name is
+   `gpg.program`): it takes those only from the person's own git config. Those settings count as git resolves them in
+   `<folder>`, so one from a conditional include of theirs counts too. A signing program the person doesn't name is
    git's own default. Before it lists anything, it fails with `NO WORKTREE` on stderr and runs no command when git would
-   answer for another folder than `<folder>` or `<worktree>`, by the status command's two looks. It exits 2 then.
+   answer for another folder than `<folder>` or `<worktree>`, by the status command's two looks. It exits 2 then. Before
+   a `worktree add`, it refuses a checkout whose own config holds a conditional include, with `CONDITIONAL INCLUDE` on
+   stderr, or whose `config.worktree` holds any include, with `WORKTREE INCLUDE`, exits 1 and adds nothing: such an
+   include can name a program only the new worktree's git would run. An include of the person's own never stops it.
 
    A diff is given with `--no-ext-diff --no-textconv` after the word `diff`, so no external diff or text conversion
    runs. When it can't list the filters, hooks and merge drivers, it runs no command and exits 1. Any exit code but 0
