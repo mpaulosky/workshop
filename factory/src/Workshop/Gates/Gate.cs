@@ -1035,12 +1035,31 @@ public sealed partial class Gate(
 			: Outcome<CommandResult>.Fail("Gate.ChecksFailed", "The fresh checkout gave no passing run to judge.");
 	}
 
+	/// <summary>The moments of bringing a fresh checkout's results over that a test can act at.</summary>
+	internal enum ResultsStep
+	{
+		/// <summary>A folder of the copy was made, and not looked at yet.</summary>
+		FolderMade,
+
+		/// <summary>A file of the copy was written and closed.</summary>
+		FileWritten,
+
+		/// <summary>The finished copy is about to be moved, given the path it goes to.</summary>
+		BeforeMove,
+	}
+
+	/// <summary>What a test does at each of those moments, given the path it's about; <c>gate.cs</c> never sets it.</summary>
+	internal Action<ResultsStep, string>? AtResultsStep { private get; init; }
+
 	// The records checks.sh leaves of a pass, which vouch for the folder the checks ran in and no other.
 	private static readonly string[] PassRecords = ["checks-passed", "checks-ignored", "checks-files"];
 
 	// Puts the fresh checkout's test results in the place of the worktree's, where the coverage rule, the report and a
-	// later run that reuses these checks read them. False when there are none, or when they can't be put there.
-	private static bool TryPutResults(string fresh, string worktree)
+	// later run that reuses these checks read them. False when there are none, or when they can't be put there. A
+	// process a job left running can plant a name in the worktree at any moment, and this runs outside the sandbox: so
+	// the report is changed before anything is made there, and the results are copied into a new folder beside the
+	// worktree, under a name no one can guess, which is then moved into place whole.
+	private bool TryPutResults(string fresh, string worktree)
 	{
 		DirectoryInfo results = new(Path.Combine(fresh, "TestResults"));
 		if (!results.Exists || results.LinkTarget is not null)
@@ -1049,8 +1068,12 @@ public sealed partial class Gate(
 		}
 
 		string place = Path.Combine(worktree, "TestResults");
+		string copy = Path.Combine(Path.GetDirectoryName(worktree)!, $"workshop-results-{Guid.NewGuid():N}");
 		try
 		{
+			string reportPath = Path.Combine(results.FullName, "coverage", "Cobertura.xml");
+			byte[]? report = ReadReportFor(worktree, reportPath, [fresh, PhysicalPath(fresh)]);
+			CopyFolder(results, copy, PassRecords, reportPath, report);
 			// A link there goes as a link: neither delete enters what it leads to.
 			if (Directory.Exists(place))
 			{
@@ -1061,22 +1084,30 @@ public sealed partial class Gate(
 				File.Delete(place);
 			}
 
-			CopyFolder(results, place, PassRecords);
-			NameFilesIn(Path.Combine(place, "coverage", "Cobertura.xml"), [fresh, PhysicalPath(fresh)], worktree);
+			AtResultsStep?.Invoke(ResultsStep.BeforeMove, place);
+			// The move looks at the name first and fails when anything stands there, an empty folder too.
+			Directory.Move(copy, place);
 			return true;
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or XmlException)
 		{
 			return false;
 		}
+		finally
+		{
+			// Gone by now unless something failed.
+			GateFolder.Remove(copy);
+		}
 	}
 
-	// Copies a folder but for these files at its top: a rename would fail between two filesystems. The job's own tests
-	// write there, so a link, which could bring over any file, ends the copy, and a file that says it's empty isn't
-	// opened, since a named pipe says so too and would hold the copy for ever.
-	private static void CopyFolder(DirectoryInfo from, string to, IReadOnlyList<string> leftOut)
+	// Copies a folder but for these files at its top, with this in the report's place: a rename would fail between two
+	// filesystems. The job's own tests write there, so a link, which could bring over any file, ends the copy, and a
+	// file that says it's empty isn't opened, since a named pipe says so too and would hold the copy for ever. Nothing
+	// planted at a name of the copy is opened, entered or overwritten: a name that's taken ends it too.
+	private void CopyFolder(
+		DirectoryInfo from, string to, IReadOnlyList<string> leftOut, string reportPath, byte[]? report)
 	{
-		Directory.CreateDirectory(to);
+		MakeFolder(to);
 		foreach (FileSystemInfo entry in from.EnumerateFileSystemInfos().Where(entry => !leftOut.Contains(entry.Name)))
 		{
 			string copy = Path.Combine(to, entry.Name);
@@ -1087,37 +1118,99 @@ public sealed partial class Gate(
 
 			if (entry is DirectoryInfo folder)
 			{
-				CopyFolder(folder, copy, []);
+				CopyFolder(folder, copy, [], reportPath, report);
+				continue;
+			}
+
+			if (report is not null && entry.FullName == reportPath)
+			{
+				WriteNew(copy, report);
 			}
 			else if (entry is FileInfo { Length: > 0 } file)
 			{
-				file.CopyTo(copy);
+				file.CopyTo(copy, overwrite: false);
 			}
 			else
 			{
-				File.Create(copy).Dispose();
+				WriteNew(copy, []);
 			}
+
+			AtResultsStep?.Invoke(ResultsStep.FileWritten, copy);
 		}
 	}
 
-	// Names each file the coverage report measured under one of these roots as the same file in the worktree. The
-	// report has the physical path where a folder above the checkout is a link.
-	private static void NameFilesIn(string path, IReadOnlyList<string> roots, string worktree)
+	// Making a folder accepts one that already stands there, and a link to one, so the name is looked at before and
+	// after.
+	private void MakeFolder(string path)
 	{
-		if (!File.Exists(path))
+		if (AttributesAt(path) is not null)
 		{
-			return;
+			throw new IOException($"{path} is already there.");
+		}
+
+		Directory.CreateDirectory(path);
+		AtResultsStep?.Invoke(ResultsStep.FolderMade, path);
+		if (AttributesAt(path) is not FileAttributes made || made.HasFlag(FileAttributes.ReparsePoint))
+		{
+			throw new IOException($"{path} isn't the folder just made.");
+		}
+	}
+
+	// Makes the file only where nothing stands at its name, a link that leads nowhere included.
+	private static void WriteNew(string path, byte[] content)
+	{
+		using FileStream file = new(path, FileMode.CreateNew, FileAccess.Write);
+		file.Write(content);
+	}
+
+	// What stands at a path, a link as itself, or null when nothing does. One that can't be looked at throws.
+	private static FileAttributes? AttributesAt(string path)
+	{
+		try
+		{
+			return File.GetAttributes(path);
+		}
+		catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+		{
+			return null;
+		}
+	}
+
+	// The coverage report with each file it measured under one of these roots named as the same file in the worktree, or
+	// null when there's no report. The report has the physical path where a folder above the checkout is a link. It's
+	// read only where it's a plain file in a real folder: a link, or a file that says it's empty, as a named pipe does,
+	// is refused unopened.
+	private static byte[]? ReadReportFor(string worktree, string path, IReadOnlyList<string> roots)
+	{
+		if (AttributesAt(Path.GetDirectoryName(path)!) is not FileAttributes folder)
+		{
+			return null;
+		}
+
+		if (folder.HasFlag(FileAttributes.ReparsePoint))
+		{
+			throw new IOException($"{path} is behind a link.");
+		}
+
+		if (AttributesAt(path) is not FileAttributes report)
+		{
+			return null;
+		}
+
+		if (report.HasFlag(FileAttributes.ReparsePoint) || new FileInfo(path) is not { Exists: true, Length: > 0 })
+		{
+			throw new IOException($"{path} is no plain file with a report.");
 		}
 
 		// The report names a DTD on the web; it's never fetched.
 		XmlReaderSettings settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
-		XDocument report;
+		XDocument document;
 		using (XmlReader reader = XmlReader.Create(path, settings))
 		{
-			report = XDocument.Load(reader);
+			document = XDocument.Load(reader);
 		}
 
-		foreach (XAttribute file in report.Descendants("class").Attributes("filename"))
+		foreach (XAttribute file in document.Descendants("class").Attributes("filename"))
 		{
 			string? root = roots.FirstOrDefault(
 				root => file.Value.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal));
@@ -1127,7 +1220,9 @@ public sealed partial class Gate(
 			}
 		}
 
-		report.Save(path);
+		using MemoryStream named = new();
+		document.Save(named);
+		return named.ToArray();
 	}
 
 	// The build files at the baseline worktree's root, its tool manifest and its checks.sh whose bytes aren't the blob

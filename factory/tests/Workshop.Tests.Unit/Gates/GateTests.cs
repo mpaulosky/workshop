@@ -7336,6 +7336,8 @@ public sealed class GateTests : IDisposable
 	{
 		// Arrange
 		using TempDirectory outside = await RunInBothPlacesAsync();
+		// A report too, so a save of what the link leads to would change it.
+		await WriteAsync(Path.Combine(outside.Path, "victim.txt"), Report(Worktree, 1, 1, 1, 1, 0));
 		string[] before = Everything(outside.Path);
 		string? report = null;
 		_atResultsStep = (step, path) =>

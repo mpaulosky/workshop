@@ -354,20 +354,19 @@ list_earlier_code() {
 	done <"$passed_files"
 }
 
-# Writes what it reads to a new file of the given name in TestResults/. With noclobber the shell makes the file itself or
-# fails, so it follows no link.
+# Writes all it reads to a new file of the given name in TestResults/, made only where nothing stands at its name. A
+# pass's three records share a suffix, which the first of them shows, so a name planted at another ends the run.
 write_new() (
 	enter_results
-	set -o noclobber
-	cat >"$1"
+	new_file /dev/stdin "$1"
 )
 
 # A pass: the record the Stop hook reads, with the commit and the time the run started on, the list of the git-ignored
-# files the run wrote, and the list of the files there. Each is written under a name no one can guess and then renamed
-# into its place, which replaces a link there instead of following it. The list of the files there goes last, in one
-# step, so a run killed here leaves the last pass's. The documents' checks judged no code, so their list keeps an earlier
-# pass's entries of the code files: one that's gone or was overwritten still asks for every check. They come first, since
-# sort keeps the first of the entries with one path.
+# files the run wrote, and the list of the files there. Each is written under a new name and then renamed into its
+# place, which replaces a link there instead of following it. The list of the files there goes last, in one step, so a
+# run killed here leaves the last pass's. The documents' checks judged no code, so their list keeps an earlier pass's
+# entries of the code files: one that's gone or was overwritten still asks for every check. They come first, since sort
+# keeps the first of the entries with one path.
 record_pass() {
 	local name new="new-$BASHPID-$RANDOM$RANDOM$RANDOM"
 	{
