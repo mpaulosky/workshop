@@ -35,6 +35,25 @@ public sealed class ChecksScriptTests : IDisposable
 	private const string TestFolder31 = "workshop-tests-0123456789abcdef0123456789abcde";
 	private const string TestFolder = TestFolder31 + "f";
 
+	// How checks.sh starts the line that names a Markdown file with a line break in its path.
+	private const string PassedOver = "checks.sh: markdownlint-cli2 passes over a file name with a line break, "
+		+ "so rename this Markdown file: ";
+
+	// How checks.sh starts the line that names a Markdown file whose name leads the linter to another file.
+	private const string InItsPlace = "checks.sh: markdownlint-cli2 would lint another file in place of one whose name "
+		+ "isn't UTF-8, so rename this Markdown file: ";
+
+	// Markdown with a problem the real markdownlint-cli2 reports as MD012.
+	private const string TwoBlankLines = "# Title\n\n\n\nText\n";
+
+	// What markdownlint-cli2 is handed for the awkward names, each written out: a name it could read as a pattern or as
+	// another path, and one that isn't UTF-8, as :./<path>, and every other as ./<path>.
+	private static readonly string[] s_awkwardMarkdown =
+	[
+		"./-q.md", "./a b.md", "./café.md", ":./a[b].md", "./:x.md", ":./:!x.md", "./ x.md", ":./a\"b.md", "./a -> b.md",
+		@":./a\nb.md", "./new é.md", ":./li\uFFFDb.md",
+	];
+
 	private readonly TempDirectory _scratch = new();
 	private readonly string _copy = FindCopy();
 	private readonly int _width;
@@ -602,6 +621,7 @@ public sealed class ChecksScriptTests : IDisposable
 
 	// The linters are stand-ins that keep the files they're handed, and fail on an argument that is no file, or on other
 	// options than their own. The last row's repository has every linter's settings and no file for any of them.
+	// The Markdown row leaves out the name with a line break, which fails its step, and has one with a backslash and "n".
 	[Theory]
 	[InlineData("markdownlint-cli2", "", ".md", "")]
 	[InlineData("html-validate", "", ".html", "")]
@@ -671,6 +691,265 @@ public sealed class ChecksScriptTests : IDisposable
 		{
 			await AwkwardFileNames.RemoveNotUtf8Async(Tree);
 		}
+	}
+
+	// markdownlint-cli2 passes over a path that holds a line break without a word, so the Markdown step fails on one. A
+	// "|" stands between two names, and U+FFFD in a name for the byte 0xFF, as in AwkwardFileNames. The xpg_echo row's
+	// file is tracked too, and its run has that shell option, with which echo turns an escaped line break into a real
+	// one. The C locale's files are tracked too.
+	[Theory]
+	[InlineData("tracked", "a\nb.md", @"$'a\nb.md'")]
+	[InlineData("new", "a\nb.md", @"$'a\nb.md'")]
+	[InlineData("tracked", "a\nb.md", @"$'a\nb.md'", "--docs")]
+	[InlineData("xpg_echo", "a\nb.md", @"$'a\nb.md'")]
+	[InlineData("tracked", "a\nb.md|c\nd.md", @"$'a\nb.md'|$'c\nd.md'")]
+	[InlineData("tracked", "a\nb\nc.md", @"$'a\nb\nc.md'")]
+	[InlineData("tracked", "a\nb/page.md", @"$'a\nb/page.md'")]
+	[InlineData("tracked", "a\\b\nc.md", @"$'a\\b\nc.md'")]
+	[InlineData("tracked", "café\nb.md", @"$'café\nb.md'")]
+	[InlineData("unmerged", "a\nb.md", @"$'a\nb.md'")]
+	[InlineData("tracked", "li\uFFFD\nb.md", @"$'li\377\nb.md'")]
+	[InlineData("tracked", "a\rb.md", @"$'a\rb.md'")]
+	[InlineData("tracked", "a\u2028b.md", @"$'a\342\200\250b.md'")]
+	[InlineData("tracked", "a\u2029b.md", @"$'a\342\200\251b.md'")]
+	[InlineData("C locale", "a\u2028b.md|c\u2029d.md", @"$'a\342\200\250b.md'|$'c\342\200\251d.md'")]
+	public async Task Checks_MarkdownNameWithALineBreak_FailsNamingTheFile(
+		string state, string names, string shown, params string[] options)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(names);
+		ArgumentNullException.ThrowIfNull(shown);
+		await PagesAsync("markdownlint-cli2", "html-validate");
+		try
+		{
+			foreach (string name in names.Split('|'))
+			{
+				await WriteInTreeAsync(name, "text\n");
+			}
+
+			if (state != "new")
+			{
+				await CommitAsync("names", []);
+			}
+
+			if (state == "unmerged")
+			{
+				await LeaveUnmergedAsync(names);
+			}
+
+			Dictionary<string, string> exported = state == "xpg_echo" ? new() { ["BASHOPTS"] = "xpg_echo" } : [];
+
+			// Act
+			(int exitCode, string output) = state == "C locale"
+				? await ChecksAsync(locale: "C")
+				: await ChecksWithCdPathAsync(exported, options);
+
+			// Assert
+			exitCode.Should().Be(1, output);
+			PassedOverIn(output).Should().BeEquivalentTo(shown.Split('|').Select(name => PassedOver + name));
+			Handed.Should().BeEmpty();
+			(await StepsAsync()).Should().Equal(
+				("passed", "pnpm install"), ("failed", "Markdown"), ("notrun", "The checks after Markdown"));
+			Directory.GetFiles(Path.Combine(Tree, "TestResults"), "checks-*").Should().BeEmpty();
+		}
+		finally
+		{
+			await RemoveNotUtf8EntriesAsync();
+		}
+	}
+
+	// A person's shell can have no UTF-8 locale, where bash would write the letter as two octal bytes.
+	[Fact]
+	public async Task Checks_MarkdownNameWithALineBreakInTheCLocale_ShowsItsLettersAsTheyAre()
+	{
+		// Arrange
+		await PagesAsync("markdownlint-cli2", "html-validate");
+		await CommitAsync("names", [("a\né.md", "text\n")]);
+
+		// Act
+		(int exitCode, string output) = await ChecksAsync(locale: "C");
+
+		// Assert
+		exitCode.Should().Be(1, output);
+		PassedOverIn(output).Should().Equal(PassedOver + @"$'a\né.md'");
+	}
+
+	[Theory]
+	[InlineData("no linter")]
+	[InlineData("ignored by git")]
+	public async Task Checks_MarkdownNameWithALineBreakThatIsNotLinted_Passes(string row)
+	{
+		// Arrange
+		bool ignored = row == "ignored by git";
+		await PagesAsync(ignored ? "markdownlint-cli2" : "html-validate");
+		await CommitAsync(
+			"names", [(".gitignore", "ignored/\n"), (ignored ? "ignored/a\nb.md" : "a\nb.md", "text\n")]);
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		PassedOverIn(output).Should().BeEmpty();
+		(await StepsAsync()).Should().Contain(ignored
+			? ("passed", "Markdown")
+			: ("skipped", "Markdown (no markdownlint-cli2 in package.json, or no Markdown)"));
+		Handed.GetValueOrDefault("markdownlint-cli2", []).Should().Equal(ignored ? ["./page.md"] : []);
+	}
+
+	// The linter reads :./<path> as a literal path, and ./<path> as a pattern, which its settings can leave out by a bare
+	// folder name. So only a name it could misread gets the first form. U+FFFD stands for the byte 0xFF. The rows with \u
+	// or \U escapes for two characters hold the first and the last one of a range of UTF-8's lead bytes.
+	[Theory]
+	[InlineData(@"a\b.md", @":./a\b.md")]
+	[InlineData("a*b.md", ":./a*b.md")]
+	[InlineData("a?b.md", ":./a?b.md")]
+	[InlineData("a[b.md", ":./a[b.md")]
+	[InlineData("a]b.md", ":./a]b.md")]
+	[InlineData("a{b.md", ":./a{b.md")]
+	[InlineData("a}b.md", ":./a}b.md")]
+	[InlineData("a(b.md", ":./a(b.md")]
+	[InlineData("a)b.md", ":./a)b.md")]
+	[InlineData("a|b.md", ":./a|b.md")]
+	[InlineData("!a.md", ":./!a.md")]
+	[InlineData("a\"b.md", ":./a\"b.md")]
+	[InlineData("a*b/page.md", ":./a*b/page.md")]
+	[InlineData("li\uFFFDb.md", ":./li\uFFFDb.md")]
+	[InlineData("li\uFFFDb.md", ":./li\uFFFDb.md", "C")]
+	[InlineData("li\uFFFDb/page.md", ":./li\uFFFDb/page.md")]
+	[InlineData("a+b@c$d^e,f~g.md", "./a+b@c$d^e,f~g.md")]
+	[InlineData("a'b.md", "./a'b.md")]
+	[InlineData("#a.md", "./#a.md")]
+	[InlineData("a b/page.md", "./a b/page.md")]
+	[InlineData("a\tb.md", "./a\tb.md")]
+	[InlineData("a\u0085b.md", "./a\u0085b.md")]
+	[InlineData("a\u2027b.md", "./a\u2027b.md")]
+	[InlineData("café.md", "./café.md")]
+	[InlineData("café.md", "./café.md", "C")]
+	[InlineData("a\u00A1\u07FFb.md", "./a\u00A1\u07FFb.md")]
+	[InlineData("a\u00C0b.md", "./a\u00C0b.md")]
+	[InlineData("a\u0800\u0FFFb.md", "./a\u0800\u0FFFb.md")]
+	[InlineData("a\u1000\uCFFFb.md", "./a\u1000\uCFFFb.md")]
+	[InlineData("a\uD000\uD7FFb.md", "./a\uD000\uD7FFb.md")]
+	[InlineData("a\uE000\uFFFCb.md", "./a\uE000\uFFFCb.md")]
+	[InlineData("a😀b.md", "./a😀b.md")]
+	[InlineData("a\U00010000\U0003FFFDb.md", "./a\U00010000\U0003FFFDb.md")]
+	[InlineData("a\U00040000\U000FFFFDb.md", "./a\U00040000\U000FFFFDb.md")]
+	[InlineData("a\U00100000\U0010FFFDb.md", "./a\U00100000\U0010FFFDb.md")]
+	public async Task Checks_MarkdownNameByItsCharacters_GetsTheFormTheLinterReadsRight(
+		string name, string handed, string locale = "C.UTF-8")
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		await PagesAsync("markdownlint-cli2", "html-validate");
+		try
+		{
+			await (name == "li\uFFFDb/page.md" ? WriteInNotUtf8FolderAsync() : WriteInTreeAsync(name, "text\n"));
+			await CommitAsync("names", []);
+
+			// Act
+			(int exitCode, string output) = locale == "C"
+				? await ChecksAsync(locale: "C")
+				: await ChecksWithCdPathAsync();
+
+			// Assert
+			exitCode.Should().Be(0, output);
+			PassedOverIn(output).Should().BeEmpty();
+			Handed["markdownlint-cli2"].Should().BeEquivalentTo(AsHanded(handed), "./page.md");
+		}
+		finally
+		{
+			await RemoveNotUtf8EntriesAsync();
+		}
+	}
+
+	// git lists a file that's gone from disk until that is staged, and a link whatever it leads to. The stand-in fails on
+	// an argument that is no file.
+	[Theory]
+	[InlineData("deleted", "gone.md", "./page.md")]
+	[InlineData("deleted", "gone.md|lost.md", "./page.md")]
+	[InlineData("deleted", "a[b].md", "./page.md")]
+	[InlineData("renamed to ab.md", "a\nb.md", "./page.md|./ab.md")]
+	[InlineData("link to nowhere.md", "link.md", "./page.md")]
+	[InlineData("link to nowhere.md", "a\nb.md", "./page.md")]
+	[InlineData("link to link.md", "link.md", "./page.md")]
+	[InlineData("link to folder", "link.md", "./page.md")]
+	[InlineData("link to folder", "a[b].md", "./page.md")]
+	[InlineData("link to text.txt", "link.md", "./page.md|./link.md")]
+	[InlineData("empty", "empty.md", "./page.md|./empty.md")]
+	[InlineData("closed", "closed.md", "./page.md|./closed.md")]
+	public async Task Checks_MarkdownPathWithNoFileOnDisk_IsLeftOut(string state, string names, string handed)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(state);
+		ArgumentNullException.ThrowIfNull(names);
+		ArgumentNullException.ThrowIfNull(handed);
+		await PagesAsync("markdownlint-cli2", "html-validate");
+		await CommitAsync("targets", [("text.txt", "text\n"), ("folder/text.txt", "text\n")]);
+		await TrackedMarkdownAsync(state, names.Split('|'));
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		(await StepsAsync()).Should().Contain(("passed", "Markdown"));
+		Handed["markdownlint-cli2"].Should().BeEquivalentTo(handed.Split('|'));
+		PassedOverIn(output).Should().BeEmpty();
+	}
+
+	// With no file named, markdownlint-cli2 would look for its own globs or print its help.
+	[Theory]
+	[InlineData("deleted", "page.md")]
+	[InlineData("deleted", "a\nb.md")]
+	[InlineData("link to nowhere.md", "link.md")]
+	public async Task Checks_NoMarkdownFileLeftOnDisk_SkipsTheLinter(string state, string name)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(state);
+		await PackagesAsync("markdownlint-cli2", "html-validate");
+		await TrackedMarkdownAsync(state, name);
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		(await StepsAsync()).Should().Contain(
+			("skipped", "Markdown (no markdownlint-cli2 in package.json, or no Markdown)"));
+		Handed.Should().BeEquivalentTo(new Dictionary<string, string[]> { ["html-validate"] = ["./page.html"] });
+	}
+
+	// Only the Markdown list leaves out what's gone from disk.
+	[Theory]
+	[InlineData("gone.html", "page.html", "HTML", "html-validate: no file: ./gone.html")]
+	[InlineData("gone.yml", "page.yml", "YAML", "yamllint: no file: ./gone.yml")]
+	[InlineData(
+		".github/workflows/gone.yml", ".github/workflows/page.yml", "Workflows",
+		"actionlint: no file: .github/workflows/gone.yml")]
+	[InlineData("gone.sh", "page.sh", "Shell", "shellcheck: no file: ./gone.sh")]
+	public async Task Checks_FileGoneFromDiskInAnotherList_StillReachesItsLinter(
+		string gone, string there, string step, string line)
+	{
+		// Arrange
+		await EmptyTreeAsync();
+		await LinterStandInsAsync();
+		(string, string)[] settings = step switch
+		{
+			"HTML" => [("package.json", """{ "devDependencies": { "html-validate": "1.0.0" } }""")],
+			"YAML" => [(".yamllint.yml", "extends: default\n")],
+			_ => [],
+		};
+		await CommitAsync("files", [.. settings, (gone, "text\n"), (there, "text\n")]);
+		File.Delete(Path.Combine(Tree, gone));
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().NotBe(0, output);
+		(await StepsAsync()).Should().Contain(("failed", step));
+		output.Split('\n').Should().Contain(line);
 	}
 
 	[Theory]
@@ -817,6 +1096,217 @@ public sealed class ChecksScriptTests : IDisposable
 		exitCode.Should().NotBe(0, output);
 		output.Should().Contain(other).And.Contain(problem);
 		output.Should().NotContain(ignored);
+	}
+
+	// The real linter, since a stand-in takes every name literally. Each other file is at a path the name leads to when
+	// it's read as a pattern, or with its backslash as a slash, where there is one.
+	[Theory]
+	[InlineData(@"a\nb.md", "a/nb.md")]
+	[InlineData("a[b].md", "ab.md")]
+	[InlineData("a[b]/page.md", "ab/page.md")]
+	[InlineData("{a,b}.md", "a.md")]
+	[InlineData("{a,b}/page.md", "a/page.md")]
+	[InlineData("(a|b).md", "a.md")]
+	[InlineData("a\"b.md", "ab.md")]
+	[InlineData("!a.md", "b.md")]
+	[InlineData("a+b@c$d^e,f~g.md", "b.md")]
+	public async Task Checks_MarkdownNameTheLinterCouldReadAsAPattern_ReportsThatFile(string name, string other)
+	{
+		// Arrange
+		await RealMarkdownLinterAsync("docs/blogs/**");
+		await CommitAsync("files", [(name, TwoBlankLines), (other, "# Title\n")]);
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().NotBe(0, output);
+		(await StepsAsync()).Should().Contain(("failed", "Markdown"));
+		FilesWithTheProblem(output).Should().NotBeEmpty(output).And.AllBe(name);
+	}
+
+	// As a pattern, each name matches itself and the other file too. That one is ignored by git, so it isn't
+	// the run's to lint, and its problem shows whether the linter reached it.
+	[Theory]
+	[InlineData("a[b].md", "ab.md")]
+	[InlineData("a[b]/page.md", "ab/page.md")]
+	[InlineData("a*.md", "ab.md")]
+	[InlineData("a?.md", "ab.md")]
+	public async Task Checks_MarkdownNameThatAlsoMatchesAnIgnoredFile_ReportsOnlyTheListedOne(string name, string ignored)
+	{
+		// Arrange
+		await RealMarkdownLinterAsync("docs/blogs/**");
+		await CommitAsync(
+			"files", [(".gitignore", ignored + "\n"), (name, TwoBlankLines), (ignored, TwoBlankLines)]);
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().NotBe(0, output);
+		(await StepsAsync()).Should().Contain(("failed", "Markdown"));
+		FilesWithTheProblem(output).Should().NotBeEmpty(output).And.AllBe(name);
+	}
+
+	// The linter reads the name with U+FFFD in the byte's place, so it can't open the file, which has no lint problem.
+	[Fact]
+	public async Task Checks_MarkdownNameThatIsNotUtf8_FailsNamingTheFile()
+	{
+		// Arrange
+		await RealMarkdownLinterAsync("docs/blogs/**");
+		try
+		{
+			await WriteInTreeAsync("li\uFFFDb.md", "# Title\n");
+			await CommitAsync("files", [("page.md", "# Title\n")]);
+
+			// Act
+			(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+			// Assert
+			exitCode.Should().NotBe(0, output);
+			(await StepsAsync()).Should().Contain(("failed", "Markdown"));
+			output.Should().Contain("li\uFFFDb.md").And.NotContain("page.md");
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(Tree);
+		}
+	}
+
+	// Each name is a shell's printf format, with a lint problem in its file, and beside it is a clean file at the path
+	// the linter reads in its place: one U+FFFD for each sequence that isn't UTF-8, whatever its length. A "|" stands
+	// between two names. The settings ignore docs/blogs/, which doesn't keep the file there from failing the step. After
+	// the first rows come characters cut off at each end of their lead byte's range, and then forms that are too long for
+	// their character or past the last one, whose bytes each count.
+	[Theory]
+	[InlineData("tracked", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("C locale", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("beside one git ignores", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("unmerged", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("tracked", @"li\377b/page.md", "li\uFFFDb/page.md", @"$'li\377b/page.md'")]
+	[InlineData("tracked", @"li\377b.md|li\377c.md", "li\uFFFDb.md|li\uFFFDc.md", @"$'li\377b.md'|$'li\377c.md'")]
+	[InlineData("tracked", @"lié\377\377.md", "lié\uFFFD\uFFFD.md", @"$'lié\377\377.md'")]
+	[InlineData("tracked", @"li\342\200b.md", "li\uFFFDb.md", @"$'li\342\200b.md'")]
+	[InlineData("tracked", @"li\360\237\230b.md", "li\uFFFDb.md", @"$'li\360\237\230b.md'")]
+	[InlineData("tracked", @"li\377b\342\200c.md", "li\uFFFDb\uFFFDc.md", @"$'li\377b\342\200c.md'")]
+	[InlineData("tracked", @"li\355\240\200b.md", "li\uFFFD\uFFFD\uFFFDb.md", @"$'li\355\240\200b.md'")]
+	[InlineData("beside a link to /dev/null", @"li\377b.md", "li\uFFFDb.md", @"$'li\377b.md'")]
+	[InlineData("tracked", @"docs/blogs/li\377b.md", "docs/blogs/li\uFFFDb.md", @"$'docs/blogs/li\377b.md'")]
+	[InlineData("tracked", @"li\340\240b\340\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\340\240b\340\277c.md'")]
+	[InlineData("tracked", @"li\341\200b\354\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\341\200b\354\277c.md'")]
+	[InlineData("tracked", @"li\355\200b\355\237c.md", "li\uFFFDb\uFFFDc.md", @"$'li\355\200b\355\237c.md'")]
+	[InlineData("tracked", @"li\356\200b\357\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\356\200b\357\277c.md'")]
+	[InlineData("tracked", @"li\360\220b\360\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\360\220b\360\277c.md'")]
+	[InlineData("tracked", @"li\360\220\200b\360\277\277c.md", "li\uFFFDb\uFFFDc.md",
+		@"$'li\360\220\200b\360\277\277c.md'")]
+	[InlineData("tracked", @"li\361\200b\363\277c.md", "li\uFFFDb\uFFFDc.md", @"$'li\361\200b\363\277c.md'")]
+	[InlineData("tracked", @"li\361\200\200b\363\277\277c.md", "li\uFFFDb\uFFFDc.md",
+		@"$'li\361\200\200b\363\277\277c.md'")]
+	[InlineData("tracked", @"li\364\200b\364\217c.md", "li\uFFFDb\uFFFDc.md", @"$'li\364\200b\364\217c.md'")]
+	[InlineData("tracked", @"li\364\200\200b\364\217\277c.md", "li\uFFFDb\uFFFDc.md",
+		@"$'li\364\200\200b\364\217\277c.md'")]
+	[InlineData("tracked", @"li\301\277b.md", "li\uFFFD\uFFFDb.md", @"$'li\301\277b.md'")]
+	[InlineData("tracked", @"li\340\200\200b.md", "li\uFFFD\uFFFD\uFFFDb.md", @"$'li\340\200\200b.md'")]
+	[InlineData("tracked", @"li\340\237\277b.md", "li\uFFFD\uFFFD\uFFFDb.md", @"$'li\340\237\277b.md'")]
+	[InlineData("tracked", @"li\360\200\200\200b.md", "li\uFFFD\uFFFD\uFFFD\uFFFDb.md", @"$'li\360\200\200\200b.md'")]
+	[InlineData("tracked", @"li\360\217\277\277b.md", "li\uFFFD\uFFFD\uFFFD\uFFFDb.md", @"$'li\360\217\277\277b.md'")]
+	[InlineData("tracked", @"li\364\220\200\200b.md", "li\uFFFD\uFFFD\uFFFD\uFFFDb.md", @"$'li\364\220\200\200b.md'")]
+	[InlineData("tracked", @"li\365\200\200\200b.md", "li\uFFFD\uFFFD\uFFFD\uFFFDb.md", @"$'li\365\200\200\200b.md'")]
+	public async Task Checks_MarkdownNameThatIsNotUtf8BesideTheFileTheLinterReads_FailsNamingTheFile(
+		string state, string names, string others, string shown)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(names);
+		ArgumentNullException.ThrowIfNull(others);
+		ArgumentNullException.ThrowIfNull(shown);
+		await RealMarkdownLinterAsync("docs/blogs/**");
+		try
+		{
+			foreach (string name in names.Split('|'))
+			{
+				await WriteByPrintfAsync(name, TwoBlankLines);
+			}
+
+			if (state == "beside a link to /dev/null")
+			{
+				File.CreateSymbolicLink(Path.Combine(Tree, others), "/dev/null");
+			}
+
+			string ignored = state == "beside one git ignores" ? others + "\n" : "";
+			await CommitAsync(
+				"files", [(".gitignore", ignored), .. others.Split('|').Select(other => (other, "# Title\n"))]);
+			if (state == "unmerged")
+			{
+				await ListOnceForEachStageAsync(names);
+			}
+
+			// Act
+			(int exitCode, string output) = state == "C locale"
+				? await ChecksAsync(locale: "C")
+				: await ChecksWithCdPathAsync();
+
+			// Assert
+			exitCode.Should().Be(1, output);
+			(await StepsAsync()).Should().Contain(("failed", "Markdown"));
+			output.Split('\n').Where(line => line.StartsWith(InItsPlace, StringComparison.Ordinal))
+				.Should().BeEquivalentTo(shown.Split('|').Select(name => InItsPlace + name));
+		}
+		finally
+		{
+			await RemoveNotUtf8EntriesAsync();
+		}
+	}
+
+	[Theory]
+	[InlineData("docs/blogs/page.md")]
+	[InlineData("docs/blogs/a[b].md")]
+	[InlineData(@"src/obj/a\nb.md")]
+	[InlineData("docs/blogs/li\uFFFDb.md")]
+	public async Task Checks_MarkdownFileTheLintersSettingsIgnore_Passes(string name)
+	{
+		// Arrange
+		await RealMarkdownLinterAsync("docs/blogs/**", "**/obj/**");
+		try
+		{
+			await WriteInTreeAsync(name, TwoBlankLines);
+			await CommitAsync("files", [("page.md", "# Title\n")]);
+
+			// Act
+			(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+			// Assert
+			exitCode.Should().Be(0, output);
+			(await StepsAsync()).Should().Contain(("passed", "Markdown"));
+			FilesWithTheProblem(output).Should().BeEmpty();
+		}
+		finally
+		{
+			await AwkwardFileNames.RemoveNotUtf8Async(Tree);
+		}
+	}
+
+	// The linter applies neither setting to a literal path, so these two show that an ordinary name isn't handed on as
+	// one.
+	[Theory]
+	[InlineData("docs/x.md", """ "ignores": ["docs"] """, "")]
+	[InlineData("named.md", """ "gitignore": true """, "named.md\n")]
+	public async Task Checks_OrdinaryMarkdownNameTheLintersSettingsLeaveOut_Passes(
+		string name, string setting, string gitIgnore)
+	{
+		// Arrange
+		await RealMarkdownLinterWithAsync(setting);
+		await CommitAsync("files", [(name, TwoBlankLines), ("page.md", "# Title\n")]);
+		await CommitAsync("ignore file", [(".gitignore", gitIgnore)]);
+		(_, string listed) = await RunAsync(Tree, "git", "ls-files", "--", name);
+		listed.Should().Be(name + "\n");
+
+		// Act
+		(int exitCode, string output) = await ChecksWithCdPathAsync();
+
+		// Assert
+		exitCode.Should().Be(0, output);
+		(await StepsAsync()).Should().Contain(("passed", "Markdown"));
+		FilesWithTheProblem(output).Should().BeEmpty();
 	}
 
 	// A broken index fails the first list alone, with real git. For each other list a stand-in git fails that one's
@@ -1006,6 +1496,7 @@ public sealed class ChecksScriptTests : IDisposable
 			file => File.ReadAllText(file, Encoding.Latin1).Split('\0')[..^1]);
 
 	// A stand-in for each linter, which takes the linter's own options, and then only files, from the folder it's in.
+	// markdownlint-cli2's takes each file as ./<path> or :./<path> alone.
 	private async Task LinterStandInsAsync()
 	{
 		(string Linter, string Options)[] linters =
@@ -1015,6 +1506,9 @@ public sealed class ChecksScriptTests : IDisposable
 		];
 		foreach ((string linter, string options) in linters)
 		{
+			string isFile = linter == "markdownlint-cli2"
+				? """[[ "${file#:}" == ./* && -f "${file#:}" ]]"""
+				: """[[ "$file" != -* && -f "$file" ]]""";
 			await StandInAsync(
 				linter,
 				$$"""
@@ -1023,7 +1517,7 @@ public sealed class ChecksScriptTests : IDisposable
 					shift
 				done
 				for file in "$@"; do
-					[[ "$file" != -* && -f "$file" ]] || { echo "{{linter}}: no file: $file"; exit 65; }
+					{{isFile}} || { echo "{{linter}}: no file: $file"; exit 65; }
 				done
 				printf '%s\0' "$@" >"$0.handed"
 				""");
@@ -1082,24 +1576,36 @@ public sealed class ChecksScriptTests : IDisposable
 			""");
 	}
 
-	// Files for one linter: the awkward names and any other extension's, tracked, a new one and an ignored one. Answers
-	// the arguments the linter should get, as Handed reads them.
+	// Files for one linter: the awkward names and any other extension's, tracked, a new one and an ignored one. For
+	// markdownlint-cli2 a name with a backslash and an n takes the place of the one with a line break. Answers the
+	// arguments the linter should get, as Handed reads them.
 	private async Task<List<string>> FilesForAsync(string linter, string folder, string extension, string otherExtension)
 	{
 		string given = linter == "actionlint" ? folder : "./" + folder;
 		string full = Path.Combine(Tree, folder);
 		List<string> tracked = [.. AwkwardFileNames.WithExtension(extension)];
+		if (linter == "markdownlint-cli2")
+		{
+			tracked.RemoveAll(name => name.Contains('\n', StringComparison.Ordinal));
+			tracked.Add(@"a\nb.md");
+		}
+
 		if (otherExtension.Length > 0)
 		{
 			tracked.Add("other" + otherExtension);
 		}
 
 		List<string> expected = [];
+		bool refusedNotUtf8 = false;
 		foreach (string name in tracked)
 		{
 			if (await AwkwardFileNames.TryWriteAsync(full, name, "text\n"))
 			{
 				expected.Add(given + name);
+			}
+			else
+			{
+				refusedNotUtf8 = true;
 			}
 		}
 
@@ -1114,7 +1620,182 @@ public sealed class ChecksScriptTests : IDisposable
 		await AwkwardFileNames.TryWriteAsync(full, "new é" + extension, "text\n");
 		await AwkwardFileNames.TryWriteAsync(full, "ignored" + extension, "text\n");
 		expected.Add($"{given}new é{extension}");
-		return [.. expected.Select(path => Encoding.Latin1.GetString(AwkwardFileNames.BytesOf(path)))];
+		if (linter == "markdownlint-cli2")
+		{
+			expected = [.. s_awkwardMarkdown.Where(path => !refusedNotUtf8 || AwkwardFileNames.IsUtf8(path))];
+		}
+
+		return [.. expected.Select(AsHanded)];
+	}
+
+	// An argument as Handed reads it, with U+FFFD standing for the byte 0xFF.
+	private static string AsHanded(string argument)
+	{
+		return Encoding.Latin1.GetString(AwkwardFileNames.BytesOf(argument));
+	}
+
+	// The same as PackagesAsync, with a Markdown page too.
+	private async Task PagesAsync(params string[] linters)
+	{
+		await PackagesAsync(linters);
+		await CommitAsync("page", [("page.md", "text\n")]);
+	}
+
+	// A repository with an HTML page and these Node linters, each linter a stand-in.
+	private async Task PackagesAsync(params string[] linters)
+	{
+		await EmptyTreeAsync();
+		await LinterStandInsAsync();
+		string packages = string.Join(", ", linters.Select(linter => $"\"{linter}\": \"1.0.0\""));
+		await CommitAsync(
+			"packages",
+			[
+				("page.html", "text\n"),
+				("package.json", $$"""{ "devDependencies": { {{packages}} } }"""),
+			]);
+	}
+
+	// Tracks a Markdown path for each name, in this state: "deleted" from disk since, "renamed to <name>" since, a
+	// "link to <target>", an "empty" file or one that's "closed" to every user.
+	private async Task TrackedMarkdownAsync(string state, params string[] names)
+	{
+		string[] paths = [.. names.Select(name => Path.Combine(Tree, name))];
+		foreach (string path in paths)
+		{
+			if (state.StartsWith("link to ", StringComparison.Ordinal))
+			{
+				File.CreateSymbolicLink(path, state["link to ".Length..]);
+			}
+			else
+			{
+				await File.WriteAllTextAsync(
+					path, state == "empty" ? "" : "text\n", TestContext.Current.CancellationToken);
+			}
+		}
+
+		await CommitAsync("tracked", []);
+		foreach (string path in paths)
+		{
+			if (state == "deleted")
+			{
+				File.Delete(path);
+			}
+			else if (state.StartsWith("renamed to ", StringComparison.Ordinal))
+			{
+				File.Move(path, Path.Combine(Tree, state["renamed to ".Length..]));
+			}
+			else if (state == "closed")
+			{
+				File.SetUnixFileMode(path, UnixFileMode.None);
+			}
+		}
+	}
+
+	// A repository that lints Markdown with this repository's own markdownlint-cli2, whose settings ignore these
+	// patterns. With any set, the linter filters the literal paths once more.
+	private Task RealMarkdownLinterAsync(params string[] ignores)
+	{
+		string patterns = string.Join(", ", ignores.Select(pattern => $"\"{pattern}\""));
+		return RealMarkdownLinterWithAsync($"\"ignores\": [{patterns}]");
+	}
+
+	// The same with this one setting. The linter prints no progress, which names files.
+	private async Task RealMarkdownLinterWithAsync(string setting)
+	{
+		string installed = Path.Combine(_copy, "node_modules", ".bin");
+		Assert.SkipUnless(
+			File.Exists(Path.Combine(installed, "markdownlint-cli2")) && IsOnPath("node"),
+			"markdownlint-cli2 isn't installed.");
+		await EmptyTreeAsync();
+		await StandInAsync("pnpm", $"[[ \"$1\" == exec ]] || exit 0\nshift\nexec '{installed}'/\"$@\"");
+		await CommitAsync(
+			"settings",
+			[
+				(".markdownlint-cli2.jsonc", $$"""{ "noProgress": true, {{setting}} }"""),
+				("package.json", """{ "devDependencies": { "markdownlint-cli2": "1.0.0" } }"""),
+			]);
+	}
+
+	// The file each line that reports TwoBlankLines' problem names, which stands before the line's first colon.
+	private static string[] FilesWithTheProblem(string output)
+	{
+		return
+		[
+			.. output.Split('\n').Where(line => line.Contains("MD012", StringComparison.Ordinal))
+				.Select(line => line.Split(':')[0]),
+		];
+	}
+
+	private Task WriteInTreeAsync(string name, string text)
+	{
+		string full = Path.Combine(Tree, name);
+		return AwkwardFileNames.WriteAsync(Path.GetDirectoryName(full)!, Path.GetFileName(full), text);
+	}
+
+	// .NET can't make a folder whose name isn't UTF-8, so a shell makes "li", the byte 0xFF and "b", with a page in it.
+	private async Task WriteInNotUtf8FolderAsync()
+	{
+		CommandResult made = await new ProcessCommandRunner("sh").RunAsync(
+			["-c", "folder=\"$0/li$(printf '\\377')b\" && mkdir \"$folder\" && echo text > \"$folder/page.md\"", Tree],
+			TestContext.Current.CancellationToken);
+		Assert.SkipUnless(made.ExitCode == 0, "This file system refuses a name that isn't UTF-8.");
+	}
+
+	// Writes a file whose name is this printf format, which can hold any byte in octal.
+	private async Task WriteByPrintfAsync(string name, string text)
+	{
+		CommandResult made = await new ProcessCommandRunner("sh").RunAsync(
+			[
+				"-c", "file=\"$0/$(printf \"$1\")\" && mkdir -p \"${file%/*}\" && printf '%s' \"$2\" > \"$file\"",
+				Tree, name, text,
+			],
+			TestContext.Current.CancellationToken);
+		Assert.SkipUnless(made.ExitCode == 0, "This file system refuses a name that isn't UTF-8.");
+	}
+
+	// Puts the tracked file whose name is this printf format in git's index once for each stage, as a conflict does.
+	private async Task ListOnceForEachStageAsync(string name)
+	{
+		const string script = """
+			cd "$0" && file="$(printf "$1")" && blob="$(git hash-object "./$file")" &&
+			git update-index --force-remove -- "$file" &&
+			for stage in 1 2 3; do printf '100644 %s %s\t%s\0' "$blob" "$stage" "$file"; done |
+			git update-index -z --index-info && git ls-files -z --unmerged | tr -cd '\0' | wc -c
+			""";
+		CommandResult listed = await new ProcessCommandRunner("sh").RunAsync(
+			["-c", script, Tree, name], TestContext.Current.CancellationToken);
+		listed.Output.Trim().Should().Be("3", listed.Error);
+	}
+
+	// Removes what these tests make in the tree whose names aren't UTF-8, all of which start with "li". .NET can't do
+	// that as it deletes the tree.
+	private async Task RemoveNotUtf8EntriesAsync()
+	{
+		await new ProcessCommandRunner("sh").RunAsync(
+			["-c", "LC_ALL=C find \"$0\" -mindepth 1 -name 'li*' -prune -exec rm -rf {} +", Tree],
+			CancellationToken.None);
+	}
+
+	// Changes a committed file differently on two branches and merges them, so git lists it once for each of its stages.
+	private async Task LeaveUnmergedAsync(string name)
+	{
+		await GitAsync("checkout", "-q", "-b", "other");
+		await CommitAsync("theirs", [(name, "theirs\n")]);
+		await GitAsync("checkout", "-q", "main");
+		await CommitAsync("ours", [(name, "ours\n")]);
+		(int merged, string output) = await RunAsync(Tree, "git", "merge", "-q", "other");
+		merged.Should().Be(1, output);
+		(_, string listed) = await RunAsync(Tree, "git", "ls-files", "-z", "--cached", "--", name);
+		listed.Should().Be(string.Concat(Enumerable.Repeat(name + "\0", 3)));
+	}
+
+	private static string[] PassedOverIn(string output)
+	{
+		return
+		[
+			.. output.Split('\n').Where(line =>
+				line.StartsWith("checks.sh: markdownlint-cli2 passes over", StringComparison.Ordinal)),
+		];
 	}
 
 	// Each step's outcome and name, from the run's own record.

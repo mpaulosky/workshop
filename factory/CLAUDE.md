@@ -1132,8 +1132,22 @@
   A folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
   the checks' result.
 - `checks.sh` reads the files it lints with `git ls-files -z` and hands each to its linter as `./<path>`, so a name that
-  starts with `-`, holds a space or a line break, or that git would quote arrives whole. actionlint alone gets `--` and
-  then the bare paths, since the settings by path in its own config don't match `./<path>`. Each kind's files are listed
+  starts with `-`, holds a space or a line break, or that git would quote arrives whole. Two linters get another form.
+  actionlint gets `--` and then the bare paths, since the settings by path in its own config don't match `./<path>`.
+  markdownlint-cli2 reads `./<path>` as a pattern and a backslash in it as a slash, and so could pass over the file or
+  lint another. So it gets the literal form `:./<path>` for a path that holds a backslash or a glob character (one of
+  `* ? [ ] { } ( ) | ! "`), in a folder's name too, or that isn't UTF-8, and `./<path>` for every other one
+  (`name_for_markdownlint`). For a name in the literal form a bare folder name in the linter's `ignores` and its
+  `gitignore` setting don't count, while a pattern such as `docs/**` does. From the Markdown list alone, a file that's
+  gone from disk and a link that leads to nothing or to a folder are left out first (`keep_files_on_disk`), and with
+  none left the step is skipped. Two kinds of Markdown name fail the Markdown step. One is a path that holds a line
+  break (LF, a carriage return, U+2028 or U+2029), which the linter passes over without a word in either form: the step
+  fails before the linter starts, naming each such file once with the line break escaped (bash's `printf '%q'`). The
+  other is a name that isn't UTF-8. The linter reads each sequence in it that isn't UTF-8 as one U+FFFD, in a folder's
+  name too, so it can't open the file, and its error names it that way, unless its settings ignore the file. When
+  anything is at the path it reads, listed by git or not, a link to a device too, it would lint that one instead without
+  a word. So `checks.sh` fails the step itself before the linter starts, naming each such file once, also one the
+  settings ignore (`refuse_misread_names`). The caller's locale changes none of this. Each kind's files are listed
   right before its lint, and a `git ls-files` that fails fails the run there, with git's own error, a failed step
   `Listing the <kind> files` and no later lint, whether or not the repository has that kind's linter. Every git command
   it runs in the tree goes through `tree_git`, which turns off `core.fsmonitor` and, with `GIT_NO_LAZY_FETCH=1`, the
