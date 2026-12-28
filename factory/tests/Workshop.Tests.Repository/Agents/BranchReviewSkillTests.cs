@@ -1110,6 +1110,9 @@ public sealed class BranchReviewSkillTests
 	[InlineData("own-credential-url", "person")]
 	[InlineData("own-credential-two", "person,second")]
 	[InlineData("own-credential-system", "person")]
+	// What `git -c` hands on reaches the fetch's own git by itself too, so each skill's copy has to drop it there.
+	[InlineData("own-credential-parameters", "person")]
+	[InlineData("own-credential-parameters-review", "person")]
 	// Settings only a conditional include of the person's own holds, which git resolves in the checkout alone.
 	[InlineData("own-ssh-gitdir", "person")]
 	[InlineData("own-credential-onbranch", "person")]
@@ -1136,7 +1139,8 @@ public sealed class BranchReviewSkillTests
 		ArgumentNullException.ThrowIfNull(row);
 		ArgumentNullException.ThrowIfNull(ran);
 		bool pull = row == "own-alternates";
-		string script = SafeGitScript(SafeGitCommand(WorkshopSkillPath), ".", "", pull ? Pull : Fetch, pull);
+		string skill = row.EndsWith("-review", StringComparison.Ordinal) ? SkillPath : WorkshopSkillPath;
+		string script = SafeGitScript(SafeGitCommand(skill), ".", "", pull ? Pull : Fetch, pull);
 		string[] asked = !row.StartsWith("own-credential", StringComparison.Ordinal)
 			? []
 			: [.. HelperActions.SelectMany(action => ran.Split(',').Select(name => $"{name} {action}"))];
@@ -1150,7 +1154,9 @@ public sealed class BranchReviewSkillTests
 				? "unset GIT_CONFIG_NOSYSTEM; export GIT_CONFIG_SYSTEM=\"$SCRATCH/system\"\n"
 				: row.EndsWith("-count", StringComparison.Ordinal)
 					? "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.sshCommand GIT_CONFIG_VALUE_0=\"$SCRATCH/person.sh\"\n"
-					: "";
+					: row.StartsWith("own-credential-parameters", StringComparison.Ordinal)
+						? "export GIT_CONFIG_PARAMETERS=\"'credential.helper=$SCRATCH/person.sh'\"\n"
+						: "";
 			(int setupExit, _, string setupError) = await RunBashAsync(environment + RemoteSetup, scratch, row);
 			setupExit.Should().Be(0, $"the scratch checkouts should be set up:\n{setupError}");
 
