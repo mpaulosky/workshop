@@ -105,6 +105,32 @@ public sealed class DashboardCliTests : IDisposable
 			.Should().Contain("""<span data-cost="42">$1.25</span>""");
 	}
 
+	[Theory]
+	[InlineData("factory", true)]
+	[InlineData("factory/jobs", true)]
+	[InlineData("factory/jobs", false)]
+	public async Task RunAsync_LinkedFolderAboveThePage_ExitsOneAndWritesNothing(string linked, bool targetExists)
+	{
+		// Arrange
+		if (targetExists)
+		{
+			new JobFolders(_root.Path).For(42).WriteJob(Job.Start(42, "Add User search"));
+		}
+
+		string folder = Path.Combine(_root.Path, linked);
+		LinkedFolder link = new(folder, Path.Combine(_root.Path, "elsewhere"), targetExists);
+		DashboardCli cli = Cli(WorkshopConfig.DefaultDashboardPort);
+
+		// Act
+		int exitCode = await cli.RunAsync([], TestContext.Current.CancellationToken);
+
+		// Assert
+		exitCode.Should().Be(1);
+		_error.ToString().Should().StartWith($"dashboard: {folder} is a link, ");
+		_output.ToString().Should().BeEmpty();
+		link.ShouldBeLeftWithItsTarget();
+	}
+
 	[Fact]
 	public async Task RunAsync_AlreadyCancelled_LeavesTheEarlierPage()
 	{

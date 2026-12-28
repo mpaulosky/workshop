@@ -1937,6 +1937,27 @@ public sealed class GateTests : IDisposable
 			.Should().Be("Test run summary: Failed!\nerror CS1002: ; expected\n");
 	}
 
+	[Theory]
+	[InlineData("factory")]
+	[InlineData("factory/jobs")]
+	public async Task BaselineAsync_ChecksFailUnderALinkedFolder_IsRefusedAndWritesNoLog(string linked)
+	{
+		// Arrange
+		MainCheckout();
+		_scripts.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(1, "Test run summary: Failed!\n", "error CS1002: ; expected\n"));
+		string folder = Path.Combine(_root.Path, linked);
+		LinkedFolder link = new(folder, Path.Combine(_pushes.Path, "elsewhere"));
+
+		// Act
+		Outcome<TestBaseline> outcome = await _sut.BaselineAsync(TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Gate.ChecksFailed");
+		outcome.Message.Should().Contain($"{folder} is a link, ").And.NotContain("main-tests.log");
+		link.ShouldBeLeftWithItsTarget();
+	}
+
 	[Fact]
 	public async Task BaselineAsync_AsGateCsRunsIt_RunsOriginMainsChecksWithBashInTheScratchFolder()
 	{
@@ -4683,6 +4704,73 @@ public sealed class GateTests : IDisposable
 		outcome.Value.Should().BeEquivalentTo(new { Head, Passed = true, ReusedFrom = (DateTimeOffset?)FixedTime.Noon });
 		await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
 		Folder.ReadGate().Value.Should().BeEquivalentTo(new { Head, Passed = true, At = FixedTime.Noon });
+	}
+
+	[Theory]
+	[InlineData("pipe")]
+	[InlineData("pipe of mode 0444")]
+	[InlineData("link to a pipe")]
+	public async Task GateJobAsync_NamedPipeAtTheGateLog_RunsTheChecksAgainWithoutWaiting(string what)
+	{
+		// Arrange
+		_origin.Answer = FixedOrigin.At(Base).Answer; // GitHub's main isn't the branch's head.
+		await IntakeAsync(JobKind.Feature);
+		await GateAsync();
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(new CommandResult(0, PassingChecks(7, 5), string.Empty));
+		File.Delete(Folder.GateLogPath);
+		string pipe = what == "link to a pipe" ? Path.Combine(_pushes.Path, "pipe") : Folder.GateLogPath;
+		await PlantedFiles.PipeAsync(pipe, what == "pipe of mode 0444" ? "0444" : "0600");
+		if (what == "link to a pipe")
+		{
+			File.CreateSymbolicLink(Folder.GateLogPath, pipe);
+		}
+
+		// Act
+		Outcome<GateRun> outcome = await WithinPipeWaitAsync(() => GateAsync());
+
+		// Assert
+		outcome.Value.Should().BeEquivalentTo(new { Head, Passed = true, ReusedFrom = (DateTimeOffset?)null });
+		new FileInfo(Folder.GateLogPath).LinkTarget.Should().BeNull();
+		(await PlantedFiles.IsPipeAsync(Folder.GateLogPath)).Should().BeFalse();
+		(await GateLogAsync()).Should().Be(FreshLog);
+	}
+
+	// The checks link the job's folder themselves in the row that says so.
+	[Theory]
+	[InlineData("factory", false)]
+	[InlineData("factory/jobs", false)]
+	[InlineData("factory/jobs/42", false)]
+	[InlineData("factory/jobs/42/gates", false)]
+	[InlineData("factory/jobs/42", true)]
+	public async Task GateJobAsync_LinkedJobFolder_IsRefusedAndWritesNothingInItsTarget(string linked, bool byTheChecks)
+	{
+		// Arrange
+		Git("push", new CommandResult(0, string.Empty, string.Empty));
+		await EarlierReportAsync();
+		string folder = Path.Combine(_root.Path, linked);
+		LinkedFolder? link = byTheChecks ? null : Link();
+		_checks.RunAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ =>
+			{
+				link ??= Link();
+				return new CommandResult(0, PassingChecks(6, 4), string.Empty);
+			});
+
+		// Act
+		Outcome<GateRun> outcome = await GateAsync(push: true);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("JobFile.Unwritable");
+		outcome.Message.Should().StartWith($"{folder} is a link, ");
+		link!.ShouldBeLeftWithItsTarget();
+		Recorded("push").Should().BeEmpty();
+		if (!byTheChecks && linked != "factory/jobs/42/gates")
+		{
+			await _checks.DidNotReceiveWithAnyArgs().RunAsync(default!, TestContext.Current.CancellationToken);
+		}
+
+		LinkedFolder Link() => new(folder, Path.Combine(_pushes.Path, "elsewhere"));
 	}
 
 	[Fact]

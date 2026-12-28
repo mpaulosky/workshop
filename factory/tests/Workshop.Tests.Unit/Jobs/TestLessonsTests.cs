@@ -270,6 +270,39 @@ public sealed class TestLessonsTests : IDisposable
 		(await File.ReadAllTextAsync(ListPath, TestContext.Current.CancellationToken)).Should().Be(SavedList);
 	}
 
+	// The last row's repository folder has a line break and a terminal escape in its name, which the warning shows as
+	// spaces.
+	[Theory]
+	[InlineData(true, "repository", "repository")]
+	[InlineData(false, "repository", "repository")]
+	[InlineData(false, "a\nb\u001bc", "a b c")]
+	public async Task SaveAnswerAsync_LinkAtTheLocksName_SavesTheReviewAndLeavesItsTarget(
+		bool targetExists, string repository, string shown)
+	{
+		// Arrange
+		JobFolders jobs = new(Path.Combine(_folder.Path, repository));
+		jobs.For(42).WriteJob(new Job(42, "Title", JobStage.Review, 1, []));
+		await File.WriteAllTextAsync(jobs.TestLessonsPath, SavedList, TestContext.Current.CancellationToken);
+		PlantedLink link = new(jobs.TestLessonsLockPath, Path.Combine(_folder.Path, "other.txt"), targetExists);
+		Pipeline pipeline = PipelineAt(FixedTime.Noon, jobs: jobs);
+
+		// Act
+		Outcome<string> saved = await SaveAsync(pipeline, 42, Lesson);
+
+		// Assert
+		saved.Value.Should().Be("review-code.json");
+		(await File.ReadAllTextAsync(
+			Path.Combine(jobs.For(42).Path, "review-code.json"), TestContext.Current.CancellationToken))
+			.Should().Be(Review(42, Lesson));
+		pipeline.LessonsWarning.Should().StartWith("Lessons.LockDenied: ");
+		pipeline.LessonsWarning.Should().Contain(
+			$"{_folder.Path}/{shown}/factory/jobs/test-lessons.lock is a link");
+		pipeline.LessonsWarning.Should().NotContainAny("permission", "\n", "\u001b");
+		_waits.Should().BeEmpty();
+		(await File.ReadAllTextAsync(jobs.TestLessonsPath, TestContext.Current.CancellationToken)).Should().Be(SavedList);
+		link.ShouldBeLeftWithItsTarget();
+	}
+
 	[Fact]
 	public async Task SaveAnswerAsync_ReviewWithTwoLessons_AddsBothAndKeepsTheRest()
 	{
@@ -290,10 +323,10 @@ public sealed class TestLessonsTests : IDisposable
 	}
 
 	// A pipeline whose clock reads the given time, and whose waits are counted and run onWait instead of the clock.
-	private Pipeline PipelineAt(DateTimeOffset now, Func<Task>? onWait = null)
+	private Pipeline PipelineAt(DateTimeOffset now, Func<Task>? onWait = null, JobFolders? jobs = null)
 	{
 		return new Pipeline(
-			_jobs, s_config, Substitute.For<IIssueTracker>(), Substitute.For<IPullRequests>(), new FixedTime(now),
+			jobs ?? _jobs, s_config, Substitute.For<IIssueTracker>(), Substitute.For<IPullRequests>(), new FixedTime(now),
 			delay: (wait, _) =>
 			{
 				_waits.Add(wait);

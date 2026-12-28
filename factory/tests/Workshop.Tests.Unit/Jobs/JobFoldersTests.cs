@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Globalization;
+using System.Text;
 
 using Workshop.Costs;
 using Workshop.Gates;
@@ -20,9 +21,6 @@ namespace Workshop.Tests.Unit.Jobs;
 
 public sealed class JobFoldersTests : IDisposable
 {
-	// How long a call may take before it counts as waiting on a named pipe for ever.
-	private static readonly TimeSpan s_pipeWait = TimeSpan.FromSeconds(30);
-
 	private static readonly JobQuestion s_earlier =
 		new("Merge it now?", [new QuestionOption("Go ahead", "go ahead")], 0, null);
 
@@ -41,6 +39,26 @@ public sealed class JobFoldersTests : IDisposable
 	/// The same and a device, which a read takes for an empty file.
 	public static TheoryData<string> NotPlainFilesOrADevice =>
 		[.. NotPlainFiles.Select(row => row.Data), "link to a device"];
+
+	/// Each read that isn't of a JSON value, the file it reads, and a named pipe in that file's place, itself or behind
+	/// a link, that its user may write or not.
+	public static TheoryData<string, string, string> PipesByRead
+	{
+		get
+		{
+			TheoryData<string, string, string> rows = [];
+			foreach (string what in (string[])["pipe", "pipe of mode 0444", "link to a pipe", "link to a pipe of mode 0444"])
+			{
+				rows.Add("IntakeFingerprint", "intake.json", what);
+				rows.Add("ReadSpec", "spec.md", what);
+				rows.Add("ReadBuildNotes", "build.md", what);
+				rows.Add("ReadTextFiles", "spec.md", what);
+				rows.Add("ReadTextFiles", "approval.json", what);
+			}
+
+			return rows;
+		}
+	}
 
 	/// A plain question.json its user may read, in the ways it differs from the one a job saves.
 	public static TheoryData<string> PlainFiles =>
@@ -322,6 +340,70 @@ public sealed class JobFoldersTests : IDisposable
 		link.ShouldBeReplacedAndItsTargetLeft();
 		File.ReadAllText(Path.Combine(JobsFolder, "42", "gate.log")).Should().Be("the log");
 		File.ReadAllText(Path.Combine(JobsFolder, "42", "gate.md")).Should().Be("## Checks\n");
+	}
+
+	// The last row's repository folder has a line break and a terminal escape in its name, which the message shows as
+	// spaces.
+	[Theory]
+	[InlineData("factory", true, "repository", "repository")]
+	[InlineData("factory/jobs", true, "repository", "repository")]
+	[InlineData("factory/jobs/42", true, "repository", "repository")]
+	[InlineData("factory/jobs/42/gates", true, "repository", "repository")]
+	[InlineData("factory/jobs/42", false, "repository", "repository")]
+	[InlineData("factory/jobs/42/gates", false, "repository", "repository")]
+	[InlineData("factory/jobs", true, "a\nb\u001bc", "a b c")]
+	public void WriteGate_LinkedFolderAboveTheFiles_ThrowsAndWritesNothing(
+		string linked, bool targetExists, string repository, string shown)
+	{
+		// Arrange
+		string root = Path.Combine(_root.Path, repository);
+		JobFolder job = new JobFolders(root).For(42);
+		LinkedFolder link = new(Path.Combine(root, linked), Path.Combine(_root.Path, "elsewhere"), targetExists);
+		bool real = linked == "factory/jobs/42/gates";
+		if (real)
+		{
+			File.WriteAllText(job.GateLogPath, "the earlier log");
+		}
+
+		string[] before = real ? LinkedFolder.Contents(job.Path) : [];
+
+		// Act
+		Action write = () => job.WriteGate(
+			new GateReport(42, "abc123", true, FixedTime.Noon, [], []), "the log", "## Checks\n");
+
+		// Assert
+		string message = write.Should().Throw<IOException>().Which.Message;
+		message.Should().StartWith($"{_root.Path}/{shown}/{linked} is a link, ");
+		message.Should().NotContainAny("\n", "\u001b");
+		link.ShouldBeLeftWithItsTarget();
+		if (real)
+		{
+			LinkedFolder.Contents(job.Path).Should().Equal(before);
+		}
+	}
+
+	[Theory]
+	[InlineData("the root itself")]
+	[InlineData("the folder above it")]
+	public void WriteGate_RepositoryRootBehindALink_WritesTheFiles(string what)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
+		string real = Path.Combine(_root.Path, "real");
+		Directory.CreateDirectory(Path.Combine(real, "repository"));
+		string link = Path.Combine(_root.Path, "link");
+		string root = what == "the root itself" ? link : Path.Combine(link, "repository");
+		Directory.CreateSymbolicLink(link, what == "the root itself" ? Path.Combine(real, "repository") : real);
+		JobFolder job = new JobFolders(root).For(42);
+
+		// Act
+		job.WriteGate(new GateReport(42, "abc123", true, FixedTime.Noon, [], []), "the log", "## Checks\n");
+
+		// Assert
+		string written = Path.Combine(real, "repository", "factory", "jobs", "42");
+		File.ReadAllText(Path.Combine(written, "gate.log")).Should().Be("the log");
+		File.ReadAllText(Path.Combine(written, "gate.md")).Should().Be("## Checks\n");
+		job.ReadGate().Value!.Head.Should().Be("abc123");
 	}
 
 	[Fact]
@@ -1055,10 +1137,10 @@ public sealed class JobFoldersTests : IDisposable
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(what);
-		await PutInQuestionsPlaceAsync(what);
+		await PutInPlaceAsync(QuestionPath, what);
 
 		// Act
-		Outcome<JobQuestion> read = await WithinPipeWaitAsync(() => Folders.For(42).ReadQuestion());
+		Outcome<JobQuestion> read = await PlantedFiles.WithinPipeWaitAsync(() => Folders.For(42).ReadQuestion());
 
 		// Assert
 		read.Value.Should().BeNull();
@@ -1072,7 +1154,7 @@ public sealed class JobFoldersTests : IDisposable
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(what);
-		PutPlainQuestion(what, EarlierText);
+		PutPlain("question.json", what, EarlierText);
 
 		// Act
 		Outcome<JobQuestion> read = Folders.For(42).ReadQuestion();
@@ -1087,20 +1169,20 @@ public sealed class JobFoldersTests : IDisposable
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(what);
-		await PutInQuestionsPlaceAsync(what);
+		await PutInPlaceAsync(QuestionPath, what);
 		string folder = Path.Combine(JobsFolder, "42");
 		string[] entries = Directory.GetFileSystemEntries(folder);
 		string? target = new FileInfo(QuestionPath).LinkTarget;
 
 		// Act
-		Outcome<bool> written = await WithinPipeWaitAsync(() => Folders.For(42).WriteQuestion(s_new));
+		Outcome<bool> written = await PlantedFiles.WithinPipeWaitAsync(() => Folders.For(42).WriteQuestion(s_new));
 
 		// Assert
 		written.ErrorCode.Should().Be("JobFile.Unwritable");
 		written.Message.Should().StartWith($"{QuestionPath} can't be written: ");
 		Directory.GetFileSystemEntries(folder).Should().BeEquivalentTo(entries);
 		new FileInfo(QuestionPath).LinkTarget.Should().Be(target);
-		(await IsPipeAsync(QuestionPath)).Should().Be(what.Contains("pipe", StringComparison.Ordinal));
+		(await PlantedFiles.IsPipeAsync(QuestionPath)).Should().Be(what.Contains("pipe", StringComparison.Ordinal));
 		Path.Exists(MissingFile).Should().BeFalse();
 	}
 
@@ -1110,7 +1192,7 @@ public sealed class JobFoldersTests : IDisposable
 	{
 		// Arrange
 		ArgumentNullException.ThrowIfNull(what);
-		string file = PutPlainQuestion(what, EarlierText);
+		string file = PutPlain("question.json", what, EarlierText);
 
 		// Act
 		Outcome<bool> written = Folders.For(42).WriteQuestion(s_new);
@@ -1133,28 +1215,178 @@ public sealed class JobFoldersTests : IDisposable
 		ArgumentNullException.ThrowIfNull(what);
 		WriteFile("intake.json", """{ "kind": "fix" }""");
 		WriteFile("spec.md", "# Spec");
-		await PutInQuestionsPlaceAsync(what);
+		await PutInPlaceAsync(QuestionPath, what);
 
 		// Act
-		IReadOnlyList<JobFile> files = await WithinPipeWaitAsync(() => Folders.For(42).ReadTextFiles());
+		IReadOnlyList<JobFile> files = await PlantedFiles.WithinPipeWaitAsync(() => Folders.For(42).ReadTextFiles());
 
 		// Assert
 		files.Should().Equal(new JobFile("intake.json", """{ "kind": "fix" }"""), new JobFile("spec.md", "# Spec"));
 	}
 
 	[Theory]
-	[MemberData(nameof(PlainFiles))]
-	public void ReadTextFiles_QuestionReadOnlyOrBehindALink_ListsIt(string what)
+	[InlineData("question.json", "file of mode 0444", true)]
+	[InlineData("spec.md", "file of mode 0444", true)]
+	[InlineData("approval.json", "file of mode 0444", true)]
+	[InlineData("question.json", "link to a file", false)]
+	[InlineData("spec.md", "link to a file", false)]
+	[InlineData("approval.json", "link to a file", false)]
+	[InlineData("question.json", "link to a file of mode 0444", false)]
+	[InlineData("spec.md", "link to a file of mode 0444", false)]
+	[InlineData("approval.json", "link to a file of mode 0444", false)]
+	[InlineData("spec.md", "link to the file beside it", false)]
+	[InlineData("spec.md", "link to a missing file", false)]
+	[InlineData("spec.md", "link to itself", false)]
+	public async Task ReadTextFiles_ReadOnlyFileOrLink_ListsOnlyThePlainFile(string name, string what, bool listed)
 	{
 		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
 		ArgumentNullException.ThrowIfNull(what);
-		PutPlainQuestion(what, EarlierText);
+		WriteFile("a.md", "# Beside");
+		string path = Path.Combine(JobsFolder, "42", name);
+		if (what == "link to the file beside it")
+		{
+			Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
+			File.CreateSymbolicLink(path, Path.Combine(JobsFolder, "42", "a.md"));
+		}
+		else if (what is "link to a missing file" or "link to itself")
+		{
+			await PutInPlaceAsync(path, what);
+		}
+		else
+		{
+			PutPlain(name, what, "its text");
+		}
+
+		JobFile[] expected = listed ? [new("a.md", "# Beside"), new(name, "its text")] : [new("a.md", "# Beside")];
 
 		// Act
 		IReadOnlyList<JobFile> files = Folders.For(42).ReadTextFiles();
 
 		// Assert
-		files.Should().Equal(new JobFile("question.json", EarlierText));
+		files.Should().Equal(expected);
+	}
+
+	[Theory]
+	[InlineData("job.json", "pipe")]
+	[InlineData("intake.json", "pipe")]
+	[InlineData("gate.json", "pipe")]
+	[InlineData("route.json", "pipe")]
+	[InlineData("approval.json", "pipe")]
+	[InlineData("cost.json", "pipe")]
+	[InlineData("shots/shots.json", "pipe")]
+	[InlineData("../main-tests.json", "pipe")]
+	[InlineData("intake.json", "pipe of mode 0444")]
+	[InlineData("intake.json", "link to a pipe")]
+	[InlineData("intake.json", "link to a pipe of mode 0444")]
+	public async Task Read_NamedPipeInTheFilesPlace_FailsWithUnreadableWithoutWaiting(string name, string what)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		ArgumentNullException.ThrowIfNull(what);
+		string path = Path.GetFullPath(Path.Combine(JobsFolder, "42", name));
+		await PutInPlaceAsync(path, what);
+
+		// Act
+		(string? code, string? message) = await PlantedFiles.WithinPipeWaitAsync(() => FailureOf(name));
+
+		// Assert
+		code.Should().Be("JobFile.Unreadable");
+		message.Should().StartWith($"{path} can't be read: ");
+	}
+
+	[Theory]
+	[MemberData(nameof(PipesByRead))]
+	public async Task ReadTextOrHash_NamedPipeInTheFilesPlace_ReadsAsNoneWithoutWaiting(
+		string read, string name, string what)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(name);
+		ArgumentNullException.ThrowIfNull(what);
+		WriteFile("a.md", "# Beside");
+		await PutInPlaceAsync(Path.Combine(JobsFolder, "42", name), what);
+
+		// Act
+		string? given = await PlantedFiles.WithinPipeWaitAsync(() => ReadBy(read));
+
+		// Assert
+		given.Should().Be(read == "ReadTextFiles" ? "a.md: # Beside" : null);
+	}
+
+	// The marked file's hash is sha256sum's over the bytes EF BB BF 7B 7D.
+	[Theory]
+	[InlineData("JobJson.Read", "intake.json", """{ "kind": "fix" }""", "file of mode 0444", "Fix")]
+	[InlineData("JobJson.Read", "intake.json", """{ "kind": "fix" }""", "file with a byte order mark", "Fix")]
+	[InlineData("JobJson.Read", "intake.json", """{ "kind": "fix" }""", "link to a file of mode 0444", "Fix")]
+	[InlineData(
+		"IntakeFingerprint", "intake.json", "{}", "file of mode 0444",
+		"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a")]
+	[InlineData(
+		"IntakeFingerprint", "intake.json", "{}", "file with a byte order mark",
+		"aa25e978046d680ef8740d837e6de5bc1e2a2dc6089dbda1012544b538d53f65")]
+	[InlineData(
+		"IntakeFingerprint", "intake.json", "{}", "link to a file of mode 0444",
+		"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a")]
+	[InlineData("ReadSpec", "spec.md", "# Spec", "file of mode 0444", "# Spec")]
+	[InlineData("ReadSpec", "spec.md", "# Spec", "file with a byte order mark", "# Spec")]
+	[InlineData("ReadSpec", "spec.md", "# Spec", "link to a file of mode 0444", "# Spec")]
+	[InlineData("ReadBuildNotes", "build.md", "# Build", "file of mode 0444", "# Build")]
+	[InlineData("ReadBuildNotes", "build.md", "# Build", "file with a byte order mark", "# Build")]
+	[InlineData("ReadBuildNotes", "build.md", "# Build", "link to a file of mode 0444", "# Build")]
+	[InlineData("ReadTextFiles", "spec.md", "# Spec", "file of mode 0444", "spec.md: # Spec")]
+	[InlineData("ReadTextFiles", "spec.md", "# Spec", "file with a byte order mark", "spec.md: # Spec")]
+	public void ReadTextOrHash_PlainFileReadOnlyOrWithAMark_ReadsIt(
+		string read, string name, string text, string what, string expected)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(what);
+		PutPlain(name, what, text);
+
+		// Act
+		string? given = ReadBy(read);
+
+		// Assert
+		given.Should().Be(expected);
+	}
+
+	[Theory]
+	[InlineData("a pipe")]
+	[InlineData("a file")]
+	public async Task IntakeFingerprint_FileSwappedAfterTheLook_GivesTheJudgedFilesHash(string with)
+	{
+		// Arrange
+		WriteFile("intake.json", "{}");
+		Action swap = await PlantedFiles.SwapAsync(
+			Path.Combine(JobsFolder, "42", "intake.json"), with, """{ "kind": "fix" }""", _root.Path);
+
+		// Act
+		string? hash = await PlantedFiles.WithinPipeWaitAsync(() => Folders.For(42).IntakeFingerprint(swap));
+
+		// Assert
+		hash.Should().Be("44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a");
+	}
+
+	[Fact]
+	public void WriteQuestion_EmptyFileItsUserMayNotWrite_FailsWithUnwritableAndLeavesIt()
+	{
+		// Arrange
+		Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root writes to any file.");
+		string file = PutPlain("question.json", "file of mode 0444", string.Empty);
+
+		// Act
+		Outcome<bool> written = Folders.For(42).WriteQuestion(s_new);
+
+		// Assert
+		written.ErrorCode.Should().Be("JobFile.Unwritable");
+		written.Message.Should().StartWith($"{QuestionPath} can't be written: ");
+		new FileInfo(file).Length.Should().Be(0);
+		if (!OperatingSystem.IsWindows())
+		{
+			File.GetUnixFileMode(file).Should().Be(
+				UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+		}
+
+		Directory.GetFileSystemEntries(Path.Combine(JobsFolder, "42")).Should().Equal(QuestionPath);
 	}
 
 	[Theory]
@@ -1228,93 +1460,115 @@ public sealed class JobFoldersTests : IDisposable
 
 	private string MissingFile => Path.Combine(_root.Path, "missing");
 
-	// Puts one of the kinds NotPlainFiles names in question.json's place. A link's target is outside the job's folder.
-	private async Task PutInQuestionsPlaceAsync(string what)
+	// Puts one of the kinds NotPlainFiles names at the path. A link's target is outside the job's folder.
+	private async Task PutInPlaceAsync(string path, string what)
 	{
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
-		Directory.CreateDirectory(Path.Combine(JobsFolder, "42"));
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!); // Every path is a file under the jobs folder.
 		string mode = what.EndsWith(" of mode 0444", StringComparison.Ordinal) ? "0444" : "0600";
 		string target = Path.Combine(_root.Path, "pipe");
 		switch (what)
 		{
 			case "pipe" or "pipe of mode 0444":
-				await PipeAsync(QuestionPath, mode);
+				await PlantedFiles.PipeAsync(path, mode);
 				break;
 			case "link to a pipe" or "link to a pipe of mode 0444":
-				await PipeAsync(target, mode);
-				File.CreateSymbolicLink(QuestionPath, target);
+				await PlantedFiles.PipeAsync(target, mode);
+				File.CreateSymbolicLink(path, target);
 				break;
 			case "link to a link to a pipe":
-				await PipeAsync(target, mode);
+				await PlantedFiles.PipeAsync(target, mode);
 				string between = Path.Combine(_root.Path, "between");
 				File.CreateSymbolicLink(between, target);
-				File.CreateSymbolicLink(QuestionPath, between);
+				File.CreateSymbolicLink(path, between);
 				break;
 			case "link through a linked folder to a pipe of mode 0444":
 				string far = Path.Combine(_root.Path, "far");
 				Directory.CreateDirectory(Path.Combine(far, "deep"));
-				await PipeAsync(Path.Combine(far, "pipe"), mode);
+				await PlantedFiles.PipeAsync(Path.Combine(far, "pipe"), mode);
 				await File.WriteAllTextAsync(target, EarlierText, TestContext.Current.CancellationToken);
 				string near = Path.Combine(_root.Path, "near");
 				Directory.CreateSymbolicLink(near, Path.Combine(far, "deep"));
-				File.CreateSymbolicLink(QuestionPath, $"{near}/../pipe");
+				File.CreateSymbolicLink(path, $"{near}/../pipe");
 				break;
 			case "link to itself":
-				File.CreateSymbolicLink(QuestionPath, QuestionPath);
+				File.CreateSymbolicLink(path, path);
 				break;
 			case "link to a missing file":
-				File.CreateSymbolicLink(QuestionPath, MissingFile);
+				File.CreateSymbolicLink(path, MissingFile);
 				break;
 			case "link to a device":
-				File.CreateSymbolicLink(QuestionPath, "/dev/null");
+				File.CreateSymbolicLink(path, "/dev/null");
 				break;
 			default:
 				throw new ArgumentOutOfRangeException(nameof(what), what, "No such kind.");
 		}
 	}
 
-	// Puts this text in question.json, in one of the ways PlainFiles names, and gives the file that holds it.
-	private string PutPlainQuestion(string what, string text)
+	// Puts this text in a file of job 42, itself or behind a link, as the words say, and gives the file that holds it.
+	private string PutPlain(string name, string what, string text)
 	{
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes, and a link needs a privilege.");
 		Directory.CreateDirectory(Path.Combine(JobsFolder, "42"));
+		string path = Path.Combine(JobsFolder, "42", name);
 		bool link = what.StartsWith("link ", StringComparison.Ordinal);
-		string file = link ? Path.Combine(_root.Path, "other.json") : QuestionPath;
-		File.WriteAllText(file, text);
-		if (!OperatingSystem.IsWindows() && what.EndsWith(" of mode 0444", StringComparison.Ordinal))
+		string file = link ? Path.Combine(_root.Path, "other.json") : path;
+		File.WriteAllText(
+			file, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: what == "file with a byte order mark"));
+		if (what.EndsWith(" of mode 0444", StringComparison.Ordinal))
 		{
-			File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+			MakeReadOnly(file);
 		}
 
 		if (link)
 		{
-			File.CreateSymbolicLink(QuestionPath, file);
+			File.CreateSymbolicLink(path, file);
 		}
 
 		return file;
 	}
 
-	// A named pipe nobody writes to, so a reader that opens it waits for ever.
-	private static async Task PipeAsync(string path, string mode)
+	private static void MakeReadOnly(string file)
 	{
-		CommandResult made = await new ProcessCommandRunner("mkfifo").RunAsync(
-			["-m", mode, path], TestContext.Current.CancellationToken);
-		made.ExitCode.Should().Be(0, made.Error);
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+		}
 	}
 
-	// Whether it's a named pipe or a link to one, asked without opening it.
-	private static async Task<bool> IsPipeAsync(string path)
+	// What one read of a job's file gives, as text: null for none, and each file a list holds as "<name>: <text>".
+	private string? ReadBy(string read)
 	{
-		CommandResult asked = await new ProcessCommandRunner("test").RunAsync(
-			["-p", path], TestContext.Current.CancellationToken);
-		return asked.ExitCode == 0;
+		JobFolder folder = Folders.For(42);
+		return read switch
+		{
+			"JobJson.Read" => folder.ReadIntake().Value?.Kind?.ToString(),
+			"IntakeFingerprint" => folder.IntakeFingerprint(),
+			"ReadSpec" => folder.ReadSpec(),
+			"ReadBuildNotes" => folder.ReadBuildNotes(),
+			"ReadTextFiles" => string.Join('\n', folder.ReadTextFiles().Select(file => $"{file.Name}: {file.Text}")),
+			_ => throw new ArgumentOutOfRangeException(nameof(read), read, "No such read."),
+		};
 	}
 
-	// Runs it on a thread of its own, so an open that waits on a named pipe for ever fails the test and doesn't hang it.
-	private static Task<T> WithinPipeWaitAsync<T>(Func<T> run)
+	// How the public read of a JSON file of the jobs folder failed.
+	private (string? Code, string? Message) FailureOf(string name)
 	{
-		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-		return Task.Run(run, cancellationToken).WaitAsync(s_pipeWait, cancellationToken);
+		JobFolder folder = Folders.For(42);
+		return name switch
+		{
+			"job.json" => Of(folder.ReadJob()),
+			"intake.json" => Of(folder.ReadIntake()),
+			"gate.json" => Of(folder.ReadGate()),
+			"route.json" => Of(folder.ReadRoute()),
+			"approval.json" => Of(folder.ReadApproval()),
+			"cost.json" => Of(folder.ReadCost()),
+			"shots/shots.json" => Of(folder.ReadShots()),
+			"../main-tests.json" => Of(Folders.ReadBaseline()),
+			_ => throw new ArgumentOutOfRangeException(nameof(name), name, "No such file."),
+		};
+
+		static (string?, string?) Of<T>(Outcome<T> read) => (read.ErrorCode, read.Message);
 	}
 
 	// Saves a file of job 42 that holds the words "the new content": the job itself, or an agent's answer.
@@ -1371,11 +1625,133 @@ internal sealed class PlantedLink
 	{
 		File.Exists(_path).Should().BeTrue();
 		new FileInfo(_path).LinkTarget.Should().BeNull("the link was replaced");
+		TargetShouldBeLeft();
+	}
+
+	/// Asserts that the link still stands and leads where it did, and that nothing was written there.
+	public void ShouldBeLeftWithItsTarget()
+	{
+		new FileInfo(_path).LinkTarget.Should().Be(_target);
+		TargetShouldBeLeft();
+	}
+
+	private void TargetShouldBeLeft()
+	{
 		File.Exists(_target).Should().Be(_targetExists);
 		if (_targetExists)
 		{
 			File.ReadAllText(_target).Should().Be("theirs");
 		}
+	}
+}
+
+/// A link planted in a folder's place, to a folder elsewhere or to one that isn't there. A folder already at the path
+/// becomes the target, with all it holds. It skips the test on Windows.
+internal sealed class LinkedFolder
+{
+	private readonly string _path;
+	private readonly string _target;
+	private readonly string[]? _before;
+
+	public LinkedFolder(string path, string target, bool targetExists = true)
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs a privilege on Windows.");
+		_path = path;
+		_target = target;
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!); // Every path is a folder below the repository's.
+		if (Directory.Exists(path))
+		{
+			Directory.Move(path, target);
+		}
+		else if (targetExists)
+		{
+			Directory.CreateDirectory(target);
+		}
+
+		if (targetExists)
+		{
+			File.WriteAllText(Path.Combine(target, "theirs.txt"), "theirs");
+			_before = Contents(target);
+		}
+
+		Directory.CreateSymbolicLink(path, target);
+	}
+
+	/// Asserts that the link still stands, and that its target holds what it did, or still isn't there.
+	public void ShouldBeLeftWithItsTarget()
+	{
+		new DirectoryInfo(_path).LinkTarget.Should().Be(_target);
+		if (_before is null)
+		{
+			Path.Exists(_target).Should().BeFalse();
+		}
+		else
+		{
+			Contents(_target).Should().Equal(_before);
+		}
+	}
+
+	/// Everything below the folder: a file with its text, and a link with where it leads, never entered.
+	public static string[] Contents(string folder)
+	{
+		return
+		[
+			.. new DirectoryInfo(folder).EnumerateFileSystemInfos()
+				.OrderBy(entry => entry.Name, StringComparer.Ordinal)
+				.SelectMany(entry => entry switch
+				{
+					{ LinkTarget: string target } => [$"{entry.FullName} -> {target}"],
+					DirectoryInfo inner => [inner.FullName, .. Contents(inner.FullName)],
+					_ => (string[])[$"{entry.FullName}: {File.ReadAllText(entry.FullName)}"],
+				}),
+		];
+	}
+}
+
+/// Named pipes, and files that take another's name while it's being read.
+internal static class PlantedFiles
+{
+	// How long a call may take before it counts as waiting on a named pipe for ever.
+	private static readonly TimeSpan s_pipeWait = TimeSpan.FromSeconds(30);
+
+	/// Makes a named pipe nobody writes to, so a reader that opens it waits for ever. It skips the test on Windows.
+	public static async Task PipeAsync(string path, string mode = "0600")
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
+		CommandResult made = await new ProcessCommandRunner("mkfifo").RunAsync(
+			["-m", mode, path], TestContext.Current.CancellationToken);
+		made.ExitCode.Should().Be(0, made.Error);
+	}
+
+	/// Whether it's a named pipe or a link to one, asked without opening it.
+	public static async Task<bool> IsPipeAsync(string path)
+	{
+		CommandResult asked = await new ProcessCommandRunner("test").RunAsync(
+			["-p", path], TestContext.Current.CancellationToken);
+		return asked.ExitCode == 0;
+	}
+
+	/// Runs it on a thread of its own, so an open that waits on a named pipe for ever fails the test and doesn't hang it.
+	public static Task<T> WithinPipeWaitAsync<T>(Func<T> run)
+	{
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		return Task.Run(run, cancellationToken).WaitAsync(s_pipeWait, cancellationToken);
+	}
+
+	/// Gives what renames "a pipe", or "a file" with this text, over the path. The other file is made in the folder first.
+	public static async Task<Action> SwapAsync(string path, string with, string text, string folder)
+	{
+		string other = Path.Combine(folder, "swapped-in");
+		if (with == "a pipe")
+		{
+			await PipeAsync(other);
+		}
+		else
+		{
+			await File.WriteAllTextAsync(other, text, TestContext.Current.CancellationToken);
+		}
+
+		return () => File.Move(other, path, overwrite: true);
 	}
 }
 

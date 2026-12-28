@@ -2995,6 +2995,43 @@ public sealed class PipelineTests : IDisposable
 		}
 	}
 
+	// The last row's repository folder has a line break and a terminal escape in its name, which the message shows as
+	// spaces.
+	[Theory]
+	[InlineData(true, "repository", "repository")]
+	[InlineData(false, "repository", "repository")]
+	[InlineData(false, "a\nb\u001bc", "a b c")]
+	public async Task StopAsync_LinkAtTheLocksName_IsRefusedAtOnceAndLeavesItsTarget(
+		bool targetExists, string repository, string shown)
+	{
+		// Arrange
+		JobFolder job = new JobFolders(Path.Combine(_folder.Path, repository)).For(42);
+		job.WriteJob(new Job(42, "Add User search", JobStage.Build, 1, []));
+		string saved = Path.Combine(job.Path, "job.json");
+		byte[] before = await File.ReadAllBytesAsync(saved, TestContext.Current.CancellationToken);
+		PlantedLink link = new(
+			Path.Combine(job.Path, "job.lock"), Path.Combine(_folder.Path, "other.txt"), targetExists);
+		List<TimeSpan> waits = [];
+		Pipeline pipeline = new(
+			new JobFolders(Path.Combine(_folder.Path, repository)), s_config, _issues, _pulls, new FixedTime(FixedTime.Noon),
+			delay: (wait, _) =>
+			{
+				waits.Add(wait);
+				return Task.CompletedTask;
+			});
+
+		// Act
+		Outcome<Job> outcome = await pipeline.StopAsync(42, "hold on", TestContext.Current.CancellationToken);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Job.LockDenied");
+		outcome.Message.Should().Contain($"{_folder.Path}/{shown}/factory/jobs/42/job.lock is a link");
+		outcome.Message.Should().NotContainAny("permission", "\n", "\u001b");
+		waits.Should().BeEmpty();
+		(await File.ReadAllBytesAsync(saved, TestContext.Current.CancellationToken)).Should().Equal(before);
+		link.ShouldBeLeftWithItsTarget();
+	}
+
 	[Theory]
 	[InlineData("stop")]
 	[InlineData("resume")]

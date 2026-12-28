@@ -622,7 +622,10 @@ public sealed class ProcessDocsTests
 		+ "it is `JobFile.Unreadable`, so the board shows the job without a question. `job.cs ask` refuses to write over "
 		+ "it with `JobFile.Unwritable` and leaves it as it was, though it replaces a file that opens but isn't a valid "
 		+ "question. A move, a resume, a merge or a sync that can't delete it finishes all the same and warns in one "
-		+ "line that names the file, which the person then removes by hand.")]
+		+ "line that names the file, which the person then removes by hand. A `question.json` that isn't a plain file, "
+		+ "such as a named pipe or a link to one, counts as one that can't be opened, and is never waited on. So does an "
+		+ "empty one its user may not write, which can't be told from a named pipe: `job.cs ask` refuses it and doesn't "
+		+ "replace it.")]
 	[InlineData(
 		EngineNotes,
 		AskBullet,
@@ -659,8 +662,21 @@ public sealed class ProcessDocsTests
 		"One that isn't a plain file, such as a named pipe or a link to one, counts as one that can't be opened, and is "
 		+ "never waited on.")]
 	[InlineData(
+		"An empty one its user may not write can't be told from a named pipe, so it's refused too: `job.cs ask` leaves it "
+		+ "as it was and doesn't replace it.")]
+	[InlineData(
 		"`gate.log`, `gate.md`, `factory/jobs/main-tests.log` and `factory/jobs/dashboard.html` are written through "
 		+ "`JobJson.WriteText` too.")]
+	[InlineData("Every other file of a job is read the same way: a named pipe in its place is never waited on.")]
+	[InlineData(
+		"`JobFolder.ReadTextFiles` leaves out every file that is a link, so the board never shows the text of a file "
+		+ "outside the job's folder.")]
+	[InlineData(
+		"`gate.log`, `gate.md`, `gate.json`, `factory/jobs/main-tests.log` and `factory/jobs/dashboard.html` aren't "
+		+ "written when a folder between the repository root and the file is a link.")]
+	[InlineData(
+		"`job.lock` and `factory/jobs/test-lessons.lock` are never opened through a link: one at either name is refused "
+		+ "at once with `Job.LockDenied` or `Lessons.LockDenied`.")]
 	public void GuardedJobFiles_FactoryClaude_SaysHowTheyAreReadAndWritten(string sentence)
 	{
 		// Arrange
