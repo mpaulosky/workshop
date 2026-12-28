@@ -21,13 +21,17 @@ namespace Workshop.Gates;
 ///   Whether a person builds the job, which holds it to the Manual Gate: every rule but the protected paths.
 /// </param>
 /// <param name="ProtectedFiles">
-///   The protected files intake listed (<c>protectedFiles</c>), the only ones a Workshop job may change; none when left
-///   out.
+///   The protected files intake listed (<c>protectedFiles</c>), the ones a Workshop job may change; none when left out.
 /// </param>
 /// <param name="Head">
 ///   The full commit the run was told to judge, the one the job's reviewers saw: a worktree at any other is refused
 ///   before the checks. Left out, the worktree's own head is judged.
 /// </param>
+/// <param name="MayAddFiles">
+///   Whether <c>gate.jobsMayAddFiles</c> is on in the config the Gate was handed and the job's move to Spec recorded an
+///   author with write access, so a Workshop job may change protected files intake didn't list too. It counts only while
+///   that config is the one GitHub's <c>main</c> holds.
+/// </param>
 internal sealed record GateJob(
 	JobKind? Kind, bool Ui, bool Merge, bool Manual = false, IReadOnlyList<string>? ProtectedFiles = null,
-	string? Head = null);
+	string? Head = null, bool MayAddFiles = false);

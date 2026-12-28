@@ -30,16 +30,17 @@ namespace Workshop.Jobs;
 /// </param>
 /// <param name="ProtectedPatch">
 ///   On a go-ahead for a Workshop job whose Gate listed <c>protectedChanged</c>, the <c>git patch-id --verbatim</c> of
-///   <c>git diff &lt;main&gt;...&lt;head&gt; -- &lt;protectedFiles&gt;</c> against GitHub's <c>main</c>, read with 3
-///   lines of context (<c>-U3</c>) and with 10 (<c>-U10</c>), joined with a hash of those files' modes and paths at
-///   the head: the protected changes the person saw, and where they stand.
-///   The go-ahead holds only while the branch's protected changes still have it, so a merge of <c>main</c> keeps it
-///   unless it changes the job's hunks or a line within 10 lines of them. Left out of the file when there's none.
+///   <c>git diff &lt;main&gt;...&lt;head&gt; -- &lt;files&gt;</c> against GitHub's <c>main</c>, over the protected
+///   files intake listed and the ones <c>gate.json</c> lists as <c>addedFiles</c>, read with 3 lines of context
+///   (<c>-U3</c>) and with 10 (<c>-U10</c>), joined with a hash of those files' modes and paths at the head: the
+///   protected changes the person saw, and where they stand. The go-ahead holds only while the branch's protected
+///   changes still have it, so a merge of <c>main</c> keeps it unless it changes the job's hunks or a line within 10
+///   lines of them. Left out of the file when there's none.
 /// </param>
 /// <param name="ProtectedFiles">
 ///   On the move to <see cref="JobStage.Spec" />, the protected files intake listed, which the move checked the issue's
-///   author may name. The Gate trusts only these, whatever <c>intake.json</c> lists later. Left out of the file when
-///   there are none.
+///   author may name. Of the files <c>intake.json</c> lists, the Gate trusts only these, whatever it lists later. Left
+///   out of the file when there are none.
 /// </param>
 /// <param name="Tests">
 ///   A move back to <see cref="JobStage.Spec" /> from Review, for the spec-writer to give a test to each criterion
@@ -49,6 +50,11 @@ namespace Workshop.Jobs;
 /// <param name="GoAheadEnded">
 ///   A move back to <see cref="JobStage.Build" /> from <see cref="JobStage.Approve" /> that ends the go-ahead given
 ///   before it, whatever its note says: only one given after it holds. Left out of the file when false.
+/// </param>
+/// <param name="AuthorCanWrite">
+///   On a Workshop job's move to <see cref="JobStage.Spec" /> where <c>gate.jobsMayAddFiles</c> is <c>true</c>, whether
+///   the issue's author had write access to the repository, which lets the job change protected files the issue doesn't
+///   name. A later move back to Spec carries it forward. Left out of the file when false.
 /// </param>
 public sealed record JobEvent(
 	JobStage From,
@@ -61,4 +67,5 @@ public sealed record JobEvent(
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 	IReadOnlyList<string>? ProtectedFiles = null,
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Tests = false,
-	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool GoAheadEnded = false);
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool GoAheadEnded = false,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AuthorCanWrite = false);

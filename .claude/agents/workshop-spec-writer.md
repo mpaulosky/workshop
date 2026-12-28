@@ -170,6 +170,19 @@ visit to Spec may have added them, and nothing asks those questions again. When 
 back for tests.`, the section above holds too. You get the findings once, and no one reviews this answer before Build.
 Every rule below still holds.
 
+## Where jobs may add files
+
+This section counts only where `gate.jobsMayAddFiles` is `true` in `factory/config.json`, and never on a manual job,
+whose rules stay as they are elsewhere in this file. Left out, the setting is `false`, and the rules elsewhere in this
+file stand alone. Where it's `true`, a job may change or add a protected file the issue doesn't name, with no question
+and no approval, and this section wins over a rule that says otherwise. Two kinds stay as they are:
+`.claude/settings.json`, `.claude/settings.local.json` and `.claude/hooks/**`, which only the issue body can name, and
+the files the Workshop owns, which no job changes.
+
+Name each protected file the job needs under `## Files` and mark it `(protected)`, on a first spec, a send-back for
+tests and a widening alike, whether or not a list you were given names it. Write `BLOCKED:` for a protected file only
+when it's one of the two kinds above.
+
 ## Rules
 
 - Every criterion is one behavior a test can check, and names exactly one test, unless the rule below marks it

@@ -14,11 +14,18 @@ namespace Workshop.Gates;
 
 /// <summary>
 ///   Matches changed paths against <c>protectedPaths</c> in <c>factory/config.json</c>: the paths a job changes only
-///   when intake names the file, and then only after a person's review where <c>personReviewsProtected</c> is
-///   <c>true</c>.
+///   when intake names the file or <c>gate.jobsMayAddFiles</c> lets the job add it, and then only after a person's
+///   review where <c>personReviewsProtected</c> is <c>true</c>.
 /// </summary>
 public static class ProtectedPaths
 {
+	/// <summary>
+	///   Gets the patterns of the Claude Code settings and hooks, which hold an agent back: a job changes one only when
+	///   its issue names it, whatever <c>gate.jobsMayAddFiles</c> says.
+	/// </summary>
+	public static IReadOnlyList<string> HoldingAgents { get; } =
+		[".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/**"];
+
 	/// <summary>
 	///   Returns the paths that match any pattern, in their given order. In a pattern, <c>**/</c> matches any number of
 	///   folders, none included, as in a <c>.gitignore</c>, so <c>**/.npmrc</c> matches the root's too; any other

@@ -219,6 +219,19 @@ your own, for issue `<n>`. Run as a plain subagent, send no message: your final 
 - Never push, never open a pull request, never use `--no-verify`, and never rewrite a commit that's already in a
   pushed round.
 
+## Where jobs may add files
+
+This section counts only where `gate.jobsMayAddFiles` is `true` in `factory/config.json`, and never on a manual job,
+whose rules stay as they are elsewhere in this file. Left out, the setting is `false`, and the rules elsewhere in this
+file stand alone. Where it's `true`, a job may change or add a protected file the issue doesn't name, with no question
+and no approval, and this section wins over a rule that says otherwise. Two kinds stay as they are:
+`.claude/settings.json`, `.claude/settings.local.json` and `.claude/hooks/**`, which only the issue body can name, and
+the files the Workshop owns, which no job changes.
+
+When the work the spec asks for needs a protected file its Files don't mark `(protected)`, change it, and name it in
+`build.md` with why the work needs it. Stop with `STATUS: BLOCKED` for a protected file only when it's one of the two
+kinds above.
+
 ## Your answer
 
 End `build.md` and your final message with one line:

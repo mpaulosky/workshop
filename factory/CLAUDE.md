@@ -2,8 +2,9 @@
 
 - `job.cs new`, which labels the issue in-progress before it saves the job, `queue`, `next`, `merge`, `sync`, the
   moves that change an issue's label (to or from NeedsInfo and Escalated, and to Rejected, Merged or Delivered) and a
-  Workshop job's move to Spec whose intake lists protected files, which reads the issue's author, call GitHub through
-  `gh api`, which fills `{owner}/{repo}` from the repository it runs in, the checkout's `origin`, which sandboxed
+  Workshop job's move to Spec whose intake lists protected files or, with `gate.jobsMayAddFiles` `true`, any, which
+  reads the issue's author, call GitHub through `gh api`, which fills `{owner}/{repo}` from the repository it runs in,
+  the checkout's `origin`, which sandboxed
   commands can change. So `job.cs` gives `GhIssueTracker` and `GhPullRequests` one runner, `CleanCli.Gh` over `gh`
   with the configured `repository` and the person's `WORKSHOP_TRUSTED_REPOSITORIES`: for a repository the list
   names, ignoring case, it fills `{owner}` and `{repo}` itself, in the call's endpoint only, so a title, a body or a
@@ -322,10 +323,11 @@
   and only a go-ahead given after that move holds. Only the move from Escalated to Approve
   takes one, and only with a full commit as its head. A review since the go-ahead that doesn't pass, or can't be read,
   ends it with `Job.GoAheadLapsed`. On a Workshop job whose `gate.json` lists `protectedChanged`, the move also records
-  `JobEvent.ProtectedPatch`, the `git patch-id --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with
-  `-U3` and with `-U10`, joined with a hash of those files' modes and paths at the head (`IProtectedPatch`,
-  `GitProtectedPatch`). A patch-id ignores line numbers but hashes the context lines, so the `-U10` one ties each hunk
-  to the 10 lines on each side of it. `<main>` is the commit `IOriginCheck` reads from GitHub (`GitHubOriginCheck`,
+  `JobEvent.ProtectedPatch`, the `git patch-id --verbatim` of `git diff <main>...<head> -- <files>`, over the files
+  intake lists and the ones `gate.json` lists as `addedFiles` (`Job.GoAheadFiles`), read with `-U3` and with `-U10`,
+  joined with a hash of those files' modes and paths at the head (`IProtectedPatch`, `GitProtectedPatch`). A patch-id
+  ignores line numbers but hashes the context lines, so the `-U10` one ties each hunk to the 10 lines on each side of
+  it. `<main>` is the commit `IOriginCheck` reads from GitHub (`GitHubOriginCheck`,
   built in `job.cs` as in `gate.cs`), never the name `origin/main`, which a branch's own tests can move; the Gate passes
   the commit its origin check verified. Sandboxed commands can write the worktree's `.git`, and git rehashes only the
   commits a command names, so the patch isn't read there: each read first resolves `<main>` and the head to full
@@ -445,14 +447,17 @@
   command.
 - `job.cs next` doesn't skip an issue for the paths it names: intake judges them, accepting protected files only
   from an author with write access and writing them to `intake.json` as `protectedFiles`. `job.cs move <issue> spec`
-  checks that again on a Workshop job whose `intake.json` lists any: it asks GitHub for the issue author's permission
-  (`IIssueTracker.ReadAuthorAsync`, `IssueAuthor`) and refuses one without `admin` or `write` with
-  `Job.UntrustedAuthor`, a GitHub call that fails with its error, and an `intake.json` it can't read, leaving the
-  job at Intake. A 404 there reads as `none`, since an organisation's member may not be the repository's
-  collaborator. The move records the files it checked (`JobEvent.ProtectedFiles`), and the Gate and the go-ahead's
-  protected patch trust only those (`Job.TrustedProtectedFiles`): a file `intake.json` lists after the move, or on a
-  job whose `job.json` can't be read, counts as unlisted. A manual job's person names its files, so its list is
-  trusted as written.
+  checks that again on a Workshop job whose `intake.json` lists any, and with `gate.jobsMayAddFiles` `true` on every
+  Workshop job: it asks GitHub for the issue author's permission (`IIssueTracker.ReadAuthorAsync`, `IssueAuthor`) and
+  refuses one without `admin` or `write` with `Job.UntrustedAuthor`, a GitHub call that fails with its error, and an
+  `intake.json` it can't read, leaving the job at Intake. With `gate.jobsMayAddFiles` `true` and no file listed, an
+  author who can't write, or a GitHub call that fails, refuses nothing: the move goes on without recording
+  `JobEvent.AuthorCanWrite`, and the Gate lets the job add no file. A 404 there reads as `none`, since an
+  organisation's member may not be the repository's collaborator. The move records the files it checked
+  (`JobEvent.ProtectedFiles`), and the Gate and the go-ahead's protected patch trust only those of the files
+  `intake.json` lists (`Job.TrustedProtectedFiles`): one it lists after the move, or on a job whose `job.json` can't
+  be read, counts as unlisted. The files `gate.jobsMayAddFiles` lets a job add need no list, only the author's write
+  access. A manual job's person names its files, so its list is trusted as written.
 - `job.cs pr <issue> --title <title> --body-file <file>` opens a job's draft pull request from the branch its
   worktree is on (`IWorktreeBranch`, `GitWorktreeBranch`), which must be the job's (`feature/<issue>-*` or
   `fix/<issue>-*`), unless the branch already has one open, and prints `OPENED <pr>` or `EXISTS <pr>`. It creates it
@@ -624,7 +629,14 @@
   a job, or changes its push or its hold. A record that can't be made changes nothing about the run, and one that can't
   be read, or isn't a plain file, counts as none.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
-  Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
+  Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`.
+  With `gate.jobsMayAddFiles` `true` in `factory/config.json`, `false` when left out, a Workshop job may also change
+  or add a protected file the issue doesn't name. The Gate lists each in `gate.json` as `addedFiles` and in
+  `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json` and `.claude/hooks/**` still need the
+  issue to name them, a file the Workshop owns is always refused, and the issue's author needs write access, which the
+  move to Spec records as `JobEvent.AuthorCanWrite`. The setting counts only when the main checkout's
+  `factory/config.json` is the file GitHub's `main` holds.
+  Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same
   protected patch the head has now. A patch it can't read holds the push. That hold is for a repository where a
   person reviews protected changes, which `personReviewsProtected` in `factory/config.json` says (`WorkshopConfig`;
@@ -738,13 +750,14 @@
   send-back. `JobEvent.Tests` marks the move, and `Job.MoveTo` caps those moves at `maxBuildRounds` on their own with
   `Job.TestsExhausted`: conflicts and Rounds don't count toward that cap, nor these moves toward theirs, so only that
   cap limits how often Review, the builder and the approver together send a job back to Spec.
-  `Pipeline.MoveAsync` copies the `ProtectedFiles` the job's earlier move to Spec checked onto the send-back and doesn't
-  read `intake.json` for it, so no file becomes trusted after intake.
+  `Pipeline.MoveAsync` copies the `ProtectedFiles` and the `AuthorCanWrite` of the job's earlier move to Spec onto the
+  send-back and doesn't read `intake.json` for it, so no file becomes trusted after intake.
   `job.cs move <issue> spec --widen`, from Approve only, is a widening: the approver ruled that a leftover belongs to
   the job though the spec forbids its fix or leaves it out. Its `JobEvent` has no `Tests`, which alone tells it from
   a send-back for tests in the history, so `JobEvent` has no field for it. It keeps the Round and files nothing, as
-  the build after it does, carries the same `ProtectedFiles` forward, and ends the go-ahead. A job gets one, or two
-  once it has the extra Rounds, then `Job.WideningsExhausted`; with no Round left it's `Job.RoundsExhausted`.
+  the build after it does, carries the same `ProtectedFiles` forward, and ends the go-ahead. It carries the same
+  `AuthorCanWrite` forward too. A job gets one, or two once it has the extra Rounds, then `Job.WideningsExhausted`;
+  with no Round left it's `Job.RoundsExhausted`.
   Widenings and send-backs for tests don't count toward each other's cap.
   `job.cs move <issue> build --extra-rounds`, from Review or Approve, and `job.cs move <issue> spec --widen
   --extra-rounds`, from Approve, give a job its extra Rounds, once: `Job.ExtraRounds` keeps how many moves the history

@@ -161,6 +161,22 @@ Otherwise:
 - **approve** when the gate passed, every routed reviewer answered, no leftover is ruled `build` or `spec`, and the
   diff does what the spec asks and nothing more.
 
+## Where jobs may add files
+
+This section counts only where `gate.jobsMayAddFiles` is `true` in `factory/config.json`, and never on a manual job,
+whose rules stay as they are elsewhere in this file. Left out, the setting is `false`, and the rules elsewhere in this
+file stand alone. Where it's `true`, a job may change or add a protected file the issue doesn't name, with no question
+and no approval, and this section wins over a rule that says otherwise. Two kinds stay as they are:
+`.claude/settings.json`, `.claude/settings.local.json` and `.claude/hooks/**`, which only the issue body can name, and
+the files the Workshop owns, which no job changes.
+
+A fix that needs a protected file the issue doesn't name is neither escalated nor made a follow-up for that alone:
+rule it as any other, unless the file is one of the two kinds above, which still escalates. The files your prompt
+lists as added are ones the issue doesn't name, so judge for each whether the job's work needs it, and answer
+`changes` for one it doesn't. Every other rule on protected files stays: a changed one that `gate.json` lists in
+neither `protectedChanged` nor `addedFiles` still escalates, and so does a listed one that needs a person's go-ahead
+it doesn't have.
+
 ## Your answer
 
 End with exactly one fenced `json` block and nothing after it:

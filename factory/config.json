@@ -6,6 +6,9 @@
 	},
 	"concurrency": 4,
 	"maxBuildRounds": 3,
+	"gate": {
+		"jobsMayAddFiles": true
+	},
 	"labels": {
 		"queue": "workshop",
 		"inProgress": "workshop:in-progress",
