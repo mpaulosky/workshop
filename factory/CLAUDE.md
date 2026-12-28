@@ -1130,10 +1130,11 @@
   user's, hasn't changed for 2 hours and is named by exactly six ASCII letters or digits, and never one that holds
   anything by then. `dotnet build` leaves one such folder behind for each project or solution it's run on. The sweep
   takes them with `rmdir`, which looks and removes in one step, and keeps one it can't read. It follows
-  `${TMPDIR:-/tmp}` itself when that's a link. From the person's cache folder (`.cache` in `HOME`), where the run's own results folder goes, it removes only
-  such old `workshop-run.*` folders, and nothing, without a word, when it can't write there. A relative
-  `TMPDIR` counts from the tree, and an exported `noglob` or `GLOBIGNORE` doesn't count. A folder or leftover that can't
-  be removed, or a sweep that fails, gives one warning line on stderr and never changes the checks' result.
+  `${TMPDIR:-/tmp}` itself when that's a link. From the person's cache folder (`.cache` in `HOME`), where the run's own
+  results folder goes, it removes only such old `workshop-run.*` folders, and nothing, without a word, when it can't
+  write there. A relative `TMPDIR` counts from the tree, and an exported `noglob` or `GLOBIGNORE` doesn't count. A
+  folder or leftover that can't be removed, or a sweep that fails, gives one warning line on stderr and never changes
+  the checks' result.
 - `checks.sh` reads the files it lints with `git ls-files -z` and hands each to its linter as `./<path>`, so a name that
   starts with `-`, holds a space or a line break, or that git would quote arrives whole. Two linters get another form.
   actionlint gets `--` and then the bare paths, since the settings by path in its own config don't match `./<path>`.
