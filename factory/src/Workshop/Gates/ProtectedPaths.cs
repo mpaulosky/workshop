@@ -47,8 +47,8 @@ public static class ProtectedPaths
 
 	/// <summary>
 	///   Returns the paths that could stand for a file a pattern matches, in their given order: the ones
-	///   <see cref="Touched" /> gives, in any letter case, since a file system that ignores it reads both as one file, and
-	///   an entry in the place of a folder whose files a pattern matches, such as a link at <c>.claude/hooks</c>.
+	///   <see cref="Touched" /> gives, in any letter case, since a file system that ignores it reads both as one file,
+	///   and an entry in the place of a folder whose files a pattern matches, such as a link at <c>.claude/hooks</c>.
 	/// </summary>
 	/// <param name="patterns">The patterns, such as <c>.claude/hooks/**</c>.</param>
 	/// <param name="paths">Repository-relative paths with <c>/</c> separators.</param>

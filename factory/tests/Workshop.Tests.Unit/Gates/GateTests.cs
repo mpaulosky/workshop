@@ -9172,7 +9172,8 @@ public sealed class GateTests : IDisposable
 		MainCheckoutHas(config, onGitHub: config);
 		return new Gate(
 			_git, _branches, _checks, ["factory/**", "global.json", ".github/**", "**/.claude/**", "personal/**"], [],
-			_folders, new FixedTime(FixedTime.Noon), _origin, mayAdd is bool on ? new GateSettings { JobsMayAddFiles = on } : null,
+			_folders, new FixedTime(FixedTime.Noon), _origin,
+			mayAdd is bool on ? new GateSettings { JobsMayAddFiles = on } : null,
 			ownedFiles: ["factory/bin/", "factory/engine.json"], protectedPatch: _patch, scripts: _scripts,
 			scratchFolder: _scratch.Path,
 			branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),

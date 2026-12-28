@@ -187,8 +187,8 @@ public sealed class RepositoryConfigTests
 			"With `gate.jobsMayAddFiles` `true` in `factory/config.json`, `false` when left out, a Workshop job may also "
 			+ "change or add a protected file the issue doesn't name. The Gate lists each in `gate.json` as `addedFiles` "
 			+ "and in `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, "
-			+ "`factory/workshop.json` and the paths `gate.issueMustName` lists still need the issue to name them, a file the "
-			+ "Workshop owns is always refused, and an added file is compared with both in any letter case. The issue's "
+			+ "`factory/workshop.json` and the paths `gate.issueMustName` lists still need the issue to name them, a file "
+			+ "the Workshop owns is always refused, and an added file is compared with both in any letter case. The issue's "
 			+ "author needs write access, which the move to Spec records as `JobEvent.AuthorCanWrite`. The setting counts "
 			+ "only when the main checkout's `factory/config.json` is the file GitHub's `main` holds, and its "
 			+ "`factory/workshop.json` is too, or GitHub's `main` has none.");

@@ -11578,8 +11578,8 @@ public sealed class WorkshopSkillTests
 		+ "`factory/workshop.json` isn't the one GitHub's `main` holds.")]
 	[InlineData(
 		"5. `PASS` then `HELD`:", "6. Otherwise, and never after `Gate.JobMoved`",
-		"the branch changed the protected files intake's `protectedFiles` names or, where `gate.jobsMayAddFiles` is `true`, "
-		+ "ones the issue doesn't name (`gate.json`'s `protectedChanged` lists both), and nothing was pushed")]
+		"the branch changed the protected files intake's `protectedFiles` names or, where `gate.jobsMayAddFiles` is `true`"
+		+ ", ones the issue doesn't name (`gate.json`'s `protectedChanged` lists both), and nothing was pushed")]
 	public void Body_StepsWhereJobsMayAddFiles_SayWhatTheSettingChanges(string start, string end, string sentence)
 	{
 		// Arrange

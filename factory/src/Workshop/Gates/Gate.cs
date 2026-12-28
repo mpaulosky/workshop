@@ -37,7 +37,8 @@ namespace Workshop.Gates;
 /// </param>
 /// <param name="protectedPaths">
 ///   The patterns a Workshop job may change only in the files intake's <c>protectedFiles</c> names, and the ones
-///   <see cref="GateSettings.JobsMayAddFiles" /> lets it add, and only with a person's go-ahead before the push, unless <paramref name="personReviewsProtected" /> is <see langword="false" />.
+///   <see cref="GateSettings.JobsMayAddFiles" /> lets it add, and only with a person's go-ahead before the
+///   push, unless <paramref name="personReviewsProtected" /> is <see langword="false" />.
 /// </param>
 /// <param name="humanPaths">
 ///   The patterns whose change a person decides on, or the reviewers and the approver when
@@ -85,8 +86,8 @@ namespace Workshop.Gates;
 ///   Whether a person reviews a Workshop job's protected changes before the push, as the main checkout's
 ///   <c>factory/config.json</c> says, never the job's own; <see langword="true" /> when left out. With
 ///   <see langword="false" />, a passing push isn't held and rests on no go-ahead, and the report says that no person
-///   reviews (<see cref="GateReport.NoPersonReview" />). A protected file intake didn't name fails the job either way, unless
-///   <see cref="GateSettings.JobsMayAddFiles" /> lets the job add it.
+///   reviews (<see cref="GateReport.NoPersonReview" />). A protected file intake didn't name fails the job either
+///   way, unless <see cref="GateSettings.JobsMayAddFiles" /> lets the job add it.
 /// </param>
 /// <param name="testedTreeFolder">
 ///   Where a passed <c>--merge</c> run records the files it tested and their test count (<see cref="TestedTree" />),
