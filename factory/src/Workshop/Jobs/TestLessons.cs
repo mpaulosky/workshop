@@ -7,6 +7,8 @@
 // Project Name :  Workshop
 // =============================================
 
+using Workshop.Gates;
+
 namespace Workshop.Jobs;
 
 /// <summary>
@@ -171,6 +173,13 @@ internal sealed class TestLessons(
 		{
 			held = await TakeLockAsync(path, cancellationToken).ConfigureAwait(false);
 		}
+		catch (UnauthorizedAccessException) when (JobJson.IsLink(path))
+		{
+			return Outcome<T>.Fail(
+				"Lessons.LockDenied",
+				$"The list of test lessons wasn't changed, since {WorktreeGit.Shown(path)} is a link: remove it, "
+				+ "then run it again.");
+		}
 		catch (UnauthorizedAccessException)
 		{
 			return Outcome<T>.Fail(
@@ -195,8 +204,8 @@ internal sealed class TestLessons(
 		}
 	}
 
-	// Null when the lock never frees. One that can't be opened for lack of permission never frees by waiting, so its
-	// UnauthorizedAccessException, which is no IOException, leaves at once.
+	// Null when the lock never frees. One that is a link, or that can't be opened for lack of permission, never frees by
+	// waiting, so its UnauthorizedAccessException, which is no IOException, leaves at once.
 	private async Task<FileStream?> TakeLockAsync(string path, CancellationToken cancellationToken)
 	{
 		for (int waits = 0; ; waits++)
@@ -204,7 +213,7 @@ internal sealed class TestLessons(
 			try
 			{
 				Directory.CreateDirectory(folders.Root); // A removal may come before any job.
-				return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+				return JobJson.OpenLock(path);
 			}
 			catch (IOException) when (waits < LockWaits)
 			{

@@ -160,7 +160,9 @@ public sealed partial class Gate(
 	///   worktree's head is compared with it before the checks and again after them.
 	/// </param>
 	/// <returns>
-	///   How it went, or <c>Gate.NoWorktree</c>, <c>JobFile.Unreadable</c> (its <c>intake.json</c>),
+	///   How it went, or <c>JobFile.Unwritable</c>, with nothing written or pushed, when a folder between the repository
+	///   root and the report is a link, before the checks or after them;
+	///   <c>Gate.NoWorktree</c>, <c>JobFile.Unreadable</c> (its <c>intake.json</c>),
 	///   <c>Gate.DirtyWorktree</c> or <c>Gate.GitFailed</c> when it couldn't judge the job; <c>Gate.HeadMoved</c> when
 	///   the worktree isn't at the commit given, before any check runs; <c>Gate.OriginMismatch</c>
 	///   or <c>Gate.OriginUnverified</c> when the local <c>origin/main</c> isn't GitHub's <c>main</c> or couldn't be
@@ -181,7 +183,14 @@ public sealed partial class Gate(
 	{
 		JobFolder folder = folders.For(issue);
 		ChecksRun? lastChecks = LastPassingChecks(folder, merge);
-		folder.DeleteGate();
+		// A linked gates folder is refused now, and not only once the checks have run, with the last report gone.
+		Outcome<bool> writable = folder.DeleteGate();
+		writable = writable.ErrorCode is null ? folder.CheckGateFolders() : writable;
+		if (writable.ErrorCode is string unwritable)
+		{
+			return Outcome<GateRun>.Fail(unwritable, writable.Message!); // A failed outcome always has both.
+		}
+
 		if (!Directory.Exists(folder.Worktree))
 		{
 			return Outcome<GateRun>.Fail("Gate.NoWorktree", $"There's no worktree at {WorktreeGit.Shown(folder.Worktree)}.");
@@ -242,6 +251,13 @@ public sealed partial class Gate(
 		// It's said of every passing Workshop job there, pushed or not and whatever it changed, so /workshop and the
 		// approver skip a stop for a path only on the Gate's word. A manual job's person still decides its merge.
 		bool noPersonReview = result.Passed && !manual && !personReviews;
+		// Looked at again, as the checks, or a command a job left running, can have linked a folder since.
+		writable = folder.CheckGateFolders();
+		if (writable.ErrorCode is string linkedSince)
+		{
+			return Outcome<GateRun>.Fail(linkedSince, writable.Message!); // A failed outcome always has both.
+		}
+
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
 				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held, result.Main, merge, intakeId,
@@ -612,13 +628,14 @@ public sealed partial class Gate(
 	// nothing and listed no protected change, with checks at least as thorough, by the same intake.json. JudgeAsync
 	// reuses it only at the same head and GitHub main, and judges every other rule afresh, since gate.json is in a
 	// folder agents write: a forged report can skip checks.sh, never the protected paths or a push's hold.
+	// A gate.log that is missing or isn't a plain file gives none, so the checks run again.
 	private static ChecksRun? LastPassingChecks(JobFolder folder, bool merge)
 	{
 		return folder.ReadGate().Value is { Passed: true, Held: false, Main: string main, ProtectedChanged.Count: 0 } last
 			&& (!merge || last.Merge)
 			&& last.Intake == folder.IntakeFingerprint()
-			&& File.Exists(folder.GateLogPath)
-				? new ChecksRun(last.Head, main, last.ChecksFrom ?? last.At, File.ReadAllText(folder.GateLogPath))
+			&& folder.ReadGateLog() is string log
+				? new ChecksRun(last.Head, main, last.ChecksFrom ?? last.At, log)
 				: null;
 	}
 
@@ -1146,6 +1163,14 @@ public sealed partial class Gate(
 
 		// The worktree goes with its test results, so the run's output is kept for the person to read.
 		string log = Path.Combine(folders.Root, "main-tests.log");
+		Outcome<bool> folder = folders.CheckFolder(folders.Root);
+		if (folder.ErrorCode is not null)
+		{
+			return Outcome<TestBaseline>.Fail(
+				"Gate.ChecksFailed",
+				$"factory/checks.sh exited with {checkRun.ExitCode} on main, and its output wasn't kept: {folder.Message}");
+		}
+
 		Directory.CreateDirectory(folders.Root);
 		JobJson.WriteText(log, checkRun.Output + checkRun.Error);
 		return Outcome<TestBaseline>.Fail(

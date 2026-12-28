@@ -29,7 +29,8 @@ internal static class JobJson
 
 	internal const string Unwritable = "JobFile.Unwritable";
 
-	internal static Outcome<T> Read<T>(string path, JsonTypeInfo<T> type)
+	// afterLook runs between the look that judged the file and its read.
+	internal static Outcome<T> Read<T>(string path, JsonTypeInfo<T> type, Action? afterLook = null)
 		where T : class
 	{
 		if (!File.Exists(path))
@@ -39,11 +40,11 @@ internal static class JobJson
 
 		try
 		{
-			return JsonSerializer.Deserialize(File.ReadAllText(path), type) is T value
+			return JsonSerializer.Deserialize(ReadPlainText(path, afterLook), type) is T value
 				? Outcome<T>.Ok(value)
 				: Fail<T>(path, "it holds null");
 		}
-		catch (JsonException exception)
+		catch (Exception exception) when (exception is JsonException or InvalidDataException)
 		{
 			return Fail<T>(path, exception.Message);
 		}
@@ -55,38 +56,67 @@ internal static class JobJson
 	}
 
 	// Reads a file whose name an agent could have planted something else at. One that isn't a plain file, or a link to
-	// one, fails as one that can't be opened does, before it's read: a read of a named pipe waits for a writer.
-	internal static string ReadPlainText(string path)
+	// one, is an InvalidDataException before it's read: a read of a named pipe waits for a writer. afterLook runs between
+	// the look that judged the file and its read.
+	internal static string ReadPlainText(string path, Action? afterLook = null)
 	{
-		RefuseUnlessPlain(path);
-		return File.ReadAllText(path);
+		using StreamReader reader = new(OpenPlain(path, afterLook));
+		return reader.ReadToEnd();
+	}
+
+	// The same for the file's bytes as they are, a byte order mark included.
+	internal static byte[] ReadPlainBytes(string path, Action? afterLook = null)
+	{
+		using FileStream file = OpenPlain(path, afterLook);
+		using MemoryStream bytes = new();
+		file.CopyTo(bytes);
+		return bytes.ToArray();
+	}
+
+	// The read goes through the handle the look judged, so a file put at the name since isn't read.
+	private static FileStream OpenPlain(string path, Action? afterLook)
+	{
+		SafeFileHandle? judged = null;
+		try
+		{
+			judged = OpenToJudge(path);
+			if (judged is { Type: not FileHandleType.RegularFile })
+			{
+				throw new InvalidDataException("It isn't a plain file.");
+			}
+
+			afterLook?.Invoke();
+			FileStream file = judged is null
+				? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
+				: new FileStream(judged, FileAccess.Read);
+			judged = null; // The stream's to close now.
+			return file;
+		}
+		finally
+		{
+			judged?.Dispose();
+		}
 	}
 
 	// Opened for reading and writing, though nothing is written: opening a pipe only to read it waits for a writer. The
-	// open follows a link, so the handle tells what the read would get.
-	private static void RefuseUnlessPlain(string path)
+	// open follows a link, so the handle tells what the read would get. Null for a file that can't be opened that way,
+	// though its length shows it's a plain one: most often one its user may only read, so it's opened again for that. An
+	// empty one can't be told from a pipe, so it's refused too.
+	private static SafeFileHandle? OpenToJudge(string path)
 	{
 		try
 		{
-			using SafeFileHandle handle = File.OpenHandle(
+			return File.OpenHandle(
 				path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
-			if (handle.Type == FileHandleType.RegularFile)
-			{
-				return;
-			}
 		}
-		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException) && HasContent(path))
 		{
-			// Most often a file its user may only read. An empty one can't be told from a pipe, so it's refused too.
-			if (HasContent(path))
-			{
-				return;
-			}
-
-			throw;
+			return null;
 		}
-
-		throw new IOException("It isn't a plain file.");
+		catch (UnauthorizedAccessException exception)
+		{
+			throw new InvalidDataException(exception.Message, exception);
+		}
 	}
 
 	// Whether the file, or the one a link leads to, has a length, which a pipe never has. Asking opens nothing.
@@ -101,6 +131,35 @@ internal static class JobJson
 		{
 			return false;
 		}
+	}
+
+	// Opens a lock for this command alone, making it when there's none, and never through a link: one at its name would
+	// lock, or make, a file elsewhere. A lock that's missing is made only where nothing stands, so a link planted since
+	// the look fails as a lock another command just made does. A link is an UnauthorizedAccessException, as a lock its
+	// user may not open is: neither frees by waiting, which an IOException would ask for. beforeMaking runs right before
+	// the lock is made.
+	internal static FileStream OpenLock(string path, Action? beforeMaking = null)
+	{
+		if (IsLink(path))
+		{
+			throw new UnauthorizedAccessException("It's a link.");
+		}
+
+		try
+		{
+			return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+		}
+		catch (FileNotFoundException)
+		{
+			beforeMaking?.Invoke();
+			return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+		}
+	}
+
+	// Whether a link stands at the path, whatever it leads to.
+	internal static bool IsLink(string path)
+	{
+		return new FileInfo(path).LinkTarget is not null;
 	}
 
 	internal static void Write<T>(string path, T value, JsonTypeInfo<T> type)

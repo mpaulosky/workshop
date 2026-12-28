@@ -643,7 +643,7 @@ public sealed class Pipeline(
 	///   Rejected when another command moved the job meanwhile, with no stop: its Stage or its history differs from
 	///   the first read's, and the issue then keeps the label of the Stage the job is at now. <c>Job.Busy</c> (a
 	///   <c>job.lock</c> that never frees),
-	///   <c>Job.LockDenied</c> (one that can't be opened for lack of permission) and <c>JobFile.Unreadable</c> (a
+	///   <c>Job.LockDenied</c> (one that is a link or can't be opened for lack of permission) and <c>JobFile.Unreadable</c> (a
 	///   <c>job.json</c> that can't be read again) refuse a move whose save can't be made. Each of the four, once the
 	///   issue's label has changed, puts the Stage's own label back, with a line in <see cref="CommentWarning" /> when
 	///   GitHub refuses that, and keeps the job's question.
@@ -1409,7 +1409,7 @@ public sealed class Pipeline(
 	/// <returns>
 	///   The jobs it ended, and the failure that stopped it, if one did. A job it couldn't end is left as it was, for the
 	///   next run. A job whose save can't be made stops the sync with <c>Job.Busy</c> (a <c>job.lock</c> that never
-	///   frees), <c>Job.LockDenied</c> (one that can't be opened for lack of permission) or
+	///   frees), <c>Job.LockDenied</c> (one that is a link or can't be opened for lack of permission) or
 	///   <c>JobFile.Unreadable</c>: it isn't listed as ended and stays at its Stage for the next run, with the
 	///   label the sync removed left off, since its pull request is merged.
 	/// </returns>
@@ -1735,18 +1735,28 @@ public sealed class Pipeline(
 	// Saves an existing job: takes its lock, reads job.json again and writes what the change makes of it, so a stop
 	// another command saved meanwhile is seen and kept. The lock, job.lock in the job's folder, is held only for that
 	// file work, never during a call to GitHub, and the operating system frees it when its holder ends. A refused
-	// change, a job that can't be read again, a lock that never frees (Job.Busy) and one that can't be opened for lack
-	// of permission (Job.LockDenied, refused at once, since waiting gives no permission) write nothing. Once the job
-	// is saved, a job that moved, merged, ended or resumed has its question deleted by the caller, so the board stops
-	// showing it.
+	// change, a job that can't be read again, a lock that never frees (Job.Busy) and one that is a link or can't be
+	// opened for lack of permission (Job.LockDenied, refused at once, since waiting changes neither) write nothing. Once
+	// the job is saved, a job that moved, merged, ended or resumed has its question deleted by the caller, so the board
+	// stops showing it.
 	private async Task<Outcome<Job>> SaveUnderLockAsync(
 		int issue, Func<Job, Outcome<Job>> change, CancellationToken cancellationToken)
 	{
 		JobFolder folder = folders.For(issue);
+		string path = Path.Combine(folder.Path, "job.lock");
 		FileStream? held;
 		try
 		{
-			held = await TakeLockAsync(folder, cancellationToken).ConfigureAwait(false);
+			held = await TakeLockAsync(path, cancellationToken).ConfigureAwait(false);
+		}
+		catch (UnauthorizedAccessException) when (JobJson.IsLink(path))
+		{
+			return Outcome<Job>.Fail(
+				"Job.LockDenied",
+				string.Create(
+					CultureInfo.InvariantCulture,
+					$"Job {issue}'s job.lock isn't opened, so job.json wasn't written: {WorktreeGit.Shown(path)} is a link, ")
+				+ "so remove it, then run it again.");
 		}
 		catch (UnauthorizedAccessException)
 		{
@@ -1755,7 +1765,7 @@ public sealed class Pipeline(
 				string.Create(
 					CultureInfo.InvariantCulture,
 					$"Job {issue}'s job.lock can't be opened, since permission to it is missing, so job.json wasn't "
-					+ $"written: give {Path.Combine(folder.Path, "job.lock")} back to the user that runs job.cs."));
+					+ $"written: give {path} back to the user that runs job.cs."));
 		}
 
 		if (held is null)
@@ -1786,18 +1796,17 @@ public sealed class Pipeline(
 	}
 
 	// Opens the job's lock for this command alone, trying again while another holds it; null when it never frees. A
-	// lock that can't be opened for lack of permission isn't a busy one and never frees by waiting, so its
-	// UnauthorizedAccessException, which is no IOException, leaves at once: SaveUnderLockAsync turns it into
+	// lock that is a link, or that can't be opened for lack of permission, isn't a busy one and never frees by waiting,
+	// so its UnauthorizedAccessException, which is no IOException, leaves at once: SaveUnderLockAsync turns it into
 	// Job.LockDenied, so the caller still undoes or reports what it did on GitHub.
-	private async Task<FileStream?> TakeLockAsync(JobFolder folder, CancellationToken cancellationToken)
+	private async Task<FileStream?> TakeLockAsync(string path, CancellationToken cancellationToken)
 	{
 		Func<TimeSpan, CancellationToken, Task> wait = delay ?? Task.Delay;
-		string path = Path.Combine(folder.Path, "job.lock");
 		for (int waits = 0; ; waits++)
 		{
 			try
 			{
-				return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+				return JobJson.OpenLock(path);
 			}
 			catch (IOException) when (waits < LockWaits)
 			{

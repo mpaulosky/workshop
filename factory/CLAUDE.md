@@ -198,11 +198,18 @@
   valid question is replaced; and a move, resume, merge or sync that can't delete it still finishes and exits 0, with
   one line in `Pipeline.CommentWarning` (`Job <issue> is at <stage>, but its question.json wasn't deleted:
   JobFile.Unwritable: <path> can't be deleted: <why>`), so the person removes it by hand. One that isn't a plain file,
-  such as a named pipe or a link to one, counts as one that can't be opened, and is never waited on. Every file
-  `JobJson.Write` and `JobFolder.WriteAnswer` save goes first to a new file beside it with an unpredictable name ending
-  in `.tmp` (`JobJson.WriteText`), so a link an agent plants is never written through, and a save that fails removes that
-  file. `gate.log`, `gate.md`, `factory/jobs/main-tests.log` and `factory/jobs/dashboard.html` are written through
-  `JobJson.WriteText` too.
+  such as a named pipe or a link to one, counts as one that can't be opened, and is never waited on. An empty one its
+  user may not write can't be told from a named pipe, so it's refused too: `job.cs ask` leaves it as it was and doesn't
+  replace it. Every file `JobJson.Write` and `JobFolder.WriteAnswer` save goes first to a new file beside it with an
+  unpredictable name ending in `.tmp` (`JobJson.WriteText`), so a link an agent plants is never written through, and a
+  save that fails removes that file. `gate.log`, `gate.md`, `factory/jobs/main-tests.log` and
+  `factory/jobs/dashboard.html` are written through `JobJson.WriteText` too. Every other file of a job is read the same
+  way: a named pipe in its place is never waited on. `JobFolder.ReadTextFiles` leaves out every file that is a link, so
+  the board never shows the text of a file outside the job's folder. `gate.log`, `gate.md`, `gate.json`,
+  `factory/jobs/main-tests.log` and `factory/jobs/dashboard.html` aren't written when a folder between the repository
+  root and the file is a link. `gate.cs` then answers `JobFile.Unwritable`, `gate.cs --baseline` `Gate.ChecksFailed` and
+  `dashboard.cs` exits 1, each naming the folder. `job.lock` and `factory/jobs/test-lessons.lock` are never opened
+  through a link: one at either name is refused at once with `Job.LockDenied` or `Lessons.LockDenied`.
 - `job.cs lessons` shows the test gaps reviews found, kept over all jobs in `factory/jobs/test-lessons.json`
   (`TestLessons`, through `Pipeline`): `{ "lessons": [ { "text", "jobs", "lastAdded" } ] }`, where `jobs` holds each
   job's issue once and `lastAdded` is when the last one was added. A finding in the `code` reviewer's answer may carry a
@@ -218,10 +225,11 @@
   (`FileShare.None`, tried again every 100 ms for 5 seconds through `Pipeline`'s `delay`) from before it reads the list
   until it's written. A failure costs only the lessons: `job.cs answer` still prints `SAVED review-code.json` and exits
   0, with `<code>: <message>` on stderr (`Pipeline.LessonsWarning`) and the list unchanged. The codes are `Lessons.Busy`
-  (the lock never freed), `Lessons.LockDenied` (no permission to open it, never waited for), `JobFile.Unreadable` (the
-  list can't be read or isn't of that shape, which is checked at each read, since agents can write the folder; a missing
-  list is empty) and `Lessons.NotWritten`. `job.cs lessons` prints at most 20, each `<count>`, a tab and the text, where
-  the count is how many jobs gave it: the most jobs first, then the latest `lastAdded`, or `No test lessons.`
+  (the lock never freed), `Lessons.LockDenied` (it's a link, or there's no permission to open it, never waited for),
+  `JobFile.Unreadable` (the list can't be read or isn't of that shape, which is checked at each read, since agents can
+  write the folder; a missing list is empty) and `Lessons.NotWritten`. `job.cs lessons` prints at most 20, each
+  `<count>`, a tab and the text, where the count is how many jobs gave it: the most jobs first, then the latest
+  `lastAdded`, or `No test lessons.`
   `job.cs lessons --remove <text>` takes out the one lesson with that text and prints `REMOVED <text>`, as the list held
   it. A failure of either command is a refusal, on stderr with exit code 1 and the list unchanged: `JobFile.Unreadable`
   for both, and for a removal also `Lessons.NotFound` (no lesson with that text) and the lock's and the write's codes.
@@ -283,7 +291,7 @@
   a new one, and `Job.MoveTo` and `job.cs merge` refuse a job that was ever stopped and has none since with
   `Job.NoGoAhead`. Every save of an existing job in `Pipeline` (stop, resume, move, merge, sync and `pr`) takes
   `job.lock` in the job's folder (`FileShare.None`, tried again up to 100 times, 100 ms apart, through `Pipeline`'s
-  `delay`, then `Job.Busy`; one that can't be opened for lack of permission is refused at once with
+  `delay`, then `Job.Busy`; one that is a link or can't be opened for lack of permission is refused at once with
   `Job.LockDenied`, never waited for, and takes the same paths as `Job.Busy` below), reads `job.json` again and
   keeps the stops it finds; the lock is held only for that file work, never during a call to GitHub, and the
   operating system frees it when its holder ends. A stop the second read
@@ -358,6 +366,8 @@
   - the Gate's `Gate.NoWorktree`, `Gate.NotJobBranch` (the worktree, not the branch), `Gate.DirtyWorktree`,
     `Gate.BuildFileAbove`, `Gate.ProtectedPath`, `Gate.KindViolation`, `Gate.ReceivedSnapshot`, `Gate.SnapshotChanged`,
     `Gate.LongLine`, `Gate.NotMeasured` and `Gate.LowCoverage`, and the log that a failed `checks.sh` on main names;
+  - the refusal of a linked folder above `gate.log`, `main-tests.log` or `dashboard.html` (the folder), and those of a
+    linked `job.lock` or `test-lessons.lock` (the lock);
   - the retro's line that says the total is incomplete (each model's name), and its lines under `## Follow-ups by file`
     (each file's path);
   - `clean.cs`'s `KEPT local <branch>: checked out at <path>, outside .worktrees/` and `REMOVED worktree <path>`.

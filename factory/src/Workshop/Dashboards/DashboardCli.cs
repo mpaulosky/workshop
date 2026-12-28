@@ -85,7 +85,7 @@ public sealed class DashboardCli(
 	/// <param name="cancellationToken">Stops the run, and the server.</param>
 	/// <returns>
 	///   0 when it wrote the page, the server stopped, or <c>--open</c> found the port already serving; 1 when the port
-	///   is taken without <c>--open</c>; 2 on bad arguments.
+	///   is taken without <c>--open</c>, or a folder above the page is a link, with nothing written; 2 on bad arguments.
 	/// </returns>
 	public async Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
@@ -125,11 +125,18 @@ public sealed class DashboardCli(
 	private async Task<int> WriteAsync(CancellationToken cancellationToken)
 	{
 		IReadOnlyList<DashboardJob> jobs = await LoadAsync(cancellationToken).ConfigureAwait(false);
-		Directory.CreateDirectory(folders.Root);
 		string page = folders.DashboardPath;
 		string html = DashboardPage.Render(
 			repository, jobs, time.GetUtcNow(), live: false, gitHubRepository: gitHubRepository);
 		cancellationToken.ThrowIfCancellationRequested(); // WriteText takes no token.
+		Outcome<bool> folder = folders.CheckFolder(folders.Root);
+		if (folder.ErrorCode is not null)
+		{
+			await error.WriteLineAsync($"dashboard: {folder.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
+			return 1;
+		}
+
+		Directory.CreateDirectory(folders.Root);
 		JobJson.WriteText(page, html);
 		await output.WriteLineAsync($"DASHBOARD {page}".AsMemory(), cancellationToken).ConfigureAwait(false);
 		return 0;

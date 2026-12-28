@@ -66,7 +66,28 @@ public sealed class JobFolders(string repositoryRoot)
 	public JobFolder For(int issue)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(issue);
-		return new JobFolder(issue, Root, WorktreesFolder);
+		return new JobFolder(issue, this);
+	}
+
+	// Whether files may be written in a folder under the repository root, or JobFile.Unwritable naming the first folder
+	// below the root, itself included, that is a link: agents can write factory/jobs, and the files would land where the
+	// link leads. The root and the folders above it are the person's own, so a link there is followed.
+	internal Outcome<bool> CheckFolder(string folder)
+	{
+		string current = RepositoryRoot;
+		foreach (string part in Path.GetRelativePath(RepositoryRoot, folder).Split(Path.DirectorySeparatorChar))
+		{
+			current = Path.Combine(current, part);
+			if (JobJson.IsLink(current))
+			{
+				return Outcome<bool>.Fail(
+					JobJson.Unwritable,
+					$"{WorktreeGit.Shown(current)} is a link, so nothing is written there: put a folder in its place, "
+					+ "then run the command again.");
+			}
+		}
+
+		return Outcome<bool>.Ok(true);
 	}
 
 	/// <summary>
