@@ -569,12 +569,20 @@ public sealed class ChecksSlowTierTests : IDisposable
 		(await BuildsAsync()).Should().HaveCount(4);
 	}
 
-	[Fact]
-	public async Task Checks_CommandsOtherThanTheBuilds_DoNotGetTheBuildsFolder()
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task Checks_CommandsOtherThanTheBuilds_DoNotGetTheBuildsFolder(bool scripts)
 	{
 		// Arrange: a tool manifest without reportgenerator, so the tools are restored and no coverage is merged.
 		await SetUpAsync(null, Fast);
-		await ScriptsAsync();
+		string[] targets = ["Tree.slnx"];
+		if (scripts)
+		{
+			await ScriptsAsync();
+			targets = [.. targets, "factory/bin/first.cs", "factory/bin/second.cs"];
+		}
+
 		await File.WriteAllTextAsync(
 			Path.Combine(Tree, "dotnet-tools.json"), "{}\n", TestContext.Current.CancellationToken);
 
@@ -583,6 +591,7 @@ public sealed class ChecksSlowTierTests : IDisposable
 
 		// Assert
 		exitCode.Should().Be(0, output + errors);
+		(await BuildsAsync()).Select(build => build.Target).Should().Equal(targets);
 		string[] seen = await File.ReadAllLinesAsync(
 			Path.Combine(FakeBin, "builds-folder"), TestContext.Current.CancellationToken);
 		seen.Should().Equal("gone");
