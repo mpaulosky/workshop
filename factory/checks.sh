@@ -649,7 +649,8 @@ sweep_leftovers
 # folder that is a link is entered, and no link in it is. A run that can't write there leaves it alone.
 sweep_cache() (
 	[[ -n "$cache" ]] && cd "$cache" 2>/dev/null && [[ -w . ]] || exit 0
-	LC_ALL=C find . -ignore_readdir_race -mindepth 1 -maxdepth 1 -type d -name 'workshop-run.*' -user "$EUID" -mmin +120 \
+	LC_ALL=C \
+		find . -ignore_readdir_race -mindepth 1 -maxdepth 1 -type d -name 'workshop-run.*' -user "$EUID" -mmin +120 \
 		-exec rm -rf -- {} + 2>/dev/null ||
 		echo "checks.sh: warning: couldn't remove every old run's folder in $cache; the checks' result stands" >&2
 )
