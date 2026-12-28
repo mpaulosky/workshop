@@ -411,10 +411,12 @@ folder_id() { LC_ALL=C stat -c '%F %d %i' -- "$1"; }
 # Copies the file or named pipe $2 in the folder $1 to the folder the caller stands in, for a name that dd and mkfifo may
 # not take: uutils' ones, which Ubuntu has, take only UTF-8. tar opens a file without following a link or waiting on a
 # pipe, and makes each entry only where nothing stands at its name. A link swapped in arrives as one, so the caller has
-# to look at what was made. A caller's TAR_OPTIONS never counts.
+# to look at what was made. --no-unquote keeps tar from reading an escape in the name, such as \057, a slash, and so from
+# looking up another path. A caller's TAR_OPTIONS never counts.
 copy_odd_name() (
 	unset TAR_OPTIONS
-	tar -C "$1" -cf - --no-recursion -- "./$2" | tar -xmf - --keep-old-files --no-same-owner --no-same-permissions
+	tar -C "$1" -cf - --no-unquote --no-recursion -- "./$2" |
+		tar -xmf - --keep-old-files --no-same-owner --no-same-permissions
 )
 
 # Copies what the folder $1 holds into the folder the caller stands in, and stops the caller at the first entry it can't
