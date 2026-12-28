@@ -434,10 +434,14 @@ dotnet run --no-launch-profile factory/bin/gate.cs -- --long-lines .
   yamllint, actionlint, zizmor, shellcheck and shfmt are installed on the machine; `checks.sh` stops with a clear
   message naming any that's missing.
 - The linters skip what doesn't exist yet: no workflows means no actionlint run.
-- A Markdown file whose path holds a line break fails the Markdown step, which names it with the line break escaped,
-  since markdownlint-cli2 passes over such a name without a word. Every other Markdown file is handed on as a literal
-  path, `:./<path>`, so a backslash or a bracket in its name is never read as a pattern. A name that isn't UTF-8 fails
-  the step too, since the linter can't open the file, unless the linter's settings ignore it.
+- A Markdown file whose path holds a line break (LF, a carriage return, U+2028 or U+2029) fails the Markdown step, which
+  names it with the line break escaped, since markdownlint-cli2 passes over such a name without a word. `checks.sh`
+  hands a name that holds a backslash or a glob character (one of `* ? [ ] { } ( ) | ! "`), in a folder's name too, or
+  that isn't UTF-8, on as a literal path, `:./<path>`, so it's never read as a pattern, and every other name as
+  `./<path>`. For a name in the literal form a bare folder name in the linter's `ignores` and its `gitignore` setting
+  don't count, while a pattern such as `docs/**` does. A name that isn't UTF-8 fails the step, since the linter can't
+  open the file, unless the linter's settings ignore it. Files gone from disk, and links that lead to nothing or to a
+  folder, are left out.
 - The line-width step leaves out the Workshop's own files, which `factory/workshop.json`'s `owned` lists: applying or
   updating the Workshop adds their lines, which the repository can't change. An update's PR carries its new list, and
   the Checks on that PR read it from the PR's own checkout. A job's Gate reads the main checkout's list, and a job
