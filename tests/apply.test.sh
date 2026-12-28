@@ -1767,14 +1767,16 @@ for into in "$1" "$1/in here"; do
 	echo two >one/two/down.txt
 	printf 'a\0b\0\0c' >nul.bin
 	seq 1 1000000 | head -c 5242887 >large.txt
-	for odd in .hidden -n " spaced" $'line\nbreak' $'not-utf8-\xff'; do echo "text of $odd" >"./$odd.txt"; done
+	for odd in .hidden -n " spaced" $'line\nbreak' $'not-utf8-\xff' $'back\\tslash-\xff'; do
+		echo "text of $odd" >"./$odd.txt"
+	done
 	for odd in .folder -p " folder" $'folder\nbreak' $'folder ends\n' $'folder-\xff'; do
 		mkdir "./$odd" && echo "text in $odd" >"./$odd/file"
 	done
 	ln -s one to-folder
 	ln -s $'no/such place\n' to-nowhere
 	ln -s $'no/such-\xff' $'to-\xff'
-	"${0%/*}/any-pipe" pipe $'pipe-\xff'
+	"${0%/*}/any-pipe" pipe $'pipe-\xff' $'pipe\\tslash-\xff'
 done
 FAKE
 chmod +x "$work/leave-all"
@@ -1788,7 +1790,8 @@ left_state() {
 		find . -mindepth 1 \( "${others[@]}" \) -prune -o -type f -exec sha256sum -z -- {} +
 	) | LC_ALL=C sort -z | tr '\0\n' '\n\001'
 }
-for row in "the caller's environment as it is" "BASHOPTS=failglob in the caller's environment"; do
+for row in "the caller's environment as it is" "BASHOPTS=failglob in the caller's environment" \
+	"TAR_OPTIONS in the caller's environment"; do
 	name="brings over whatever a test run leaves: $row"
 	new_row
 	touch "$work/tests-pass"
@@ -1799,6 +1802,8 @@ for row in "the caller's environment as it is" "BASHOPTS=failglob in the caller'
 		# The script's other patterns each need a match, or failglob ends the run before the copy.
 		mkdir -p "$rerun_dir/factory/bin" && echo "return;" >"$rerun_dir/factory/bin/matched.cs"
 	fi
+	# Either tar of a pair that takes this leaves out all it's given.
+	[[ "$row" != TAR_OPTIONS* ]] || row_env+=(TAR_OPTIONS='--exclude=*')
 	# A copy that opens the pipe would wait again as the run exits, which only KILL ends.
 	row_env+=(timeout -k 10 90)
 	row_checks
@@ -1808,6 +1813,30 @@ for row in "the caller's environment as it is" "BASHOPTS=failglob in the caller'
 	check "$name (the large file)" cmp "$work/odd/large.txt" "$own/large.txt"
 	nothing_left
 	[[ "$row" != BASHOPTS* ]] || rm -r "$rerun_dir/factory"
+done
+
+# A name that would be a path once its escapes are read: \057 is a slash, so it would lead through the link that the
+# folder beside it holds. It starts with a dot, so it's copied before that folder.
+escaped=$'.\\057z-\xff\\057to-outside\\057victim'
+for row in "a file" "a named pipe"; do
+	name="reads nothing through a link that an escape in a name leads to: $row"
+	new_row
+	touch "$work/tests-pass"
+	leaves "mkdir \"\$1/"$'z-\xff'"\" && ln -s '$outside' \"\$1/"$'z-\xff'"/to-outside\""
+	case "$row" in
+	*file) echo "echo 'text of its own' >\"\$1/\"'$escaped'" >>"$work/leave" ;;
+	*) echo "'$work/any-pipe' \"\$1/\"'$escaped'" >>"$work/leave" ;;
+	esac
+	row_checks
+	equals "$name (no text from outside)" "" "$(find "$own" -type f -exec grep -l 'kept: ' {} +)"
+	equals "$name (nothing outside changed)" "$untouched" "$(folder_state "$outside")"
+	equals "$name (the exit code)" 0 "$code"
+	equals "$name (the link)" "l $outside" "$(planted_state "$own/"$'z-\xff/to-outside')"
+	case "$row" in
+	*file) equals "$name (its own text)" "text of its own" "$(own_text "$escaped")" ;;
+	*) check "$name (the named pipe)" test -p "$own/$escaped" -a ! -L "$own/$escaped" ;;
+	esac
+	nothing_left
 done
 
 # The run's own results, swapped while the copy reads them. Without a cache folder they're in the row's temporary folder,
