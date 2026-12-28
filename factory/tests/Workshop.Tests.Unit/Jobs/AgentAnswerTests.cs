@@ -443,6 +443,8 @@ public sealed class AgentAnswerTests
 	[InlineData("changes", """{ "leftover": "x", "ruling": "spec", "widens": null, "reason": "y" }""")]
 	[InlineData("changes", """{ "leftover": "x", "ruling": "build", "widens": true, "reason": "y" }""")]
 	[InlineData("changes", """{ "leftover": "x", "ruling": "drop", "widens": "false", "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "follow-up", "widens": true, "reason": "y" }""")]
+	[InlineData("changes", """{ "leftover": "x", "ruling": "drop", "widens": true, "reason": "y" }""")]
 	public void Read_ApprovalWithAMalformedRuling_RefusesNamingItsPlace(string decision, string second)
 	{
 		// Arrange

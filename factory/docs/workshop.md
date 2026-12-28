@@ -333,8 +333,14 @@ repository's `factory/config.json` is ignored:
 | `claude-haiku-5-5` (prompts up to 100K) | 0.10 | 0.50 | 0.125 | 0.20 | 0.01 |
 | `claude-haiku-5-5` (prompts over 100K) | 0.50 | 2.50 | 0.625 | 1 | 0.05 |
 
-A model with no price logs a warning and counts as zero; it never stops a job. The dashboard marks that job's cost, and
-every total it's part of, as `incomplete`, and names the model in the job's panel.
+A cost shows as `incomplete` for either of two reasons:
+
+- A model has no price. It logs a warning and counts as zero, and never stops a job.
+- An agent record is a link that leads to nothing, or a named pipe or a link to one, and no session's folder has a
+  complete copy of that record. The record is skipped, so the total may be too low.
+
+The dashboard marks that job's cost, and every total it's part of, as `incomplete`, and names the models with no price
+in the job's panel.
 
 A routing change is a trial: `/quality-review <step> since <issue>` reviews the step again once enough jobs have run
 on it, against the same measures, and so does every other change to a step's agent. The skill measures one step across
@@ -837,6 +843,13 @@ at 200 characters. The verdict doesn't judge what code does: a changed `run:` st
 leaves a file `tightens`, so `tightens` means only that none of the above widened.
 
 `Directory.Packages.props` stays open, but the approver escalates any new package.
+
+A session's own git commands run outside the sandbox too, in checkouts whose git config a job's commands can write. The
+safe git command of the `workshop` and `branch-review` skills fetches only from `https://github.com/<repository>.git`,
+the trusted repository, and takes the programs that reach a remote or sign only from the person's own git config. It and
+the format command first make the status command's two looks, and stop with `NO WORKTREE` when git would answer for
+another folder. Before any command but a `log`, the safe git command also refuses a link in the git dir that git would
+write through, with `LINK IN GIT DIR`.
 
 ## The manual track
 

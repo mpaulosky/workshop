@@ -3,8 +3,76 @@
 2026-12-27. Improvements are grouped by the step where each change goes. "Issue" is where it's filed; a dash means it's
 only recorded here, to work from as we go.
 
-Parts: [improvements by step](#improvements-by-step), [evidence](#evidence),
-[tracking](#ongoing-track-the-workshops-work) and the [Fable/Opus replay trial](#replay-trial-fable-and-opus-builders).
+Parts: [first target](#first-target-fewer-follow-ups), [improvements by step](#improvements-by-step),
+[evidence](#evidence), [tracking](#ongoing-track-the-workshops-work) and the [Fable/Opus replay trial](#replay-trial-fable-and-opus-builders).
+
+## First target: fewer follow-ups
+
+A follow-up counts as a failure of the process: the job should have finished the work, or the spec should have accepted
+the limit. They pile up faster than they're worked, and a promoted one can leave more behind: #567 closed four gaps left
+by an earlier job and left eight.
+
+**As of 2026-12-27:** the `Follow-ups` issue (#471) held 34 open items and 143 ticked off. Where the approver's rulings
+are recorded (34 jobs), 44 of 353 leftovers were ruled `follow-up`, against 153 sent to the spec, 87 built and 69
+dropped.
+
+The 34 open items by cause. This is one reading of each item's text, not checked against the code.
+
+| Cause | Items | Jobs |
+| --- | --- | --- |
+| The same flaw, or a neighbouring one, in places the job didn't cover | 19 | 551, 567, 575, 588, 591, 600, 602 |
+| A rule or document sentence with no test | 3 | 549, 575, 602 |
+| A document left behind the code | 3 | 567, 591, 602 |
+| A flaky test, or one that fails in some environments | 3 | 567, 579, 591 |
+| Other small defects | 4 | 567, 575, 591 |
+| Work deliberately scheduled for later, so not a failure | 2 | 478 |
+
+So the first change to make is the Spec step's search for every place a rule applies. A related sign: 323 of the 464
+critical and warning findings in the saved reviews say the spec forbade the fix or had to change first.
+
+**The number to move:** follow-ups filed per merged job, and open items at each release.
+
+### The rule: what falls out goes back to the spec
+
+When a review or the approver finds something the job left out, the job returns to the Spec step, not to a follow-up.
+The spec-writer reevaluates what needs doing, including every other place the same rule applies, and the job builds
+from the updated spec.
+
+- Today the approver already sends a leftover to the spec (`spec`), and can also rule it `build`, `follow-up` or `drop`.
+  The rule removes `follow-up`.
+- A job can be widened only once, or twice with extra Rounds, and send-backs for tests are capped too. The rule needs a
+  decision on those limits. At the limit, the job should go to a person rather than file the rest.
+- Not decided: whether `drop` needs a tighter test, so that leftovers don't move there instead.
+
+### What rolling back instead would cost
+
+From the `cost.json` of the 133 merged jobs ($1,127 in all). These are estimates, not a measurement of a rule change.
+
+| What | Cost | Time |
+| --- | --- | --- |
+| One more Round inside the job | $1.50 to $5 | about 40 minutes |
+| A follow-up worked later as a one-Round job | $2.70 median, $3.40 mean | 45 minutes |
+| A follow-up worked later as a typical job | $5.20 median, $8.50 mean | 70 minutes |
+
+A return to the spec adds a spec-writer run ($0.90 median) and, when it runs, a spec review ($0.36) to the Round: about
+$2.70 to $6 in all. For the 9 jobs below, one or two returns each would be about $24 to $112.
+
+The low figure for a Round is the median of the agent runs named for Rounds 2 and up. The high one is the gap between
+jobs of one, two and three Rounds, which also reflects harder jobs.
+
+For the 32 open items that count, from 9 jobs:
+
+| Way | Estimate |
+| --- | --- |
+| Each of the 9 jobs returns to the spec once or twice | $24 to $112 |
+| Later, one job for each source job | $25 to $76 |
+| Later, one job for each item | $86 to $272 |
+
+- Rolling back costs about the same as batching later at the low end, and up to half as much again at the high end.
+  It's cheaper than one job per item, though the two ranges overlap.
+- It isn't bounded by itself: a review can find something new each Round. Jobs of four or more Rounds cost $26 at the
+  median, ten times a one-Round job. Keep a Round limit, and do the search in the Spec step first.
+- These figures are low. They leave out the lead session, and a team builder's session isn't counted (#631).
 
 ## Improvements by step
 
@@ -21,6 +89,9 @@ Within a step, the most useful comes first. The order is a judgement, not a meas
 | Change | Why | Issue |
 | --- | --- | --- |
 | For each rule, name every other command, caller and file it applies to, and say why any is left out. The spec reviewer checks the list against the code | Missed places (#507, #510, #514, #528, #549) | - |
+| Load the five files the spec most often falls short in, every time | Proposed ([files and cost](#which-files-the-spec-falls-short-in)) | #634 |
+| When closing a flaw, search for its pattern everywhere. Fix each place in this job, or record why it's accepted | The largest cause of [follow-ups](#first-target-fewer-follow-ups) | - |
+| Say what a safety fix defends against and what it accepts, so a review doesn't file an accepted limit | Gaps left in the same defence (#551, #567, #600) | - |
 | For each name, value or file the change reads, say which apply: missing, blank, unreadable, link, pipe, non-UTF-8 name | Missed odd cases (#436, #449, #454, #455, #551) | - |
 
 ### 3. Build, and what the builder is handed
@@ -42,11 +113,17 @@ Within a step, the most useful comes first. The order is a judgement, not a meas
 
 | Change | Why | Issue |
 | --- | --- | --- |
+| Check the spec's search for other places first, and report every place it missed in one Round | Missed places surface late, as follow-ups | - |
 | File findings per visit instead of deleting them when a job goes back to the spec | The only copy left is in a prompt | - (#611 keeps the findings in `handback.md`, not the files) |
 
 ### 6. Approve
 
-No change identified. The whole `mustFix` list already reaches the builder, and #611 keeps it in a file.
+The whole `mustFix` list already reaches the builder, and #611 keeps it in a file. For follow-ups:
+
+| Change | Why | Issue |
+| --- | --- | --- |
+| Send a leftover back to the spec, not to follow-ups ([rule](#the-rule-what-falls-out-goes-back-to-the-spec)) | Filed leftovers build the backlog | - |
+| Until the rule lands, give each `follow-up` ruling its cause | The causes had to be read by hand | - |
 
 ### 7. Pull request and merge
 
@@ -59,6 +136,7 @@ No change identified. The whole `mustFix` list already reaches the builder, and 
 
 | Change | Why | Issue |
 | --- | --- | --- |
+| Count follow-ups opened and closed per release, by cause | The backlog isn't counted today | #634 (by file only) |
 | Track quality, speed and cost by stage and model ([below](#ongoing-track-the-workshops-work)) | Nothing breaks results down by model or stage today | #615 (telemetry only) |
 | Choose models from like-for-like results ([trial](#replay-trial-fable-and-opus-builders)) | Routing by risk never gives two models the same kind of job | - |
 
@@ -95,6 +173,36 @@ Approve. The reasons are a reading of each move's note, not exact counts.
 
 The spec-writer and spec reviewer already get the test lessons and `factory/docs/testing.md`, so more of the same list
 is unlikely to be enough.
+
+### Which files the spec falls short in
+
+No file is commonly left out. Across 94 merged jobs, only two changed files (`README.md` and `ADOPTING.md`, once each)
+were never named in the final spec. That understates early misses, since a spec is overwritten on a send-back.
+
+What repeats is where it falls short. Critical and warning findings that needed a spec change, or that the spec forbade
+fixing, name 40 files across 62 jobs: 23 in one job only, 12 in three or more jobs, and 5 in five or more.
+
+| File | Jobs |
+| --- | --- |
+| `.claude/skills/workshop/SKILL.md` | 11 |
+| `factory/src/Workshop/Gates/Gate.cs` | 11 |
+| `factory/src/Workshop/Jobs/Pipeline.cs` | 8 |
+| `factory/src/Workshop/Gates/GitBranchChanges.cs` | 7 |
+| `factory/src/Workshop/Gates/GitProtectedPatch.cs` | 7 |
+
+**Proposed: load these five every time.** Together they're about 7,100 lines, roughly 100,000 tokens. On Opus that's
+about $0.50 to write into an agent's cache and $0.02 each turn, so about $1.50 for a 50-turn agent, against a median job
+of $5.20. Loading them only in the Spec step would cost much less. Not expected to close the gap alone: it's mostly cases
+and places inside files the spec already names.
+
+**Monitor it.** At each release, count by file the leftovers sent back to the spec and any follow-ups still filed. A
+file that shows up in 5 or more jobs gets added to the list. #634 settles that number, and whether it applies to the
+counts so far.
+
+The five above were picked from review findings. Counted by the follow-ups themselves (every item in #471, ticked or
+not), only two of them lead: `SKILL.md` (14 jobs) and `Gate.cs` (7). Also at 5 or more are `factory/CLAUDE.md` (8),
+`checks.sh` (7), `workshop.md` (7), `job.cs` (7), `clean.cs` (6) and `gate.cs` (5). Whether to add those now isn't
+decided. These count the files an item names, including a script it only mentions.
 
 ## Ongoing: track the Workshop's work
 

@@ -610,12 +610,19 @@
   status`. A checkout that differs, or can't be read whole, gets no `--list` and no fresh run. The fresh checkout is a
   worktree of the commit in a new folder of its own (`workshop-merge-tests-<id>`), made, looked above for a
   `nuget.config` and removed by the baseline's own code (`Gate.InNewCheckoutAsync`). A run that passes there is the only
-  one: its `TestResults` replace the worktree's, copied but for `checks-passed` and `checks-ignored`, with the coverage
-  report's file names changed to the worktree's, so the coverage rule, `flakyTests`, `gate.md` and a later run that
-  reuses the checks read them. When it can't stand in, `checks.sh --merge --in <worktree>` runs as for any other run and
-  alone gives the verdict, the count and `gate.log`. So none of the six fails a job, or changes its push or its hold. A
-  record that can't be made changes nothing about the run, and one that can't be read, or isn't a plain file, counts as
-  none.
+  one: its `TestResults` replace the worktree's, copied but for `checks-passed`, `checks-ignored` and `checks-files`,
+  with the coverage report's file names changed to the worktree's, so the coverage rule, `flakyTests`, `gate.md` and a
+  later run that reuses the checks read them. The report's names are changed before the copy starts. The copy goes into
+  a new folder in the person's cache folder, where sandboxed commands can't write, under a name no one can guess
+  (`workshop-results-<id>`). Each folder of it is checked not to be a link and each file is made only where nothing
+  stands at its name. The finished folder is then moved into place as `TestResults` in one step, so nothing is made in
+  or beside the worktree before that and nothing planted there is opened or entered. When that folder can't be made, or
+  the copy or the move fails, as a move between two file systems does, the copy is removed and the fresh run can't
+  stand in. Nor can it with a report that can't be read: a link, one in a folder that is a link, one that isn't a plain
+  file, an empty one, one that's no XML or one its user may not read. When it can't stand in, `checks.sh --merge --in
+  <worktree>` runs as for any other run and alone gives the verdict, the count and `gate.log`. So none of the six fails
+  a job, or changes its push or its hold. A record that can't be made changes nothing about the run, and one that can't
+  be read, or isn't a plain file, counts as none.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same
@@ -1044,6 +1051,11 @@
   follows it, by a process a job's commands left running.
 - The scripts in `factory/bin/` are C# file-based apps, which turn reflection-based JSON off: list every type the
   Workshop serializes in `factory/src/Workshop/WorkshopJson.cs`. `factory/` never references `src/`.
+- The safe git command of the `workshop` and `branch-review` skills fetches only from
+  `https://github.com/<repository>.git`, the trusted repository, and takes the programs that reach a remote or sign only
+  from the person's own git config. It and the format command first make the status command's two looks, and stop with
+  `NO WORKTREE` when git would answer for another folder. Before any command but a `log`, the safe git command also
+  refuses a link in the git dir that git would write through, with `LINK IN GIT DIR`.
 - `shoot.cs` runs the job's preview host (`browser.preview.project`; with no `browser.preview` it prints `NONE`) on its
   UI port (`browser` in `factory/config.json`: each
   job gets `portBase + portStride * issue`, plus 0 for the builder, 1 for UX and 2 for UI) and shoots each changed page,
@@ -1072,10 +1084,13 @@
   brings its prices, and a `prices` section left in a `factory/config.json` is ignored. A model with no price counts as
   $0 and is listed as `UNPRICED`; add it there, in the Workshop's own repository.
   An `agent-<id>.meta.json` or `agent-<id>.jsonl` that is a link whose target is gone (its session was deleted) is
-  skipped. Unless another session's folder has a complete, readable copy of that agent's record, nothing says whose run
-  it was, so every job priced from that projects folder gets `mayBeTooLow` in its `cost.json`, and `cost.cs <issue>`
-  prints an `INCOMPLETE` line before its `TOTAL` or `NONE`. Only a meta file, or a transcript of the priced job, that
-  is there but can't be opened still fails the cost.
+  skipped. A named pipe, or a link to one, in a record's place is skipped and marked the same way, and never waited on.
+  Unless another session's folder has a complete, readable copy of that agent's record, nothing says whose run it was,
+  so every job priced from that projects folder gets `mayBeTooLow` in its `cost.json`, and `cost.cs <issue>` prints an
+  `INCOMPLETE` line before its `TOTAL` or `NONE`. Any other meta file, or transcript of the priced job, that is there
+  but can't be opened still fails the cost, also when it's a link that can't be followed (a loop, or a target in a
+  folder that can't be searched). Two kinds of file can't be told from a pipe, so they are skipped and marked too: an
+  empty file its user may not write, and a file its user may not write behind a link whose target's name isn't UTF-8.
   `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
   of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
   `isSidechain`, so no agent run is counted twice.
@@ -1083,10 +1098,10 @@
   issue on, or started on a day or later) from their folders and prints Markdown for `/workshop retro`: how they ended,
   Rounds and send-backs (to the builder, and under `### Sent back for tests` the ones `JobEvent.Tests` marks),
   escalations, the `risks` each escalating approval listed and why a person dropped one, cost by role and Kind, with a
-  line right after the total that says it's incomplete and names the models with no price when a job in it has any
-  (`unpriced` in its `cost.json`), every
-  Round's findings (`JobFolder.ReadAnswers` reads `rounds/` too), per job how many findings repeat an earlier Round's
-  rule (`### Repeated rules`, from each finding's `repeats`) and follow-ups. It only reads; an answer it can't read is
+  line right after the total that says it's incomplete when a cost in it has models with no price (`unpriced` in its
+  `cost.json`), which it names, or has `mayBeTooLow`, with or without such a model, every Round's
+  findings (`JobFolder.ReadAnswers` reads `rounds/` too), per job how many findings repeat an earlier Round's rule
+  (`### Repeated rules`, from each finding's `repeats`) and follow-ups. It only reads; an answer it can't read is
   listed under "Not counted".
 - `summary.cs <results folder>` writes `summary.md` there from `checks.sh`'s `steps.tsv` (outcome, milliseconds and
   name per step), the test projects' `*.trx` reports and `coverage/SummaryGithub.md`. It lists at most 30 failed tests,
@@ -1143,13 +1158,20 @@
   bytes and its path, with a space between them and a NUL at the end. A `--docs` pass also keeps the earlier list's
   entries whose paths aren't documents, and a run that fails or is killed leaves the last pass's list as it was. A
   command a job left running can plant links there, or put a link or another folder in the place of `TestResults/`
-  itself. So each file is written under a new name and renamed into place. The steps, the reports, the reruns' logs and
+  itself. So each file is made under a new name, only where nothing stands at it, and renamed into place: a name that's
+  taken fails the run, which records no pass. The steps, the reports, the reruns' logs and
   the summary are written in a folder of the run's own first, another `workshop-run.<random>` that no test run gets as
   its `TMPDIR`. The run's own results folder is made in the person's cache folder, where sandboxed commands can't write,
   and in the temporary folder only when that can't be written. The results are brought over before a pass is recorded
   and from the `EXIT` trap, which removes the folder, and each top-level one replaces what stands at its name whole, a
   folder included. The script never goes by name alone into a folder in `TestResults/`: it copies the results into a new
-  one there, checks which folder it entered and holds it open, and renames each from there. A run whose `TestResults/`
+  one there, checks which folder it entered and holds it open, and renames each from there. Each folder of that copy, a
+  nested one too, is checked once it's entered, and each file in it, and `.started`, is made only where nothing stands
+  at its name, so nothing planted there is opened or written through. A name that's taken ends the copy, and so does a
+  folder its user can't read. A link is copied as a link, a named pipe is made anew, and a socket or a device is left
+  out with a warning. Ubuntu's `dd` and `mkfifo` (uutils) refuse a name that isn't UTF-8, so GNU `tar` copies a file or
+  a pipe whose name holds anything but printable ASCII, under the same rules. The `--docs` run and
+  the run of a tree with no `.slnx` bring their results over before they record a pass too. A run whose `TestResults/`
   isn't the folder it made any more writes and deletes nothing there, says so, and fails unless its pass was already
   recorded. The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after
   the passing run's start, when the list that run wrote, `TestResults/checks-files`, names it and it's gone or its
