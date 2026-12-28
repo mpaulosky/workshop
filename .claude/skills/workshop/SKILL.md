@@ -1919,15 +1919,22 @@ present head, show neither a copy nor the file in `factory/jobs/`, and say that 
       unreadable included, it exits 0 once the pull request has merged, and 1 after 15 minutes:
 
       ```bash
+      # Slow calls count too: no call and no sleep runs past the deadline.
+      deadline=$(($(date +%s) + 900))
       # A failed read can still print something, so only a read that succeeded counts.
       cadence=$(timeout 30 gh api 'repos/<repository>/actions/variables/RELEASE_CADENCE' --jq .value 2>/dev/null) \
         || cadence=
-      [ "$cadence" = milestone ] && exit 0
+      # In any letter case, as release.yml compares it, and in a way macOS's bash 3.2 can run.
+      [[ "$cadence" == [Mm][Ii][Ll][Ee][Ss][Tt][Oo][Nn][Ee] ]] && exit 0
       for look in $(seq 15); do
-        merged=$(timeout 30 gh pr list --repo <repository> --state merged \
+        left=$((deadline - $(date +%s)))
+        [ "$left" -gt 0 ] || break
+        merged=$(timeout $((left < 30 ? left : 30)) gh pr list --repo <repository> --state merged \
           --search 'Add release blog for PR #<pr> in:title' --json number --jq '.[].number' 2>/dev/null) \
           && [ -n "$merged" ] && exit 0
-        sleep 60
+        left=$((deadline - $(date +%s)))
+        [ "$left" -gt 0 ] || break
+        sleep $((left < 60 ? left : 60))
       done; exit 1
       ```
 
