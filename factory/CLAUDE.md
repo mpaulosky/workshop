@@ -619,10 +619,10 @@
   or beside the worktree before that and nothing planted there is opened or entered. When that folder can't be made, or
   the copy or the move fails, as a move between two file systems does, the copy is removed and the fresh run can't
   stand in. Nor can it with a report that can't be read: a link, one in a folder that is a link, one that isn't a plain
-  file, an empty one, one that's no XML or one its user may not read. When it can't stand in, `checks.sh --merge --in <worktree>` runs as for
-  any other run and alone gives the verdict, the count and `gate.log`. So none of the six fails a job, or changes its
-  push or its hold. A record that can't be made changes nothing about the run, and one that can't be read, or isn't a
-  plain file, counts as none.
+  file, an empty one, one that's no XML or one its user may not read. When it can't stand in, `checks.sh --merge --in
+  <worktree>` runs as for any other run and alone gives the verdict, the count and `gate.log`. So none of the six fails
+  a job, or changes its push or its hold. A record that can't be made changes nothing about the run, and one that can't
+  be read, or isn't a plain file, counts as none.
   On a Workshop job it fails a changed protected path that intake's `protectedFiles` doesn't name exactly, or that the
   Workshop owns, with `Gate.ProtectedPath`, and lists the ones it names as `protectedChanged`. Then `--push` doesn't
   push: it writes `held` to `gate.json` and prints `HELD <issue>`, unless the job's go-ahead recorded the same
