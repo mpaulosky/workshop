@@ -1506,12 +1506,14 @@ public sealed class BranchReviewSkillTests
 				// repository is.
 				bool moved = path.StartsWith("/moved/", StringComparison.Ordinal);
 				path = moved ? path["/moved".Length..] : path;
-				string file = Path.Combine(_folder, path.Split('?')[0].TrimStart('/'));
+				string file = Path.GetFullPath(Path.Combine(_folder, path.Split('?')[0].TrimStart('/')));
 				bool away = moved && known && !path.Contains("/info/refs", StringComparison.Ordinal);
-				bool there = known && !away && File.Exists(file);
-				byte[] body = there ? await File.ReadAllBytesAsync(file, _stop.Token) : [];
+				byte[]? found = known && !away && IsBelow(_folder, file) && File.Exists(file)
+					? await File.ReadAllBytesAsync(file, _stop.Token)
+					: null;
+				byte[] body = found ?? [];
 				string status = !known ? "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\""
-					: away ? "302 Found\r\nLocation: " + path : there ? "200 OK" : "404 Not Found";
+					: away ? "302 Found\r\nLocation: " + path : found is not null ? "200 OK" : "404 Not Found";
 				await stream.WriteAsync(
 					System.Text.Encoding.ASCII.GetBytes(
 						$"HTTP/1.1 {status}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"),
@@ -1523,6 +1525,11 @@ public sealed class BranchReviewSkillTests
 				// git closed the connection first.
 			}
 		}
+
+		// A request may name a file above the served folder. The look stays a method of its own: CodeQL counts no
+		// `StartsWith` written beside the read as a check of the path.
+		private static bool IsBelow(string folder, string file) =>
+			file.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 	}
 
 	private const string AddFile = "add -- a.txt";
