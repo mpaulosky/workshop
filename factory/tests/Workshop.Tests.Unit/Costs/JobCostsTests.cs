@@ -10,6 +10,7 @@
 using System.Text.Json;
 
 using Workshop.Costs;
+using Workshop.Issues;
 using Workshop.Jobs;
 
 namespace Workshop.Tests.Unit.Costs;
@@ -37,7 +38,12 @@ public sealed class JobCostsTests : IDisposable
 	private const string BuilderOf7 = """{"agentType":"workshop-builder","description":"#7 builder round 1"}""";
 	private const string ExploreOf42 = """{"agentType":"Explore","description":"#42 look around"}""";
 
+	// How long a call may take before it counts as waiting on a named pipe for ever.
+	private static readonly TimeSpan PipeWait = TimeSpan.FromSeconds(30);
+
 	private static readonly string s_fourDollars = Reply("claude-opus-5-5", 1_000_000, 0);
+	private static readonly AgentRunCost s_fourDollarRun =
+		new("workshop-builder", "#42 builder round 1", 1_000_000, 0, 4m);
 
 	private readonly TempDirectory _root = new();
 	private readonly TempDirectory _projects = new();
@@ -610,6 +616,179 @@ public sealed class JobCostsTests : IDisposable
 		written.Value.MayBeTooLow.Should().BeFalse();
 	}
 
+	// What stands in each place of agent a1's record in session-1, as PutInPlaceAsync puts it there: null for nothing.
+	[Theory]
+	[InlineData("pipe", "transcript")]
+	[InlineData("pipe", null)]
+	[InlineData("pipe", "link to nothing")]
+	[InlineData(BuilderOf42, "pipe")]
+	[InlineData(BuilderOf7, "pipe")]
+	[InlineData(ExploreOf42, "pipe")]
+	[InlineData(null, "pipe")]
+	[InlineData("pipe", "pipe")]
+	[InlineData("link to a pipe", "transcript")]
+	[InlineData(BuilderOf42, "link to a pipe")]
+	[InlineData("link to a link to a pipe", "transcript")]
+	[InlineData(BuilderOf42, "link to a link to a pipe")]
+	[InlineData(BuilderOf42, "relative link to a pipe in a linked folder")]
+	[InlineData("pipe of mode 0444", "transcript")]
+	[InlineData(BuilderOf42, "pipe of mode 0444")]
+	[InlineData("link to a pipe of mode 0444", "transcript")]
+	[InlineData(BuilderOf42, "link to a pipe of mode 0444")]
+	[InlineData("pipe of mode 0000", "transcript")]
+	[InlineData(BuilderOf42, "pipe of mode 0000")]
+	[InlineData("link to a pipe of mode 0000", "transcript")]
+	[InlineData(BuilderOf42, "link to a pipe of mode 0000")]
+	[InlineData(BuilderOf42, "pipe", true)]
+	public async Task WriteAsync_NamedPipeInARecordsPlace_SkipsItAndMarksTheCostWithoutWaiting(
+		string? meta, string? transcript, bool metaElsewhere = false)
+	{
+		// Arrange
+		if (transcript == "relative link to a pipe in a linked folder")
+		{
+			LinkFolderWithARelativeTranscriptLink("session-1");
+			string target = Path.Combine(_root.Path, "elsewhere", "transcripts", "agent-a1.jsonl");
+			File.Delete(target);
+			await PipeAsync(target);
+		}
+		else
+		{
+			await PutInPlaceAsync("session-1", "agent-a1.meta.json", meta);
+			await PutInPlaceAsync("session-1", "agent-a1.jsonl", transcript);
+		}
+
+		if (metaElsewhere)
+		{
+			Place("session-2", "agent-a1.meta.json", BuilderOf42);
+		}
+
+		Record("session-2", "a2", BuilderOf42);
+
+		// Act
+		Outcome<JobCost> withARun = await WriteWithinPipeWaitAsync(42);
+		Outcome<JobCost> withNone = await WriteWithinPipeWaitAsync(8);
+
+		// Assert
+		withARun.ErrorCode.Should().BeNull(withARun.Message);
+		withNone.ErrorCode.Should().BeNull(withNone.Message);
+		foreach (JobCost cost in new[] { withARun.Value!, SavedCost(42) })
+		{
+			cost.Runs.Should().Equal(s_fourDollarRun);
+			cost.TotalUsd.Should().Be(4m);
+			cost.MayBeTooLow.Should().BeTrue();
+		}
+
+		foreach (JobCost cost in new[] { withNone.Value!, SavedCost(8) })
+		{
+			cost.Runs.Should().BeEmpty();
+			cost.TotalUsd.Should().Be(0m);
+			cost.MayBeTooLow.Should().BeTrue();
+		}
+	}
+
+	[Theory]
+	[InlineData("pipe", "transcript", true, BuilderOf42)]
+	[InlineData("pipe", "transcript", false, BuilderOf42)]
+	[InlineData(BuilderOf42, "pipe", true, BuilderOf42)]
+	[InlineData(BuilderOf42, "pipe", false, BuilderOf42)]
+	[InlineData("link to a pipe", "transcript", true, BuilderOf42)]
+	[InlineData("link to a pipe", "transcript", false, BuilderOf42)]
+	[InlineData(BuilderOf42, "link to a pipe", true, BuilderOf42)]
+	[InlineData(BuilderOf42, "link to a pipe", false, BuilderOf42)]
+	[InlineData("pipe", "transcript", true, BuilderOf7)]
+	public async Task WriteAsync_NamedPipeWithACompleteCopyElsewhere_LeavesTheCostUnmarked(
+		string meta, string transcript, bool pipeSortsFirst, string copysMeta)
+	{
+		// Arrange
+		(string piped, string copy) = pipeSortsFirst ? ("session-1", "session-2") : ("session-2", "session-1");
+		await PutInPlaceAsync(piped, "agent-a1.meta.json", meta);
+		await PutInPlaceAsync(piped, "agent-a1.jsonl", transcript);
+		Record(copy, "a1", copysMeta);
+		AgentRunCost[] runs = copysMeta == BuilderOf42 ? [s_fourDollarRun] : [];
+
+		// Act
+		Outcome<JobCost> written = await WriteWithinPipeWaitAsync(42);
+
+		// Assert
+		written.ErrorCode.Should().BeNull(written.Message);
+		written.Value!.Runs.Should().Equal(runs);
+		written.Value.TotalUsd.Should().Be(copysMeta == BuilderOf42 ? 4m : 0m);
+		written.Value.MayBeTooLow.Should().BeFalse();
+	}
+
+	[Theory]
+	[InlineData("write-protected record", 1, 4)]
+	[InlineData("links to a write-protected record", 1, 4)]
+	[InlineData("empty transcript", 1, 0)]
+	[InlineData("link to an empty transcript", 1, 0)]
+	[InlineData("empty meta", 0, 0)]
+	public async Task WriteAsync_PlainRecordEmptyOrWriteProtected_IsJudgedAsBefore(string record, int runs, int usd)
+	{
+		// Arrange
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes.");
+		string outside = Path.Combine(_root.Path, "plain");
+		Directory.CreateDirectory(outside);
+		(bool linked, bool writeProtected, string meta, string transcript) = record switch
+		{
+			"write-protected record" => (false, true, BuilderOf42, s_fourDollars),
+			"links to a write-protected record" => (true, true, BuilderOf42, s_fourDollars),
+			"empty transcript" => (false, false, BuilderOf42, string.Empty),
+			"link to an empty transcript" => (true, false, BuilderOf42, string.Empty),
+			"empty meta" => (false, false, string.Empty, s_fourDollars),
+			_ => throw new ArgumentOutOfRangeException(nameof(record), record, "No such row."),
+		};
+		string folder = linked ? outside : Subagents("session-1");
+		foreach ((string name, string text) in new[] { ("agent-a1.meta.json", meta), ("agent-a1.jsonl", transcript) })
+		{
+			string path = Path.Combine(folder, name);
+			await File.WriteAllTextAsync(path, text, TestContext.Current.CancellationToken);
+			if (writeProtected && !OperatingSystem.IsWindows())
+			{
+				File.SetUnixFileMode(path, UnixFileMode.UserRead);
+			}
+		}
+
+		if (linked)
+		{
+			LinkRun(outside, "session-1");
+		}
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().BeNull(written.Message);
+		written.Value!.Runs.Select(run => run.Usd).Should().Equal(Enumerable.Repeat((decimal)usd, runs));
+		written.Value.TotalUsd.Should().Be(usd);
+		written.Value.MayBeTooLow.Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task WriteAsync_TranscriptLinkWhoseTargetCantBeOpened_FailsWithCostUnreadableAndWritesNothing()
+	{
+		// Arrange
+		string closed = Path.Combine(_root.Path, "closed.jsonl");
+		await File.WriteAllTextAsync(closed, s_fourDollars, TestContext.Current.CancellationToken);
+		Place("session-1", "agent-a1.meta.json", BuilderOf42);
+		string link = Path.Combine(Subagents("session-1"), "agent-a1.jsonl");
+		File.CreateSymbolicLink(link, closed);
+		if (!OperatingSystem.IsWindows())
+		{
+			File.SetUnixFileMode(closed, UnixFileMode.None);
+		}
+
+		Assert.SkipWhen(
+			CanRead(link), "Unix file modes make the transcript unreadable, unless the user reads any file.");
+
+		// Act
+		Outcome<JobCost> written = await _costs.WriteAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		written.ErrorCode.Should().Be("Cost.Unreadable");
+		written.Message.Should().StartWith($"{link}: ");
+		File.Exists(CostPath).Should().BeFalse();
+	}
+
 	[Fact]
 	public async Task ReadCost_CostJsonFromBeforeTheMark_ReadsAsUnmarked()
 	{
@@ -640,6 +819,70 @@ public sealed class JobCostsTests : IDisposable
 		{
 			return false;
 		}
+	}
+
+	// Runs it on a thread of its own, so an open that waits on a named pipe for ever fails the test and doesn't hang it.
+	private Task<Outcome<JobCost>> WriteWithinPipeWaitAsync(int issue)
+	{
+		CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+		return Task.Run(() => _costs.WriteAsync(issue, cancellationToken), cancellationToken)
+			.WaitAsync(PipeWait, cancellationToken);
+	}
+
+	private JobCost SavedCost(int issue)
+	{
+		return new JobFolders(_root.Path).For(issue).ReadCost().Value!;
+	}
+
+	// Puts something in a record's place: nothing (null), a link to nothing, a $4 transcript, a named pipe, a link to
+	// one, straight or through another link, or a file with this text.
+	private async Task PutInPlaceAsync(string session, string name, string? what)
+	{
+		string path = Path.Combine(Subagents(session), name);
+		string target = Path.Combine(_root.Path, "pipes", name);
+		switch (what)
+		{
+			case null:
+				break;
+			case "link to nothing":
+				LinkToNothing(session, name);
+				break;
+			case "transcript":
+				Place(session, name, s_fourDollars);
+				break;
+			case "pipe" or "pipe of mode 0444" or "pipe of mode 0000":
+				await PipeAsync(path, ModeIn(what));
+				break;
+			case "link to a pipe" or "link to a pipe of mode 0444" or "link to a pipe of mode 0000":
+				await PipeAsync(target, ModeIn(what));
+				File.CreateSymbolicLink(path, target);
+				break;
+			case "link to a link to a pipe":
+				await PipeAsync(target, ModeIn(what));
+				string between = Path.Combine(_root.Path, $"between-{name}");
+				File.CreateSymbolicLink(between, target);
+				File.CreateSymbolicLink(path, between);
+				break;
+			default:
+				Place(session, name, what);
+				break;
+		}
+	}
+
+	private static string ModeIn(string what)
+	{
+		int at = what.IndexOf(" of mode ", StringComparison.Ordinal);
+		return at < 0 ? "0600" : what[(at + " of mode ".Length)..];
+	}
+
+	// A named pipe nobody writes to, so a reader that opens it waits for ever.
+	private static async Task PipeAsync(string path, string mode = "0600")
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no named pipes in a folder.");
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		CommandResult made = await new ProcessCommandRunner("mkfifo").RunAsync(
+			["-m", mode, path], TestContext.Current.CancellationToken);
+		made.ExitCode.Should().Be(0, made.Error);
 	}
 
 	private async Task WriteFactoryFile(string name, string text)
