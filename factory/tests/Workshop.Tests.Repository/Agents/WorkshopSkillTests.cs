@@ -9074,7 +9074,7 @@ public sealed class WorkshopSkillTests
 			else
 			{
 				$"{exit}|{output}|{error}".Should().Be("2||NO WORKTREE\n");
-				calls.Where(call => !call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal))
+				calls.Where(call => !call.Contains(" rev-parse ", StringComparison.Ordinal))
 					.Should().BeEmpty("git is asked nothing else before the command refuses");
 				calls.Should().HaveCount(
 					BranchReviewSkillTests.TopLevelLooks(row), "the look at `.git` refuses before git is asked");
@@ -9101,6 +9101,285 @@ public sealed class WorkshopSkillTests
 	private const string DocsFolder =
 		"It and the format command first make the status command's two looks, and stop with `NO WORKTREE` when git would "
 		+ "answer for another folder.";
+
+	private const string CountsAFileOnlyAsTheStatusCommand =
+		"It counts a `.git` file only as the status command does.";
+
+	private const string GitDirUnderWorktrees =
+		"A `.git` file counts only when git's own absolute git dir is a folder directly under the `worktrees` folder of "
+		+ "the main checkout's `.git`, and that folder's `gitdir` file names this folder's `.git`, so one that names the "
+		+ "main checkout's `.git` or another repository never does.";
+
+	private const string OwnCommonGitDir =
+		"For `.`, a `.git` folder counts only when it's also its own common git dir, so one with a `commondir` file that "
+		+ "names another never does.";
+
+	// Each command that looks at a `.git` file, with the skill it stands in: the look has to be in every one.
+	private static readonly string[] s_looks =
+	[
+		"status workshop", "status branch-review", "safe workshop", "safe branch-review", "diff", "undo", "merge", "format",
+	];
+
+	// Each state whose git dir isn't the folder's own: the state, the command, the folder it's run from, the folder it's
+	// given, git's command for the safe git command, whether CDPATH is set and, where it's taken, what it prints and
+	// leaves.
+	public static TheoryData<string, string, string, string, string, bool, string?> GitDirRows()
+	{
+		const string Commit = "commit -m 'fix(x): One'";
+		const string Subject = "log -1 --format=%s";
+		const string Job = ".worktrees/7";
+		TheoryData<string, string, string, string, string, bool, string?> rows = [];
+		foreach (string look in s_looks)
+		{
+			foreach (string state in new[]
+			{
+				"main", "other", "other-worktree", "sibling", "commondir", "no-gitdir", "nested", "prefix",
+			})
+			{
+				rows.Add(state, look, "work", Job, Commit, false, null);
+			}
+
+			rows.Add("main", look, "work", Job, Commit, true, null);
+			rows.Add("sound", look, "work", Job, Commit, false, look.Split(' ')[0] switch
+			{
+				"status" => " M a.txt\nA  new.txt\n|head=first merging=no",
+				"safe" => "[feature/7-job <id>] fix(x): One\n 1 file changed, 1 insertion(+)\n create mode 100644 new.txt\n"
+					+ "|head=fix(x): One merging=no",
+				"diff" => "diff --git a/a.txt b/a.txt\nindex <id>..<id> 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n"
+					+ "-one\n+two\n|head=first merging=no",
+				"undo" => "|head=first merging=no",
+				"merge" => "|head=second merging=no",
+				_ => "|head=first merging=no dotnet=format App.slnx",
+			});
+		}
+
+		foreach (string skill in new[] { "workshop", "branch-review" })
+		{
+			foreach (string state in new[] { "main", "other", "sibling", "git-folder" })
+			{
+				rows.Add(state, $"status {skill}", "work/.worktrees/7", ".", "", false, null);
+				rows.Add(state, $"safe {skill}", "work/.worktrees/7", ".", "fetch origin main", false, null);
+				rows.Add(state, $"safe {skill}", "work/.worktrees/7", ".", Commit, false, null);
+			}
+
+			foreach (string state in new[]
+			{
+				"forged", "gitdir-link", "gitdir-other", "gitdir-pipe", "main-commondir",
+			})
+			{
+				rows.Add(state, $"status {skill}", "work", Job, "", false, null);
+			}
+
+			// A bare repository is no main checkout's `.git`.
+			rows.Add("bare", $"status {skill}", "bare-worktree", ".", "", false, null);
+			rows.Add("main", $"safe {skill}", "work", ".", "worktree remove --force .worktrees/7", false, null);
+			rows.Add("other", $"safe {skill}", "work", ".", "worktree remove --force .worktrees/7", false, null);
+			foreach ((string state, string from, string folder, string status) in new[]
+			{
+				("sound", "work", ".", "A  staged.txt\n"),
+				("sound", "work/.worktrees/7", ".", " M a.txt\nA  new.txt\n"),
+				("inner", "work/.worktrees/8", Job, ""),
+				("sound", "link", ".", "A  staged.txt\n"),
+				("sound", "link", Job, " M a.txt\nA  new.txt\n"),
+				("relative", "work", Job, " M a.txt\nA  new.txt\n"),
+				("relative", "work/.worktrees/7", ".", " M a.txt\nA  new.txt\n"),
+				// The `gitdir` file names the folder through a link: the same folder by its physical path.
+				("gitdir-logical", "work", Job, " M a.txt\nA  new.txt\n"),
+			})
+			{
+				rows.Add(state, $"status {skill}", from, folder, "", false, status + "|head=first merging=no");
+				rows.Add(state, $"safe {skill}", from, folder, Subject, false, "first\n|head=first merging=no");
+			}
+		}
+
+		return rows;
+	}
+
+	// A `.git` file can name any git dir: the main checkout's own, another worktree's or another repository's. git then
+	// answers for the folder asked about with that one's head and index, so the top-level folder looks right.
+	[Theory]
+	[MemberData(nameof(GitDirRows))]
+	public async Task EveryLook_GitDirNotTheFoldersOwn_FailsWithNoWorktree(
+		string state, string look, string from, string folder, string command, bool cdpath, string? done)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(look);
+		ArgumentNullException.ThrowIfNull(command);
+		string skill = Path.Combine(
+			RepositoryRoot.Find(),
+			look.EndsWith(" branch-review", StringComparison.Ordinal)
+				? ".claude/skills/branch-review/SKILL.md"
+				: ".claude/skills/workshop/SKILL.md");
+		string kind = look.Split(' ')[0];
+		string script = kind switch
+		{
+			"status" => BranchReviewSkillTests.StatusCommand(skill),
+			"safe" => BranchReviewSkillTests.SafeGitScript(
+				BranchReviewSkillTests.SafeGitCommand(skill),
+				folder,
+				command.StartsWith("worktree remove", StringComparison.Ordinal) ? ".worktrees/7" : "",
+				command),
+			"diff" => BashBlock("--ignore-submodules=dirty <form>").Replace("<form>", "", StringComparison.Ordinal),
+			"undo" => BashBlock("reset --merge"),
+			"merge" => BashBlock("workshop-merge-main").Replace("<main>", "$MAIN", StringComparison.Ordinal),
+			_ => BashBlock("command dotnet format").Replace("<solution>", "App.slnx", StringComparison.Ordinal),
+		};
+		script = script.Replace("<folder>", folder, StringComparison.Ordinal).Replace("<n>", "7", StringComparison.Ordinal);
+		string scratch = Directory.CreateTempSubdirectory("git-dir-test-").FullName;
+		string standIns = Path.Combine(scratch, "bin");
+		string callsPath = Path.Combine(scratch, "calls");
+		string text = Regex.Replace(
+			await File.ReadAllTextAsync(skill, TestContext.Current.CancellationToken), @"\s+", " ");
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(
+				$"STATE={state} KIND={kind}\n{BranchReviewSkillTests.AnotherFolderSetup}\n"
+					+ $"{BranchReviewSkillTests.ActingFolderSetup}\n{GitDirSetup}",
+				scratch,
+				scratch,
+				"linked");
+			setupExit.Should().Be(0, $"the scratch repository should be set up:\n{setupError}");
+
+			// Act
+			(_, string plainGit, _) = await RunBashAsync(
+				"""
+				root=$(pwd -P)
+				for at in $(git -C "$SCRATCH/$(cat asked)" rev-parse --absolute-git-dir --path-format=absolute \
+					--git-common-dir); do
+					echo -n "${at#"$root"/} "
+				done
+				""",
+				scratch,
+				scratch,
+				"linked");
+			(_, string before, _) = await RunBashAsync(
+				BranchReviewSkillTests.EverythingInScratch, scratch, scratch, "linked");
+			(int exit, string output, string error) = await RunBashAsync(
+				"export MAIN=$(git -C \"$SCRATCH/trusted/remote.git\" rev-parse main)\n"
+					+ $"cd \"$SCRATCH/{from}\"\nexport NOTE_CALLS=1 GIT_CONFIG_GLOBAL=\"$SCRATCH/person\"\n"
+					+ (cdpath ? "export CDPATH=\"$SCRATCH/control\"\n" : "") + script,
+				scratch,
+				scratch,
+				"linked",
+				standIns);
+			string[] calls = await File.ReadAllLinesAsync(callsPath, TestContext.Current.CancellationToken);
+			(_, string after, _) = await RunBashAsync(
+				BranchReviewSkillTests.EverythingInScratch, scratch, scratch, "linked");
+			(_, string read, _) = await RunBashAsync(
+				"""
+				cd "$SCRATCH/work/.worktrees/7"
+				merging=no; [[ ! -e ../../.git/worktrees/7/MERGE_HEAD ]] || merging=yes
+				subject=$(git log -1 --format=%s "$(git rev-parse -q --verify HEAD^2 || echo HEAD)")
+				echo -n "|head=$subject merging=$merging"
+				[[ ! -e $SCRATCH/dotnet ]] || echo -n " dotnet=$(cat "$SCRATCH/dotnet")"
+				""",
+				scratch,
+				scratch,
+				"linked");
+
+			// Assert
+			if (done is not null)
+			{
+				exit.Should().Be(0, error);
+				Regex.Replace(output + read, "[0-9a-f]{7,64}", "<id>").Should().Be(done, "the command's work is done");
+			}
+			else
+			{
+				$"{exit}|{output}|{error}".Should().Be("2||NO WORKTREE\n");
+				after.Should().Be(before, "nothing is changed or made, in any checkout or in ~/.cache");
+				before.Should().Contain("./work/staged.txt", "a command that acted has to have something to change");
+				calls.Should().NotBeEmpty().And.OnlyContain(
+					call => call.Contains(" rev-parse ", StringComparison.Ordinal), "git lists nothing before the refusal");
+				plainGit.Should().Be(
+					state switch
+					{
+						"main" => "work/.git work/.git ",
+						"other" => "other/.git other/.git ",
+						"other-worktree" or "forged" => "other/.git/worktrees/7 other/.git ",
+						"sibling" => "work/.git/worktrees/9 work/.git ",
+						"commondir" => "work/.git/worktrees/7 other/.git ",
+						"nested" => "work/.git/worktrees/a/b work/.git ",
+						"prefix" => "work/.git/worktrees-x/7 work/.git ",
+						"git-folder" => "work/.worktrees/7/.git work/.git ",
+						"main-commondir" => "work/.git other/.git ",
+						"bare" => "bare.git/worktrees/bare-worktree bare.git ",
+						_ => "work/.git/worktrees/7 work/.git ",
+					},
+					"plain git takes this git dir and common git dir there");
+			}
+
+			string[] described = kind switch
+			{
+				"status" or "safe" when look.EndsWith("workshop", StringComparison.Ordinal) =>
+					["- **The status command.**", "- **The worktree diff.**"],
+				"status" or "safe" =>
+					["The status command, here and in section 5", "The safe git command, here and in sections"],
+				"diff" => ["- **The worktree diff.**", "- **The merge undo.**"],
+				"undo" => ["- **The merge undo.**", "- **The safe git command.**"],
+				"merge" => ["It computes the merge of `<main>` into the worktree's head", "There are two such ends"],
+				_ => ["**The format command** runs `dotnet format`", "That rerun of the merge after a failed check"],
+			};
+			SkillText.Between(text, described[0], described[1]).Should().ContainAll(
+				kind is "status" or "safe"
+					? [GitDirUnderWorktrees, OwnCommonGitDir]
+					: [CountsAFileOnlyAsTheStatusCommand]);
+		}
+		finally
+		{
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// Puts the worktree of the work checkout in the row's state, beside another repository with a worktree, and notes the
+	// folder plain git is asked about. In the undo's rows a merge is open in every git dir.
+	private const string GitDirSetup = """
+		cp -r "$SCRATCH/control" "$SCRATCH/other"
+		git -C "$SCRATCH/other" worktree repair .worktrees/7 > /dev/null
+		cd "$SCRATCH/work"
+		dir="$SCRATCH/work/.git" job="$SCRATCH/work/.worktrees/7" other="$SCRATCH/other/.git"
+		asked=work/.worktrees/7 own="$dir/worktrees/7"
+		git -C "$job" add new.txt
+		# The merge script needs a clean worktree, and makes `~/.cache` itself, though it leaves nothing in it.
+		if [[ $KIND == merge ]]; then
+			mkdir "$SCRATCH/home/.cache"; printf 'one\n' > "$job/a.txt"; git -C "$job" rm -q -f new.txt
+		fi
+		point() { printf 'gitdir: %s\n' "$1" > "$job/.git"; }
+		move() { # <git dir>: the worktree's git dir, sound but for its place
+			mkdir -p "${1%/*}"; mv "$own" "$1"; printf '%s\n' "$dir" > "$1/commondir"; point "$1"
+		}
+		case $STATE in
+			sound) ;;
+			main) point "$dir" ;;
+			other) point "$other" ;;
+			other-worktree) point "$other/worktrees/7" ;;
+			sibling) git worktree add -q .worktrees/9 -b fix/9-x; point "$dir/worktrees/9" ;;
+			commondir) printf '%s\n' "$other" > "$own/commondir" ;;
+			no-gitdir) rm "$own/gitdir" ;;
+			nested) move "$dir/worktrees/a/b" ;;
+			prefix) move "$dir/worktrees-x/7" ;;
+			git-folder) rm "$job/.git"; mkdir "$job/.git"; cp "$dir/HEAD" "$job/.git"; echo "$dir" > "$job/.git/commondir" ;;
+			forged) printf '%s\n' "$job/.git" > "$other/worktrees/7/gitdir"; point "$other/worktrees/7" ;;
+			gitdir-link) mv "$own/gitdir" "$own/real"; ln -s real "$own/gitdir" ;;
+			gitdir-other) printf '%s\n' "$SCRATCH/other/.worktrees/7/.git" > "$own/gitdir" ;;
+			gitdir-pipe) rm "$own/gitdir"; mkfifo "$own/gitdir" ;;
+			gitdir-logical) printf '%s\n' "$SCRATCH/link/.worktrees/7/.git" > "$own/gitdir" ;;
+			main-commondir) printf '%s\n' "$other" > "$dir/commondir"; asked=work ;;
+			bare) git clone -q --bare "$dir" "$SCRATCH/bare.git"; asked=bare-worktree
+				git -C "$SCRATCH/bare.git" worktree add -q "$SCRATCH/bare-worktree" main ;;
+			inner) git worktree add -q .worktrees/8 -b fix/8-x
+				git worktree add -q .worktrees/8/.worktrees/7 -b fix/8-inner ;;
+			relative) point ../../.git/worktrees/7; printf '../../../.worktrees/7/.git\n' > "$own/gitdir" ;;
+			*) exit 1 ;;
+		esac
+		if [[ $KIND == undo ]]; then
+			for at in "$dir" "$other" "$other"/worktrees/7 "$dir"/worktrees*/7 "$dir"/worktrees/9 "$dir"/worktrees/a/b; do
+				[[ ! -e $at/HEAD ]] || git --git-dir="$dir" rev-parse origin/main > "$at/MERGE_HEAD"
+			done
+		fi
+		echo "$asked" > "$SCRATCH/asked"
+		printf '#!/bin/bash\necho "$*" > "$SCRATCH/dotnet"\n' > "$SCRATCH/bin/dotnet"; chmod +x "$SCRATCH/bin/dotnet"
+		""";
 
 	// The design document and the scripts' notes are where a person reads what a session runs outside the sandbox.
 	[Theory]
@@ -9533,7 +9812,7 @@ public sealed class WorkshopSkillTests
 		script.Should().Contain("safe=(command git --no-pager --no-replace-objects ");
 		script.Should().Contain("mine=(\"${safe[@]}\" --git-dir=\"$own/git\" -C \"$own\")");
 		named.Should().Be(1, "the script names git itself once, in `safe`");
-		calls.Should().Be(14, "these are the script's git calls, the ones in `$(...)` and before a pipe included");
+		calls.Should().Be(16, "these are the script's git calls, the ones in `$(...)` and before a pipe included");
 		started.Should().Be(calls, "each git call starts with `safe` or `mine`");
 		uses.Should().Be(calls + 1, "`safe` and `mine` start nothing but those calls, and `mine` itself");
 	}
@@ -9658,13 +9937,13 @@ public sealed class WorkshopSkillTests
 
 		result.Inherited.Should().Be(row == "inherited" ? "kept\n" : "");
 		result.LeftInCache.Should().BeEmpty("the command removes the folder of its index copy, empty or not");
-		gitCalls.Should().HaveCount(4).And.OnlyContain(
+		gitCalls.Should().HaveCount(6).And.OnlyContain(
 			call => call.StartsWith("command git --no-pager -C \"$folder\" ", StringComparison.Ordinal),
 			"a pager starts only on a terminal, so the option is read from the text");
-		gitCalls[3].Should().EndWith(" --no-optional-locks \\");
+		gitCalls[5].Should().EndWith(" --no-optional-locks \\");
 		script.Should().Contain("command cp -p -- ", "the copy keeps the index's time, which git compares a file's with");
 		gitCalls[0].Should().Contain("rev-parse --show-toplevel");
-		gitCalls[1].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
+		gitCalls[3].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
 	}
 
 	// A plain `git merge --abort` in a manual Job's worktree runs what its git config and attributes name. Each
@@ -9725,12 +10004,12 @@ public sealed class WorkshopSkillTests
 			planted, "plain `git merge --abort` has to run the planted program, or a quiet run here proves nothing");
 		result.ShellControl.Should().Equal(result.ShellExpected, "every stand-in has to run and print in such a shell");
 		result.WorkRan.Should().BeFalse("the command runs no planted program");
-		gitCalls.Should().HaveCount(4).And.OnlyContain(
+		gitCalls.Should().HaveCount(5).And.OnlyContain(
 			call => call.StartsWith("command git --no-pager -C \"$folder\" ", StringComparison.Ordinal));
 		gitCalls[0].Should().Contain("rev-parse --show-toplevel");
-		gitCalls[1].Should().Contain("rev-parse --absolute-git-dir) && [[ -f $dir/MERGE_HEAD ]]");
-		gitCalls[2].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
-		gitCalls[3].Should().EndWith(" reset --merge");
+		script.Should().Contain("[[ -f $dir/MERGE_HEAD ]] || { builtin echo 'NO MERGE' >&2; exit 1; }\n");
+		gitCalls[3].Should().Contain("config --name-only --get-regexp '^(filter|hook)\\.') || [[ $? -eq 1 ]]");
+		gitCalls[4].Should().EndWith(" reset --merge");
 		script.Should().NotContain("merge --abort", "that command applies an autostash, which runs a merge driver");
 		result.Inherited.Should().Be(row == "inherited" ? "kept\n" : "");
 		if (status is null)
@@ -9814,7 +10093,7 @@ public sealed class WorkshopSkillTests
 			: BashBlock("--ignore-submodules=dirty <form>").Replace(
 				"<form>", command["diff".Length..].TrimStart(), StringComparison.Ordinal);
 		int listing = script.IndexOf("config --name-only", StringComparison.Ordinal);
-		int firstRead = undo ? script.IndexOf("rev-parse --absolute-git-dir", StringComparison.Ordinal) : listing;
+		int firstRead = undo ? script.IndexOf("MERGE_HEAD", StringComparison.Ordinal) : listing;
 
 		// Act
 		ManualWorktree result = await RunInManualWorktreeAsync(

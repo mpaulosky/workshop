@@ -197,7 +197,7 @@ public sealed class BranchReviewSkillTests
 			shellControl.Should().Equal(
 				shell.Length == 0 ? [] : WorkshopSkillTests.EveryStandInPrinted,
 				"every stand-in has to run and print in such a shell, or a quiet run here proves nothing");
-			gitCalls.Should().HaveCount(3).And.OnlyContain(
+			gitCalls.Should().HaveCount(5).And.OnlyContain(
 				call => call.StartsWith("git --no-pager -C \"$folder\" ", StringComparison.Ordinal),
 				"a pager starts only on a terminal, so the option is read from the text of every git call");
 			if (planted && row.StartsWith("hook-config", StringComparison.Ordinal)
@@ -231,8 +231,9 @@ public sealed class BranchReviewSkillTests
 		"export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=\"$SCRATCH/excludes\"\n";
 
 	// The folders plain git names in `.worktrees/7` in each state where it answers for another folder or repository,
-	// and how many times the command may ask git before it refuses: never before the look at the `.git` passes. Where
-	// `.` holds a sound `.git` folder, git is asked for its git dir too.
+	// and how many times the command may ask git before it refuses: never before the look at the `.git` passes. An
+	// accepted row asks for the top-level folder, for the git dir and the common git dir of the checkout it's run from
+	// and of the folder, and then lists the settings and the changes.
 	// git run in a worktree without a `.git` of its own answers for the checkout around it, a link at `.git` for
 	// another worktree, and `core.worktree` for the folder it names, so the status would be another folder's.
 	[Theory]
@@ -246,15 +247,15 @@ public sealed class BranchReviewSkillTests
 	// A repository of its own in the job's place: only a linked worktree's `.git` file counts there.
 	[InlineData("git-folder", ".worktrees/7", "control/.worktrees/7 control/.worktrees/7/.git", 0)]
 	// The main checkout, whose `.git` is a folder, and a linked worktree, each asked for as `.`.
-	[InlineData("main-clean", ".", "control control/.git", 4, "")]
-	[InlineData("main-changes", ".", "control control/.git", 4, " M a.txt\n?? main-new.txt\n")]
-	[InlineData("linked-dot", ".", "control control/.git", 3, " M a.txt\n?? new.txt\n")]
+	[InlineData("main-clean", ".", "control control/.git", 7, "")]
+	[InlineData("main-changes", ".", "control control/.git", 7, " M a.txt\n?? main-new.txt\n")]
+	[InlineData("linked-dot", ".", "control control/.git", 7, " M a.txt\n?? new.txt\n")]
 	[InlineData("main-core-worktree", ".", "control-other control/.git", 1)]
 	[InlineData("cdpath-no-git", ".worktrees/7", "control control/.git", 0)]
-	[InlineData("cdpath-main", ".", "control control/.git", 4, " M a.txt\n?? main-new.txt\n")]
+	[InlineData("cdpath-main", ".", "control control/.git", 7, " M a.txt\n?? main-new.txt\n")]
 	// A checkout reached through a symbolic link, with the shell's logical path naming the link.
-	[InlineData("symlinked-dot", ".", "control control/.git", 4, " M a.txt\n?? main-new.txt\n")]
-	[InlineData("symlinked-worktree", ".worktrees/7", "control control/.git", 3, " M a.txt\n?? new.txt\n")]
+	[InlineData("symlinked-dot", ".", "control control/.git", 7, " M a.txt\n?? main-new.txt\n")]
+	[InlineData("symlinked-worktree", ".worktrees/7", "control control/.git", 7, " M a.txt\n?? new.txt\n")]
 	public async Task StatusCommand_GitAnswersForAnotherFolder_FailsBeforeTheListing(
 		string row, string folder, string plainGit, int gitCalls, string? printed = null)
 	{
@@ -664,13 +665,14 @@ public sealed class BranchReviewSkillTests
 			gitCalls.Should().Equal(
 				[
 					"git --no-pager -C \"$at\" rev-parse --show-toplevel 2> /dev/null) == \"$at\" ]] \\",
-					"git --no-pager -C \"$at\" rev-parse --absolute-git-dir 2> /dev/null) == \"$at/.git\" ]]; } \\",
+					"git --no-pager -C \"$spot\" rev-parse --absolute-git-dir 2> /dev/null)",
+					"git --no-pager -C \"$spot\" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)",
 					"git --no-pager -C \"$place\" config --name-only --get-regexp '^(filter|hook|merge)\\.' "
 						+ "|| [[ $? -eq 1 ]] \\",
-					"git --no-pager -C \"${places[0]}\" config --show-scope -z --get-regexp \"$kinds\" \\",
+					"git --no-pager -C \"$first\" config --show-scope -z --get-regexp \"$kinds\" \\",
 					"git merge-file -L %X -L %S -L %Y --marker-size=%L %A %O %B' ;;",
 					"git --no-pager --no-replace-objects --no-lazy-fetch -c core.commitGraph=false --shallow-file \"\"",
-					"git --no-pager -C \"${places[0]}\" pull \"${options[@]}\" -- \"$own/git\" refs/heads/main",
+					"git --no-pager -C \"$first\" pull \"${kept[@]}\" -- \"$own/git\" refs/heads/main",
 					"git --no-pager -C \"$folder\" <command>",
 				],
 				"a pager starts only on a terminal, so the option is read from the text of the git calls it makes");
@@ -717,7 +719,7 @@ public sealed class BranchReviewSkillTests
 
 	// The safe git command for one folder and one git command, with the worktree a removal also lists, and for a
 	// pull with the prefix the skill writes before the last line's `command`.
-	private static string SafeGitScript(
+	internal static string SafeGitScript(
 		string block,
 		string folder,
 		string worktree,
@@ -734,7 +736,7 @@ public sealed class BranchReviewSkillTests
 			.Replace("<command>", command, StringComparison.Ordinal);
 
 	// The one fenced bash block of a skill that is the safe git command, without the indentation it's written with.
-	private static string SafeGitCommand(string path)
+	internal static string SafeGitCommand(string path)
 	{
 		string block = Regex.Matches(
 				File.ReadAllText(path), @"^ *```bash\n(.*?)^ *```$", RegexOptions.Singleline | RegexOptions.Multiline)
@@ -883,6 +885,7 @@ public sealed class BranchReviewSkillTests
 	private const string Trusted = "trusted/remote";
 	private const string FetchOther = "fetch origin other";
 	private const string PullOther = "pull --ff-only origin other";
+	private const string PullOursOther = "pull --ff-only -s ours origin other";
 	private const string TrustedAddress = "fetch https://github.com/trusted/remote.git main";
 
 	private static bool IsPull(string command) => command.StartsWith("pull ", StringComparison.Ordinal);
@@ -1000,6 +1003,8 @@ public sealed class BranchReviewSkillTests
 	// The command itself names another remote's branch, which that remote has.
 	[InlineData("origin-url", FetchOther, 0, OnlyOriginMoved)]
 	[InlineData("origin-url", PullOther, 0, BranchMovedToo)]
+	// An option's value written as a word of its own is dropped too, so git refuses the option left without it.
+	[InlineData("noted-origin-url", PullOursOther, 1, OnlyOriginMoved)]
 	[InlineData("diverged", Fetch, 0, OnlyOriginMoved)]
 	[InlineData("diverged", Pull, 0, BranchMovedToo)]
 	[InlineData("none-given", Fetch, 1, NothingMoved)]
@@ -1072,6 +1077,18 @@ public sealed class BranchReviewSkillTests
 			File.Exists(Path.Combine(scratch, "work", ".git", "refs", "remotes", "origin", "main.lock")).Should().Be(
 				row == "ref-lock", "a lock someone else holds is left");
 			evil.Should().NotBe(0, "no object of the other repository arrives");
+			if (row == "noted-origin-url")
+			{
+				string[] pull =
+				[
+					.. (await File.ReadAllLinesAsync(
+							Path.Combine(scratch, "calls"), TestContext.Current.CancellationToken))
+						.Where(call => call.Contains(" pull ", StringComparison.Ordinal))
+						.Should().ContainSingle().Subject.Split(' '),
+				];
+				pull.Should().Contain("-s").And.NotContain(["ours", "origin", "other"]);
+				File.Exists(Path.Combine(scratch, "work", ".git", "MERGE_HEAD")).Should().BeFalse();
+			}
 		}
 		finally
 		{
@@ -1293,7 +1310,7 @@ public sealed class BranchReviewSkillTests
 				own-git-proxy) git config remote.origin.url git://far.invalid/trusted/remote.git ;;
 				credential* | own-credential* | own-header | own-askpass)
 					git config remote.origin.url "${web}trusted/remote.git" ;;
-				origin-url) git config remote.origin.url "$SCRATCH/evil.git" ;;
+				origin-url | noted-origin-url) git config remote.origin.url "$SCRATCH/evil.git" ;;
 				origin-refspec) git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/evil ;;
 				branch-remote) git config branch.main.remote "$SCRATCH/evil.git"
 					git config branch.main.merge refs/heads/other ;;
@@ -1363,6 +1380,7 @@ public sealed class BranchReviewSkillTests
 		}
 		case $ROW in
 			failed-listing) standin git '[[ " $* " != *" config --show-scope "* ]] || exit 7' ;;
+			noted-origin-url) standin git 'echo "$*" >> "$SCRATCH/calls"' ;;
 			failed-folder) standin mktemp 'exit 7' ;;
 			failed-move) standin mv '[[ "${@: -1}" != *.pack ]] || exit 7' ;;
 			pack-link) mv "$objects/pack" "$SCRATCH/moved"; ln -s "$SCRATCH/moved" "$objects/pack" ;;
@@ -1552,16 +1570,17 @@ public sealed class BranchReviewSkillTests
 			}
 
 			$"{exit}|{output}|{error}".Should().Be("2||NO WORKTREE\n");
-			string[] others =
-			[
-				.. calls.Where(call => !call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal)),
-			];
-			others.Should().HaveCount(
-				worktree.Length > 0 ? 1 : 0, "git is asked nothing else but the git dir of a sound `.git` folder");
-			others.Where(call => !call.EndsWith(" rev-parse --absolute-git-dir", StringComparison.Ordinal))
-				.Should().BeEmpty();
-			calls.Should().HaveCount(
-				(worktree.Length > 0 ? 2 : 0) + TopLevelLooks(row), "the look at `.git` refuses before git is asked");
+			calls.Where(call => !call.Contains(" rev-parse ", StringComparison.Ordinal))
+				.Should().BeEmpty("git is asked nothing but where its folders are");
+			calls.Count(call => call.EndsWith(" rev-parse --show-toplevel", StringComparison.Ordinal)).Should().Be(
+				(worktree.Length > 0 ? 1 : 0) + TopLevelLooks(row), "the look at `.git` refuses before git is asked");
+			if (row == "empty-git-file")
+			{
+				string refused = Path.Combine(from, worktree.Length > 0 ? worktree : folder);
+				calls.Where(call => worktree.Length == 0 || call.Contains($"/{refused} ", StringComparison.Ordinal))
+					.Should().BeEmpty("git is never asked about a place whose `.git` file is empty");
+			}
+
 			before.Should().Contain("./work/staged.txt", "the comparison has to read the checkout");
 			after.Should().Be(before, "nothing is changed or made, in either checkout or in ~/.cache");
 		}
@@ -1583,7 +1602,7 @@ public sealed class BranchReviewSkillTests
 		""";
 
 	// Gives the work checkout something to act on: a trusted `main` with a commit it hasn't merged, and a staged change.
-	private const string ActingFolderSetup = """
+	internal const string ActingFolderSetup = """
 		dir="$SCRATCH/work/.git"
 		mkdir "$SCRATCH/trusted" "$SCRATCH/home"
 		git clone -q --bare "$dir" "$SCRATCH/trusted/remote.git"
@@ -1605,6 +1624,222 @@ public sealed class BranchReviewSkillTests
 		(cd "$SCRATCH/work"; main add staged.txt)
 		[[ $ROW != main-git-link ]] || { mv "$dir" "$SCRATCH/moved.git"; ln -s "$SCRATCH/moved.git" "$dir"; }
 		""";
+
+	// Each link git would write through, under the commands that would, and the links no such command writes through: the
+	// path below the main checkout's git dir, where the command runs, what stands behind the link and, for a command that
+	// goes on, what it prints and leaves.
+	public static TheoryData<string, string, string, bool, bool, string?> LinkRows()
+	{
+		const string Worktree = ".worktrees/7";
+		const string RemoveSeventh = "worktree remove --force .worktrees/7";
+		TheoryData<string, string, string, bool, bool, string?> rows = [];
+		foreach (string command in new[] { Fetch, Pull })
+		{
+			bool control = command == Fetch;
+			rows.Add("logs/refs/remotes/origin/main", ".", command, control, false, null);
+			rows.Add("refs/remotes/origin", ".", command, control, false, null);
+			foreach (string link in new[] { "refs/remotes/origin/main", "refs/remotes", "refs", "logs", "packed-refs" })
+			{
+				rows.Add(link, ".", command, false, false, null);
+			}
+		}
+
+		rows.Add("FETCH_HEAD", ".", Pull, true, false, null);
+		rows.Add("logs/HEAD", ".", Pull, true, false, null);
+		rows.Add("ORIG_HEAD", ".", Pull, false, false, null);
+		rows.Add("worktrees/7/COMMIT_EDITMSG", Worktree, CommitStaged, true, false, null);
+		rows.Add("worktrees/7/logs/HEAD", Worktree, CommitStaged, true, false, null);
+		rows.Add("logs/refs/heads/feature/7-job", Worktree, CommitStaged, false, false, null);
+		rows.Add("worktrees/7/index", Worktree, AddFile, false, false, null);
+		// A link that leads nowhere, which git would follow and make the file behind it.
+		rows.Add("worktrees/7/MERGE_MSG", Worktree, MergeMain, false, false, null);
+		rows.Add("index", ".", Diff, false, false, null);
+		rows.Add("worktrees", ".", AddDetachedElsewhere, false, false, null);
+		rows.Add("worktrees/7/planted", ".", RemoveSeventh, false, false, null);
+		// Names a pattern, a list read line by line or a search that follows links would miss.
+		rows.Add("hooks-old", ".", Fetch, false, false, null);
+		rows.Add("refs/heads/around", ".", Fetch, false, false, null);
+		rows.Add("refs/heads/a\nb", ".", Fetch, false, false, null);
+		rows.Add("refs/heads/not-utf8", ".", Fetch, false, false, null);
+		rows.Add("logs/closed", ".", Fetch, false, false, null);
+		rows.Add("logs/refs/remotes/origin/main", ".", Fetch, false, true, null);
+		// The folders that hold no ref, no reflog and no top-level file, and a command that writes nothing.
+		rows.Add("hooks", ".", Fetch, false, false, "|origin=second staged=new.txt ");
+		rows.Add("info", Worktree, AddFile, false, false, "|origin=first staged=a.txt new.txt ");
+		rows.Add(
+			"objects",
+			Worktree,
+			"diff --no-ext-diff --no-textconv",
+			false,
+			false,
+			"diff --git a/a.txt b/a.txt\nindex 5626abf..f719efd 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n"
+				+ "|origin=first staged=new.txt ");
+		rows.Add("logs/HEAD", ".", LastSubject, false, false, "first\n|origin=first staged=new.txt ");
+		return rows;
+	}
+
+	// git writes a ref, a reflog or a file at the top of its git dir through a link that stands in its place or above it,
+	// into whatever file or folder the link leads to. The command refuses such a link before it writes anything.
+	[Theory]
+	[MemberData(nameof(LinkRows))]
+	public async Task SafeGitCommand_LinkInTheGitDir_RefusesBeforeAnythingIsWritten(
+		string link, string folder, string command, bool control, bool cdpath, string? done)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(link);
+		ArgumentNullException.ThrowIfNull(command);
+		if (link == "logs/closed" && Environment.IsPrivilegedProcess)
+		{
+			Assert.Skip("root can list every folder, so the row proves nothing.");
+		}
+
+		string script = SafeGitScript(
+			SafeGitCommand(WorkshopSkillPath),
+			folder,
+			command.StartsWith("worktree remove", StringComparison.Ordinal) ? ".worktrees/7" : "",
+			command,
+			command == Pull);
+		// Only a merge needs the trusted `main` there already: elsewhere the repository lacks its commit.
+		string row = command == MergeMain ? "linked" : "main-linked";
+		string scratch = Directory.CreateTempSubdirectory("link-test-").FullName;
+		string callsPath = Path.Combine(scratch, "calls");
+
+		try
+		{
+			(int setupExit, _, string setupError) = await RunBashAsync(
+				$"LINK='{link}'\n{AnotherFolderSetup}\n{ActingFolderSetup}\n{LinkSetup}", scratch, row);
+			setupExit.Should().Be(0, $"the scratch repository should be set up:\n{setupError}");
+
+			// Act
+			(_, string behind, _) = await RunBashAsync(BehindTheControl, scratch, row);
+			(_, _, string controlError) = await RunBashAsync(
+				control ? $"cd \"$SCRATCH/control/{folder}\"\ngit {command}" : ":", scratch, row);
+			(_, string written, _) = await RunBashAsync(BehindTheControl, scratch, row);
+			(_, string before, _) = await RunBashAsync(EverythingInScratch, scratch, row);
+			(int exit, string output, string error) = await RunBashAsync(
+				"export MAIN=$(git -C \"$SCRATCH/trusted/remote.git\" rev-parse main)\n"
+					+ "cd \"$SCRATCH/work\"\nexport NOTE_CALLS=1 GIT_CONFIG_GLOBAL=\"$SCRATCH/person\"\n"
+					+ (cdpath ? "export CDPATH=\"$SCRATCH/control\"\n" : "") + script,
+				scratch,
+				row);
+			string[] calls = await File.ReadAllLinesAsync(callsPath, TestContext.Current.CancellationToken);
+			(_, string after, _) = await RunBashAsync(EverythingInScratch, scratch, row);
+			(_, string read, _) = await RunBashAsync(
+				"""
+				echo -n "|origin=$(git -C "$SCRATCH/work" log -1 --format=%s origin/main)"
+				echo -n " staged=$(git -C "$SCRATCH/work/.worktrees/7" diff --cached --name-only | tr '\n' ' ')"
+				""",
+				scratch,
+				row);
+
+			// Assert
+			if (done is not null)
+			{
+				exit.Should().Be(0, error);
+				(output + read).Should().Be(done, "nothing is written through this link, so the command goes on");
+				return;
+			}
+
+			$"{exit}|{output}|{error}".Should().Be("2||LINK IN GIT DIR\n");
+			before.Should().Contain("./work/staged.txt", "the comparison has to read the checkout");
+			after.Should().Be(before, "nothing is changed or made, behind the link, in the checkout or in ~/.cache");
+			calls.Should().NotBeEmpty().And.OnlyContain(
+				call => call.Contains(" rev-parse ", StringComparison.Ordinal), "git lists nothing before the refusal");
+			(written != behind).Should().Be(control, $"plain git has to write through the link:\n{controlError}");
+		}
+		finally
+		{
+			// .NET can't delete a file whose name isn't UTF-8, nor a folder it can't list.
+			await RunBashAsync(
+				"chmod -R u+rwx \"${SCRATCH:?}\"; find \"$SCRATCH\" -type l -delete", scratch, row);
+			Directory.Delete(scratch, recursive: true);
+		}
+	}
+
+	// What stands behind the links of the checkout plain git is run in.
+	private const string BehindTheControl = """
+		cd "$SCRATCH/behind/control"
+		find . -printf '%y %p\n' | LC_ALL=C sort; find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum
+		""";
+
+	// Puts what stands at $LINK in each checkout's git dir behind a link in its place, and gives both the same work: a
+	// staged file in the worktree, and an `origin` that has the trusted `main`.
+	private const string LinkSetup = """
+		git -C "$SCRATCH/control" config remote.origin.url "$SCRATCH/trusted/remote.git"
+		git -C "$SCRATCH/control" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+		git -C "$SCRATCH/control" config branch.main.remote origin
+		git -C "$SCRATCH/control" config branch.main.merge refs/heads/main
+		git -C "$SCRATCH/control" update-ref refs/remotes/origin/main refs/heads/main
+		for name in control work; do
+			dir="$SCRATCH/$name/.git" behind="$SCRATCH/behind/$name"
+			at="$dir/$LINK"
+			mkdir -p "$behind" "$dir/info" "$dir/hooks"
+			git -C "$SCRATCH/$name/.worktrees/7" add new.txt
+			case $LINK in
+				packed-refs) git -C "$SCRATCH/$name" pack-refs --all ;;
+				refs/heads/around) ln -s .. "$at"; continue ;;
+				refs/heads/not-utf8) at="$dir/refs/heads/"$'\xff' ;;
+				logs/closed) mkdir "$at"; chmod 000 "$at"; continue ;;
+				*/MERGE_MSG) ln -s "$behind/nowhere" "$at"; continue ;;
+			esac
+			[[ -e $at ]] || echo kept > "$at"
+			mv "$at" "$behind/it"; ln -s "$behind/it" "$at"
+		done
+		""";
+
+	// The names zsh keeps for itself, from its documentation: a variable of such a name is no plain one there.
+	private static readonly string[] s_zshNames =
+	[
+		"aliases", "argv", "builtins", "cdpath", "commands", "dirstack", "dis_aliases", "dis_builtins", "dis_functions",
+		"dis_galiases", "dis_patchars", "dis_reswords", "dis_saliases", "epochtime", "fignore", "fpath", "funcfiletrace",
+		"funcsourcetrace", "funcstack", "functions", "functions_source", "functrace", "galiases", "history",
+		"historywords", "jobdirs", "jobstates", "jobtexts", "keymaps", "langinfo", "mailpath", "manpath", "mapfile",
+		"match", "mbegin", "mend", "module_path", "modules", "nameddirs", "options", "parameters", "patchars", "path",
+		"pipestatus", "prompt", "psvar", "reswords", "saliases", "signals", "status", "sysparams", "termcap", "terminfo",
+		"userdirs", "usergroups", "watch", "widgets", "words", "zsh_eval_context", "zsh_scheduled_events",
+	];
+
+	// A session pastes the command into the person's own shell, and `bash` alone runs it in the other tests. An array's
+	// indices, an index into one and a bare array mean something else in zsh, and some names there are zsh's own.
+	[Theory]
+	[InlineData("workshop")]
+	[InlineData("branch-review")]
+	public void Body_SafeGitCommand_HoldsNothingBashAndZshReadDifferently(string skill)
+	{
+		// Arrange
+		string block = SafeGitCommand(skill == "workshop" ? WorkshopSkillPath : SkillPath);
+
+		// Act
+		string code = Regex.Replace(block, @"(?<![\w$""])'[^'\n]*'", "''");
+		string[] arrays =
+		[
+			.. Regex.Matches(code, @"(?<![\w$.-])(\w+)\+?=\((?!\()").Select(match => match.Groups[1].Value).Distinct(),
+		];
+		string[] indices =
+		[
+			.. Regex.Matches(
+					code, @"\$\{![^}\n]*\}|\$\{#?\w+\[(?!@\])[^\n]*?\}|\$\w+\[[^\n]*?\]|(?<![\w$.-])\w+\[[^]\n]*\]\+?=")
+				.Select(match => match.Value),
+		];
+		string[] bare =
+		[
+			.. arrays.SelectMany(name => Regex.Matches(code, $@"\$(?:{name}\b|\{{#?{name}\b(?!\[@\])[^}}\n]*\}}?)"))
+				.Select(match => match.Value),
+		];
+		string[] names =
+		[
+			.. Regex.Matches(code, @"(?<![\w$.{/-])(\w+)\+?=").Select(match => match.Groups[1].Value),
+			.. Regex.Matches(code, @"\bfor\s+(\w+)").Select(match => match.Groups[1].Value),
+			.. Regex.Matches(code, @"\bread\s([^\n;&|]*)").SelectMany(match => Regex.Split(match.Groups[1].Value, @"\s+")),
+		];
+
+		// Assert
+		arrays.Should().NotBeEmpty("the command holds its folders in arrays, or this reads nothing");
+		names.Should().Contain(["at", "given", "scope"], "assignments, `for` and `read` are each read");
+		indices.Should().BeEmpty("bash counts an array's items from 0 and zsh from 1, and zsh lists no indices");
+		bare.Should().BeEmpty("a bare array is its first item in bash and every item in zsh");
+		names.Intersect(s_zshNames, StringComparer.Ordinal).Should().BeEmpty("zsh keeps these names for itself");
+	}
 
 	private const string FetchesOnlyFrom =
 		"It fetches only from `https://github.com/<repository>.git`, for a pull too, never from a remote the checkout "
@@ -1632,6 +1867,14 @@ public sealed class BranchReviewSkillTests
 		"Before it lists anything, it fails with `NO WORKTREE` on stderr and runs no command when git would answer for "
 		+ "another folder than `<folder>` or `<worktree>`, by the status command's two looks.";
 
+	private const string KeepsOneWordOptions =
+		"A pull keeps only the options written as one word, and drops a value given as a word of its own (`-s ours`).";
+
+	private const string RefusesLinks =
+		"Before any command but a `log`, it refuses a git dir or common git dir that holds a link at or above a ref, a "
+		+ "reflog or a top-level file, with `LINK IN GIT DIR` on stderr, exits 2 and changes nothing: git would write "
+		+ "through it.";
+
 	// A session goes by the text beside the command: what it fetches from and takes, whose programs run, when it stops or
 	// refuses, and that with no trusted repository there is no fetch at all.
 	[Theory]
@@ -1641,6 +1884,8 @@ public sealed class BranchReviewSkillTests
 	[InlineData("workshop", RunsNoRemoteProgram)]
 	[InlineData("workshop", LooksFirst)]
 	[InlineData("workshop", RefusesIncludes)]
+	[InlineData("workshop", KeepsOneWordOptions)]
+	[InlineData("workshop", RefusesLinks)]
 	[InlineData("workshop",
 		"`<repository>` is the `repository` the main checkout's `factory/config.json` names, read and trusted by step "
 		+ "6.1's rule: with none, or one that rule doesn't trust, run no fetch and no pull, and stop and tell the person.")]
@@ -1650,6 +1895,8 @@ public sealed class BranchReviewSkillTests
 	[InlineData("branch-review", RunsNoRemoteProgram)]
 	[InlineData("branch-review", LooksFirst)]
 	[InlineData("branch-review", RefusesIncludes)]
+	[InlineData("branch-review", KeepsOneWordOptions)]
+	[InlineData("branch-review", RefusesLinks)]
 	[InlineData("branch-review",
 		"`<repository>` is the `repository` the checkout's `factory/config.json` names. It counts only when it's an "
 		+ "`owner/name` and an entry of the person's `WORKSHOP_TRUSTED_REPOSITORIES` is the same whole name, ignoring "
@@ -2337,7 +2584,7 @@ public sealed class BranchReviewSkillTests
 			.Should().ContainSingle(text => text.Contains(" status --porcelain", StringComparison.Ordinal)).Subject;
 
 	// That block without the indentation it's written with, as a session runs it.
-	private static string StatusCommand(string path)
+	internal static string StatusCommand(string path)
 	{
 		string block = StatusBlock(path);
 		int indent = block.Length - block.TrimStart(' ').Length;
