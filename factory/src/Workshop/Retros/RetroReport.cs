@@ -288,10 +288,17 @@ public static partial class RetroReport
 		];
 		HashSet<string> unshared = files.GroupBy(FileName, StringComparer.Ordinal)
 			.Where(sameName => sameName.Count() == 1).Select(sameName => sameName.Key).ToHashSet(StringComparer.Ordinal);
-		IEnumerable<(string File, int Issue)> named = Approved(jobs).SelectMany(entry => files
-			.Where(file => entry.Approval.FollowUps.Any(followUp => Holds(followUp, file)
-				|| (unshared.Contains(FileName(file)) && Holds(followUp, FileName(file)))))
-			.Select(file => (file, entry.Issue)));
+		// A shared file name counts for no file, but still keeps a shorter name inside it from counting.
+		string[] names = [.. files.Concat(files.Select(FileName)).Distinct(StringComparer.Ordinal)];
+		IEnumerable<(string File, int Issue)> named = Approved(jobs).SelectMany(entry =>
+		{
+			HashSet<string> inJob = entry.Approval.FollowUps.SelectMany(followUp => NamesIn(followUp, names))
+				.ToHashSet(StringComparer.Ordinal);
+			return files
+				.Where(file => inJob.Contains(file)
+					|| (unshared.Contains(FileName(file)) && inJob.Contains(FileName(file))))
+				.Select(file => (file, entry.Issue));
+		});
 		WriteCounts(
 			report, named.GroupBy(entry => entry.File, entry => entry.Issue, StringComparer.Ordinal), WorktreeGit.Shown);
 	}
@@ -313,8 +320,21 @@ public static partial class RetroReport
 		return path[(path.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
 	}
 
-	// Whether the text holds the path or file name as a whole name, not as a part of a longer one.
-	private static bool Holds(string text, string name)
+	// The paths and file names the text holds as whole names, but for a place inside a longer one of them.
+	private static IEnumerable<string> NamesIn(string text, IReadOnlyList<string> names)
+	{
+		(string Name, int Start, int End)[] places =
+		[
+			.. names.SelectMany(name => WholePlaces(text, name).Select(at => (name, at, at + name.Length))),
+		];
+		return places
+			.Where(place => !places.Any(other => other.Name.Length > place.Name.Length
+				&& other.Start <= place.Start && other.End >= place.End))
+			.Select(place => place.Name);
+	}
+
+	// Where the text holds the path or file name as a whole name, not as a part of a longer word or path.
+	private static IEnumerable<int> WholePlaces(string text, string name)
 	{
 		for (int at = text.IndexOf(name, StringComparison.Ordinal);
 			at >= 0;
@@ -322,11 +342,9 @@ public static partial class RetroReport
 		{
 			if (StartsWhole(text.AsSpan(0, at)) && EndsWhole(text.AsSpan(at + name.Length)))
 			{
-				return true;
+				yield return at;
 			}
 		}
-
-		return false;
 	}
 
 	private static bool StartsWhole(ReadOnlySpan<char> before)
