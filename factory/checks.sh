@@ -23,9 +23,18 @@
 #
 # The lints run where the repository has them: Markdown and HTML when package.json lists markdownlint-cli2 and
 # html-validate, YAML when there's a .yamllint.yml, workflows when .github/workflows/ has any, and shell scripts when
-# git tracks any. Each file goes to its linter as ./<path>, whatever its name holds, but to actionlint, whose settings by
-# path don't match that form: it gets -- and then the bare paths. When git can't list one kind's files, the run fails
-# there, naming the kind, whether or not the repository has its linter.
+# git tracks any. Each file goes to its linter as ./<path>, whatever its name holds, but to two of them. actionlint's
+# settings by path don't match that form, so it gets -- and then the bare paths. markdownlint-cli2 reads ./<path> as a
+# pattern, and a backslash in it as a slash, so it could pass over the file or lint another. So a Markdown path that
+# holds a backslash or one of * ? [ ] { } ( ) | ! ", in a folder's name too, or that isn't UTF-8, goes to it as
+# :./<path>, its form for a literal path, and every other one as ./<path>. For a name in the literal form a bare folder
+# name in the linter's ignores and its gitignore setting don't count, while a pattern such as docs/** does. In either
+# form the linter passes over a path that holds a line break without a word, so the Markdown step fails on one, naming
+# it: LF, a carriage return, U+2028 and U+2029 count as a line break. It reads each sequence in a path that isn't UTF-8
+# as U+FFFD, so the step fails, naming the file, on one that has anything at the path read that way: the linter would
+# lint that one instead. A listed Markdown file that's gone from disk, and a link that leads to nothing or to a folder,
+# is left out before that. When git can't list one kind's files, the run fails there, naming the kind, whether or not
+# the repository has its linter.
 #
 # The tree's git config can name programs, and any command run there can write it. So each git command here turns the
 # file monitor and the fetch of missing objects off, and none runs a program that config names. For a promisor remote's
@@ -708,12 +717,108 @@ if [[ -f package.json ]]; then
 	pnpm install --frozen-lockfile
 fi
 
+# Leaves the paths with no file on disk out of files: git lists a deleted one until that is staged, and a link whatever
+# it leads to.
+keep_files_on_disk() {
+	local file kept=()
+	for file in "${files[@]}"; do
+		[[ ! -f "./$file" ]] || kept+=("$file")
+	done
+	files=("${kept[@]}")
+}
+
+# markdownlint-cli2 passes over a path that holds a line break without a word, so a listed one fails the step, each
+# named once: git lists an unmerged file once for each of its stages, one after the other. U+2028 and U+2029 are looked
+# for by their bytes, which no other character's hold, so the caller's locale doesn't count. %q writes such a name as
+# $'...', and in a UTF-8 locale it keeps the letters as they are.
+refuse_line_breaks() {
+	local file last="" found=false LC_ALL=C passed_over
+	passed_over="checks.sh: markdownlint-cli2 passes over a file name with a line break, so rename this Markdown file"
+	for file in "${files[@]}"; do
+		case "$file" in
+		*[$'\n\r']* | *$'\342\200\250'* | *$'\342\200\251'*) ;;
+		*) continue ;;
+		esac
+		[[ "$file" != "$last" ]] || continue
+		last="$file"
+		found=true
+		LC_ALL=C.UTF-8 printf '%s: %q\n' "$passed_over" "$file" >&2
+	done
+	[[ "$found" == false ]] || exit 1
+}
+
+# One UTF-8 character in bytes, so a pattern with it is right only in the C locale.
+utf8_character=$'[^\x80-\xff]|[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}|'
+utf8_character+=$'\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}|'
+utf8_character+=$'\xf4[\x80-\x8f][\x80-\xbf]{2}'
+
+# Puts the path the linter reads for $1 into read_as: Node reads each sequence that isn't UTF-8 as one U+FFFD, and the
+# start of a character that was cut off is one such sequence. The caller sets the C locale.
+read_as_node_does() {
+	local rest="$1" cut_off
+	cut_off=$'^(\xe0[\xa0-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]|\xed[\x80-\x9f]|\xf0[\x90-\xbf][\x80-\xbf]?'
+	cut_off+=$'|[\xf1-\xf3][\x80-\xbf]{1,2}|\xf4[\x80-\x8f][\x80-\xbf]?)'
+	read_as=""
+	while [[ -n "$rest" ]]; do
+		if [[ "$rest" =~ ^($utf8_character)+ ]]; then
+			read_as+="${BASH_REMATCH[0]}"
+			rest="${rest:${#BASH_REMATCH[0]}}"
+			continue
+		fi
+		read_as+=$'\xef\xbf\xbd'
+		if [[ "$rest" =~ $cut_off ]]; then
+			rest="${rest:${#BASH_REMATCH[0]}}"
+		else
+			rest="${rest:1}"
+		fi
+	done
+}
+
+# markdownlint-cli2 can't open a path that isn't UTF-8, and says so, unless anything is at the path it reads in its
+# place, a link to a device too: it lints that one instead without a word. So such a path fails the step, each named
+# once, whether git lists the other one or not, and also one the linter's settings ignore. Any other path that isn't
+# UTF-8 is left to the linter, whose settings can ignore it.
+refuse_misread_names() {
+	local file last="" found=false LC_ALL=C instead read_as
+	instead="checks.sh: markdownlint-cli2 would lint another file in place of one whose name isn't UTF-8, "
+	instead+="so rename this Markdown file"
+	for file in "${files[@]}"; do
+		[[ "$file" != "$last" ]] || continue
+		last="$file"
+		read_as_node_does "$file"
+		[[ "$read_as" != "$file" && -e "./$read_as" ]] || continue
+		found=true
+		LC_ALL=C.UTF-8 printf '%s: %q\n' "$instead" "$file" >&2
+	done
+	[[ "$found" == false ]] || exit 1
+}
+
+# Puts what markdownlint-cli2 is handed for each of files into the array handed: :./<path>, its literal form, for a path
+# it could read as a pattern or as another path, and for one that isn't UTF-8, and ./<path> for any other. In the C
+# locale the pattern asks about bytes, so the caller's locale doesn't count.
+name_for_markdownlint() {
+	local file LC_ALL=C misread='*[]\\*?[{}()|!"]*'
+	handed=()
+	for file in "${files[@]}"; do
+		# shellcheck disable=SC2053 # a pattern, on purpose
+		if [[ "$file" == $misread || ! "$file" =~ ^($utf8_character)*$ ]]; then
+			handed+=(":./$file")
+		else
+			handed+=("./$file")
+		fi
+	done
+}
+
 # Lint the repository's own files only: a glob would also reach gitignored output, such as the
 # coverage report's Markdown in TestResults/.
 list_files Markdown '*.md'
+keep_files_on_disk
 if dev_dependency markdownlint-cli2 && ((${#files[@]} > 0)); then
 	step "Markdown"
-	pnpm exec markdownlint-cli2 "${files[@]/#/./}"
+	refuse_line_breaks
+	refuse_misread_names
+	name_for_markdownlint
+	pnpm exec markdownlint-cli2 "${handed[@]}"
 else
 	skip "Markdown (no markdownlint-cli2 in package.json, or no Markdown)"
 fi
