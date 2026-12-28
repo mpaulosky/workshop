@@ -167,10 +167,21 @@ public static partial class RetroReport
 			.. costed.SelectMany(job => job.Cost!.Unpriced ?? []).Distinct(StringComparer.Ordinal)
 				.Order(StringComparer.Ordinal),
 		];
+		List<string> reasons = [];
 		if (unpriced.Length > 0)
 		{
 			string shown = string.Join(", ", unpriced.Select(WorktreeGit.Shown));
-			report.AppendLine(Invariant($"The total is incomplete. Models with no price, counted as $0: {shown}."));
+			reasons.Add($"Models with no price, counted as $0: {shown}.");
+		}
+
+		if (costed.Any(job => job.Cost!.MayBeTooLow))
+		{
+			reasons.Add("An agent record is missing or can't be read, so the total may be too low.");
+		}
+
+		if (reasons.Count > 0)
+		{
+			report.AppendLine("The total is incomplete. " + string.Join(' ', reasons));
 		}
 
 		Heading(report, "### By role");

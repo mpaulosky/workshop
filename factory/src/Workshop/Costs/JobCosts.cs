@@ -10,6 +10,8 @@
 using System.Globalization;
 using System.Text.Json;
 
+using Microsoft.Win32.SafeHandles;
+
 using Workshop.Jobs;
 
 namespace Workshop.Costs;
@@ -102,8 +104,9 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 	// Each run's transcript sits beside a meta file naming its agent type and description:
 	// <session>/subagents/agent-<id>.jsonl and agent-<id>.meta.json. A session's folder can link another session's
 	// records, so each agent id is counted once, from its first copy whose transcript exists. Links aren't skipped: one
-	// may be a run's only copy. A link to a record that is gone, with its session, can't say whose run it was, so without
-	// a complete copy of that agent's record it may be a run missing from any job's total.
+	// may be a run's only copy. A record that is lost, a link whose target is gone with its session or a named pipe in the
+	// record's place, can't say whose run it was, so without a complete copy of that agent's record it may be a run
+	// missing from any job's total.
 	private (IReadOnlyList<Run> Runs, bool MayBeTooLow) FindRuns(int issue)
 	{
 		if (!Directory.Exists(projectsFolder))
@@ -116,16 +119,16 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 		// Each set holds transcript names, agent-<id>.jsonl, which stand for the agent.
 		HashSet<string> found = new(StringComparer.Ordinal);
 		HashSet<string> complete = new(StringComparer.Ordinal);
-		HashSet<string> dangling = new(
-			FilesNamed("agent-*.jsonl").Where(IsDanglingLink).Select(path => Path.GetFileName(path)),
+		HashSet<string> lost = new(
+			FilesNamed("agent-*.jsonl").Where(IsLost).Select(path => Path.GetFileName(path)),
 			StringComparer.Ordinal);
 		foreach (string meta in FilesNamed("agent-*.meta.json").Order(StringComparer.Ordinal))
 		{
 			string transcript = meta[..^".meta.json".Length] + ".jsonl";
 			string name = Path.GetFileName(transcript);
-			if (IsDanglingLink(meta))
+			if (IsLost(meta))
 			{
-				dangling.Add(name);
+				lost.Add(name);
 				continue;
 			}
 
@@ -143,7 +146,7 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 			}
 		}
 
-		return (runs, !dangling.IsSubsetOf(complete));
+		return (runs, !lost.IsSubsetOf(complete));
 	}
 
 	private IEnumerable<string> FilesNamed(string pattern)
@@ -153,17 +156,93 @@ public sealed class JobCosts(string repositoryRoot, string projectsFolder, Price
 
 	private static bool TranscriptExists(string path)
 	{
-		return File.Exists(path) && !IsGone(path);
+		return File.Exists(path) && !IsLost(path);
 	}
 
-	private static bool IsDanglingLink(string path)
+	// Looks for a pipe first, since IsGone opens the file.
+	private static bool IsLost(string path)
 	{
-		return new FileInfo(path).LinkTarget is not null && IsGone(path);
+		return IsPipe(path) || (new FileInfo(path).LinkTarget is not null && IsGone(path));
+	}
+
+	// Whether it's a named pipe, or a link to one, found without waiting: opening a pipe only to read it waits for a
+	// writer, and opening it for reading and writing doesn't. A pipe's length is 0, so a file with content is never
+	// opened here. An empty file that this user may not write can't be told from a pipe, and counts as one.
+	private static bool IsPipe(string path)
+	{
+		string file;
+		try
+		{
+			// A link's Length is its own, not its target's.
+			file = RealPath(path);
+			if (new FileInfo(file).Length > 0)
+			{
+				return false;
+			}
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			// Nothing is there, or it can't be looked at: IsGone or the read says which.
+			return false;
+		}
+
+		try
+		{
+			using SafeFileHandle handle = File.OpenHandle(
+				file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+			return handle.Type == FileHandleType.Pipe;
+		}
+		catch (UnauthorizedAccessException)
+		{
+			return true;
+		}
+		catch (IOException)
+		{
+			return false;
+		}
+	}
+
+	// The path with every symbolic link in it followed, each from its folder's real place, as opening it does. A loop
+	// of links throws IOException.
+	private static string RealPath(string path)
+	{
+		int links = 0;
+		return Follow(Path.GetFullPath(path));
+
+		string Follow(string current)
+		{
+			if (Path.GetDirectoryName(current) is not string parent)
+			{
+				return current;
+			}
+
+			string folder = Follow(parent);
+			string name = Path.GetFileName(current);
+			if (name is "" or ".")
+			{
+				return folder;
+			}
+
+			if (name == "..")
+			{
+				return Path.GetDirectoryName(folder) ?? folder;
+			}
+
+			string real = Path.Combine(folder, name);
+			if (new FileInfo(real).LinkTarget is not string target)
+			{
+				return real;
+			}
+
+			return ++links > 40
+				? throw new IOException($"Too many symbolic links in {path}.")
+				: Follow(Path.Combine(folder, target));
+		}
 	}
 
 	// On Unix File.Exists is true for a link whose target is gone, so the file is opened, which follows a link as the
 	// read does. File.ResolveLinkTarget doesn't: it takes a relative target's ".." from the path's text, which is wrong
-	// in a linked folder. A file that is there but can't be opened isn't gone, so the read reports it.
+	// in a linked folder. A named pipe would make the open wait, so IsPipe has ruled one out by now. A file that is there but can't be opened isn't gone, so the read reports it.
 	private static bool IsGone(string path)
 	{
 		try

@@ -1072,10 +1072,11 @@
   brings its prices, and a `prices` section left in a `factory/config.json` is ignored. A model with no price counts as
   $0 and is listed as `UNPRICED`; add it there, in the Workshop's own repository.
   An `agent-<id>.meta.json` or `agent-<id>.jsonl` that is a link whose target is gone (its session was deleted) is
-  skipped. Unless another session's folder has a complete, readable copy of that agent's record, nothing says whose run
-  it was, so every job priced from that projects folder gets `mayBeTooLow` in its `cost.json`, and `cost.cs <issue>`
-  prints an `INCOMPLETE` line before its `TOTAL` or `NONE`. Only a meta file, or a transcript of the priced job, that
-  is there but can't be opened still fails the cost.
+  skipped. A named pipe, or a link to one, in a record's place is skipped and marked the same way, and never waited on.
+  Unless another session's folder has a complete, readable copy of that agent's record, nothing says whose run it was,
+  so every job priced from that projects folder gets `mayBeTooLow` in its `cost.json`, and `cost.cs <issue>` prints an
+  `INCOMPLETE` line before its `TOTAL` or `NONE`. Only a meta file, or a transcript of the priced job, that is a plain
+  file with content, or a link to one, and can't be opened still fails the cost.
   `cost.cs --run <session id>` prices a session's own transcript (`projects/<repo>/<session>.jsonl`), the orchestrator
   of a `/workshop run`, and only prints it: it never reads the session's `subagents/` and leaves out any reply marked
   `isSidechain`, so no agent run is counted twice.
@@ -1083,10 +1084,10 @@
   issue on, or started on a day or later) from their folders and prints Markdown for `/workshop retro`: how they ended,
   Rounds and send-backs (to the builder, and under `### Sent back for tests` the ones `JobEvent.Tests` marks),
   escalations, the `risks` each escalating approval listed and why a person dropped one, cost by role and Kind, with a
-  line right after the total that says it's incomplete and names the models with no price when a job in it has any
-  (`unpriced` in its `cost.json`), every
-  Round's findings (`JobFolder.ReadAnswers` reads `rounds/` too), per job how many findings repeat an earlier Round's
-  rule (`### Repeated rules`, from each finding's `repeats`) and follow-ups. It only reads; an answer it can't read is
+  line right after the total that says it's incomplete when a cost in it has models with no price (`unpriced` in its
+  `cost.json`), which it names, or has `mayBeTooLow`, with or without such a model, every Round's
+  findings (`JobFolder.ReadAnswers` reads `rounds/` too), per job how many findings repeat an earlier Round's rule
+  (`### Repeated rules`, from each finding's `repeats`) and follow-ups. It only reads; an answer it can't read is
   listed under "Not counted".
 - `summary.cs <results folder>` writes `summary.md` there from `checks.sh`'s `steps.tsv` (outcome, milliseconds and
   name per step), the test projects' `*.trx` reports and `coverage/SummaryGithub.md`. It lists at most 30 failed tests,
