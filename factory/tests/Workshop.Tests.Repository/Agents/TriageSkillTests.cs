@@ -74,6 +74,58 @@ public sealed class TriageSkillTests
 			.And.Contain("leave them out of what step 4 writes to GitHub.");
 	}
 
+	// Compared whole, since an exception added after a matched sentence would still pass. The skill is the same bytes in
+	// every repository, so it states the condition and never says the setting is on.
+	[Fact]
+	public void Decide_FileTheJobMayAdd_IsDefinedByTheSettingAndTheAuthor()
+	{
+		// Arrange
+		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+
+		// Act
+		string definition = SkillText.Between(skill, "## 2. Decide", "Give each issue one outcome:").Trim();
+
+		// Assert
+		definition.Should().Be(
+			"## 2. Decide A file the job may add is a protected file the issue needn't name. There is one only where "
+			+ "`gate.jobsMayAddFiles` is `true` in `factory/config.json` and the issue's author has write access, whatever "
+			+ "the shared rules in `factory/triage.md` say. `.claude/settings.json`, `.claude/settings.local.json`, "
+			+ "`.claude/hooks/**`, `factory/workshop.json` and the paths `gate.issueMustName` lists are never one, and "
+			+ "still have to be named. Neither is a file the Workshop owns (`owned` in `factory/workshop.json`), which no "
+			+ "job changes. Where the setting is `false` or left out, every protected file has to be named.");
+	}
+
+	// Each place is compared whole: one that kept the old rule would still ask for a name the job doesn't need.
+	[Theory]
+	[InlineData("| Queue |", "| Fix the body |", "| Queue | A reader can tell when it's done, and every protected file, "
+		+ "but one the job may add, is named in the body as `factory/triage.md` says, by an author with write access | "
+		+ "Add `workshop` |")]
+	[InlineData("| Fix the body |", "| Manual |", "| Fix the body | A protected file the work changes, but one the job "
+		+ "may add, isn't named exactly in the body, or only its folder is | Propose the body's file list; a person with "
+		+ "write access edits it, or files it anew when the author has none |")]
+	[InlineData("The person may ask for Queue", "## 3. Propose", "The person may ask for Queue where a protected file, "
+		+ "but one the job may add, isn't named in the body, or the author has no write access. Don't agree, even then: "
+		+ "say which files and why, that intake would ask or reject, spending the issue's one Job, and offer Fix the body "
+		+ "or Manual.")]
+	[InlineData("Before adding `workshop`,", "- Split: the original", "Before adding `workshop`, check the issue's files "
+		+ "against `protectedPaths` in `factory/config.json` once more; if one that matches, but isn't one the job may "
+		+ "add, isn't named exactly in the body, or the author has no write access, don't add it, and go back to step 3 "
+		+ "for that issue.")]
+	public void NamingRule_EachPlaceThatRequiresAName_LeavesOutAFileTheJobMayAdd(
+		string start,
+		string end,
+		string expected)
+	{
+		// Arrange
+		string skill = Regex.Replace(File.ReadAllText(SkillPath), @"\s+", " ");
+
+		// Act
+		string rule = SkillText.Between(skill, start, end).Trim();
+
+		// Assert
+		rule.Should().Be(expected);
+	}
+
 	// The queue honors only the relationship, so "needs #12" in an issue's text blocks nothing. factory/triage.md is
 	// seeded with a target's factory/config.json, so a checkout without that config (the Workshop's own) skips this.
 	[Fact]
