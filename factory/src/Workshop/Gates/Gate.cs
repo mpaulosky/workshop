@@ -1048,7 +1048,7 @@ public sealed partial class Gate(
 		BeforeMove,
 	}
 
-	/// <summary>What a test does at each of those moments, given the path it's about; <c>gate.cs</c> never sets it.</summary>
+	/// <summary>What a test does at each moment, given the path; <c>gate.cs</c> never sets it.</summary>
 	internal Action<ResultsStep, string>? AtResultsStep { private get; init; }
 
 	// The records checks.sh leaves of a pass, which vouch for the folder the checks ran in and no other.
