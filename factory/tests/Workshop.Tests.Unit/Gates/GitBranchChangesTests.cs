@@ -1316,9 +1316,9 @@ public sealed class GitBranchChangesTests
 	// Answers exactly this git command run in the worktree: a read, the lookup of the file of attributes included,
 	// only when it runs with GIT_GRAFT_FILE=/dev/null, GIT_NO_LAZY_FETCH=1 and nothing else, but for the diff that
 	// reads the added lines, which runs with an empty GIT_DIFF_OPTS as well, and a lookup of the grafts file only when
-	// it runs with no variables. A command of the status that reads the index or the worktree runs with the seven shared overrides more, and only
-	// those, but for the two that can warn about a folder they couldn't open: git status and the listing of the
-	// ignored files run with LC_ALL=C as well, the one language that warning is known in.
+	// it runs with no variables. A command of the status that reads the index or the worktree runs with the seven shared
+	// overrides more, and only those, but for the two that can warn about a folder they couldn't open: git status and
+	// the listing of the ignored files run with LC_ALL=C as well, the one language that warning is known in.
 	private void Git(string[] args, CommandResult result, bool shared = false, bool plain = false)
 	{
 		string[] expected = ["-C", Worktree, .. args];
@@ -1536,7 +1536,8 @@ public sealed class GitBranchChangesTests
 
 		await File.WriteAllTextAsync(
 			Path.Combine(root, ".gitmodules"),
-			"[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n" + (place == ".gitmodules" ? "\tignore = all\n" : string.Empty),
+			"[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n"
+				+ (place == ".gitmodules" ? "\tignore = all\n" : string.Empty),
 			TestContext.Current.CancellationToken);
 		await RealGit(git, root, "add", ".gitmodules");
 		await RealGit(git, root, "update-index", "--add", "--cacheinfo", $"160000,{Base},lib");
