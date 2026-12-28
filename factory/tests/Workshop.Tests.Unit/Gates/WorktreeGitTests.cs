@@ -531,6 +531,7 @@ public sealed class WorktreeGitTests : IDisposable
 	[InlineData("assume-unchanged", "edited and staged first")]
 	[InlineData("assume-unchanged", "renamed into a path with a space")]
 	[InlineData("assume-unchanged", "renamed out of a path with a space")]
+	[InlineData("assume-unchanged", "renamed from one path with a space to another")]
 	[InlineData("assume-unchanged", "a path that isn't ASCII, edited and staged first")]
 	[InlineData("assume-unchanged", "a path that holds an arrow, edited and staged first")]
 	[InlineData("assume-unchanged", "a submodule on another commit")]
@@ -579,6 +580,13 @@ public sealed class WorktreeGitTests : IDisposable
 				await GitAsync(git, root, "mv", "b c.txt", "a.txt");
 				marked = "a.txt";
 				plain = expected = "R  \"b c.txt\" -> a.txt\n";
+				break;
+			case "renamed from one path with a space to another":
+				// Each name is in quotes of its own, so the old one ends at its own closing quote, not at the line's last.
+				await CommitFileAsync(git, root, "b c.txt", "b c.txt\n");
+				await GitAsync(git, root, "mv", "b c.txt", "d e.txt");
+				marked = "d e.txt";
+				plain = expected = "R  \"b c.txt\" -> \"d e.txt\"\n";
 				break;
 			case "a path that isn't ASCII, edited and staged first":
 				// git prints each byte of the name's UTF-8 as an octal escape.
