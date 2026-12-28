@@ -137,6 +137,31 @@ public sealed class GitDiffTests
 		lines.Should().Equal(new AddedLine(expected, 1, text));
 	}
 
+	// A byte is three octal digits, 000 to 377. Git writes no other escape with digits, so one that isn't a whole byte
+	// loses only its backslash.
+	[Theory]
+	[InlineData("\"b/a\\377b.cs\"", "a\uFFFDb.cs")]
+	[InlineData("\"b/a\\400.cs\"", "a400.cs")]
+	[InlineData("\"b/a\\777.cs\"", "a777.cs")]
+	[InlineData("\"b/a\\25\"", "a25")]
+	[InlineData("\"b/a\\3\"", "a3")]
+	[InlineData("\"b/a\\187.cs\"", "a187.cs")]
+	[InlineData("\"b/a\\179.cs\"", "a179.cs")]
+	[InlineData("\"b/caf\\303\\251\\400.cs\"", "café400.cs")]
+	[InlineData("\"b/a\\\"12.cs\"", "a\"12.cs")]
+	[InlineData("\"b/a\\1.7.cs\"", "a1.7.cs")]
+	public void ParseAddedLines_QuotedPathWithOctalDigits_DecodesOnlyAWholeByte(string header, string expected)
+	{
+		// Arrange
+		string output = $"--- /dev/null\n+++ {header}\n@@ -0,0 +1 @@\n+x\n";
+
+		// Act
+		IReadOnlyList<AddedLine> lines = GitDiff.ParseAddedLines(output);
+
+		// Assert
+		lines.Should().Equal(new AddedLine(expected, 1, "x"));
+	}
+
 	// Git ends the header with a tab when the name holds a space, after the closing quote of a quoted name.
 	[Theory]
 	[InlineData("b/src/a b.cs\t", "src/a b.cs")]
