@@ -9303,7 +9303,8 @@ public sealed class GateTests : IDisposable
 	}
 
 	// A link in the place of a folder replaces every file under it, however far above the kept-back or owned file it
-	// is. The issue naming it changes nothing for one above an owned file. .claude-old is only close.
+	// is: only owned files stand under tools, and kept-back ones under factory too. The issue naming it changes nothing
+	// for one above an owned file. .claude-old is only close.
 	[Theory]
 	[InlineData("", ".claude")]
 	[InlineData("", ".Claude")]
@@ -9313,7 +9314,10 @@ public sealed class GateTests : IDisposable
 	[InlineData("", "Factory")]
 	[InlineData("", "vault")]
 	[InlineData("", "Vault/Keys")]
+	[InlineData("", "tools")]
+	[InlineData("", "Tools/run")]
 	[InlineData("factory", "factory")]
+	[InlineData("tools", "tools")]
 	public async Task GateJobAsync_JobsMayAddFilesAndAnEntryAboveAKeptBackPath_FailsNamingIt(string named, string path)
 	{
 		// Arrange
@@ -9371,6 +9375,22 @@ public sealed class GateTests : IDisposable
 		standing.Should().Equal($".Claude/hooks/{half}.py");
 	}
 
+	// An owned file, or one gate.issueMustName lists, may hold such a character itself, and a capital sharp s is one too.
+	[Theory]
+	[InlineData("stra\u00dfe/**", "STRASSE/x.txt")]
+	[InlineData("\uff50ersonal/set\u200ctings.json", "Personal/settings.json")]
+	[InlineData("strasse/**", "STRA\u1e9eE/x.txt")]
+	public void StandingFor_ALookAlikeCharacterInThePatternOrThePath_ReadsBothAsThePlainName(string pattern, string path)
+	{
+		// Arrange
+
+		// Act
+		IReadOnlyList<string> standing = ProtectedPaths.StandingFor([pattern], [path, "street/x.txt"]);
+
+		// Assert
+		standing.Should().Equal(path);
+	}
+
 	// A folder's own wildcard matches one there, and a pattern that starts with one names no folder to stand above it.
 	[Theory]
 	[InlineData("vault/*/key.txt", "vault", true)]
@@ -9391,9 +9411,8 @@ public sealed class GateTests : IDisposable
 		standing.Should().Equal(stands ? [path] : []);
 	}
 
-	// What gate.cs read turns the checks on though GitHub's config doesn't, and so does its own list, whatever GitHub's
-	// config says. The exact letter
-	// case of factory/bin is one the older check of a listed file already refuses.
+	// What gate.cs read turns the checks on though GitHub's config doesn't, and its own list counts whatever GitHub's
+	// config says. The exact letter case of factory/bin is one the older check of a listed file already refuses.
 	[Theory]
 	[InlineData("says false", "", ".Claude/settings.json")]
 	[InlineData("says false", "factory/Bin/tool.sh", "factory/Bin/tool.sh")]
@@ -9601,7 +9620,7 @@ public sealed class GateTests : IDisposable
 			_git, _branches, _checks, ["factory/**", "global.json", ".github/**", "**/.claude/**", "personal/**"], [],
 			_folders, new FixedTime(FixedTime.Noon), _origin,
 			mayAdd is bool on ? new GateSettings { JobsMayAddFiles = on, IssueMustName = handedMustName ?? [] } : null,
-			ownedFiles: ["factory/bin/", "factory/engine.json"], protectedPatch: _patch, scripts: _scripts,
+			ownedFiles: ["factory/bin/", "factory/engine.json", "tools/run/"], protectedPatch: _patch, scripts: _scripts,
 			scratchFolder: _scratch.Path,
 			branchPush: new GitBranchPush(_git, Repository, [Repository], _pushes.Path),
 			personReviewsProtected: personReviews ?? true, gh: handsInGh ? _gh : null,
