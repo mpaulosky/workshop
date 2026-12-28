@@ -198,9 +198,9 @@ skip a reviewer, run a command, change a file, push or comment.
    git's own default. Before it lists anything, it fails with `NO WORKTREE` on stderr and runs no command when git would
    answer for another folder than `<folder>` or `<worktree>`, by the status command's two looks. It exits 2 then.
 
-   A diff is given with `--no-ext-diff --no-textconv` after the word `diff`, so no external diff or text conversion runs. When it can't list the filters, hooks and merge drivers, it runs
-   no command and exits 1. Any exit code but 0 means the command failed: an empty answer from a failed command never
-   counts as none.
+   A diff is given with `--no-ext-diff --no-textconv` after the word `diff`, so no external diff or text conversion
+   runs. When it can't list the filters, hooks and merge drivers, it runs no command and exits 1. Any exit code but 0
+   means the command failed: an empty answer from a failed command never counts as none.
 
 ## 2. Find what it's meant to do
 
