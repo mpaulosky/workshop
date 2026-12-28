@@ -832,8 +832,8 @@ public sealed class GitBranchChangesTests
 		outcome.Value!.Added.Should().Equal(new AddedLine("b/branch.cs", 1, "branch"));
 	}
 
-	// With diff.interHunkContext, git joins nearby hunks and prints the unchanged lines between them, which would give the
-	// lines after them another number, and the next file's lines this file's path.
+	// With diff.interHunkContext, git joins nearby hunks and prints the unchanged lines between them, which would give
+	// the lines after them another number, and the next file's lines this file's path.
 	[Fact]
 	public async Task ReadAsync_ConfigJoinsNearbyHunks_ReadsEachLineUnderItsOwnPathAndNumber()
 	{
