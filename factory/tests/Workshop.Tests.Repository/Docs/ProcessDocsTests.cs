@@ -706,6 +706,41 @@ public sealed class ProcessDocsTests
 		arguments.Skip(leading.Length).Should().BeEquivalentTo(expected);
 	}
 
+	// Each text starts with the end of what stands before it, so its place is held too.
+	[Theory]
+	[InlineData(
+		WorkshopDoc,
+		"write through, with `LINK IN GIT DIR`. "
+		+ "A sandboxed command's placeholder at the main checkout's `.git/config.lock` makes each write to that git config "
+		+ "fail while the command runs. These steps write it, or would: "
+		+ "- `git worktree add -b <branch> origin/main`, by the builder and at the start of a manual job, would save the "
+		+ "branch's upstream. Both give `--no-track`, so git writes no config and the lock doesn't stop them. "
+		+ "- `git branch -D`, by `clean.cs`, removes the branch's section from the config. When git deletes the branch and "
+		+ "can't write the config, `clean.cs` prints git's error as `WARNING local <branch>:` under the `DELETED local` "
+		+ "line. When git doesn't delete the branch, it prints the error as `KEPT local <branch>:`. "
+		+ "- `doctor.cs --fix` sets an unset `core.hooksPath`. When git can't, the pre-push hook stays `MISSING`, with the "
+		+ "command to run. "
+		+ "- `git config core.hooksPath .github/hooks`, which a person runs once per clone, fails with git's own error: "
+		+ "run it again once the sandboxed command has ended. "
+		+ "- `git worktree add <dir> -b <branch> origin/main`, as the main-checkout hook tells a session to run, still "
+		+ "saves the branch's upstream: give it `--no-track` too.")]
+	[InlineData(
+		EngineNotes,
+		"`git worktree remove` through `RemoveUnchangedAsync`, each with no hook (below). "
+		+ "When `git branch -D` exits 0 and still writes an error, as when the config's lock keeps the branch's section in "
+		+ "it, `clean.cs` prints `WARNING local <branch>:` with git's error under the `DELETED local` line.")]
+	public void Docs_StepsThatWriteTheGitConfig_AreNamedWithWhatEachDoesAboutTheLock(string file, string expected)
+	{
+		// Arrange
+		string raw = Raw(file);
+
+		// Act
+		string text = OneSpaced(raw);
+
+		// Assert
+		text.Should().Contain(expected);
+	}
+
 	private static string Raw(string file) => File.ReadAllText(Path.Combine(RepositoryRoot.Find(), file));
 
 	private static string OneSpaced(string text) => Regex.Replace(text, @"\s+", " ").Trim();

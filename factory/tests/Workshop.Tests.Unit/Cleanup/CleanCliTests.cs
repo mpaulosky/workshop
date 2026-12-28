@@ -8,6 +8,7 @@
 // =============================================
 
 using System.Text;
+using System.Text.RegularExpressions;
 
 using Workshop.Cleanup;
 using Workshop.Config;
@@ -1887,6 +1888,151 @@ public sealed class CleanCliTests : IAsyncLifetime, IDisposable
 				_output.ToString().Should().BeEmpty();
 				break;
 		}
+	}
+
+	// git deletes a branch before it removes the branch's section from the config, so a locked config leaves the section
+	// behind with an error, and git still exits 0.
+	[Theory]
+	[InlineData(null)]
+	[InlineData(
+		"  error: could not lock config file .git/config: File exists\nwarning: update of config-file failed\n\n")]
+	public async Task RunAsync_BranchDeletedWithAnErrorFromGit_ReportsTheErrorUnderTheDeletedLine(string? scripted)
+	{
+		// Arrange
+		const string First = "feature/60-first";
+		const string Second = "feature/61-second";
+		string firstTip = await MergedBranch(First, 60, worktree: "60");
+		string secondTip = await MergedBranch(Second, 61);
+		if (scripted is null)
+		{
+			await Git("config", $"branch.{First}.remote", "origin");
+			await Git("config", $"branch.{Second}.remote", "origin");
+			await LockTheConfigAsync();
+		}
+
+		List<CommandResult> deletes = [];
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Always = new Dictionary<string, string>(StringComparer.Ordinal) { ["LC_ALL"] = "C" },
+			Answer = args => scripted is not null && IsLocalDelete(args) ? new CommandResult(0, string.Empty, scripted) : null,
+			After = (args, result) =>
+			{
+				if (IsLocalDelete(args))
+				{
+					deletes.Add(result);
+				}
+
+				return result;
+			},
+		};
+
+		// Act
+		int exitCode = await CleanWith(git);
+
+		// Assert
+		exitCode.Should().Be(0);
+		deletes.Should().HaveCount(2).And.OnlyContain(
+			delete => delete.ExitCode == 0 && delete.Error.Contains("config", StringComparison.Ordinal));
+		string[] errors = scripted is null
+			? [.. deletes.Select(delete => delete.Error.Trim())]
+			: [.. Enumerable.Repeat(
+				"error: could not lock config file .git/config: File exists\nwarning: update of config-file failed", 2)];
+		string output = _output.ToString().ReplaceLineEndings("\n");
+		output[output.IndexOf("DELETED local", StringComparison.Ordinal)..].Should().StartWith(
+			$"DELETED local {First} (was {firstTip})\nWARNING local {First}: {errors[0]}\n"
+			+ $"DELETED local {Second} (was {secondTip})\nWARNING local {Second}: {errors[1]}\n"
+			+ $"DELETED origin {First} (was {firstTip})\n");
+		Regex.Count(output, " local ").Should().Be(4, "each branch has its two lines and no other");
+		(await OriginBranches()).Should().Equal("main");
+		if (scripted is null)
+		{
+			(await Branches()).Should().Equal("main");
+			(await Git("config", $"branch.{First}.remote")).Should().Be("origin\n");
+			(await Git("config", $"branch.{Second}.remote")).Should().Be("origin\n");
+		}
+	}
+
+	[Fact]
+	public async Task RunAsync_BranchDeleteTheLockBlocked_IsKeptWithGitsError()
+	{
+		// Arrange
+		const string First = "feature/62-first";
+		const string Second = "feature/63-second";
+		await MergedBranch(First, 62);
+		string secondTip = await MergedBranch(Second, 63);
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Answer = args => IsLocalDelete(args) && args[^1] == First
+				? new CommandResult(1, string.Empty, "error: could not lock config file .git/config: File exists\n")
+				: null,
+		};
+
+		// Act
+		int exitCode = await CleanWith(git);
+
+		// Assert
+		exitCode.Should().Be(0);
+		string output = _output.ToString().ReplaceLineEndings("\n");
+		output.Should().StartWith(
+			$"KEPT local {First}: error: could not lock config file .git/config: File exists\n"
+			+ $"DELETED local {Second} (was {secondTip})\n");
+		Regex.Count(output, " local ").Should().Be(2, "each branch has its one line and no other");
+		(await Branches()).Should().Equal(First, "main");
+	}
+
+	[Theory]
+	[InlineData("no lock")]
+	[InlineData("a blank error")]
+	[InlineData("a dry run with the lock")]
+	public async Task RunAsync_NothingToWarnAbout_PrintsNoWarning(string row)
+	{
+		// Arrange
+		const string Branch = "feature/64-quiet";
+		bool dryRun = row == "a dry run with the lock";
+		string tip = await MergedBranch(Branch, 64);
+		await Git("config", $"branch.{Branch}.remote", "origin");
+		if (dryRun)
+		{
+			await LockTheConfigAsync();
+		}
+
+		WorktreeGitTests.RecordingGit git = new(_git)
+		{
+			Answer = args =>
+				row == "a blank error" && IsLocalDelete(args) ? new CommandResult(0, string.Empty, " \n") : null,
+		};
+
+		// Act
+		int exitCode = await CleanWith(git, dryRun ? ["--dry-run"] : []);
+
+		// Assert
+		exitCode.Should().Be(0);
+		_output.ToString().ReplaceLineEndings("\n").Split('\n')
+			.Where(line => line.Contains(" local ", StringComparison.Ordinal)).Should()
+			.Equal($"{(dryRun ? "WOULD DELETE" : "DELETED")} local {Branch} (was {tip})");
+		git.Calls.Count(call => call.Line.Contains("|branch|-D|", StringComparison.Ordinal)).Should().Be(dryRun ? 0 : 1);
+		(await Branches()).Contains(Branch).Should().Be(row != "no lock", "only real git deletes it");
+	}
+
+	// Whether a call deletes a local branch, whatever options stand before the command.
+	private static bool IsLocalDelete(IReadOnlyList<string> args)
+	{
+		return args.Count > 2 && args[^3] == "branch" && args[^2] == "-D";
+	}
+
+	// The clone's git config, locked as a sandboxed command's placeholder locks it: by an empty file.
+	private Task LockTheConfigAsync()
+	{
+		return File.WriteAllBytesAsync(
+			Path.Combine(_clone, ".git", "config.lock"), [], TestContext.Current.CancellationToken);
+	}
+
+	// A pushed branch whose pull request merged everything on it.
+	private async Task<string> MergedBranch(string name, int number, string? worktree = null)
+	{
+		string head = await Branch(name, worktree);
+		Pull(name, new BranchPull(number, Open: false, Merged: true, head));
+		return head;
 	}
 
 	// A gh that records each call, its arguments joined with "|" and the variables it was given, and answers it.

@@ -284,8 +284,37 @@ public sealed class WorkshopSkillTests
 
 		// Assert
 		start.Should().Contain("job.cs new <n> '<title>' --manual").And.Contain("step 2").And.Contain("step 3")
-			.And.Contain("`worktree add .worktrees/<n> -b <branch> origin/main`")
+			.And.Contain("`worktree add --no-track .worktrees/<n> -b <branch> origin/main`")
 			.And.Contain("job.cs move <n> build").And.Contain("Never spawn `workshop-builder`").And.Contain("Stop.");
+	}
+
+	// While a sandboxed command runs, its placeholder locks the main checkout's git config, and an add that saves the
+	// branch's upstream there fails.
+	[Theory]
+	[InlineData("locked", true)]
+	[InlineData("unlocked", false)]
+	[InlineData("locked-cdpath", true)]
+	public async Task WorktreeAdd_ManualJobsCommandWithTheConfigLocked_MakesTheWorktreeAndWritesNoConfig(
+		string row, bool locked)
+	{
+		// Arrange
+		string start = SkillText.Between(
+			ReadSkill(), "### Start a manual job", "### Have the orchestrator write a manual job");
+		string command = Regex.Matches(start, "`(worktree add [^`]*)`").Select(match => match.Groups[1].Value)
+			.Should().ContainSingle().Subject;
+		string script = BranchReviewSkillTests.SafeGitScript(
+			BranchReviewSkillTests.SafeGitCommand(
+				Path.Combine(RepositoryRoot.Find(), ".claude", "skills", "workshop", "SKILL.md")),
+			".",
+			"",
+			command.Replace("<n>", "7", StringComparison.Ordinal).Replace("<branch>", "fix/7-x", StringComparison.Ordinal));
+
+		// Act
+		BranchReviewSkillTests.AddUnderTheLock added = await BranchReviewSkillTests.AddUnderTheLockAsync(script, row);
+
+		// Assert
+		added.ShouldMakeTheWorktreeAndWriteNoConfig(locked);
+		command.Should().Be("worktree add --no-track .worktrees/<n> -b <branch> origin/main");
 	}
 
 	// On the first manual job the person waited for the Workshop to write the change, so the report says who writes it.
