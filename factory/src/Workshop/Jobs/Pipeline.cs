@@ -131,9 +131,10 @@ public sealed class Pipeline(
 	/// <summary>
 	///   Gets the warning the last <see cref="StartAsync" />, <see cref="NextAsync" />, <see cref="MoveAsync" />,
 	///   <see cref="ResumeAsync" />, <see cref="MergeAsync" /> or <see cref="SyncAsync" /> left: the job is where the
-	///   call put it, but GitHub refused the comment on its issue, or its <c>question.json</c> couldn't be deleted. A
-	///   sync leaves such lines for each job it ended, in issue order. It's <see langword="null" /> when nothing went
-	///   wrong, or the call started, moved, resumed or ended nothing.
+	///   call put it, but GitHub refused the comment on its issue, its <c>question.json</c> couldn't be deleted, or,
+	///   where <c>gate.jobsMayAddFiles</c> is <c>true</c>, a move to Spec couldn't read whether the issue's author can
+	///   write. A sync leaves such lines for each job it ended, in issue order. It's <see langword="null" /> when
+	///   nothing went wrong, or the call started, moved, resumed or ended nothing.
 	///   A move to Rejected also leaves here, one line each, what GitHub refused after the job was saved: the close of
 	///   its issue, the list of open pull requests, the comment on one of the job's or its close, and the move of its
 	///   "blocked by" links to the issue replacing it, which leaves the issue open.
@@ -417,8 +418,9 @@ public sealed class Pipeline(
 				+ (current.Message is null ? "." : $" ({current.Message})."));
 	}
 
-	// The id of the protected changes at a commit, over the files intake listed, read against GitHub's main as it is
-	// now: the checkout's origin/main is a name the branch's tests can move, and gate.json is the builder's to write.
+	// The id of the protected changes at a commit, over the files intake listed and the ones the Gate found the job
+	// added, read against GitHub's main as it is now: the checkout's origin/main is a name the branch's tests can move,
+	// and the main gate.json names is the builder's to write.
 	private async Task<Outcome<string>> ReadProtectedPatchAsync(
 		JobFolder folder, Job job, string head, CancellationToken cancellationToken)
 	{
@@ -441,44 +443,57 @@ public sealed class Pipeline(
 				github.ErrorCode ?? "Gate.OriginUnverified", github.Message ?? "GitHub's main couldn't be verified.");
 		}
 
-		IReadOnlyList<string> files = job.TrustedProtectedFiles(folder.ReadIntake().Value?.ProtectedFiles ?? []);
+		IReadOnlyList<string> files = job.GoAheadFiles(
+			folder.ReadIntake().Value?.ProtectedFiles ?? [], folder.ReadGate().Value?.AddedFiles);
 		return await protectedPatch.ReadAsync(folder.Worktree, main.Commit, head, files, cancellationToken)
 			.ConfigureAwait(false);
 	}
 
-	// The protected files intake listed, once the issue's author is known to be able to push them; none when it listed
-	// none. An intake.json that can't be read, or an author GitHub can't tell about, fails closed.
-	private async Task<Outcome<IReadOnlyList<string>>> CheckProtectedAuthorAsync(
-		JobFolder folder, int issue, CancellationToken cancellationToken)
+	// The move to Spec with the protected files intake listed, once the issue's author is known to be able to push them.
+	// An intake.json that can't be read, or an author of listed files GitHub can't tell about, fails closed. Where a job
+	// may add protected files, the author is asked about though none is listed, and the move records one who can write.
+	// Such a job may need no protected file, so an author who can't, or can't be told about, only leaves it unmarked.
+	// That it couldn't be told is handed back beside the move, for the person to hear once the move is saved.
+	private async Task<(Outcome<JobEvent> Move, Outcome<IssueAuthor>? Unread)> CheckAuthorAsync(
+		JobFolder folder, int issue, JobEvent move, CancellationToken cancellationToken)
 	{
 		Outcome<Intake> intake = folder.ReadIntake();
-		if (intake.ErrorCode == "JobFile.Missing")
+		if (intake.Value is null && intake.ErrorCode != "JobFile.Missing")
 		{
-			return Outcome<IReadOnlyList<string>>.Ok([]);
+			return (Fail<JobEvent>(intake.ErrorCode, intake.Message), null);
 		}
 
-		if (intake.Value is not Intake read)
+		IReadOnlyList<string> listed = intake.Value?.ProtectedFiles ?? [];
+		bool mayAdd = config.GateRules.JobsMayAddFiles;
+		if (listed.Count == 0 && !mayAdd)
 		{
-			return Fail<IReadOnlyList<string>>(intake.ErrorCode, intake.Message);
-		}
-
-		if (read.ProtectedFiles is not { Count: > 0 } listed)
-		{
-			return Outcome<IReadOnlyList<string>>.Ok([]);
+			return (Outcome<JobEvent>.Ok(move), null);
 		}
 
 		Outcome<IssueAuthor> author = await issues.ReadAuthorAsync(issue, cancellationToken).ConfigureAwait(false);
-		if (author.Value is not IssueAuthor known)
+		if (author.Value is { CanWrite: true })
 		{
-			return Fail<IReadOnlyList<string>>(author.ErrorCode, author.Message);
+			JobEvent known = move with
+			{
+				ProtectedFiles = listed.Count > 0 ? listed : null,
+				AuthorCanWrite = mayAdd,
+			};
+			return (Outcome<JobEvent>.Ok(known), null);
 		}
 
-		return known.CanWrite
-			? Outcome<IReadOnlyList<string>>.Ok(listed)
-			: Fail<IReadOnlyList<string>>(
-				"Job.UntrustedAuthor",
-				$"Only an author with write access may name protected files: {known.Login} has {known.Permission} "
-				+ "permission on the repository.");
+		if (listed.Count == 0)
+		{
+			return (Outcome<JobEvent>.Ok(move), author.Value is null ? author : null);
+		}
+
+		return (
+			author.Value is not IssueAuthor reader
+				? Fail<JobEvent>(author.ErrorCode, author.Message)
+				: Fail<JobEvent>(
+					"Job.UntrustedAuthor",
+					$"Only an author with write access may name protected files: {reader.Login} has {reader.Permission} "
+					+ "permission on the repository."),
+			null);
 	}
 
 	// The reviewers route.json lists that have no answer that passes, and those that answered without passing; with no
@@ -709,33 +724,36 @@ public sealed class Pipeline(
 		}
 
 		// The Gate lets a Workshop job change the protected files intake listed, so only an author who could push them
-		// may have them listed; an organisation's read-only members can't. The move records the list it checked, and
-		// the Gate trusts no other. A send-back for tests, or a widening, is no second intake, so it checks nothing and
-		// carries forward the list the job's earlier move to Spec checked: intake.json, which may have changed since,
-		// isn't read.
+		// may have them listed; an organisation's read-only members can't. The move records the list it checked, the
+		// only one the Gate trusts, and, only for the record, whether the author can write: the Gate asks again before the
+		// job adds a file. A send-back for tests, or a widening, is no second intake, so it checks nothing and carries
+		// forward what the job's earlier move to Spec recorded: intake.json, which may have changed since, isn't read.
 		JobFolder folder = folders.For(issue);
+		Outcome<IssueAuthor>? unreadAuthor = null;
 		if ((tests || widen) && next.Stage == JobStage.Spec && next.Track == JobTrack.Workshop)
 		{
-			if (job.History.LastOrDefault(move => move.To == JobStage.Spec)?.ProtectedFiles is { Count: > 0 } files)
+			if (job.LastSpec is JobEvent earlier)
 			{
-				next = next with { History = [.. next.History.SkipLast(1), next.History[^1] with { ProtectedFiles = files }] };
+				JobEvent kept = next.History[^1] with
+				{
+					ProtectedFiles = earlier.ProtectedFiles,
+					AuthorCanWrite = earlier.AuthorCanWrite,
+				};
+				next = next with { History = [.. next.History.SkipLast(1), kept] };
 				moved = Outcome<Job>.Ok(next);
 			}
 		}
 		else if (next.Stage == JobStage.Spec && next.Track == JobTrack.Workshop)
 		{
-			Outcome<IReadOnlyList<string>> trusted = await CheckProtectedAuthorAsync(folder, issue, cancellationToken)
-				.ConfigureAwait(false);
-			if (trusted.Value is not IReadOnlyList<string> files)
+			(Outcome<JobEvent> author, unreadAuthor) = await CheckAuthorAsync(
+				folder, issue, next.History[^1], cancellationToken).ConfigureAwait(false);
+			if (author.Value is not JobEvent recorded)
 			{
-				return Fail<Job>(trusted.ErrorCode, trusted.Message);
+				return Fail<Job>(author.ErrorCode, author.Message);
 			}
 
-			if (files.Count > 0)
-			{
-				next = next with { History = [.. next.History.SkipLast(1), next.History[^1] with { ProtectedFiles = files }] };
-				moved = Outcome<Job>.Ok(next);
-			}
+			next = next with { History = [.. next.History.SkipLast(1), recorded] };
+			moved = Outcome<Job>.Ok(next);
 		}
 
 		// A held job's go-ahead is on its protected changes as the person saw them.
@@ -811,6 +829,15 @@ public sealed class Pipeline(
 
 		next = saved.Value;
 		moved = saved;
+		if (unreadAuthor is not null)
+		{
+			Warn(
+				next,
+				"its author's write access couldn't be read, so the Gate has to ask again before this job adds a "
+				+ "protected file",
+				unreadAuthor);
+		}
+
 		DeleteQuestion(next);
 		string comment = MoveComment(job, next, note, conflict, goAhead, tests, widen, extraRounds)
 			+ (replacement is int replacedWith

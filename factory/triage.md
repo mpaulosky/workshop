@@ -38,10 +38,13 @@ Followed by `/triage` and by the Workshop when it files an issue.
   (`/workshop`'s "File a follow-up"), which stays `on-hold`: promote one to an issue of its own, with the open release,
   to work it.
 - **Tracking issues** take no state label: `manual-run` would have a person build one with `/workshop manual <n>`.
-- **Protected paths:** `personReviewsProtected` is `false` in this repository's `factory/config.json`, so here no person
-  reads a protected diff before the push and a `humanPaths` change doesn't stop at Approve: the reviewers, always with
-  the security reviewer, and the approver judge it. The issue still has to name each protected file, as the rule above
-  the marker says.
+- **Protected paths:** `personReviewsProtected` is `false` in this repository's `factory/config.json`, so here no
+  person reads a protected diff before the push and a `humanPaths` change doesn't stop at Approve: the reviewers,
+  always with the security reviewer, and the approver judge it. `gate.jobsMayAddFiles` is `true` here too, so an issue
+  whose author has write access needn't name each protected file, whatever the rule above the marker says: a job adds
+  the ones its work needs. It still has to name `.claude/settings.json`, `.claude/settings.local.json`,
+  `personal/settings.json`, `factory/config.json`, `factory/workshop.json` and any file under `.claude/hooks/`,
+  `.github/hooks/` or `.github/workflows/`.
 - **Queued by triage:** while the repository variable `TRIAGE_QUEUES` is `true`, `.github/workflows/triage.yml` adds
   `workshop` to a new issue it finds clean, after its blockers and its milestone. It's the only exception to the rule
   above the marker: in every other case a person decides to add it.

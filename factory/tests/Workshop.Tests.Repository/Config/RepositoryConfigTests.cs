@@ -110,6 +110,100 @@ public sealed class RepositoryConfigTests
 		outcome.Value!.PersonReviewsProtected.Should().BeFalse();
 	}
 
+	// The issues here come from people who can write, so a job adds the files its work needs without asking.
+	[Fact]
+	public void Load_TheRepositorysConfig_LetsJobsAddFiles()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.GateRules.JobsMayAddFiles.Should().BeTrue();
+	}
+
+	// The pre-push hook and the person's own settings run outside the sandbox or say what agents may do, as the Claude
+	// Code settings and hooks do, GitHub can run a workflow on the push, before any reviewer reads it, and this config
+	// holds the list itself, so a job changes one only when the issue names it.
+	[Fact]
+	public void Load_TheRepositorysConfig_KeepsItsHooksWorkflowsSettingsAndConfigForTheIssueToName()
+	{
+		// Arrange
+		string path = Path.Combine(RepositoryRoot.Find(), "factory", "config.json");
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.GateRules.IssueMustName.Should()
+			.BeEquivalentTo(
+				".github/hooks/**", ".github/workflows/**", "personal/settings.json", "factory/config.json");
+	}
+
+	// Each of these says what a job does with a file the issue doesn't name, which the setting changes.
+	[Theory]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"The builder works from issue text, so it changes one only when the issue of an author with write access names it, "
+		+ "or when `gate.jobsMayAddFiles` lets the job add it, as the end of this section says, and a person reads the "
+		+ "change before it's pushed, unless the repository says otherwise.")]
+	[InlineData(
+		"factory/docs/workshop.md",
+		"With `false`, steps 1 to 3 below stay as they are, a file the issue didn't name included, unless "
+		+ "`gate.jobsMayAddFiles` lets the job add it, but the Gate holds no push and steps 4 and 5 don't happen:")]
+	[InlineData(
+		"factory/CLAUDE.md",
+		"a file intake didn't name still fails with `Gate.ProtectedPath`, unless `gate.jobsMayAddFiles` lets the job add "
+		+ "it.")]
+	public void Docs_FilesTheIssueDoesntName_SayTheSettingLetsAJobAddThem(string file, string sentence)
+	{
+		// Arrange
+
+		// Act
+		string text = ReadCollapsed(file);
+
+		// Assert
+		text.Should().Contain(sentence);
+	}
+
+	[Theory]
+	[InlineData("factory/docs/workshop.md", " ## Protected paths ", " ## ")]
+	[InlineData("factory/CLAUDE.md", " - `gate.cs` runs the main checkout's `checks.sh", " - `Gate` (")]
+	public void Docs_JobsMayAddFiles_SayWhatItAllowsAndWhatItDoesnt(string file, string start, string end)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(start);
+		string text = ReadCollapsed(file);
+
+		// Act
+		int from = text.IndexOf(start, StringComparison.Ordinal);
+		from.Should().BeGreaterThanOrEqualTo(0, $"{file} should have {start}");
+		int to = text.IndexOf(end, from + start.Length, StringComparison.Ordinal);
+		to.Should().BeGreaterThan(from, $"{file} should have {end} after {start}");
+
+		// Assert
+		text[from..to].Should().Contain(
+			"With `gate.jobsMayAddFiles` `true` in `factory/config.json`, `false` when left out, a Workshop job may also "
+			+ "change or add a protected file the issue doesn't name. The Gate lists each in `gate.json` as `addedFiles` "
+			+ "and in `protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, "
+			+ "`factory/workshop.json` and the paths `gate.issueMustName` lists still need the issue to name them, and a "
+			+ "file the Workshop owns is always refused. While the main checkout's `factory/config.json` or the one GitHub's "
+			+ "`main` holds says `true`, the Gate compares every path a Workshop job changed with all of these, with the "
+			+ "protected paths and with `humanPaths`: in any letter case, with a look-alike character read as the letter it "
+			+ "resembles, and with an entry in the place of a folder above such a file. So a path that only stands for a "
+			+ "protected one is added or refused as that one would be, and one that only stands for a `humanPaths` file is "
+			+ "listed in `humanPaths`. The issue's author needs write access: the Gate "
+			+ "asks GitHub for it whenever a job would add a file, and the `JobEvent.AuthorCanWrite` the move to Spec saves "
+			+ "is only a record. The setting counts only when the main checkout's `factory/config.json` "
+			+ "is the file GitHub's `main` holds, and its "
+			+ "`factory/workshop.json` is too, or GitHub's `main` has none: while that `factory/workshop.json` isn't, a "
+			+ "protected file the issue names is refused too.");
+	}
+
 	// With the setting off, the repository's own docs would be wrong to say a person reads each protected change.
 	[Theory]
 	[InlineData("CLAUDE.md", "Don't arm auto-merge on a pull request that changes")]
@@ -164,7 +258,7 @@ public sealed class RepositoryConfigTests
 		text[from..to].Should().Contain("`personReviewsProtected`")
 			.And.Contain("no person reads a protected diff before the push")
 			.And.Contain("a `humanPaths` change doesn't stop at Approve")
-			.And.Contain("The issue still has to name each protected file");
+			.And.Contain("needn't name each protected file");
 	}
 
 	// A file's text with each run of whitespace as one space, so a pinned sentence holds however its lines wrap.

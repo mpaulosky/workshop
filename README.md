@@ -135,8 +135,11 @@ and almost every change here touches the Gate, the agents or the Checks, which `
   repository's `factory/config.json` sets `personReviewsProtected` to `false`, so no person reads the change before
   the push. The reviewers, always with the security reviewer, and the approver judge it, and CI and the `main` ruleset
   gate the merge. A change to the hooks, the settings, the workflows, `personal/` or `factory/checks.sh`
-  (`humanPaths`) doesn't stop at Approve for a person either. The issue still has to name each protected file, and a
-  manual Job still merges only on a person's go-ahead.
+  (`humanPaths`) doesn't stop at Approve for a person either. An issue whose author has write access needn't name each
+  protected file, since `gate.jobsMayAddFiles` is `true` here: a job adds the ones its work needs. It still has to name
+  `.claude/settings.json`, `.claude/settings.local.json`, `personal/settings.json`, `factory/config.json`,
+  `factory/workshop.json` and any file under `.claude/hooks/`, `.github/hooks/` or `.github/workflows/`. A manual Job
+  still merges only on a person's go-ahead.
 - `manual-run` is for work a person chooses to write by hand, on a branch as below or with `/workshop manual <n>`.
 
 The Gate needs `mpaulosky/workshop` in the person's `WORKSHOP_TRUSTED_REPOSITORIES`, and a baseline test count recorded

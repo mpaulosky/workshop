@@ -741,6 +741,113 @@ public sealed class WorkshopConfigTests : IDisposable
 		outcome.Value.Should().BeNull();
 	}
 
+	[Theory]
+	[InlineData(null, false)]
+	[InlineData("{}", false)]
+	[InlineData("{ \"jobsMayAddFiles\": true }", true)]
+	[InlineData("{ \"jobsMayAddFiles\": false }", false)]
+	public void Load_JobsMayAddFilesSetOrLeftOut_GivesIt(string? gate, bool expected)
+	{
+		// Arrange
+		string path = Write(gate is null ? ValidJson : WithGate(gate));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		outcome.Value!.GateRules.JobsMayAddFiles.Should().Be(expected);
+	}
+
+	// The setting widens what a job may change, so a value that only looks like one is refused, never guessed at.
+	[Theory]
+	[InlineData("\"true\"")]
+	[InlineData("1")]
+	[InlineData("null")]
+	[InlineData("[]")]
+	public void Load_JobsMayAddFilesNotABoolean_FailsNamingIt(string setting)
+	{
+		// Arrange
+		string path = Write(WithGate($"{{ \"jobsMayAddFiles\": {setting} }}"));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain("jobsMayAddFiles");
+		outcome.Value.Should().BeNull();
+	}
+
+	// A repository can only add to the paths an issue must name: the Claude Code settings and hooks, and the record of
+	// the files the Workshop owns, are kept back whatever it lists.
+	[Theory]
+	[InlineData(null, "")]
+	[InlineData("{}", "")]
+	[InlineData("{ \"issueMustName\": [] }", "")]
+	[InlineData("{ \"issueMustName\": [\"deploy/**\", \"me.json\"] }", ",deploy/**,me.json")]
+	public void Load_IssueMustNameSetOrLeftOut_AddsItToThePathsAlwaysKeptBack(string? gate, string added)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(added);
+		string path = Write(gate is null ? ValidJson : WithGate(gate));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().BeNull();
+		string.Join(',', outcome.Value!.GateRules.OnlyByIssue).Should().Be(
+			".claude/settings.json,.claude/settings.local.json,.claude/hooks/**,factory/workshop.json" + added);
+	}
+
+	[Theory]
+	[InlineData("null")]
+	[InlineData("\"deploy/**\"")]
+	[InlineData("true")]
+	[InlineData("[1]")]
+	[InlineData("[null]")]
+	[InlineData("[\"\"]")]
+	[InlineData("[\"deploy/**\", \" \"]")]
+	public void Load_IssueMustNameNotAListOfGlobs_FailsNamingIt(string setting)
+	{
+		// Arrange
+		string path = Write(WithGate($"{{ \"issueMustName\": {setting} }}"));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be("Config.Invalid");
+		outcome.Message.Should().Contain("issueMustName");
+		outcome.Value.Should().BeNull();
+	}
+
+	// The loader reads a key in any letter case and takes the last of a key written twice, so a null is looked for the
+	// same way.
+	[Theory]
+	[InlineData("\"GATE\": { \"IssueMustName\": null }", "Config.Invalid")]
+	[InlineData("\"gate\": { \"issueMustName\": [\"deploy/**\"], \"issueMustName\": null }", "Config.Invalid")]
+	[InlineData("\"gate\": { \"issueMustName\": null, \"issueMustName\": [\"deploy/**\"] }", null)]
+	[InlineData("\"gate\": { \"issueMustName\": null }, \"gate\": {}", null)]
+	[InlineData("\"gate\": null", null)]
+	public void Load_ANullIssueMustName_IsRefusedOnlyWhereTheLoaderWouldReadIt(string gate, string? expected)
+	{
+		// Arrange
+		string path = Write(ValidJson.Replace("\"browser\":", $"{gate},\n\t\"browser\":", StringComparison.Ordinal));
+
+		// Act
+		Outcome<WorkshopConfig> outcome = WorkshopConfig.Load(path);
+
+		// Assert
+		outcome.ErrorCode.Should().Be(expected);
+	}
+
+	private static string WithGate(string gate)
+	{
+		return ValidJson.Replace("\"browser\":", $"\"gate\": {gate},\n\t\"browser\":", StringComparison.Ordinal);
+	}
+
 	private static string WithPersonReviewsProtected(string setting)
 	{
 		return ValidJson.Replace(

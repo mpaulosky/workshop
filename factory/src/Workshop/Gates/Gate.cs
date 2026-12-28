@@ -14,6 +14,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
+using Workshop.Cleanup;
 using Workshop.Config;
 using Workshop.Issues;
 using Workshop.Jobs;
@@ -36,13 +37,16 @@ namespace Workshop.Gates;
 ///   exact files.
 /// </param>
 /// <param name="protectedPaths">
-///   The patterns a Workshop job may change only in the files intake's <c>protectedFiles</c> names, and only with a
-///   person's go-ahead before the push, unless <paramref name="personReviewsProtected" /> is <see langword="false" />.
+///   The patterns a Workshop job may change only in the files intake's <c>protectedFiles</c> names, and the ones
+///   <see cref="GateSettings.JobsMayAddFiles" /> lets it add, and only with a person's go-ahead before the
+///   push, unless <paramref name="personReviewsProtected" /> is <see langword="false" />.
 /// </param>
 /// <param name="humanPaths">
 ///   The patterns whose change a person decides on, or the reviewers and the approver when
 ///   <paramref name="personReviewsProtected" /> is <see langword="false" />, which the report lists without failing the
-///   job.
+///   job. These and <paramref name="protectedPaths" /> are matched as <see cref="ProtectedPaths.Touched" /> does, and
+///   on a Workshop job, while the handed settings or GitHub's config have <see cref="GateSettings.JobsMayAddFiles" />
+///   on, as <see cref="ProtectedPaths.StandingFor" /> does.
 /// </param>
 /// <param name="folders">Where the jobs and <c>main</c>'s test count are kept.</param>
 /// <param name="time">The clock for the report.</param>
@@ -85,7 +89,8 @@ namespace Workshop.Gates;
 ///   Whether a person reviews a Workshop job's protected changes before the push, as the main checkout's
 ///   <c>factory/config.json</c> says, never the job's own; <see langword="true" /> when left out. With
 ///   <see langword="false" />, a passing push isn't held and rests on no go-ahead, and the report says that no person
-///   reviews (<see cref="GateReport.NoPersonReview" />). A protected file intake didn't name fails the job either way.
+///   reviews (<see cref="GateReport.NoPersonReview" />). A protected file intake didn't name fails the job either
+///   way, unless <see cref="GateSettings.JobsMayAddFiles" /> lets the job add it.
 /// </param>
 /// <param name="testedTreeFolder">
 ///   Where a passed <c>--merge</c> run records the files it tested and their test count (<see cref="TestedTree" />),
@@ -94,6 +99,14 @@ namespace Workshop.Gates;
 ///   commit's before anything ran there, the <c>checks.sh</c> that ran is GitHub's <c>main</c>'s and that commit's,
 ///   and the worktree is still clean at it. Left out or blank, nothing is
 ///   recorded or reused, no fresh checkout is made and nothing more is read for it.
+/// </param>
+/// <param name="gh">
+///   Runs <c>gh</c>, which the Gate asks whether the issue's author can write when a job would add a protected file;
+///   the person's own <c>gh</c> when left out.
+/// </param>
+/// <param name="trustedRepositories">
+///   The repositories a person vouches for (<see cref="TrustedRepositories" />), the only ones <paramref name="gh" />
+///   is asked about; the ones the person's <c>WORKSHOP_TRUSTED_REPOSITORIES</c> names when left out.
 /// </param>
 public sealed partial class Gate(
 	ICommandRunner git,
@@ -113,11 +126,16 @@ public sealed partial class Gate(
 	IReadOnlyList<string>? trustedBuildFiles = null,
 	GitBranchPush? branchPush = null,
 	bool personReviewsProtected = true,
-	string? testedTreeFolder = null)
+	string? testedTreeFolder = null,
+	ICommandRunner? gh = null,
+	IReadOnlyList<string>? trustedRepositories = null)
 {
 	private readonly GateSettings _settings = settings ?? GateSettings.Default;
 	private readonly IReadOnlyList<string> _owned = ownedFiles ?? [];
 	private readonly IReadOnlyList<string> _trusted = trustedBuildFiles ?? [];
+	private readonly ICommandRunner _gh = gh ?? new ProcessCommandRunner("gh");
+	private readonly IReadOnlyList<string> _trustedRepositories = trustedRepositories
+		?? TrustedRepositories.Parse(Environment.GetEnvironmentVariable(TrustedRepositories.Variable));
 
 	private const double MinimumLineCoverage = 0.8;
 	private const int TabWidth = 2;
@@ -180,13 +198,15 @@ public sealed partial class Gate(
 		// A missing or unreadable baseline is the same as none: the job then fails with Gate.NoBaseline.
 		TestBaseline? baseline = folders.ReadBaseline().Value;
 		// A job.json that's missing or can't be read is held to the Gate, never the Manual Gate's laxer rule, and lets it
-		// change no protected file.
+		// change no protected file. A manual job's person decides, so nothing it changes is listed as added.
 		Outcome<Job> first = folder.ReadJob();
 		Job? read = first.Value;
 		bool manual = read?.Track == JobTrack.Manual;
-		IReadOnlyList<string> protectedFiles = read?.TrustedProtectedFiles(intake.Value?.ProtectedFiles ?? []) ?? [];
+		IReadOnlyList<string> listed = intake.Value?.ProtectedFiles ?? [];
+		IReadOnlyList<string> protectedFiles = read?.TrustedProtectedFiles(listed) ?? [];
 		GateJob job = new(
-			intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles, head);
+			issue, intake.Value?.Kind, intake.Value?.Surfaces?.Contains(Surface.Ui) == true, merge, manual, protectedFiles,
+			head, MayAddFiles: _settings.JobsMayAddFiles && read is { Track: JobTrack.Workshop });
 		string? intakeId = folder.IntakeFingerprint();
 		Outcome<JudgedRun> judged = await JudgeAsync(
 				folder.Worktree, baseline, job, lastChecks, folder.ReadBuildNotes(), folder.ReadSpec(), cancellationToken)
@@ -199,7 +219,8 @@ public sealed partial class Gate(
 		// Sandboxed commands can write the config gate.cs read the setting from, so false counts only while the main
 		// checkout's file is the one GitHub's main holds and says so itself. Otherwise a person reviews.
 		bool personReviews = personReviewsProtected
-			|| !await ConfigLiftsPersonReviewAsync(configOnGitHub, cancellationToken).ConfigureAwait(false);
+			|| await ReadTrustedConfigAsync(configOnGitHub, cancellationToken).ConfigureAwait(false)
+				is not { PersonReviewsProtected: false };
 
 		// A Workshop job's protected changes are pushed only once a person has seen them: CI runs the branch's own
 		// workflows with the repository's secrets. A go-ahead whose protected changes still match lets the push go on.
@@ -215,7 +236,8 @@ public sealed partial class Gate(
 				: null;
 		bool moved = movedTo is not null;
 		bool held = push && result.Passed && needsPersonReview && !moved
-			&& !await GoAheadCoversAsync(folder, result.Main, result.Head, protectedFiles, cancellationToken)
+			&& !await GoAheadCoversAsync(
+				folder, result.Main, result.Head, read?.GoAheadFiles(listed, result.AddedFiles) ?? [], cancellationToken)
 				.ConfigureAwait(false);
 		// It's said of every passing Workshop job there, pushed or not and whatever it changed, so /workshop and the
 		// approver skip a stop for a path only on the Gate's word. A manual job's person still decides its merge.
@@ -223,7 +245,7 @@ public sealed partial class Gate(
 		folder.WriteGate(
 			new GateReport(issue, result.Head, result.Passed, time.GetUtcNow(), result.Failures, result.HumanPaths,
 				result.ProtectedChanged, folder.ReadFlakyTests(), result.UiPaths, held, result.Main, merge, intakeId,
-				result.ChecksFrom, result.Tightening ?? [], noPersonReview),
+				result.ChecksFrom, result.Tightening ?? [], noPersonReview, result.AddedFiles),
 			result.Log,
 			folder.ReadChecksSummary());
 		if (merge && result.Passed)
@@ -294,42 +316,125 @@ public sealed partial class Gate(
 		}
 	}
 
-	// Whether the main checkout's factory/config.json is a plain file with this blob's bytes, as they are or with LF
-	// endings, and those same bytes say personReviewsProtected is false. With no blob from GitHub, a missing file, a
-	// link, or bytes that are no config, a person reviews. A byte order mark at their start is skipped for reading.
-	private async Task<bool> ConfigLiftsPersonReviewAsync(string? blob, CancellationToken cancellationToken)
+	// The main checkout's factory/config.json when it's a plain file with this blob's bytes, as they are or with LF
+	// endings. With no blob from GitHub, a missing file, a link, or bytes that are no config, there's none: a person
+	// reviews, and a job adds no protected file. A byte order mark at their start is skipped for reading.
+	private async Task<WorkshopConfig?> ReadTrustedConfigAsync(string? blob, CancellationToken cancellationToken)
 	{
 		if (blob is null)
 		{
-			return false;
+			return null;
 		}
 
 		try
 		{
-			return await ReadCheckoutsConfigAsync(blob, cancellationToken).ConfigureAwait(false) is byte[] bytes
-				&& JsonSerializer.Deserialize(WithoutMark(bytes), WorkshopJson.Default.WorkshopConfig)
-					is { PersonReviewsProtected: false };
+			return await ReadCheckoutsFileAsync(ConfigFile, blob, cancellationToken).ConfigureAwait(false) is byte[] bytes
+				? JsonSerializer.Deserialize(WithoutMark(bytes), WorkshopJson.Default.WorkshopConfig)
+				: null;
 		}
 		catch (JsonException)
 		{
-			return false;
+			return null;
 		}
 	}
 
-	// The bytes of the main checkout's factory/config.json when it's a plain file that is this blob, as it is or with
-	// LF endings, and null otherwise. It's judged before it's opened: a named pipe, which says its length is 0, would
-	// hold the read for ever. A byte order mark is part of what is hashed.
-	private async Task<byte[]?> ReadCheckoutsConfigAsync(string blob, CancellationToken cancellationToken)
+	// The files the Workshop owns by the factory/workshop.json GitHub's main holds: none when it holds no such file, and
+	// null when that can't be told, so a job changes no protected file. The main checkout's file has to be that blob and
+	// list them. The blob's id comes from the trees below the one GitHub names for main, each of which counts only once
+	// its entries hash to its id, since sandboxed commands can write the checkout's .git too.
+	private async Task<IReadOnlyList<string>?> ReadTrustedOwnedAsync(string? tree, CancellationToken cancellationToken)
 	{
+		if (tree is null || await ReadTreeAsync(tree, cancellationToken).ConfigureAwait(false) is not { } root)
+		{
+			return null;
+		}
+
+		if (!root.TryGetValue("factory", out string? factory))
+		{
+			return [];
+		}
+
+		if (await ReadTreeAsync(factory, cancellationToken).ConfigureAwait(false) is not { } inFactory)
+		{
+			return null;
+		}
+
+		if (!inFactory.TryGetValue("workshop.json", out string? blob))
+		{
+			return [];
+		}
+
 		try
 		{
-			FileInfo config = new(Path.Combine(folders.RepositoryRoot, ConfigFile));
-			if (config is not { Exists: true, LinkTarget: null, Length: > 0 })
+			return await ReadCheckoutsFileAsync("factory/workshop.json", blob, cancellationToken).ConfigureAwait(false)
+					is byte[] bytes
+				&& JsonSerializer.Deserialize(WithoutMark(bytes), WorkshopJson.Default.WorkshopStamp)
+					is { Owned: { } owned }
+				? [.. owned.OfType<string>().Where(entry => entry.Length > 0)]
+				: null;
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+	}
+
+	// The ids in a tree of the main checkout's repository, by the names there, or null when git can't list it or its
+	// entries don't hash to its id, which is checked here and not left to git. A name that isn't UTF-8 doesn't come back
+	// as it was, so its tree hashes to another id.
+	private async Task<Dictionary<string, string>?> ReadTreeAsync(string tree, CancellationToken cancellationToken)
+	{
+		CommandResult listed = await WorktreeGit
+			.ReadAsync(git, folders.RepositoryRoot, ["ls-tree", "--full-tree", "-z", tree], cancellationToken)
+			.ConfigureAwait(false);
+		if (listed.ExitCode != 0)
+		{
+			return null;
+		}
+
+		Dictionary<string, string> ids = new(StringComparer.Ordinal);
+		List<byte> content = [];
+		foreach (string line in listed.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+		{
+			Match entry = TreeEntry().Match(line);
+			if (!entry.Success)
 			{
 				return null;
 			}
 
-			byte[] bytes = await File.ReadAllBytesAsync(config.FullName, cancellationToken).ConfigureAwait(false);
+			// The object holds "<mode> <name>\0" and the id's bytes for each entry, a folder's mode without the zero
+			// ls-tree pads it with.
+			string name = entry.Groups["name"].Value;
+			string id = entry.Groups["id"].Value;
+			content.AddRange(Encoding.UTF8.GetBytes($"{entry.Groups["mode"].Value} {name}\0"));
+			content.AddRange(Convert.FromHexString(id));
+			ids[name] = id;
+		}
+
+		string hashed = Convert.ToHexStringLower(TestedTree.ObjectId("tree", [.. content], tree.Length));
+		return string.Equals(hashed, tree, StringComparison.OrdinalIgnoreCase) ? ids : null;
+	}
+
+	// An entry as ls-tree -z prints it: "<mode> <type> <id>\t<name>", with a name that may hold a line break.
+	[GeneratedRegex(
+		@"^0*(?<mode>[0-7]+) [a-z]+ (?<id>(?:[0-9a-f]{2})+)\t(?<name>.+)\z",
+		RegexOptions.CultureInvariant | RegexOptions.Singleline, matchTimeoutMilliseconds: 1000)]
+	private static partial Regex TreeEntry();
+
+	// The bytes of a file of the main checkout when it's a plain file that is this blob, as it is or with LF endings,
+	// and null otherwise. It's judged before it's opened: a named pipe, which says its length is 0, would hold the read
+	// for ever. A byte order mark is part of what is hashed.
+	private async Task<byte[]?> ReadCheckoutsFileAsync(string path, string blob, CancellationToken cancellationToken)
+	{
+		try
+		{
+			FileInfo file = new(Path.Combine(folders.RepositoryRoot, path));
+			if (file is not { Exists: true, LinkTarget: null, Length: > 0 })
+			{
+				return null;
+			}
+
+			byte[] bytes = await File.ReadAllBytesAsync(file.FullName, cancellationToken).ConfigureAwait(false);
 			return Matches(bytes, blob) ? bytes : null;
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -338,13 +443,13 @@ public sealed partial class Gate(
 		}
 	}
 
-	// The protected and human paths of the config GitHub's main holds, or null when they can't be read. They come
-	// from the main checkout's file when that is the blob, and otherwise from the object with that id in the main
-	// checkout, which is never fetched and counts only once its bytes hash to the id: sandboxed commands can write
-	// the checkout's .git as they can the file.
+	// The protected and human paths of the config GitHub's main holds, with its gate section, or null when the paths
+	// can't be read. They come from the main checkout's file when that is the blob, and otherwise from the object with
+	// that id in the main checkout, which is never fetched and counts only once its bytes hash to the id: sandboxed
+	// commands can write the checkout's .git as they can the file.
 	private async Task<PathLists?> ReadGitHubsListsAsync(string blob, CancellationToken cancellationToken)
 	{
-		if (await ReadCheckoutsConfigAsync(blob, cancellationToken).ConfigureAwait(false) is byte[] own
+		if (await ReadCheckoutsFileAsync(ConfigFile, blob, cancellationToken).ConfigureAwait(false) is byte[] own
 			&& PathLists.Read(WithoutMark(own)) is PathLists lists)
 		{
 			return lists;
@@ -372,8 +477,9 @@ public sealed partial class Gate(
 		return bytes.AsSpan().StartsWith(s_mark) ? bytes.AsSpan(s_mark.Length) : bytes;
 	}
 
-	// A config's protectedPaths and humanPaths.
-	private sealed record PathLists(IReadOnlyList<string> Protected, IReadOnlyList<string> Human)
+	// A config's protectedPaths and humanPaths, and its gate section, the default one when the config can't be loaded
+	// whole.
+	private sealed record PathLists(IReadOnlyList<string> Protected, IReadOnlyList<string> Human, GateSettings Rules)
 	{
 		// The two lists of a config that is a JSON object with both, each a list of text, or null for any other bytes.
 		// A key counts in any letter case.
@@ -387,12 +493,25 @@ public sealed partial class Gate(
 				return !reader.Read() && document.RootElement.ValueKind == JsonValueKind.Object
 					&& ListOf(document.RootElement, "protectedPaths") is string[] protectedPaths
 					&& ListOf(document.RootElement, "humanPaths") is string[] humanPaths
-						? new PathLists(protectedPaths, humanPaths)
+						? new PathLists(protectedPaths, humanPaths, RulesOf(config))
 						: null;
 			}
 			catch (JsonException)
 			{
 				return null;
+			}
+		}
+
+		private static GateSettings RulesOf(ReadOnlySpan<byte> config)
+		{
+			try
+			{
+				return JsonSerializer.Deserialize(config, WorkshopJson.Default.WorkshopConfig)?.GateRules
+					?? GateSettings.Default;
+			}
+			catch (JsonException)
+			{
+				return GateSettings.Default;
 			}
 		}
 
@@ -684,6 +803,7 @@ public sealed partial class Gate(
 		string? configOnGitHub = main.RootBlobs.GetValueOrDefault(ConfigFile);
 		IReadOnlyList<string> protectedByEither = protectedPaths;
 		IReadOnlyList<string> humanByEither = humanPaths;
+		GateSettings rulesOnGitHub = GateSettings.Default;
 		if (configOnGitHub is not null)
 		{
 			if (await ReadGitHubsListsAsync(configOnGitHub, cancellationToken).ConfigureAwait(false) is not PathLists lists)
@@ -697,6 +817,7 @@ public sealed partial class Gate(
 
 			protectedByEither = [.. protectedPaths.Union(lists.Protected, StringComparer.Ordinal)];
 			humanByEither = [.. humanPaths.Union(lists.Human, StringComparer.Ordinal)];
+			rulesOnGitHub = lists.Rules;
 		}
 
 		Outcome<BranchChanges> read = await branches.ReadAsync(worktree, main.Commit, cancellationToken)
@@ -728,20 +849,22 @@ public sealed partial class Gate(
 
 		List<GateFailure> failures = [];
 		IReadOnlyList<ChangedFile> changed = branch.Changed;
-		IReadOnlyList<string> touched = ProtectedPaths.Touched(protectedByEither, changed.Select(file => file.Path));
-		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead. A
-		// Workshop job may change the ones intake listed, exactly, and never a file the Workshop owns.
-		IReadOnlyList<string> protectedChanged = job.Manual
-			? touched
-			: [.. touched.Where(path =>
-				(job.ProtectedFiles ?? []).Contains(path, StringComparer.Ordinal) && !OwnedFiles.Contains(_owned, path))];
+		string[] paths = [.. changed.Select(file => file.Path)];
+		bool comparesNames = ComparesNames(job, rulesOnGitHub);
+		(IReadOnlyList<string> touched, string[] added, IReadOnlyList<string> protectedChanged, string? unread) =
+			await JudgeProtectedAsync(
+				job, paths, protectedByEither, comparesNames, rulesOnGitHub, configOnGitHub, main.Tree, cancellationToken)
+				.ConfigureAwait(false);
 		string[] refused = [.. touched.Except(protectedChanged, StringComparer.Ordinal)];
 		if (refused.Length > 0)
 		{
 			failures.Add(new GateFailure(
 				"Gate.ProtectedPath",
 				"The job changed protected paths intake's protectedFiles doesn't name, or the Workshop owns: "
-				+ $"{NamesOf(refused)}."));
+				+ $"{NamesOf(refused)}."
+				+ (unread is null
+					? string.Empty
+					: $" The issue author's access couldn't be read, so the job could add none: {unread}")));
 		}
 
 		if (CheckKind(kind, changed) is GateFailure kindViolation)
@@ -816,18 +939,105 @@ public sealed partial class Gate(
 		string log = checkRun.Error.Length == 0 ? checkRun.Output : $"{checkRun.Output}\n==> standard error\n{checkRun.Error}";
 		// A change a person must decide on isn't a failure: the job still goes on to review, and is escalated at Approve
 		// where a person reviews such changes.
-		IReadOnlyList<string> forPerson = ProtectedPaths.Touched(humanByEither, changed.Select(file => file.Path));
-		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], changed.Select(file => file.Path));
+		IReadOnlyList<string> forPerson = comparesNames
+			? ProtectedPaths.StandingFor(humanByEither, paths)
+			: ProtectedPaths.Touched(humanByEither, paths);
+		IReadOnlyList<string> seen = ProtectedPaths.Touched(uiPaths ?? [], paths);
 		// Advisory, for whoever reads the protected changes: no verdict changes a failure, the hold or the push.
 		IReadOnlyList<TighteningVerdict> tightening = await JudgeTighteningAsync(
 			worktree, branch, protectedChanged, cancellationToken).ConfigureAwait(false);
 		return Outcome<JudgedRun>.Ok(new JudgedRun(
 			new GateResult(
-				branch.Head, failures, log, tests, forPerson, protectedChanged, seen, main.Commit, reused?.At, tightening),
+				branch.Head, failures, log, tests, forPerson, protectedChanged, seen, main.Commit, reused?.At, tightening,
+				added.Length > 0 ? added : null),
 			freshRun is not null && mainsChecks is not null && tree is not null
 				? new RecordableRun(mainsChecks, tree)
 				: null,
 			configOnGitHub));
+	}
+
+	// Whether a path that only stands for a protected or human one counts as it: on a Workshop job, where either config
+	// lets jobs add files, whoever the issue's author is.
+	private bool ComparesNames(GateJob job, GateSettings rulesOnGitHub)
+	{
+		return !job.Manual && (_settings.JobsMayAddFiles || rulesOnGitHub.JobsMayAddFiles);
+	}
+
+	// The protected paths among the changed ones, the ones of them the job may add, every one it may change, and why the
+	// issue author's access couldn't be read, when the job could add one only by that.
+	private async Task<(IReadOnlyList<string> Touched, string[] Added, IReadOnlyList<string> Allowed, string? Unread)>
+		JudgeProtectedAsync(
+			GateJob job,
+			string[] changed,
+			IReadOnlyList<string> patterns,
+			bool comparesNames,
+			GateSettings rulesOnGitHub,
+			string? configOnGitHub,
+			string? tree,
+			CancellationToken cancellationToken)
+	{
+		IReadOnlyList<string> touched = ProtectedPaths.Touched(patterns, changed);
+		// The Manual Gate: a person may change protected paths, so they're listed for the security reviewer instead.
+		if (job.Manual)
+		{
+			return (touched, [], touched, null);
+		}
+
+		// A Workshop job may change the ones intake listed, exactly, and never a file the Workshop owns.
+		string[] listed = [.. touched.Intersect(job.ProtectedFiles ?? [], StringComparer.Ordinal)
+			.Where(path => !OwnedFiles.Contains(_owned, path))];
+		if (!comparesNames)
+		{
+			return (touched, [], listed, null);
+		}
+
+		// Here a path that only stands for a protected, kept-back or owned one counts as protected too, and a file is
+		// owned by GitHub's list as by the one gate.cs read. While GitHub's can't be told, any protected path may be an
+		// owned one, and the job may change none.
+		IReadOnlyList<string>? ownedOnGitHub = await ReadTrustedOwnedAsync(tree, cancellationToken).ConfigureAwait(false);
+		string[] owned = [.. _owned.Concat(ownedOnGitHub ?? []).Select(PatternOf)];
+		string[] keptBack = [.. _settings.OnlyByIssue, .. rulesOnGitHub.OnlyByIssue, .. owned];
+		touched = ProtectedPaths.StandingFor([.. patterns, .. keptBack], changed);
+		if (ownedOnGitHub is null)
+		{
+			return (touched, [], [], null);
+		}
+
+		listed = [.. touched.Intersect(job.ProtectedFiles ?? [], StringComparer.Ordinal)];
+		listed = [.. listed.Except(ProtectedPaths.StandingFor(owned, listed), StringComparer.Ordinal)];
+		string[] unlisted = [.. touched.Except(job.ProtectedFiles ?? [], StringComparer.Ordinal)];
+		string[] open = [.. unlisted.Except(ProtectedPaths.StandingFor(keptBack, unlisted), StringComparer.Ordinal)];
+		(string[] added, string? unread) = job.MayAddFiles && open.Length > 0
+			? await AddedAsync(job.Issue, open, configOnGitHub, cancellationToken).ConfigureAwait(false)
+			: ([], null);
+		return (touched, added, [.. touched.Where(path => listed.Contains(path) || added.Contains(path))], unread);
+	}
+
+	// These protected files, which intake didn't list and nothing keeps back, when the job may add them. Sandboxed
+	// commands can write the config gate.cs read, so a job adds files only while the main checkout's config is the one
+	// GitHub's main holds and says so itself. They can write job.json too, so GitHub says whether the issue's author can
+	// write, asked in the repository that config names and never by the mark on the job's move to Spec. Why GitHub's
+	// answer couldn't be read is handed back.
+	private async Task<(string[] Added, string? Unread)> AddedAsync(
+		int issue, string[] files, string? configOnGitHub, CancellationToken cancellationToken)
+	{
+		if (await ReadTrustedConfigAsync(configOnGitHub, cancellationToken).ConfigureAwait(false)
+				is not { GateRules.JobsMayAddFiles: true } config)
+		{
+			return ([], null);
+		}
+
+		GhIssueTracker issues = new(CleanCli.Gh(_gh, config.Repository, _trustedRepositories));
+		Outcome<IssueAuthor> author = await issues.ReadAuthorAsync(issue, cancellationToken).ConfigureAwait(false);
+		return author.Value is IssueAuthor known
+			? (known.CanWrite ? files : [], null)
+			: ([], $"{author.ErrorCode}: {author.Message}");
+	}
+
+	// The pattern of an owned.txt line, in which one ending in a slash is a folder.
+	private static string PatternOf(string owned)
+	{
+		return owned.EndsWith('/', StringComparison.Ordinal) ? owned + "**" : owned;
 	}
 
 	// Each protected file the branch changed, from where the branch left main to its head: the base the changed-file

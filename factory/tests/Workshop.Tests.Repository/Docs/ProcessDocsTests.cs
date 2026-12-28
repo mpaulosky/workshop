@@ -143,8 +143,8 @@ public sealed class ProcessDocsTests
 		"factory/src/Workshop/Gates/ProtectedPaths.cs",
 		"public static class ProtectedPaths",
 		"<summary> Matches changed paths against <c>protectedPaths</c> in <c>factory/config.json</c>: the paths a job "
-		+ "changes only when intake names the file, and then only after a person's review where "
-		+ "<c>personReviewsProtected</c> is <c>true</c>. </summary>")]
+		+ "changes only when intake names the file or <c>gate.jobsMayAddFiles</c> lets the job add it, and then only after "
+		+ "a person's review where <c>personReviewsProtected</c> is <c>true</c>. </summary>")]
 	[InlineData(
 		"factory/src/Workshop/Dashboards/StageIndicators.cs",
 		"private static List<JobIndicator> Intake(JobFolder folder)",
@@ -279,6 +279,33 @@ public sealed class ProcessDocsTests
 			+ "`.github/workflows/triage.yml` adds `workshop` by itself to a new issue whose author has write access and "
 			+ "that it finds clean, after its blockers and its milestone (`factory/docs/workshop.md`, \"The triage "
 			+ "proposal\"). With the variable unset or any other value, only a person adds it.");
+	}
+
+	// The note below the marker in factory/triage.md says the same, so the two can't name different files.
+	[Fact]
+	public void Readme_ProtectedFiles_SaysWhichOnesAnIssueStillHasToName()
+	{
+		// Arrange
+		const string start = "An issue whose author";
+		const string stillNamed =
+			"It still has to name `.claude/settings.json`, `.claude/settings.local.json`, `personal/settings.json`, "
+			+ "`factory/config.json`, `factory/workshop.json` and any file under `.claude/hooks/`, "
+			+ "`.github/hooks/` or `.github/workflows/`.";
+		string readme = Raw("README.md");
+		string triage = Raw("factory/triage.md");
+
+		// Act
+		string section = SkillText.Between(readme, "## Changing the Workshop", "A person's change, on a branch:");
+		string bullet = Bullet(section, "- When the job changes a protected path");
+		string note = Bullet(triage[Shared(triage).Length..], "- **Protected paths:**");
+
+		// Assert
+		bullet.Should().Contain(start).And.NotContain("The issue still has to name each protected file");
+		bullet[bullet.IndexOf(start, StringComparison.Ordinal)..].Should().Be(
+			"An issue whose author has write access needn't name each protected file, since `gate.jobsMayAddFiles` is "
+			+ "`true` here: a job adds the ones its work needs. " + stillNamed
+			+ " A manual Job still merges only on a person's go-ahead.");
+		note.Should().Contain(stillNamed);
 	}
 
 	// Gate and Round are compared whole in both files, since the glossary must give them as seed/CONTEXT.md does. The
@@ -522,8 +549,12 @@ public sealed class ProcessDocsTests
 		note.Should().Be(
 			"- **Protected paths:** `personReviewsProtected` is `false` in this repository's `factory/config.json`, so "
 			+ "here no person reads a protected diff before the push and a `humanPaths` change doesn't stop at Approve: "
-			+ "the reviewers, always with the security reviewer, and the approver judge it. The issue still has to name "
-			+ "each protected file, as the rule above the marker says.");
+			+ "the reviewers, always with the security reviewer, and the approver judge it. `gate.jobsMayAddFiles` "
+			+ "is `true` here too, so an issue whose author has write access needn't name each protected file, whatever the "
+			+ "rule above the marker says: a job adds the ones its work needs. It still has to name "
+			+ "`.claude/settings.json`, `.claude/settings.local.json`, `personal/settings.json`, "
+			+ "`factory/config.json`, `factory/workshop.json` and any file under `.claude/hooks/`, "
+			+ "`.github/hooks/` or `.github/workflows/`.");
 	}
 
 	[Theory]

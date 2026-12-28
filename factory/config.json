@@ -6,6 +6,15 @@
 	},
 	"concurrency": 4,
 	"maxBuildRounds": 3,
+	"gate": {
+		"jobsMayAddFiles": true,
+		"issueMustName": [
+			".github/hooks/**",
+			".github/workflows/**",
+			"personal/settings.json",
+			"factory/config.json"
+		]
+	},
 	"labels": {
 		"queue": "workshop",
 		"inProgress": "workshop:in-progress",

@@ -3490,6 +3490,349 @@ public sealed class PipelineTests : IDisposable
 		_pipeline.CommentWarning.Should().BeNull();
 	}
 
+	// The go-ahead's patch covers the files the job added beside the ones intake listed, in the order the Gate reads
+	// them in, or the Gate would hold the very changes the person approved.
+	[Theory]
+	[InlineData("", "global.json", "global.json@1")]
+	[InlineData(
+		".github/workflows/ci.yml", "global.json,factory/notes.md",
+		".github/workflows/ci.yml@1|global.json@1|factory/notes.md@1")]
+	public async Task MoveAsync_GoAheadOnAHeldJobWithAddedFiles_RecordsThemInTheProtectedPatch(
+		string listed, string added, string patch)
+	{
+		// Arrange
+		ArgumentNullException.ThrowIfNull(listed);
+		ArgumentNullException.ThrowIfNull(added);
+		HeldJobWithAddedFiles(listed, added);
+		PatchByFiles(GoAheadHead);
+
+		// Act
+		Outcome<Job> moved = await Adding().MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull(moved.Message);
+		_jobs.For(42).ReadJob().Value!.GoAhead!.ProtectedPatch.Should().Be(patch);
+	}
+
+	[Theory]
+	[InlineData("unchanged", null)]
+	[InlineData("changed", "Job.GoAheadLapsed")]
+	[InlineData("missing from gate.json", "Job.GoAheadLapsed")]
+	public async Task FindGoAhead_AddedFileChangedSinceTheGoAhead_IsRefusedAsLapsed(string since, string? code)
+	{
+		// Arrange
+		HeldJobWithAddedFiles(".github/workflows/ci.yml", "global.json");
+		PatchByFiles(GoAheadHead);
+		await Adding().MoveAsync(
+			42, JobStage.Approve, "go-ahead", TestContext.Current.CancellationToken, goAhead: GoAheadHead);
+		PatchByFiles("HEAD", changedSince: since == "changed" ? "global.json" : null);
+		if (since == "missing from gate.json")
+		{
+			JobFolder folder = _jobs.For(42);
+			folder.WriteGate(folder.ReadGate().Value! with { AddedFiles = null }, "log", null);
+		}
+
+		// Act
+		Outcome<JobEvent> found = await Adding().FindGoAheadAsync(42, TestContext.Current.CancellationToken);
+
+		// Assert
+		found.ErrorCode.Should().Be(code);
+		(found.Value?.GoAhead).Should().Be(code is null ? GoAheadHead : null);
+	}
+
+	// Where a job may add protected files, whether its issue's author can write is asked though intake lists none. The
+	// answer this move saves is only a record: the Gate asks again.
+	[Theory]
+	[InlineData(null, "admin")]
+	[InlineData(null, "write")]
+	[InlineData("""{ "kind": "change" }""", "admin")]
+	[InlineData("""{ "kind": "change" }""", "write")]
+	[InlineData("""{ "kind": "change", "protectedFiles": [] }""", "admin")]
+	[InlineData("""{ "kind": "change", "protectedFiles": [] }""", "write")]
+	[InlineData(TwoListedFiles, "admin")]
+	[InlineData(TwoListedFiles, "write")]
+	public async Task MoveAsync_ToSpecWhereJobsMayAddFiles_RecordsThatTheAuthorCanWrite(
+		string? intake, string permission)
+	{
+		// Arrange
+		AtIntake(intake);
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", permission)));
+
+		// Act
+		Outcome<Job> moved = await Adding().MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Spec);
+		JobEvent saved = _jobs.For(42).ReadJob().Value!.History[^1];
+		saved.AuthorCanWrite.Should().BeTrue();
+		saved.ProtectedFiles.Should().BeEquivalentTo(
+			intake == TwoListedFiles ? [".github/workflows/ci.yml", "global.json"] : (string[]?)null);
+		(await SavedJobAsync()).Should().Contain("\"authorCanWrite\": true");
+	}
+
+	// Such a job may need no protected file at all, so it goes on, and the Gate refuses any it changes.
+	[Theory]
+	[InlineData("read")]
+	[InlineData("triage")]
+	[InlineData("none")]
+	[InlineData(null)]
+	public async Task MoveAsync_ToSpecWhereJobsMayAddFilesByAnAuthorWhoCantWrite_MovesItUnmarked(string? permission)
+	{
+		// Arrange
+		AtIntake("""{ "kind": "change" }""");
+		Author(AnswerOf(permission));
+
+		// Act
+		Outcome<Job> moved = await Adding().MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull(moved.Message);
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(JobStage.Spec);
+		saved.History[^1].Should().BeEquivalentTo(
+			new JobEvent(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted"));
+		await _issues.Received(1).ReadAuthorAsync(42, Arg.Any<CancellationToken>());
+	}
+
+	// The Gate asks again before the job adds a file, and the person hears now that GitHub couldn't be asked. When the
+	// comment on the issue fails too, both lines stay. An author who can't write is no failure, a move that isn't saved
+	// leaves nothing to warn of, and a cancel is no failed call: it's thrown on, and nothing moves.
+	[Theory]
+	[InlineData(null, "answers",
+		"Job 42 is at Spec, but its author's write access couldn't be read, so the Gate has to ask again before this job "
+		+ "adds a protected file: GitHub.Failed: gh: Bad credentials (HTTP 401)")]
+	[InlineData(null, "answers, and the comment fails",
+		"Job 42 is at Spec, but its author's write access couldn't be read, so the Gate has to ask again before this job "
+		+ "adds a protected file: GitHub.Failed: gh: Bad credentials (HTTP 401)\n"
+		+ "Job 42 is at Spec, but its issue wasn't commented: GitHub.Failed: HTTP 502")]
+	[InlineData("read", "answers", null)]
+	[InlineData("write", "answers", null)]
+	[InlineData(null, "answers after a person stopped the job", null)]
+	[InlineData(null, "is cancelled", null)]
+	public async Task MoveAsync_ToSpecWhereJobsMayAddFilesAndTheAuthorCantBeRead_WarnsOfIt(
+		string? permission, string lookup, string? warning)
+	{
+		// Arrange
+		AtIntake("""{ "kind": "change" }""");
+		Author(AnswerOf(permission));
+		Pipeline sut = Adding();
+		bool stopped = lookup == "answers after a person stopped the job";
+		if (lookup == "is cancelled")
+		{
+			_issues.ReadAuthorAsync(42, Arg.Any<CancellationToken>())
+				.Returns(Task.FromException<Outcome<IssueAuthor>>(new OperationCanceledException()));
+		}
+		else if (stopped)
+		{
+			_issues.ReadAuthorAsync(42, Arg.Any<CancellationToken>()).Returns(_ =>
+			{
+				Job now = _jobs.For(42).ReadJob().Value!;
+				_jobs.For(42).WriteJob(now.Stop(FixedTime.Noon, "hold on").Value!);
+				return AnswerOf(permission);
+			});
+		}
+		else if (lookup == "answers, and the comment fails")
+		{
+			_issues.CommentAsync(42, Arg.Any<string>(), Arg.Any<CancellationToken>())
+				.Returns(Outcome<bool>.Fail("GitHub.Failed", "HTTP 502"));
+		}
+
+		// Act
+		Task<Outcome<Job>> moving = sut.MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		if (lookup == "is cancelled")
+		{
+			await Assert.ThrowsAnyAsync<OperationCanceledException>(() => moving);
+			_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Intake);
+		}
+		else
+		{
+			(await moving).ErrorCode.Should().Be(stopped ? "Job.Stopped" : null);
+			_jobs.For(42).ReadJob().Value!.Stage.Should().Be(stopped ? JobStage.Intake : JobStage.Spec);
+		}
+
+		sut.CommentWarning.Should().Be(warning?.Replace("\n", Environment.NewLine, StringComparison.Ordinal));
+	}
+
+	[Theory]
+	[InlineData("read", "Job.UntrustedAuthor")]
+	[InlineData("none", "Job.UntrustedAuthor")]
+	[InlineData(null, "GitHub.Failed")]
+	public async Task MoveAsync_ToSpecWithListedFilesWhereJobsMayAddFiles_StillRefusesAnAuthorWhoCantWrite(
+		string? permission, string code)
+	{
+		// Arrange
+		AtIntake(TwoListedFiles);
+		Author(AnswerOf(permission));
+
+		// Act
+		Outcome<Job> moved = await Adding().MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be(code);
+		_jobs.For(42).ReadJob().Value.Should().BeEquivalentTo(Job.Start(42, "Pin the CI image"));
+	}
+
+	// Neither is a second intake, so what the latest intake's move learned of the author stands, whoever the author is by
+	// now and whatever an earlier one learned.
+	[Theory]
+	[InlineData(true, true)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	[InlineData(false, false)]
+	public async Task MoveAsync_SendBackToSpecWhereJobsMayAddFiles_KeepsTheAuthorsMark(bool tests, bool marked)
+	{
+		// Arrange
+		JobEvent spec = new JobEvent(JobStage.Intake, JobStage.Spec, FixedTime.Noon, "accepted") with
+		{
+			AuthorCanWrite = marked,
+		};
+		JobEvent earlier = spec with { AuthorCanWrite = !marked };
+		Save(new Job(42, "Pin the CI image", tests ? JobStage.Review : JobStage.Approve, 2, [earlier, spec]));
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", marked ? "read" : "admin")));
+
+		// Act
+		Outcome<Job> moved = await Adding().MoveAsync(
+			42, JobStage.Spec, "a case", TestContext.Current.CancellationToken, tests: tests, widen: !tests);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull(moved.Message);
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.History.Should().HaveCount(3);
+		saved.History[^1].To.Should().Be(JobStage.Spec);
+		saved.History[^1].AuthorCanWrite.Should().Be(marked);
+		await _issues.DidNotReceiveWithAnyArgs().ReadAuthorAsync(default, TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData(JobTrack.Manual, true)]
+	[InlineData(JobTrack.Workshop, false)]
+	[InlineData(JobTrack.Workshop, null)]
+	public async Task MoveAsync_ToSpecOfAManualJobOrWithJobsMayAddFilesOff_DoesntAskWhoOpenedTheIssue(
+		JobTrack track, bool? mayAdd)
+	{
+		// Arrange
+		AtIntake("""{ "kind": "change" }""", track);
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", "admin")));
+
+		// Act
+		Outcome<Job> moved = await Adding(mayAdd).MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.Value!.Stage.Should().Be(JobStage.Spec);
+		await _issues.DidNotReceiveWithAnyArgs().ReadAuthorAsync(default, TestContext.Current.CancellationToken);
+		(await SavedJobAsync()).Should().Contain("accepted").And.NotContainEquivalentOf("authorCanWrite");
+	}
+
+	// Listed files have GitHub asked about the author whatever the setting. The mark is only for a repository whose jobs
+	// may add files, so it's left out though the author can write.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(null)]
+	public async Task MoveAsync_ToSpecWithListedFilesAndJobsMayAddFilesOff_RecordsTheFilesWithoutTheMark(bool? mayAdd)
+	{
+		// Arrange
+		AtIntake(TwoListedFiles);
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", "admin")));
+
+		// Act
+		Outcome<Job> moved = await Adding(mayAdd).MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().BeNull(moved.Message);
+		Job saved = _jobs.For(42).ReadJob().Value!;
+		saved.Stage.Should().Be(JobStage.Spec);
+		saved.History[^1].ProtectedFiles.Should().BeEquivalentTo(".github/workflows/ci.yml", "global.json");
+		(await SavedJobAsync()).Should().Contain("accepted").And.NotContainEquivalentOf("authorCanWrite");
+	}
+
+	[Fact]
+	public async Task MoveAsync_ToSpecWithAnUnreadableIntakeWhereJobsMayAddFiles_IsRefused()
+	{
+		// Arrange
+		AtIntake("not json");
+		Author(Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", "write")));
+
+		// Act
+		Outcome<Job> moved = await Adding().MoveAsync(
+			42, JobStage.Spec, "accepted", TestContext.Current.CancellationToken);
+
+		// Assert
+		moved.ErrorCode.Should().Be("JobFile.Unreadable");
+		_jobs.For(42).ReadJob().Value!.Stage.Should().Be(JobStage.Intake);
+	}
+
+	private const string TwoListedFiles =
+		"""{ "kind": "change", "protectedFiles": [".github/workflows/ci.yml", "global.json"] }""";
+
+	// The Pipeline of a repository with this gate.jobsMayAddFiles, or with no gate settings at all.
+	private Pipeline Adding(bool? mayAdd = true)
+	{
+		WorkshopConfig config = s_config with
+		{
+			Gate = mayAdd is bool on ? new GateSettings { JobsMayAddFiles = on } : null,
+		};
+		return new Pipeline(
+			_jobs, config, _issues, _pulls, new FixedTime(FixedTime.Noon), _patch, origin: _origin);
+	}
+
+	// A job at Intake with this intake.json, or with none.
+	private void AtIntake(string? intake, JobTrack track = JobTrack.Workshop)
+	{
+		Save(Job.Start(42, "Pin the CI image", track));
+		if (intake is not null)
+		{
+			File.WriteAllText(Path.Combine(_jobs.For(42).Path, "intake.json"), intake);
+		}
+	}
+
+	// GitHub's answer for an author with this permission, or a call that failed.
+	private static Outcome<IssueAuthor> AnswerOf(string? permission)
+	{
+		return permission is null
+			? Outcome<IssueAuthor>.Fail("GitHub.Failed", "gh: Bad credentials (HTTP 401)")
+			: Outcome<IssueAuthor>.Ok(new IssueAuthor("octo-cat", permission));
+	}
+
+	// The held job, whose move to Spec checked the listed files and whose Gate listed the added ones too, each a list
+	// with commas between its entries.
+	private void HeldJobWithAddedFiles(string listed, string added)
+	{
+		HeldJob();
+		string[] files = listed.Split(',', StringSplitOptions.RemoveEmptyEntries);
+		string[] more = added.Split(',');
+		JobFolder folder = _jobs.For(42);
+		Job job = folder.ReadJob().Value!;
+		JobEvent spec = job.History[^1] with { ProtectedFiles = files.Length == 0 ? null : files, AuthorCanWrite = true };
+		folder.WriteJob(job with { History = [spec] });
+		folder.WriteGate(
+			folder.ReadGate().Value! with { ProtectedChanged = [.. more, .. files], AddedFiles = more }, "log", null);
+	}
+
+	// The protected changes' id at a head as the files it was asked for, each with its version, so a file left out, or a
+	// change to one, gives another id.
+	private void PatchByFiles(string head, string? changedSince = null)
+	{
+		_patch.ReadAsync(
+				Arg.Any<string>(), Arg.Any<string>(), head, Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call => Outcome<string>.Ok(string.Join(
+				'|', call.Arg<IReadOnlyList<string>>().Select(file => $"{file}@{(file == changedSince ? 2 : 1)}"))));
+	}
+
+	// job.json as it was saved, since a field that's left out reads back the same as one that's false.
+	private Task<string> SavedJobAsync()
+	{
+		return File.ReadAllTextAsync(JobPath(42), TestContext.Current.CancellationToken);
+	}
+
 	// Puts a folder with a file in it where the job's question.json goes, which no delete of a file removes, and gives
 	// that file's path.
 	private string QuestionAsAFolder(int issue)

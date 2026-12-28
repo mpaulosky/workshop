@@ -156,13 +156,16 @@ public sealed record Job(
 		}
 	}
 
+	/// <summary>Gets the job's latest move to <see cref="JobStage.Spec" />, or none when it never got there.</summary>
+	internal JobEvent? LastSpec => History.LastOrDefault(move => move.To == JobStage.Spec);
+
 	/// <summary>
-	///   Narrows the protected files intake lists to the ones this job may change: on a Workshop job, only those its last
+	///   Narrows the protected files intake lists to the ones trusted as listed: on a Workshop job, only those its last
 	///   move to <see cref="JobStage.Spec" /> checked the author may name (<see cref="JobEvent.ProtectedFiles" />), so a
 	///   list written or changed after the check counts for nothing. A manual job's person names them.
 	/// </summary>
 	/// <param name="listed">The protected files <c>intake.json</c> lists now.</param>
-	/// <returns>The ones the job may change.</returns>
+	/// <returns>The ones the job may change because intake lists them.</returns>
 	public IReadOnlyList<string> TrustedProtectedFiles(IReadOnlyList<string> listed)
 	{
 		if (Track == JobTrack.Manual)
@@ -170,8 +173,21 @@ public sealed record Job(
 			return listed;
 		}
 
-		IReadOnlyList<string> checkedFiles = History.LastOrDefault(move => move.To == JobStage.Spec)?.ProtectedFiles ?? [];
+		IReadOnlyList<string> checkedFiles = LastSpec?.ProtectedFiles ?? [];
 		return [.. listed.Where(file => checkedFiles.Contains(file, StringComparer.Ordinal))];
+	}
+
+	/// <summary>
+	///   Gives the files a go-ahead on this job's protected changes covers: the trusted ones intake lists
+	///   (<see cref="TrustedProtectedFiles" />), then the ones the Gate found the job added. The move that records the
+	///   go-ahead and the Gate that checks it both read the changes over this list, in this order.
+	/// </summary>
+	/// <param name="listed">The protected files <c>intake.json</c> lists now.</param>
+	/// <param name="added">The files the Gate listed as added; <see langword="null" /> for none.</param>
+	/// <returns>The files, each once.</returns>
+	public IReadOnlyList<string> GoAheadFiles(IReadOnlyList<string> listed, IReadOnlyList<string>? added)
+	{
+		return [.. TrustedProtectedFiles(listed).Union(added ?? [], StringComparer.Ordinal)];
 	}
 
 	/// <summary>

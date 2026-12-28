@@ -608,16 +608,17 @@ More tests aren't better tests. Each test must prove a behavior no other test pr
 
 The protected paths are `factory/**`, `.claude/**`, `.github/**`, `global.json`, `.editorconfig`,
 `Directory.Build.props` and `NuGet.config` (`protectedPaths` in `factory/config.json`). The builder works from issue
-text, so it changes one only when the issue of an author with write access names it, and a person reads the change
-before it's pushed, unless the repository says otherwise.
+text, so it changes one only when the issue of an author with write access names it, or when `gate.jobsMayAddFiles` lets
+the job add it, as the end of this section says, and a person reads the change before it's pushed, unless the repository
+says otherwise.
 
 That is `personReviewsProtected` in `factory/config.json`. It's `true` when left out, and a value that isn't `true` or
 `false` is refused with `Config.Invalid`. `gate.cs` reads it from the main checkout's config and never from the job's
 branch, so a job can't turn its own review off. With `false`, steps 1 to 3 below stay as they are, a file the issue
-didn't name included, but the Gate holds no push and steps 4 and 5 don't happen: a passing run's `gate.json` has
-`noPersonReview` instead, on every Workshop job, whatever it changed, and the reviewers, always with the security
-reviewer, and the approver judge the protected changes. A manual job's `gate.json` never has it, since its person
-decides its merge. With `true`:
+didn't name included, unless `gate.jobsMayAddFiles` lets the job add it, but the Gate holds no push and steps 4 and 5
+don't happen: a passing run's `gate.json` has `noPersonReview` instead, on every Workshop job, whatever it changed, and
+the reviewers, always with the security reviewer, and the approver judge the protected changes. A manual job's
+`gate.json` never has it, since its person decides its merge. With `true`:
 
 1. **The issue names them.** Only the issue body names protected files, each as an exact path, new files included, and
    marked as protected; a comment can't add one. Intake accepts such an issue only when its author has write access
@@ -645,8 +646,9 @@ decides its merge. With `true`:
    no diff). A job the Gate's line says no person reviews isn't held, so it goes from Review to Approve like any
    other, and the approver doesn't escalate a file `gate.json` lists in `protectedChanged` for its path alone.
 5. **The go-ahead.** `job.cs move <n> approve --go-ahead <head>` on a held job also records the `git patch-id
-   --verbatim` of `git diff <main>...<head> -- <protectedFiles>`, read with 3 lines of context and with 10, joined
-   with a hash of those files' modes and paths at the head (`JobEvent.ProtectedPatch`). `<main>` is the commit GitHub
+   --verbatim` of `git diff <main>...<head> -- <files>`, over the files intake lists and `gate.json`'s `addedFiles`,
+   read with 3 lines of context and with 10, joined with a hash of those files' modes and paths at the head
+   (`JobEvent.ProtectedPatch`). `<main>` is the commit GitHub
    answers for `main`, never a name in the checkout, and the move is refused when it can't be verified. A patch-id
    ignores line numbers but hashes the context lines, so the wide one ties each hunk to the 10 lines on each side of
    it. The go-ahead holds only while the branch's protected changes still have that id. So a merge of `main` that
@@ -664,6 +666,20 @@ decides its merge. With `true`:
    merge go on as for any job, and a later Gate run on the job pushes without holding while the go-ahead covers its
    protected changes. A Merge Gate that holds pushes nothing, so the job escalates for a person again instead of
    merging.
+
+With `gate.jobsMayAddFiles` `true` in `factory/config.json`, `false` when left out, a Workshop job may also change or
+add a protected file the issue doesn't name. The Gate lists each in `gate.json` as `addedFiles` and in
+`protectedChanged`. `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/**`, `factory/workshop.json`
+and the paths `gate.issueMustName` lists still need the issue to name them, and a file the Workshop owns is always
+refused. While the main checkout's `factory/config.json` or the one GitHub's `main` holds says `true`, the Gate compares
+every path a Workshop job changed with all of these, with the protected paths and with `humanPaths`: in any letter case,
+with a look-alike character read as the letter it resembles, and with an entry in the place of a folder above such a
+file. So a path that only stands for a protected one is added or refused as that one would be, and one that only stands
+for a `humanPaths` file is listed in `humanPaths`. The issue's author needs write access: the Gate asks GitHub for it
+whenever a job would add a file, and the `JobEvent.AuthorCanWrite` the move to Spec saves is only a record. The setting
+counts only when the main checkout's `factory/config.json` is the file GitHub's `main` holds, and its
+`factory/workshop.json` is too, or GitHub's `main` has none: while that `factory/workshop.json` isn't, a protected file
+the issue names is refused too. Steps 1 to 3 above don't stop a file the setting lets a job add.
 
 `personReviewsProtected` `false` counts only when the main checkout's `factory/config.json` is the file GitHub's `main`
 holds: otherwise a person reviews, and the push is held. `gate.cs` prints `NO PERSON REVIEW <issue>` on such a run, and
