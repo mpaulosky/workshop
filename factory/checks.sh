@@ -302,8 +302,13 @@ enter_results() {
 }
 # Copies the file $1 to a new file named $2 in the folder the caller stands in. dd makes it with one call that fails
 # when anything stands at that name, a link to a pipe or a device too, where noclobber would open what that leads to.
-# Any other argument goes to dd as it is.
-new_file() { dd if="$1" of="./$2" bs=1M conv=excl status=none "${@:3}"; }
+# Any other argument goes to dd as it is. Not every dd names the file in its error, so this does.
+new_file() {
+	dd if="$1" of="./$2" bs=1M conv=excl status=none "${@:3}" || {
+		echo "checks.sh: couldn't write $2 as a new file" >&2
+		return 1
+	}
+}
 # A link in the folder's place goes by itself, with nothing behind it touched.
 [[ -d "$results" && ! -L "$results" ]] || rm -rf "$results"
 mkdir -p "$results"
@@ -403,6 +408,15 @@ enter_new_folder() {
 # link they're its own, not those of what it leads to.
 folder_id() { LC_ALL=C stat -c '%F %d %i' -- "$1"; }
 
+# Copies the file or named pipe $2 in the folder $1 to the folder the caller stands in, for a name that dd and mkfifo may
+# not take: uutils' ones, which Ubuntu has, take only UTF-8. tar opens a file without following a link or waiting on a
+# pipe, and makes each entry only where nothing stands at its name. A link swapped in arrives as one, so the caller has
+# to look at what was made. A caller's TAR_OPTIONS never counts.
+copy_odd_name() (
+	unset TAR_OPTIONS
+	tar -C "$1" -cf - --no-recursion -- "./$2" | tar -xmf - --keep-old-files --no-same-owner --no-same-permissions
+)
+
 # Copies what the folder $1 holds into the folder the caller stands in, and stops the caller at the first entry it can't
 # copy. $2 is the folder's path as a message names it, $3 its folder_id from when the run made it or the copy looked at
 # it, and $4 the physical path of the folder the caller stands in.
@@ -416,16 +430,21 @@ folder_id() { LC_ALL=C stat -c '%F %d %i' -- "$1"; }
 # link is copied as a link, and a named pipe is made anew and never opened. A socket or a device, which leads nowhere
 # once its test ended, is left out with a warning.
 copy_entries() {
-	local entry name target id source_fd
+	local entry name odd target id source_fd
 	if ! exec {source_fd}<"$1/." || [[ "$3" != "directory "* || "$(folder_id "/dev/fd/$source_fd/.")" != "$3" ]]; then
 		echo "checks.sh: $2 isn't the folder this run wrote its results in, so nothing is read there" >&2
 		exit 1
 	fi
 	for entry in "/dev/fd/$source_fd"/*; do
 		name="${entry##*/}"
+		odd=false
+		[[ "$name" != *[!\ -~]* ]] || odd=true
 		if [[ -L "$entry" ]]; then
 			target="$(readlink -n -- "$entry" && printf .)" || exit
-			ln -sT -- "${target%.}" "./$name" || exit
+			ln -sT -- "${target%.}" "./$name" || {
+				echo "checks.sh: $2/$name couldn't be copied" >&2
+				exit 1
+			}
 		elif [[ -d "$entry" ]]; then
 			if [[ ! -r "$entry" || ! -x "$entry" ]]; then
 				echo "checks.sh: $2/$name can't be read, so it can't be copied" >&2
@@ -434,13 +453,27 @@ copy_entries() {
 			id="$(folder_id "$entry")" || exit
 			(enter_new_folder "$name" "$4/$name" && copy_entries "$entry" "$2/$name" "$id" "$4/$name") || exit
 		elif [[ -f "$entry" ]]; then
-			new_file "$entry" "$name" iflag=nofollow,nonblock || exit
-			if [[ -L "$entry" || ! -f "$entry" ]]; then
+			if [[ "$odd" == true ]]; then
+				copy_odd_name "/dev/fd/$source_fd/." "$name"
+			else
+				new_file "$entry" "$name" iflag=nofollow,nonblock
+			fi || {
+				echo "checks.sh: $2/$name couldn't be copied" >&2
+				exit 1
+			}
+			if [[ -L "$entry" || ! -f "$entry" || -L "./$name" || ! -f "./$name" ]]; then
 				echo "checks.sh: $2/$name isn't a plain file any more, so it can't be copied" >&2
 				exit 1
 			fi
 		elif [[ -p "$entry" ]]; then
-			mkfifo -- "./$name" || exit
+			if [[ "$odd" == true ]]; then
+				copy_odd_name "/dev/fd/$source_fd/." "$name"
+			else
+				mkfifo -- "./$name"
+			fi || {
+				echo "checks.sh: $2/$name couldn't be copied" >&2
+				exit 1
+			}
 		else
 			echo "checks.sh: warning: $2/$name is no file, folder, link or named pipe, so it's left out" >&2
 		fi
@@ -616,8 +649,7 @@ sweep_leftovers
 # folder that is a link is entered, and no link in it is. A run that can't write there leaves it alone.
 sweep_cache() (
 	[[ -n "$cache" ]] && cd "$cache" 2>/dev/null && [[ -w . ]] || exit 0
-	export LC_ALL=C
-	find . -ignore_readdir_race -mindepth 1 -maxdepth 1 -type d -name 'workshop-run.*' -user "$EUID" -mmin +120 \
+	LC_ALL=C find . -ignore_readdir_race -mindepth 1 -maxdepth 1 -type d -name 'workshop-run.*' -user "$EUID" -mmin +120 \
 		-exec rm -rf -- {} + 2>/dev/null ||
 		echo "checks.sh: warning: couldn't remove every old run's folder in $cache; the checks' result stands" >&2
 )

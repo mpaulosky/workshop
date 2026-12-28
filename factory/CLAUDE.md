@@ -1164,7 +1164,8 @@
   nested one too, is checked once it's entered, and each file in it, and `.started`, is made only where nothing stands
   at its name, so nothing planted there is opened or written through. A name that's taken ends the copy, and so does a
   folder its user can't read. A link is copied as a link, a named pipe is made anew, and a socket or a device is left
-  out with a warning. The `--docs` run and
+  out with a warning. Ubuntu's `dd` and `mkfifo` (uutils) refuse a name that isn't UTF-8, so GNU `tar` copies a file or
+  a pipe whose name holds anything but printable ASCII, under the same rules. The `--docs` run and
   the run of a tree with no `.slnx` bring their results over before they record a pass too. A run whose `TestResults/`
   isn't the folder it made any more writes and deletes nothing there, says so, and fails unless its pass was already
   recorded. The Stop hook judges a change by files, never by a folder's time. A file changed when it was modified after
