@@ -9560,6 +9560,20 @@ public sealed class GateTests : IDisposable
 		standing.Should().Equal(stands ? [path] : []);
 	}
 
+	// The compatibility form of \u2100 is a/c, whose slash a * doesn't match, so the name as it is has to count too.
+	[Fact]
+	public void StandingFor_AnExactMatchWhosePlainNameHoldsASlash_StillStandsForIt()
+	{
+		// Arrange
+		const string path = "notes/\u2100.md";
+
+		// Act
+		IReadOnlyList<string> standing = ProtectedPaths.StandingFor(["notes/*.md"], [path]);
+
+		// Assert
+		standing.Should().Equal(path);
+	}
+
 	// What gate.cs read turns the checks on though GitHub's config doesn't, and its own list counts whatever GitHub's
 	// config says. The exact letter case of factory/bin is one the older check of a listed file already refuses.
 	[Theory]
