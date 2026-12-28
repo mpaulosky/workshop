@@ -506,6 +506,7 @@ public sealed class RetroCliTests : IDisposable
 	[InlineData("src/Gates/Gate.cs", "split Gate.cs.", "- src/Gates/Gate.cs: 1 (#1)")]
 	[InlineData("src/Gates/Gate.cs", "split Gate.cs. Then more", "- src/Gates/Gate.cs: 1 (#1)")]
 	[InlineData("src/Gates/Gate.cs", "(Gate.cs)", "- src/Gates/Gate.cs: 1 (#1)")]
+	[InlineData("src/Gates/Gate.cs", "(split Gate.cs.)", "- src/Gates/Gate.cs: 1 (#1)")]
 	[InlineData("src/Gates/Gate.cs", "MyGate.cs and Gate.cs", "- src/Gates/Gate.cs: 1 (#1)")]
 	[InlineData("src/Gates/Gate.cs", "MyGate.cs")]
 	[InlineData("src/Gates/Gate.cs", "2Gate.cs")]
@@ -522,6 +523,8 @@ public sealed class RetroCliTests : IDisposable
 	[InlineData("src/Gates/Gate.cs", "Gate.cs.bak")]
 	[InlineData("src/Gates/Gate.cs", "Gate.cs.1")]
 	[InlineData("src/Gates/Gate.cs", "Gate.cs._x")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs.\u00e9")]
+	[InlineData("src/Gates/Gate.cs", "Gate.cs.\U0001d4b3")]
 	[InlineData("src/Gates/Gate.cs", "Gate.cs-old")]
 	[InlineData("src/Gates/Gate.cs", "Gate.cs_old")]
 	[InlineData("src/Gates/Gate.cs", "Gate.cs/x")]
@@ -677,6 +680,7 @@ public sealed class RetroCliTests : IDisposable
 		"(exit code 128). error: bad signature fatal: index file corrupt")]
 	[InlineData(1, "", "", "(exit code 1).")]
 	[InlineData(1, "", "\n", "(exit code 1).")]
+	[InlineData(1, "", "  ", "(exit code 1).")]
 	[InlineData(128, "src/Alpha.cs\0", "fatal: index file corrupt\n", "(exit code 128). fatal: index file corrupt")]
 	public async Task RunAsync_GitCantListTheFiles_SaysSoInsteadOfCounting(
 		int gitsExitCode, string printed, string gitsError, string why)
@@ -684,6 +688,9 @@ public sealed class RetroCliTests : IDisposable
 		// Arrange
 		_listing = new CommandResult(gitsExitCode, printed, gitsError);
 		ApprovedJob(1, "src/Alpha.cs: x");
+		WriteAnswer(1, "review-code.json", "not json");
+		ApprovedJob(9);
+		MakeManual(9);
 
 		// Act
 		int exitCode = await _cli.RunAsync([], TestContext.Current.CancellationToken);
@@ -693,6 +700,36 @@ public sealed class RetroCliTests : IDisposable
 		CountsByFile().Should().Equal($"The files weren't counted: git couldn't list them {why}");
 		Section("## Follow-ups").Should().Equal(
 			"1 follow-up from 1 of 1 approved job.", "- #1: src/Alpha.cs: x");
+		Section("## Manual jobs").Should().NotBeEmpty();
+		Section("## Not counted").Should().Equal("- #1 review-code.json");
+	}
+
+	// retro.cs is the only place that builds the RetroCli a person runs: with another program's runner, or none, it
+	// would list no files.
+	[Fact]
+	public void RetroScript_RetroCli_GetsRealGitAsItsRequiredRunner()
+	{
+		// Arrange
+		DirectoryInfo? folder = new(AppContext.BaseDirectory);
+		while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "factory", "bin", "retro.cs")))
+		{
+			folder = folder.Parent;
+		}
+
+		string script = File.ReadAllText(Path.Combine(folder!.FullName, "factory", "bin", "retro.cs"));
+
+		// Act: the script with its comments and whitespace left out
+		string code = string.Concat(
+			script.Split('\n').Select(line => line.Split("//")[0])
+				.SelectMany(line => line.Where(c => !char.IsWhiteSpace(c))));
+
+		// Assert
+		code.Should().Contain(
+			"returnawaitnewRetroCli(newJobFolders(root.FullName),newProcessCommandRunner(\"git\"),Console.Out,Console.Error)"
+			+ ".RunAsync(args,");
+		typeof(RetroCli).GetConstructors().Should().ContainSingle().Which.GetParameters()
+			.Should().ContainSingle(parameter => parameter.ParameterType == typeof(ICommandRunner))
+			.Which.IsOptional.Should().BeFalse();
 	}
 
 	[Fact]
