@@ -383,7 +383,7 @@ The request: $ARGUMENTS
 
   It fetches only from `https://github.com/<repository>.git`, for a pull too, never from a remote the checkout names,
   and sets `origin/main` to the `main` it got. A fetch and a pull take only `main` from the trusted repository, whatever
-  remote or refspec the command names, and a fetch prints nothing when it succeeds. That fetch runs in a new bare
+  remote or refspec the command names, and a fetch that succeeds shows no output. That fetch runs in a new bare
   repository of its own under `~/.cache`, which it removes however it ends, takes no tags and checks every object
   against its id; the pull then takes `main` from there, with the options the command names, into the branch `<folder>`
   is on, and with no branch checked out it fails before it fetches.
@@ -393,7 +393,7 @@ The request: $ARGUMENTS
   it takes those only from the person's own git config. Those settings count as git resolves them in `<folder>`, so one
   from a conditional include of theirs counts too. A signing program the person doesn't name is git's own default.
   Before it lists anything, it fails with `NO WORKTREE` on stderr and runs no command when git would answer for another
-  folder than `<folder>` or `<worktree>`, by the status command's two looks. It exits 2 then. Before a `worktree add`,
+  folder than `<folder>` or `<worktree>`, by the status command's two looks. It exits 2 then. Before it adds a worktree,
   it refuses a checkout whose own config holds a conditional include, with `CONDITIONAL INCLUDE` on stderr, or whose
   `config.worktree` holds any include, with `WORKTREE INCLUDE`, exits 1 and adds nothing: such an include can name a
   program only the new worktree's git would run. An include of the person's own never stops it.
