@@ -9170,6 +9170,8 @@ public sealed class WorkshopSkillTests
 				rows.Add(state, $"status {skill}", "work", Job, "", false, null);
 			}
 
+			// The checkout the command is run from has a link in the place of its own `.git` file.
+			rows.Add("inner-link", $"status {skill}", "work/.worktrees/8", Job, "", false, null);
 			// A bare repository is no main checkout's `.git`.
 			rows.Add("bare", $"status {skill}", "bare-worktree", ".", "", false, null);
 			rows.Add("main", $"safe {skill}", "work", ".", "worktree remove --force .worktrees/7", false, null);
@@ -9240,6 +9242,8 @@ public sealed class WorkshopSkillTests
 				scratch,
 				"linked");
 			setupExit.Should().Be(0, $"the scratch repository should be set up:\n{setupError}");
+			await File.WriteAllTextAsync(
+				Path.Combine(scratch, "command"), script, TestContext.Current.CancellationToken);
 
 			// Act
 			(_, string plainGit, _) = await RunBashAsync(
@@ -9258,7 +9262,8 @@ public sealed class WorkshopSkillTests
 			(int exit, string output, string error) = await RunBashAsync(
 				"export MAIN=$(git -C \"$SCRATCH/trusted/remote.git\" rev-parse main)\n"
 					+ $"cd \"$SCRATCH/{from}\"\nexport NOTE_CALLS=1 GIT_CONFIG_GLOBAL=\"$SCRATCH/person\"\n"
-					+ (cdpath ? "export CDPATH=\"$SCRATCH/control\"\n" : "") + script,
+					+ (cdpath ? "export CDPATH=\"$SCRATCH/control\"\n" : "")
+					+ "timeout 60 bash \"$SCRATCH/command\"", // a look that waited on a named pipe would never end
 				scratch,
 				scratch,
 				"linked",
@@ -9303,6 +9308,7 @@ public sealed class WorkshopSkillTests
 						"prefix" => "work/.git/worktrees-x/7 work/.git ",
 						"git-folder" => "work/.worktrees/7/.git work/.git ",
 						"main-commondir" => "work/.git other/.git ",
+						"inner-link" => "work/.git/worktrees/71 work/.git ",
 						"bare" => "bare.git/worktrees/bare-worktree bare.git ",
 						_ => "work/.git/worktrees/7 work/.git ",
 					},
@@ -9367,8 +9373,12 @@ public sealed class WorkshopSkillTests
 			main-commondir) printf '%s\n' "$other" > "$dir/commondir"; asked=work ;;
 			bare) git clone -q --bare "$dir" "$SCRATCH/bare.git"; asked=bare-worktree
 				git -C "$SCRATCH/bare.git" worktree add -q "$SCRATCH/bare-worktree" main ;;
-			inner) git worktree add -q .worktrees/8 -b fix/8-x
-				git worktree add -q .worktrees/8/.worktrees/7 -b fix/8-inner ;;
+			inner | inner-link) git worktree add -q .worktrees/8 -b fix/8-x
+				git worktree add -q .worktrees/8/.worktrees/7 -b fix/8-inner
+				if [[ $STATE == inner-link ]]; then
+					mv .worktrees/8/.git "$SCRATCH/8-git"; ln -s "$SCRATCH/8-git" .worktrees/8/.git
+					asked=work/.worktrees/8/.worktrees/7
+				fi ;;
 			relative) point ../../.git/worktrees/7; printf '../../../.worktrees/7/.git\n' > "$own/gitdir" ;;
 			*) exit 1 ;;
 		esac
